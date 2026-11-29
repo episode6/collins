@@ -26,6 +26,7 @@ downloads of each version, see the
 - ✅ **Theming** — light/dark plus selectable terminal color palettes
 - ✅ **Localization** — English, Hungarian, German, Spanish, French
 - ✅ **Multi-window**
+- ✅ **Client and server** — sessions run in `collins-service`, which outlives the window and its own restarts (a keeper holds every terminal); the window connects to it locally or to a server over ssh — see [Set up a Collins server](/guide/server-setup)
 - ✅ **Distribution** — Ubuntu PPA (`ppa:episode6/stable`), Fedora COPR (`episode6/stable`, RHEL 10 included), `.deb` + `.rpm` downloads, PyPI (`pipx install collins`), one-step tag-driven releases
 
 ### Exploring next
@@ -37,6 +38,16 @@ downloads of each version, see the
 ## Changelog
 
 ### v0.1.5 — UNRELEASED
+
+- **Collins is a client and a server.** The sessions now run in
+  `collins-service`, a headless process with no GTK, and the window is a
+  client of it over a Unix socket. Quitting or crashing the window ends
+  nothing; restarting or upgrading the service ends nothing either, since
+  a small keeper holds every terminal. The service can live on another
+  machine: install `collins-service` on a box that stays on, add it under
+  **Connect to…**, and the window works with the box's sessions, files and
+  checkouts over ssh. New guide: [Set up a Collins server](/guide/server-setup).
+  The details are in the entries below.
 
 - **Sessions can open a web page for you.** A new session tool,
   `open_in_browser`, opens an `http(s)` URL in your default browser, on

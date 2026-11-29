@@ -1,14 +1,14 @@
 ---
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-31. Full change history: git log for this file.
+# fork. Last modified: 2026-11-29. Full change history: git log for this file.
 # https://vitepress.dev/reference/default-theme-home-page
 layout: home
 
 hero:
   name: "Collins"
   text: "A vibecoded agentic development environment to manage, orchestrate and complement all your Claude Code CLI sessions"
-  tagline: Browse, name, and resume every Claude Code session on your machine — in embedded terminal tabs.
+  tagline: Browse, name, and resume every Claude Code session — in embedded terminal tabs, on your machine or on a server you reach over ssh.
   image:
     src: /img/hero.png
     alt: Collins
@@ -20,10 +20,18 @@ hero:
       text: Getting Started
       link: /guide/getting-started
     - theme: alt
+      text: Run it on a server
+      link: /guide/server-setup
+    - theme: alt
       text: View on GitHub
       link: https://github.com/episode6/collins
 
 features:
+  - icon: 🖥️
+    title: Sessions on a server, the window anywhere
+    details: Collins is a client and a service. The service runs every agent, terminal, git and gh call; the window shows them. Put the service on a box that stays on, connect from your laptop over plain ssh — no port, no token — and the agents keep working while the laptop sleeps. Restart or upgrade the service and no session ends.
+    link: /guide/server-setup
+    linkText: Set up a server
   - icon: 🗂️
     title: Every session, organized
     details: A sidebar of all your agent sessions, grouped by project — searchable, auto-titled, starred and renamed as you like, with guide lines saying which are working and which are waiting on you — and a click resumes any of them in a real VTE terminal tab, in the directory it last worked in, inside your own shell.
@@ -41,7 +49,7 @@ features:
     details: A native git page — the session's diff beside its terminal, with the commits of the whole stack, staging by file, hunk or line, and notes the agent can read and leave — plus a code editor with the agent's latest edits one click away, shell panels under every tab, a gallery of everything the session has shown you, and the composer floating over the terminal or docked below it.
   - icon: 🔔
     title: Stays out of your way
-    details: Close the window and sessions keep running behind a status icon that counts what's waiting for you — reopen one and Collins re-attaches to the live process instead of resuming a copy. Sessions raise notifications when they need you — a card inside the window, or a desktop notification when you're away — a bell in the header keeps the history, and Caffeine Mode keeps the machine awake while agents work.
+    details: Close the window, or lose it to a crash, and sessions keep running in the service — reopen one and Collins re-attaches to the live terminal instead of resuming a copy. Sessions raise notifications when they need you — a card inside the window, or a desktop notification when you're away — a bell in the header keeps the history, and Caffeine Mode keeps the machine awake while agents work.
 ---
 
 ## An opinionated, Claude-first workspace
@@ -56,6 +64,16 @@ about it: Collins is itself entirely vibecoded — the code is written by
 [Claude Code](https://claude.com/claude-code). GPL-3.0, open source, with
 the [service's API](/api/) specified under MIT so other tools can be its
 clients.
+
+## Client and server
+
+Collins is two programs: **`collins-service`**, which runs your sessions,
+and **`collins`**, the window, which shows them. On one machine you never
+notice the split, except that quitting or crashing the window ends nothing.
+Put the service on a box that stays on and the window on your laptop, and
+the agents keep working while you are away; the window connects over the
+ssh login you already have, with nothing listening on the network. See
+[Set up a Collins server](/guide/server-setup).
 
 ## Why "Collins"?
 

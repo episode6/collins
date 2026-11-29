@@ -280,6 +280,7 @@ runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
 shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
+ssh agent:    /run/user/1000/gcr/ssh (from systemd; a sandbox gets it with Share SSH agent on)
 bwrap:        /usr/bin/bwrap
 ```
 

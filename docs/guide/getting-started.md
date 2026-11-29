@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-10-30. Full change history: git log for this file.
+fork. Last modified: 2026-11-29. Full change history: git log for this file.
 -->
 
 # Getting Started
@@ -212,6 +212,14 @@ their terminals and the new service takes them over, so each open tab shows
 its session again. The window and a service one protocol version apart keep
 working together meanwhile. If sessions are still working and you only want
 the window on new code, **Quit** and relaunch.
+
+## Running the sessions on a server
+
+Every channel above installs the window *and* the service, and on one
+machine that is all there is to it. To keep your agents on a box that stays
+on instead, install only `collins-service` there and connect to it from the
+window over ssh: [Set up a Collins server](/guide/server-setup) walks
+through it.
 
 ## First run
 
