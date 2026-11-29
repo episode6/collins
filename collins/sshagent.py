@@ -41,6 +41,7 @@ import stat
 import struct
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Sequence
 
 VAR = "SSH_AUTH_SOCK"
@@ -49,11 +50,15 @@ VAR = "SSH_AUTH_SOCK"
 # the service sets its own copy): the resolver's third candidate.
 INHERITED: str | None = os.environ.get(VAR) or None
 
-# The running service's `AgentResolver.current` (`set_current`), what
-# `current_socket` answers with; None in any other process.
+# The running service's resolver (`set_current`), what `current_socket`
+# and `mask_sockets` answer with; None in any other process.
 _current: Callable[[], str | None] | None = None
+_masks: Callable[[], tuple[str, ...]] | None = None
 
 CONNECT_TIMEOUT_S = 0.5
+# A refresh with nothing moved still probes this often: a choice whose
+# agent died and left its socket file behind is found out.
+FULL_PROBE_S = 600.0
 MANAGER_TIMEOUT_S = 2.0
 MAX_PATH = 4096
 
@@ -190,11 +195,23 @@ def apply(env: dict[str, str], path: str | None) -> dict[str, str]:
     return env
 
 
-def set_current(fn: Callable[[], str | None] | None) -> None:
+def set_current(
+    fn: Callable[[], str | None] | None, masks: Callable[[], tuple[str, ...]] | None = None
+) -> None:
     """Make *fn* (the service's `AgentResolver.current`) what
-    `current_socket` asks."""
-    global _current
-    _current = fn
+    `current_socket` asks, and *masks* (its `masks`) what `mask_sockets`
+    asks."""
+    global _current, _masks
+    _current, _masks = fn, masks
+
+
+def mask_sockets() -> tuple[str, ...]:
+    """Every agent socket a box must not reach unless it is the one shared:
+    the resolver's candidates that are sockets of ours, else (no service
+    in this process) the inherited value and this process's own."""
+    if _masks is not None:
+        return _masks()
+    return tuple(dict.fromkeys(p for p in (INHERITED, os.environ.get(VAR)) if owned_socket(p)))
 
 
 def current_socket() -> str | None:
@@ -211,13 +228,14 @@ def current_socket() -> str | None:
 class AgentResolver:
     """The agent socket the service hands on, kept current.
 
-    `current` is what a spawn reads: the last choice while it is still a
-    socket of this uid (a stat, no connection), else a fresh `resolve` on
-    the spot. `refresh` resolves on a daemon thread and hands the choice
-    to *on_change* through *post* (the caller's way onto its main loop)
-    when it moved; the service calls it at every spawn and on a timer,
-    so a new login's socket reaches the next pty and the service's own
-    git runs."""
+    `resolve` looks (blocking: ``systemctl`` and a probe per candidate);
+    the service runs it once at start, then only on a daemon thread
+    (`refresh`, at every spawn and on a timer). `current` never blocks
+    after that first look: the last choice while it is still a socket of
+    this uid (a stat), else none, the refresh correcting it for the next
+    reader. A refresh probes the candidates only when their list moved,
+    the choice went stale or `FULL_PROBE_S` passed, so a socket-activated agent is not woken (and
+    no daemon started) every tick; *on_change* hears a moved choice."""
 
     def __init__(
         self,
@@ -236,6 +254,9 @@ class AgentResolver:
         self._count = count
         self._lock = threading.Lock()
         self._refreshing = False
+        self._resolved = False
+        self._looked: list[tuple[str, str]] | None = None
+        self._probed_at = 0.0
         self.path: str | None = None
         self.source = ""
 
@@ -245,28 +266,65 @@ class AgentResolver:
             found += [("runtime dir", os.path.join(self.runtime_dir, rel)) for rel in WELL_KNOWN]
         return [(name, path) for name, path in found if path]
 
-    def resolve(self) -> str | None:
-        """Look again (blocking: ``systemctl`` and a connect per
-        candidate) and keep what was found."""
+    def _pick(self, pairs: list[tuple[str, str]]) -> str | None:
+        # What the user's rc set is their explicit choice: it wins while it
+        # answers, keys or not (a locked agent, a hardware key not inserted).
+        if self.shell_set and self._is_usable(self.shell_set):
+            return self.shell_set
+        return choose([p for _, p in pairs], self._is_usable, self._count)
+
+    def resolve(self, only_on_change: bool = False) -> str | None:
+        """Look again and keep what was found. *only_on_change*: keep the
+        last choice without probing when the candidates are the ones last
+        looked at and the choice is still a socket of ours."""
         pairs = self.candidates(self._manager())
-        path = choose([p for _, p in pairs], self._is_usable, self._count)
+        with self._lock:
+            kept = self.path
+            same = (
+                self._resolved
+                and pairs == self._looked
+                and kept is not None
+                and owned_socket(kept)
+                and time.monotonic() - self._probed_at < FULL_PROBE_S
+            )
+        if only_on_change and same:
+            return kept
+        path = self._pick(pairs)
         with self._lock:
             self.path = path
             self.source = next((name for name, p in pairs if p == path), "") if path else ""
+            self._looked = pairs
+            self._resolved = True
+            self._probed_at = time.monotonic()
         return path
 
     def current(self) -> str | None:
         with self._lock:
-            path = self.path
+            path, resolved = self.path, self._resolved
+        if not resolved:
+            return self.resolve()
         if path and owned_socket(path):
             return path
-        return self.resolve()
+        return None
+
+    def masks(self) -> tuple[str, ...]:
+        """Every agent socket last looked at that is a socket of ours: what
+        a box masks when a grant would carry one in and it is not the one
+        shared (`sandboxplan.build_plan`)."""
+        with self._lock:
+            pairs = list(self._looked or [])
+        seen: list[str] = []
+        for _, path in pairs:
+            if path not in seen and owned_socket(path):
+                seen.append(path)
+        return tuple(seen)
 
     def refresh(
         self, post: Callable[[Callable[[], None]], None], on_change: Callable[[str | None], None]
     ) -> None:
-        """Resolve on a daemon thread; *on_change* is posted with the new
-        choice when it differs from the last one. One refresh at a time."""
+        """Resolve (`only_on_change`) on a daemon thread; *on_change* is
+        posted with the new choice when it differs from the last one. One
+        refresh at a time."""
         with self._lock:
             if self._refreshing:
                 return
@@ -275,7 +333,7 @@ class AgentResolver:
 
         def work() -> None:
             try:
-                path = self.resolve()
+                path = self.resolve(only_on_change=True)
             finally:
                 with self._lock:
                     self._refreshing = False

@@ -759,6 +759,10 @@ class Inputs:
     share_gh: bool = False
     share_ssh: bool = False
     ssh_auth_sock: str | None = None
+    # Every agent socket of the user's the service knows of (the found one,
+    # the inherited one, the resolver's other live candidates): masked when
+    # the plan would carry one in and it is not the one shared.
+    ssh_masks: tuple[str, ...] = ()
     docker_host: str | None = None
     protect_settings: bool = True
     protected: tuple[str, ...] = ()  # absolute paths that must stay outside
@@ -1017,8 +1021,10 @@ def build_plan(inputs: Inputs) -> dict:
             plan.tmpfs(full)
         else:
             plan.mask_file(full)
-    if ssh_sock and not inputs.share_ssh and plan.carried(ssh_sock, None):
-        plan.mask_file(ssh_sock)
+    shared = ssh_sock if inputs.share_ssh else None
+    for sock in dict.fromkeys((ssh_sock, *inputs.ssh_masks)):
+        if sock and sock != shared and valid_path(sock) and plan.carried(sock, None):
+            plan.mask_file(sock)
     docker_sock = _docker_socket(inputs.docker_host)
     if docker_sock and plan.carried(docker_sock, None):
         plan.mask_file(docker_sock)
@@ -1359,6 +1365,7 @@ def gather_inputs(
         os.path.normpath(g) for g in state.get_sandbox_grants(box) if isinstance(g, str) and g
     )
     launcher = clisetup.which()
+    share_ssh = bool(state.get_setting("sandbox_share_ssh"))
     return Inputs(
         workspace=ws,
         home=home,
@@ -1379,11 +1386,12 @@ def gather_inputs(
         socket_file=socket_file,
         grants=grants,
         share_gh=bool(state.get_setting("sandbox_share_gh")),
-        share_ssh=bool(state.get_setting("sandbox_share_ssh")),
+        share_ssh=share_ssh,
         # The logged-in session's agent the service hands its unsandboxed
-        # ptys (collins.sshagent), resolved at this launch: bound in only
-        # with sandbox_share_ssh on, masked when a grant would carry it in.
-        ssh_auth_sock=sshagent.current_socket(),
+        # ptys (collins.sshagent), asked at this launch only when it is to
+        # be shared; every agent socket known is masked otherwise.
+        ssh_auth_sock=sshagent.current_socket() if share_ssh else None,
+        ssh_masks=sshagent.mask_sockets(),
         docker_host=os.environ.get("DOCKER_HOST") or None,
         protect_settings=not bool(state.get_setting("sandbox_settings_editable")),
         protected=protected_paths(app_id),

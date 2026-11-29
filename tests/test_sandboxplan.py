@@ -199,6 +199,24 @@ def test_agent_socket_masked_in_a_shared_tmp(home):
     assert ("/dev/null", "/run/user/1000/gcr/ssh") not in _binds(plan, "--ro-bind")
 
 
+def test_every_known_agent_socket_is_masked_but_the_shared_one(home):
+    """The service started over `ssh -A` (its inherited agent forwarded
+    under /tmp, which the box carries) while the found agent is gcr's: with
+    the share off neither reaches the box; with it on, only gcr's."""
+    forwarded = "/var/tmp/ssh-abc/agent.1"  # /tmp in production; /var/tmp is these tests' shared scratch
+    gcr = "/run/user/1000/gcr/ssh"
+    plan = build_plan(_inputs(home, ssh_masks=(gcr, forwarded)))
+    assert ("/dev/null", forwarded) in _binds(plan, "--ro-bind")
+    assert "SSH_AUTH_SOCK" in plan["unsetenv"]
+    plan = build_plan(_inputs(home, ssh_auth_sock=forwarded, share_ssh=True, ssh_masks=(gcr, forwarded)))
+    assert ("/dev/null", forwarded) not in _binds(plan, "--ro-bind")
+    assert plan["setenv"]["SSH_AUTH_SOCK"] == forwarded
+    # The shared one is gcr's: the forwarded one is still masked.
+    plan = build_plan(_inputs(home, ssh_auth_sock=gcr, share_ssh=True, ssh_masks=(gcr, forwarded)))
+    assert ("/dev/null", forwarded) in _binds(plan, "--ro-bind")
+    assert (gcr, gcr) in _binds(plan, "--bind-try")
+
+
 def test_sharing_the_ssh_agent_binds_the_socket_and_keeps_the_variable(home):
     sock = "/run/user/1000/keyring/ssh"
     plan = build_plan(_inputs(home, ssh_auth_sock=sock, share_ssh=True))
@@ -991,7 +1009,9 @@ def test_gather_inputs_reads_state_and_the_environment(monkeypatch, tmp_path):
     # The box's agent is the service's resolver's (collins.sshagent: the
     # logged-in session's, what the unsandboxed ptys get), asked at this
     # launch, not whatever this process's SSH_AUTH_SOCK says.
-    monkeypatch.setattr(sandboxplan.sshagent, "_current", lambda: "/tmp/agent.sock")
+    asked = []
+    monkeypatch.setattr(sandboxplan.sshagent, "_current", lambda: asked.append(1) or "/tmp/agent.sock")
+    monkeypatch.setattr(sandboxplan.sshagent, "_masks", lambda: ("/tmp/agent.sock", "/tmp/ssh-x/agent.1"))
     monkeypatch.setenv("SSH_AUTH_SOCK", "/inherited/elsewhere")
     monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(tmp_path / "sbx"))
     monkeypatch.setattr(sandboxplan, "resolved_claude", lambda: ("/opt/claude/bin/claude", "/opt/claude/bin"))
@@ -1013,7 +1033,14 @@ def test_gather_inputs_reads_state_and_the_environment(monkeypatch, tmp_path):
     assert inputs.share_gh is True
     assert inputs.share_ssh is False
     assert inputs.protect_settings is False
-    assert inputs.ssh_auth_sock == "/tmp/agent.sock"
+    # Not shared: the agent is not even asked for, and every socket known
+    # goes to the masks.
+    assert inputs.ssh_auth_sock is None and asked == []
+    assert inputs.ssh_masks == ("/tmp/agent.sock", "/tmp/ssh-x/agent.1")
+    shared = sandboxplan.gather_inputs(
+        str(ws), "com.example.App", _State(grants=[str(other)], sandbox_share_ssh=True), BOX
+    )
+    assert shared.share_ssh is True and shared.ssh_auth_sock == "/tmp/agent.sock" and asked == [1]
     assert inputs.runtime_dir == str(tmp_path / "run")
     assert inputs.sandbox_home == str(tmp_path / "sbx" / BOX / "home")
     # No socket and no config file on this fake instance: neither is bound.
@@ -1435,6 +1462,7 @@ def _host(monkeypatch, tmp_path, home, state, **kw):
     monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(_root(home)))
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
     monkeypatch.setattr(sandboxplan.sshagent, "_current", lambda: None)
+    monkeypatch.setattr(sandboxplan.sshagent, "_masks", lambda: ())
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.setattr(sandboxplan, "resolved_claude", lambda: None)
     monkeypatch.setattr(sandboxplan.shutil, "which", lambda name, **_: None)

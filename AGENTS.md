@@ -90,8 +90,11 @@ variables are protected, and the service's own leading `PATH` entries stay
 first), finds the logged-in session's ssh agent (`collins/sshagent.py`:
 an rc's `SSH_AUTH_SOCK`, the systemd user manager's, the inherited one,
 the runtime dir's well-known sockets; only a live socket of this uid,
-one holding a key first; looked for again at every spawn and every
-60 s, set on `os.environ` for the service's own git and `gh` runs and
+one holding a key first, an rc's outright; looked for again on a
+thread after every spawn and every 60 s, probing only when something
+moved or every 10 min, `current()` never blocking on the main loop),
+set on `os.environ` for the service's own git and `gh` runs (and on
+`git.run`'s named environments, `gitfeed._environment`) and
 on every unsandboxed spawn's environment, never a sandboxed one's: a
 box gets it only through its plan, with `sandbox_share_ssh` on),
 builds `ServiceCore`, finds or starts **the keeper** and adopts

@@ -70,7 +70,7 @@ from urllib.parse import parse_qs
 
 from gi.repository import Gio, GLib
 
-from .. import diffmodel, gitfiles, gitinfo, gitloads, gitops, gitpatch
+from .. import diffmodel, gitfiles, gitinfo, gitloads, gitops, gitpatch, sshagent
 from ..api import protocol
 from . import files
 
@@ -261,6 +261,10 @@ class GitFeed:
         if name == protocol.GIT_ENV_DEFAULT:
             return None
         base = dict(self.core._environment()) if hasattr(self.core, "_environment") else dict(os.environ)
+        # The logged-in session's ssh agent, as GIT_ENV_DEFAULT's env=None
+        # run gets it through os.environ: the session environment is the
+        # start-up snapshot (collins.sshagent; thread-safe, never blocks).
+        sshagent.apply(base, sshagent.current_socket())
         if name == protocol.GIT_ENV_NO_EDITOR:
             return gitops.no_editor_env(base)
         if name == protocol.GIT_ENV_NO_PROMPT:

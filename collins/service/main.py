@@ -594,7 +594,7 @@ class Service:
         # What a sandbox with `sandbox_share_ssh` on binds (resolved at the
         # box's launch, like any spawn's); thread-safe, unlike
         # `_agent_socket`, which writes os.environ.
-        sshagent.set_current(self.agent.current)
+        sshagent.set_current(self.agent.current, self.agent.masks)
         log.info("ssh agent: %s", f"{self.agent.path} ({self.agent.source})" if self.agent.path else "none")
         self.core = ServiceCore.with_state(
             environment=lambda: dict(self.environment), agent_socket=self._agent_socket, app_id=app_id
@@ -652,8 +652,9 @@ class Service:
 
     def _agent_socket(self) -> str | None:
         """The agent an unsandboxed spawn gets: the last choice while it
-        is still a socket of ours, else looked for on the spot; then a
-        look on a thread, so a moved socket reaches the next one."""
+        is still a socket of ours, else none (never a blocking look on the
+        main loop); then a look on a thread, so a moved socket reaches the
+        next one."""
         path = self.agent.current()
         if os.environ.get(sshagent.VAR) != path:
             self._set_process_agent(path)

@@ -2742,7 +2742,7 @@ class ServiceCore:
                 "shell",
                 argv,
                 cwd,
-                self._spawn_env(),
+                self._spawn_env(sandboxed=sandboxed),
                 session=session.session_id,
                 box=box,
                 plan=plan,

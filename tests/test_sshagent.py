@@ -161,12 +161,79 @@ def test_current_keeps_a_live_choice_and_looks_again_when_it_went(short_dir):
     assert resolver.current() == first.path
     assert len(looks) == 1  # a live choice is not looked for again
     # The agent restarted elsewhere (a new login): the old path is gone.
+    # `current` never blocks to look (it runs on the main loop): none
+    # until a refresh, which finds the new one.
     first.close()
     os.unlink(first.path)
     second = FakeAgent(os.path.join(short_dir, "second"))
     target[0] = second.path
+    assert resolver.current() is None
+    assert len(looks) == 1
+    assert resolver.resolve(only_on_change=True) == second.path
     assert resolver.current() == second.path
     second.close()
+
+
+def test_a_refresh_probes_only_when_something_moved(short_dir, monkeypatch):
+    agent = FakeAgent(os.path.join(short_dir, "a"))
+    target = [agent.path]
+    probes = []
+
+    def probe(path):
+        probes.append(path)
+        return sshagent.usable(path)
+
+    resolver = sshagent.AgentResolver(
+        inherited=None, runtime_dir="", manager=lambda: target[0], is_usable=probe
+    )
+    assert resolver.resolve() == agent.path
+    assert len(probes) == 1
+    # Same candidates, a live choice: kept with no probe (a socket-activated
+    # agent is not woken every tick).
+    assert resolver.resolve(only_on_change=True) == agent.path
+    assert len(probes) == 1
+    # ... until FULL_PROBE_S has passed.
+    monkeypatch.setattr(sshagent, "FULL_PROBE_S", 0.0)
+    assert resolver.resolve(only_on_change=True) == agent.path
+    assert len(probes) == 2
+    monkeypatch.setattr(sshagent, "FULL_PROBE_S", 600.0)
+    # The manager's value moved: probed again.
+    other = FakeAgent(os.path.join(short_dir, "b"))
+    target[0] = other.path
+    assert resolver.resolve(only_on_change=True) == other.path
+    assert len(probes) == 3
+    # No choice at all: always probed (a socket may have appeared).
+    none = sshagent.AgentResolver(inherited=None, runtime_dir="", manager=lambda: None, is_usable=probe)
+    none.resolve()
+    assert none.resolve(only_on_change=True) is None
+    agent.close()
+    other.close()
+
+
+def test_the_rcs_choice_wins_while_it_answers(short_dir):
+    keyed = FakeAgent(os.path.join(short_dir, "keyed"), keys=2)
+    locked = FakeAgent(os.path.join(short_dir, "locked"), keys=0)
+    resolver = sshagent.AgentResolver(
+        inherited=None, shell_set=locked.path, runtime_dir="", manager=lambda: keyed.path
+    )
+    assert resolver.resolve() == locked.path and resolver.source == "shell"
+    locked.close()
+    os.unlink(locked.path)
+    assert resolver.resolve() == keyed.path and resolver.source == "systemd"
+    keyed.close()
+
+
+def test_masks_are_the_live_candidates(short_dir):
+    a = FakeAgent(os.path.join(short_dir, "a"))
+    b = FakeAgent(os.path.join(short_dir, "b"))
+    resolver = sshagent.AgentResolver(inherited=b.path, runtime_dir="", manager=lambda: a.path)
+    assert resolver.masks() == ()  # nothing looked at yet
+    resolver.resolve()
+    assert resolver.masks() == (a.path, b.path)
+    b.close()
+    os.unlink(b.path)
+    assert resolver.masks() == (a.path,)
+    a.close()
 
 
 def test_refresh_posts_only_a_change(short_dir):
@@ -200,10 +267,36 @@ def test_current_socket_asks_the_services_resolver(short_dir, monkeypatch):
     assert sshagent.current_socket() == agent.path
     monkeypatch.setenv("SSH_AUTH_SOCK", os.path.join(short_dir, "missing"))
     assert sshagent.current_socket() is None
-    sshagent.set_current(lambda: "/from/the/resolver")
+    monkeypatch.setattr(sshagent, "INHERITED", agent.path)
+    assert sshagent.mask_sockets() == (agent.path,)
+    sshagent.set_current(lambda: "/from/the/resolver", lambda: ("/m",))
     assert sshagent.current_socket() == "/from/the/resolver"
+    assert sshagent.mask_sockets() == ("/m",)
     sshagent.set_current(None)
     agent.close()
+
+
+def test_the_services_agent_upkeep(monkeypatch):
+    """`Service._agent_socket` (every unsandboxed spawn): the resolver's
+    current choice, os.environ kept in step for the service's own git and
+    gh runs, and a refresh kicked; `_agent_changed` lands a moved choice."""
+    import types
+
+    from collins.service import main
+
+    kicked = []
+    fake = types.SimpleNamespace(
+        agent=types.SimpleNamespace(current=lambda: "/run/user/1000/gcr/ssh"),
+        _set_process_agent=main.Service._set_process_agent,
+        _refresh_agent=lambda: kicked.append(1),
+    )
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    assert main.Service._agent_socket(fake) == "/run/user/1000/gcr/ssh"
+    assert os.environ["SSH_AUTH_SOCK"] == "/run/user/1000/gcr/ssh" and kicked == [1]
+    main.Service._agent_changed(fake, None)
+    assert "SSH_AUTH_SOCK" not in os.environ
+    main.Service._agent_changed(fake, "/run/user/1000/keyring/ssh")
+    assert os.environ["SSH_AUTH_SOCK"] == "/run/user/1000/keyring/ssh"
 
 
 def test_apply_sets_or_takes_out():
