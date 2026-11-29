@@ -7,7 +7,8 @@
 """The families: one short check per family the server claims.
 
 `git`: `git.info` and a builder on a scratch repository. `files`: a read,
-a write, a `stale` write and the chunked round trip under a session's
+a write, a `stale` write, `fs.stat`'s `empty` of a folder with an entry
+and of one without, and the chunked round trip under a session's
 directory. `prs`: skipped unless `--with-gh`. `sandbox`: a clean refusal
 of what does not exist. `tools`: the blob and upload endpoints. `jobs`: an
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
@@ -134,6 +135,7 @@ def check_files(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     reply = client.call("fs.list", path=directory, hidden=False, root=directory)
     if not reply.ok or not any(e.get("name") == "kit.txt" for e in reply.get("entries", [])):
         raise CheckFailed(f"fs.list of the directory: {reply.describe()}")
+    check_stat_empty(client, directory, notes)
     reply = client.call("fs.list", path=os.path.join(directory, "kit-missing"), hidden=False, root=directory)
     if reply.ok or reply.error != "gone" or reply.msgid != run.p.FOLDER_GONE_MSGID:
         raise CheckFailed(
@@ -143,6 +145,47 @@ def check_files(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     notes.append(
         "the chunked round trip under the session's directory" + (" (local)" if client.local_proved else "")
     )
+
+
+def check_stat_empty(client: apiclient.Client, directory: str, notes: list[str]) -> None:
+    """`fs.stat`'s `empty` (the API page, under The local proof), asked
+    with `check_empty`: false for a folder that holds an entry (the
+    directory, which holds kit.txt now), true for one that holds none,
+    absent for a file, for nothing at all, and when not asked. A server may
+    leave `empty` out altogether (one that predates it): noted, not
+    failed."""
+    full = client.call("fs.stat", path=directory, check_empty=True)
+    if not full.ok:
+        raise CheckFailed(f"fs.stat of the directory: {full.describe()}")
+    if "empty" not in full.fields:
+        notes.append("fs.stat answers no `empty`: a server that predates it")
+        return
+    if full.get("empty") is not False:
+        raise CheckFailed(f"fs.stat of a folder holding kit.txt: {full.describe()}, expected `empty: false`")
+    folder = os.path.join(directory, "kit-empty")
+    made = client.call("fs.mkdir", path=folder, root=directory)
+    if not made.ok:
+        raise CheckFailed(f"fs.mkdir of an empty folder: {made.describe()}")
+    reply = client.call("fs.stat", path=folder, check_empty=True)
+    if not reply.ok or reply.get("empty") is not True:
+        raise CheckFailed(f"fs.stat of an empty folder: {reply.describe()}, expected `empty: true`")
+    hidden = os.path.join(folder, ".kit-hidden")
+    if not client.call("fs.write", path=hidden, text="", expect_mtime=None).ok:
+        raise CheckFailed("fs.write of a dotted file in the empty folder")
+    reply = client.call("fs.stat", path=folder, check_empty=True)
+    if not reply.ok or reply.get("empty") is not False:
+        raise CheckFailed(
+            f"fs.stat of a folder holding only a dotted file: {reply.describe()}, expected `empty: false`"
+        )
+    unasked = client.call("fs.stat", path=folder)
+    if not unasked.ok or "empty" in unasked.fields:
+        raise CheckFailed(
+            f"fs.stat of a folder without check_empty: {unasked.describe()}, expected no `empty`"
+        )
+    for path, what in ((hidden, "a file"), (os.path.join(directory, "kit-missing"), "a missing path")):
+        reply = client.call("fs.stat", path=path, check_empty=True)
+        if not reply.ok or "empty" in reply.fields:
+            raise CheckFailed(f"fs.stat of {what}: {reply.describe()}, expected no `empty`")
 
 
 def check_prs(run: Run, client: apiclient.Client, notes: list[str]) -> None:
@@ -345,7 +388,7 @@ def run_families(run: Run) -> None:
     client.local_proved = prove_local(run, client)
     checks = (
         ("git", "git.info and a builder on a scratch repository", check_git),
-        ("files", "fs.read, fs.write, stale, fs.list, the chunked round trip", check_files),
+        ("files", "fs.read, fs.write, stale, fs.list, fs.stat empty, the chunked round trip", check_files),
         ("prs", "pr.fetch and pr.detail", check_prs),
         ("sandbox", "a clean refusal of what does not exist", check_sandbox),
         ("tools", "GET /api/blob, PUT /api/upload, diff.set-notes, tool-reply", check_tools),

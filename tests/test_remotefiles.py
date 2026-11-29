@@ -195,6 +195,13 @@ def test_stat_list_and_walk_are_their_requests(link):
     link.answers["fs.stat"] = {"kind": "missing", "size": None, "mtime": None, "inside": False}
     assert remotefiles.stat_path("/srv/p/nope") == remotefiles.Stat("missing", None, None, False)
     assert "root" not in link.calls[-1][0]
+    # A folder's `empty`; absent (an older service) or not a bool is unknown.
+    link.answers["fs.stat"] = {"kind": "dir", "size": None, "mtime": 7, "inside": False, "empty": True}
+    assert remotefiles.stat_path("/srv/p").empty is True
+    link.answers["fs.stat"] = {"kind": "dir", "size": None, "mtime": 7, "inside": False}
+    assert remotefiles.stat_path("/srv/p").empty is None
+    link.answers["fs.stat"] = {"kind": "dir", "size": None, "mtime": 7, "inside": False, "empty": 0}
+    assert remotefiles.stat_path("/srv/p").empty is None
     link.answers["fs.list"] = {
         "entries": [
             {"name": "alias", "kind": "symlink", "ignored": False},
@@ -501,3 +508,74 @@ def test_new_dir_is_an_fs_newdir_call(link):
     link.answers["fs.newdir"] = {"path": "/home/svc/new"}
     assert remotefiles.new_dir("~/new") == "/home/svc/new"
     assert link.calls[-1][0] == {"t": "fs.newdir", "path": "~/new"}
+
+
+# -- the clone dialog's destination probes ------------------------------------------
+
+
+def test_clone_probes_read_empty_off_the_stat(link):
+    """`remotefiles.StatProbes`: one `fs.stat` (asking `check_empty`) per
+    path, and a folder's `empty` comes off that reply with no second
+    request."""
+    from collins import clonerepo
+
+    tree = {"/srv/code": True, "/srv/code/taken": False}
+
+    def stat(message):
+        path = message["path"]
+        if path not in tree:
+            return {"kind": "missing", "size": None, "mtime": None, "inside": False}
+        return {"kind": "dir", "size": None, "mtime": 1, "inside": False, "empty": tree[path]}
+
+    link.answers["fs.stat"] = stat
+    source = clonerepo.CloneSource(clonerepo.GIT, "file:///x", "taken")
+    probes = remotefiles.StatProbes("/srv/code/taken", timeout=3.0)
+    dest = clonerepo.destination("/srv/code", source)
+    status = clonerepo.destination_status("/srv/code", dest, kind_of=probes.kind_of, is_empty=probes.is_empty)
+    assert status == clonerepo.EXISTS
+    assert [call[0]["t"] for call in link.calls] == ["fs.stat"]
+    assert link.calls[0] == ({"t": "fs.stat", "path": "/srv/code/taken", "check_empty": True}, 3.0)
+
+
+def test_clone_probes_fall_back_to_dirs_on_an_older_service(link):
+    """A service whose `fs.stat` has no `empty` is asked `fs.dirs`, which
+    sees subfolders only."""
+    link.answers["fs.stat"] = {"kind": "dir", "size": None, "mtime": 1, "inside": False}
+    link.answers["fs.dirs"] = {"path": "/srv/code/x", "entries": [], "truncated": False}
+    probes = remotefiles.StatProbes("/srv/code/x")
+    assert probes.kind_of("/srv/code/x") == "dir"
+    assert probes.is_empty("/srv/code/x") is True
+    assert link.calls[-1][0] == {"t": "fs.dirs", "path": "/srv/code/x", "hidden": True}
+    link.answers["fs.dirs"] = {"path": "/srv/code/x", "entries": [{"name": "sub"}], "truncated": False}
+    assert probes.is_empty("/srv/code/x") is False
+
+
+def test_clone_probes_ask_empty_of_the_destination_alone(link):
+    """The folders the walk climbs through are stat'ed without
+    `check_empty`: only the destination's emptiness is read."""
+    from collins import clonerepo
+
+    def stat(message):
+        if message["path"] == "/srv":
+            return {"kind": "dir", "size": None, "mtime": 1, "inside": False}
+        return {"kind": "missing", "size": None, "mtime": None, "inside": False}
+
+    link.answers["fs.stat"] = stat
+    dest = clonerepo.destination("/srv/a", clonerepo.CloneSource(clonerepo.GIT, "file:///x", "new"))
+    probes = remotefiles.StatProbes(str(dest))
+    status = clonerepo.destination_status("/srv/a", dest, kind_of=probes.kind_of, is_empty=probes.is_empty)
+    assert status == clonerepo.CREATES_PARENT
+    asked = [(call[0]["path"], call[0].get("check_empty", False)) for call in link.calls]
+    assert asked == [("/srv/a/new", True), ("/srv/a", False), ("/srv", False)]
+
+
+def test_clone_probes_let_a_refused_fallback_through(link):
+    """A folder the service cannot list has no `empty`, and its `fs.dirs`
+    is refused: the refusal reaches the caller, which shows UNCHECKED."""
+    link.answers["fs.stat"] = {"kind": "dir", "size": None, "mtime": 1, "inside": False}
+    link.answers["fs.dirs"] = RequestRefused(protocol.ERROR_FAILED, "Couldn't read the folder: {error}", {})
+    probes = remotefiles.StatProbes("/srv/locked")
+    assert probes.kind_of("/srv/locked") == "dir"
+    with pytest.raises(RequestRefused) as refused:
+        probes.is_empty("/srv/locked")
+    assert refused.value.error == protocol.ERROR_FAILED

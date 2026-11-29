@@ -184,7 +184,7 @@ def selected(dialog) -> str | None:
 
 def await_destination(dialog, timeout_s: float = 10.0) -> None:
     """Run the main loop until the destination check has landed: the
-    dialog asks the service (`fs.stat`, `fs.dirs`) a beat after the last
+    dialog asks the service (`fs.stat` with `check_empty`) a beat after the last
     change, off the main loop, and Clone waits for the answer."""
     settle()
     context = GLib.MainContext.default()
@@ -301,8 +301,11 @@ def step_filter() -> None:
     check("Clone is live", dialog._clone_btn.get_sensitive())
 
     # Something already there: git would refuse, so Clone is off. The
-    # service is asked (`fs.dirs` sees subfolders, so the taken folder holds one).
-    os.makedirs(f"{CODE}/dots/sub")
+    # service is asked (`fs.stat`'s `empty`): a folder holding only a file
+    # is taken as surely as one holding a folder.
+    os.makedirs(f"{CODE}/dots")
+    with open(f"{CODE}/dots/file", "w", encoding="utf-8") as fh:
+        fh.write("x")
     type_into(dialog, "dots")
     check("a taken destination turns Clone off", not dialog._clone_btn.get_sensitive())
     check(

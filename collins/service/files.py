@@ -599,12 +599,15 @@ def expand_home(path: str) -> str:
     return path
 
 
-def stat_path(path: str) -> dict:
+def stat_path(path: str, check_empty: bool = False) -> dict:
     """`fs.stat`'s kind, size and mtime of *path* (a worker thread). The
     kind follows a symlink to what it names (`file`, `dir`, `other`);
     `symlink` is a link that names nothing (dangling, a loop), `missing`
     nothing at all. The size is a file's, the mtime anything's that is
-    there (microseconds, `mtime_us`)."""
+    there (microseconds, `mtime_us`). With *check_empty* a folder also
+    says whether it holds any entry (`empty`, dotted names counted; left
+    out when the folder cannot be read): the clone dialog's "is the
+    destination free", asked for alone so no other stat reads a folder."""
     try:
         st = os.stat(path)
     except OSError:
@@ -615,8 +618,17 @@ def stat_path(path: str) -> dict:
         return {"kind": "symlink" if linked else "missing", "size": None, "mtime": None}
     if stat_mod.S_ISREG(st.st_mode):
         return {"kind": "file", "size": st.st_size, "mtime": mtime_us(st)}
-    kind = "dir" if stat_mod.S_ISDIR(st.st_mode) else "other"
-    return {"kind": kind, "size": None, "mtime": mtime_us(st)}
+    if not stat_mod.S_ISDIR(st.st_mode):
+        return {"kind": "other", "size": None, "mtime": mtime_us(st)}
+    fields = {"kind": "dir", "size": None, "mtime": mtime_us(st)}
+    if not check_empty:
+        return fields
+    try:
+        with os.scandir(path) as entries:
+            fields["empty"] = next(entries, None) is None
+    except OSError:
+        pass  # a folder that cannot be read: whether it is empty is unknown
+    return fields
 
 
 def source_confinement(conf: Confinement) -> Callable[[str], bool]:
@@ -1002,9 +1014,10 @@ class Files:
             return path
         root = message.get("root")
         inside_of = [root] if isinstance(root, str) and os.path.isabs(root) else roots(self.core)
+        check_empty = message.get("check_empty") is True
 
         def work() -> dict:
-            fields = stat_path(path)
+            fields = stat_path(path, check_empty)
             inside = fields["kind"] != "missing" and any(is_inside(r, path) for r in inside_of)
             return protocol.reply(message.id, inside=inside, path=path, **fields)
 
