@@ -242,7 +242,7 @@ def step_layout() -> bool:
 
 def step_save() -> bool:
     entry, button = state["entry"], state["button"]
-    entry.set_text("tpush 'unterminated")
+    entry.set_text("notifier 'unterminated")
     settle()
     check("a text shlex cannot split wears the error style", entry.has_css_class("error"))
     check("and Send test is insensitive", not button.get_sensitive())
@@ -313,7 +313,7 @@ def step_search() -> bool:
     entry = dialog._search_entry
     for query, expected in (
         ("ntfy", ["Notification command", ""]),
-        ("pushover", ["Notification command", ""]),
+        ("webhook", ["Notification command", ""]),
     ):
         entry.set_text(query)
         dialog._apply_filter()
