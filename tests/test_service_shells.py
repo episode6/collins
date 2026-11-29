@@ -122,7 +122,8 @@ def test_the_found_ssh_agent_reaches_every_shell_but_a_sandboxed_one(tmp_path, r
     """The logged-in session's agent (collins.sshagent) is every
     unsandboxed shell's SSH_AUTH_SOCK, replacing a dead inherited one, and
     is looked for at each spawn; a sandboxed shell's environment is the
-    service's own as it was, so the found agent never reaches a box."""
+    service's own as it was, so the found agent reaches a box only through
+    its plan, with sandbox_share_ssh on (test_sandboxplan pins that)."""
     bare = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SSH_AUTH_SOCK": "/inherited/dead"}
     found = ["/run/user/1000/gcr/ssh"]
     asked = []

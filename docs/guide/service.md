@@ -360,11 +360,13 @@ somewhere else) the next terminal gets the new socket. A terminal already
 running keeps the path it started with. `--check` prints an `ssh agent:`
 line saying which it found.
 
-Sandboxed sessions and sandboxed panel shells deliberately go without it:
-an agent in the box could authenticate as you. Their environment is the
-one the service was started with, and the box scrubs `SSH_AUTH_SOCK`
-unless *Share SSH agent* (Preferences → Sandbox) is on, which shares only
-the agent the service process was started with, never the one found here.
+Sandboxed sessions and sandboxed panel shells go without it by default,
+since an agent in the box could authenticate as you: the box scrubs
+`SSH_AUTH_SOCK`. Turn on *Share SSH agent* (Preferences → Sandbox) and the
+same agent, looked for again at the box's launch, has its socket file bound
+into the box and `SSH_AUTH_SOCK` set to it there. If none is found, nothing
+is bound. A sandboxed terminal's own environment never carries the
+variable either way: it gets the agent only through the box.
 
 ## Logging
 

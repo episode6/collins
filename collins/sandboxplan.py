@@ -1124,7 +1124,9 @@ def build_plan(inputs: Inputs) -> dict:
         "version": PLAN_VERSION,
         "bwrap_args": plan.args,
         "unsetenv": unsetenv,
-        "setenv": {"HOME": home},
+        # A shared agent's variable set here, not inherited: a sandboxed
+        # pty's own environment never carries the service's agent.
+        "setenv": {"HOME": home, **({"SSH_AUTH_SOCK": ssh_sock} if inputs.share_ssh and ssh_sock else {})},
         # sandboxrun reads the token off the host with `gh auth token` and
         # hands it in as GH_TOKEN over the args fd: never on disk, never
         # on the typed command line.
@@ -1378,10 +1380,10 @@ def gather_inputs(
         grants=grants,
         share_gh=bool(state.get_setting("sandbox_share_gh")),
         share_ssh=bool(state.get_setting("sandbox_share_ssh")),
-        # Only what the service process was started with, never the agent
-        # it found for its unsandboxed ptys (collins.sshagent): that one
-        # stays out of every box.
-        ssh_auth_sock=sshagent.INHERITED,
+        # The logged-in session's agent the service hands its unsandboxed
+        # ptys (collins.sshagent), resolved at this launch: bound in only
+        # with sandbox_share_ssh on, masked when a grant would carry it in.
+        ssh_auth_sock=sshagent.current_socket(),
         docker_host=os.environ.get("DOCKER_HOST") or None,
         protect_settings=not bool(state.get_setting("sandbox_settings_editable")),
         protected=protected_paths(app_id),

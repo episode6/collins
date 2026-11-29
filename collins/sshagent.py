@@ -46,10 +46,12 @@ from collections.abc import Callable, Sequence
 VAR = "SSH_AUTH_SOCK"
 
 # What the service process was started with, read once at import (before
-# the service sets its own copy): the only agent a sandbox's own opt-in
-# (`sandbox_share_ssh`) may bind, so the agent found here never reaches a
-# box (`sandboxplan.gather_inputs`).
+# the service sets its own copy): the resolver's third candidate.
 INHERITED: str | None = os.environ.get(VAR) or None
+
+# The running service's `AgentResolver.current` (`set_current`), what
+# `current_socket` answers with; None in any other process.
+_current: Callable[[], str | None] | None = None
 
 CONNECT_TIMEOUT_S = 0.5
 MANAGER_TIMEOUT_S = 2.0
@@ -186,6 +188,24 @@ def apply(env: dict[str, str], path: str | None) -> dict[str, str]:
     else:
         env.pop(VAR, None)
     return env
+
+
+def set_current(fn: Callable[[], str | None] | None) -> None:
+    """Make *fn* (the service's `AgentResolver.current`) what
+    `current_socket` asks."""
+    global _current
+    _current = fn
+
+
+def current_socket() -> str | None:
+    """The agent the service hands on now: its resolver's, else (no
+    service in this process) this process's own ``SSH_AUTH_SOCK`` while
+    it is a socket of this uid. What a sandbox shares when its
+    ``sandbox_share_ssh`` is on (`sandboxplan.gather_inputs`)."""
+    if _current is not None:
+        return _current()
+    path = os.environ.get(VAR)
+    return path if owned_socket(path) else None
 
 
 class AgentResolver:

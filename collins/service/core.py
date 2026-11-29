@@ -1008,9 +1008,10 @@ class ServiceCore:
         e2e probe's flag (D27: a child never sees it, so a check's agent
         shell cannot tell it runs under a probing service), with the
         logged-in session's ssh agent as ``SSH_AUTH_SOCK`` unless the pty
-        is *sandboxed*: a box never gets the agent the service found
-        (only what the service inherited, and only behind the sandbox's
-        own opt-in, `sandbox_share_ssh`)."""
+        is *sandboxed*: a box's agent, when its `sandbox_share_ssh` is on,
+        goes in through the plan (the socket bound, the variable set by
+        bwrap: `sandboxplan.build_plan`), never through this
+        environment."""
         env = dict(self._environment())
         for name in SPAWN_ENV_STRIPPED:
             env.pop(name, None)

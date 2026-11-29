@@ -192,6 +192,20 @@ def test_refresh_posts_only_a_change(short_dir):
     agent.close()
 
 
+def test_current_socket_asks_the_services_resolver(short_dir, monkeypatch):
+    agent = FakeAgent(os.path.join(short_dir, "a"))
+    monkeypatch.setattr(sshagent, "_current", None)
+    # No service in this process: its own variable, while it is ours.
+    monkeypatch.setenv("SSH_AUTH_SOCK", agent.path)
+    assert sshagent.current_socket() == agent.path
+    monkeypatch.setenv("SSH_AUTH_SOCK", os.path.join(short_dir, "missing"))
+    assert sshagent.current_socket() is None
+    sshagent.set_current(lambda: "/from/the/resolver")
+    assert sshagent.current_socket() == "/from/the/resolver"
+    sshagent.set_current(None)
+    agent.close()
+
+
 def test_apply_sets_or_takes_out():
     assert sshagent.apply({"A": "1"}, "/s") == {"A": "1", "SSH_AUTH_SOCK": "/s"}
     assert sshagent.apply({"SSH_AUTH_SOCK": "/dead"}, None) == {}

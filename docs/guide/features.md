@@ -1449,9 +1449,9 @@ flipped the switch is refused if it calls it anyway.
   exactly like the worktree pair. Two preferences hand things over: *Share
   GitHub CLI login* (your token goes in as `GH_TOKEN`; without it `gh` is
   logged out and HTTPS pushes fail) and *Share SSH agent* (the agent inside
-  can push as you, signing with keys it never sees; only the agent the
-  service was started with, never the logged-in session's agent the
-  service finds for its unsandboxed terminals, which a box never gets). *Tools a sandboxed
+  can push as you, signing with keys it never sees: the agent of your
+  login session, the same one the service's unsandboxed terminals get; off
+  by default). *Tools a sandboxed
   session may call* holds a switch per session tool: the default for
   every sandboxed session that has no switch of its own for that tool,
   running ones included. A row is greyed, and says so, while its tool is

@@ -93,7 +93,7 @@ the runtime dir's well-known sockets; only a live socket of this uid,
 one holding a key first; looked for again at every spawn and every
 60 s, set on `os.environ` for the service's own git and `gh` runs and
 on every unsandboxed spawn's environment, never a sandboxed one's: a
-box gets no agent but the inherited one behind `sandbox_share_ssh`),
+box gets it only through its plan, with `sandbox_share_ssh` on),
 builds `ServiceCore`, finds or starts **the keeper** and adopts
 the ptys it held across the last stop, then starts
 the store, tracker, sandbox host (which re-holds every adopted box and

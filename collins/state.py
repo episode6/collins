@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-15. Full change history: git log for this file.
+# fork. Last modified: 2026-11-28. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -172,9 +172,10 @@ DEFAULT_SETTINGS = {
     # by sandboxrun. Off, gh inside is logged out and HTTPS pushes through
     # gh's credential helper fail. Read by sandboxplan.gather_inputs.
     "sandbox_share_gh": False,
-    # Share the SSH agent with sandboxed sessions: the SSH_AUTH_SOCK socket
-    # file is bound in and the variable survives the scrub, so ssh inside
-    # signs with keys the box never sees. Read by sandboxplan.gather_inputs.
+    # Share the SSH agent with sandboxed sessions: the logged-in session's
+    # agent socket (collins.sshagent, the one unsandboxed ptys get) is
+    # bound in and SSH_AUTH_SOCK set to it, so ssh inside signs with keys
+    # the box never sees. Read by sandboxplan.gather_inputs.
     "sandbox_share_ssh": False,
     # Let sandboxed sessions write what the host's other sessions and
     # commands run: ~/.claude/settings.json (and settings.local.json, the

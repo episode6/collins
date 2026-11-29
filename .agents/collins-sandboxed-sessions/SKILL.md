@@ -64,11 +64,12 @@ directory), the workspace and the enclosing repository's `.git` and
 to its worktree the workspace and `.claude` read-only and the worktree
 on top, below), grants, the two shares
 (the SSH share binds the `SSH_AUTH_SOCK` *file*, never its directory — the
-keyring's control socket sits beside it; the socket is `sshagent.INHERITED`,
-what the service process was started with, never the logged-in session's
-agent `collins/sshagent.py` finds for the unsandboxed ptys, and a sandboxed
-spawn's environment never gets that one either: `ServiceCore._spawn_env(
-sandboxed=True)`), then the masks, then the pins
+keyring's control socket sits beside it; the socket is
+`sshagent.current_socket()` at the launch, the logged-in session's agent
+the service's resolver hands the unsandboxed ptys, and with the share on
+the plan's `setenv` carries `SSH_AUTH_SOCK` to it, since a sandboxed
+spawn's own environment never has the service's agent:
+`ServiceCore._spawn_env(sandboxed=True)`), then the masks, then the pins
 over what the host runs later, all on one switch (`protect_settings`, the
 inverse of `sandbox_settings_editable`): `settings.json` /
 `settings.local.json` (`PROTECTED_SETTINGS`), `~/.claude/plugins`,

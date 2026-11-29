@@ -46,7 +46,8 @@ downloads of each version, see the
   session (the systemd user manager's, gcr's, an rc's), hands it to every
   agent session, panel shell and its own git and `gh` runs, looks again at
   every spawn, and never hands on a socket that is dead or not yours.
-  Sandboxed sessions still go without it. `collins-service --check` has
+  Sandboxed sessions go without it unless *Share SSH agent* is on, which
+  now shares this same agent. `collins-service --check` has
   an `ssh agent:` line.
 
 - **New worktrees start from the remote's default branch, as it is now.**

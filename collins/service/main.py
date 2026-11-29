@@ -530,7 +530,10 @@ def check(app_id: str, out=sys.stdout) -> int:
         missing += 1
     agent = sshagent.AgentResolver(shell_set=capture.environment.get(sshagent.VAR))
     if agent.resolve():
-        print(f"ssh agent:    {agent.path} (from {agent.source}; sandboxed sessions go without)", file=out)
+        print(
+            f"ssh agent:    {agent.path} (from {agent.source}; a sandbox gets it with Share SSH agent on)",
+            file=out,
+        )
     else:
         print("ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)", file=out)
     bwrap = shutil.which("bwrap", path=env.get("PATH"))
@@ -588,6 +591,10 @@ class Service:
         # the login that started it.
         self.agent = sshagent.AgentResolver(shell_set=captured.get(sshagent.VAR))
         self._set_process_agent(self.agent.resolve())
+        # What a sandbox with `sandbox_share_ssh` on binds (resolved at the
+        # box's launch, like any spawn's); thread-safe, unlike
+        # `_agent_socket`, which writes os.environ.
+        sshagent.set_current(self.agent.current)
         log.info("ssh agent: %s", f"{self.agent.path} ({self.agent.source})" if self.agent.path else "none")
         self.core = ServiceCore.with_state(
             environment=lambda: dict(self.environment), agent_socket=self._agent_socket, app_id=app_id
