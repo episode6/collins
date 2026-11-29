@@ -590,7 +590,7 @@ def tools() -> bool:
     chip = caller._sandbox_chip
     chip._rebuild()
     texts = labels(chip._content)
-    check("the chip counts the tools, folded away", "Session tools: 6 of 13 on" in texts, texts)
+    check("the chip counts the tools, folded away", f"Session tools: {len(OFFERED)} of {len(mcptools.TOOLS)} on" in texts, texts)
     check("…with no check on show until it is unfolded", buttons_of(chip._content, Gtk.CheckButton) == [])
     # An expander holds its child only while it is open.
     chip._tools_expanded = True

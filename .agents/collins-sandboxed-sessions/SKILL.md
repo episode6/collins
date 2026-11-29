@@ -1109,7 +1109,7 @@ nothing opened, an argument claiming otherwise a schema error, a switch
 in the chip reaching one box, the global switch winning, a default
 moving the boxes without a switch of their own, the sibling denied what
 its parent was, the fork copying its origin's, and a session of a
-project pinned unsandboxed offered all thirteen. The rules themselves
+project pinned unsandboxed offered all fourteen. The rules themselves
 are in `tests/test_mcptools.py`, the state in `tests/test_state.py`, the
 host in `tests/test_sandboxplan.py`. Any
 probe or e2e run needs a fresh `COLLINS_APP_ID` and

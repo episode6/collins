@@ -190,7 +190,8 @@ DEVICE = frozenset(
         # something of this device's own: a web or mail address, or a file
         # this device has. `copylabel.open_uri` opens GitHub, the releases
         # page and the `gh` install page; `terminal._launch_web` a clicked
-        # http(s) or mailto link (any other scheme is `_launch_local_uri`,
+        # http(s) or mailto link, `ToolClient.open_in_browser` the http(s)
+        # page a session's open_in_browser call named (any other scheme is `_launch_local_uri`,
         # below: PR-3.0 item 8). The attachments panel's `_launch` and
         # `_launch_default` and the lightbox's Open With… hand an app the
         # path their callers chose: this device's cached copy (D51, a
@@ -200,6 +201,7 @@ DEVICE = frozenset(
         # `lightbox.show_image`) and which is then a file on this device.
         "copylabel:open_uri:UriLauncher.new",
         "terminal:_launch_web:UriLauncher.new",
+        "toolclient:ToolClient.open_in_browser:UriLauncher.new",
         "attachpanel:AttachmentsView._launch:FileLauncher.new",
         "attachpanel:AttachmentsView._launch_default:FileLauncher.new",
         "lightbox:ImageLightbox._on_open_with_clicked:FileLauncher.new",

@@ -20,7 +20,7 @@ description: >-
 
 Every session Collins starts gets `--mcp-config <file>` naming one stdio
 server, `python3 -m collins.mcp_shim`, so the agent sees a `collins` server in
-`/mcp` with the tools the user left on. Thirteen tools today; each has an
+`/mcp` with the tools the user left on. Fourteen tools today; each has an
 on/off switch in Preferences → Built-in MCP tools (`mcp_tool_<name>`, derived
 from the tool table by `mcptools.default_tool_settings()` so a new tool can't
 ship without a switch). **A sandboxed session is offered six of them by
@@ -418,6 +418,26 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   (`inherited_permission_mode(..., sandboxed=True)`); otherwise it is
   refused; the trust dialog becomes a refusal. See
   `collins-sandboxed-sessions`.
+- `open_in_browser` — an http(s) URL in the **client's** default browser
+  (`Gtk.UriLauncher` over the tab's window: a DEVICE launcher site, not a
+  local extra, since a web address names nothing of the service's
+  machine). The URL is held to `mcptools.browser_url_refusal` on the
+  service (`SessionTools._ui_open_in_browser`, before any client sees
+  it) and again in `ToolClient.open_in_browser`; with no client it is
+  `BROWSER_NEEDS_CLIENT`. The reply waits for the launch and is
+  `mcptools.browser_reply(url, apilink.is_local())`: over ssh it says the
+  browser is on the user's machine, and that a loopback URL went there.
+  A launch a portal's app chooser holds past `BROWSER_CONFIRM_S` (8 s,
+  under the service's 14 s bound) is answered `BROWSER_HANDED_OVER`, so
+  the agent doesn't read the bound's "no answer" as a failure and open
+  it twice; a late failure is only logged. The rule also refuses a
+  backslash (browsers read it as `/`, `urlsplit` doesn't) and any
+  userinfo. A window older than the tool answers its `tool` event with
+  `NOT_FROM_TAB_ERROR` (the name isn't in its table): fail-soft, if
+  misleading, and the same for any tool added after a client was built.
+  Off in a box by default (the host's browser carries the user's logins).
+  `scripts/check_open_in_browser.py` swaps `Gtk.UriLauncher` for a
+  recorder in the check's process, so no browser opens.
 - Every client half is `ToolClient.<name>(found, args, sandboxed)`: the
   third argument is the service's reading of the calling session
   (`run_tool_call`'s `is_sandboxed=lambda session: session.sandboxed`,

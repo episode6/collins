@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-23. Full change history: git log for this file.
+fork. Last modified: 2026-11-29. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -38,6 +38,13 @@ downloads of each version, see the
 
 ### v0.1.5 — UNRELEASED
 
+- **Sessions can open a web page for you.** A new session tool,
+  `open_in_browser`, opens an `http(s)` URL in your default browser, on
+  the machine the window runs on — the PR the agent just opened, its dev
+  server, a CI run. Over a remote connection the reply tells the agent the
+  browser is on another machine (and that a `localhost` URL went to
+  yours). It has its own switch in Preferences → *Built-in MCP tools*, and
+  is off for sandboxed sessions until you switch it on.
 - **Sessions see your ssh agent.** A service started by an ssh login
   with no agent forwarded (the window's remote connection does that), or
   by a unit before the desktop exported its variables, gave its terminals

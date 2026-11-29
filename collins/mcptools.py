@@ -14,6 +14,7 @@ wire constants it shares are mirrored there by hand.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import APP_ID, DEBUG_APP_ID, diffmodel, diffnotes
 from .claudemodels import EFFORT_LEVELS
@@ -44,6 +46,11 @@ DIFF_CONTEXT_PATCH_BYTES = 200_000
 # The most a note's summary or rationale may hold: diffnotes' cap, which
 # annotate_diff's schema below states so the two can't drift apart.
 NOTE_MAX_CHARS = diffnotes.NOTE_MAX_CHARS
+
+# The longest URL open_in_browser takes: well past any page an agent means
+# (a GitHub search, a CI run's log anchor), short of anything a browser or
+# a portal would choke on.
+BROWSER_URL_MAX = 4096
 
 # The tools Collins serves to sessions, in MCP's own tool shape (the app
 # hands these to the shim verbatim for `tools/list`). A tool earns its place
@@ -779,7 +786,124 @@ TOOLS: list[dict] = [
             "additionalProperties": False,
         },
     },
+    {
+        # Opens on the *client's* machine, the one the user sits at, which
+        # need not be the service's (a window connected over ssh): the
+        # description says so, because a localhost URL then names another
+        # machine than the agent's, and the reply says so again when it
+        # can tell (`browser_reply`). http(s) only (`browser_url_refusal`),
+        # checked on the service and again on the client.
+        "name": "open_in_browser",
+        "description": (
+            "Open a web page in the user's default browser, on the machine "
+            "the user is sitting at — which may not be the machine you run "
+            "on (a Collins window can be connected to this session over "
+            "ssh). Reach for it when the user asked to see a page, or when "
+            "a page is the thing to look at next: a pull request you "
+            "opened, a running dev server, a CI run, a rendered report. It "
+            "takes the user's attention away from Collins, so don't open "
+            "pages they didn't ask for or that only you need to read — "
+            "fetch those yourself. Only http and https URLs open. A "
+            "localhost URL reaches the user's machine, not necessarily "
+            "yours; the reply says when the two differ."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": BROWSER_URL_MAX,
+                    "description": "The page to open: a full http:// or https:// URL.",
+                },
+            },
+            "required": ["url"],
+            "additionalProperties": False,
+        },
+    },
 ]
+
+
+# -- open_in_browser -----------------------------------------------------------
+
+
+def browser_url_refusal(url: str) -> str | None:
+    """None when *url* is one open_in_browser opens, else the agent's
+    words for why not: an http or https URL with a host, and nothing in it
+    a launcher could read as a second argument or a second line (no
+    whitespace, no control character). No backslash either (a browser
+    reads it as `/`, `urlsplit` does not, so the two would disagree on the
+    host) and no `user:pass@` (a page the agent names needs none, and it
+    is how a URL disguises its host). Pure, so the service and the client
+    hold a call to one rule."""
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        return "That URL has whitespace or a control character in it; percent-encode it"
+    if "\\" in url:
+        return "That URL has a backslash in it; percent-encode it"
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return f"Not a URL Collins can open: {url}"
+    if parts.scheme.lower() not in ("http", "https"):
+        return "Only http:// and https:// URLs open in the browser"
+    if not host:
+        return f"That URL has no host: {url}"
+    if "@" in parts.netloc:
+        return "That URL carries a user name or password; open the page without them"
+    return None
+
+
+def browser_url_is_loopback(url: str) -> bool:
+    """Whether *url* names the machine it is opened on (localhost, a
+    loopback address): what the reply warns about when that machine is not
+    the agent's."""
+    try:
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if host in ("localhost", "ip6-localhost") or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    # An IPv4-mapped IPv6 address is its IPv4 one (`is_loopback` sees
+    # through it only on newer Pythons); the unspecified address (0.0.0.0,
+    # ::) is where a dev server says it listens, and a browser reaches the
+    # machine it runs on through it.
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return address.is_loopback or address.is_unspecified
+
+
+# How long the client waits for the desktop to confirm a launch before it
+# answers that the page was handed over: a portal's app chooser holds
+# `launch_finish` until the user picks, which may outlast the service's
+# bound (service.tools.TOOL_BOUND_S, 14 s), whose "no answer" would read
+# as a failure and invite a second open.
+BROWSER_CONFIRM_S = 8.0
+
+BROWSER_HANDED_OVER = (
+    "Handed to the user's desktop to open; it hasn't confirmed yet (it may "
+    "be asking them which app to use). Don't open it again."
+)
+
+
+def browser_reply(url: str, same_machine: bool) -> str:
+    """open_in_browser's success reply: where the page opened, and, when
+    the window is on another machine than the session, that a loopback URL
+    went to the user's machine and not the agent's."""
+    if same_machine:
+        return "Opened in the user's browser."
+    text = "Opened in the user's browser, on the machine the Collins window runs on (not yours)."
+    if browser_url_is_loopback(url):
+        text += (
+            " That URL is a loopback address, so it reached a server on the "
+            "user's machine, not one you started."
+        )
+    return text
 
 
 def tool_schema(name: str) -> dict | None:

@@ -3179,6 +3179,7 @@ SESSION_TOOLS: tuple[str, ...] = (
     "start_session",
     "read_terminal",
     "run_in_terminal",
+    "open_in_browser",
 )
 
 

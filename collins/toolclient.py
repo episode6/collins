@@ -15,6 +15,8 @@ names, runs the tool's half that touches widgets, and answers with a
 resolves). The halves are the bodies `App._mcp_*` had, taking the same
 ``(window, tab)`` and the service's `sandboxed` reading of the caller:
 
+- `open_in_browser` (this device's default browser, `Gtk.UriLauncher`: the
+  URL names nothing of the service's machine, so it is no local extra),
 - `open_in_editor`, `show_image` (the lightbox over the service's blob: the
   path the service resolved, `kind=file`, or the URL it downloaded,
   `kind=remote`; PR-2.7), `notify_user` (the delivery table, with this client's focus;
@@ -46,7 +48,7 @@ import time
 from collections import deque
 from dataclasses import replace
 
-from gi.repository import GLib
+from gi.repository import GLib, Gtk
 
 from . import (
     apilink,
@@ -817,6 +819,59 @@ class ToolClient:
             return False, "Collins couldn't post a notification"
         return True, notifycenter.tool_reply(deliveries)
 
+    def open_in_browser(self, found, args: dict, sandboxed: bool = False) -> mcptools.ToolResult:
+        """Hand the URL to this device's default browser (`Gtk.UriLauncher`,
+        through the portal where there is one), over the tab's window. The
+        reply waits for the launch so a desktop with no handler is the
+        agent's to hear; it says too when this window is not on the
+        session's machine (`mcptools.browser_reply`)."""
+        window, _tab = found
+        url = args["url"]
+        refusal = mcptools.browser_url_refusal(url)
+        if refusal is not None:
+            return False, refusal
+        same_machine = apilink.is_local()
+        deferred = mcptools.DeferredResult()
+
+        timer = {"id": 0}
+
+        def launched(launcher: Gtk.UriLauncher, result) -> None:
+            if timer["id"]:
+                GLib.source_remove(timer["id"])
+                timer["id"] = 0
+            late = deferred.resolved  # answered already as handed over
+            try:
+                ok = launcher.launch_finish(result)
+            except GLib.Error as error:
+                log.info("tools: open_in_browser's launch failed: %s", error.message)
+                if not late:
+                    deferred.resolve(False, f"The user's desktop couldn't open it: {error.message}")
+                return
+            if late:
+                return
+            if ok:
+                deferred.resolve(True, mcptools.browser_reply(url, same_machine))
+            else:
+                deferred.resolve(False, "The user's desktop couldn't open it")
+
+        def unconfirmed() -> bool:
+            # A chooser is holding the launch: answer before the service's
+            # bound does, so the agent doesn't read it as a failure and
+            # open the page twice (mcptools.BROWSER_CONFIRM_S).
+            timer["id"] = 0
+            deferred.resolve(True, mcptools.BROWSER_HANDED_OVER)
+            return GLib.SOURCE_REMOVE
+
+        try:
+            Gtk.UriLauncher.new(url).launch(window, None, launched)
+        except Exception:
+            log.exception("tools: open_in_browser couldn't start a launch")
+            deferred.resolve(False, "Collins couldn't hand that URL to a browser")
+            return deferred
+        if not deferred.resolved:
+            timer["id"] = GLib.timeout_add(int(mcptools.BROWSER_CONFIRM_S * 1000), unconfirmed)
+        return deferred
+
     def read_terminal(self, found, args: dict, sandboxed: bool = False) -> tuple[bool, str]:
         """Hand the agent its session's terminal-panel shells, as text: each
         one's scrollback tail under a header naming it. The dump is VTE's
@@ -1055,8 +1110,10 @@ class ToolClient:
 
         deferred = mcptools.DeferredResult()
         # cwd is already collapsed to the project root above, so this is just
-        # the per-project serialization key for the spawn queue.
-        root = os.path.realpath(cwd)
+        # the per-project serialization key for the spawn queue. normpath,
+        # not realpath: cwd is the service's answer about its own disk, and
+        # this device's disk has nothing to say about it (the pathless rule).
+        root = os.path.normpath(cwd)
         spawn = _BackgroundSpawn(
             window, cwd, provider, options, worktree, args["prompt"], deferred,
             on_done=lambda: self._start_session_advance(root),

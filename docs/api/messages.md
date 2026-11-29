@@ -3707,4 +3707,4 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `mcp_tool_<tool>` | boolean | Whether sessions are offered this session tool. |
 | `sandbox_tool_<tool>` | boolean | Whether sandboxed sessions are offered it by default. |
 
-The session tools: `set_session_title`, `open_in_editor`, `show_diff`, `diff_context`, `annotate_diff`, `highlight_diff`, `clear_diff_marks`, `show_image`, `notify_user`, `attach_pr`, `start_session`, `read_terminal`, `run_in_terminal`.
+The session tools: `set_session_title`, `open_in_editor`, `show_diff`, `diff_context`, `annotate_diff`, `highlight_diff`, `clear_diff_marks`, `show_image`, `notify_user`, `attach_pr`, `start_session`, `read_terminal`, `run_in_terminal`, `open_in_browser`.
