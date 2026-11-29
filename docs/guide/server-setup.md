@@ -87,10 +87,16 @@ Without lingering, your systemd user manager, `$XDG_RUNTIME_DIR` and the
 service with every session in it end when your last ssh login closes.
 Where polkit asks for an administrator, run it with `sudo`.
 
-## 4. Log in to Claude Code on the box
+## 4. Install and log in to Claude Code on the box
+
+Install Claude Code on the box as its
+[setup guide](https://code.claude.com/docs/en/setup) says (the native
+installer puts the launcher at `~/.local/bin/claude`). Then log in from an
+ordinary ssh login, so your login profile sets the `PATH`:
 
 ```bash
-ssh -t user@box claude
+ssh user@box
+claude
 ```
 
 Log in as the CLI asks (it prints a URL to open on any machine) and quit.
@@ -114,8 +120,10 @@ PR status, the PR page and its actions are `gh` calls on the box. For
 session on the box when there is one (the systemd user manager's, or a
 socket under `$XDG_RUNTIME_DIR` such as `openssh_agent`); on a headless box
 there usually is none, so https remotes with `gh auth setup-git`, or a key
-with no passphrase, are the simple routes. The window's own ssh connection
-forwards no agent.
+with no passphrase, are the simple routes. Don't count on your laptop's
+agent: the window's ssh connection forwards one only if your `~/.ssh/config`
+says `ForwardAgent yes` for the host, and the service may have been started
+by an earlier connection anyway.
 
 ## 6. Check the box
 
@@ -158,8 +166,8 @@ sets aside only `RemoteCommand`, `RequestTTY` and connection sharing.
 In the window: the app menu → **Connect to…** → **Add ssh connection**.
 
 - **Name**: what the banner and the list call it.
-- **Host**: `user@box`, `user@box:2222`, or a `Host` alias from your ssh
-  config.
+- **user@host[:port]**: `user@box`, `user@box:2222`, or a `Host` alias
+  from your ssh config.
 
 **Test** runs `collins-service --print-socket` on the box over ssh, which
 starts the service, and shows the socket's path, or ssh's own last line when
@@ -176,9 +184,9 @@ reconnects to the connection you used last at its next launch.
 
 The box has no projects yet. Bring one in from the sidebar:
 
-- **Clone repository…** clones it on the box.
-- **Add project** picks a folder that already exists there, in Collins' own
-  path picker over the box's filesystem (`~` is the box's home, Tab
+- **Add project** → **Clone repository…** clones it on the box.
+- **Open folder…** (same menu) picks a folder that already exists there, in
+  Collins' own path picker over the box's filesystem (`~` is the box's home, Tab
   completes, *New folder* makes one there).
 
 Start sessions as you would locally. Close the laptop, and they keep
@@ -189,17 +197,21 @@ working; open it, and the window reconnects behind a *Reconnecting to
 
 With no window attached there is nobody to show a card to, so finishes and
 `notify_user` calls wait in the bell. To hear about them anyway, put a small
-script on the box and set it as **Notification command** (Preferences →
-*Service*, while connected to the box):
+script on the box:
 
 ```bash
 #!/bin/sh
-# ~/bin/collins-notify: one push per notification, via ntfy
-curl -s -H "Title: $COLLINS_NOTIFY_TITLE" -d "$COLLINS_NOTIFY_BODY" \
+# ~/bin/collins-notify: one push per notification, via ntfy.
+# --data-raw, not -d: the body is the agent's text, and -d reads a file
+# when it starts with @.
+curl -s -H "Title: $COLLINS_NOTIFY_TITLE" --data-raw "$COLLINS_NOTIFY_BODY" \
     https://ntfy.sh/your-topic >/dev/null
 ```
 
-*Send test* runs it once. The variables and limits are in
+Make it executable (`chmod +x ~/bin/collins-notify`) and enter its full
+path, `/home/you/bin/collins-notify`, as **Notification command**
+(Preferences → *Service*, while connected to the box): the command runs
+with no shell, so `~` is not expanded. *Send test* runs it once. The variables and limits are in
 [Notifications while you are away](./remote#notifications-while-you-are-away).
 
 ## Keeping it up to date
@@ -235,10 +247,10 @@ the other shows a *Sized for \<device\>* banner with **Use this size**.
 | *Test* says `Permission denied (publickey)` | Your key is not in the agent (`ssh-add`) or not on the box (`ssh-copy-id`). |
 | *Test* says `Host key verification failed` | `ssh user@box` once by hand and accept the key. |
 | *Test* says `collins-service` was not found | It is not on the login shell's `PATH`: a pipx install puts it in `~/.local/bin`, which `pipx ensurepath` adds to an rc. Make sure that line is not below an `exec` or tmux. |
-| Sessions say `claude: command not found` | `collins-service --check` on the box: fix the `claude:` line, then **Restart service**. |
+| The window says *Collins needs the Claude Code CLI* | The service can't find `claude` on the box. Run `collins-service --check` there, fix the `claude:` line (or point the window at the CLI's path), then **Restart service**. |
 | Everything is gone after you log out of the box | Lingering is off: step 3. |
 | `git push` fails with `Permission denied (publickey)` in a session | The box has no ssh agent with your key: step 5. |
-| The window says to upgrade one side | Window and service are more than one protocol apart: upgrade the side it names, then **Restart service** if it was the box. |
+| The window says to upgrade one side | Window and service are more than one protocol apart. Upgrade the side it names. If that was the box, the old service is still running and the window can't ask it to restart, so stop it there (`systemctl --user stop collins-service.service`; the sessions run on under the keeper) and connect again. |
 
 The service's own log is `journalctl --user -u collins-service` on the box;
 set `COLLINS_LOG=INFO` in the unit's environment for more.
