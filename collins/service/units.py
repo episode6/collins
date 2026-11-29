@@ -15,8 +15,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
-import subprocess
 from pathlib import Path
 
 from .. import desktopentry
@@ -24,6 +22,8 @@ from .. import desktopentry
 UNIT = desktopentry.UNIT
 KEEPER_UNIT = desktopentry.KEEPER_UNIT
 UNITS = desktopentry.UNITS
+
+FIX = "collins-service --install-server-units writes them"
 
 
 def install_server_units(root: Path | None = None) -> list[Path]:
@@ -42,26 +42,27 @@ def install_server_units(root: Path | None = None) -> list[Path]:
     for unit, command in desktopentry.UNIT_COMMANDS.items():
         if (path := desktopentry.service_launcher_path(command)) is None:
             raise FileNotFoundError(f"no installed {command} to point {unit} at")
-        commands[unit] = desktopentry._quote_exec(str(path))
+        commands[unit] = desktopentry.quote_exec_start(str(path))
     written = desktopentry.write_units(desktopentry.systemd_user_dir(root), commands)
-    _systemctl("daemon-reload")
+    desktopentry.systemctl_user("daemon-reload")
     return written
 
 
 def uninstall_server_units(root: Path | None = None) -> list[Path]:
-    """Disable and remove the two user units under *root* that
-    `install_server_units` (or ``collins --install-desktop``) wrote; return
-    what was removed. A package's units under /usr/lib are never touched.
-    A unit still running keeps running until it is stopped."""
+    """Disable and remove the two user units under *root*, whichever of
+    `install_server_units` and ``collins --install-desktop`` wrote them;
+    return what was removed. Nothing in any other directory is touched (a
+    package's under /usr/lib, the user's own under ~/.config). A unit still
+    running keeps running until it is stopped."""
     units = desktopentry.systemd_user_dir(root)
     present = [units / u for u in UNITS if (units / u).is_file()]
     if not present:
         return []
     # Before the files go, or `enable`'s symlinks would dangle.
-    _systemctl("disable", "--quiet", *(p.name for p in present))
+    desktopentry.systemctl_user("disable", "--quiet", *(p.name for p in present))
     for path in present:
         path.unlink()
-    _systemctl("daemon-reload")
+    desktopentry.systemctl_user("daemon-reload")
     return present
 
 
@@ -81,17 +82,41 @@ def unit_search_dirs() -> list[Path]:
     ]
 
 
+def find_units(unit: str) -> list[Path]:
+    """Every file named *unit* on the search path, the one the user
+    manager loads first. A dangling link counts: a mask is a link to
+    /dev/null, and it hides what lies below it."""
+    return [d / unit for d in unit_search_dirs() if os.path.lexists(d / unit)]
+
+
 def find_unit(unit: str) -> Path | None:
     """The file the user manager would load *unit* from, or None."""
-    for directory in unit_search_dirs():
-        if (path := directory / unit).is_file():
-            return path
-    return None
+    found = find_units(unit)
+    return found[0] if found else None
+
+
+def is_masked(path: Path) -> bool:
+    try:
+        return os.path.realpath(path) == os.devnull
+    except OSError:
+        return False
+
+
+def shadowed(unit: str) -> Path | None:
+    """The file of *unit* that the user's own copy under
+    ``$XDG_DATA_HOME/systemd/user`` is loaded ahead of (a package's, under
+    /usr/lib), or None: what `install_server_units` would mask."""
+    dirs = unit_search_dirs()
+    if (home := desktopentry.systemd_user_dir()) not in dirs:
+        return None
+    mine = dirs.index(home)
+    below = [d / unit for d in dirs[mine + 1 :] if os.path.lexists(d / unit)]
+    return below[0] if below else None
 
 
 def unit_exec_start(path: Path) -> str | None:
-    """The program a unit file's ExecStart= runs, unquoted; None when it
-    has none or cannot be read."""
+    """The program a unit file's ExecStart= runs, unquoted and unescaped;
+    None when it has none or cannot be read."""
     try:
         text = path.read_text()
     except (OSError, UnicodeDecodeError):
@@ -103,8 +128,14 @@ def unit_exec_start(path: Path) -> str | None:
                 words = shlex.split(value)
             except ValueError:
                 return None
-            return words[0] if words else None
+            return words[0].replace("%%", "%").replace("$$", "$") if words else None
     return None
+
+
+def is_active(unit: str = UNIT) -> bool | None:
+    """Whether systemd runs *unit* now; None when systemctl cannot say."""
+    status = desktopentry.systemctl_user("is-active", "--quiet", unit)
+    return None if status is None else status == 0
 
 
 def verdict() -> str:
@@ -112,36 +143,29 @@ def verdict() -> str:
     service's unit from, or why ``systemctl --user`` cannot manage it. A
     note, never a missing requirement: a window spawns the service itself
     where there is no unit."""
-    fix = "collins-service --install-server-units writes them"
     found = {unit: find_unit(unit) for unit in UNITS}
     service = found[UNIT]
     if service is None:
         return (
             "none installed (the service runs without them, but systemctl and journalctl "
-            f"cannot manage it; {fix})"
+            f"cannot manage it; {FIX})"
         )
     for unit, path in found.items():
         if path is None:
-            return f"{service}, but no {unit} ({fix})"
+            return f"{service}, but no {unit} ({FIX})"
+        if is_masked(path):
+            return f"{unit} is masked ({path}): systemctl --user unmask {unit}"
         program = unit_exec_start(path)
-        if program and os.path.isabs(program) and not os.access(program, os.X_OK):
-            return f"{path} runs {program}, which is not installed ({fix} again)"
-    return str(service)
-
-
-def _systemctl(*args: str) -> None:
-    """``systemctl --user ARGS``, best effort: no systemd, no session, or a
-    failure leaves things as they are (the next login reads the files)."""
-    if shutil.which("systemctl") is None:
-        return
-    try:
-        subprocess.run(
-            ["systemctl", "--user", *args],
-            check=False,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=15,
+        if program and not os.path.isabs(program):
+            return (
+                f"{path} runs a bare {program}, found on systemd's own PATH if at all "
+                f"({FIX} with a full path)"
+            )
+        if program and not os.access(program, os.X_OK):
+            return f"{path} runs {program}, which is not installed ({FIX} again)"
+    if (below := shadowed(UNIT)) is not None and service.parent == desktopentry.systemd_user_dir():
+        return (
+            f"{service}, loaded ahead of {below} "
+            "(collins-service --uninstall-server-units goes back to it)"
         )
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    return str(service)

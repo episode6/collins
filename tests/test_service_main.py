@@ -748,7 +748,8 @@ def test_uninstall_server_units_names_a_package_unit_it_left(monkeypatch, tmp_pa
     monkeypatch.setattr(service_main.units, "find_unit", lambda unit: package)
     out = io.StringIO()
     assert service_main.uninstall_server_units(out=out, err=io.StringIO()) == 0
-    assert "No units under" in out.getvalue() and f"{package} is still installed" in out.getvalue()
+    assert "No units under" in out.getvalue()
+    assert f"{package} is still installed (not written by this command" in out.getvalue()
 
 
 def test_check_notes_no_units_and_still_passes(runtime, monkeypatch, tmp_path):
@@ -760,3 +761,43 @@ def test_check_notes_no_units_and_still_passes(runtime, monkeypatch, tmp_path):
     assert service_main.check("com.example.Check", out=out) == 0
     line = next(x for x in out.getvalue().splitlines() if x.startswith("units:"))
     assert line.startswith("units:        none installed (") and "--install-server-units" in line
+
+
+def test_main_dispatches_the_unit_options_ahead_of_the_others(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        service_main, "install_server_units", lambda app_id: calls.append(("in", app_id)) or 0
+    )
+    monkeypatch.setattr(service_main, "uninstall_server_units", lambda: calls.append(("un",)) or 0)
+    monkeypatch.setattr(service_main, "check", lambda app_id: calls.append(("check",)) or 1)
+    monkeypatch.setattr(service_main, "print_socket", lambda app_id: calls.append(("socket",)) or 1)
+    monkeypatch.setattr(service_main, "Service", None)  # never reached
+    assert service_main.main(["--install-server-units", "--check", "--app-id", "com.example.X"]) == 0
+    assert service_main.main(["--uninstall-server-units", "--print-socket"]) == 0
+    assert calls == [("in", "com.example.X"), ("un",)]
+
+
+def _installed(monkeypatch, tmp_path, *, live, active, shadowed=None):
+    monkeypatch.setattr(service_main.units, "install_server_units", lambda: [tmp_path / "a.service"])
+    monkeypatch.setattr(service_main.units, "shadowed", lambda unit: shadowed)
+    monkeypatch.setattr(service_main.api_server, "probe_socket", lambda path: "live" if live else "none")
+    monkeypatch.setattr(service_main.units, "is_active", lambda unit=None: active)
+    err = io.StringIO()
+    assert service_main.install_server_units(service_main.APP_ID, out=io.StringIO(), err=err) == 0
+    return err.getvalue()
+
+
+def test_install_server_units_warns_of_a_service_running_outside_systemd(monkeypatch, tmp_path):
+    # A window spawned it before the unit existed: it holds the lock, and a
+    # unit start would exit 0 at once.
+    assert "already running outside systemd" in _installed(monkeypatch, tmp_path, live=True, active=False)
+    # The unit's own service, or none at all, or no systemctl to ask: quiet.
+    assert _installed(monkeypatch, tmp_path, live=True, active=True) == ""
+    assert _installed(monkeypatch, tmp_path, live=False, active=False) == ""
+    assert _installed(monkeypatch, tmp_path, live=True, active=None) == ""
+
+
+def test_install_server_units_says_it_shadows_a_package_s_unit(monkeypatch, tmp_path):
+    package = tmp_path / "usr" / "collins-service.service"
+    err = _installed(monkeypatch, tmp_path, live=False, active=None, shadowed=package)
+    assert f"loaded ahead of {package}" in err and "--uninstall-server-units goes back to it" in err

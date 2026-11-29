@@ -304,10 +304,15 @@ makes `--check` exit 1.
 or `~/.local/share/systemd/user/` first, then a package's under
 `/usr/lib/systemd/user/`). It says *none installed* when there is none, which
 is a pipx install's state until `collins-service --install-server-units`
-writes them; when the keeper's unit is missing beside the service's; and when
-a unit's `ExecStart` names a program that is no longer installed (a pipx
-venv removed or moved), which is the *stale `ExecStart`* the window falls
-back from. Like lingering, it never makes `--check` exit 1: the window
+writes them; when the keeper's unit is missing beside the service's; when a
+unit is masked; when a unit's `ExecStart` is a bare command name (what
+`--install-desktop` writes when it finds no installed command) or names a
+program that is no longer installed (a pipx venv removed or moved), which is
+the *stale `ExecStart`* the window falls back from; and when your copy under
+`~/.local/share/systemd/user/` is loaded ahead of a package's, so a package
+upgrade's change to the unit does not reach you
+(`--install-server-units` warns of that too, and
+`--uninstall-server-units` goes back to the package's). Like lingering, it never makes `--check` exit 1: the window
 spawns the service itself where there is no unit.
 
 It exits 1 when `$XDG_RUNTIME_DIR` is unset or `claude` is not on the

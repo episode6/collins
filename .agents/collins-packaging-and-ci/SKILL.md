@@ -56,8 +56,13 @@ so the GTK-free way to the two systemd user units is the service's own
 (`collins/service/units.py`): only the units, each `ExecStart` the console
 script beside the one running (`desktopentry._running_bin_dir`, resolved
 through pipx's `~/.local/bin` symlinks into the venv), refusing rather than
-writing a bare name. `--check`'s `units:` line reads the same unit search
-path. `desktopentry` is a client module, so a new disk site in it is filed
+writing a bare name. A unit's `ExecStart` is quoted by
+`desktopentry.quote_exec_start` (systemd's `%%` and `$$` escapes, then
+double quotes), never by `_quote_exec`, which is Desktop Entry quoting and
+leaves `%` and `$` for systemd to expand. `--check`'s `units:` line reads the
+same unit search path (a mask, a bare or vanished `ExecStart`, a user copy
+shadowing a package's), and the install warns of a service already running
+outside systemd: it holds `service.lock`, so the unit's start exits 0 at once. `desktopentry` is a client module, so a new disk site in it is filed
 in `tests/pathless_allowlist.py`'s `DEVICE`; the service-only lookups live
 in `service/units.py`, which the pathless walker does not read. Adding an
 asset means: the file under `data/`, a

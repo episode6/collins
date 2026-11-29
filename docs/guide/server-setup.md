@@ -81,10 +81,15 @@ collins-service --install-server-units
 
 It needs no GTK and enables nothing. The service runs fine without the
 units, spawning itself and its keeper detached, but the `systemctl` and
-`journalctl` lines below need them. Run it again after reinstalling into
-another place; `collins-service --uninstall-server-units` disables and
-removes them. From a checkout, `./scripts/install-service.sh` installs with
-pipx and writes both units the same way.
+`journalctl` lines below need them. If a window already started the
+service before the units existed, that service keeps running outside
+systemd, and a unit started meanwhile exits at once; the command says so.
+Stop it (the window's **Restart service** does) and the next start goes
+through the unit. Run the command again after reinstalling into another
+place. `collins-service --uninstall-server-units` disables and removes the
+units under `~/.local/share/systemd/user/`, whichever command wrote them.
+From a checkout, `./scripts/install-service.sh` installs with pipx and
+writes both units the same way.
 
 ## 3. Keep it running after you log out
 

@@ -136,10 +136,22 @@ def service_unit(template: str, command: str, app_id: str | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def quote_exec_start(command: str) -> str:
+    """A path as a systemd ExecStart= program: ``%`` and ``$`` doubled
+    (systemd.unit(5)'s specifier and systemd.service(5)'s variable
+    escapes, which the Desktop Entry quoting of `_quote_exec` leaves
+    alone), then double-quoted with backslash escapes when it holds
+    whitespace, a quote or a backslash."""
+    command = command.replace("%", "%%").replace("$", "$$")
+    if not any(c.isspace() or c in "\"'\\" for c in command):
+        return command
+    return '"' + command.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def service_exec_command(command: str = "collins-service") -> str:
     """A unit's ExecStart: an absolute path when there is one to give."""
     if (launcher := service_launcher_path(command)) is not None:
-        return _quote_exec(str(launcher))
+        return quote_exec_start(str(launcher))
     return command
 
 
@@ -254,22 +266,30 @@ def write_units(units: Path, commands: dict[str, str]) -> list[Path]:
     return written
 
 
-def _reload_units() -> None:
-    """Let the user manager see the unit. Best effort: no systemd, no
-    session, or a failing daemon-reload leaves the files in place."""
+def systemctl_user(*args: str) -> int | None:
+    """``systemctl --user ARGS``, best effort: its exit status, or None
+    when there is no systemctl or it could not be run (no systemd, no
+    session); a failure leaves things as they are. Shared with the
+    service's ``--install-server-units`` (`service/units.py`)."""
     if shutil.which("systemctl") is None:
-        return
+        return None
     try:
-        subprocess.run(
-            ["systemctl", "--user", "daemon-reload"],
+        return subprocess.run(
+            ["systemctl", "--user", *args],
             check=False,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=15,
-        )
+        ).returncode
     except (OSError, subprocess.TimeoutExpired):
-        pass  # the files are in place; the next login reads them
+        return None
+
+
+def _reload_units() -> None:
+    """Let the user manager see the unit. Best effort: a failing
+    daemon-reload leaves the files in place; the next login reads them."""
+    systemctl_user("daemon-reload")
 
 
 def install_cli() -> int:

@@ -120,8 +120,8 @@ DEVICE = frozenset(
         "desktopentry:<module>:Path.resolve",
         "desktopentry:_refresh:shutil.which",
         "desktopentry:_refresh:subprocess.run",
-        "desktopentry:_reload_units:shutil.which",
-        "desktopentry:_reload_units:subprocess.run",
+        "desktopentry:systemctl_user:shutil.which",
+        "desktopentry:systemctl_user:subprocess.run",
         "desktopentry:install:Path.is_file",  # the package's own unit and icon files
         "desktopentry:install:Path.mkdir",
         "desktopentry:install:Path.read_text",

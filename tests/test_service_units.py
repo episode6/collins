@@ -31,7 +31,7 @@ def _venv(tmp_path, with_collins=False):
 def systemctl(monkeypatch):
     """What was asked of `systemctl --user`, run nowhere."""
     calls = []
-    monkeypatch.setattr(units, "_systemctl", lambda *args: calls.append(args))
+    monkeypatch.setattr(desktopentry, "systemctl_user", lambda *args: calls.append(args))
     return calls
 
 
@@ -146,3 +146,76 @@ def test_the_verdict_names_the_unit_a_missing_keeper_and_a_stale_execstart(monke
     program.unlink()
     verdict = units.verdict()
     assert f"runs {program}, which is not installed" in verdict and "--install-server-units" in verdict
+
+
+@pytest.mark.parametrize(
+    "path, expected",
+    [
+        ("/usr/bin/collins-service", "/usr/bin/collins-service"),
+        ("/home/a b/bin/collins-service", '"/home/a b/bin/collins-service"'),
+        # systemd's specifier and variable escapes, which Desktop Entry
+        # quoting leaves alone.
+        ("/home/100%/bin/x", "/home/100%%/bin/x"),
+        ("/home/$me/bin/x", "/home/$$me/bin/x"),
+        ('/home/a"b/x', '"/home/a\\"b/x"'),
+    ],
+)
+def test_exec_start_quoting_round_trips(tmp_path, path, expected):
+    assert desktopentry.quote_exec_start(path) == expected
+    unit = tmp_path / "x.service"
+    unit.write_text(f"[Service]\nExecStart={expected}\n")
+    assert units.unit_exec_start(unit) == path
+
+
+def _layout(monkeypatch, tmp_path):
+    """A search path of three directories, the middle one the user's
+    data home (where the units are written), the last a package's."""
+    config, data, package = tmp_path / "config", tmp_path / "data", tmp_path / "package"
+    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    mine = data / "systemd" / "user"
+    monkeypatch.setattr(units, "unit_search_dirs", lambda: [config, mine, package])
+    for d in (config, mine, package):
+        d.mkdir(parents=True)
+    return config, mine, package
+
+
+def _unit(directory, name, program):
+    (directory / name).write_text(f"[Service]\nExecStart={program}\n")
+
+
+def test_the_verdict_says_a_user_copy_shadows_a_package_s(monkeypatch, tmp_path):
+    _, mine, package = _layout(monkeypatch, tmp_path)
+    program = tmp_path / "bin"
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
+    for name in units.UNITS:
+        _unit(package, name, program)
+    assert units.shadowed(units.UNIT) == package / units.UNIT
+    assert units.verdict() == str(package / units.UNIT)
+    for name in units.UNITS:
+        _unit(mine, name, program)
+    assert units.verdict() == (
+        f"{mine / units.UNIT}, loaded ahead of {package / units.UNIT} "
+        "(collins-service --uninstall-server-units goes back to it)"
+    )
+
+
+def test_the_verdict_names_a_mask_and_a_bare_execstart(monkeypatch, tmp_path):
+    config, mine, package = _layout(monkeypatch, tmp_path)
+    _unit(package, units.UNIT, "/usr/bin/collins-service")
+    _unit(package, units.KEEPER_UNIT, "/usr/bin/collins-keeper")
+    # `systemctl --user mask`: a link to /dev/null above the package's.
+    (config / units.UNIT).symlink_to("/dev/null")
+    assert units.find_unit(units.UNIT) == config / units.UNIT
+    assert units.verdict().startswith(f"{units.UNIT} is masked (")
+    (config / units.UNIT).unlink()
+    # The lenient `--install-desktop` writes a bare name when it finds none.
+    _unit(mine, units.UNIT, "collins-service")
+    _unit(mine, units.KEEPER_UNIT, "collins-keeper")
+    assert "runs a bare collins-service, found on systemd's own PATH" in units.verdict()
+
+
+def test_is_active_reads_systemctl_s_status(monkeypatch):
+    for status, expected in ((0, True), (3, False), (None, None)):
+        monkeypatch.setattr(desktopentry, "systemctl_user", lambda *args, s=status: s)
+        assert units.is_active() is expected

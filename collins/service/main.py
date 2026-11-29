@@ -564,17 +564,44 @@ def install_server_units(app_id: str, out=sys.stdout, err=sys.stderr) -> int:
         # The units are the default app id's: a window starts any other id's
         # service itself, never through systemd.
         print(f"collins-service: the units start the default app id ({APP_ID}), not {app_id}", file=err)
+    if (below := units.shadowed(units.UNIT)) is not None:
+        # A packaged install run this way: the user's copy masks the
+        # package's, and an upgrade's change to it, from now on.
+        print(
+            f"collins-service: these are loaded ahead of {below}, so a package upgrade's change to "
+            "it does not reach you; collins-service --uninstall-server-units goes back to it",
+            file=err,
+        )
     print(
         "Nothing is enabled or started. To start the service at login: "
         "systemctl --user enable collins-service.service",
         file=out,
     )
+    if unmanaged_service_running():
+        print(
+            "collins-service: a service is already running outside systemd, and a unit started "
+            "while it runs exits at once. Stop it (a window's Restart service does), and the next "
+            "start goes through the unit.",
+            file=err,
+        )
     return 0
 
 
+def unmanaged_service_running() -> bool:
+    """Whether the default app id's service answers on its socket while
+    systemd does not run its unit: one a window spawned before the unit
+    existed, holding ``service.lock``, so the unit's own service would find
+    the lock taken and exit 0 (``inactive (dead)``, nothing in the
+    journal). False when systemctl cannot say."""
+    if api_server.probe_socket(api_server.socket_path(APP_ID)) != "live":
+        return False
+    return units.is_active() is False
+
+
 def uninstall_server_units(out=sys.stdout, err=sys.stderr) -> int:
-    """``--uninstall-server-units``: disable and remove what
-    ``--install-server-units`` wrote; a package's units are left alone."""
+    """``--uninstall-server-units``: disable and remove the user units
+    under ``$XDG_DATA_HOME/systemd/user`` (``--install-server-units``' or
+    ``collins --install-desktop``'s); nothing elsewhere is touched."""
     try:
         removed = units.uninstall_server_units()
     except OSError as exc:
@@ -585,7 +612,7 @@ def uninstall_server_units(out=sys.stdout, err=sys.stderr) -> int:
     for path in removed:
         print(f"Removed: {path}", file=out)
     if (left := units.find_unit(units.UNIT)) is not None:
-        print(f"{left} is still installed (a package's; it is not touched)", file=out)
+        print(f"{left} is still installed (not written by this command; left alone)", file=out)
     return 0
 
 
@@ -873,7 +900,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     unit_options.add_argument(
         "--uninstall-server-units",
         action="store_true",
-        help="disable and remove the user units --install-server-units wrote",
+        help=(
+            "disable and remove the user units under ~/.local/share/systemd/user "
+            "(--install-server-units' or --install-desktop's)"
+        ),
     )
     parser.add_argument("--foreground", action="store_true", help="run in the foreground (the default)")
     parser.add_argument("--version", action="version", version=__version__)

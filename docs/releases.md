@@ -57,9 +57,11 @@ downloads of each version, see the
   `collins --install-desktop` wrote them, and that is the window's.
   `--uninstall-server-units` disables and removes them, and
   `collins-service --check` has a `units:` line saying which unit the user
-  manager would load, or that none is installed, or that its `ExecStart`
-  names a program that is gone. `scripts/install-service.sh` writes its
-  units with it.
+  manager would load, or that none is installed, is masked, has a bare or
+  vanished `ExecStart`, or shadows a package's. Installing warns when a
+  service started outside systemd is already running (a unit start would
+  exit at once) and when the copies mask a package's units.
+  `scripts/install-service.sh` writes its units with it.
 - **Sessions can open a web page for you.** A new session tool,
   `open_in_browser`, opens an `http(s)` URL in your default browser, on
   the machine the window runs on — the PR the agent just opened, its dev
