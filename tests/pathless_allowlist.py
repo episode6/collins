@@ -291,7 +291,7 @@ LOCAL_EXTRAS = frozenset(
 #   dialog, clonedialog.py:337; PR-3.2's path picker by §3.11). PR-3.0
 #   (item 9) made the dialog's folder check the service's `fs.stat`; the
 #   Browse button is `choosers.choose_folder` since PR-3.2. **Moved
-#   after PR 657**: the destination's status is the service's too
+#   in PR 659**: the destination's status is the service's too
 #   (`fs.stat` and `fs.dirs` through the probes the dialog hands it;
 #   `tests/test_clonerepo.py` holds clonerepo to no disk read).
 # - `panelhistory.load_all` (terminal.py:5629) and `panelhistory.delete`

@@ -470,13 +470,17 @@ class Dirs:
     truncated: bool
 
 
-def list_dirs(path: str, hidden: bool = False) -> Dirs:
+def list_dirs(path: str, hidden: bool = False, timeout: float | None = None) -> Dirs:
     """`fs.dirs` of *path* (absolute, or led by `~`, the service's home):
-    blocking, on the caller's thread. Raises `RequestRefused` (``gone``
-    when no folder is there; ``unknown`` from a service without it)."""
+    blocking, on the caller's thread. *timeout* as `stat_path`'s. Raises
+    `RequestRefused` (``gone`` when no folder is there; ``unknown`` from a
+    service without it)."""
     if not apilink.has(protocol.CAP_FILES):
         raise no_files()
-    fields = apilink.call({"t": "fs.dirs", "path": str(path), "hidden": bool(hidden)}, timeout=CALL_TIMEOUT_S)
+    fields = apilink.call(
+        {"t": "fs.dirs", "path": str(path), "hidden": bool(hidden)},
+        timeout=CALL_TIMEOUT_S if timeout is None else timeout,
+    )
     where = fields.get("path")
     return Dirs(
         path=where if isinstance(where, str) else str(path),

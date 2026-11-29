@@ -55,12 +55,17 @@ NO_LIST = "no-list"
 # service what is there: typing a path is a burst of changes, each of
 # which would otherwise be a walk of `fs.stat`s over the socket.
 CHECK_DELAY_MS = 120
+# How long a check may be out before the note says it is still asking.
+CHECK_SLOW_MS = 600
+# Each request of a check: a wedged service leaves Clone off this long per
+# path at most, not the link's minute.
+CHECK_TIMEOUT_S = 10.0
 
 
 def service_kind(path: str) -> str:
     """`fs.stat`'s kind of *path* on the service's machine (a worker
     thread's call; raises `RequestRefused`)."""
-    return remotefiles.stat_path(path).kind
+    return remotefiles.stat_path(path, timeout=CHECK_TIMEOUT_S).kind
 
 
 def service_is_empty(path: str) -> bool:
@@ -68,7 +73,7 @@ def service_is_empty(path: str) -> bool:
     far as `fs.dirs` can say: it lists subfolders only (hidden ones
     included), so a folder holding nothing but files reads as empty here,
     and git's own refusal at clone time is what says otherwise."""
-    return not remotefiles.list_dirs(path, hidden=True).folders
+    return not remotefiles.list_dirs(path, hidden=True, timeout=CHECK_TIMEOUT_S).folders
 
 
 
@@ -98,6 +103,12 @@ class CloneDialog(Adw.Dialog):
         self._check_problem = ""
         self._check_timer = 0
         self._check_gen = 0
+        # The pending check has been out long enough to say so (the
+        # CHECK_SLOW_MS timer's), and a Clone asked for while it was out
+        # (Enter, a row's activation), started when the answer lands clean.
+        self._check_slow = False
+        self._slow_timer = 0
+        self._clone_when_checked = False
         self.set_content_width(600)
         self.set_content_height(640)
         self.set_follows_content_size(False)
@@ -408,7 +419,14 @@ class CloneDialog(Adw.Dialog):
             self._dest_label.add_css_class("dim-label")
         if status is None and self._job is None:
             # The service is being asked: the note stands as it was (no
-            # flicker per keystroke) and Clone waits for the answer.
+            # flicker per keystroke) until the ask is slow, and Clone waits
+            # for the answer.
+            if self._check_slow and dest is not None:
+                self._dest_note.set_text(
+                    _("Checking {folder} on the service…").format(folder=display_path(str(dest)))
+                )
+                self._dest_note.remove_css_class("error")
+                self._dest_note.add_css_class("dim-label")
             self._clone_btn.set_sensitive(False)
             return
         bad = status in (clonerepo.EXISTS, clonerepo.BLOCKED, clonerepo.RELATIVE)
@@ -469,13 +487,18 @@ class CloneDialog(Adw.Dialog):
         self._status_key = key
         self._check_problem = ""
         self._check_gen += 1
-        if self._check_timer:
-            GLib.source_remove(self._check_timer)
-            self._check_timer = 0
+        self._check_slow = False
+        self._clone_when_checked = False
+        self._stop_check_timers()
         if not os.path.isabs(clonerepo.parent_directory(parent_text)):
             self._status = clonerepo.RELATIVE
             return
         if dest is None:
+            self._status = clonerepo.READY
+            return
+        if not apilink.has(protocol.CAP_FILES):
+            # Nobody to ask (D5: the family's surface is hidden, not
+            # mentioned): the clone is tried, and git's refusal says why.
             self._status = clonerepo.READY
             return
         self._status = None
@@ -484,12 +507,24 @@ class CloneDialog(Adw.Dialog):
         def landed(kind: str, value) -> None:
             if self._closed or gen != self._check_gen:
                 return
+            self._stop_check_timers()
+            self._check_slow = False
             if kind == "ok" and isinstance(value, str):
                 self._status = value
             else:  # off_main lands every failure as a refusal
                 self._status = clonerepo.UNCHECKED
                 self._check_problem = remotefiles.refusal_words(value)
             self._refresh_destination()
+            if self._clone_when_checked:
+                self._clone_when_checked = False
+                self._start_clone()  # a no-op when the answer turned Clone off
+
+        def slow() -> bool:
+            self._slow_timer = 0
+            if not self._closed and gen == self._check_gen and self._status is None:
+                self._check_slow = True
+                self._refresh_destination()
+            return GLib.SOURCE_REMOVE
 
         def ask() -> bool:
             self._check_timer = 0
@@ -505,6 +540,24 @@ class CloneDialog(Adw.Dialog):
             return GLib.SOURCE_REMOVE
 
         self._check_timer = GLib.timeout_add(CHECK_DELAY_MS, ask, priority=GLib.PRIORITY_DEFAULT)
+        self._slow_timer = GLib.timeout_add(CHECK_SLOW_MS, slow, priority=GLib.PRIORITY_DEFAULT)
+
+    def _stop_check_timers(self) -> None:
+        for name in ("_check_timer", "_slow_timer"):
+            source = getattr(self, name)
+            if source:
+                GLib.source_remove(source)
+                setattr(self, name, 0)
+
+    def _recheck_destination(self) -> None:
+        """Ask the service again, for the same target: after a failed clone
+        (git may have left something, or what was there is gone). The note
+        says it is asking at once, since the one it had is the clone's."""
+        self._status_key = None
+        self._refresh_destination()
+        if self._status is None:
+            self._check_slow = True
+            self._refresh_destination()
 
     def _browse_target(self) -> None:
         # The desktop's chooser for a `local` client, the path picker over
@@ -519,6 +572,11 @@ class CloneDialog(Adw.Dialog):
     # -- cloning -------------------------------------------------------------
 
     def _start_clone(self) -> None:
+        if self._job is None and self._status is None and self.destination() is not None:
+            # Enter (or a row's activation) while the service is being
+            # asked: the clone starts when its answer lands clean.
+            self._clone_when_checked = True
+            return
         if self._job is not None or not self._clone_btn.get_sensitive():
             return
         source = self.source()
@@ -559,6 +617,7 @@ class CloneDialog(Adw.Dialog):
         if not (event.ok and isinstance(dest, str) and os.path.isabs(dest)):
             self._set_busy(False)
             self._show_error(event.text or _("The clone failed"))
+            self._recheck_destination()
             return
 
         # Whether the clone's folder is there is the service's answer
@@ -573,6 +632,7 @@ class CloneDialog(Adw.Dialog):
                 self._on_cloned(dest)
                 return
             self._show_error(event.text or _("The clone failed"))
+            self._recheck_destination()
 
         remotefiles.off_main(lambda: remotefiles.stat_path(dest), landed, name="clone-done")
 
@@ -585,9 +645,7 @@ class CloneDialog(Adw.Dialog):
         group goes (gh and the git under it), and git's own signal handler
         removes the folder it had started."""
         self._closed = True
-        if self._check_timer:
-            GLib.source_remove(self._check_timer)
-            self._check_timer = 0
+        self._stop_check_timers()
         job, self._job = self._job, None
         jobclient.cancel(job)
         jobclient.cancel(self._list_job)

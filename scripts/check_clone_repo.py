@@ -380,9 +380,15 @@ def step_cloned() -> None:
     dialog = win.get_visible_dialog()
     state["dialog"] = dialog
     check("a reopened dialog shows the cached list at once", len(rows(dialog)) == 3, rows(dialog))
-    set_target(dialog, OTHER)
-    type_into(dialog, "file:///nonexistent/e2e/repo.git")
+    # Enter at once, the check still out: the clone waits for its answer
+    # and starts then, rather than the press being dropped.
+    dialog._target.set_text(OTHER)
+    dialog._entry.set_text("file:///nonexistent/e2e/repo.git")
+    dialog._refilter()
+    check("Clone waits while the service is asked", dialog._status is None)
     dialog._start_clone()
+    check("Enter during the check is remembered", dialog._clone_when_checked)
+    state["gen"] = dialog._check_gen
     poll(lambda: dialog._error.get_visible(), step_failed, what="a failed clone to report")
 
 
@@ -390,6 +396,9 @@ def step_failed() -> None:
     dialog = state["dialog"]
     check("a failed clone keeps the dialog open", not dialog._closed)
     check("and prints git's complaint", "repo.git" in dialog._error.get_text(), dialog._error.get_text())
+    # A failed clone asks the service again before Clone comes back.
+    check("the destination is checked again", dialog._check_gen > state["gen"], dialog._check_gen)
+    await_destination(dialog)
     check("the box is usable again", dialog._entry.get_sensitive() and dialog._clone_btn.get_sensitive())
     check("nothing was left behind", not os.path.exists(f"{OTHER}/repo"))
 

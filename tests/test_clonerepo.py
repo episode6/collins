@@ -303,7 +303,12 @@ def test_clonerepo_reads_no_disk():
     """The clone lands on the service's machine: clonerepo (a client
     module) must not look at this device's disk for it."""
     source = (Path(clonerepo.__file__)).read_text(encoding="utf-8")
-    for word in (".exists(", ".is_dir(", ".is_file(", ".iterdir(", ".is_symlink(", "os.stat(", "os.listdir("):
+    for word in (
+        ".exists(", ".is_dir(", ".is_file(", ".iterdir(", ".is_symlink(", ".stat(", ".lstat(",
+        "os.stat(", "os.lstat(", "os.listdir(", "os.scandir(", "os.access(", "open(",
+        "os.path.isdir(", "os.path.isfile(", "os.path.exists(", "os.path.lexists(",
+        "os.path.islink(", ".resolve(", "os.walk(",
+    ):
         assert word not in source, word
 
 
