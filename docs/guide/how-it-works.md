@@ -75,9 +75,10 @@ HTTP `GET` on the same socket, cached under `~/.cache/collins/blobs/` and
 asked again with the tag they came with, so an unchanged picture is not sent
 twice; a PR's changed pictures come the same way, the service fetching them
 through `gh`. The cache is pruned of anything not fetched for a day. The
-window opens no project file for any of this, which is what a window on
-another machine needs; the editor's files and the rest follow in the later
-chunks of the split.
+window opens no project file for any of this, nor for the editor, the
+attachments or anything else: that is what lets the window run on another
+machine than the service (see [Set up a Collins server](/guide/server-setup)
+and [A service on another machine](/guide/remote)).
 
 ## Worktrees
 

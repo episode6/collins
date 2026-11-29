@@ -33,7 +33,7 @@ and *Delete permanently* actions, both behind a confirmation. See
 
 ## Does anything leave my machine?
 
-Nothing about your sessions does. Collins' own service (`collins-service`) listens on a Unix socket on your machine and nowhere else.
+Nothing about your sessions does. Collins' own service (`collins-service`) listens on a Unix socket on your machine and nowhere else. When you [connect to a service on another machine](/guide/remote), the window reaches that socket through an ssh forward you started, and nothing listens on the network on either end.
 Everything goes through the `claude` CLI and the login you already have: resuming sessions runs `claude` in a
 terminal; auto-titling and icon generation run headless `claude -p` jobs
 with none of your skills, MCP servers, or the CLI's tools loaded
@@ -75,6 +75,14 @@ blank panel or a skipped step, not a crash. The list is kept in
 
 No. If `claude` works in your terminal, Collins works. Session titles and the
 usage panel reuse the CLI's existing login — no extra credentials.
+
+## Can my sessions run on a server?
+
+Yes. Collins is a window and a service, and the service can be on any Linux
+box you can `ssh` into: install `collins-service` there, add the box under
+**Connect to…**, and the window shows the box's sessions, files and git
+checkouts. The agents keep working while your laptop sleeps, and several
+windows can share one server. See [Set up a Collins server](/guide/server-setup).
 
 ## Why Linux only?
 

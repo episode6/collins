@@ -22,6 +22,8 @@ Collins is a fork of [agent-session-manager](https://github.com/r4nd3l/agent-ses
 
 ![Collins](data/screenshot.png)
 
+**Client and server.** Collins is two programs: `collins-service` runs every session (the agents' terminals, `git`, `gh`, the sandboxes) and the `collins` window is a client of it. Quitting or crashing the window ends nothing, and a restart or upgrade of the service ends no session either. The service can run on a box that stays on while the window runs on your laptop, connected over plain ssh with no port opened: see [Set up a Collins server](https://episode6.github.io/collins/guide/server-setup).
+
 Features:
 
 - **Sidebar** lists every session found on disk (for Claude Code, under `~/.claude/projects/`), grouped by project (**click a project header** to start a new session there; the strip left of its title — icon included, shown as a caret under the pointer — folds and unfolds the group, ←/→ on a focused header do too, and the sidebar header has a collapse-all/expand-all toggle), with a **Favorites** section pinned on top — star a session to move it there. **Drag a project header** to rearrange projects — the order and each project's expanded state persist across restarts. The **search button** opens a search box across the sidebar header that filters by name, project, preview, or session id, and the list **updates live** as sessions are created or written to.
@@ -141,7 +143,7 @@ collins --install-desktop                     # optional: add it to the app grid
 
 `collins --install-desktop` is what `data/install.sh` is for a checkout and what the packages do system-wide: it writes the launcher, app icon and metainfo under `~/.local/share` for your user only. The app offers the same thing from its sidebar menu — **Install desktop icon**, shown only when nothing has put Collins in your app grid yet. Nothing else needs installing — the toolbar and sidebar artwork ships inside the wheel.
 
-Every system package comes as two: `collins` (the window) and `collins-service` (the headless service and its pty keeper, their systemd user units and the Python package, with no GTK dependency). Installing `collins` brings both; on a headless box that a Collins window reaches over ssh, install `collins-service` alone ([Install the service](https://episode6.github.io/collins/guide/remote#install-the-service)).
+Every system package comes as two: `collins` (the window) and `collins-service` (the headless service and its pty keeper, their systemd user units and the Python package, with no GTK dependency). Installing `collins` brings both; on a headless box that a Collins window reaches over ssh, install `collins-service` alone ([Set up a Collins server](https://episode6.github.io/collins/guide/server-setup)).
 
 **Ubuntu — the episode6 PPA.** The maintained channel on Ubuntu 24.04 (noble) and 26.04 (resolute), and on the derivatives that share them: Linux Mint, Pop!_OS, elementary OS, Zorin. Collins upgrades with the rest of your system from here.
 

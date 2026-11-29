@@ -22,6 +22,10 @@ logged in there, and an ssh login that works without a prompt (a key in
 your agent). `collins-service --check` on the box says what is missing.
 :::
 
+New to this? [Set up a Collins server](./server-setup) is the walkthrough,
+from installing the service to the first session on the box; this page is
+the reference.
+
 ## Connecting
 
 **Connect to…** in the app menu opens the *Connections* dialog. Its list

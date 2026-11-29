@@ -1,0 +1,244 @@
+# Set up a Collins server
+
+Collins runs your sessions in a service, and that service doesn't have to be
+on the machine in front of you. Put it on a box that stays on (a home
+server, a workstation under the desk, a cloud VM) and every agent keeps
+working while your laptop sleeps, travels or reboots. Any Collins window
+that can `ssh` to the box picks the sessions up where they are.
+
+This page is the walkthrough. The reference is
+[A service on another machine](./remote); what the service is, and what
+*quit*, *detach* and *restart* mean, is [The service](./service).
+
+::: tip What you end up with
+A box running `collins-service` (no GTK, no desktop), your Claude Code login
+on that box, and a saved connection in your window. No port is opened and
+no token is minted: the window reaches the service over the ssh login you
+already have.
+:::
+
+## 1. Pick the box
+
+Anything Linux with systemd that you can `ssh` into works: Ubuntu 24.04 or
+26.04, Debian, Fedora, RHEL 10 and its rebuilds, Arch through pipx. It needs
+no desktop. Size it for what your agents run (builds, tests, language
+servers), not for Collins: the service itself is a small Python process.
+
+The box is where the work happens. Your sessions' checkouts, `git`, `gh`,
+the sandboxes and `~/.claude` all live there; your laptop keeps only how the
+window looks.
+
+## 2. Install the service on the box
+
+Install **`collins-service`**, not `collins`: it is the service, its pty
+keeper and their systemd user units, with PyGObject, GLib and libsoup 3 as
+its only dependencies.
+
+::: code-group
+
+```bash [Ubuntu PPA]
+sudo add-apt-repository ppa:episode6/stable
+sudo apt install collins-service
+```
+
+```bash [Fedora COPR]
+sudo dnf copr enable episode6/stable
+sudo dnf install collins-service
+```
+
+```bash [Debian .deb]
+# from the releases page
+sudo apt install ./collins-service_*_all.deb
+```
+
+```bash [RPM download]
+sudo dnf install ./collins-service-*.noarch.rpm
+```
+
+```bash [pipx]
+# Debian/Ubuntu: sudo apt install python3-gi gir1.2-glib-2.0 gir1.2-soup-3.0
+# Fedora:        sudo dnf install python3-gobject-base libsoup3
+pipx install --system-site-packages collins
+```
+
+:::
+
+For sandboxed sessions also install `bubblewrap`, and `bindfs` with `fuse3`
+for directories allowed while a session runs (the packages recommend them).
+Install `git` and the [GitHub CLI](https://cli.github.com/) too: every git
+and PR action Collins takes runs on the box.
+
+Nothing is enabled or started by the install. The first window that
+connects starts the service.
+
+A pipx install comes with no systemd units (`collins --install-desktop`,
+which writes them, is the window's and needs GTK). The service runs fine
+without them, spawning itself and its keeper detached; the `systemctl` and
+`journalctl` lines below need the units. From a checkout,
+`./scripts/install-service.sh` installs with pipx *and* writes both units.
+
+## 3. Keep it running after you log out
+
+```bash
+loginctl enable-linger "$USER"
+```
+
+Without lingering, your systemd user manager, `$XDG_RUNTIME_DIR` and the
+service with every session in it end when your last ssh login closes.
+Where polkit asks for an administrator, run it with `sudo`.
+
+## 4. Log in to Claude Code on the box
+
+```bash
+ssh -t user@box claude
+```
+
+Log in as the CLI asks (it prints a URL to open on any machine) and quit.
+The login is the box's own: nothing of your laptop's `~/.claude` is copied,
+and everything Collins does that spends tokens runs on this login.
+
+Make sure `claude` is on the `PATH` your **login profile** sets
+(`~/.profile`, `~/.bash_profile`, `~/.zprofile`) or your interactive rc. A
+`PATH` set only below an `exec zsh` or an auto-started tmux in `~/.bashrc`
+is not seen; move it above that line.
+
+## 5. Sign in to GitHub on the box
+
+```bash
+gh auth login
+gh auth setup-git   # git over https uses gh's login
+```
+
+PR status, the PR page and its actions are `gh` calls on the box. For
+`git push` over ssh, the sessions use the ssh agent of your logged-in
+session on the box when there is one (the systemd user manager's, or a
+socket under `$XDG_RUNTIME_DIR` such as `openssh_agent`); on a headless box
+there usually is none, so https remotes with `gh auth setup-git`, or a key
+with no passphrase, are the simple routes. The window's own ssh connection
+forwards no agent.
+
+## 6. Check the box
+
+```bash
+collins-service --check
+```
+
+```
+service:      0.1.5, app id com.episode6.Collins
+lingering:    on
+runtime dir:  /run/user/1000
+socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
+shell:        /bin/bash (login profile and interactive rc read)
+claude:       /home/you/.local/bin/claude
+ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
+bwrap:        /usr/bin/bwrap
+```
+
+It exits 1 when something required is missing (no runtime directory,
+`claude` not on the login shell's `PATH`). `socket: … (none)` is expected:
+the service is not running yet. Each line is explained in
+[`collins-service --check`](./service#collins-service-check).
+
+## 7. Make ssh work without a prompt, from your laptop
+
+Collins runs ssh with `BatchMode=yes`, so ssh must never need to ask:
+
+```bash
+ssh-copy-id user@box     # once, if the box doesn't have your key yet
+ssh-add                  # your key in the agent (or a key with no passphrase)
+ssh user@box true        # accepts the host key into known_hosts; must not prompt
+```
+
+Your `~/.ssh/config` applies: a `Host` alias, `User`, `Port`,
+`IdentityFile`, `ProxyJump` through a bastion, a Tailscale name. Collins
+sets aside only `RemoteCommand`, `RequestTTY` and connection sharing.
+
+## 8. Connect
+
+In the window: the app menu → **Connect to…** → **Add ssh connection**.
+
+- **Name**: what the banner and the list call it.
+- **Host**: `user@box`, `user@box:2222`, or a `Host` alias from your ssh
+  config.
+
+**Test** runs `collins-service --print-socket` on the box over ssh, which
+starts the service, and shows the socket's path, or ssh's own last line when
+it fails. **Add** saves it on this computer (nothing is written on the box),
+and **Connect** switches the window over: the tabs open here detach (their
+sessions keep running here), and the sidebar fills with the box's sessions.
+
+![The Connections dialog: This computer, a saved ssh connection, and the Add ssh connection form](/img/connect-dialog.png)
+
+From a terminal, `collins --connect NAME` does the same. The window
+reconnects to the connection you used last at its next launch.
+
+## 9. Start working on the box
+
+The box has no projects yet. Bring one in from the sidebar:
+
+- **Clone repository…** clones it on the box.
+- **Add project** picks a folder that already exists there, in Collins' own
+  path picker over the box's filesystem (`~` is the box's home, Tab
+  completes, *New folder* makes one there).
+
+Start sessions as you would locally. Close the laptop, and they keep
+working; open it, and the window reconnects behind a *Reconnecting to
+\<name\>* banner and redraws every tab from the service's screen.
+
+## 10. Get told when you are away
+
+With no window attached there is nobody to show a card to, so finishes and
+`notify_user` calls wait in the bell. To hear about them anyway, put a small
+script on the box and set it as **Notification command** (Preferences →
+*Service*, while connected to the box):
+
+```bash
+#!/bin/sh
+# ~/bin/collins-notify: one push per notification, via ntfy
+curl -s -H "Title: $COLLINS_NOTIFY_TITLE" -d "$COLLINS_NOTIFY_BODY" \
+    https://ntfy.sh/your-topic >/dev/null
+```
+
+*Send test* runs it once. The variables and limits are in
+[Notifications while you are away](./remote#notifications-while-you-are-away).
+
+## Keeping it up to date
+
+Upgrade the package on the box as usual (`apt upgrade`, `dnf upgrade`,
+`pipx upgrade collins`). A running service keeps its old code until you
+choose **Restart service** in the window's main menu while connected to the
+box. A restart ends no session: the keeper holds every terminal and the new
+service takes them over. A window and a service a protocol apart still talk;
+further apart, the window names the side to upgrade.
+
+To start the service at boot rather than at the first connect:
+
+```bash
+systemctl --user enable collins-service.service
+```
+
+To end every session on the box for good, stop the keeper:
+`systemctl --user stop collins-keeper.service`.
+
+## Several windows, one server
+
+Any number of windows can connect to the same box: your laptop, your
+desktop, a window on the box's own desktop if it has one. They share the
+sidebar, the drafts and the notifications. Two windows can show the same
+session; its terminal takes the size of the one that last typed into it, and
+the other shows a *Sized for \<device\>* banner with **Use this size**.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| *Test* says `Permission denied (publickey)` | Your key is not in the agent (`ssh-add`) or not on the box (`ssh-copy-id`). |
+| *Test* says `Host key verification failed` | `ssh user@box` once by hand and accept the key. |
+| *Test* says `collins-service` was not found | It is not on the login shell's `PATH`: a pipx install puts it in `~/.local/bin`, which `pipx ensurepath` adds to an rc. Make sure that line is not below an `exec` or tmux. |
+| Sessions say `claude: command not found` | `collins-service --check` on the box: fix the `claude:` line, then **Restart service**. |
+| Everything is gone after you log out of the box | Lingering is off: step 3. |
+| `git push` fails with `Permission denied (publickey)` in a session | The box has no ssh agent with your key: step 5. |
+| The window says to upgrade one side | Window and service are more than one protocol apart: upgrade the side it names, then **Restart service** if it was the box. |
+
+The service's own log is `journalctl --user -u collins-service` on the box;
+set `COLLINS_LOG=INFO` in the unit's environment for more.

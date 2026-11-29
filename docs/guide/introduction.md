@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-09-07. Full change history: git log for this file.
+fork. Last modified: 2026-11-29. Full change history: git log for this file.
 -->
 
 # What is Collins?
@@ -80,6 +80,11 @@ with respect to your agents' data — names, favorites, and all app state live i
   image on your screen, notify you when it needs you, attach a pull
   request to its row, spawn a sibling session, and read or run commands in
   the terminal panel.
+- **Run the agents somewhere else.** Collins is a window and a service:
+  the service holds every session's terminal, and the window is a client
+  of it. Quit the window and nothing stops; put the service on a server
+  and connect from your laptop over ssh, and the agents keep working while
+  the laptop sleeps. See [Set up a Collins server](/guide/server-setup).
 - **Stay oriented.** Search the sidebar, search a terminal's scrollback, peek
   at a session's recent messages before resuming it, and keep an eye on your
   Claude subscription usage under the session list.
@@ -103,6 +108,7 @@ launches and organizes it:
 | Pull request status & actions | `gh` by hand | ✅ On every session's row |
 | Reviewing and staging what the agent changed | `git diff` / `git add -p` in another terminal | ✅ A native diff beside the session, staging by file, hunk or line |
 | The agent showing you something | It pastes a path | ✅ It opens the file, diff or image on your screen, and can annotate the diff |
+| Sessions on a server | `ssh` + `tmux` | ✅ The same window, connected over ssh; sessions survive the laptop sleeping and the service restarting |
 
 ## What's next?
 
