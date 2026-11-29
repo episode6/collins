@@ -208,36 +208,103 @@ def test_destination_is_parent_plus_git_folder_name():
     assert clonerepo.destination("/x", None) is None
 
 
+def _disk_kind(path: str) -> str:
+    """`fs.stat`'s kind of *path* on this disk: what the service answers."""
+    target = Path(path)
+    if target.is_dir():
+        return "dir"
+    if target.is_file():
+        return "file"
+    if target.is_symlink():
+        return "symlink"
+    return "missing" if not target.exists() else "other"
+
+
+def _disk_empty(path: str) -> bool:
+    return not any(Path(path).iterdir())
+
+
+def _status(parent, dest):
+    return clonerepo.destination_status(parent, dest, kind_of=_disk_kind, is_empty=_disk_empty)
+
+
 def test_destination_status(tmp_path):
     source = CloneSource(GIT, "file:///src/proj", "proj")
     parent = str(tmp_path)
     dest = clonerepo.destination(parent, source)
-    assert clonerepo.destination_status(parent, dest) == clonerepo.READY
+    assert _status(parent, dest) == clonerepo.READY
 
     dest.mkdir()
-    assert clonerepo.destination_status(parent, dest) == clonerepo.READY  # empty dir: git takes it
+    assert _status(parent, dest) == clonerepo.READY  # empty dir: git takes it
     (dest / "f").write_text("x")
-    assert clonerepo.destination_status(parent, dest) == clonerepo.EXISTS
+    assert _status(parent, dest) == clonerepo.EXISTS
 
     deeper = str(tmp_path / "new" / "deeper")
-    assert (
-        clonerepo.destination_status(deeper, clonerepo.destination(deeper, source))
-        == clonerepo.CREATES_PARENT
-    )
+    assert _status(deeper, clonerepo.destination(deeper, source)) == clonerepo.CREATES_PARENT
 
     (tmp_path / "file").write_text("x")
     blocked = str(tmp_path / "file" / "sub")
-    assert (
-        clonerepo.destination_status(blocked, clonerepo.destination(blocked, source))
-        == clonerepo.BLOCKED
-    )
-    assert clonerepo.destination_status("rel/dir", None) == clonerepo.RELATIVE
+    assert _status(blocked, clonerepo.destination(blocked, source)) == clonerepo.BLOCKED
+    assert _status("rel/dir", None) == clonerepo.RELATIVE
 
 
 def test_destination_status_file_in_the_way(tmp_path):
     (tmp_path / "proj").write_text("x")
     dest = tmp_path / "proj"
-    assert clonerepo.destination_status(str(tmp_path), dest) == clonerepo.EXISTS
+    assert _status(str(tmp_path), dest) == clonerepo.EXISTS
+
+
+def test_destination_status_dangling_link_is_taken(tmp_path):
+    (tmp_path / "proj").symlink_to(tmp_path / "nowhere")
+    assert _status(str(tmp_path), tmp_path / "proj") == clonerepo.EXISTS
+
+
+def test_destination_status_asks_only_the_probes():
+    """The service's disk, not this one's: a tree that exists only in the
+    probes' answers decides, and the walk up stops at the first folder."""
+    service = {
+        "/srv": "dir",
+        "/srv/code": "dir",
+        "/srv/code/taken": "dir",
+        "/srv/code/empty": "dir",
+        "/srv/file": "file",
+    }
+    asked: list[str] = []
+
+    def kind_of(path: str) -> str:
+        asked.append(path)
+        return service.get(path, "missing")
+
+    def status(parent: str, name: str) -> str:
+        dest = clonerepo.destination(parent, CloneSource(GIT, "file:///x", name))
+        return clonerepo.destination_status(
+            parent, dest, kind_of=kind_of, is_empty=lambda path: path != "/srv/code/taken"
+        )
+
+    assert status("/srv/code", "taken") == clonerepo.EXISTS
+    assert status("/srv/code", "fresh") == clonerepo.READY
+    asked.clear()
+    assert status("/srv/code/a/b", "fresh") == clonerepo.CREATES_PARENT
+    assert asked == ["/srv/code/a/b/fresh", "/srv/code/a/b", "/srv/code/a", "/srv/code"]
+    assert status("/srv/file/sub", "fresh") == clonerepo.BLOCKED
+    # An empty folder there takes the clone; nothing like it is on this disk.
+    assert status("/srv/code", "empty") == clonerepo.READY
+
+
+def test_destination_status_lets_a_failed_probe_through():
+    def kind_of(_path: str) -> str:
+        raise RuntimeError("the link went")
+
+    with pytest.raises(RuntimeError):
+        clonerepo.destination_status("/a", Path("/a/b"), kind_of=kind_of, is_empty=lambda _p: True)
+
+
+def test_clonerepo_reads_no_disk():
+    """The clone lands on the service's machine: clonerepo (a client
+    module) must not look at this device's disk for it."""
+    source = (Path(clonerepo.__file__)).read_text(encoding="utf-8")
+    for word in (".exists(", ".is_dir(", ".is_file(", ".iterdir(", ".is_symlink(", "os.stat(", "os.listdir("):
+        assert word not in source, word
 
 
 # -- the command -------------------------------------------------------------

@@ -79,8 +79,9 @@ the app reads, are in
   into* (your home folder by default) and can be changed for this one
   clone. Under it the dialog prints the **full destination path** (the
   folder git names after the repository) and whether git will accept it
-  there. It refuses a folder that already has something in it, and says so
-  when a missing parent will be created. GitHub repositories clone through
+  there, checked on the machine the service runs on. It refuses a folder
+  that already has something in it, and says so when a missing parent will
+  be created. GitHub repositories clone through
   `gh repo clone`, so your protocol preference and gh's login apply;
   anything else runs `git clone`. Neither can stop to prompt for a
   password: a missing login fails with git's own message in the dialog.

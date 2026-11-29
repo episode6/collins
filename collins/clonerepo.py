@@ -18,7 +18,9 @@ is, where the clone lands, and what gets run:
   name, then plain substring over the description).
 - `destination` / `destination_status` say where the checkout goes and
   whether git will accept it there — the dialog prints both, so the final
-  path is never a surprise.
+  path is never a surprise. The folder is on the service's machine, so
+  `destination_status` reads no disk itself: the caller hands it the
+  service's answers (`fs.stat`'s kind, whether a folder is empty).
 - `clone_argv` builds the command: `gh repo clone` for GitHub (the user's
   own protocol preference and gh's credentials, no prompt), `git clone --`
   for any other address.
@@ -80,6 +82,18 @@ CREATES_PARENT = "creates-parent"  # git will create the missing folders too
 EXISTS = "exists"  # a non-empty directory (or a file) is already there
 BLOCKED = "blocked"  # something on the way is a file, not a folder
 RELATIVE = "relative"  # the target directory isn't an absolute path
+# Not a destination_status answer: the dialog's word for a check the
+# service could not make (a refusal, a service with no `files`, the link
+# gone). Clone stays on, and git's own refusal is the backstop.
+UNCHECKED = "unchecked"
+
+# What destination_status asks about a path on the service's machine:
+# `kind_of` is `fs.stat`'s kind (`protocol.FS_STAT_KINDS`: "dir",
+# "missing", "file", "symlink" for a link that names nothing, "other"),
+# `is_empty` whether the folder at a path holds nothing. Either may raise;
+# the caller decides what an unanswered check means.
+KindOf = Callable[[str], str]
+IsEmpty = Callable[[str], bool]
 
 
 @dataclass(frozen=True)
@@ -328,28 +342,42 @@ def destination(parent: str, source: CloneSource | None, home: str | None = None
     return Path(os.path.normpath(path)) / source.name
 
 
-def destination_status(parent: str, dest: Path | None, home: str | None = None) -> str:
+def destination_status(
+    parent: str,
+    dest: Path | None,
+    home: str | None = None,
+    *,
+    kind_of: KindOf,
+    is_empty: IsEmpty,
+) -> str:
     """Whether git will clone into *dest*: READY, CREATES_PARENT (the
     target directory doesn't exist yet — git makes it), EXISTS (something
     that isn't an empty folder is there; git refuses), BLOCKED (a file
     sits where a folder has to be) or RELATIVE (the typed target isn't an
-    absolute path)."""
+    absolute path).
+
+    Every question about the disk goes through *kind_of* and *is_empty*,
+    which the dialog answers with the service's `fs.stat` and `fs.dirs`:
+    the clone runs on the service's machine, and this device's disk says
+    nothing about it. At most one *kind_of* per path from *dest* up to the
+    first folder that is there, and one *is_empty* when *dest* is one.
+    Whatever they raise reaches the caller."""
     if not os.path.isabs(parent_directory(parent, home)):
         return RELATIVE
     if dest is None:
         return READY
-    try:
-        if dest.is_dir():
-            return EXISTS if any(dest.iterdir()) else READY
-        if dest.exists() or dest.is_symlink():
-            return EXISTS
-        for ancestor in dest.parents:
-            if ancestor.exists():
-                if not ancestor.is_dir():
-                    return BLOCKED
-                return READY if ancestor == dest.parent else CREATES_PARENT
-    except OSError:
-        return BLOCKED
+    kind = kind_of(str(dest))
+    if kind == "dir":
+        return READY if is_empty(str(dest)) else EXISTS
+    if kind != "missing":
+        return EXISTS  # a file, a link that names nothing, anything else
+    for ancestor in dest.parents:
+        kind = kind_of(str(ancestor))
+        if kind == "missing":
+            continue
+        if kind != "dir":
+            return BLOCKED
+        return READY if ancestor == dest.parent else CREATES_PARENT
     return BLOCKED
 
 

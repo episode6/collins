@@ -116,6 +116,11 @@ downloads of each version, see the
   the launch, a refused one on a reconnect keeps the banner up and tries again
   instead of sitting on an empty sidebar, and the tab's two-second tick no longer
   waits on the service, so a slow answer can't freeze the window.
+- **Fixed: the clone dialog checked the wrong machine's folders.** With the
+  service on another machine, *Clone repository…* said "Something is already
+  there" for a folder that existed only on the window's machine, and missed
+  one that existed only on the service's. The destination check now asks the
+  service, a beat after you stop typing, and Clone waits for its answer.
 - **Fixed: a tab could stay convinced its agent wasn't running.** A window that
   attached in the instant the CLI was starting could be told the agent wasn't
   there and never hear otherwise, so the tab refused the composer and drops until

@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 E2E = tempfile.mkdtemp(prefix="collins-clone-")
 RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
@@ -181,10 +182,30 @@ def selected(dialog) -> str | None:
     return row.repo.full_name if row is not None else None
 
 
+def await_destination(dialog, timeout_s: float = 10.0) -> None:
+    """Run the main loop until the destination check has landed: the
+    dialog asks the service (`fs.stat`, `fs.dirs`) a beat after the last
+    change, off the main loop, and Clone waits for the answer."""
+    settle()
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout_s
+    while dialog._status is None and time.monotonic() < deadline:
+        if not context.iteration(False):
+            time.sleep(0.01)
+    if dialog._status is None:
+        check("the destination check landed", False, "timed out")
+    settle()
+
+
 def type_into(dialog, text: str) -> None:
     dialog._entry.set_text(text)
     dialog._refilter()  # past the search entry's own typing delay
-    settle()
+    await_destination(dialog)
+
+
+def set_target(dialog, text: str) -> None:
+    dialog._target.set_text(text)
+    await_destination(dialog)
 
 
 i18n.init(AppState().get_setting("language"))
@@ -279,10 +300,9 @@ def step_filter() -> None:
     )
     check("Clone is live", dialog._clone_btn.get_sensitive())
 
-    # Something already there: git would refuse, so Clone is off.
-    os.makedirs(f"{CODE}/dots")
-    with open(f"{CODE}/dots/file", "w", encoding="utf-8") as fh:
-        fh.write("x")
+    # Something already there: git would refuse, so Clone is off. The
+    # service is asked (`fs.dirs` sees subfolders, so the taken folder holds one).
+    os.makedirs(f"{CODE}/dots/sub")
     type_into(dialog, "dots")
     check("a taken destination turns Clone off", not dialog._clone_btn.get_sensitive())
     check(
@@ -311,13 +331,11 @@ def step_filter() -> None:
     )
     check("with git", "with git" in dialog._dest_note.get_text(), dialog._dest_note.get_text())
 
-    dialog._target.set_text("relative/dir")
-    settle()
+    set_target(dialog, "relative/dir")
     check("a relative target turns Clone off", not dialog._clone_btn.get_sensitive())
     note = dialog._dest_note.get_text()
     check("and asks for a full path", "full path" in note, note)
-    dialog._target.set_text(f"{E2E}/new/deeper")
-    settle()
+    set_target(dialog, f"{E2E}/new/deeper")
     check(
         "a missing target is created along the way",
         "will be created" in dialog._dest_note.get_text() and dialog._clone_btn.get_sensitive(),
@@ -325,7 +343,7 @@ def step_filter() -> None:
     )
 
     # The gh path: a row from the list, into the setting's folder.
-    dialog._target.set_text(CODE)
+    set_target(dialog, CODE)
     type_into(dialog, "wid")
     dialog._start_clone()
     # Read at once, with nothing pumped: `_start_clone` locks it before it asks,
@@ -362,7 +380,7 @@ def step_cloned() -> None:
     dialog = win.get_visible_dialog()
     state["dialog"] = dialog
     check("a reopened dialog shows the cached list at once", len(rows(dialog)) == 3, rows(dialog))
-    dialog._target.set_text(OTHER)
+    set_target(dialog, OTHER)
     type_into(dialog, "file:///nonexistent/e2e/repo.git")
     dialog._start_clone()
     poll(lambda: dialog._error.get_visible(), step_failed, what="a failed clone to report")
