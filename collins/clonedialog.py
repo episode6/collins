@@ -71,8 +71,10 @@ def service_kind(path: str) -> str:
 def service_is_empty(path: str) -> bool:
     """Whether the folder at *path* on the service's machine is empty, as
     far as `fs.dirs` can say: it lists subfolders only (hidden ones
-    included), so a folder holding nothing but files reads as empty here,
-    and git's own refusal at clone time is what says otherwise."""
+    included), and leaves out dangling links and names it cannot carry
+    (not UTF-8, over FS_NAME_MAX), so a folder holding only those or only
+    files reads as empty here, and git's own refusal at clone time is what
+    says otherwise."""
     return not remotefiles.list_dirs(path, hidden=True, timeout=CHECK_TIMEOUT_S).folders
 
 
@@ -105,10 +107,21 @@ class CloneDialog(Adw.Dialog):
         self._check_gen = 0
         # The pending check has been out long enough to say so (the
         # CHECK_SLOW_MS timer's), and a Clone asked for while it was out
-        # (Enter, a row's activation), started when the answer lands clean.
+        # (Enter, a row's activation): the source's spec it was asked for,
+        # started when the answer lands clean and that source is still the
+        # one picked (two repositories can share a folder name).
         self._check_slow = False
         self._slow_timer = 0
-        self._clone_when_checked = False
+        self._clone_when_checked: str | None = None
+        # What the shown note is about: (source spec, status). While a check
+        # is out a note about another source, or an error, is replaced at
+        # once rather than left saying something wrong of the new pick.
+        self._note_about: tuple[str | None, str | None] = (None, None)
+        # The window under the dialog, watched for coming back to the front:
+        # a refused destination is asked again then (the user may have
+        # cleared it in a terminal meanwhile).
+        self._watched_root = None
+        self._root_handler = 0
         self.set_content_width(600)
         self.set_content_height(640)
         self.set_follows_content_size(False)
@@ -219,7 +232,7 @@ class CloneDialog(Adw.Dialog):
         toolbar.set_content(body)
         self.set_child(toolbar)
 
-        self.connect("map", lambda *_a: self._entry.grab_focus())
+        self.connect("map", lambda *_a: self._on_map())
         self.connect("closed", self._on_closed)
         self._refilter()
         self._start_fetch()
@@ -420,8 +433,15 @@ class CloneDialog(Adw.Dialog):
         if status is None and self._job is None:
             # The service is being asked: the note stands as it was (no
             # flicker per keystroke) until the ask is slow, and Clone waits
-            # for the answer.
-            if self._check_slow and dest is not None:
+            # for the answer. A note that would be wrong of the new pick (a
+            # refusal, or another source's "cloned from") goes at once.
+            spec = source.spec if source is not None else None
+            shown_spec, shown_status = self._note_about
+            stale = shown_spec != spec or shown_status in (
+                clonerepo.EXISTS, clonerepo.BLOCKED, clonerepo.RELATIVE
+            )
+            if (self._check_slow or stale) and dest is not None:
+                self._note_about = (spec, None)
                 self._dest_note.set_text(
                     _("Checking {folder} on the service…").format(folder=display_path(str(dest)))
                 )
@@ -458,6 +478,7 @@ class CloneDialog(Adw.Dialog):
                     reason=self._check_problem
                 )
         self._dest_note.set_text(note)
+        self._note_about = (source.spec if source is not None else None, status)
         # Red only for a problem with a real choice behind it: no pick yet
         # is not an error, and neither is a path mid-way through typing.
         error = self._job is None and (
@@ -488,7 +509,7 @@ class CloneDialog(Adw.Dialog):
         self._check_problem = ""
         self._check_gen += 1
         self._check_slow = False
-        self._clone_when_checked = False
+        self._clone_when_checked = None
         self._stop_check_timers()
         if not os.path.isabs(clonerepo.parent_directory(parent_text)):
             self._status = clonerepo.RELATIVE
@@ -515,8 +536,9 @@ class CloneDialog(Adw.Dialog):
                 self._status = clonerepo.UNCHECKED
                 self._check_problem = remotefiles.refusal_words(value)
             self._refresh_destination()
-            if self._clone_when_checked:
-                self._clone_when_checked = False
+            asked, self._clone_when_checked = self._clone_when_checked, None
+            source = self.source()
+            if asked is not None and source is not None and source.spec == asked:
                 self._start_clone()  # a no-op when the answer turned Clone off
 
         def slow() -> bool:
@@ -575,7 +597,8 @@ class CloneDialog(Adw.Dialog):
         if self._job is None and self._status is None and self.destination() is not None:
             # Enter (or a row's activation) while the service is being
             # asked: the clone starts when its answer lands clean.
-            self._clone_when_checked = True
+            source = self.source()
+            self._clone_when_checked = source.spec if source is not None else None
             return
         if self._job is not None or not self._clone_btn.get_sensitive():
             return
@@ -640,11 +663,32 @@ class CloneDialog(Adw.Dialog):
         self._error.set_text(text)
         self._error.set_visible(True)
 
+    def _on_map(self) -> None:
+        self._entry.grab_focus()
+        root = self.get_root()
+        if self._root_handler or not isinstance(root, Gtk.Window):
+            return
+        self._watched_root = root
+        self._root_handler = root.connect("notify::is-active", self._on_root_active)
+
+    def _on_root_active(self, root: Gtk.Window, _pspec) -> None:
+        """Back at the window after a refusal: ask again, since the folder
+        may have been cleared (or the link come back) meanwhile. A READY
+        that went stale is git's refusal to report."""
+        if self._closed or self._job is not None or not root.is_active():
+            return
+        if self._status in (clonerepo.EXISTS, clonerepo.BLOCKED, clonerepo.UNCHECKED):
+            self._recheck_destination()
+
     def _on_closed(self, *_args) -> None:
         """Closing mid-clone is the Cancel it looks like: the whole process
         group goes (gh and the git under it), and git's own signal handler
         removes the folder it had started."""
         self._closed = True
+        if self._root_handler and self._watched_root is not None:
+            self._watched_root.disconnect(self._root_handler)
+        self._root_handler = 0
+        self._watched_root = None
         self._stop_check_timers()
         job, self._job = self._job, None
         jobclient.cancel(job)

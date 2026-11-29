@@ -387,7 +387,7 @@ def step_cloned() -> None:
     dialog._refilter()
     check("Clone waits while the service is asked", dialog._status is None)
     dialog._start_clone()
-    check("Enter during the check is remembered", dialog._clone_when_checked)
+    check("Enter during the check is remembered", dialog._clone_when_checked is not None)
     state["gen"] = dialog._check_gen
     poll(lambda: dialog._error.get_visible(), step_failed, what="a failed clone to report")
 

@@ -83,8 +83,9 @@ EXISTS = "exists"  # a non-empty directory (or a file) is already there
 BLOCKED = "blocked"  # something on the way is a file, not a folder
 RELATIVE = "relative"  # the target directory isn't an absolute path
 # Not a destination_status answer: the dialog's word for a check the
-# service could not make (a refusal, a service with no `files`, the link
-# gone). Clone stays on, and git's own refusal is the backstop.
+# service could not make (a refusal, the link gone). Clone stays on, and
+# git's own refusal is the backstop. (A service with no `files` is not
+# asked at all: the dialog takes the destination as free and says nothing.)
 UNCHECKED = "unchecked"
 
 # What destination_status asks about a path on the service's machine:

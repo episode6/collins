@@ -301,7 +301,11 @@ def test_destination_status_lets_a_failed_probe_through():
 
 def test_clonerepo_reads_no_disk():
     """The clone lands on the service's machine: clonerepo (a client
-    module) must not look at this device's disk for it."""
+    module) must not look at this device's disk for it. One deliberate
+    exception the word list cannot see: `parent_directory` falls back to
+    this device's `Path.home()` while no hello has named the service's
+    home yet, so a check made before the hello lands asks the service
+    about a path built from the client's home."""
     source = (Path(clonerepo.__file__)).read_text(encoding="utf-8")
     for word in (
         ".exists(", ".is_dir(", ".is_file(", ".iterdir(", ".is_symlink(", ".stat(", ".lstat(",
