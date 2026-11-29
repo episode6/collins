@@ -172,6 +172,7 @@ sudo dnf install ./collins-service-*.noarch.rpm
 
 ```bash [pipx]
 pipx install --system-site-packages collins
+collins-service --install-server-units   # the systemd user units
 ```
 
 :::
