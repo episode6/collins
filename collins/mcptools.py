@@ -831,10 +831,15 @@ def browser_url_refusal(url: str) -> str | None:
     """None when *url* is one open_in_browser opens, else the agent's
     words for why not: an http or https URL with a host, and nothing in it
     a launcher could read as a second argument or a second line (no
-    whitespace, no control character). Pure, so the service and the client
+    whitespace, no control character). No backslash either (a browser
+    reads it as `/`, `urlsplit` does not, so the two would disagree on the
+    host) and no `user:pass@` (a page the agent names needs none, and it
+    is how a URL disguises its host). Pure, so the service and the client
     hold a call to one rule."""
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
         return "That URL has whitespace or a control character in it; percent-encode it"
+    if "\\" in url:
+        return "That URL has a backslash in it; percent-encode it"
     try:
         parts = urlsplit(url)
         host = parts.hostname
@@ -844,6 +849,8 @@ def browser_url_refusal(url: str) -> str | None:
         return "Only http:// and https:// URLs open in the browser"
     if not host:
         return f"That URL has no host: {url}"
+    if "@" in parts.netloc:
+        return "That URL carries a user name or password; open the page without them"
     return None
 
 
@@ -852,15 +859,36 @@ def browser_url_is_loopback(url: str) -> bool:
     loopback address): what the reply warns about when that machine is not
     the agent's."""
     try:
-        host = (urlsplit(url).hostname or "").lower()
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
     except ValueError:
         return False
     if host in ("localhost", "ip6-localhost") or host.endswith(".localhost"):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    # An IPv4-mapped IPv6 address is its IPv4 one (`is_loopback` sees
+    # through it only on newer Pythons); the unspecified address (0.0.0.0,
+    # ::) is where a dev server says it listens, and a browser reaches the
+    # machine it runs on through it.
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return address.is_loopback or address.is_unspecified
+
+
+# How long the client waits for the desktop to confirm a launch before it
+# answers that the page was handed over: a portal's app chooser holds
+# `launch_finish` until the user picks, which may outlast the service's
+# bound (service.tools.TOOL_BOUND_S, 14 s), whose "no answer" would read
+# as a failure and invite a second open.
+BROWSER_CONFIRM_S = 8.0
+
+BROWSER_HANDED_OVER = (
+    "Handed to the user's desktop to open; it hasn't confirmed yet (it may "
+    "be asking them which app to use). Don't open it again."
+)
 
 
 def browser_reply(url: str, same_machine: bool) -> str:

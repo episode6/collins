@@ -833,23 +833,43 @@ class ToolClient:
         same_machine = apilink.is_local()
         deferred = mcptools.DeferredResult()
 
+        timer = {"id": 0}
+
         def launched(launcher: Gtk.UriLauncher, result) -> None:
+            if timer["id"]:
+                GLib.source_remove(timer["id"])
+                timer["id"] = 0
+            late = deferred.resolved  # answered already as handed over
             try:
                 ok = launcher.launch_finish(result)
             except GLib.Error as error:
                 log.info("tools: open_in_browser's launch failed: %s", error.message)
-                deferred.resolve(False, f"The user's desktop couldn't open it: {error.message}")
+                if not late:
+                    deferred.resolve(False, f"The user's desktop couldn't open it: {error.message}")
+                return
+            if late:
                 return
             if ok:
                 deferred.resolve(True, mcptools.browser_reply(url, same_machine))
             else:
                 deferred.resolve(False, "The user's desktop couldn't open it")
 
+        def unconfirmed() -> bool:
+            # A chooser is holding the launch: answer before the service's
+            # bound does, so the agent doesn't read it as a failure and
+            # open the page twice (mcptools.BROWSER_CONFIRM_S).
+            timer["id"] = 0
+            deferred.resolve(True, mcptools.BROWSER_HANDED_OVER)
+            return GLib.SOURCE_REMOVE
+
         try:
             Gtk.UriLauncher.new(url).launch(window, None, launched)
         except Exception:
             log.exception("tools: open_in_browser couldn't start a launch")
             deferred.resolve(False, "Collins couldn't hand that URL to a browser")
+            return deferred
+        if not deferred.resolved:
+            timer["id"] = GLib.timeout_add(int(mcptools.BROWSER_CONFIRM_S * 1000), unconfirmed)
         return deferred
 
     def read_terminal(self, found, args: dict, sandboxed: bool = False) -> tuple[bool, str]:

@@ -7,7 +7,9 @@ client's) process, so no browser opens on the machine running the check.
 The claims the GTK-free unit tests (tests/test_mcptools.py,
 tests/test_service_tools.py) can't make: that the client hands the URL to
 the launcher over the tab's window, answers once the launch finished, says
-so when the desktop couldn't open it, refuses a bad URL without launching,
+so when the desktop couldn't open it, answers "handed over" when a chooser
+holds the launch past `mcptools.BROWSER_CONFIRM_S`, refuses a bad URL
+without launching,
 and, once the link is no longer `local` (a window over ssh), tells the
 agent the browser is on another machine and that a loopback URL went there.
 
@@ -91,6 +93,7 @@ class FakeLauncher:
 
     launched: list = []
     FAIL = False
+    HOLD = False  # a chooser the user hasn't answered: the launch never finishes
 
     def __init__(self, uri: str):
         self.uri = uri
@@ -101,7 +104,8 @@ class FakeLauncher:
 
     def launch(self, parent, cancellable, callback):
         FakeLauncher.launched.append((self.uri, parent))
-        GLib.timeout_add(30, lambda: callback(self, None) and False)
+        if not FakeLauncher.HOLD:
+            GLib.timeout_add(30, lambda: callback(self, None) and False)
 
     def launch_finish(self, result):
         if FakeLauncher.FAIL:
@@ -179,7 +183,22 @@ def refuses() -> None:
             got,
         )
         FakeLauncher.FAIL = False
+        held()
+
+
+def held() -> None:
+    FakeLauncher.HOLD = True
+
+    def landed(got) -> None:
+        check(
+            "a launch a chooser holds is answered as handed over, before the service's bound",
+            got == (True, mcptools.BROWSER_HANDED_OVER),
+            got,
+        )
+        FakeLauncher.HOLD = False
         remote()
+
+    call({"url": "https://example.com/held"}, landed)
 
     call({"url": "https://example.com/"}, landed)
 

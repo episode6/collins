@@ -708,6 +708,9 @@ def test_browser_url_refusal_takes_http_and_https_only():
         "https://a.com/\nrm -rf",
         "https://a.com/\x00",
         "http://[::1/",
+        "http://localhost\\@example.com/",
+        "https://github.com@evil.example/",
+        "https://user:pw@example.com/",
     ):
         assert mcptools.browser_url_refusal(url) is not None, url
 
@@ -718,7 +721,16 @@ def test_browser_reply_warns_about_loopback_on_another_machine():
     assert "not yours" in remote and "loopback" not in remote
     for url in ("http://localhost:3000/", "http://127.0.0.1/", "http://[::1]/", "http://app.localhost/"):
         assert "loopback" in mcptools.browser_reply(url, False), url
+    for url in ("http://0.0.0.0:3000/", "http://[::]/", "http://localhost.:3000/", "http://[::ffff:127.0.0.1]/"):
+        assert mcptools.browser_url_is_loopback(url), url
     assert not mcptools.browser_url_is_loopback("http://10.0.0.1/")
+    assert not mcptools.browser_url_is_loopback("http://[::ffff:10.0.0.1]/")
+
+
+def test_the_client_answers_before_the_services_bound():
+    from collins.service import tools as service_tools
+
+    assert mcptools.BROWSER_CONFIRM_S < service_tools.TOOL_BOUND_S - 2
 
 
 def test_notify_user_args():

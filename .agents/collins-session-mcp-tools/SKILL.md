@@ -427,6 +427,14 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   `BROWSER_NEEDS_CLIENT`. The reply waits for the launch and is
   `mcptools.browser_reply(url, apilink.is_local())`: over ssh it says the
   browser is on the user's machine, and that a loopback URL went there.
+  A launch a portal's app chooser holds past `BROWSER_CONFIRM_S` (8 s,
+  under the service's 14 s bound) is answered `BROWSER_HANDED_OVER`, so
+  the agent doesn't read the bound's "no answer" as a failure and open
+  it twice; a late failure is only logged. The rule also refuses a
+  backslash (browsers read it as `/`, `urlsplit` doesn't) and any
+  userinfo. A window older than the tool answers its `tool` event with
+  `NOT_FROM_TAB_ERROR` (the name isn't in its table): fail-soft, if
+  misleading, and the same for any tool added after a client was built.
   Off in a box by default (the host's browser carries the user's logins).
   `scripts/check_open_in_browser.py` swaps `Gtk.UriLauncher` for a
   recorder in the check's process, so no browser opens.
