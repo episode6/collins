@@ -313,7 +313,7 @@ def step_search() -> bool:
     entry = dialog._search_entry
     for query, expected in (
         ("ntfy", ["Notification command", ""]),
-        ("pushover", ["Notification command", ""]),
+        ("webhook", ["Notification command", ""]),
     ):
         entry.set_text(query)
         dialog._apply_filter()
