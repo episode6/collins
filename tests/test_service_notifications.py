@@ -454,9 +454,9 @@ def test_the_box_has_two_verdicts():
     from collins import remotenotify
 
     assert remotenotify.command_ok("") and remotenotify.command_ok("  ")
-    assert remotenotify.command_ok("tpush 'a b'") and not remotenotify.command_ok("tpush 'a")
+    assert remotenotify.command_ok("notifier 'a b'") and not remotenotify.command_ok("notifier 'a")
     assert not remotenotify.command_runnable("") and not remotenotify.command_runnable("   ")
-    assert remotenotify.command_runnable("tpush x") and not remotenotify.command_runnable("tpush 'x")
+    assert remotenotify.command_runnable("notifier x") and not remotenotify.command_runnable("notifier 'x")
 
 
 def test_send_test_sends_the_boxs_text_and_hears_the_status(monkeypatch):
@@ -465,8 +465,8 @@ def test_send_test_sends_the_boxs_text_and_hears_the_status(monkeypatch):
     link = SendLink(reply={"status": 2})
     monkeypatch.setattr(apilink, "current", lambda: link)
     got = []
-    remotenotify.run_test("tpush hi", lambda status, error: got.append((status, error)))
-    assert link.sent == [{"t": "notify.test", "command": "tpush hi"}]
+    remotenotify.run_test("notifier hi", lambda status, error: got.append((status, error)))
+    assert link.sent == [{"t": "notify.test", "command": "notifier hi"}]
     assert got == [(2, "")]
 
 

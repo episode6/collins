@@ -259,7 +259,7 @@ quote them), the same environment your terminals on the box start with
 (your login shell's `PATH`), an empty stdin and a 10 s limit. It is split
 into words and run directly, never through a shell, so the usual shape
 is a small script on the box that hands the title and body to your push
-service (`tpush`, ntfy, a webhook). *Send test* runs it once, attached
+service (ntfy, Pushover, a webhook). *Send test* runs it once, attached
 or not. The command runs on the box, so the program has to be there.
 
 ## What is different when the service is elsewhere
