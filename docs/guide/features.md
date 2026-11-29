@@ -1184,6 +1184,11 @@ is running in:
 - **`run_in_terminal(command, terminal?)`** — type a command into an idle
   panel shell and run it, visibly, where you can watch it, interact with
   it, and keep the shell afterwards — a dev server, a REPL, a long build.
+- **`open_in_browser(url)`** — open an `http(s)` page in your default
+  browser, on the machine the window runs on (which, for a window
+  connected over ssh, is not the session's: the reply tells the agent so,
+  and warns it when the URL was a `localhost` one). For the page you'd
+  want next — the PR it just opened, its dev server, a CI run.
 
 Each tool asks for permission the first time a session calls it, like any
 other MCP tool, and **each has its own switch** in Preferences → *Built-in
@@ -1334,13 +1339,14 @@ flipped the switch is refused if it calls it anyway.
   or `commands` can be created) or is a symlink (the link can be
   replaced; the Sandboxed chip names each one it couldn't pin). Read what
   a sandboxed session changed before you run it. **A sandboxed session is
-  offered six of the thirteen session tools**: `set_session_title`,
+  offered six of the fourteen session tools**: `set_session_title`,
   `open_in_editor`, `show_diff`, `show_image`, `notify_user` and
   `attach_pr`, the ones that put something in front of you. Every session
   tool runs in Collins, on the host, outside the box — so the ones that
   read the host back to the agent (`read_terminal`, `diff_context`), write
   to it (`run_in_terminal`, `annotate_diff`, `highlight_diff`,
-  `clear_diff_marks`) or start another agent (`start_session`) are off
+  `clear_diff_marks`), start another agent (`start_session`) or open a
+  page in your browser (`open_in_browser`) are off
   inside a box until you switch them on: for every sandboxed session under
   *Tools a sandboxed session may call* in Preferences → Sandbox, or for one
   session in its Sandboxed chip. Collins decides which list a call is held

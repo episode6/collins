@@ -28,6 +28,7 @@ def test_serves_exactly_the_landed_tools():
         "start_session",
         "read_terminal",
         "run_in_terminal",
+        "open_in_browser",
     ]
 
 
@@ -78,6 +79,7 @@ def test_enabled_tools_serves_only_what_is_switched_on():
         "start_session",
         "read_terminal",
         "run_in_terminal",
+        "open_in_browser",
     ]
 
 
@@ -683,6 +685,42 @@ def test_show_image_caption_args():
     )
 
 
+def test_open_in_browser_args():
+    assert mcptools.validate_args("open_in_browser", {"url": "https://example.com"}) is None
+    assert "url" in mcptools.validate_args("open_in_browser", {})
+    assert mcptools.validate_args("open_in_browser", {"url": "https://x.io", "new": True})
+    too_long = "https://x.io/" + "a" * mcptools.BROWSER_URL_MAX
+    assert str(mcptools.BROWSER_URL_MAX) in mcptools.validate_args("open_in_browser", {"url": too_long})
+
+
+def test_browser_url_refusal_takes_http_and_https_only():
+    for url in ("https://github.com/o/r/pull/1", "HTTP://localhost:8080/", "http://[::1]:3000/x?q=1#f"):
+        assert mcptools.browser_url_refusal(url) is None, url
+    for url in (
+        "file:///etc/passwd",
+        "FILE:///x",
+        "javascript:alert(1)",
+        "mailto:a@b.c",
+        "ssh://host",
+        "example.com",
+        "http:///nohost",
+        "https://a b.com/",
+        "https://a.com/\nrm -rf",
+        "https://a.com/\x00",
+        "http://[::1/",
+    ):
+        assert mcptools.browser_url_refusal(url) is not None, url
+
+
+def test_browser_reply_warns_about_loopback_on_another_machine():
+    assert mcptools.browser_reply("http://localhost:3000/", True) == "Opened in the user's browser."
+    remote = mcptools.browser_reply("https://example.com/", False)
+    assert "not yours" in remote and "loopback" not in remote
+    for url in ("http://localhost:3000/", "http://127.0.0.1/", "http://[::1]/", "http://app.localhost/"):
+        assert "loopback" in mcptools.browser_reply(url, False), url
+    assert not mcptools.browser_url_is_loopback("http://10.0.0.1/")
+
+
 def test_notify_user_args():
     assert mcptools.validate_args("notify_user", {"message": "Ready to push?"}) is None
     assert "message" in mcptools.validate_args("notify_user", {})
@@ -1267,6 +1305,7 @@ _NOT_OFFERED_IN_A_BOX = [
     "start_session",
     "read_terminal",
     "run_in_terminal",
+    "open_in_browser",
 ]
 
 

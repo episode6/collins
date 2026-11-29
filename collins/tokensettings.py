@@ -135,6 +135,12 @@ _MCP_TOOL_LABELS = {
         N_("Run commands in the terminal panel"),
         N_("run_in_terminal — type a command into an idle panel tab (or a new one) and run it"),
     ),
+    "open_in_browser": (
+        N_("Open web pages"),
+        # "on this device" is the disclosure: the page opens where the
+        # window is, whichever machine the session runs on.
+        N_("open_in_browser — an http(s) page the agent names, in this device's default browser"),
+    ),
 }
 
 

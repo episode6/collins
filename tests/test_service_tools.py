@@ -333,6 +333,28 @@ def test_open_in_editor_says_no_client(world):
     assert world["tools"].dispatch(4242, "open_in_editor", {"path": "a.py"}) == (False, tools_mod.NO_CLIENT)
 
 
+def test_open_in_browser_needs_a_client(world):
+    got = world["tools"].dispatch(4242, "open_in_browser", {"url": "https://example.com/"})
+    assert got == (False, tools_mod.BROWSER_NEEDS_CLIENT)
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "javascript:alert(1)", "https://a b/", "http:///x"])
+def test_open_in_browser_refuses_a_bad_url_before_any_client_sees_it(world, url):
+    client = attach(world)
+    ok, text = world["tools"].dispatch(4242, "open_in_browser", {"url": url})
+    assert ok is False and text == mcptools.browser_url_refusal(url)
+    assert client.events == []
+
+
+def test_open_in_browser_is_forwarded_to_the_client(world):
+    client = attach(world, answer=lambda event: (True, "Opened in the user's browser."))
+    got = world["tools"].dispatch(4242, "open_in_browser", {"url": "https://example.com/pr/1"})
+    assert got == (True, "Opened in the user's browser.")
+    (event,) = client.events
+    assert event["name"] == "open_in_browser"
+    assert event["arguments"] == {"url": "https://example.com/pr/1"}
+
+
 def test_start_session_needs_a_client_in_phase_one(world):
     assert world["tools"].dispatch(4242, "start_session", {"prompt": "go"}) == (
         False,

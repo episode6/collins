@@ -131,6 +131,9 @@ CHECK_SECONDS = {
     # (an app and a service of its own, three tabs, one spawn, a panel shell).
     "check_local_extras.py": 9.0,
     "check_path_picker.py": 8.0,  # PR-3.2: a local run, until a CI run refreshes it
+    # Not yet timed on CI: one app, one tab and four launches into a
+    # recorder; estimated like check_notifications' smaller cousins.
+    "check_open_in_browser.py": 6.0,
     # Skips in CI's container (no user namespace for bubblewrap), so its
     # weight is what a skip costs; a machine that can build a box spends
     # about as long on the boxes and the live grant. (The refresh script

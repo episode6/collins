@@ -354,7 +354,7 @@ class SandboxChip(Gtk.MenuButton):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         body.set_margin_top(4)
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        # A list that scrolls: thirteen checks under everything else the
+        # A list that scrolls: fourteen checks under everything else the
         # popover holds would be taller than a small window.
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)

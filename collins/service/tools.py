@@ -54,6 +54,9 @@ show_image            the lightbox, recorded too: a path    recorded as an attac
 notify_user           the client's delivery table; the      recorded in the history, the row unread and
                       row is the service's (notify.post)    the session flagged (the sink is PR-3.4's)
 open_in_editor        the editor                            "no client attached"
+open_in_browser       the client's default browser (the     "no client attached": there is no machine
+                      URL checked here first, and again     of the user's to open it on
+                      there)
 show_diff             the git page                          recorded as the session's pending load
                                                             (``pending_diffs``), applied when a client
                                                             subscribes; the reply waits up to
@@ -128,6 +131,7 @@ NOTIFY_RECORDED = (
     "No Collins window is open: the message is in the user's notification history, unread."
 )
 START_NEEDS_CLIENT = "No Collins window is open to start a session in"
+BROWSER_NEEDS_CLIENT = "No Collins window is open, so there is no browser of the user's to open it in"
 
 
 def _settled(result: mcptools.ToolResult) -> mcptools.ToolResult:
@@ -280,6 +284,8 @@ class SessionTools:
             return own
         if name == "show_image":
             return self._ui_show_image
+        if name == "open_in_browser":
+            return self._ui_open_in_browser
 
         def ui(session, args: dict, sandboxed: bool = False) -> mcptools.ToolResult:
             # A diff tool's files are resolved here, on the service's disk
@@ -295,6 +301,20 @@ class SessionTools:
             return headless(session, args, sandboxed)
 
         return ui
+
+    def _ui_open_in_browser(
+        self, session, args: dict, sandboxed: bool = False
+    ) -> mcptools.ToolResult:
+        """open_in_browser: the URL held to the rule here, so a refusal
+        never depends on which client is attached, then the call forwarded
+        (the client checks it again: rule 5)."""
+        refusal = mcptools.browser_url_refusal(args["url"])
+        if refusal is not None:
+            return False, refusal
+        forwarded = self._forward(session, "open_in_browser", args, sandboxed)
+        if forwarded is not None:
+            return forwarded
+        return self._headless_open_in_browser(session, args, sandboxed)
 
     def _ui_show_image(self, session, args: dict, sandboxed: bool = False) -> mcptools.ToolResult:
         """show_image (see the module docstring): the path resolved and
@@ -451,6 +471,9 @@ class SessionTools:
 
     def _headless_open_in_editor(self, session, args: dict, sandboxed: bool = False):
         return False, NO_CLIENT
+
+    def _headless_open_in_browser(self, session, args: dict, sandboxed: bool = False):
+        return False, BROWSER_NEEDS_CLIENT
 
     def _headless_start_session(self, session, args: dict, sandboxed: bool = False):
         return False, START_NEEDS_CLIENT

@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-15. Full change history: git log for this file.
+fork. Last modified: 2026-11-29. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -225,11 +225,11 @@ that dialog has been answered.
   panel's text into the conversation, and a session `start_session` starts
   is titled like any other. One switch per tool. Every launched session is
   handed the Collins MCP server through `--mcp-config`; it offers
-  thirteen tools — `set_session_title`, `open_in_editor`, `show_diff`,
+  fourteen tools — `set_session_title`, `open_in_editor`, `show_diff`,
   `diff_context`, `annotate_diff`, `highlight_diff`, `clear_diff_marks`,
   `show_image`, `notify_user`, `attach_pr`, `start_session`,
-  `read_terminal`, `run_in_terminal` — and a session sees exactly the ones
-  you left on (`diff_context` sends the diff's text into the conversation
+  `read_terminal`, `run_in_terminal`, `open_in_browser` — and a session
+  sees exactly the ones you left on (`diff_context` sends the diff's text into the conversation
   when the agent asks for the patches). A sandboxed session sees fewer:
   six by default, the ones Preferences → Sandbox and its own Sandboxed
   chip leave on.

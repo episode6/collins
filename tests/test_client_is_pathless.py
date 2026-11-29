@@ -233,10 +233,11 @@ def test_each_group_is_pinned_so_a_site_is_never_filed_silently():
         # The launchers handing a URL or a file this device has (PR-3.0 item 7).
         "copylabel": 1,
         "terminal": 1,
+        "toolclient": 1,  # open_in_browser's http(s) page
         "attachpanel": 2,
         "lightbox": 2,
     }
-    assert len(DEVICE) == 85
+    assert len(DEVICE) == 86
     # `openwith`'s five device sites are lookups of this device's terminal
     # preference; its launchers are local extras and nowhere else.
     assert {s for s in DEVICE if s.startswith("openwith:")} == {
@@ -307,15 +308,18 @@ def test_the_device_group_names_no_module_that_takes_a_path_of_the_services():
     assert modules == {
         "app", "blobcache", "remoteimages", "remoteuploads", "uistate", "window", "desktopentry",
         "updatecheck", "buildinfo", "connection", "prefs", "sidebar", "openwith",
-        "copylabel", "terminal", "attachpanel", "lightbox", "sshremote",
+        "copylabel", "terminal", "toolclient", "attachpanel", "lightbox", "sshremote",
     }
-    # The four modules the launchers brought (PR-3.0 item 7) are there for
-    # a launcher each and nothing else: a web or mail address, or a file
+    # The five modules the launchers brought (PR-3.0 item 7, and
+    # open_in_browser's) are there for a launcher each and nothing else: a
+    # web or mail address, or a file
     # this device has (a cached copy, or the service's own file handed
     # only to a `local` client by the callers' ask).
-    assert {s for s in DEVICE if s.startswith(("copylabel:", "terminal:", "attachpanel:", "lightbox:"))} == {
+    launchers = ("copylabel:", "terminal:", "toolclient:", "attachpanel:", "lightbox:")
+    assert {s for s in DEVICE if s.startswith(launchers)} == {
         "copylabel:open_uri:UriLauncher.new",
         "terminal:_launch_web:UriLauncher.new",
+        "toolclient:ToolClient.open_in_browser:UriLauncher.new",
         "attachpanel:AttachmentsView._launch:FileLauncher.new",
         "attachpanel:AttachmentsView._launch_default:FileLauncher.new",
         "lightbox:ImageLightbox._on_open_with_clicked:FileLauncher.new",
