@@ -80,10 +80,10 @@ def check(label: str, ok: bool, detail: object = "") -> None:
     global PASSED, FAILED
     if ok:
         PASSED += 1
-        print(f"  ok  {label}")
+        print(f"  ok  {label}", flush=True)
     else:
         FAILED += 1
-        print(f"FAIL  {label}  {detail}")
+        print(f"FAIL  {label}  {detail}", flush=True)
 
 
 class FakeLauncher:
@@ -185,6 +185,8 @@ def refuses() -> None:
         FakeLauncher.FAIL = False
         held()
 
+    call({"url": "https://example.com/"}, landed)
+
 
 def held() -> None:
     FakeLauncher.HOLD = True
@@ -199,8 +201,6 @@ def held() -> None:
         remote()
 
     call({"url": "https://example.com/held"}, landed)
-
-    call({"url": "https://example.com/"}, landed)
 
 
 def remote() -> None:
@@ -232,7 +232,16 @@ def finish() -> None:
     app.quit()
 
 
+def watchdog() -> bool:
+    """A step whose answer never landed fails here, with what passed so
+    far printed, rather than at the runner's silent timeout."""
+    check("every step answered within 60 s", False, "a launch's answer never landed")
+    finish()
+    return GLib.SOURCE_REMOVE
+
+
 GLib.timeout_add(250, stage)
+GLib.timeout_add_seconds(60, watchdog)
 app.run([])
 shutil.rmtree(E2E, ignore_errors=True)
 print(f"\n{PASSED} passed, {FAILED} failed")
