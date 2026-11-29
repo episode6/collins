@@ -87,7 +87,14 @@ fail-soft, `--check`'s `shell:` line says which answered) and
 **overlays** it on the service's own (the user's variables and `PATH` order
 win; `COLLINS_*`, `XDG_*`, `PYTHONPATH`, `HOME`, `USER` and the systemd
 variables are protected, and the service's own leading `PATH` entries stay
-first), builds `ServiceCore`, finds or starts **the keeper** and adopts
+first), finds the logged-in session's ssh agent (`collins/sshagent.py`:
+an rc's `SSH_AUTH_SOCK`, the systemd user manager's, the inherited one,
+the runtime dir's well-known sockets; only a live socket of this uid,
+one holding a key first; looked for again at every spawn and every
+60 s, set on `os.environ` for the service's own git and `gh` runs and
+on every unsandboxed spawn's environment, never a sandboxed one's: a
+box gets no agent but the inherited one behind `sandbox_share_ssh`),
+builds `ServiceCore`, finds or starts **the keeper** and adopts
 the ptys it held across the last stop, then starts
 the store, tracker, sandbox host (which re-holds every adopted box and
 registers its live grants before it sweeps), background agents, session

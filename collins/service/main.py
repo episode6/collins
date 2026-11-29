@@ -71,13 +71,16 @@ from dataclasses import dataclass, field
 
 from gi.repository import GLib
 
-from .. import APP_ID, __version__, i18n, providers
+from .. import APP_ID, __version__, i18n, providers, sshagent
 from ..api import server as api_server
 from . import keeper as keeper_mod
 
 log = logging.getLogger(__name__)
 
 CAPTURE_TIMEOUT_S = 5.0
+# How often the service looks for the logged-in session's ssh agent again
+# when nothing is spawned (its own git and gh runs follow it).
+AGENT_REFRESH_S = 60
 START_WAIT_S = 10.0
 # How long the service waits for a keeper it started to listen.
 KEEPER_WAIT_S = 5.0
@@ -525,6 +528,11 @@ def check(app_id: str, out=sys.stdout) -> int:
     else:
         print("claude:       not on the login shell's PATH", file=out)
         missing += 1
+    agent = sshagent.AgentResolver(shell_set=capture.environment.get(sshagent.VAR))
+    if agent.resolve():
+        print(f"ssh agent:    {agent.path} (from {agent.source}; sandboxed sessions go without)", file=out)
+    else:
+        print("ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)", file=out)
     bwrap = shutil.which("bwrap", path=env.get("PATH"))
     print(f"bwrap:        {bwrap or 'not found (sessions run unsandboxed)'}", file=out)
     return 1 if missing else 0
@@ -572,8 +580,18 @@ class Service:
         path = api_server.socket_path(app_id)
         if api_server.probe_socket(path) == "live":
             raise OSError(errno.EADDRINUSE, f"a service is already listening on {path}")
-        self.environment = merge_environment(dict(os.environ), login_shell_environment())
-        self.core = ServiceCore.with_state(environment=lambda: dict(self.environment), app_id=app_id)
+        captured = login_shell_environment()
+        self.environment = merge_environment(dict(os.environ), captured)
+        # The logged-in session's ssh agent (`collins.sshagent`): what every
+        # unsandboxed pty and the service's own git and gh runs get, looked
+        # for again at every spawn and on a timer, since a service outlives
+        # the login that started it.
+        self.agent = sshagent.AgentResolver(shell_set=captured.get(sshagent.VAR))
+        self._set_process_agent(self.agent.resolve())
+        log.info("ssh agent: %s", f"{self.agent.path} ({self.agent.source})" if self.agent.path else "none")
+        self.core = ServiceCore.with_state(
+            environment=lambda: dict(self.environment), agent_socket=self._agent_socket, app_id=app_id
+        )
         # The keeper, before anything is spawned (PR-3.6); its loss mid-run
         # brings another (`PtyServer._keeper_lost`).
         self.keeper = self._find_keeper(app_id)
@@ -604,6 +622,36 @@ class Service:
         # systemd's notify address, kept here: `start` pops it from the
         # environment after READY=1, and `stop` still owes STOPPING=1.
         self.notify_socket = os.environ.get("NOTIFY_SOCKET", "")
+
+    @staticmethod
+    def _set_process_agent(path: str | None) -> None:
+        """The service's own ``SSH_AUTH_SOCK``: what its git, gh and clone
+        runs inherit (``env=None`` everywhere). Main thread only."""
+        if path:
+            os.environ[sshagent.VAR] = path
+        else:
+            os.environ.pop(sshagent.VAR, None)
+
+    def _agent_changed(self, path: str | None) -> None:
+        log.info("ssh agent now %s", path or "none")
+        self._set_process_agent(path)
+
+    def _refresh_agent(self) -> bool:
+        def post(fn) -> None:
+            GLib.idle_add(lambda: fn() and False, priority=GLib.PRIORITY_DEFAULT)
+
+        self.agent.refresh(post, self._agent_changed)
+        return GLib.SOURCE_CONTINUE
+
+    def _agent_socket(self) -> str | None:
+        """The agent an unsandboxed spawn gets: the last choice while it
+        is still a socket of ours, else looked for on the spot; then a
+        look on a thread, so a moved socket reaches the next one."""
+        path = self.agent.current()
+        if os.environ.get(sshagent.VAR) != path:
+            self._set_process_agent(path)
+        self._refresh_agent()
+        return path
 
     def _find_keeper(self, app_id: str) -> keeper_mod.KeeperClient | None:
         """`find_or_start_keeper`, a mismatch recorded on the core (its
@@ -661,6 +709,7 @@ class Service:
         # replay) and the service's own timers (the archive sweep, gh).
         core.start_background()
         core.start_housekeeping()
+        GLib.timeout_add_seconds(AGENT_REFRESH_S, self._refresh_agent)
         core.remove_inflight_copies()
         core.start_tools()
         core.start_sandbox()

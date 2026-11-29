@@ -59,7 +59,7 @@ def history(tmp_path, monkeypatch):
     return tmp_path / "panel_history"
 
 
-def make(tmp_path, shell=CAT, plans=None, environment=None):
+def make(tmp_path, shell=CAT, plans=None, environment=None, agent_socket=None):
     """A loopback over a fresh core, its client and recorded ends."""
     os.environ["SHELL"] = shell
     plans = plans or {}
@@ -68,6 +68,7 @@ def make(tmp_path, shell=CAT, plans=None, environment=None):
         get_setting=lambda key: True,
         environment=environment,
         sandbox_plan=plans.get,
+        agent_socket=agent_socket,
     )
     srv = loopback.LoopbackServer(core)
     ends = Ends()
@@ -115,6 +116,55 @@ def test_a_panel_shell_has_vtes_variables_and_no_progress_declarations(tmp_path,
     assert env[b"TERM"] == b"xterm-256color" and env[b"COLORTERM"] == b"truecolor"
     assert b"ConEmuANSI" not in env and b"TERM_PROGRAM" not in env
     assert srv.core.ptys.get(pty).kind == "shell"
+
+
+def test_the_found_ssh_agent_reaches_every_shell_but_a_sandboxed_one(tmp_path, restore_shell, monkeypatch):
+    """The logged-in session's agent (collins.sshagent) is every
+    unsandboxed shell's SSH_AUTH_SOCK, replacing a dead inherited one, and
+    is looked for at each spawn; a sandboxed shell's environment is the
+    service's own as it was, so the found agent never reaches a box."""
+    bare = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SSH_AUTH_SOCK": "/inherited/dead"}
+    found = ["/run/user/1000/gcr/ssh"]
+    asked = []
+
+    def agent():
+        asked.append(found[0])
+        return found[0]
+
+    plan = tmp_path / "plan.json"
+    plan.write_text("{}")
+    monkeypatch.setattr(providers, "sandboxed_shell_argv", lambda plan, shell: [CAT])
+    monkeypatch.setattr(core_mod.sandboxplan, "load_plan", lambda path: None)
+    srv, client, _ends = make(
+        tmp_path, plans={"box-1": str(plan)}, environment=lambda: dict(bare), agent_socket=agent
+    )
+    restore_shell.append(srv)
+    first = srv.core.ptys.get(spawn_shell(client, tmp_path))
+    assert child_environ(first.child_pid())[b"SSH_AUTH_SOCK"] == b"/run/user/1000/gcr/ssh"
+    boxed = srv.core.ptys.get(spawn_shell(client, tmp_path, sandbox=True, sandbox_box="box-1"))
+    assert child_environ(boxed.child_pid())[b"SSH_AUTH_SOCK"] == b"/inherited/dead"
+    assert asked == ["/run/user/1000/gcr/ssh"]  # the sandboxed spawn never asked
+    # A new login's socket reaches the next shell; none found leaves the
+    # variable out rather than handing on the dead one.
+    found[0] = "/run/user/1000/keyring/ssh"
+    again = srv.core.ptys.get(spawn_shell(client, tmp_path))
+    assert child_environ(again.child_pid())[b"SSH_AUTH_SOCK"] == b"/run/user/1000/keyring/ssh"
+    found[0] = None
+    gone = srv.core.ptys.get(spawn_shell(client, tmp_path))
+    assert b"SSH_AUTH_SOCK" not in child_environ(gone.child_pid())
+
+
+def test_a_sandboxed_agents_environment_never_gets_the_found_agent(tmp_path):
+    core = ServiceCore(
+        state_dir=tmp_path / "pty",
+        environment=lambda: {"PATH": "/usr/bin"},
+        agent_socket=lambda: "/run/user/1000/gcr/ssh",
+    )
+    assert core._spawn_env()["SSH_AUTH_SOCK"] == "/run/user/1000/gcr/ssh"
+    assert "SSH_AUTH_SOCK" not in core._spawn_env(sandboxed=True)
+    # No resolver (a check's or a test's core): the environment as it is.
+    bare = ServiceCore(state_dir=tmp_path / "pty2", environment=lambda: {"SSH_AUTH_SOCK": "/x"})
+    assert bare._spawn_env()["SSH_AUTH_SOCK"] == "/x"
 
 
 def test_a_sandboxed_shell_with_no_plan_is_refused(tmp_path, restore_shell):

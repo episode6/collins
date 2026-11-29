@@ -224,8 +224,10 @@ an active login; where polkit asks for an administrator instead, run it as
   `PATH` set only in an rc that hands the shell on (`exec zsh`, auto-tmux)
   is not seen, as over ssh: put it in `~/.profile` or `~/.zprofile`.
   `collins-service --check` on the box has a `shell:` line saying which
-  was read. `SSH_AUTH_SOCK` for the sessions' own git
-  pushes is yours to provide there, as it is over any ssh login.
+  was read. The sessions' own git pushes use the agent of your login
+  session on the box (the systemd user manager's, gcr's), found by the
+  service even when the ssh login that started it forwarded none; with
+  no one logged in there, nothing is found and ssh asks for no passphrase.
 
 The claude login on the box is the box's: log in once there
 (`ssh -t user@host claude`). Nothing of your laptop's `~/.claude` is

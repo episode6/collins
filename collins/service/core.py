@@ -169,6 +169,7 @@ from .. import (
     sandboxgrants,
     sandboxplan,
     sessions,
+    sshagent,
     trust,
 )
 from .. import uploads as uploads_mod
@@ -282,6 +283,7 @@ class ServiceCore:
         environment: Callable[[], dict[str, str]] | None = None,
         on_stream_event: Callable[[int, object], None] | None = None,
         sandbox_plan: Callable[[str], str | None] | None = None,
+        agent_socket: Callable[[], str | None] | None = None,
         state=None,
         app_id: str | None = None,
     ) -> None:
@@ -296,7 +298,10 @@ class ServiceCore:
         (progress, bell, title, modes) off every pty, for the service's
         own detection (§3.6); *sandbox_plan* is the plan file the session
         running in a box launched from, by the box's id (None when there
-        is none): what a sandboxed panel shell is spawned on. *state_dir*
+        is none): what a sandboxed panel shell is spawned on. *agent_socket*
+        is the logged-in session's ssh agent (`collins.sshagent`), set as
+        ``SSH_AUTH_SOCK`` for every unsandboxed spawn; a sandboxed one keeps
+        the environment as it was (none: the environment as it is). *state_dir*
         is the pty models' root; the files live in its ``<app id>/``
         subdirectory.
 
@@ -324,6 +329,7 @@ class ServiceCore:
         self.sessions: dict[int, hosting.SessionRecord] = {}
         self._sandbox_plan = sandbox_plan or (lambda box: hosting.sandbox_plan_of(self._records, box))
         self._environment = environment or (lambda: dict(os.environ))
+        self._agent_socket = agent_socket
         self._stream_listener = on_stream_event
         self.ptys = ptyserver.PtyServer(
             state_dir=Path(state_dir or ptyserver.default_state_dir()) / self.app_id,
@@ -761,7 +767,7 @@ class ServiceCore:
         # D39: the client sends the cwd it has and never looks; a cwd that
         # is no directory here starts the shell in this machine's home.
         cwd = spawn_cwd(cwd)
-        env = self._spawn_env()
+        env = self._spawn_env(sandboxed=bool(message.get("sandbox")))
         cols = message.get("cols") or ptyserver.termscreen.DEFAULT_COLS
         rows = message.get("rows") or ptyserver.termscreen.DEFAULT_ROWS
         argv = [shell]
@@ -997,13 +1003,19 @@ class ServiceCore:
             state.set_sandboxed(session_id, True, box=box)
         return providers.replace_options(options, sandbox_box=box)
 
-    def _spawn_env(self) -> dict[str, str]:
+    def _spawn_env(self, sandboxed: bool = False) -> dict[str, str]:
         """The environment a shell spawns with: the service's own, less the
         e2e probe's flag (D27: a child never sees it, so a check's agent
-        shell cannot tell it runs under a probing service)."""
+        shell cannot tell it runs under a probing service), with the
+        logged-in session's ssh agent as ``SSH_AUTH_SOCK`` unless the pty
+        is *sandboxed*: a box never gets the agent the service found
+        (only what the service inherited, and only behind the sandbox's
+        own opt-in, `sandbox_share_ssh`)."""
         env = dict(self._environment())
         for name in SPAWN_ENV_STRIPPED:
             env.pop(name, None)
+        if self._agent_socket is not None and not sandboxed:
+            sshagent.apply(env, self._agent_socket())
         return env
 
     def spawn_agent_pty(self, record: hosting.SessionRecord, cwd: str) -> None:
@@ -1018,7 +1030,7 @@ class ServiceCore:
                 "agent",
                 [shell],
                 cwd,
-                self._spawn_env(),
+                self._spawn_env(sandboxed=session.sandboxed or bool(session.sandbox_box)),
                 cols,
                 rows,
                 session=session.session_id,

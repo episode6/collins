@@ -93,7 +93,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import clisetup, mcptools, sandboxrun, sessions, trust
+from . import clisetup, mcptools, sandboxrun, sessions, sshagent, trust
 
 log = logging.getLogger(__name__)
 
@@ -1378,7 +1378,10 @@ def gather_inputs(
         grants=grants,
         share_gh=bool(state.get_setting("sandbox_share_gh")),
         share_ssh=bool(state.get_setting("sandbox_share_ssh")),
-        ssh_auth_sock=os.environ.get("SSH_AUTH_SOCK") or None,
+        # Only what the service process was started with, never the agent
+        # it found for its unsandboxed ptys (collins.sshagent): that one
+        # stays out of every box.
+        ssh_auth_sock=sshagent.INHERITED,
         docker_host=os.environ.get("DOCKER_HOST") or None,
         protect_settings=not bool(state.get_setting("sandbox_settings_editable")),
         protected=protected_paths(app_id),

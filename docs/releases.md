@@ -38,6 +38,17 @@ downloads of each version, see the
 
 ### v0.1.5 — UNRELEASED
 
+- **Sessions see your ssh agent.** A service started by an ssh login
+  with no agent forwarded (the window's remote connection does that), or
+  by a unit before the desktop exported its variables, gave its terminals
+  no `SSH_AUTH_SOCK`, so `git fetch` over ssh failed with "Permission
+  denied (publickey)". The service now finds the agent of your logged-in
+  session (the systemd user manager's, gcr's, an rc's), hands it to every
+  agent session, panel shell and its own git and `gh` runs, looks again at
+  every spawn, and never hands on a socket that is dead or not yours.
+  Sandboxed sessions still go without it. `collins-service --check` has
+  an `ssh agent:` line.
+
 - **New worktrees start from the remote's default branch, as it is now.**
   Before a session starts in a new git worktree, Collins fetches
   `origin`'s default branch on the service's machine, and the launch pins

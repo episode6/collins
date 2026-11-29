@@ -979,7 +979,10 @@ def test_gather_inputs_reads_state_and_the_environment(monkeypatch, tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+    # The box's agent is the one the process inherited, never the service's
+    # current SSH_AUTH_SOCK (collins.sshagent's find, set on os.environ).
+    monkeypatch.setattr(sandboxplan.sshagent, "INHERITED", "/tmp/agent.sock")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/run/user/1000/gcr/ssh")
     monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(tmp_path / "sbx"))
     monkeypatch.setattr(sandboxplan, "resolved_claude", lambda: ("/opt/claude/bin/claude", "/opt/claude/bin"))
     monkeypatch.setattr(sandboxplan, "anchor_roots", lambda: ("/media", "/mnt"))
@@ -1421,6 +1424,7 @@ def _host(monkeypatch, tmp_path, home, state, **kw):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(_root(home)))
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    monkeypatch.setattr(sandboxplan.sshagent, "INHERITED", None)
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.setattr(sandboxplan, "resolved_claude", lambda: None)
     monkeypatch.setattr(sandboxplan.shutil, "which", lambda name, **_: None)
