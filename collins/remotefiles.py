@@ -133,6 +133,10 @@ class Stat:
     # The path the service stat'ed: the one asked about, a `~` expanded
     # with the service's home (PR-3.0 item 4); "" from an older service.
     path: str = ""
+    # A folder's alone: whether it holds no entry at all (dotted names
+    # counted). None for anything else, for a folder the service could
+    # not read, and from an older service.
+    empty: bool | None = None
 
     @property
     def is_file(self) -> bool:
@@ -227,28 +231,34 @@ def write(
     )
 
 
-def stat_path(path: str, root: str | None = None, timeout: float | None = None) -> Stat:
+def stat_path(
+    path: str, root: str | None = None, timeout: float | None = None, check_empty: bool = False
+) -> Stat:
     """`fs.stat` of *path* (absolute, or led by `~`, which the service
     expands with its own home): blocking, on the caller's thread (a
     worker's). *root* is what `inside` is of (every root the service knows when
     None). *timeout* is for a caller something waits on (a held launch:
-    `checkouts.ask_answer`), CALL_TIMEOUT_S otherwise. Raises
-    `RequestRefused`."""
+    `checkouts.ask_answer`), CALL_TIMEOUT_S otherwise. *check_empty* asks
+    a folder's `empty` too (`Stat.empty`). Raises `RequestRefused`."""
     if not apilink.has(protocol.CAP_FILES):
         raise no_files()
     message: dict = {"t": "fs.stat", "path": str(path)}
     if root is not None:
         message["root"] = str(root)
+    if check_empty:
+        message["check_empty"] = True
     fields = apilink.call(message, timeout=CALL_TIMEOUT_S if timeout is None else timeout)
     size = fields.get("size")
     mtime = fields.get("mtime")
     where = fields.get("path")
+    empty = fields.get("empty")
     return Stat(
         kind=str(fields.get("kind") or "missing"),
         size=int(size) if isinstance(size, int) else None,
         mtime=int(mtime) if isinstance(mtime, int) else None,
         inside=bool(fields.get("inside", False)),
         path=where if isinstance(where, str) else "",
+        empty=empty if isinstance(empty, bool) else None,
     )
 
 
@@ -457,6 +467,36 @@ def _paste_outcomes(fields: dict) -> list[PasteOutcome]:
             )
         )
     return outcomes
+
+
+class StatProbes:
+    """`clonerepo.destination_status`'s probes over the service's machine,
+    for one check of *destination* (a worker thread's calls; each raises
+    `RequestRefused`). `kind_of` is `fs.stat`, asked with `check_empty` for
+    the destination alone (the folders the walk climbs through are never
+    asked whether they are empty, so they cost no folder read), and that
+    reply for a folder says whether it is `empty`, so `is_empty` of it
+    costs no second request. A service that predates `empty`, or a folder
+    the service cannot list, is asked `fs.dirs` instead, which lists
+    subfolders only: a folder holding nothing but files reads as empty
+    there, and git's own refusal at clone time says otherwise; a refusal
+    of that `fs.dirs` reaches the caller. *timeout* bounds each request."""
+
+    def __init__(self, destination: str, timeout: float | None = None) -> None:
+        self._destination = destination
+        self._timeout = timeout
+        self._stats: dict[str, Stat] = {}
+
+    def kind_of(self, path: str) -> str:
+        found = stat_path(path, timeout=self._timeout, check_empty=path == self._destination)
+        self._stats[path] = found
+        return found.kind
+
+    def is_empty(self, path: str) -> bool:
+        found = self._stats.get(path)
+        if found is not None and found.empty is not None:
+            return found.empty
+        return not list_dirs(path, hidden=True, timeout=self._timeout).folders
 
 
 @dataclass(frozen=True)

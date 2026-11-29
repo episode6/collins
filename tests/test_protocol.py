@@ -992,7 +992,7 @@ SAMPLES = {
         "gone": False,
     },
     ("dir-changed", p.EVENT): {"handle": "w2", "path": "/home/u/project/src"},
-    ("fs.stat", p.REQUEST): {"path": "/home/u/project/a.txt", "root": "/home/u/project"},
+    ("fs.stat", p.REQUEST): {"path": "/home/u/project/a.txt", "root": "/home/u/project", "check_empty": True},
     ("fs.list", p.REQUEST): {"path": "/home/u/project/src", "hidden": False, "root": "/home/u/project"},
     ("fs.walk", p.REQUEST): {"root": "/home/u/project", "hidden": True},
     ("fs.rename", p.REQUEST): {
@@ -1203,7 +1203,8 @@ REPLIES = {
     "fs.watch": {},
     "fs.unwatch": {},
     "fs.stat": {
-        "kind": "file", "size": 4, "mtime": 1700000000000000, "inside": True, "path": "/home/u/a.txt",
+        "kind": "dir", "size": None, "mtime": 1700000000000000, "inside": True, "path": "/home/u/a",
+        "empty": False,
     },
     "fs.list": {
         "entries": [{"name": "a.txt", "kind": "file", "ignored": False}],

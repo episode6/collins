@@ -20,7 +20,8 @@ is, where the clone lands, and what gets run:
   whether git will accept it there — the dialog prints both, so the final
   path is never a surprise. The folder is on the service's machine, so
   `destination_status` reads no disk itself: the caller hands it the
-  service's answers (`fs.stat`'s kind, whether a folder is empty).
+  service's answers (the dialog's `remotefiles.StatProbes`: `fs.stat`'s
+  kind, and its `empty` for a folder).
 - `clone_argv` builds the command: `gh repo clone` for GitHub (the user's
   own protocol preference and gh's credentials, no prompt), `git clone --`
   for any other address.
@@ -358,7 +359,8 @@ def destination_status(
     absolute path).
 
     Every question about the disk goes through *kind_of* and *is_empty*,
-    which the dialog answers with the service's `fs.stat` and `fs.dirs`:
+    which the dialog answers with the service's `fs.stat`
+    (`remotefiles.StatProbes`; `fs.dirs` only on an older service):
     the clone runs on the service's machine, and this device's disk says
     nothing about it. At most one *kind_of* per path from *dest* up to the
     first folder that is there, and one *is_empty* when *dest* is one.

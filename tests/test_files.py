@@ -408,6 +408,11 @@ def test_stat_answers_kind_size_mtime_and_inside(served, tmp_path):
     assert reply["inside"] is True
     reply = client.request({"t": "fs.stat", "path": str(project), "root": str(project)})
     assert reply["kind"] == "dir" and reply["size"] is None and reply["inside"] is True
+    assert "empty" not in reply  # not asked: no folder read
+    reply = client.request({"t": "fs.stat", "path": str(project), "check_empty": True})
+    assert reply["empty"] is False  # it holds a.txt
+    asked = {"t": "fs.stat", "path": str(path), "check_empty": True}
+    assert "empty" not in client.request(asked)  # a file's has none
     reply = client.request({"t": "fs.stat", "path": str(project / "nope"), "root": str(project)})
     missing = {"kind": "missing", "size": None, "mtime": None, "inside": False}
     assert reply == {**missing, "path": str(project / "nope")}
@@ -419,6 +424,32 @@ def test_stat_answers_kind_size_mtime_and_inside(served, tmp_path):
     (project / "out.txt").symlink_to(outside)
     reply = client.request({"t": "fs.stat", "path": str(project / "out.txt"), "root": str(project)})
     assert reply["kind"] == "file" and reply["inside"] is False
+
+
+def test_stat_says_whether_a_folder_is_empty(served, tmp_path):
+    """`empty`: no entry at all, a dotted one counted; a file alone makes a
+    folder taken (the clone dialog's destination); a folder that cannot be
+    read leaves it out."""
+    core, client, project, _events = served
+    folder = project / "fresh"
+    folder.mkdir()
+    assert client.request({"t": "fs.stat", "path": str(folder), "check_empty": True})["empty"] is True
+    (folder / ".hidden").write_text("")
+    assert client.request({"t": "fs.stat", "path": str(folder), "check_empty": True})["empty"] is False
+    (folder / ".hidden").unlink()
+    (folder / "only-a-file").write_text("x")
+    assert client.request({"t": "fs.stat", "path": str(folder), "check_empty": True})["empty"] is False
+    (folder / "only-a-file").unlink()
+    (project / "via-link").symlink_to(folder)
+    via_link = {"t": "fs.stat", "path": str(project / "via-link"), "check_empty": True}
+    assert client.request(via_link)["empty"] is True
+    if os.geteuid() != 0:
+        folder.chmod(0o300)  # enterable, not listable
+        try:
+            reply = client.request({"t": "fs.stat", "path": str(folder), "check_empty": True})
+            assert reply["kind"] == "dir" and "empty" not in reply
+        finally:
+            folder.chmod(0o700)
 
 
 def test_expand_home_is_this_machines_home_for_a_leading_tilde(monkeypatch):

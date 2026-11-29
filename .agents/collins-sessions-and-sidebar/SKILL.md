@@ -664,16 +664,18 @@ api user/repos?affiliation=owner,collaborator,organization_member`
 (bounded to `MAX_PAGES`, through `prstatus.gh_json`); `destination` /
 `destination_status` are the path the dialog prints and whether git will
 take it (`destination_status` reads no disk: the dialog hands it
-`service_kind` / `service_is_empty`, the service's `fs.stat` and
-`fs.dirs`, and runs it on a worker `CHECK_DELAY_MS` after the last change,
-each request bounded at `CHECK_TIMEOUT_S`, Clone off until it lands (an
-Enter meanwhile is remembered for the repository it was pressed on and
-clones on a clean answer; "Checking…" at once over a stale or red note,
-else after `CHECK_SLOW_MS`; asked again after a failed clone and when the
-window comes back over a refusal; skipped on a
-service without `files`) and on with a note when the service could not
-answer, `UNCHECKED`; `fs.dirs` lists subfolders only, so a folder holding
-only files reads as empty and git's refusal is the backstop); `clone_argv` is `gh repo clone` for GitHub (gh's protocol
+`remotefiles.StatProbes`, the service's `fs.stat` (asked with
+`check_empty` for the destination alone, whose reply for a folder says
+whether it is `empty`), and runs it on a worker `CHECK_DELAY_MS` after the
+last change, each request bounded at `CHECK_TIMEOUT_S`, Clone off until it
+lands (an Enter meanwhile is remembered for the repository it was pressed
+on and clones on a clean answer; "Checking…" at once over a stale or red
+note, else after `CHECK_SLOW_MS`; asked again after a failed clone and
+when the window comes back over a refusal; skipped on a service without
+`files`) and on with a note when the service could not answer,
+`UNCHECKED`; a service that predates `empty` is asked `fs.dirs`, which
+lists subfolders only, so there a folder holding only files reads as
+empty and git's refusal is the backstop); `clone_argv` is `gh repo clone` for GitHub (gh's protocol
 preference and credentials) and `git clone --` otherwise. The clone runs
 with `GIT_TERMINAL_PROMPT=0`, `stdin=DEVNULL`, in its own session (no
 controlling tty, so ssh can't prompt either). Cancel or closing the

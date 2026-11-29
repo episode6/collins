@@ -2730,8 +2730,8 @@ _TABLE: tuple[MessageType, ...] = (
     # -- the tree, quick open and roots (§3.23, PR-2.4)
     MessageType(
         "fs.stat",
-        "What is at a path on the service's machine, and whether it is inside a root. Any path, for any "
-        "client.",
+        "What is at a path on the service's machine, whether it is inside a root, and whether a folder is "
+        "empty. Any path, for any client.",
         family=CAP_FILES, level=3,
         request=_request(
             {
@@ -2740,6 +2740,9 @@ _TABLE: tuple[MessageType, ...] = (
                 # `inside` is of this root (the asking editor's) when given,
                 # else of every root the service knows (`files.roots`).
                 "root": _PATH,
+                # Ask whether a folder is empty (the reply's `empty`): a
+                # read of the folder that no other stat pays for.
+                "check_empty": _BOOL,
             },
             reply={
                 "kind": _req(Field(K_STR, choices=FS_STAT_KINDS, high=SHORT_MAX)),
@@ -2747,6 +2750,11 @@ _TABLE: tuple[MessageType, ...] = (
                 "mtime": _req(_null(_MTIME)),  # null when nothing (or a dangling link) is there
                 # The path resolves (through its symlinks) inside the root.
                 "inside": _req(_BOOL),
+                # Only when the request set `check_empty`, and a folder's
+                # alone: true when it holds no entry at all, dotted names
+                # counted. Absent for anything that is no folder, for a
+                # folder that cannot be read, and from an older service.
+                "empty": _BOOL,
                 # The path stat'ed: the request's, a `~` expanded with the
                 # service's home (PR-3.0 item 4).
                 "path": _PATH,

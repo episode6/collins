@@ -10,8 +10,8 @@ pasted address (or an `owner/repo` the list doesn't carry) is cloned as
 typed. Under it sit the target directory, which starts at the
 `clone_directory` setting, and the full destination path in plain view,
 with a line saying whether git will accept it there. That line is the
-service's answer too (`fs.stat` and `fs.dirs`, off the main loop, a beat
-after the last keystroke): the folder is on the service's machine, and
+service's answer too (`fs.stat`, off the main loop, a beat after the
+last keystroke): the folder is on the service's machine, and
 this device may have a different one, or none, at the same path.
 
 The list and the clone are the service's (split-service spec §3.15,
@@ -60,23 +60,6 @@ CHECK_SLOW_MS = 600
 # Each request of a check: a wedged service leaves Clone off this long per
 # path at most, not the link's minute.
 CHECK_TIMEOUT_S = 10.0
-
-
-def service_kind(path: str) -> str:
-    """`fs.stat`'s kind of *path* on the service's machine (a worker
-    thread's call; raises `RequestRefused`)."""
-    return remotefiles.stat_path(path, timeout=CHECK_TIMEOUT_S).kind
-
-
-def service_is_empty(path: str) -> bool:
-    """Whether the folder at *path* on the service's machine is empty, as
-    far as `fs.dirs` can say: it lists subfolders only (hidden ones
-    included), and leaves out dangling links and names it cannot carry
-    (not UTF-8, over FS_NAME_MAX), so a folder holding only those or only
-    files reads as empty here, and git's own refusal at clone time is what
-    says otherwise."""
-    return not remotefiles.list_dirs(path, hidden=True, timeout=CHECK_TIMEOUT_S).folders
-
 
 
 class CloneDialog(Adw.Dialog):
@@ -497,9 +480,9 @@ class CloneDialog(Adw.Dialog):
     def _ask_destination(self, parent_text: str, dest: Path | None) -> None:
         """Ask the service what is at *dest* when the target or the
         destination moved since the last ask: `fs.stat` up from it to the
-        first folder there and `fs.dirs` of it when it is one
-        (`clonerepo.destination_status` over `service_kind` and
-        `service_is_empty`), on a worker a beat after the last change. The
+        first folder there, whose reply for a folder says whether it is
+        empty (`clonerepo.destination_status` over `remotefiles.StatProbes`),
+        on a worker a beat after the last change. The
         answers that need no disk are set at once; a late answer for a key
         the dialog has moved past is dropped."""
         key = (parent_text, str(dest) if dest is not None else None)
@@ -552,9 +535,10 @@ class CloneDialog(Adw.Dialog):
             self._check_timer = 0
             if self._closed or gen != self._check_gen:
                 return GLib.SOURCE_REMOVE
+            probes = remotefiles.StatProbes(str(dest), timeout=CHECK_TIMEOUT_S)
             remotefiles.off_main(
                 lambda: clonerepo.destination_status(
-                    parent_text, dest, kind_of=service_kind, is_empty=service_is_empty
+                    parent_text, dest, kind_of=probes.kind_of, is_empty=probes.is_empty
                 ),
                 landed,
                 name="clone-destination",

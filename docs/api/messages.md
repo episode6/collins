@@ -3285,7 +3285,7 @@ Family: `files` · Level 3
 
 ### `fs.stat`
 
-What is at a path on the service's machine, and whether it is inside a root. Any path, for any client.
+What is at a path on the service's machine, whether it is inside a root, and whether a folder is empty. Any path, for any client.
 
 Family: `files` · Level 3
 
@@ -3297,6 +3297,7 @@ Family: `files` · Level 3
 | --- | --- | --- |
 | `path` | absolute path, or `~` / `~/…` in the service's home, at most 4,096 characters | required |
 | `root` | absolute path, at most 4,096 characters, no NUL | optional |
+| `check_empty` | boolean | optional |
 
 **Reply fields (on `ok: true`)**
 
@@ -3306,6 +3307,7 @@ Family: `files` · Level 3
 | `size` | integer, 0–2^53 − 1 | required, nullable |
 | `mtime` | integer, 0–2^53 − 1 | required, nullable |
 | `inside` | boolean | required |
+| `empty` | boolean | optional |
 | `path` | absolute path, at most 4,096 characters, no NUL | optional |
 
 ### `fs.list`

@@ -267,7 +267,12 @@ the service knows (its sessions' directories), and one outside them is
 refused `refused` with "The path is outside every root the service knows",
 except for `fs.dirs` and `fs.newdir`, the path picker's, which browse the
 whole filesystem. The reference marks each. `fs.stat` answers whether a
-path is inside a root for any client.
+path is inside a root for any client, and, when the request sets
+`check_empty`, of a folder whether it is `empty`: true when it holds no
+entry at all, names starting with a dot counted, false when it holds any.
+`empty` is absent without `check_empty`, for anything that is no folder,
+for a folder the server cannot read, and from a server that predates it,
+so a client reads its absence as "not known".
 
 ## A client's life
 

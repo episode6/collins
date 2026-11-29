@@ -132,7 +132,10 @@ downloads of each version, see the
   service on another machine, *Clone repository…* said "Something is already
   there" for a folder that existed only on the window's machine, and missed
   one that existed only on the service's. The destination check now asks the
-  service, a beat after you stop typing, and Clone waits for its answer.
+  service, a beat after you stop typing, and Clone waits for its answer
+  (an Enter pressed meanwhile clones once it is in). For the check, `fs.stat`
+  can now say whether a folder is empty (`check_empty` in the request,
+  `empty` in the reply).
 - **Fixed: a tab could stay convinced its agent wasn't running.** A window that
   attached in the instant the CLI was starting could be told the agent wasn't
   there and never hear otherwise, so the tab refused the composer and drops until
