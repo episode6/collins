@@ -325,8 +325,8 @@ login shell's `PATH`.
   not seen: put it in `~/.profile` or `~/.zprofile`. `--check`'s `shell:`
   line says which answered. The capture wins (your `PATH` order too), except `COLLINS_*`, `XDG_*`, `PYTHONPATH`, `HOME`, `USER` and
   systemd's own variables, which stay as the service was started with,
-  and the service's own leading `PATH` entries stay first. `SSH_AUTH_SOCK` is yours to provide there, as
-  it is over ssh. Every `claude` the service itself looks up (what the
+  and the service's own leading `PATH` entries stay first. `SSH_AUTH_SOCK`
+  is found for you: see *The ssh agent* below. Every `claude` the service itself looks up (what the
   window's welcome asks about, the command a session starts with, titles,
   icons) is found on that same `PATH`, so a service started by
   `--print-socket` over a non-interactive ssh command finds the CLI that
@@ -334,6 +334,48 @@ login shell's `PATH`.
 
 `collins-service --print-socket` starts the service if needed and prints the
 socket's path.
+
+## The ssh agent
+
+Every terminal the service starts (agent sessions, new, resumed or forked,
+and panel shells) gets the ssh agent of your logged-in session on the
+service's machine as `SSH_AUTH_SOCK`, and so do the service's own git and
+`gh` runs (a clone, the git page's push, pull and fetch, a project row's
+pull). That holds however the service was started: by its systemd unit, by
+the window, or by `--print-socket` over an ssh login that forwarded no
+agent. A `SSH_AUTH_SOCK` your shell rc sets itself (the login-shell
+capture) wins while it answers, keys or not. Otherwise the service looks
+in this order and takes the first agent that holds a key, else the first
+that answers:
+
+1. that rc's `SSH_AUTH_SOCK`;
+2. the systemd user manager's (`systemctl --user show-environment`), where
+   GNOME's gcr agent, gnome-keyring and `ssh-agent.socket` put it;
+3. the one the service was started with;
+4. `gcr/ssh`, `keyring/ssh`, `openssh_agent` and `gnupg/S.gpg-agent.ssh`
+   under `$XDG_RUNTIME_DIR`.
+
+Only a socket of your own uid that accepts a connection is handed on; with
+none the variable is left out. After the first look at start, the service
+looks again in the background, never holding up a spawn: after every
+spawn and once a minute. It connects to the agents only when something
+moved (the systemd manager's value, the socket it chose gone) or ten
+minutes have passed, so a socket-activated agent is not woken every
+minute. After you log out and back in, or the agent restarts somewhere
+else, a terminal opened after that look gets the new socket. A terminal
+already running keeps the path it started with. `--check` prints an
+`ssh agent:` line saying which it found.
+
+Sandboxed sessions and sandboxed panel shells go without it by default,
+since an agent in the box could authenticate as you: the box scrubs
+`SSH_AUTH_SOCK`. Turn on *Share SSH agent* (Preferences → Sandbox) and the
+same agent, looked for again at the box's launch, has its socket file bound
+into the box and `SSH_AUTH_SOCK` set to it there. If none is found, nothing
+is bound. Every other agent socket the service knows of (the one it was
+started with, the other live candidates) is masked in the box whenever the
+box's shared folders (`/tmp`, a grant) would reach it. A sandboxed
+terminal's own environment never gets the found agent: what it inherits
+is the service's start-up environment, which the box scrubs.
 
 ## Logging
 

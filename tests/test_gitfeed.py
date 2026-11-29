@@ -322,6 +322,26 @@ def test_run_environment_names(served):
         assert run(client, "status_argv", cwd=repo, env=env)["status"] == 0
 
 
+def test_the_named_environments_carry_the_found_ssh_agent(monkeypatch):
+    """The project row's pull runs no_prompt: its base is the start-up
+    snapshot, so the logged-in session's agent goes on it at each run
+    (collins.sshagent), as the env=None default gets it off os.environ."""
+    from collins import sshagent
+
+    class Core:
+        def _environment(self):
+            return {"PATH": "/usr/bin", "SSH_AUTH_SOCK": "/inherited/dead"}
+
+    feed = gitfeed.GitFeed.__new__(gitfeed.GitFeed)
+    feed.core = Core()
+    monkeypatch.setattr(sshagent, "_current", lambda: "/run/user/1000/gcr/ssh")
+    for name in (protocol.GIT_ENV_NO_PROMPT, protocol.GIT_ENV_NO_EDITOR):
+        assert feed._environment(name)["SSH_AUTH_SOCK"] == "/run/user/1000/gcr/ssh"
+    assert feed._environment(protocol.GIT_ENV_DEFAULT) is None
+    monkeypatch.setattr(sshagent, "_current", lambda: None)
+    assert "SSH_AUTH_SOCK" not in feed._environment(protocol.GIT_ENV_NO_PROMPT)
+
+
 # -- git.info -------------------------------------------------------------------------------
 
 
