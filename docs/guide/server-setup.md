@@ -71,11 +71,20 @@ and PR action Collins takes runs on the box.
 Nothing is enabled or started by the install. The first window that
 connects starts the service.
 
-A pipx install comes with no systemd units (`collins --install-desktop`,
-which writes them, is the window's and needs GTK). The service runs fine
-without them, spawning itself and its keeper detached; the `systemctl` and
-`journalctl` lines below need the units. From a checkout,
-`./scripts/install-service.sh` installs with pipx *and* writes both units.
+A pipx install comes with no systemd units. Write the service's and the
+keeper's under `~/.local/share/systemd/user/`, pointed at the install's own
+commands:
+
+```bash
+collins-service --install-server-units
+```
+
+It needs no GTK and enables nothing. The service runs fine without the
+units, spawning itself and its keeper detached, but the `systemctl` and
+`journalctl` lines below need them. Run it again after reinstalling into
+another place; `collins-service --uninstall-server-units` disables and
+removes them. From a checkout, `./scripts/install-service.sh` installs with
+pipx and writes both units the same way.
 
 ## 3. Keep it running after you log out
 
@@ -140,6 +149,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
+units:        /home/you/.local/share/systemd/user/collins-service.service
 ```
 
 It exits 1 when something required is missing (no runtime directory,

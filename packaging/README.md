@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-02. Full change history: git log for this file.
+fork. Last modified: 2026-11-29. Full change history: git log for this file.
 -->
 # Packaging
 
@@ -97,7 +97,10 @@ keeper, and a user who wants the service from login runs `systemctl
   service to `python3 -m collins.service.keeper`, and `data/install.sh`
   installs no unit. `scripts/install-service.sh` is the other way in: it
   stops every running service of the user, pipx-installs the checkout and
-  writes both units itself, since `collins --install-desktop` needs GTK.
+  writes both units with the venv's own `collins-service
+  --install-server-units`, the GTK-free way to them for any pip or pipx
+  install (`collins --install-desktop` writes them too, but is the
+  window's and needs GTK).
 - **The units.** `debian/rules` installs both to `usr/lib/systemd/user/`
   and overrides `dh_installsystemduser --no-enable` (and `dh_installsystemd
   --no-enable --no-start`, for a system unit that does not exist) so the
@@ -106,7 +109,7 @@ keeper, and a user who wants the service from login runs `systemctl
   (`BuildRequires: systemd-rpm-macros`) and lists them in `%files service`,
   with no `%systemd_user_*` scriptlets. The PKGBUILD and `build_deb.sh`
   copy them to `/usr/lib/systemd/user/`. For a pip or pipx install,
-  `collins --install-desktop` writes copies to
+  `collins --install-desktop` or `collins-service --install-server-units` writes copies to
   `$XDG_DATA_HOME/systemd/user/` with `ExecStart=` resolved to the
   installed scripts and runs `systemctl --user daemon-reload`; that is why
   the units are also package data in the wheel (the
@@ -132,7 +135,7 @@ keeper, and a user who wants the service from login runs `systemctl
   for as long as their protocols overlap; the new service code, and any
   change to a unit itself, takes effect at the next *Restart service* (or
   `systemctl --user restart collins-service.service`), and the
-  `--install-desktop` copies change only when that command is run again.
+  `--install-desktop` and `--install-server-units` copies change only when one is run again.
 
 ## Ubuntu PPA
 

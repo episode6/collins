@@ -14,6 +14,14 @@ stays down and the client that wanted the restart brings it back.
     collins-service [--app-id ID] [--foreground]
     collins-service --print-socket     # start if needed, print the path
     collins-service --check            # what a headless box needs (F9)
+    collins-service --install-server-units    # the two systemd user units
+    collins-service --uninstall-server-units  # and away again
+
+``--install-server-units`` is the GTK-free half of ``collins
+--install-desktop``: a pip or pipx install on a headless box gets the
+service's and the keeper's user units under ``$XDG_DATA_HOME/systemd/user``
+with ``ExecStart`` pointing at this install's own commands, and no
+launcher, icon or metainfo (`service/units.py`).
 
 **The session environment** (§3.10, D63): the process's environment overlaid
 once at start by a login-shell capture in two rounds started at once and
@@ -71,9 +79,10 @@ from dataclasses import dataclass, field
 
 from gi.repository import GLib
 
-from .. import APP_ID, __version__, i18n, providers, sshagent
+from .. import APP_ID, __version__, desktopentry, i18n, providers, sshagent
 from ..api import server as api_server
 from . import keeper as keeper_mod
+from . import units
 
 log = logging.getLogger(__name__)
 
@@ -538,7 +547,46 @@ def check(app_id: str, out=sys.stdout) -> int:
         print("ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)", file=out)
     bwrap = shutil.which("bwrap", path=env.get("PATH"))
     print(f"bwrap:        {bwrap or 'not found (sessions run unsandboxed)'}", file=out)
+    print(f"units:        {units.verdict()}", file=out)
     return 1 if missing else 0
+
+
+def install_server_units(app_id: str, out=sys.stdout, err=sys.stderr) -> int:
+    """``--install-server-units``: write both user units, say where."""
+    try:
+        written = units.install_server_units()
+    except OSError as exc:
+        print(f"collins-service: could not install the units: {exc}", file=err)
+        return 1
+    for path in written:
+        print(f"Installed: {path}", file=out)
+    if app_id != APP_ID:
+        # The units are the default app id's: a window starts any other id's
+        # service itself, never through systemd.
+        print(f"collins-service: the units start the default app id ({APP_ID}), not {app_id}", file=err)
+    print(
+        "Nothing is enabled or started. To start the service at login: "
+        "systemctl --user enable collins-service.service",
+        file=out,
+    )
+    return 0
+
+
+def uninstall_server_units(out=sys.stdout, err=sys.stderr) -> int:
+    """``--uninstall-server-units``: disable and remove what
+    ``--install-server-units`` wrote; a package's units are left alone."""
+    try:
+        removed = units.uninstall_server_units()
+    except OSError as exc:
+        print(f"collins-service: could not remove the units: {exc}", file=err)
+        return 1
+    if not removed:
+        print(f"No units under {desktopentry.systemd_user_dir()}", file=out)
+    for path in removed:
+        print(f"Removed: {path}", file=out)
+    if (left := units.find_unit(units.UNIT)) is not None:
+        print(f"{left} is still installed (a package's; it is not touched)", file=out)
+    return 0
 
 
 def print_socket(app_id: str, out=sys.stdout, wait_s: float = START_WAIT_S) -> int:
@@ -816,6 +864,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--app-id", default=os.environ.get("COLLINS_APP_ID") or APP_ID)
     parser.add_argument("--print-socket", action="store_true", help="start if needed, print the socket path")
     parser.add_argument("--check", action="store_true", help="say what a headless box needs")
+    unit_options = parser.add_mutually_exclusive_group()
+    unit_options.add_argument(
+        "--install-server-units",
+        action="store_true",
+        help="write the service's and the keeper's systemd user units for this install (enables nothing)",
+    )
+    unit_options.add_argument(
+        "--uninstall-server-units",
+        action="store_true",
+        help="disable and remove the user units --install-server-units wrote",
+    )
     parser.add_argument("--foreground", action="store_true", help="run in the foreground (the default)")
     parser.add_argument("--version", action="version", version=__version__)
     return parser.parse_args(argv)
@@ -853,6 +912,10 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s collins-service %(levelname)s %(name)s: %(message)s",
     )
     os.environ["COLLINS_APP_ID"] = args.app_id
+    if args.install_server_units:
+        return install_server_units(args.app_id)
+    if args.uninstall_server_units:
+        return uninstall_server_units()
     if args.check:
         return check(args.app_id)
     if args.print_socket:

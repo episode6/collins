@@ -183,6 +183,10 @@ headless box it needs only the distro's PyGObject and libsoup 3 typelib
 (`python3-gi gir1.2-glib-2.0 gir1.2-soup-3.0` on Debian and Ubuntu,
 `python3-gobject-base libsoup3` on Fedora). No package enables or starts
 a unit: the first `--print-socket` from a window starts the service.
+The packages install the systemd user units; after a pipx install, write
+them with `collins-service --install-server-units` (no GTK needed,
+nothing enabled), so `systemctl --user` and `journalctl --user -u
+collins-service` can manage the service.
 
 **From a checkout**, for a box that needs what no package has yet:
 

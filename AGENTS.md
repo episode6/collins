@@ -109,7 +109,7 @@ masters closed, every session left running for the next service,
 `resume_on_start` emptied), without one every
 session ended as *Stop Sessions and Quit* does with its id recorded as
 `resume_on_start`; exit 0 either way (so a unit's `Restart=on-failure`
-leaves it down). `collins-service --check` and `--print-socket` are the
+leaves it down). `collins-service --check`, `--print-socket` and `--install-server-units` (`service/units.py`: the two user units for a pip or pipx install, no GTK) are the
 headless box's helpers. `data/collins-service.service` is its systemd
 user unit, never enabled by a package; every system channel ships the
 service, the keeper and both units as a `collins-service` package that
@@ -564,10 +564,10 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
 | The keeper's socket, the pid file it writes beside it and the `flock` it holds for its life (a second keeper for the path exits 0 on it) | `<runtime dir>/collins/<app id>/keeper.sock`, `keeper.pid` and `keeper.lock` |
-| The keeper's systemd user unit (never enabled by a package; started on demand by the service, which spawns `collins-keeper` itself where there is none) | `data/collins-keeper.service`, installed beside the service's by `collins --install-desktop` (the packages: PR-3.7) |
+| The keeper's systemd user unit (never enabled by a package; started on demand by the service, which spawns `collins-keeper` itself where there is none) | `data/collins-keeper.service`, installed beside the service's by `collins --install-desktop` or `collins-service --install-server-units` (the packages: PR-3.7) |
 | The tree copies `fs.paste` has in flight (destination directory and temporary name each), written around every top temporary directory and read at the next start to remove exactly those trees | `state.json` (`inflight_copies`, the service's alone) |
 | The service's single-instance lock (an `flock`, taken as its first step and held for its life; a second service for the id exits 0 on it) | `<runtime dir>/collins/<app id>/service.lock` |
-| The service's and the keeper's systemd user units (never enabled by a package; the service started on demand by the client, the keeper by the service) | `data/collins-service.service` and `data/collins-keeper.service`, installed to `/usr/lib/systemd/user/` by every channel's `collins-service` package and to `~/.local/share/systemd/user/` by `collins --install-desktop` |
+| The service's and the keeper's systemd user units (never enabled by a package; the service started on demand by the client, the keeper by the service) | `data/collins-service.service` and `data/collins-keeper.service`, installed to `/usr/lib/systemd/user/` by every channel's `collins-service` package and to `~/.local/share/systemd/user/` by `collins --install-desktop` or, with no GTK, `collins-service --install-server-units` |
 | A sandboxed session's box: its `$HOME` (`home/`), the carrier its live grants mount in (`grants/`), its anchors | `~/.local/share/collins/sandbox/<box id>/` |
 | Per-launch sandbox plan | `$XDG_RUNTIME_DIR/collins/<app id>/sandbox/<uuid>.json` (mode 0600, unlinked when the tab's shell exits; with no runtime dir, `~/.local/state/collins/sandbox/<app id>/` — never the temp dir, which every box shares) |
 | Sandbox grants per session, keyed by box id; per-project defaults for new sessions; the session tools each sandboxed session is offered, by box id, over the defaults in the settings; the session → box map; the sandbox switches | `state.json` |

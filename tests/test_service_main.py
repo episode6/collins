@@ -708,3 +708,55 @@ def test_the_capture_says_why_nothing_answered(tmp_path):
     body = 'case "$1" in -lic) exec sleep 10;; *) printf "PATH=/l\\0";; esac\n'
     fast = _fake_shell(tmp_path, "fast3", body)
     assert service_main.capture_login_shell(fast, timeout=0.5).timed_out
+
+
+# -- --install-server-units, and --check's units line ----------------------------------
+
+
+def test_the_unit_options_parse_and_exclude_each_other():
+    assert service_main.parse_args(["--install-server-units"]).install_server_units
+    assert service_main.parse_args(["--uninstall-server-units"]).uninstall_server_units
+    with pytest.raises(SystemExit):
+        service_main.parse_args(["--install-server-units", "--uninstall-server-units"])
+
+
+def test_install_server_units_says_what_it_wrote(monkeypatch, tmp_path):
+    monkeypatch.setattr(service_main.units, "install_server_units", lambda: [tmp_path / "a.service"])
+    out, err = io.StringIO(), io.StringIO()
+    assert service_main.install_server_units(service_main.APP_ID, out=out, err=err) == 0
+    assert f"Installed: {tmp_path / 'a.service'}" in out.getvalue()
+    assert "Nothing is enabled" in out.getvalue() and err.getvalue() == ""
+    # Another app id's service is never the unit's: say so.
+    out, err = io.StringIO(), io.StringIO()
+    assert service_main.install_server_units("com.example.Other", out=out, err=err) == 0
+    assert "the units start the default app id" in err.getvalue()
+
+
+def test_install_server_units_fails_with_the_reason(monkeypatch):
+    def refuse():
+        raise FileNotFoundError("no installed collins-service to point collins-service.service at")
+
+    monkeypatch.setattr(service_main.units, "install_server_units", refuse)
+    err = io.StringIO()
+    assert service_main.install_server_units(service_main.APP_ID, out=io.StringIO(), err=err) == 1
+    assert "could not install the units: no installed collins-service" in err.getvalue()
+
+
+def test_uninstall_server_units_names_a_package_unit_it_left(monkeypatch, tmp_path):
+    package = tmp_path / "collins-service.service"
+    monkeypatch.setattr(service_main.units, "uninstall_server_units", lambda: [])
+    monkeypatch.setattr(service_main.units, "find_unit", lambda unit: package)
+    out = io.StringIO()
+    assert service_main.uninstall_server_units(out=out, err=io.StringIO()) == 0
+    assert "No units under" in out.getvalue() and f"{package} is still installed" in out.getvalue()
+
+
+def test_check_notes_no_units_and_still_passes(runtime, monkeypatch, tmp_path):
+    monkeypatch.setattr(service_main.units, "unit_search_dirs", lambda: [tmp_path / "units"])
+    monkeypatch.setattr(service_main, "lingering", lambda: True)
+    monkeypatch.setattr(service_main, "capture_login_shell", lambda: service_main.LoginCapture())
+    monkeypatch.setattr(service_main.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    out = io.StringIO()
+    assert service_main.check("com.example.Check", out=out) == 0
+    line = next(x for x in out.getvalue().splitlines() if x.startswith("units:"))
+    assert line.startswith("units:        none installed (") and "--install-server-units" in line
