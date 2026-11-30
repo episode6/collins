@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-30. Full change history: git log for this file.
+# fork. Last modified: 2026-11-29. Full change history: git log for this file.
 
 Source: collins
 Section: utils
@@ -49,9 +49,10 @@ Depends: ${python3:Depends},
 # The transition (Debian Policy §7.6.1): before the split the collins
 # package owned the Python tree this package now holds, so it takes those
 # files over from every pre-split collins (0.1.4 and older), which is
-# deconfigured first. 0.1.5~ sorts below every 0.1.5 build (0.1.5~noble1,
-# 0.1.5~resolute1, 0.1.5) and above every 0.1.4 one; it marks the split and
-# stays at 0.1.5~, never moving with the version. Keep it equal in
+# deconfigured first. 0.1.5~ sorts above every 0.1.4 build and below every
+# later one (no 0.1.5 shipped: the split's first release is 0.2.0, and
+# 0.2.0~noble1 sorts above it too); it marks the split and stays at 0.1.5~,
+# never moving with the version. Keep it equal in
 # scripts/build_deb.sh; scripts/verify_package_split.py checks both.
 Breaks: collins (<< 0.1.5~)
 Replaces: collins (<< 0.1.5~)

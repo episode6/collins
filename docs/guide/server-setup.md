@@ -159,7 +159,7 @@ What it prints, by how you installed it in step 2:
 ::: code-group
 
 ```text [Ubuntu PPA]
-service:      0.1.5, app id com.episode6.Collins
+service:      0.2.0, app id com.episode6.Collins
 lingering:    on
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
@@ -171,7 +171,7 @@ units:        /usr/lib/systemd/user/collins-service.service
 ```
 
 ```text [Fedora COPR]
-service:      0.1.5, app id com.episode6.Collins
+service:      0.2.0, app id com.episode6.Collins
 lingering:    on
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
@@ -183,7 +183,7 @@ units:        /usr/lib/systemd/user/collins-service.service
 ```
 
 ```text [Debian .deb]
-service:      0.1.5, app id com.episode6.Collins
+service:      0.2.0, app id com.episode6.Collins
 lingering:    on
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
@@ -195,7 +195,7 @@ units:        /usr/lib/systemd/user/collins-service.service
 ```
 
 ```text [RPM download]
-service:      0.1.5, app id com.episode6.Collins
+service:      0.2.0, app id com.episode6.Collins
 lingering:    on
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
@@ -207,7 +207,7 @@ units:        /usr/lib/systemd/user/collins-service.service
 ```
 
 ```text [pipx]
-service:      0.1.5, app id com.episode6.Collins
+service:      0.2.0, app id com.episode6.Collins
 lingering:    on
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
@@ -219,7 +219,7 @@ units:        /home/you/.local/share/systemd/user/collins-service.service
 ```
 
 ```text [From a checkout]
-service:      0.1.5, app id com.episode6.Collins
+service:      0.2.0, app id com.episode6.Collins
 lingering:    on
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)

@@ -24,7 +24,7 @@
 # build bumps it to 2, and the next version bump resets it.
 
 Name:           collins
-Version:        0.1.5
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Native GTK4 desktop app to manage Claude Code sessions
 License:        GPL-3.0-or-later AND CC0-1.0 AND MIT
@@ -174,7 +174,7 @@ appstreamcli validate --no-net --override releases-not-in-order=info \
 # docs/releases.md. Dates are the release branch's cut date, like
 # debian/changelog's.
 %changelog
-* Sun Sep 27 2026 Geoff Hackett <ghackett@episode6.com> - 0.1.5-1
+* Sun Sep 27 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.0-1
 - New requires libsoup3: the socket between the window and its session
   service. The service is its own process (collins-service, with a systemd
   user unit installed under %%{_userunitdir} and never enabled or started

@@ -1,4 +1,4 @@
-collins (0.1.5) UNRELEASED; urgency=medium
+collins (0.2.0) UNRELEASED; urgency=medium
 
   * The service's API is published under the MIT (Expat) license: the
     spec in docs/api/, the message reference generated from

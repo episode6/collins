@@ -78,7 +78,7 @@ is refused `sequence`, an event before it is dropped, and a connection
 that has said nothing after 5 seconds is closed.
 
 ```json
-{"t": "hello", "id": 1, "protocol": 1, "version": "0.1.5",
+{"t": "hello", "id": 1, "protocol": 1, "version": "0.2.0",
  "client_id": "c0ffee", "device": "laptop", "locale": "en_US"}
 ```
 
@@ -90,7 +90,7 @@ its local proof is.
 
 ```json
 {"re": 1, "ok": true, "protocol": 1, "min_protocol": 1,
- "version": "0.1.5", "service_id": "a1b2…", "host": "laptop",
+ "version": "0.2.0", "service_id": "a1b2…", "host": "laptop",
  "implementation": "collins-service",
  "caps": ["background", "composer", "files", "git", "internal", "jobs", "local",
           "prs", "sandbox", "shells", "tools", "usage"],
