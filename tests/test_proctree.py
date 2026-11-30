@@ -37,8 +37,11 @@ def _spawn_tree(parent_dir, child_dir, parent_shape, child_shape):
     parent_code = _PARENT.format(argv=child_argv, python=sys.executable, cwd=str(child_dir))
     proc = subprocess.Popen(_argv(parent_shape, parent_code), executable=sys.executable, cwd=str(parent_dir))
     deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:  # wait for the child to actually exist
-        if proctree.process_children(proc.pid):
+    # Wait for the child to exist *and* to have exec'd: between the fork and
+    # the exec it still carries its parent's command line.
+    while time.monotonic() < deadline:
+        children = proctree.process_children(proc.pid)
+        if children and proctree.process_argv(children[0]) == child_argv:
             return proc
         time.sleep(0.05)
     proc.kill()
@@ -234,6 +237,8 @@ def test_self_is_an_agent_process_when_its_program_is_named_after_the_cli():
         ["/usr/bin/python3.12", "-u", "/tmp/scratch/bin/claude"],
         ["bwrap", "--args", "5", "--", "claude", "--resume", "x"],
         ["/usr/bin/python3", "/x/collins/sandboxrun.py", "/run/p.json", "--", "claude"],
+        ["python3", "/tmp/e2e/bin/bwrap", "--args", "5", "--", "claude"],
+        ["/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"],
     ],
 )
 def test_argv_is_agent_reads_the_program(argv):
@@ -250,6 +255,13 @@ def test_argv_is_agent_reads_the_program(argv):
         ["tee", "/tmp/claude-1000/scratchpad/run.log"],
         ["/home/u/.claude/hooks/notify.sh"],
         ["node", "-e", "require('/x/claude/cli.js')"],
+        ["bash", "-lc", "cd /home/u/src/claude-code-action && npm start"],
+        ["bash", "-ic", "exec /home/u/.local/share/claude/tools/x"],
+        ["node", "-pe", "require('/x/claude/cli.js')"],
+        ["node", "/home/u/node_modules/.bin/claude-flow", "mcp", "start"],
+        ["/home/u/src/claude-something/run.sh"],
+        ["/usr/bin/claude-flow", "mcp"],
+        ["grep", "foo", "--", "claude/sandboxrun.py", "--", "claude"],
         ["python3", "-m", "claude"],
         ["/usr/bin/python3", "-m", "collins.mcp_shim", "--claude"],
         ["bwrap", "--args", "5", "--", "/bin/sh"],

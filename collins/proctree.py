@@ -100,7 +100,10 @@ def is_agent_process(pid: int, cli: str) -> bool:
 _INTERPRETERS = frozenset({"node", "nodejs", "bun", "deno", "sh", "bash", "dash", "zsh", "python", "python3"})
 # An interpreter option that hands it inline code instead of a script file:
 # `bash -c …`, `python3 -c …` / `-m …`, `node -e …`. What follows is no script.
-_INLINE_CODE = frozenset({"-c", "-m", "-e", "--eval", "-p", "--print"})
+_INLINE_CODE = frozenset({"--eval", "--print"})
+# The same as short options, alone or in a cluster: `bash -lc …`, `bash -ic …`,
+# `node -pe …`.
+_INLINE_CODE_LETTERS = frozenset("cemp")
 
 
 def _is_interpreter(program: str) -> bool:
@@ -118,6 +121,8 @@ def _interpreted_script(argv: list[str]) -> str | None:
     for arg in argv[1:]:
         if arg in _INLINE_CODE:
             return None
+        if arg.startswith("-") and not arg.startswith("--") and _INLINE_CODE_LETTERS & set(arg[1:]):
+            return None
         if not arg.startswith("-"):
             return arg
     return None
@@ -125,14 +130,24 @@ def _interpreted_script(argv: list[str]) -> str | None:
 
 def _names_the_cli(path: str, cli: str) -> bool:
     """Whether a program path is the CLI's: its basename is the CLI's name, or
-    one of its directories is named after it (the native launcher execs a
-    versioned binary, `~/.local/share/claude/versions/2.1.332`; npm installs
-    under `claude-code/`). `.claude` — the CLI's config directory, where
-    hooks and shell snapshots live — is not the CLI."""
-    for part in path.split("/"):
-        if part == cli or part.startswith(cli + "-"):
-            return True
-    return False
+    one of its directories is the CLI's install directory (the native launcher
+    execs a versioned binary, `~/.local/share/claude/versions/2.1.332`; npm
+    installs under `claude-code/`). Nothing else named after the CLI counts:
+    not `.claude`, the CLI's config directory, where hooks and shell
+    snapshots live, and not a `claude-flow` or a `~/src/claude-something/`."""
+    *directories, name = path.split("/")
+    return name == cli or any(part in (cli, cli + "-code") for part in directories)
+
+
+def _is_sandbox_launch(argv: list[str]) -> bool:
+    """Whether *argv* is one of the processes a sandboxed launch puts in front
+    of the CLI, judged by its program: bubblewrap, or Collins' launcher as the
+    script an interpreter runs (`python3 …/sandboxrun.py <plan> -- …`; a
+    script standing in for bwrap, as the e2e checks' fake does, counts too)."""
+    if os.path.basename(argv[0]) == "bwrap":
+        return True
+    script = _interpreted_script(argv) if _is_interpreter(argv[0]) else None
+    return script is not None and os.path.basename(script) in ("sandboxrun.py", "bwrap")
 
 
 def argv_is_agent(argv: list[str], cli: str) -> bool:
@@ -141,11 +156,11 @@ def argv_is_agent(argv: list[str], cli: str) -> bool:
     The program decides: argv[0], or for an interpreter (`_INTERPRETERS`) the
     script it runs (`_interpreted_script`: none for `bash -c` and the like). A
     sandbox wrapper (Collins' `sandboxrun.py` launcher and the two bwrap
-    processes, see `_is_sandbox_wrapper`) is judged by the command it wraps,
+    processes, `_is_sandbox_launch`) is judged by the command it wraps,
     what follows its `--`, so the descent walks through it to the CLI."""
     if not argv or not cli:
         return False
-    if _is_sandbox_wrapper(" ".join(argv)) and "--" in argv:
+    if _is_sandbox_launch(argv) and "--" in argv:
         return argv_is_agent(argv[argv.index("--") + 1 :], cli)
     program = argv[0]
     if _names_the_cli(program, cli):
@@ -177,13 +192,8 @@ def process_cmdline(pid: int) -> str | None:
     not yet reaped — reports, and a process that no longer runs is not
     evidence of anything happening.
     """
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as fh:
-            raw = fh.read()
-    except OSError:
-        return None
-    text = raw.rstrip(b"\0").replace(b"\0", b" ").decode("utf-8", errors="replace")
-    return text or None
+    argv = process_argv(pid)
+    return " ".join(argv) if argv is not None else None
 
 
 def _deepest_agent_pid(pid: int, cli: str, depth: int = _MAX_DEPTH) -> int | None:
