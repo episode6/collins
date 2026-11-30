@@ -951,8 +951,9 @@ switches go insensitive and its status row says why.
   the same session → box map: hence one root and the lease. A test
   instance moves `XDG_CONFIG_HOME` and usually nothing else: hence the
   root's `owner`.
-- The two `bwrap` processes carry the CLI's argv in their own command
-  lines, so `proctree._deepest_agent_pid` walks through them and the CLI
+- The two `bwrap` processes (and the `sandboxrun.py` launcher) are judged
+  by the command after their `--` (`proctree.argv_is_agent`), so
+  `proctree._deepest_agent_pid` walks through them and the CLI
   itself is the deepest agent: they are ancestors, not descendants, and
   nothing joins `infrastructure_cmdlines()` for them (test in
   `test_proctree`).

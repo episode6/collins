@@ -80,14 +80,108 @@ def ancestor_pids(pid: int, limit: int = _MAX_ANCESTORS) -> set[int]:
 def is_agent_process(pid: int, cli: str) -> bool:
     """Whether *pid* looks like the agent CLI rather than something it spawned.
 
-    The whole command line is searched, not argv[0]: a launcher execs a
-    versioned binary living under a directory named after the CLI, so the name
-    shows up in the path even when the program is called something else.
+    Decided on the program the process runs, never on its arguments: every
+    Bash tool call the CLI makes is `bash -c source ~/.claude/shell-snapshots/…`,
+    and a command's own arguments name `.claude/worktrees/…` paths often
+    enough, so "the name appears anywhere in the command line" took the
+    agent's own tool shells (and what they ran) for the agent. See
+    `argv_is_agent` for the rule.
     """
     if not cli:
         return False
-    cmdline = process_cmdline(pid)
-    return cmdline is not None and cli in cmdline
+    argv = process_argv(pid)
+    return argv is not None and argv_is_agent(argv, cli)
+
+
+# Programs that run a script named by their first argument: the CLI installed
+# through npm runs as `node …/@anthropic-ai/claude-code/cli.js`, and a wrapper
+# script named after the CLI runs as its shebang's interpreter, `sh ~/bin/claude`
+# or `python3 ~/bin/claude` (the e2e checks' and the conformance kit's fakes).
+_INTERPRETERS = frozenset({"node", "nodejs", "bun", "deno", "sh", "bash", "dash", "zsh", "python", "python3"})
+# An interpreter option that hands it inline code instead of a script file:
+# `bash -c …`, `python3 -c …` / `-m …`, `node -e …`. What follows is no script.
+_INLINE_CODE = frozenset({"--eval", "--print"})
+# The same as short options, alone or in a cluster: `bash -lc …`, `bash -ic …`,
+# `node -pe …`.
+_INLINE_CODE_LETTERS = frozenset("cemp")
+
+
+def _is_interpreter(program: str) -> bool:
+    name = os.path.basename(program)
+    if name in _INTERPRETERS:
+        return True
+    # python3.12 and the like
+    return name.startswith("python3.") and name[len("python3.") :].isdigit()
+
+
+def _interpreted_script(argv: list[str]) -> str | None:
+    """The script an interpreter's *argv* runs: its first argument that is
+    not an option (a shebang's flags, `python3 -u script`), or None when it
+    runs inline code or nothing at all."""
+    for arg in argv[1:]:
+        if arg in _INLINE_CODE:
+            return None
+        if arg.startswith("-") and not arg.startswith("--") and _INLINE_CODE_LETTERS & set(arg[1:]):
+            return None
+        if not arg.startswith("-"):
+            return arg
+    return None
+
+
+def _names_the_cli(path: str, cli: str) -> bool:
+    """Whether a program path is the CLI's: its basename is the CLI's name, or
+    one of its directories is the CLI's install directory (the native launcher
+    execs a versioned binary, `~/.local/share/claude/versions/2.1.332`; npm
+    installs under `claude-code/`). Nothing else named after the CLI counts:
+    not `.claude`, the CLI's config directory, where hooks and shell
+    snapshots live, and not a `claude-flow` or a `~/src/claude-something/`."""
+    *directories, name = path.split("/")
+    return name == cli or any(part in (cli, cli + "-code") for part in directories)
+
+
+def _is_sandbox_launch(argv: list[str]) -> bool:
+    """Whether *argv* is one of the processes a sandboxed launch puts in front
+    of the CLI, judged by its program: bubblewrap, or Collins' launcher as the
+    script an interpreter runs (`python3 …/sandboxrun.py <plan> -- …`; a
+    script standing in for bwrap, as the e2e checks' fake does, counts too)."""
+    if os.path.basename(argv[0]) == "bwrap":
+        return True
+    script = _interpreted_script(argv) if _is_interpreter(argv[0]) else None
+    return script is not None and os.path.basename(script) in ("sandboxrun.py", "bwrap")
+
+
+def argv_is_agent(argv: list[str], cli: str) -> bool:
+    """Whether a process running *argv* is the agent CLI *cli*.
+
+    The program decides: argv[0], or for an interpreter (`_INTERPRETERS`) the
+    script it runs (`_interpreted_script`: none for `bash -c` and the like). A
+    sandbox wrapper (Collins' `sandboxrun.py` launcher and the two bwrap
+    processes, `_is_sandbox_launch`) is judged by the command it wraps,
+    what follows its `--`, so the descent walks through it to the CLI."""
+    if not argv or not cli:
+        return False
+    if _is_sandbox_launch(argv) and "--" in argv:
+        return argv_is_agent(argv[argv.index("--") + 1 :], cli)
+    program = argv[0]
+    if _names_the_cli(program, cli):
+        return True
+    if _is_interpreter(program):
+        script = _interpreted_script(argv)
+        return script is not None and _names_the_cli(script, cli)
+    return False
+
+
+def process_argv(pid: int) -> list[str] | None:
+    """The argument vector of *pid*, or None when it can't be read or the
+    process is a zombie (an empty cmdline; see `process_cmdline`)."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    if not raw.rstrip(b"\0"):
+        return None
+    return [part.decode("utf-8", errors="replace") for part in raw.rstrip(b"\0").split(b"\0")]
 
 
 def process_cmdline(pid: int) -> str | None:
@@ -98,13 +192,8 @@ def process_cmdline(pid: int) -> str | None:
     not yet reaped — reports, and a process that no longer runs is not
     evidence of anything happening.
     """
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as fh:
-            raw = fh.read()
-    except OSError:
-        return None
-    text = raw.rstrip(b"\0").replace(b"\0", b" ").decode("utf-8", errors="replace")
-    return text or None
+    argv = process_argv(pid)
+    return " ".join(argv) if argv is not None else None
 
 
 def _deepest_agent_pid(pid: int, cli: str, depth: int = _MAX_DEPTH) -> int | None:

@@ -39,6 +39,10 @@ properties' unread sentence and the
 unbound case, the process-facts paragraphs, the resolver's sentence on a
 worktree's file, the checklist rows, the form of a switch's output in
 the appendix, the wrapper sentence of the agents entry, and this record.
+The sentences on what marks the agent process were rewritten later
+(2026-11-30) by the author of the fix to the process-tree helper's agent
+walk, with that helper read and the live process tree of a session
+observed (`ps`, `/proc/<pid>/cmdline`).
 Not run: the Collins service. The text was
 compared by runs of five or more words against the spec's reading of the
 service, the GPL modules' docstrings and comments, the author's memory
@@ -449,9 +453,16 @@ enters a worktree, and is what a client's footer and editor follow.
 
 **What a reading contends with** (informative). When the command is
 typed into a shell the agent is not the pty's child but a descendant of
-it, and the only mark it carries is `claude` in its command line (a
-wrapper that starts it, such as a sandbox launcher, names it too), so
-the agent is found by descent from the pty's child and by name. The CLI
+it, found by descent from the pty's child. What marks it is the program
+it runs: an executable named `claude` or living in the CLI's install
+directory, or the script an interpreter was handed (an npm install, a
+wrapper script named after the CLI), and for a wrapper that starts it,
+such as a sandbox launcher, the command the wrapper runs. The name
+anywhere in a command line is no mark: every Bash tool call the agent
+makes runs in a shell whose arguments name the CLI's config directory
+(`~/.claude/shell-snapshots/…`), and commands run in a worktree name
+`.claude/worktrees/…`, so a reading by name takes the agent's own tool
+shells for the agent and sees nothing of the work running under them. The CLI
 changes its own directory when it enters a worktree, while the shell's
 stays put, so `agent_cwd` is the agent process's own directory: not the
 pty's, and not that of a wrapper the agent may run under (the appendix's
