@@ -59,7 +59,11 @@ the key is left out: no socket, a wedged service, a service from before the
 op (it hangs up on an op it doesn't know, and the next request reconnects),
 an answer that is not a string, is blank, or is over `_INSTRUCTIONS_MAX`
 (4096 characters: dropped, never truncated). The handshake still always
-succeeds, at worst one connect and that one timeout late.
+succeeds, at worst one connect and that one timeout late. A miss on the
+bound is the one case logged (`! no instructions: …` in `COLLINS_SHIM_LOG`):
+that launch runs without the text, and the next one asks again. It is also
+why `check_show_diff.py`'s stub sends `initialize` up to five times: the
+shim asks just as the service is busy starting that session.
 
 **`mcptools.py` — GTK-free.** `TOOLS` is the table served verbatim to
 `tools/list`, in MCP's own shape with JSON schemas; `validate_args` checks

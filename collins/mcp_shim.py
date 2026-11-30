@@ -189,7 +189,12 @@ def _instructions(link: _AppLink) -> str:
     """
     try:
         reply = link.request({"op": "instructions"}, _INSTRUCTIONS_TIMEOUT)
-    except (_AppTimeout, _AppUnavailable):
+    except _AppTimeout:
+        # The one miss worth a line: this launch runs without the text, and
+        # nothing else says why (the next launch asks again).
+        _log(f"! no instructions: Collins did not answer in {_INSTRUCTIONS_TIMEOUT} s\n")
+        return ""
+    except _AppUnavailable:
         return ""
     text = reply.get("instructions") if reply.get("ok") else None
     if not isinstance(text, str):

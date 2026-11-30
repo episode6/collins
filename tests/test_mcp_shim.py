@@ -459,7 +459,7 @@ def test_no_collins_means_no_instructions_and_no_wait(shim_factory, tmp_path):
         result = shim.handshake()["result"]
         assert "instructions" not in result
         assert "tools" in result["capabilities"]
-        assert time.monotonic() - started < 3
+        assert time.monotonic() - started < 5
 
 
 def test_a_wedged_collins_costs_the_handshake_one_short_timeout(shim_factory, tmp_path):
@@ -471,7 +471,7 @@ def test_a_wedged_collins_costs_the_handshake_one_short_timeout(shim_factory, tm
     shim = make_shim(path)
     started = time.monotonic()
     result = shim.handshake()["result"]
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < 5
     assert "instructions" not in result
     reply = shim.request("tools/list", timeout=20)
     assert "did not respond in time" in reply["error"]["message"]

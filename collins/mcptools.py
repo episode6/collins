@@ -962,7 +962,9 @@ INSTRUCTIONS_PREAMBLE = (
 # Agent-facing English, untranslated, like the tool descriptions. A part
 # only ever points a request at its tool: it forbids nothing (a test holds
 # the text to that), so a session is never made reluctant to do what it
-# would have done anyway.
+# would have done anyway. Keep the parts short: nothing shortens the text
+# at run time, so one over the shim's limit is dropped whole, and the test
+# that every part together fits INSTRUCTIONS_MAX_CHARS is the only guard.
 INSTRUCTION_PARTS: tuple[tuple[str, str], ...] = (
     (
         "start_session",

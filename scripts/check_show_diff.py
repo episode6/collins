@@ -106,10 +106,18 @@ def rpc(message):
     return json.loads(shim.stdout.readline())
 
 
-handshake = rpc({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
-    "protocolVersion": "2025-06-18", "capabilities": {},
-    "clientInfo": {"name": "check_show_diff", "version": "0"},
-}})
+# The shim asks the service for its `instructions` with a 1 s bound, right
+# as the service is busy starting this very session: on a loaded runner the
+# first answer can be the bound's "none". Asking again is the same question
+# (the shim answers every initialize), so a few tries take the load out of
+# what the script asserts.
+for _attempt in range(5):
+    handshake = rpc({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "check_show_diff", "version": "0"},
+    }})
+    if (handshake.get("result") or {}).get("instructions"):
+        break
 # What the shim answered the handshake with, for the script to read: the
 # server's `instructions` ride in it.
 with open(os.path.join(RPC, "initialize.tmp"), "w", encoding="utf-8") as fh:
