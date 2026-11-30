@@ -446,12 +446,18 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   shadow the package), and `_spawn_env` puts that directory first on an
   **unsandboxed** pty's `PATH` with `BROWSER` naming the second script
   (`mcptools.browser_environment`, keeping the old `BROWSER` in
-  `COLLINS_BROWSER_FALLBACK`). `browser_shim.py` (stdlib only, imports
-  only `mcp_shim`'s `_AppLink`) sends one non-loopback http(s) URL to
-  `open_in_browser` and hands everything else, and every refusal, to the
-  real `xdg-open` with the environment put back
-  (`fallback_environment`, `COLLINS_BROWSER_REDIRECTED` ending any
-  loop); with no opener it prints the URL. A program under the agent is
+  `COLLINS_BROWSER_FALLBACK`; another instance's redirect in the
+  incoming environment is replaced, its directory off `PATH`, its record
+  kept). `browser_shim.py` (stdlib only, imports only `mcp_shim`'s
+  `_AppLink`) sends one http(s) URL to `open_in_browser` unless its host
+  is this machine (`is_loopback` mirrors
+  `mcptools.browser_url_is_loopback`: keep the two in step) or a query
+  value is such a URL (an OAuth `redirect_uri`), and hands everything
+  else, and every refusal, to the real `xdg-open` with the environment
+  put back (`fallback_environment`: every directory holding a
+  `collins-open-url` leaves `PATH`, a Collins opener is never restored
+  as `BROWSER`, `COLLINS_BROWSER_REDIRECTED` ends any loop); with no
+  opener it prints the URL. A program under the agent is
   found as the shim is; one in a panel shell by its shell's pty
   (`SessionTools.find_shell_owner`: a kind-shell pty filed under the
   session's id whose child is in the caller's ancestry), for

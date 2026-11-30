@@ -56,6 +56,18 @@ class FakeCollins:
         ("http://app.localhost/", False),
         ("http://127.0.0.1:8080/callback", False),
         ("http://[::1]:9/", False),
+        ("http://0.0.0.0:3000/", False),
+        ("http://[::]:3000/", False),
+        ("http://ip6-localhost/", False),
+        ("http://[::ffff:127.0.0.1]:8000/", False),
+        # An OAuth page whose callback listens on this machine stays here.
+        (
+            "https://claude.ai/oauth/authorize?client_id=x"
+            "&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback",
+            False,
+        ),
+        ("https://github.com/login/oauth?callback=http://127.0.0.1:9/cb", False),
+        ("https://example.com/search?q=localhost&next=https://example.com/", True),
         ("file:///etc/passwd", False),
         ("mailto:a@example.com", False),
         ("/home/me/report.pdf", False),
@@ -78,6 +90,33 @@ def test_the_environment_round_trips_through_the_fallback():
     back = browser_shim.fallback_environment(redirected)
     assert back.pop(browser_shim.REDIRECTED_ENV) == "1"
     assert back == original
+
+
+def _opener_dir(path):
+    path.mkdir()
+    (path / "collins-open-url").write_text("#!/bin/sh\n")
+    (path / "xdg-open").write_text("#!/bin/sh\n")
+    return str(path)
+
+
+def test_a_service_started_from_a_redirected_shell_never_falls_back_to_an_opener(tmp_path):
+    """The review of PR 674: one instance's service started from another's
+    redirected shell. Its redirect replaces the outer one, and the fallback
+    finds neither's xdg-open nor either's BROWSER."""
+    outer, inner = _opener_dir(tmp_path / "outer"), _opener_dir(tmp_path / "inner")
+    shell = {"PATH": "/usr/bin", "BROWSER": "firefox"}
+    outer_env = mcptools.browser_environment(shell, outer)
+    inner_env = mcptools.browser_environment(outer_env, inner)
+    assert inner_env["PATH"] == f"{inner}:/usr/bin"
+    assert inner_env["COLLINS_BROWSER_FALLBACK"] == "firefox"
+    back = browser_shim.fallback_environment(inner_env)
+    assert back["PATH"] == "/usr/bin" and back["BROWSER"] == "firefox"
+    # Even an environment that kept the outer directory on PATH and its
+    # opener as the record (an older build's) falls back past both.
+    stacked = dict(inner_env, PATH=f"{inner}:{outer}:/usr/bin")
+    stacked["COLLINS_BROWSER_FALLBACK"] = f"{outer}/collins-open-url"
+    back = browser_shim.fallback_environment(stacked)
+    assert back["PATH"] == "/usr/bin" and "BROWSER" not in back
 
 
 def test_a_shell_with_no_browser_falls_back_to_none():

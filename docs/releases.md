@@ -59,7 +59,8 @@ downloads of each version, see the
   script's `webbrowser.open` or the CLI's own link opens through
   `open_in_browser`, in the browser of the window you are at. Over a
   remote connection that is your machine rather than the service's.
-  `localhost` addresses (a login's callback) and anything that isn't an
+  Addresses of the session's machine (`localhost`, `0.0.0.0`), OAuth
+  pages whose `redirect_uri` is one, and anything that isn't an
   `http(s)` page still go to the machine's own opener, as does
   everything the tool refuses. Sandboxed shells are left as they were.
   Switch it off under Preferences → *Built-in MCP tools*; it applies to

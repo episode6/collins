@@ -26,12 +26,18 @@ Rules:
   a sandboxed session's box not offering it, the URL rule, Collins gone)
   falls back to the real `xdg-open` with the environment Collins changed
   put back; with no opener at all the URL is printed on stderr.
-- **Loopback stays here.** A localhost URL is most often a login's callback
-  (`claude /login`, `gh auth login --web`) whose listener runs on this
-  machine; opened on a remote client's device it would never arrive. It
-  goes to the real opener.
+- **Loopback stays here.** A URL whose host is this machine (a dev server
+  on `localhost` or `0.0.0.0`), or one that carries such an address as a
+  query value (an OAuth page's `redirect_uri=http://localhost:PORT/…`,
+  whose listener runs on this machine), goes to the real opener: on a
+  remote client's device it would reach nothing, or send the login's
+  callback to the wrong machine. A login flow that names its callback any
+  other way still opens at the client.
 - **No loops.** The fallback's environment carries `REDIRECTED_ENV`, and an
-  opener started with it set goes straight to the fallback.
+  opener started with it set goes straight to the fallback; the fallback's
+  `PATH` drops every directory holding a Collins opener (another
+  instance's too, for a service started from a redirected shell), so the
+  `xdg-open` it finds is never one of these scripts.
 """
 
 from __future__ import annotations
@@ -40,7 +46,7 @@ import ipaddress
 import os
 import shutil
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from collins import mcp_shim
 
@@ -59,31 +65,56 @@ _EXIT_NO_TOOL = 3
 
 
 def is_loopback(host: str | None) -> bool:
-    """Whether *host* names this machine: `localhost`, `*.localhost`, or a
-    loopback address."""
+    """Whether *host* names this machine: mcptools.browser_url_is_loopback's
+    rule, mirrored (`localhost`, `ip6-localhost`, `*.localhost`, a loopback
+    or unspecified address, an IPv4-mapped one seen through)."""
     if not host:
         return False
     host = host.lower().rstrip(".")
-    if host == "localhost" or host.endswith(".localhost"):
+    if host in ("localhost", "ip6-localhost") or host.endswith(".localhost"):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return address.is_loopback or address.is_unspecified
+
+
+def _web_host(value: str) -> str | None:
+    """The host of *value* when it is an http(s) URL, else None."""
+    try:
+        parts = urlsplit(value)
+        if parts.scheme.lower() not in ("http", "https"):
+            return None
+        return parts.hostname
+    except ValueError:
+        return None
 
 
 def redirectable(url: str) -> bool:
     """Whether *url* goes to the session's open_in_browser: an http(s) URL
-    with a host that is not this machine. The service holds it to the
-    tool's full rule after this (a refusal falls back)."""
+    whose host is not this machine and that hands no address of this
+    machine back as a query value (an OAuth page's `redirect_uri`, a
+    `callback`: the login's listener runs here, so the page must too).
+    The service holds it to the tool's full rule after this (a refusal
+    falls back)."""
+    host = _web_host(url)
+    if not host or is_loopback(host):
+        return False
     try:
-        parts = urlsplit(url)
-        host = parts.hostname
+        query = parse_qsl(urlsplit(url).query, keep_blank_values=True)
     except ValueError:
         return False
-    if parts.scheme.lower() not in ("http", "https") or not host:
-        return False
-    return not is_loopback(host)
+    return not any(is_loopback(_web_host(value)) for _name, value in query)
+
+
+def is_opener_dir(entry: str) -> bool:
+    """Whether the `PATH` entry *entry* is a Collins opener directory (any
+    instance's): it holds a `collins-open-url`."""
+    return os.path.isfile(os.path.join(entry, OPEN_URL))
 
 
 def fallback_environment(env: dict[str, str]) -> dict[str, str]:
@@ -92,12 +123,13 @@ def fallback_environment(env: dict[str, str]) -> dict[str, str]:
     variables dropped, and `REDIRECTED_ENV` set so a loop ends here."""
     out = dict(env)
     bin_dir = out.pop(BIN_ENV, None)
-    if bin_dir:
-        out["PATH"] = os.pathsep.join(
-            entry for entry in out.get("PATH", "").split(os.pathsep) if entry and entry != bin_dir
-        )
+    out["PATH"] = os.pathsep.join(
+        entry
+        for entry in out.get("PATH", "").split(os.pathsep)
+        if entry and entry != bin_dir and not is_opener_dir(entry)
+    )
     original = out.pop(FALLBACK_ENV, None)
-    if original:
+    if original and os.path.basename(original) != OPEN_URL:
         out["BROWSER"] = original
     else:
         out.pop("BROWSER", None)

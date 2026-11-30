@@ -2081,11 +2081,21 @@ def browser_environment(env: dict[str, str], bin_dir: str) -> dict[str, str]:
     and what the opener needs to undo both for its fallback
     (browser_shim.BIN_ENV / FALLBACK_ENV)."""
     out = dict(env)
-    rest = [entry for entry in out.get("PATH", "").split(os.pathsep) if entry and entry != bin_dir]
+    # Another instance's redirect (a service started from a redirected
+    # shell: start-debug, a check) is replaced, not stacked: its directory
+    # leaves PATH and its record of the shell's BROWSER is kept, so the
+    # fallback never resolves to an opener of either (browser_shim).
+    foreign = out.get("COLLINS_BROWSER_BIN")
+    rest = [
+        entry
+        for entry in out.get("PATH", "").split(os.pathsep)
+        if entry and entry not in (bin_dir, foreign)
+    ]
     out["PATH"] = os.pathsep.join([bin_dir, *rest])
     opener = os.path.join(bin_dir, BROWSER_SCRIPTS[1])
     previous = out.get("BROWSER")
-    if previous != opener:  # applied again, the first one's record stands
+    if not previous or os.path.basename(previous) != BROWSER_SCRIPTS[1]:
+        # A Collins opener's (this one's or another's) record stands.
         out.pop("COLLINS_BROWSER_FALLBACK", None)
         if previous:
             out["COLLINS_BROWSER_FALLBACK"] = previous

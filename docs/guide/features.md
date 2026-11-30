@@ -1210,11 +1210,16 @@ is running in:
   and in front of `xdg-open` on `PATH`, so `gh pr view --web`, Python's
   `webbrowser`, a script's `xdg-open https://…` and the CLI's own links
   all land in the browser at your window — your laptop's, over a remote
-  connection. A `localhost` address (most often a login's callback,
-  which listens on the session's machine), anything that isn't an
-  `http(s)` page, and anything the tool refuses (switched off, no window
-  open, a sandbox that doesn't offer it) go to the machine's own
-  `xdg-open` with your `$BROWSER` put back. Sandboxed shells don't get
+  connection. An address of the session's machine (`localhost`,
+  `0.0.0.0`, a loopback IP), a page that carries one as a query value
+  (an OAuth page's `redirect_uri=http://localhost:…`, whose callback
+  listens on the session's machine), anything that isn't an `http(s)`
+  page, and anything the tool refuses (switched off, no window open, a
+  sandbox that doesn't offer it) go to the machine's own `xdg-open` with
+  your `$BROWSER` put back. A login that names its callback some other
+  way still opens at your window, and over a remote connection its
+  callback then can't reach the session's machine: finish that login
+  from a shell on the service's machine, or switch the redirect off. Sandboxed shells don't get
   the opener. *Open shells' web pages here*, under the same group in
   Preferences, turns it off for shells opened after the change. A shell
   rc that rewrites `PATH` from scratch or sets its own `$BROWSER` wins
