@@ -21,6 +21,12 @@ a thread; a thread on a file; one file's patch), lands it the way a real
 fetch does (`_fetch(force=True)`, worker thread and all), and reads back
 which widgets survived.
 
+The Files view is the git page's native diff in its review shape
+(diffview.DiffView(review=True)): the check also reads that it offers no
+staging button and a right-click of Copy and Add note alone, selects lines
+and lands a note on them, and that the selection and the note survive the
+refreshes that leave their hunk alone.
+
 Run it behind the headless wrapper, or a window opens on the user's screen.
 """
 
@@ -49,7 +55,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import e2e_service  # noqa: E402
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from collins import i18n, prdetail, prview  # noqa: E402
 from collins.app import apply_gtk_settings  # noqa: E402
@@ -77,6 +83,7 @@ CHECKS = tuple(
     for i in range(6)
 )
 PATCH = "@@ -1,2 +1,2 @@\n-old\n+new\n context\n"
+PATCH_MORE = "@@ -1,2 +1,3 @@\n-old\n+new\n context\n+more\n"
 FILES = (
     prdetail.PrFile(path="collins/a.py", additions=1, deletions=1, patch=PATCH),
     prdetail.PrFile(path="collins/b.py", additions=1, deletions=1, patch=PATCH),
@@ -158,6 +165,11 @@ def checks_fold(page) -> prview._Fold:
     return page._checks._fold
 
 
+def sections(page) -> list[Gtk.Widget]:
+    """The Files view's file sections, in order."""
+    return page.diff_view._sections()
+
+
 def label_text(widget: Gtk.Widget) -> str:
     label = find(widget, lambda w: isinstance(w, Gtk.Label))
     return label.get_text() if label is not None else ""
@@ -226,7 +238,21 @@ def step_loaded() -> bool:
     # the keyboard on the fold's toggle, the column scrolled into the middle.
     description_fold(page).set_expanded(True)
     checks_fold(page).set_expanded(True)
-    page._sections[1].reveal()
+    view = page.diff_view
+    check("the Files view is the native diff", [s.file.path for s in sections(page)] == [
+        "collins/a.py", "collins/b.py"])
+    check("…with no staging buttons", not view.action_buttons_shown())
+    check("…and no gap rows to expand", all(not shown for _a, _r, shown in view.gap_rows("collins/a.py")))
+    # A note on b.py's first two lines, then the line selection left on them.
+    check("lines select", view.select_lines("collins/b.py", 0, 0, 1))
+    check("…as the view's one selection", view.selection() == ("collins/b.py", 0, 0, 1), view.selection())
+    check("a note opens on them", view.add_note_at_cursor() and view.editing())
+    view.set_note_editor_text("Why the rename?")
+    check("…and lands", view.commit_note() and not view.editing())
+    rows = view.note_rows("collins/b.py", 0)
+    check("…as one user note under the hunk", len(rows) == 1 and rows[0][4] == "Why the rename?", rows)
+    check("lines select again", view.select_lines("collins/b.py", 0, 0, 1))
+    state["serials"] = {p: view.hunk_serials(p) for p in ("collins/a.py", "collins/b.py")}
     card = page._thread_cards[0][1]
     card._on_reply_toggled()
     card._text.get_buffer().set_text("a reply draft")
@@ -238,7 +264,7 @@ def step_loaded() -> bool:
     state["before"] = {
         "column": column(page),
         "rows": check_rows(page),
-        "sections": list(page._sections),
+        "sections": sections(page),
         "list": page._list_slots.widgets,
         "cards": list(page._cards),
         "toggle": toggle,
@@ -251,13 +277,16 @@ def step_same() -> bool:
     page, win, before = state["page"], state["win"], state["before"]
     check("an unchanged reply keeps every column child", column(page) == before["column"])
     check("…every check row", check_rows(page) == before["rows"])
-    check("…every file section", list(page._sections) == before["sections"])
+    check("…every file section", sections(page) == before["sections"])
     check("…every file list row", page._list_slots.widgets == before["list"])
     check("…every thread card", list(page._cards) == before["cards"])
     check("…the header's mark", page._mark_slot.get_child() is before["mark"])
     check("…the description open", description_fold(page).expanded)
     check("…the checks open", checks_fold(page).expanded)
-    check("…the second file's diff expanded", page._sections[1]._expander.get_expanded())
+    view = page.diff_view
+    check("…every hunk widget", {p: view.hunk_serials(p) for p in state["serials"]} == state["serials"])
+    check("…the line selection", view.selection() == ("collins/b.py", 0, 0, 1), view.selection())
+    check("…the note", len(view.note_rows("collins/b.py", 0)) == 1)
     check(
         "…the keyboard where it was",
         win.get_focus() is before["toggle"],
@@ -342,25 +371,89 @@ def step_thread_changed() -> bool:
     check("a changed thread is a new card", card is not state["old_card"])
     check("…with the draft back", card._body() == "a reply draft", card._body())
     check("…and the keyboard in it", win.get_focus() is card._text, type(win.get_focus()).__name__)
-    check("…its twin under the file rebuilt too", page._sections[0].thread_cards[0] is not before["cards"][1])
-    check("…the file's section kept", page._sections[0] is before["sections"][0])
-    check("…and the other file's kept", page._sections[1] is before["sections"][1])
-    check("…still expanded", page._sections[1]._expander.get_expanded())
+    twins = page.file_thread_cards("collins/a.py")
+    check("…its twin under the file rebuilt too", twins[0] is not before["cards"][1])
+    check("…the file's section kept", sections(page)[0] is before["sections"][0])
+    check("…and the other file's kept", sections(page)[1] is before["sections"][1])
+    view = page.diff_view
+    check("…every hunk widget kept", {p: view.hunk_serials(p) for p in state["serials"]} == state["serials"])
+    check("…and the note", len(view.note_rows("collins/b.py", 0)) == 1)
     check("…and the list rows kept", page._list_slots.widgets == before["list"])
-    check("…the page's card list follows", set(page._cards) == {card, *page._sections[0].thread_cards})
+    check("…the page's card list follows", set(page._cards) == {card, *page.file_thread_cards()})
     # The second file's patch changes.
-    files = (FILES[0], replace(FILES[1], patch=PATCH + "+more\n", additions=2))
+    files = (FILES[0], replace(FILES[1], patch=PATCH_MORE, additions=2))
     return land(replace(page._detail, files=files), step_file_changed)
 
 
 def step_file_changed() -> bool:
     page, before = state["page"], state["before"]
-    check("a changed file is a new section", page._sections[1] is not before["sections"][1])
-    check("…the other kept", page._sections[0] is before["sections"][0])
+    view = page.diff_view
+    check("a changed file keeps its section", sections(page)[1] is before["sections"][1])
+    serials = {p: view.hunk_serials(p) for p in state["serials"]}
+    check("…its changed hunk rebuilt", serials["collins/b.py"] != state["serials"]["collins/b.py"], serials)
+    check("…the note on it dropped with it", view.note_rows("collins/b.py", 0) == [])
+    check("…the other file's hunks kept", serials["collins/a.py"] == state["serials"]["collins/a.py"])
     rows = page._list_slots.widgets
     check("…its list row new", rows[1] is not before["list"][1])
     check("…the other row kept", rows[0] is before["list"][0])
     check("…in order", [label_text(r) for r in rows] == ["collins/a.py", "collins/b.py"])
+    # The keyboard in a thread's reply box under a file: the diff's bare-letter
+    # chords and its Escape go quiet, or `c` and `.` never reach the reply. (A
+    # real key press can't be made in-process under GTK 4: the gate is read.)
+    page._stack.set_visible_child_name("files")  # the reader is on the Files tab
+    return later(step_files_shown, 150)
+
+
+def step_files_shown() -> bool:
+    page = state["page"]
+    view = page.diff_view
+    check("the diff's chords are live in the diff", view.chords_live)
+    view.select_lines("collins/a.py", 0, 0, 1)
+    twin = page.file_thread_cards("collins/a.py")[0]
+    if not twin._reveal.get_reveal_child():
+        twin._on_reply_toggled()
+    twin._text.grab_focus()
+    return later(step_footer_keys, 150)
+
+
+def step_footer_keys() -> bool:
+    page, win = state["page"], state["win"]
+    view = page.diff_view
+    twin = page.file_thread_cards("collins/a.py")[0]
+    check("the reply box under the file has the keyboard", win.get_focus() is twin._text,
+          type(win.get_focus()).__name__)
+    check("…and the chords are off", not view.chords_live)
+    check(
+        "…and Escape passes to it, the diff's selection kept",
+        view._on_key_pressed(None, Gdk.KEY_Escape, 0, 0) is False and view.has_selection(),
+    )
+    view.select_lines("collins/b.py", 0, 0, 0)  # the keyboard back in the diff
+    return later(step_chords_back, 150)
+
+
+def step_chords_back() -> bool:
+    page = state["page"]
+    check("back in the diff, the chords are live again", page.diff_view.chords_live)
+    # A long file lands: folded, its hunk views not built until it is asked for.
+    big = "@@ -1,1 +1,2101 @@\n context\n" + "".join(f"+line {i}\n" for i in range(2100))
+    files = (*page._detail.files, prdetail.PrFile(path="collins/big.py", additions=2100, deletions=0,
+                                                   patch=big))
+    return land(replace(page._detail, files=files), step_big_file)
+
+
+def step_big_file() -> bool:
+    page = state["page"]
+    view = page.diff_view
+    check("a long file lands folded", view.file_folded("collins/big.py") is True)
+    check("…its hunks not built", view.file_deferred("collins/big.py") and view.hunk_serials("collins/big.py") == [])
+    row = page._list_slots.widgets[2]
+    page._on_file_row(page._file_list, row)
+    check("its list row unfolds it", view.file_folded("collins/big.py") is False)
+    check("…building its hunk", not view.file_deferred("collins/big.py")
+          and len(view.hunk_serials("collins/big.py")) == 1)
+    # Last, since the menu pops up on the next turn and takes the keyboard.
+    labels = view.context_menu_labels("collins/a.py", 0, 0)
+    check("a right-click offers Copy and Add note alone", labels == ["Copy", "Add note"], labels)
     return done()
 
 

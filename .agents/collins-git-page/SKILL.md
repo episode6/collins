@@ -669,6 +669,39 @@ below), so after `plan.commit()` `_FileSection.update` re-assigns
 the survivors kept the old `hunk.index` and reveal named the wrong hunk to
 the sidebar (`hunk_indexes` probes it).
 
+**The review shape (`DiffView(review=True)`, the PR page's Files
+view).** `review` hides every staging button (file, hunk, pinned —
+`sync_actions` returns early; `action_buttons_shown()` probes it),
+`request_hunk` / `request_file` do nothing, the hunk menu is *Copy* /
+*Add note* (plus *Expand context* only with a context reader) and the
+gap menu drops *Open in editor*. Independently of `review`, **a load
+with no context reader draws no gap rows** (`has_context`;
+`_GapRow._sync` hides the row, `measure_trailing_gaps` returns), so a
+bare probe `DiffView` has none either. `load(image_previewer=)` replaces
+the locator path of `image_preview` with the host's own builder (the
+PR's `prfileimages.preview`). Every `_FileSection` has a `footer` box
+after its body (hidden until `file_footer(path)` asks for it; outside
+the body so a fold leaves it showing) that the host hangs widgets in —
+the PR's review threads; `fold_file` / `file_folded` fold a section from
+outside. **The keyboard in a footer silences the chords**: the view
+follows its root's `notify::focus-widget` while mapped
+(`on_footer_focus` walks up from the focused widget to the view looking
+for `_FOOTER_CLASS`) and sets the capture-phase shortcut controller's
+phase to NONE meanwhile, and `_on_key_pressed` lets Escape through —
+or `c`, `.` and `j` typed in a PR thread's reply box fire the diff's
+actions. An `EventControllerFocus` on the footer box hears nothing (it
+takes no focus itself: neither `enter` nor the contains-focus notify
+comes), which is why it is the window's signal; `chords_live` probes
+it. `load(defer=)` builds a new section **folded with no hunk widgets**
+(`_FileSection.deferred`) until its first unfold (header, `reveal`,
+`fold_file`), then `on_section_built` re-applies the marks and the
+find bar's matches; `file_deferred` probes it. A review view's `loaded`
+is opaque (the PR page passes a tuple): only `repr()` it outside a
+`review` guard. The page owns the `git` action group, so a host that wants the
+chords inserts its own (the PR page binds the walks, `c`, `E`, `?`).
+Changes here are seen by both pages: run `check_pr_page_patch.py` with
+the git page's checks.
+
 **The sidebar follows the view.** `current-changed(path, hunk)` — the
 file at the top of the viewport (60 ms after the scroll settles) or the
 hunk the keyboard moved into — → `GitSidebar.set_selection`. A files-list

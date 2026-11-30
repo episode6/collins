@@ -39,6 +39,14 @@ downloads of each version, see the
 
 ### v0.2.1 — UNRELEASED
 
+- **A PR page's Files view is the git page's diff.** The patch is drawn
+  by the same native view — a card per file, a highlighted view per hunk,
+  split or stacked per Preferences → Git, word emphasis — read-only: no
+  staging buttons, and a right-click offers *Copy* and *Add note*. Select
+  lines and add notes on them (`c`, `E`, `}` / `{`), walk the diff with
+  the git page's keys; the review threads still hang under each file.
+  Notes last while the page is open and survive refreshes that leave
+  their hunk alone.
 - **A session waiting on a shell keeps its barber pole.** When the agent
   ends its turn with a command still running below it (a background
   build, a test run queued on a lock), the row stays busy until the

@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-29. Full change history: git log for this file.
+fork. Last modified: 2026-11-30. Full change history: git log for this file.
 -->
 
 # Features
@@ -299,6 +299,21 @@ Enter opens, Esc closes.
   first paragraph — or the first items of a list, the first rows of a
   table — behind *Show more*. Without the parser installed the page falls
   back to its plainer built-in renderer.
+- **The Files view is the git page's diff.** A PR page's *Files* view draws
+  the PR's patch with the same native view as the [git page](#git-page) — a
+  card per file, a syntax-highlighted view per hunk, split or stacked as
+  Preferences → Git says, word-level emphasis, line numbers, wrap and
+  *Hide whitespace changes* followed — read-only: no stage, revert or
+  discard buttons, and a right-click offers *Copy* and *Add note* alone.
+  **Select lines** (drag in the text or on the line numbers) and **add a
+  note** on them — `c` or *Add note* opens a card under the hunk
+  (`Ctrl+Enter` saves, `Esc` cancels), `E` edits it, `}` / `{` walk the
+  annotated hunks, and `]` `[` `.` `,` `j` `k` move through the diff as
+  on the git page. Notes stay with the page while it is open and survive
+  refreshes that leave their hunk alone; one on a hunk a new push changed
+  goes with it. Each file's review threads hang under its diff, and a
+  file over 2 000 changed lines starts folded. The unchanged lines
+  between hunks aren't expandable here — the patch is all the page has.
 - **A changed image is shown, not diffed.** In the PR page's *Files* view, a
   file whose name says image — `.png`, `.svg`, `.gif`, `.jpg`, `.webp`… —
   renders as the picture itself, on a transparency checkerboard: **before

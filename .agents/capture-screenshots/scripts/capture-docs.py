@@ -55,14 +55,17 @@ every scene with that env and drops the PNGs where the docs read them.
 (the window's size comes from there, as do the panel widths), so one staged
 tree serves every scene. --pr-body FILE stages a markdown file as the
 pr-page scene's description, for a PR's before/after shots of body rendering,
---pr-expand presses its Show more first, and --pr-copy right-click-copies its
-first code block just before the shot, so the "Copied" pill is in it.
+--pr-expand presses its Show more first, --pr-copy right-click-copies its
+first code block just before the shot, so the "Copied" pill is in it, and
+--pr-files shows the Files view instead, two lines selected and a note
+landed on them through the diff's own doors.
 """
 
 import argparse
 import json
 import os
 import sys
+import tempfile
 import time
 import uuid
 
@@ -80,6 +83,8 @@ parser.add_argument("--pr-expand", action="store_true",
                     help="pr-page: press the description's Show more before the shot")
 parser.add_argument("--pr-copy", action="store_true",
                     help="pr-page: right-click-copy the description's first code block before the shot")
+parser.add_argument("--pr-files", action="store_true",
+                    help="pr-page: the Files view, with a line selection and a note on it")
 args = parser.parse_args()
 
 SCENES = (
@@ -235,7 +240,7 @@ def staged_detail(_url: str) -> prdetail.PullRequestDetail:
         url="",
     )
     css_patch = (
-        "@@ -5,7 +5,7 @@\n"
+        "@@ -5,10 +5,10 @@\n"
         "   height: 28px;\n"
         "   border-radius: 50%;\n"
         "   border: 3px solid var(--accent-dim);\n"
@@ -279,6 +284,23 @@ def staged_detail(_url: str) -> prdetail.PullRequestDetail:
 
 if args.scene == "pr-page":
     prdetail.fetch = staged_detail
+    # The page asks the service (`pr.detail`), a process of its own since
+    # the split: the staged reply goes in through the e2e stubs, applied
+    # there under the debug flag, and the service is this tree's (a shim
+    # ahead of an installed `collins-service` on PATH), not the system's.
+    _stub_dir = tempfile.mkdtemp(prefix="collins-docs-stubs-")
+    with open(os.path.join(_stub_dir, "stubs.json"), "w", encoding="utf-8") as fh:
+        json.dump({"pr_detail": prdetail.detail_record(staged_detail(PR_URL))}, fh)
+    with open(os.path.join(_stub_dir, "collins-service"), "w", encoding="utf-8") as fh:
+        fh.write(f'#!/bin/sh\nexec "{sys.executable}" -m collins.service.main "$@"\n')
+    os.chmod(os.path.join(_stub_dir, "collins-service"), 0o755)
+    os.environ["PATH"] = _stub_dir + os.pathsep + os.environ["PATH"]
+    os.environ["PYTHONPATH"] = args.repo_root + (
+        os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""
+    )
+    os.environ["COLLINS_DEBUG_API"] = "1"
+    os.environ["COLLINS_E2E_STUBS"] = os.path.join(args.repo_root, "scripts", "e2e_stubs.py")
+    os.environ["COLLINS_E2E_STUBS_DATA"] = os.path.join(_stub_dir, "stubs.json")
 
 # The CLI launcher's usual place, under the scratch HOME: what the not-found
 # ask prefills. The entry then reads it as ~/.local/bin/claude (see stage).
@@ -415,6 +437,23 @@ def stage(win) -> list[tuple[int, callable]]:
                 GLib.timeout_add(max(0, args.settle_ms - 600), copy_first_code)
 
             steps.append((2000 if not args.pr_expand else 400, arm_copy))
+        if args.pr_files:
+            def files_view() -> None:
+                page = tab._find_pr_page(PR_URL)
+                page._stack.set_visible_child_name("files")
+
+            def note() -> None:
+                view = tab._find_pr_page(PR_URL).diff_view
+                view.select_lines("src/dashboard/spinner.css", 0, 6, 11)
+                view.add_note_at_cursor()
+                view.set_note_editor_text(
+                    "Does reduced-motion still stop this?\n"
+                    "The old width animation was covered by the media query; transform isn't."
+                )
+                view.commit_note()
+                view.select_lines("src/dashboard/spinner.css", 0, 3, 4)
+
+            steps += [(2000, files_view), (600, note)]
         return steps
     elif scene == "editor-panel":
         tab = open_tab(win, U1)
