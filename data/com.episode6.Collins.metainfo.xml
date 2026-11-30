@@ -2,7 +2,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-09-27. Full change history: git log for this file.
+fork. Last modified: 2026-11-30. Full change history: git log for this file.
 -->
 <component type="desktop-application">
   <id>com.episode6.Collins</id>
@@ -74,6 +74,20 @@ fork. Last modified: 2026-09-27. Full change history: git log for this file.
   <translation type="gettext">collins</translation>
 
   <releases>
+    <release version="0.2.0" date="2026-11-30">
+      <description>
+        <p>Collins is a client and a server: sessions run in a service that outlives the window, here or on another machine.</p>
+        <ul>
+          <li>Sessions run in collins-service: quitting or crashing the window ends none, and a service restart or upgrade keeps them running</li>
+          <li>Detach a tab to leave its session running; Quit reopens the tabs at the next launch; Restart service runs new service code after an upgrade</li>
+          <li>Connect to a service on another machine over ssh, with folders picked on that machine and two windows sharing one session</li>
+          <li>A notification command for when no window is attached</li>
+          <li>Sessions can open a web page in your browser</li>
+          <li>The service's API is published under the MIT license, with a conformance kit</li>
+          <li>Preferences has two pages: this device and the service</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-09-27">
       <description>
         <p>Sandboxed sessions, cloning a repository, and a roomier git page.</p>

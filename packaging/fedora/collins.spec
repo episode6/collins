@@ -174,7 +174,7 @@ appstreamcli validate --no-net --override releases-not-in-order=info \
 # docs/releases.md. Dates are the release branch's cut date, like
 # debian/changelog's.
 %changelog
-* Sun Sep 27 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.0-1
+* Mon Nov 30 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.0-1
 - New requires libsoup3: the socket between the window and its session
   service. The service is its own process (collins-service, with a systemd
   user unit installed under %%{_userunitdir} and never enabled or started
@@ -191,6 +191,9 @@ appstreamcli validate --no-net --override releases-not-in-order=info \
   (collins-keeper, which keeps sessions running across a service restart)
   and both systemd user units, never enabled by the package. It installs
   on its own on a headless box; collins requires it.
+- collins-service --install-server-units for a pip or pipx install on a
+  headless box; the API published under MIT with a conformance kit;
+  sessions can open a web page; the service finds the login's ssh agent.
 
 * Sun Sep 27 2026 Geoff Hackett <ghackett@episode6.com> - 0.1.4-1
 - Sandboxed sessions in a bubblewrap box (a home per session, settings and
