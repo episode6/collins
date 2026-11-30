@@ -134,13 +134,16 @@ from . import (  # noqa: E402
     avatars,
     bodyimages,
     dialogs,
+    diffview,
+    gitloads,
     growbox,
+    keybindings,
     keyedslots,
     mdblocks,
     mdwidgets,
     practions,
-    prblobs,
     prdetail,
+    prdiff,
     prfileimages,
     prmenu,
     remoteprs,
@@ -184,9 +187,10 @@ _IMAGE_FOLD_LINES = 4
 _TITLE_LINES = 3
 # Byline avatars, GitHub's own inline size.
 _AVATAR_PX = 24
-# A patch past this many lines starts collapsed and only builds its buffer on
-# first expand: GtkSource renders it fine, but a fetch landing a handful of
-# eagerly built multi-thousand-line buffers would wedge the main loop.
+# A file whose hunks run past this many lines starts folded the first time
+# the Files view shows it: the PR's other files shouldn't sit thousands of
+# lines of scroll away. (diffmodel's own too-large cap draws nothing past
+# its bound at all.)
 _LARGE_PATCH_LINES = 2_000
 # The file list's share of the Files view until the user drags the divider —
 # the editor gives its file tree the same kind of sliver (_TREE_INITIAL_WIDTH).
@@ -448,28 +452,35 @@ class PrViewPage(Adw.Bin):
         # page_icon), so a move to a differently-scaled monitor re-bakes it.
         self.connect("notify::scale-factor", lambda *_: self.emit("title-changed"))
 
-        self._sections: list[_FileSection] = []
         self._file_list = Gtk.ListBox()
         self._file_list.add_css_class("navigation-sidebar")
         self._file_list.connect("row-activated", self._on_file_row)
         self._list_slots = _ListSlots(self._file_list)
+        self._list_paths: list[str] = []
         list_scroller = Gtk.ScrolledWindow(child=self._file_list, vexpand=True)
         list_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self._files_column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self._files_column.set_margin_top(10)
-        self._files_column.set_margin_bottom(10)
-        self._files_column.set_margin_start(10)
-        self._files_column.set_margin_end(10)
-        self._files_slots = _BoxSlots(self._files_column)
-        self._files_scroller = Gtk.ScrolledWindow(
-            child=self._files_column, vexpand=True, hexpand=True
-        )
-        self._files_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self._files_scroller.set_focusable(True)
+        # The diff itself is the git page's native view in its review shape
+        # (diffview.DiffView(review=True)): split or stacked per Preferences
+        # → Git, a line selection and notes on it, no staging. Each file's
+        # review threads hang in the box the view keeps under its diff
+        # (`file_footer`), patched by thread id per file (`_footer_slots`).
+        self._diffview = diffview.DiffView(review=True)
+        self._diffview.connect("editing-changed", self._on_note_editing_changed)
+        self._diffview.apply_keybindings(keybindings.current())
+        self._footer_slots: dict[str, tuple[Gtk.Box, _BoxSlots]] = {}
+        self._pr_files: dict[str, prdetail.PrFile] = {}
+        # Paths the view has shown: a long file is folded the first time it
+        # appears and left as the reader set it after that.
+        self._seen_paths: set[str] = set()
+        self._files_message = Adw.Bin(vexpand=True)
+        self._files_stack = Gtk.Stack(vexpand=True, hexpand=True)
+        self._files_stack.add_named(self._diffview, "diff")
+        self._files_stack.add_named(self._files_message, "message")
+        self._install_diff_actions()
         files_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, vexpand=True)
         files_paned.set_start_child(list_scroller)
         files_paned.set_resize_start_child(False)
-        files_paned.set_end_child(self._files_scroller)
+        files_paned.set_end_child(self._files_stack)
         files_paned.set_position(_FILE_LIST_WIDTH)
 
         # -- what the PR's state offers ---------------------------------------
@@ -584,7 +595,7 @@ class PrViewPage(Adw.Bin):
 
     def grab_page_focus(self) -> None:
         if self._stack.get_visible_child_name() == "files":
-            self._files_scroller.grab_focus()
+            self._diffview.grab_focus()
         else:
             self._scroller.grab_focus()
 
@@ -597,13 +608,21 @@ class PrViewPage(Adw.Bin):
         return False  # nothing running: a PR page is cheap to refetch
 
     def apply_settings(self, settings: dict) -> None:
-        """The editor's style scheme (the diff buffers wear it), the page's
-        own text scale, and whether bodies render the images they embed.
-        Everything else renders in the app font and theme."""
+        """The editor's style scheme and font (the diff wears them), the git
+        page's diff options (layout, line numbers, wrap, word emphasis,
+        whitespace), the `git.*` chords, the page's own text scale, and
+        whether bodies render the images they embed. Everything else
+        renders in the app font and theme."""
         scheme = settings.get("editor_style_scheme") or ""
         if scheme != self._scheme_setting:
             self._scheme_setting = scheme
             self._apply_scheme()
+        options = gitloads.Options.from_settings(settings)
+        diffview.apply_font(settings.get("editor_font") or "")
+        self._diffview.set_options(
+            options.layout, options.line_numbers, options.wrap, options.word_diff, options.hide_whitespace
+        )
+        self._diffview.apply_keybindings(settings.get(keybindings.SETTING))
         _apply_font_scale(self.get_display(), settings.get("pr_font_scale"))
         inline_images = bool(settings.get("pr_inline_images", True))
         if inline_images != self._inline_images:
@@ -1088,11 +1107,16 @@ class PrViewPage(Adw.Bin):
 
     # -- the files view --------------------------------------------------------
 
-    def _files_placeholder(self, text: str) -> None:
-        self._sections = []
+    def _files_message_show(self, widget: Gtk.Widget) -> None:
+        """Stand *widget* (a placeholder, the first load's spinner) in for
+        the diff, the list emptied beside it."""
         self._list_slots.clear()
-        self._files_slots.clear()
-        self._files_slots.plan([("placeholder", text, lambda: _placeholder(text))]).commit()
+        self._list_paths = []
+        self._files_message.set_child(widget)
+        self._files_stack.set_visible_child_name("message")
+
+    def _files_placeholder(self, text: str) -> None:
+        self._files_message_show(_placeholder(text))
 
     def _files_loading(self) -> None:
         """The Conversation column's first-load spinner, Files flavored —
@@ -1100,19 +1124,40 @@ class PrViewPage(Adw.Bin):
         spinner = Gtk.Spinner(spinning=True)
         spinner.set_size_request(24, 24)
         spinner.set_halign(Gtk.Align.CENTER)
+        spinner.set_valign(Gtk.Align.START)
         spinner.set_margin_top(24)
-        self._sections = []
-        self._list_slots.clear()
-        self._files_slots.clear()
-        self._files_slots.plan([("loading", None, lambda: spinner)]).commit()
+        self._files_message_show(spinner)
+
+    def _diff_load(self) -> tuple:
+        """The Loaded the view is handed for this PR: its URL and commits,
+        and whether pictures render — a new push or a flipped setting is
+        news for an image's preview, a reload of the same reply is not."""
+        detail = self._detail
+        return (
+            "pr",
+            self._pr.url,
+            detail.base_oid if detail is not None else "",
+            detail.head_oid if detail is not None else "",
+            self._inline_images,
+        )
+
+    def _image_preview(self, file) -> Gtk.Widget | None:
+        """The view's image previewer: the PR's own before / after pictures
+        (prfileimages, fetched from the commits' blobs), None for a file
+        that isn't an image or with the setting off."""
+        detail = self._detail
+        if detail is None or not self._inline_images:
+            return None
+        pr_file = self._pr_files.get(file.path)
+        return prfileimages.preview(pr_file, detail) if pr_file is not None else None
 
     def _sync_files(self, reset: bool = False) -> None:
-        """Bring the Files view up to `_detail`: the sections, the threads
-        hanging under each, and the navigation list, each patched in place
-        (see `_Slots`). A section stays — built buffer, expanded or not, its
-        pictures fetched — for as long as its file's stanza reads the same;
-        the threads under it are patched on their own, so a reply landing on
-        a file leaves that file's diff exactly where it was.
+        """Bring the Files view up to `_detail`: the diff (the native view
+        patches by stable key, so an untouched hunk keeps its widget, its
+        selection and its notes), the threads hanging under each file, and
+        the navigation list, each patched in place (see `_Slots`); the
+        threads under a file are patched on their own, so a reply landing
+        on a file leaves that file's diff exactly where it was.
 
         Runs after `_sync_conversation`, always: the page's list of every
         live thread card, both views' copies, is gathered here from both.
@@ -1120,48 +1165,118 @@ class PrViewPage(Adw.Bin):
         detail = self._detail
         kept: Gtk.Widget | str | None = None
         if reset:
-            kept = self._park_focus(*self._files_slots.widgets, *self._list_slots.widgets)
+            going = [*self._list_slots.widgets]
+            for _footer, slots in self._footer_slots.values():
+                going.extend(slots.widgets)
+            kept = self._park_focus(*going)
             self._list_slots.clear()
-            self._files_slots.clear()
-        scheme = style_scheme(self._scheme_setting, self._dark)
-        sections = []
-        rows = []
-        for file in detail.files:
-            # An image's pictures are fetched by commit, so a new push is
-            # news for its section where a text file's own stanza says it all.
-            value = (file, detail.base_oid, detail.head_oid, detail.head_repository)
-            if not prblobs.is_image(file.path):
-                value = (file,)
-            sections.append(
-                (
-                    file.path,
-                    value,
-                    lambda f=file: _FileSection(f, scheme, detail, self._inline_images),
-                )
-            )
-            rows.append((file.path, (file.additions, file.deletions), lambda f=file: self._file_row(f)))
-        if not sections:
-            sections.append(("placeholder", None, lambda: _placeholder(_("No changed files."))))
-        plan = self._files_slots.plan(sections)
-        plans = [plan, self._list_slots.plan(rows)]
-        self._sections = [w for w in plan.widgets if isinstance(w, _FileSection)]
-        for section in self._sections:
+            for _footer, slots in self._footer_slots.values():
+                slots.clear()
+        self._pr_files = {f.path: f for f in detail.files}
+        files = prdiff.diff_files(detail.files)
+        self._diffview.load(
+            files,
+            self._diff_load(),
+            None,
+            repo=self._pr.repository,
+            image_previewer=self._image_preview,
+        )
+        for file in files:
+            if file.path in self._seen_paths:
+                continue
+            self._seen_paths.add(file.path)
+            # A long patch starts folded, as it always did here: the PR's
+            # other files shouldn't be a scroll of thousands of lines away.
+            if sum(len(h.lines) for h in file.hunks) > _LARGE_PATCH_LINES:
+                self._diffview.fold_file(file.path, True)
+        if files:
+            self._files_stack.set_visible_child_name("diff")
+        else:
+            self._files_message_show(_placeholder(_("No changed files.")))
+        rows = [
+            (file.path, (file.additions, file.deletions), lambda f=file: self._file_row(f))
+            for file in detail.files
+        ]
+        plans = [self._list_slots.plan(rows)]
+        self._list_paths = [file.path for file in detail.files]
+        footers: dict[str, tuple[Gtk.Box, _BoxSlots]] = {}
+        for file in files:
+            footer = self._diffview.file_footer(file.path)
+            if footer is None:
+                continue
+            entry = self._footer_slots.get(file.path)
+            if entry is None or entry[0] is not footer:
+                entry = (footer, _BoxSlots(footer))
+            footers[file.path] = entry
             # The file's threads hang under its diff, top of the file first —
-            # visible even while a large patch stays collapsed.
-            threads = prdetail.file_threads(detail.threads, section.path)
-            plans.append(section.plan_threads(threads, self._thread_card))
+            # visible even while the file is folded.
+            threads = prdetail.file_threads(detail.threads, file.path)
+            footer.set_visible(bool(threads))
+            plans.append(
+                entry[1].plan([(t.id, t, lambda t=t: self._thread_card(t)) for t in threads])
+            )
+        self._footer_slots = footers
         # The list's rows take focus too (a click on one), and go the same way.
         kept = self._park_focus(*(w for p in plans for w in p.dropped)) or kept
-        self._pin(self._files_scroller, plan.kept)
         for each in plans:
             each.commit()
         # Every card built for this page, both views' copies: a mutation holds
         # its card until the re-read it asked for lands, and the page is what
         # tells them it did (see `_landed`).
         self._cards = [card for _thread, card in self._thread_cards]
-        for section in self._sections:
-            self._cards.extend(section.thread_cards)
-        self._restore_focus(kept, [c for c in self._cards if c.is_ancestor(self._files_column)])
+        self._cards.extend(self.file_thread_cards())
+        self._restore_focus(kept, [c for c in self._cards if c.is_ancestor(self._diffview)])
+
+    def file_thread_cards(self, path: str | None = None) -> list[_ThreadCard]:
+        """The thread cards hanging under the Files view's diffs (of
+        *path*), top of each file first — also the e2e's probe."""
+        cards: list[_ThreadCard] = []
+        for key, (_footer, slots) in self._footer_slots.items():
+            if path is None or key == path:
+                cards.extend(w for w in slots.widgets if isinstance(w, _ThreadCard))
+        return cards
+
+    @property
+    def diff_view(self) -> diffview.DiffView:
+        """The Files view's diff (the e2e's door to its probes)."""
+        return self._diffview
+
+    def _install_diff_actions(self) -> None:
+        """The `git.*` chords that mean something in a read-only diff — the
+        hunk, file, cursor and note walks, `c` / `E` for a note, `?` — on
+        the page's own `git` group; the staging, layout and page chords
+        have no action here, so their keys fall through to nothing."""
+        view = self._diffview
+        group = Gio.SimpleActionGroup()
+        plain: dict[str, Callable[[], object]] = {
+            "next-hunk": lambda: view.focus_hunk(1),
+            "prev-hunk": lambda: view.focus_hunk(-1),
+            "next-file": lambda: view.focus_file(1),
+            "prev-file": lambda: view.focus_file(-1),
+            "cursor-down": lambda: view.step_cursor(1),
+            "cursor-up": lambda: view.step_cursor(-1),
+            "next-note": lambda: view.focus_annotated(1),
+            "prev-note": lambda: view.focus_annotated(-1),
+            "add-note": view.add_note_at_cursor,
+            "edit-note": view.edit_first_note,
+            "help": lambda: self.activate_action(
+                "win.keyboard-bindings-group", GLib.Variant("s", keybindings.GROUP_GIT)
+            ),
+        }
+        for name, handler in plain.items():
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", lambda _a, _p, run=handler: run())
+            group.add_action(action)
+        self._diff_actions = group
+        self.insert_action_group("git", group)
+
+    def _on_note_editing_changed(self, _view, editing: bool) -> None:
+        """A note editor opened or closed: the `git.*` chords go quiet
+        meanwhile, so `c` and `]` type into the note (see GitPage's twin)."""
+        for name in self._diff_actions.list_actions():
+            action = self._diff_actions.lookup_action(name)
+            if action is not None:
+                action.set_enabled(not editing)
 
     def _file_row(self, file: prdetail.PrFile) -> Gtk.ListBoxRow:
         """One navigation-list row: the path, then its +/− counts."""
@@ -1177,15 +1292,10 @@ class PrViewPage(Adw.Bin):
 
     def _on_file_row(self, _list: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         index = row.get_index()
-        if not 0 <= index < len(self._sections):
+        if not 0 <= index < len(self._list_paths):
             return
-        section = self._sections[index]
-        section.reveal()  # a collapsed big patch was asked for by name
-        self._scroll_to_section(section)
-
-    def _scroll_to_section(self, section: Gtk.Widget) -> None:
-        """Put *section*'s top at the top of the Files scroll."""
-        self._scroll_to(self._files_scroller, section)
+        # A folded big patch was asked for by name: reveal unfolds it.
+        self._diffview.reveal(self._list_paths[index], focus=False)
 
     @staticmethod
     def _pin(scroller: Gtk.ScrolledWindow, kept: list[Gtk.Widget]) -> None:
@@ -1209,8 +1319,7 @@ class PrViewPage(Adw.Bin):
 
     def _apply_scheme(self) -> None:
         scheme = style_scheme(self._scheme_setting, self._dark)
-        for section in self._sections:
-            section.set_scheme(scheme)
+        self._diffview.set_scheme(scheme, self._dark)
         # The bodies' code blocks wear the same scheme, in both views.
         mdwidgets.restyle_code(self, scheme)
 
@@ -2372,203 +2481,6 @@ class _ThreadCard(Gtk.Box):
             self._busy_btn = None
 
 
-class _FileSection(Gtk.Box):
-    """One file of the diff: a header row (path, +/− counts), then the patch
-    in a GtkSource diff buffer — or, for an image, the picture itself.
-
-    A patch past `_LARGE_PATCH_LINES` starts collapsed showing its line count
-    and only builds its buffer on first expand; a file with no patch at all —
-    binary, an over-cap diff, or a failed diff call — is the header alone
-    with a stat-only note (see prdetail.PrFile).
-
-    A changed image is the one file a patch can't render, so it renders as
-    before-and-after pictures instead (`prfileimages.preview`, which fetches
-    the blobs the header names). Where those pictures are the whole story —
-    a binary file, whose stanza says only that the two differ — they stand in
-    place of the diff; where there is a real patch to read as well (an SVG),
-    it sits under them, behind its own line-count expander when it is a long
-    one, so the section can lead with the picture without eagerly building a
-    buffer nobody asked for.
-    """
-
-    def __init__(
-        self,
-        file: prdetail.PrFile,
-        scheme: GtkSource.StyleScheme | None,
-        detail: prdetail.PullRequestDetail | None = None,
-        images: bool = False,
-    ) -> None:
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.add_css_class("pr-file-section")
-        self._file = file
-        self._scheme = scheme
-        self._buffer: GtkSource.Buffer | None = None
-        self._expander: Gtk.Expander | None = None
-        self._diff_expander: Gtk.Expander | None = None
-        # The file's review threads, hung under the diff and patched by key
-        # (`plan_threads`), so a reply landing on this file leaves the diff
-        # above it exactly where it was. Anchored after the last child the
-        # constructor appends, which is what everything before them is.
-        self._threads: _BoxSlots | None = None
-        # Built here rather than on expand: it is a slot plus a fetch, and
-        # it is what the section leads with. None whenever this file isn't
-        # an image, the setting is off, or the reply didn't name the commits
-        # to fetch its blobs from — all of which leave the patch as it was.
-        self._preview = (
-            prfileimages.preview(file, detail)
-            if images and detail is not None
-            else None
-        )
-
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, hexpand=True)
-        path = Gtk.Label(label=file.path, xalign=0.0, hexpand=True)
-        path.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        path.set_tooltip_text(file.path)
-        path.add_css_class("pr-file-path")
-        header.append(path)
-        header.append(_count_label(f"+{file.additions}", "pr-checks-passed"))
-        header.append(_count_label(f"−{file.deletions}", "pr-checks-failed"))
-
-        if file.patch is None:
-            note = Gtk.Label(label=_("no diff — binary or too large"))
-            note.add_css_class("caption")
-            note.add_css_class("dim-label")
-            header.append(note)
-
-        # A patch with no hunk in it is git's "Binary files … differ" — the
-        # picture above says all of it, and better.
-        self._lines = file.patch.count("\n") if file.patch is not None else 0
-        self._large = self._lines > _LARGE_PATCH_LINES
-        self._show_diff = file.patch is not None and (
-            self._preview is None or _has_hunks(file.patch)
-        )
-        if self._preview is None and not self._show_diff:
-            self.append(header)  # stat-only: the header is the whole section
-            self._threads = _BoxSlots(self, anchor=header)
-            return
-
-        # The count rides the header only when the header is what stays
-        # visible; with a picture below it, it belongs on the diff's own
-        # expander instead.
-        if self._large and self._show_diff and self._preview is None:
-            header.append(self._count_widget())
-        expander = Gtk.Expander(label_widget=header)
-        # A section with a picture in it always opens: the preview is the
-        # point of it, and the long half — the buffer — has its own gate.
-        expander.set_expanded(self._preview is not None or not self._large)
-        self._expander = expander
-        self.append(expander)
-        if expander.get_expanded():
-            expander.set_child(self._content_widget())
-        else:
-            expander.connect("notify::expanded", self._on_expanded)
-        self._threads = _BoxSlots(self, anchor=expander)
-
-    @property
-    def path(self) -> str:
-        return self._file.path
-
-    @property
-    def thread_cards(self) -> list[_ThreadCard]:
-        """The cards hanging under the diff, top of the file first."""
-        return [card for card in self._threads.widgets if isinstance(card, _ThreadCard)]
-
-    def plan_threads(
-        self, threads: tuple[prdetail.PrThread, ...], build: Callable[[prdetail.PrThread], _ThreadCard]
-    ) -> _Plan:
-        """What it takes to hang *threads* under the diff — cards for the
-        new and changed ones, the rest kept — held back for the page to
-        commit once it has moved the keyboard out of the going (see
-        `_Slots.plan`)."""
-        return self._threads.plan(
-            [(thread.id, thread, lambda t=thread: build(t)) for thread in threads]
-        )
-
-    def reveal(self) -> None:
-        """Expand (building the buffer if this is the first time).
-
-        The nested diff of an image goes with it: the file list's row was
-        clicked to read this file, not to look at it.
-        """
-        if self._expander is not None:
-            self._expander.set_expanded(True)
-        if self._diff_expander is not None:
-            self._diff_expander.set_expanded(True)
-
-    def set_scheme(self, scheme: GtkSource.StyleScheme | None) -> None:
-        """Restyle a built buffer now; a lazy one picks *scheme* up on build."""
-        self._scheme = scheme
-        if self._buffer is not None and scheme is not None:
-            self._buffer.set_style_scheme(scheme)
-
-    def _on_expanded(self, expander: Gtk.Expander, _pspec) -> None:
-        if expander.get_expanded() and expander.get_child() is None:
-            expander.set_child(self._content_widget())
-
-    def _count_widget(self) -> Gtk.Widget:
-        """The patch's line count, dimmed — what a collapsed diff says of
-        itself, wherever it is collapsed."""
-        count = Gtk.Label(
-            label=ngettext("{n} line", "{n} lines", self._lines).format(n=self._lines)
-        )
-        count.add_css_class("caption")
-        count.add_css_class("dim-label")
-        return count
-
-    def _content_widget(self) -> Gtk.Widget:
-        """Everything under the header: the picture, the patch, or both."""
-        if self._preview is None:
-            return self._diff_widget()
-        if not self._show_diff:
-            return self._preview
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        body.append(self._preview)
-        if self._large:
-            # The image's patch, still lazy: a generated SVG can run to tens
-            # of thousands of lines of path data, and building that buffer to
-            # show a picture would be the very hitch the cap exists to avoid.
-            diff = Gtk.Expander(label_widget=self._count_widget())
-            diff.connect("notify::expanded", self._on_diff_expanded)
-            self._diff_expander = diff
-            body.append(diff)
-        else:
-            body.append(self._diff_widget())
-        return body
-
-    def _on_diff_expanded(self, expander: Gtk.Expander, _pspec) -> None:
-        if expander.get_expanded() and expander.get_child() is None:
-            expander.set_child(self._diff_widget())
-
-    def _diff_widget(self) -> Gtk.Widget:
-        """The patch in a read-only GtkSource view, diff-highlighted.
-
-        Its own horizontal scroll (natural height propagated, no vertical
-        bar) so a long diff line pans within the section instead of forcing
-        the whole panel wide — the page's column scroller never scrolls
-        sideways.
-        """
-        buffer = GtkSource.Buffer()
-        language = GtkSource.LanguageManager.get_default().get_language("diff")
-        if language is not None:
-            buffer.set_language(language)
-        if self._scheme is not None:
-            buffer.set_style_scheme(self._scheme)
-        buffer.set_text(self._file.patch)
-        self._buffer = buffer
-        view = GtkSource.View(buffer=buffer)
-        view.set_editable(False)
-        view.set_cursor_visible(False)
-        view.set_monospace(True)
-        view.set_left_margin(6)
-        view.set_right_margin(6)
-        view.set_top_margin(4)
-        view.set_bottom_margin(4)
-        scroller = Gtk.ScrolledWindow(child=view, hexpand=True)
-        scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        scroller.set_propagate_natural_height(True)
-        return scroller
-
-
 def _byline(
     author: str,
     created_at: str,
@@ -2997,14 +2909,6 @@ def _image_row(row: tuple) -> Gtk.Widget:
     for entry in row:
         box.append(bodyimages.image(entry))
     return box
-
-
-def _has_hunks(patch: str) -> bool:
-    """Whether *patch* has any hunk in it — i.e. whether there is a diff to
-    read at all. A binary file's stanza is headers and git's "Binary files …
-    differ", which is a sentence, not a diff: the picture beside it
-    (prfileimages) says everything that line was standing in for."""
-    return patch.startswith("@@") or "\n@@" in patch
 
 
 def _heading(text: str) -> Gtk.Label:

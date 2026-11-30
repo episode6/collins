@@ -53,6 +53,16 @@ their hunk with a glyph in the marker column (decision 5), the probes
 `current-changed(path, hunk)`, `open-requested(path, line)`,
 `context-requested(path, gap)`, `mutation-requested(request)`,
 `notes-changed()`, `editing-changed(bool)`.
+
+`DiffView(review=True)` is the read-only shape the PR page's Files view
+uses: no stage / unstage / revert / discard buttons anywhere, a hunk's
+right-click offers Copy and Add note alone (Expand context too when a
+context reader was handed in), and a load with no context reader draws
+no gap rows (nothing could fill them). The line selection, the notes and
+the navigation keys are the git page's. `image_previewer` (a `load`
+argument) builds a file's picture in place of the locator's, and
+`file_footer(path)` is a box under each file's diff that a host hangs
+its own widgets in (the PR's review threads), kept with the section.
 Widget code: exercised by scripts/probe_diffview.py and the git page's e2e,
 not the unit suite.
 """
@@ -1506,9 +1516,17 @@ class _HunkSection(Gtk.Box, _NoteHost):
     def context_menu(self, selected: bool) -> Gio.Menu:
         """The right-click menu's model: the hunk's two actions worded for
         the load and the selection, then Copy / Open in editor / Add note /
-        Expand context, over the `hunk.*` group."""
-        primary, discard = gitpatch.action_labels(self._owner.loaded, gitpatch.HUNK, selected)
+        Expand context, over the `hunk.*` group. A review view's (the PR
+        page's) is Copy and Add note, and Expand context while it has a
+        context reader: nothing there is the working tree's."""
         menu = Gio.Menu()
+        if self._owner.review:
+            menu.append(_("Copy"), f"{_HUNK_ACTIONS}.copy")
+            menu.append(_("Add note"), f"{_HUNK_ACTIONS}.note")
+            if self._owner.has_context:
+                menu.append(_("Expand context"), f"{_HUNK_ACTIONS}.expand")
+            return menu
+        primary, discard = gitpatch.action_labels(self._owner.loaded, gitpatch.HUNK, selected)
         acts = Gio.Menu()
         acts.append(primary, f"{_HUNK_ACTIONS}.primary")
         if discard is not None:
@@ -1556,6 +1574,9 @@ class _HunkSection(Gtk.Box, _NoteHost):
         """Word the buttons for the load and the selection (the spec's
         table), with the keys' hints; the discard button shows on the
         unstaged load alone."""
+        if self._owner.review:
+            self.actions.set_visible(False)  # read-only: nothing to stage
+            return
         selected = self.selection() is not None
         primary, discard = gitpatch.action_labels(self._owner.loaded, gitpatch.HUNK, selected)
         self.primary_button.set_text(primary)
@@ -2006,13 +2027,14 @@ class _GapRow(Gtk.Box, _NoteHost):
         self._menu_popover = popover
         contextmenu.popup_at(popover, view.view, x, y, halign=Gtk.Align.START)
 
-    @staticmethod
-    def context_menu() -> Gio.Menu:
+    def context_menu(self) -> Gio.Menu:
         """The right-click menu's model: Copy / Open in editor / Add note
-        over the `gap.*` group (no staging: nothing here is a change)."""
+        over the `gap.*` group (no staging: nothing here is a change; a
+        review view's has no editor to open either)."""
         menu = Gio.Menu()
         menu.append(_("Copy"), f"{_GAP_ACTIONS}.copy")
-        menu.append(_("Open in editor"), f"{_GAP_ACTIONS}.open")
+        if not self._owner.review:
+            menu.append(_("Open in editor"), f"{_GAP_ACTIONS}.open")
         menu.append(_("Add note"), f"{_GAP_ACTIONS}.note")
         return menu
 
@@ -2098,8 +2120,10 @@ class _GapRow(Gtk.Box, _NoteHost):
         else:
             self._label.set_text(_("⋯ {n} unchanged lines").format(n=self.remaining))
             shown = self.remaining > 0
-        # A row with nothing left to show, or with no gap at all, folds away.
-        self._row.set_visible(shown)
+        # A row with nothing left to show, or with no gap at all, folds away
+        # — and so does every gap of a load nothing can read context for
+        # (the PR page's: the patch is all there is).
+        self._row.set_visible(shown and self._owner.has_context)
 
     @property
     def row_shown(self) -> bool:
@@ -2307,6 +2331,14 @@ class _FileSection(Gtk.Box):
         self._preview_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self._body.append(self._preview_slot)
         self._slots = keyedslots.BoxSlots(self._body, anchor=self._preview_slot)
+        # The host's own widgets under the diff (DiffView.file_footer: the
+        # PR page's review threads). Outside the body, so a folded file
+        # still shows them; hidden until a host asks for it, so the git
+        # page's sections keep their spacing.
+        self.footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.footer.add_css_class("git-file-footer")
+        self.footer.set_visible(False)
+        self.append(self.footer)
         self.update(file)
 
     # -- header words --
@@ -2472,6 +2504,11 @@ class _FileSection(Gtk.Box):
     def sync_actions(self) -> None:
         """Word the file buttons for the load (gitpatch.action_labels), and
         every hunk's after them."""
+        if self._owner.review:
+            self.actions.set_visible(False)
+            for section in self.hunks:
+                section.sync_actions()
+            return
         primary, discard = gitpatch.action_labels(self._owner.loaded, gitpatch.FILE)
         if self.file.conflict:
             # `git checkout -- path` refuses an unmerged path: no discard.
@@ -2597,9 +2634,13 @@ class DiffView(Gtk.Box):
         "editing-changed": (GObject.SignalFlags.RUN_FIRST, None, (bool,)),
     }
 
-    def __init__(self) -> None:
+    def __init__(self, review: bool = False) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.add_css_class("git-diff")
+        # Read-only (the PR page's Files view): no staging buttons, a
+        # right-click of Copy and Add note, and no mutation ever requested.
+        self.review = review
+        self._image_previewer: Callable[[diffmodel.File], Gtk.Widget | None] | None = None
         self.set_hexpand(True)
         self.set_vexpand(True)
         self._files: list[diffmodel.File] = []
@@ -2720,6 +2761,7 @@ class DiffView(Gtk.Box):
         self._pinned_discard = _ActionButton(lambda: self._request_pinned(True))
         pinned_actions.append(self._pinned_primary)
         pinned_actions.append(self._pinned_discard)
+        pinned_actions.set_visible(not review)
         pinned.append(pinned_actions)
         pinned.set_visible(False)
         # A wheel over the header scrolls the stream under it (the header
@@ -2795,6 +2837,7 @@ class DiffView(Gtk.Box):
         context_reader: ContextReader | None,
         repo: str = "",
         image_locator: ImageLocator | None = None,
+        image_previewer: Callable[[diffmodel.File], Gtk.Widget | None] | None = None,
     ) -> None:
         """Show *files* (gitops.read_diff's, in order) for the Loaded *load*.
         *context_reader(file, side)* is the blocking read of a whole file on
@@ -2802,13 +2845,17 @@ class DiffView(Gtk.Box):
         thread when a gap expands; *image_locator(file, side)* is the blob
         URL an image preview's side is fetched from (blobcache.fetch, on a
         thread; no previews without one); *repo* names the repository for
-        the preview cache's keys. Sections are patched by key: a file keeps
-        its section, an untouched hunk its widget, the scroll its place."""
+        the preview cache's keys. *image_previewer(file)*, when given, builds
+        an image file's picture instead (the PR page's, from its commits'
+        blobs); a picture is rebuilt when *load* or the file's patch moves.
+        Sections are patched by key: a file keeps its section, an untouched
+        hunk its widget, the scroll its place."""
         self._gen += 1
         self.loaded = load
         self.repo_key = repo
         self._reader = context_reader
         self._image_locator = image_locator
+        self._image_previewer = image_previewer
         self._context_cache = {}
         self._pending = {}
         self._files = list(files)
@@ -2904,6 +2951,35 @@ class DiffView(Gtk.Box):
         return True
 
     @property
+    def has_context(self) -> bool:
+        """Whether the load can read the unchanged lines between hunks
+        (a context reader was handed in): without one no gap is drawn."""
+        return self._reader is not None
+
+    def file_footer(self, path: str) -> Gtk.Box | None:
+        """The box under *path*'s diff that a host hangs its own widgets
+        in (the PR page's review threads); None when the file isn't in the
+        load. The same box for as long as the file keeps its section."""
+        section = self._section_for(path, diffmodel.NEW)
+        if section is None:
+            return None
+        section.footer.set_visible(True)
+        return section.footer
+
+    def fold_file(self, path: str, folded: bool = True) -> bool:
+        """Fold (or unfold) *path*'s section, as its header's button does."""
+        section = self._section_for(path, diffmodel.NEW)
+        if section is None:
+            return False
+        section.set_folded(folded)
+        return True
+
+    def file_folded(self, path: str) -> bool | None:
+        """Probe: whether *path*'s section is folded (None: not loaded)."""
+        section = self._section_for(path, diffmodel.NEW)
+        return section.folded if section is not None else None
+
+    @property
     def files(self) -> tuple[diffmodel.File, ...]:
         """The files of the load, in the diff's order (what the tools read
         hunk counts and addresses against)."""
@@ -2997,6 +3073,8 @@ class DiffView(Gtk.Box):
         return self._section_for(self._current[0], diffmodel.NEW)
 
     def request_hunk(self, section: _HunkSection, discard: bool) -> None:
+        if self.review:
+            return
         """A hunk header's button (or its menu, or `x` / `D`): the selected
         lines when the selection is in this hunk, else the whole hunk."""
         if self._busy or self.loaded is None:
@@ -3014,6 +3092,8 @@ class DiffView(Gtk.Box):
         self.emit("mutation-requested", request)
 
     def request_file(self, section: _FileSection, discard: bool, acting: _ActionButton | None = None) -> None:
+        if self.review:
+            return
         """A file header's button (or `X`, or the pinned header's copy —
         *acting* names the button that spins): the file, whole."""
         if self._busy or self.loaded is None:
@@ -3860,6 +3940,18 @@ class DiffView(Gtk.Box):
                 return True
         return False
 
+    def action_buttons_shown(self) -> bool:
+        """Probe: whether any file, hunk or pinned header shows its staging
+        buttons (never, in a review view)."""
+        if self._pinned_primary.get_parent().get_visible():
+            return True
+        for section in self._sections():
+            if section.actions.get_visible():
+                return True
+            if any(hunk.actions.get_visible() for hunk in section.hunks):
+                return True
+        return False
+
     def hunk_action_labels(self, path: str, hunk: int) -> tuple[str, str | None]:
         """(the primary button's words, the discard button's or None when
         hidden) on hunk *hunk* of *path*."""
@@ -4127,6 +4219,8 @@ class DiffView(Gtk.Box):
         below the last hunk, or folds away when there are none. Reading
         every file at load would cost a subprocess per file; the rows in
         sight are few, and the read is cached for the click."""
+        if self._reader is None:
+            return  # no context to read: the gaps aren't drawn
         for section in self._sections():
             if not section.get_visible():
                 continue
@@ -4185,7 +4279,10 @@ class DiffView(Gtk.Box):
         fetched by the URL the image locator names, into the blobcache, on
         a thread (§3.23: never a path, never bytes over a request); None
         for a text file or with no locator. A side the locator names no
-        URL for is the stand-in."""
+        URL for is the stand-in. An `image_previewer` the load was handed
+        answers instead."""
+        if self._image_previewer is not None:
+            return self._image_previewer(file)
         if self._image_locator is None or not prblobs.is_image(file.path):
             return None
         sides: list[imagediff.ImageSide] = []

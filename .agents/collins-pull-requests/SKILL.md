@@ -6,7 +6,8 @@ description: >-
   every surface subscribes to (prstore.py), the on-demand detail fetch and the
   native PR page (prdetail.py, prview.py), actions and prompts (practions.py),
   the shared marks, chips and menus (prmenu.py), first-prompt PR attachment
-  (prattach.py), image blobs in the Files view (prblobs.py, prfileimages.py),
+  (prattach.py), the Files view (the native DiffView read-only, prdiff.py) and
+  its image blobs (prblobs.py, prfileimages.py),
   body images and avatars, and the gh setup notice (ghsetup.py, ghwelcome.py).
   Use when changing anything that shows or does something with a PR, adding a
   gh field, or debugging a chip, mark or menu that is wrong or stale.
@@ -208,6 +209,36 @@ under a banner. Font scale is a display-level provider keyed on
 `_rebuild` clears a box, focus inside it is parked on the scroller
 (`_park_focus`), and `gtk-label-select-on-focus` is off app-wide, or the
 description selects itself.
+
+**The Files view is the git page's `DiffView` in its review shape**
+(`diffview.DiffView(review=True)`, `PrViewPage.diff_view`; the git page's
+skill has the view). `prdiff.diff_files` (GTK-free, `tests/test_prdiff.py`)
+turns `detail.files` into `diffmodel.File`s: each stanza parsed alone (bare
+hunks get a `diff --git` header for the path, gh's `change_type` picking
+`/dev/null` sides), a None patch or one that parses to nothing a
+`KIND_TOO_LARGE` placeholder with gh's counts, the PR's path kept, a
+duplicate key dropped. `_sync_files` hands them to `DiffView.load` with
+`("pr", url, base_oid, head_oid, inline_images)` as the Loaded (so a push
+or the setting is news for a picture, an identical reply is not), **no
+context reader** (no gap rows: the patch is all there is) and
+`image_previewer=self._image_preview` (`prfileimages.preview` of the
+matching `PrFile`); the view patches by stable key, so an untouched hunk
+keeps its widget, selection and notes across a refetch, and a changed one
+drops its notes. A file over `_LARGE_PATCH_LINES` hunk lines is folded the
+first time it is seen (`_seen_paths`). Review threads hang in each file's
+`DiffView.file_footer(path)` (outside the body, so a folded file still
+shows them), patched per file by thread id in `_footer_slots` — rebuilt
+when the footer box changes identity (the file's section went);
+`file_thread_cards(path)` lists them. The list's row click is
+`DiffView.reveal(path, focus=False)`. `apply_settings` follows the git
+page's Preferences (`gitloads.Options.from_settings`, `diffview.apply_font`,
+the keybindings), and the page inserts its own `git` action group with the
+read-only chords alone (hunk / file / cursor / note walks, `c`, `E`, `?`),
+disabled while a note editor is open. Notes are the view's `MarkStore`,
+for the page's life — not mirrored to the service and not seen by the
+agent's diff tools (those read the git page). `check_pr_page_patch.py`
+walks it: no staging button, the Copy / Add note menu, a note on a
+selection kept across refetches and dropped with its changed hunk.
 
 **Bodies are markdown blocks.** Two modules, the parse/render split the
 codebase uses everywhere:
