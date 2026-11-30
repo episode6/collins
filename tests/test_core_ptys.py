@@ -143,6 +143,30 @@ def test_the_spawn_environment_follows_the_progress_setting(server, tmp_path):
         pump(0.3)
 
 
+@pytest.mark.parametrize(
+    ("setting", "sandboxed", "redirected"),
+    [(True, False, True), (None, False, True), (False, False, False), (True, True, False)],
+)
+def test_the_browser_redirect_follows_its_setting_and_stays_out_of_boxes(
+    tmp_path, setting, sandboxed, redirected
+):
+    """`redirect_browser_opens` puts the opener's scripts first on PATH and
+    in BROWSER for an unsandboxed pty (browser_shim.py); a box never gets
+    them, and nothing does before start_mcp wrote them."""
+    bare = {"PATH": "/usr/bin", "BROWSER": "firefox"}
+    settings = {"redirect_browser_opens": setting}
+    core = ServiceCore(state_dir=tmp_path / "pty", get_setting=settings.get, environment=lambda: bare)
+    assert core._spawn_env(sandboxed=sandboxed)["PATH"] == "/usr/bin"  # no scripts yet
+    core.browser_bin = "/data/browser-bin"
+    env = core._spawn_env(sandboxed=sandboxed)
+    if redirected:
+        assert env["PATH"] == "/data/browser-bin:/usr/bin"
+        assert env["BROWSER"] == "/data/browser-bin/collins-open-url"
+        assert env["COLLINS_BROWSER_FALLBACK"] == "firefox"
+    else:
+        assert env["PATH"] == "/usr/bin" and env["BROWSER"] == "firefox"
+
+
 def test_messages_are_validated_both_ways(server):
     ends = Client()
     client = server.connect(ends.on_output, ends.on_event)

@@ -98,7 +98,7 @@ GROUP_SETTINGS: dict[str, tuple[str, ...]] = {
                 "project_icon_size", "panel_tab_drag_handles", "clone_directory",
                 "check_for_updates", "show_usage_panel"),
     "token_use": ("title_model", "icon_model", "auto_renew_login"),
-    "mcp_tools": tuple(mcptools.default_tool_settings()),
+    "mcp_tools": (*mcptools.default_tool_settings(), "redirect_browser_opens"),
     "sessions": ("archive_running_session", "quit_with_running_sessions", "restore_last_session",
                  "archive_worktree", "archive_on_claude_ai", "auto_delete_archived_after",
                  "auto_delete_archived_unit", "cli_title_sessions",

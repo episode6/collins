@@ -66,6 +66,12 @@ annotate_diff, ...    marks written through to the          own read of the sess
                       service's store
 ====================  ====================================  ===========================================
 
+**open_in_browser is also the shells' browser** (`redirect_browser_opens`):
+the agent's and panel shells' `BROWSER` and `xdg-open` run
+`collins/browser_shim.py`, which calls it over the same socket. A program
+run under the agent is found as the agent's shim is; one run in a panel
+shell is found by that shell (`find_shell_owner`), for `SHELL_TOOLS` only.
+
 **show_image is resolved on the service** (PR-2.7): a path names a file
 on this machine, so it is resolved here (`resolve_file`) and the event
 carries the absolute path the client's lightbox fetches as `GET
@@ -119,6 +125,11 @@ PENDING_DIFF_WAIT_S = 10.0
 
 # The tools a session's own data serves, whoever is attached.
 SERVICE_TOOLS = frozenset({"set_session_title", "attach_pr"})
+# The tools a program in one of a session's panel shells may call as that
+# session (`SessionTools.find_shell_owner`): the browser opener's, which a
+# shell's BROWSER and xdg-open send to (collins/browser_shim.py). Every
+# other tool stays the agent's own.
+SHELL_TOOLS = frozenset({"open_in_browser"})
 
 NOT_RESOLVED = "The session isn't resolved in Collins yet — try again in a moment"
 ARGS_DONT_FIT = "The arguments don't fit the protocol Collins hands them to its window over"
@@ -230,6 +241,37 @@ class SessionTools:
                 return session
         return None
 
+    def find_shell_owner(self, pid: int):
+        """The Session one of whose panel shells *pid* descends from, or
+        None: the ptys of kind shell filed under a live session's id (the
+        `_shell_ptys` rule), each matched by its child's pid in *pid*'s
+        ancestry. Only `SHELL_TOOLS` ask it (`_find_caller`)."""
+        if self.ptys is None:
+            return None
+        ancestors = proctree.ancestor_pids(pid)
+        owners = set()
+        for pty in list(self.ptys.ptys.values()):
+            if pty.kind != "shell" or not pty.history:
+                continue
+            child = pty.child_pid()
+            if child is not None and child in ancestors:
+                owners.add(pty.history)
+        if not owners:
+            return None
+        for session in list(self._sessions()):
+            if session.session_id and session.session_id in owners:
+                return session
+        return None
+
+    def _find_caller(self, pid: int, tool: str):
+        """The session a call from *pid* acts for: the one whose agent it
+        descends from, else, for a `SHELL_TOOLS` tool, the one whose panel
+        shell it descends from."""
+        found = self.find(pid)
+        if found is None and tool in SHELL_TOOLS:
+            found = self.find_shell_owner(pid)
+        return found
+
     def tool_enabled(self, name: str) -> bool:
         """Whether the user leaves this tool switched on (Preferences →
         Session tools). Read per list and per call, never cached: a session
@@ -270,7 +312,7 @@ class SessionTools:
             mcptools.run_tool_call(
                 tool,
                 args,
-                find_tab=lambda: self.find(pid),
+                find_tab=lambda: self._find_caller(pid, tool),
                 handlers={name: self._handler(name) for name in mcptools.tool_names()},
                 is_enabled=self.tool_enabled,
                 is_sandboxed=lambda session: session.sandboxed,

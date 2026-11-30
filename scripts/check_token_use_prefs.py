@@ -279,7 +279,13 @@ def step_layout() -> bool:
         "read_terminal" in (mcp.get_description() or ""),
         mcp.get_description(),
     )
-    check("the MCP group still lists every tool", len(mcp.rows) == len(mcptools.TOOLS), len(mcp.rows))
+    # One switch per tool, plus the shells' browser redirect that rides on
+    # open_in_browser (redirect_browser_opens).
+    check(
+        "the MCP group still lists every tool",
+        len(mcp.rows) == len(mcptools.TOOLS) + 1,
+        len(mcp.rows),
+    )
     renew = token.rows[2]
     status = token.rows[3]
     state.update(renew=renew, status=status, pickers=token.rows[:2])

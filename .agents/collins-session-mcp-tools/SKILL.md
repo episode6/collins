@@ -438,6 +438,32 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   Off in a box by default (the host's browser carries the user's logins).
   `scripts/check_open_in_browser.py` swaps `Gtk.UriLauncher` for a
   recorder in the check's process, so no browser opens.
+  **It is also the shells' browser** (`redirect_browser_opens`, a service
+  setting, on): `ServiceCore.start_mcp` writes `browser-bin/xdg-open` and
+  `browser-bin/collins-open-url` beside `mcp.json`
+  (`mcptools.write_browser_bin`, each `exec <python> -I -c …
+  collins.browser_shim <socket> "$@"`: `-I` so the project's cwd can't
+  shadow the package), and `_spawn_env` puts that directory first on an
+  **unsandboxed** pty's `PATH` with `BROWSER` naming the second script
+  (`mcptools.browser_environment`, keeping the old `BROWSER` in
+  `COLLINS_BROWSER_FALLBACK`; another instance's redirect in the
+  incoming environment is replaced, its directory off `PATH`, its record
+  kept). `browser_shim.py` (stdlib only, imports only `mcp_shim`'s
+  `_AppLink`) sends one http(s) URL to `open_in_browser` unless its host
+  is this machine (`is_loopback` mirrors
+  `mcptools.browser_url_is_loopback`: keep the two in step) or a query
+  value is such a URL (an OAuth `redirect_uri`), and hands everything
+  else, and every refusal, to the real `xdg-open` with the environment
+  put back (`fallback_environment`: every directory holding a
+  `collins-open-url` leaves `PATH`, a Collins opener is never restored
+  as `BROWSER`, `COLLINS_BROWSER_REDIRECTED` ends any loop); with no
+  opener it prints the URL. A program under the agent is
+  found as the shim is; one in a panel shell by its shell's pty
+  (`SessionTools.find_shell_owner`: a kind-shell pty filed under the
+  session's id whose child is in the caller's ancestry), for
+  `tools.SHELL_TOOLS` (`open_in_browser`) only. A sandboxed session's
+  Ctrl+J shell gets the opener but is held to the session's box policy
+  (off by default), so it falls back.
 - Every client half is `ToolClient.<name>(found, args, sandboxed)`: the
   third argument is the service's reading of the calling session
   (`run_tool_call`'s `is_sandboxed=lambda session: session.sandboxed`,

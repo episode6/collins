@@ -161,6 +161,7 @@ from .. import (
     bgblock,
     chats,
     clisetup,
+    mcptools,
     notifycenter,
     panelhistory,
     proctree,
@@ -330,6 +331,8 @@ class ServiceCore:
         self._sandbox_plan = sandbox_plan or (lambda box: hosting.sandbox_plan_of(self._records, box))
         self._environment = environment or (lambda: dict(os.environ))
         self._agent_socket = agent_socket
+        # The browser opener's scripts (start_mcp; None until they are written).
+        self.browser_bin: str | None = None
         self._stream_listener = on_stream_event
         self.ptys = ptyserver.PtyServer(
             state_dir=Path(state_dir or ptyserver.default_state_dir()) / self.app_id,
@@ -1011,12 +1014,19 @@ class ServiceCore:
         is *sandboxed*: a box's agent, when its `sandbox_share_ssh` is on,
         goes in through the plan (the socket bound, the variable set by
         bwrap: `sandboxplan.build_plan`), never through this
-        environment."""
+        environment. With `redirect_browser_opens` on, an unsandboxed pty
+        gets the browser redirect too (`mcptools.browser_environment`)."""
         env = dict(self._environment())
         for name in SPAWN_ENV_STRIPPED:
             env.pop(name, None)
         if self._agent_socket is not None and not sandboxed:
             sshagent.apply(env, self._agent_socket())
+        bin_dir = self.browser_bin
+        if bin_dir and not sandboxed and self._get_setting("redirect_browser_opens") in (None, True):
+            # A box has neither the scripts' directory nor, by default, the
+            # tool (collins-sandboxed-sessions): its shells open browsers as
+            # they always did.
+            env = mcptools.browser_environment(env, bin_dir)
         return env
 
     def spawn_agent_pty(self, record: hosting.SessionRecord, cwd: str) -> None:
@@ -2123,7 +2133,7 @@ class ServiceCore:
         `start_tools`) and the `--mcp-config` file naming it. The path of
         that file, or None when either could not be made (logged): the
         tools are conveniences, never load-bearing."""
-        from .. import mcpserver, mcptools
+        from .. import mcpserver
 
         self.mcp_service = None
         if self.tools is None:
@@ -2144,6 +2154,12 @@ class ServiceCore:
             service.stop()
             return None
         self.mcp_service = service
+        # The opener scripts the shells' BROWSER and PATH name
+        # (`_spawn_env`, collins/browser_shim.py): beside the config, and
+        # only with the socket they call up.
+        self.browser_bin = mcptools.write_browser_bin(app_id)
+        if self.browser_bin is None:
+            log.warning("browser redirect scripts not writable; shells open browsers themselves")
         return config
 
     def stop_mcp(self) -> None:

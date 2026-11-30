@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-29. Full change history: git log for this file.
+# fork. Last modified: 2026-11-30. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -611,6 +611,20 @@ class PreferencesDialog(Adw.Dialog):
             # The tool's name is in the subtitle already; "session tools" is
             # what the group used to be called.
             group.add(_searchable(row, "session tools", name), mcptools.tool_setting_key(name))
+        self._redirect_browser_row = Adw.SwitchRow(
+            title=_("Open shells' web pages here"),
+            subtitle=_(
+                "Pages that programs in a session or its panel shells open "
+                "(xdg-open, $BROWSER) go to this window's browser through "
+                "open_in_browser. Applies to shells opened after a change"
+            ),
+        )
+        self._redirect_browser_row.set_active(bool(state.get_setting("redirect_browser_opens")))
+        self._redirect_browser_row.connect("notify::active", self._on_redirect_browser_changed)
+        group.add(
+            _searchable(self._redirect_browser_row, "browser", "xdg-open", "BROWSER", "redirect"),
+            "redirect_browser_opens",
+        )
         return group
 
     def _build_sessions_group(self, state: AppState) -> _SplitGroup:
@@ -2252,6 +2266,10 @@ class PreferencesDialog(Adw.Dialog):
 
     def _on_bg_poll_changed(self, row: Adw.SwitchRow, _pspec) -> None:
         self._state.set_setting("background_status_poll", row.get_active())
+        self._on_change()
+
+    def _on_redirect_browser_changed(self, row: Adw.SwitchRow, _pspec) -> None:
+        self._state.set_setting("redirect_browser_opens", row.get_active())
         self._on_change()
 
     def _on_progress_termprop_changed(self, row: Adw.SwitchRow, _pspec) -> None:

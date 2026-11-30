@@ -3699,6 +3699,7 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `auto_delete_archived_unit` | string | That unit: `days`, `weeks`, `months` or `years`. |
 | `background_status_poll` | boolean | Poll background agents' status on a timer as well. |
 | `progress_termprop` | boolean | Read busy from the CLI's own progress announcements. |
+| `redirect_browser_opens` | boolean | Send the http(s) pages a session's programs open to the client's browser. |
 | `git_parent_branch` | string | The branch a session's branch is measured against when none is found. |
 | `git_untracked` | boolean | Include untracked files in working-tree reviews. |
 | `git_log_page` | integer | Commits per page of a commit list. |

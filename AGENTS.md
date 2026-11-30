@@ -559,7 +559,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | Headless-run scratch cwd | `~/.config/collins/title-scratch/<uuid>` |
 | Panel shell scrollback (the tab's saves, and the service's own write when a shell exits) | `~/.local/state/collins/panel_history/<session>[.<ordinal>].txt` |
 | Chats virtual project | `~/.local/share/collins/chats/` |
-| MCP config file | `~/.local/share/collins/<app id>/` |
+| MCP config file, and the browser opener's two scripts (`browser-bin/xdg-open`, `browser-bin/collins-open-url`, rewritten at every service start; an unsandboxed shell's `PATH` and `BROWSER` name them while `redirect_browser_opens` is on: `collins/browser_shim.py`) | `~/.local/share/collins/<app id>/` |
 | MCP socket | `$XDG_RUNTIME_DIR/collins/<app id>/mcp.sock` |
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
