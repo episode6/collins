@@ -39,6 +39,13 @@ downloads of each version, see the
 
 ### v0.2.1 — UNRELEASED
 
+- **A session waiting on a shell keeps its barber pole.** When the agent
+  ends its turn with a command still running below it (a background
+  build, a test run queued on a lock), the row stays busy until the
+  command exits. The service used to take the agent's own Bash tool shell
+  for the agent, because its command line mentions `~/.claude`, and saw
+  nothing running below it.
+
 ### v0.2.0 — 2026-11-30
 
 - **Collins is a client and a server.** The sessions now run in

@@ -429,7 +429,10 @@ first-column screen motion (`SpinnerWatch`), the pty's output after the
 filter, coalesced to the screen's 50 ms settle and filtered by `EchoGate`
 (drops what the app itself caused), a `/proc` poll for live descendants
 below the agent (`proctree.has_live_descendant`, minus the persisted
-plumbing baseline so MCP servers don't read as work), and for sessions
+plumbing baseline so MCP servers don't read as work; the agent is found
+by the program its argv runs, `proctree.argv_is_agent`, never by "claude"
+anywhere in the command line, which every Bash tool call's
+`bash -c source ~/.claude/shell-snapshots/…` carries), and for sessions
 attached to a background agent the `claude agents --json` busy status
 (`bgstatus.BackgroundBusyWatch`, since a `/bg` agent's env is scrubbed and
 speaks no progress). All of it runs on the service

@@ -80,14 +80,69 @@ def ancestor_pids(pid: int, limit: int = _MAX_ANCESTORS) -> set[int]:
 def is_agent_process(pid: int, cli: str) -> bool:
     """Whether *pid* looks like the agent CLI rather than something it spawned.
 
-    The whole command line is searched, not argv[0]: a launcher execs a
-    versioned binary living under a directory named after the CLI, so the name
-    shows up in the path even when the program is called something else.
+    Decided on the program the process runs, never on its arguments: every
+    Bash tool call the CLI makes is `bash -c source ~/.claude/shell-snapshots/…`,
+    and a command's own arguments name `.claude/worktrees/…` paths often
+    enough, so "the name appears anywhere in the command line" took the
+    agent's own tool shells (and what they ran) for the agent. See
+    `argv_is_agent` for the rule.
     """
     if not cli:
         return False
-    cmdline = process_cmdline(pid)
-    return cmdline is not None and cli in cmdline
+    argv = process_argv(pid)
+    return argv is not None and argv_is_agent(argv, cli)
+
+
+# Programs that run a script named by their first argument: the CLI installed
+# through npm runs as `node …/@anthropic-ai/claude-code/cli.js`, and a wrapper
+# script named after the CLI can run as `sh ~/bin/claude`.
+_INTERPRETERS = frozenset({"node", "nodejs", "bun", "deno", "sh", "bash", "dash", "zsh"})
+
+
+def _names_the_cli(path: str, cli: str) -> bool:
+    """Whether a program path is the CLI's: its basename is the CLI's name, or
+    one of its directories is named after it (the native launcher execs a
+    versioned binary, `~/.local/share/claude/versions/2.1.332`; npm installs
+    under `claude-code/`). `.claude` — the CLI's config directory, where
+    hooks and shell snapshots live — is not the CLI."""
+    for part in path.split("/"):
+        if part == cli or part.startswith(cli + "-"):
+            return True
+    return False
+
+
+def argv_is_agent(argv: list[str], cli: str) -> bool:
+    """Whether a process running *argv* is the agent CLI *cli*.
+
+    The program decides: argv[0], or for an interpreter (`_INTERPRETERS`) the
+    script it runs (argv[1], unless that is an option such as `bash -c`). A
+    sandbox wrapper (Collins' `sandboxrun.py` launcher and the two bwrap
+    processes, see `_is_sandbox_wrapper`) is judged by the command it wraps,
+    what follows its `--`, so the descent walks through it to the CLI."""
+    if not argv or not cli:
+        return False
+    if _is_sandbox_wrapper(" ".join(argv)) and "--" in argv:
+        return argv_is_agent(argv[argv.index("--") + 1 :], cli)
+    program = argv[0]
+    if _names_the_cli(program, cli):
+        return True
+    if os.path.basename(program) in _INTERPRETERS and len(argv) > 1:
+        script = argv[1]
+        return not script.startswith("-") and _names_the_cli(script, cli)
+    return False
+
+
+def process_argv(pid: int) -> list[str] | None:
+    """The argument vector of *pid*, or None when it can't be read or the
+    process is a zombie (an empty cmdline; see `process_cmdline`)."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    if not raw.rstrip(b"\0"):
+        return None
+    return [part.decode("utf-8", errors="replace") for part in raw.rstrip(b"\0").split(b"\0")]
 
 
 def process_cmdline(pid: int) -> str | None:
