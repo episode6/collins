@@ -71,9 +71,12 @@ def unit_search_dirs() -> list[Path]:
     (systemd.unit(5)'s directories that a person or a package puts one
     in; the runtime and generator ones are left out)."""
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    # Only when set: the user manager adds no /etc/xdg of its own.
+    config_dirs = os.environ.get("XDG_CONFIG_DIRS") or ""
     system = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
     return [
         config / "systemd" / "user",
+        *(Path(p) / "systemd" / "user" for p in config_dirs.split(":") if p),
         Path("/etc/systemd/user"),
         desktopentry.systemd_user_dir(),
         *(Path(p) / "systemd" / "user" for p in system.split(":") if p),
@@ -128,14 +131,19 @@ def unit_exec_start(path: Path) -> str | None:
                 words = shlex.split(value)
             except ValueError:
                 return None
-            return words[0].replace("%%", "%").replace("$$", "$") if words else None
+            return words[0].replace("%%", "%") if words else None
     return None
 
 
 def is_active(unit: str = UNIT) -> bool | None:
-    """Whether systemd runs *unit* now; None when systemctl cannot say."""
+    """Whether systemd runs *unit* now; None when systemctl cannot say (no
+    systemctl, or no user manager to ask: an ssh login with no
+    ``XDG_RUNTIME_DIR`` exits 1, where an inactive unit is 3 and an
+    unknown one 4)."""
     status = desktopentry.systemctl_user("is-active", "--quiet", unit)
-    return None if status is None else status == 0
+    if status == 0:
+        return True
+    return False if status in (3, 4) else None
 
 
 def verdict() -> str:

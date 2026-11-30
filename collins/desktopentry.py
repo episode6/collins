@@ -137,12 +137,13 @@ def service_unit(template: str, command: str, app_id: str | None = None) -> str:
 
 
 def quote_exec_start(command: str) -> str:
-    """A path as a systemd ExecStart= program: ``%`` and ``$`` doubled
-    (systemd.unit(5)'s specifier and systemd.service(5)'s variable
-    escapes, which the Desktop Entry quoting of `_quote_exec` leaves
-    alone), then double-quoted with backslash escapes when it holds
-    whitespace, a quote or a backslash."""
-    command = command.replace("%", "%%").replace("$", "$$")
+    """A path as a systemd ExecStart= program: ``%`` doubled
+    (systemd.unit(5)'s specifier escape, which the Desktop Entry quoting of
+    `_quote_exec` leaves alone), then double-quoted with backslash escapes
+    when it holds whitespace, a quote or a backslash. ``$`` stays as it is:
+    systemd substitutes variables in the arguments only, so a ``$$`` in the
+    program would be looked for as written."""
+    command = command.replace("%", "%%")
     if not any(c.isspace() or c in "\"'\\" for c in command):
         return command
     return '"' + command.replace("\\", "\\\\").replace('"', '\\"') + '"'

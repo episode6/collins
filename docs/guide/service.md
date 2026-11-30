@@ -355,7 +355,9 @@ login shell's `PATH`.
   `--check` reports.
 
 `collins-service --print-socket` starts the service if needed and prints the
-socket's path.
+socket's path. It starts it as a local window does: the default app id's
+through `collins-service.service` when the unit is installed, detached
+when it is not or its start fails.
 
 ## The ssh agent
 

@@ -91,10 +91,14 @@ writes the units the same way, and first stops every running
 itself and its keeper detached, but the `systemctl` and `journalctl` lines
 below need them.
 
-If a window started the service before the pipx units existed, that
-service keeps running outside systemd, and a unit started meanwhile exits
-at once; `--install-server-units` says so. Stop it (the window's
-**Restart service** does) and the next start goes through the unit.
+A window's start (`--print-socket` over ssh, for a remote one) goes
+through the unit once it exists, and spawns the service detached only
+where there is none or its start fails. If a window started the service
+before the pipx units existed, that service keeps running outside systemd,
+and a unit started meanwhile exits at once; `--install-server-units` says
+so. Stop it (the window's **Restart service** does): the next start, a
+window's or `systemctl --user start collins-service.service`, goes through
+the unit.
 
 ## 3. Keep it running after you log out
 

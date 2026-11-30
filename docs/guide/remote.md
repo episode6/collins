@@ -183,7 +183,9 @@ the window's. PyPI's wheel is one package with all three commands; on a
 headless box it needs only the distro's PyGObject and libsoup 3 typelib
 (`python3-gi gir1.2-glib-2.0 gir1.2-soup-3.0` on Debian and Ubuntu,
 `python3-gobject-base libsoup3` on Fedora). No package enables or starts
-a unit: the first `--print-socket` from a window starts the service.
+a unit: the first `--print-socket` from a window starts the service,
+through its user unit when one is installed (so it is systemd's, and in
+the journal) and detached otherwise.
 The packages install the systemd user units; after a pipx install, write
 them with `collins-service --install-server-units` (no GTK needed,
 nothing enabled), so `systemctl --user` and `journalctl --user -u

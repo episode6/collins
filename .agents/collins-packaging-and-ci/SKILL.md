@@ -57,9 +57,11 @@ so the GTK-free way to the two systemd user units is the service's own
 script beside the one running (`desktopentry._running_bin_dir`, resolved
 through pipx's `~/.local/bin` symlinks into the venv), refusing rather than
 writing a bare name. A unit's `ExecStart` is quoted by
-`desktopentry.quote_exec_start` (systemd's `%%` and `$$` escapes, then
-double quotes), never by `_quote_exec`, which is Desktop Entry quoting and
-leaves `%` and `$` for systemd to expand. `--check`'s `units:` line reads the
+`desktopentry.quote_exec_start` (systemd's `%%` escape, then double
+quotes), never by `_quote_exec`, which is Desktop Entry quoting and leaves
+`%` for systemd to expand. No `$$`: systemd substitutes variables in the
+arguments only, and a `$$` in the program is looked for as written
+(`systemd-analyze --user verify` says so). `--check`'s `units:` line reads the
 same unit search path (a mask, a bare or vanished `ExecStart`, a user copy
 shadowing a package's), and the install warns of a service already running
 outside systemd: it holds `service.lock`, so the unit's start exits 0 at once. `desktopentry` is a client module, so a new disk site in it is filed

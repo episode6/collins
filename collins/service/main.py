@@ -572,6 +572,9 @@ def install_server_units(app_id: str, out=sys.stdout, err=sys.stderr) -> int:
             "it does not reach you; collins-service --uninstall-server-units goes back to it",
             file=err,
         )
+    if (loaded := units.find_unit(units.UNIT)) is not None and loaded not in written:
+        # The user's own copy under ~/.config, or a mask: systemd loads that.
+        print(f"collins-service: systemd loads {loaded} ahead of these; remove it to use them", file=err)
     print(
         "Nothing is enabled or started. To start the service at login: "
         "systemctl --user enable collins-service.service",
@@ -580,8 +583,9 @@ def install_server_units(app_id: str, out=sys.stdout, err=sys.stderr) -> int:
     if unmanaged_service_running():
         print(
             "collins-service: a service is already running outside systemd, and a unit started "
-            "while it runs exits at once. Stop it (a window's Restart service does), and the next "
-            "start goes through the unit.",
+            "while it runs exits at once. Stop it (a window's Restart service does): the next "
+            "start, a window's or systemctl --user start collins-service.service, goes through "
+            "the unit.",
             file=err,
         )
     return 0
@@ -592,7 +596,8 @@ def unmanaged_service_running() -> bool:
     systemd does not run its unit: one a window spawned before the unit
     existed, holding ``service.lock``, so the unit's own service would find
     the lock taken and exit 0 (``inactive (dead)``, nothing in the
-    journal). False when systemctl cannot say."""
+    journal). False when systemctl cannot say (none, or no user manager
+    to ask)."""
     if api_server.probe_socket(api_server.socket_path(APP_ID)) != "live":
         return False
     return units.is_active() is False
@@ -616,23 +621,42 @@ def uninstall_server_units(out=sys.stdout, err=sys.stderr) -> int:
     return 0
 
 
+# How often `print_socket` asks systemd how a start it queued is going.
+UNIT_POLL_S = 1.0
+
+
 def print_socket(app_id: str, out=sys.stdout, wait_s: float = START_WAIT_S) -> int:
     """`--print-socket`: start a service when none answers, print the
-    socket's path, exit 0 (1 when none came up)."""
+    socket's path, exit 0 (1 when none came up). It starts as a local
+    window does (`connection.default_starter`): the default app id through
+    its user unit when there is one, so a remote window's service is the
+    unit's and the journal's, and a spawn otherwise, or once the unit's
+    start has failed or ended with no socket."""
     from .. import connection
 
     path = api_server.socket_path(app_id)
     if api_server.probe_socket(path) != "live":
         try:
-            connection.spawn_service(app_id)
+            how = connection.default_starter(app_id)
         except OSError as exc:
             print(f"collins-service: could not start: {exc}", file=sys.stderr)
             return 1
-        deadline = time.monotonic() + wait_s
+        start = time.monotonic()
+        deadline = start + wait_s
+        asked = start
         while api_server.probe_socket(path) != "live":
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if now >= deadline:
                 print(f"collins-service: no service answered on {path}", file=sys.stderr)
                 return 1
+            if how == "systemd" and now - asked >= UNIT_POLL_S:
+                asked = now
+                if connection.unit_state(app_id) in ("failed", "inactive"):
+                    try:
+                        how = connection.spawn_starter(app_id)
+                    except OSError as exc:
+                        print(f"collins-service: could not start: {exc}", file=sys.stderr)
+                        return 1
             time.sleep(0.1)
     print(path, file=out)
     return 0

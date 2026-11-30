@@ -117,8 +117,13 @@ def test_find_unit_follows_the_user_managers_order(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "sys"))
+    monkeypatch.delenv("XDG_CONFIG_DIRS", raising=False)
+    assert Path("/etc/xdg/systemd/user") not in units.unit_search_dirs()  # only when set
+    monkeypatch.setenv("XDG_CONFIG_DIRS", str(tmp_path / "xdg"))
     dirs = units.unit_search_dirs()
     assert dirs[0] == tmp_path / "config" / "systemd" / "user"
+    assert dirs[1] == tmp_path / "xdg" / "systemd" / "user"
+    assert dirs[2] == Path("/etc/systemd/user")
     assert dirs.index(tmp_path / "data" / "systemd" / "user") < dirs.index(Path("/usr/lib/systemd/user"))
     assert tmp_path / "sys" / "systemd" / "user" in dirs
     monkeypatch.setattr(units, "unit_search_dirs", lambda: [tmp_path / "a", tmp_path / "b"])
@@ -153,10 +158,10 @@ def test_the_verdict_names_the_unit_a_missing_keeper_and_a_stale_execstart(monke
     [
         ("/usr/bin/collins-service", "/usr/bin/collins-service"),
         ("/home/a b/bin/collins-service", '"/home/a b/bin/collins-service"'),
-        # systemd's specifier and variable escapes, which Desktop Entry
-        # quoting leaves alone.
+        # systemd's specifier escape, which Desktop Entry quoting leaves alone.
         ("/home/100%/bin/x", "/home/100%%/bin/x"),
-        ("/home/$me/bin/x", "/home/$$me/bin/x"),
+        # No `$$`: systemd substitutes variables in the arguments only.
+        ("/home/$me/bin/x", "/home/$me/bin/x"),
         ('/home/a"b/x', '"/home/a\\"b/x"'),
     ],
 )
@@ -216,6 +221,8 @@ def test_the_verdict_names_a_mask_and_a_bare_execstart(monkeypatch, tmp_path):
 
 
 def test_is_active_reads_systemctl_s_status(monkeypatch):
-    for status, expected in ((0, True), (3, False), (None, None)):
+    # 3 inactive, 4 no such unit; 1 is no user manager to ask (an ssh
+    # login with no XDG_RUNTIME_DIR), which says nothing either way.
+    for status, expected in ((0, True), (3, False), (4, False), (1, None), (None, None)):
         monkeypatch.setattr(desktopentry, "systemctl_user", lambda *args, s=status: s)
         assert units.is_active() is expected

@@ -315,6 +315,64 @@ def test_print_socket_starts_one_and_waits(runtime, monkeypatch):
     assert out.getvalue().strip() == path
 
 
+def _systemd_box(monkeypatch, path, states, *, queued=True):
+    """A default-id start: systemctl queues the unit's start (or cannot),
+    reports *states* one ask at a time, and a spawn brings a socket up."""
+    from collins import connection
+
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    calls, holder = [], {}
+    monkeypatch.setattr(service_main, "UNIT_POLL_S", 0.0)
+    monkeypatch.setattr(connection, "systemctl_start", lambda app_id: calls.append("systemd") or queued)
+    monkeypatch.setattr(connection, "unit_state", lambda app_id: calls.append("ask") or states.pop(0))
+
+    def spawn(app_id, env=None):
+        calls.append("spawn")
+        holder["listener"] = _live_socket(path)
+        return 4242
+
+    monkeypatch.setattr(connection, "spawn_service", spawn)
+    return calls, holder
+
+
+def test_print_socket_starts_the_default_through_its_unit(runtime, monkeypatch):
+    path = api_server.socket_path(service_main.APP_ID)
+    calls, holder = _systemd_box(monkeypatch, path, ["activating", "activating"])
+    from collins import connection
+
+    def bring_up(app_id):
+        calls.append("ask")
+        holder.setdefault("listener", _live_socket(path))
+        return "activating"
+
+    monkeypatch.setattr(connection, "unit_state", bring_up)
+    out = io.StringIO()
+    try:
+        assert service_main.print_socket(service_main.APP_ID, out=out, wait_s=5) == 0
+    finally:
+        holder["listener"].close()
+    assert out.getvalue().strip() == path
+    assert "spawn" not in calls and calls[0] == "systemd"
+
+
+def test_print_socket_spawns_when_the_unit_fails_or_is_missing(runtime, monkeypatch):
+    path = api_server.socket_path(service_main.APP_ID)
+    calls, holder = _systemd_box(monkeypatch, path, ["activating", "failed"])
+    try:
+        assert service_main.print_socket(service_main.APP_ID, out=io.StringIO(), wait_s=5) == 0
+    finally:
+        holder["listener"].close()
+    assert calls == ["systemd", "ask", "ask", "spawn"]
+    os.unlink(path)
+    # No unit (or no user manager): systemctl queues nothing, so a spawn at once.
+    calls, holder = _systemd_box(monkeypatch, path, [], queued=False)
+    try:
+        assert service_main.print_socket(service_main.APP_ID, out=io.StringIO(), wait_s=5) == 0
+    finally:
+        holder["listener"].close()
+    assert calls == ["systemd", "spawn"]
+
+
 def test_print_socket_gives_up_when_nothing_comes_up(runtime, monkeypatch, capsys):
     monkeypatch.setattr("collins.connection.spawn_service", lambda *a, **k: 1)
     assert service_main.print_socket("com.example.Never", wait_s=0.3) == 1
@@ -720,8 +778,17 @@ def test_the_unit_options_parse_and_exclude_each_other():
         service_main.parse_args(["--install-server-units", "--uninstall-server-units"])
 
 
+def _quiet_box(monkeypatch, written, *, loaded=None, shadowed=None, live=False, active=None):
+    """`install_server_units`' surroundings, none of them this machine's."""
+    monkeypatch.setattr(service_main.units, "install_server_units", lambda: written)
+    monkeypatch.setattr(service_main.units, "find_unit", lambda unit: loaded or written[0])
+    monkeypatch.setattr(service_main.units, "shadowed", lambda unit: shadowed)
+    monkeypatch.setattr(service_main.api_server, "probe_socket", lambda path: "live" if live else "none")
+    monkeypatch.setattr(service_main.units, "is_active", lambda unit=None: active)
+
+
 def test_install_server_units_says_what_it_wrote(monkeypatch, tmp_path):
-    monkeypatch.setattr(service_main.units, "install_server_units", lambda: [tmp_path / "a.service"])
+    _quiet_box(monkeypatch, [tmp_path / "a.service"])
     out, err = io.StringIO(), io.StringIO()
     assert service_main.install_server_units(service_main.APP_ID, out=out, err=err) == 0
     assert f"Installed: {tmp_path / 'a.service'}" in out.getvalue()
@@ -777,11 +844,9 @@ def test_main_dispatches_the_unit_options_ahead_of_the_others(monkeypatch):
     assert calls == [("in", "com.example.X"), ("un",)]
 
 
-def _installed(monkeypatch, tmp_path, *, live, active, shadowed=None):
-    monkeypatch.setattr(service_main.units, "install_server_units", lambda: [tmp_path / "a.service"])
-    monkeypatch.setattr(service_main.units, "shadowed", lambda unit: shadowed)
-    monkeypatch.setattr(service_main.api_server, "probe_socket", lambda path: "live" if live else "none")
-    monkeypatch.setattr(service_main.units, "is_active", lambda unit=None: active)
+def _installed(monkeypatch, tmp_path, *, live, active, shadowed=None, loaded=None):
+    written = [tmp_path / "a.service"]
+    _quiet_box(monkeypatch, written, loaded=loaded, shadowed=shadowed, live=live, active=active)
     err = io.StringIO()
     assert service_main.install_server_units(service_main.APP_ID, out=io.StringIO(), err=err) == 0
     return err.getvalue()
@@ -801,3 +866,10 @@ def test_install_server_units_says_it_shadows_a_package_s_unit(monkeypatch, tmp_
     package = tmp_path / "usr" / "collins-service.service"
     err = _installed(monkeypatch, tmp_path, live=False, active=None, shadowed=package)
     assert f"loaded ahead of {package}" in err and "--uninstall-server-units goes back to it" in err
+
+
+def test_install_server_units_says_when_a_higher_unit_wins(monkeypatch, tmp_path):
+    # The user's own copy under ~/.config (or a mask there) is what systemd loads.
+    config = tmp_path / "config" / "collins-service.service"
+    err = _installed(monkeypatch, tmp_path, live=False, active=None, loaded=config)
+    assert f"systemd loads {config} ahead of these" in err

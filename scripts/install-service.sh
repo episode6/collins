@@ -106,7 +106,7 @@ VENV="$(pipx environment --value PIPX_LOCAL_VENVS)/collins"
 # service's own option reloads the user manager too. The default app id's,
 # whatever COLLINS_APP_ID this shell has.
 if command -v systemctl >/dev/null; then
-  "$VENV/bin/collins-service" --app-id com.episode6.Collins --install-server-units \
+  "$VENV/bin/collins-service" --app-id com.episode6.Collins --install-server-units 2>&1 \
     | sed 's/^/install-service: /'
 fi
 
