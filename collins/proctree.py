@@ -95,8 +95,32 @@ def is_agent_process(pid: int, cli: str) -> bool:
 
 # Programs that run a script named by their first argument: the CLI installed
 # through npm runs as `node …/@anthropic-ai/claude-code/cli.js`, and a wrapper
-# script named after the CLI can run as `sh ~/bin/claude`.
-_INTERPRETERS = frozenset({"node", "nodejs", "bun", "deno", "sh", "bash", "dash", "zsh"})
+# script named after the CLI runs as its shebang's interpreter, `sh ~/bin/claude`
+# or `python3 ~/bin/claude` (the e2e checks' and the conformance kit's fakes).
+_INTERPRETERS = frozenset({"node", "nodejs", "bun", "deno", "sh", "bash", "dash", "zsh", "python", "python3"})
+# An interpreter option that hands it inline code instead of a script file:
+# `bash -c …`, `python3 -c …` / `-m …`, `node -e …`. What follows is no script.
+_INLINE_CODE = frozenset({"-c", "-m", "-e", "--eval", "-p", "--print"})
+
+
+def _is_interpreter(program: str) -> bool:
+    name = os.path.basename(program)
+    if name in _INTERPRETERS:
+        return True
+    # python3.12 and the like
+    return name.startswith("python3.") and name[len("python3.") :].isdigit()
+
+
+def _interpreted_script(argv: list[str]) -> str | None:
+    """The script an interpreter's *argv* runs: its first argument that is
+    not an option (a shebang's flags, `python3 -u script`), or None when it
+    runs inline code or nothing at all."""
+    for arg in argv[1:]:
+        if arg in _INLINE_CODE:
+            return None
+        if not arg.startswith("-"):
+            return arg
+    return None
 
 
 def _names_the_cli(path: str, cli: str) -> bool:
@@ -115,7 +139,7 @@ def argv_is_agent(argv: list[str], cli: str) -> bool:
     """Whether a process running *argv* is the agent CLI *cli*.
 
     The program decides: argv[0], or for an interpreter (`_INTERPRETERS`) the
-    script it runs (argv[1], unless that is an option such as `bash -c`). A
+    script it runs (`_interpreted_script`: none for `bash -c` and the like). A
     sandbox wrapper (Collins' `sandboxrun.py` launcher and the two bwrap
     processes, see `_is_sandbox_wrapper`) is judged by the command it wraps,
     what follows its `--`, so the descent walks through it to the CLI."""
@@ -126,9 +150,9 @@ def argv_is_agent(argv: list[str], cli: str) -> bool:
     program = argv[0]
     if _names_the_cli(program, cli):
         return True
-    if os.path.basename(program) in _INTERPRETERS and len(argv) > 1:
-        script = argv[1]
-        return not script.startswith("-") and _names_the_cli(script, cli)
+    if _is_interpreter(program):
+        script = _interpreted_script(argv)
+        return script is not None and _names_the_cli(script, cli)
     return False
 
 
