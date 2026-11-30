@@ -610,7 +610,7 @@ downloads of each version, see the
   written by `collins --install-desktop`, never enabled by a package, else
   by spawning it) and shows a "Reconnecting" banner if the link drops (a
   reconnect leaves the desktop notifications you have not read standing).
-  Stopping or restarting the service ends no session: the keeper (below)
+  Stopping or restarting the service ends no session: the keeper (above)
   holds every terminal, and the CLI's background daemon and its `/bg`
   agents run on too, since the unit signals the service alone
   (`KillMode=process`). `collins-service --check` says what a headless box
