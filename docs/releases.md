@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-29. Full change history: git log for this file.
+fork. Last modified: 2026-11-30. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -610,9 +610,9 @@ downloads of each version, see the
   written by `collins --install-desktop`, never enabled by a package, else
   by spawning it) and shows a "Reconnecting" banner if the link drops (a
   reconnect leaves the desktop notifications you have not read standing).
-  Stopping or restarting the service ends the foreground sessions
-  gracefully (resumable afterwards) and leaves the CLI's background daemon
-  and its `/bg` agents running: the unit signals the service alone
+  Stopping or restarting the service ends no session: the keeper (below)
+  holds every terminal, and the CLI's background daemon and its `/bg`
+  agents run on too, since the unit signals the service alone
   (`KillMode=process`). `collins-service --check` says what a headless box
   needs (`loginctl enable-linger`, the CLI on `PATH`). Nothing else looks
   different, by design. See the guide's new *The service* page. libsoup 3
@@ -640,9 +640,9 @@ downloads of each version, see the
   by the service instead of kept for good — after a 30 s hold from its
   spawn for a launch whose agent was never seen running, so a detach
   right after Send does not close a healthy launch. *Restart service* in the main
-  menu restarts the service now or once no session is busy, and the tabs
-  resume on the new one; the dialog says what ends (the foreground
-  sessions, gracefully) and what survives (the `/bg` agents); a service
+  menu restarts the service now or once no session is busy, and every open
+  tab carries on where it was on the new one; the dialog says how many
+  sessions run and that they keep running through it; a service
   speaking another protocol than the window is offered the same restart.
 - **What moved behind the socket.** The session's own logic (launching
   the agent, the sandbox plan, reading and typing into the CLI's input
@@ -667,7 +667,7 @@ downloads of each version, see the
   live tab shows, its agent running or not). The `/bg` agents themselves
   are the CLI's daemon's, not the service's: a stop or restart of the
   service leaves them running. The window keeps its dialogs
-  and its quit-time *Background* queue and shows what the service says. A
+  and shows what the service says. A
   setting change the service refuses is put back with a "Not saved" notice.
   Notifications are stored as their source text and shown in the language
   Collins runs in, so a bell or a finished run rung under one language
@@ -685,7 +685,7 @@ downloads of each version, see the
   that were open — now lives beside it in `ui-state.json`. The first launch
   moves the keys over and leaves a copy of the old file as
   `state.json.pre-split` (never overwritten: a later migration writes a
-  dated sibling). Nothing changes in Preferences. To go back to an earlier
+  dated sibling). Preferences shows the two kinds on two pages (below). To go back to an earlier
   version, restore `state.json.pre-split` over `state.json` (the older build
   ignores `ui-state.json`); anything changed after the upgrade in the moved
   keys is then as it was before it. An older version started on the new
