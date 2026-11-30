@@ -36,10 +36,18 @@ collins (0.2.0) UNRELEASED; urgency=medium
     login shell it read. See docs/guide/remote.md.
   * A service restart keeps every session running: collins-keeper holds
     the terminals and the next service adopts them.
+  * collins-service --install-server-units writes both user units for a
+    pip or pipx install on a headless box, with no GTK needed.
+  * The API is described as levels and families a server must or may
+    serve, the window hides what its service doesn't, and conformance/
+    (MIT, in the source package) tests a server against the spec.
+  * Sessions can open a web page in the window's browser
+    (open_in_browser), the service finds the login's ssh agent, and new
+    worktrees start from the remote's current default branch.
   * Fixes: closing a worktree session answers the CLI's numbered exit
     dialog; the .deb now ships every subpackage and the service command.
 
- -- Geoff Hackett <ghackett@episode6.com>  Sun, 27 Sep 2026 20:45:00 -0400
+ -- Geoff Hackett <ghackett@episode6.com>  Mon, 30 Nov 2026 12:00:00 -0500
 
 collins (0.1.4) UNRELEASED; urgency=medium
 
