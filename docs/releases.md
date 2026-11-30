@@ -37,7 +37,7 @@ downloads of each version, see the
 
 ## Changelog
 
-### v0.1.5 — UNRELEASED
+### v0.2.0 — UNRELEASED
 
 - **Collins is a client and a server.** The sessions now run in
   `collins-service`, a headless process with no GTK, and the window is a

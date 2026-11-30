@@ -90,7 +90,7 @@ exits 0.
 A package upgrade never restarts a running service: the new window keeps
 talking to the old service for as long as their protocols overlap. To
 run the new service code, use **Restart service** (below). The first window
-after an upgrade from a service older than v0.1.5 hides nearly everything, and
+after an upgrade from a service older than v0.2.0 hides nearly everything, and
 its banner has the button.
 
 ## Quitting, detaching and reopening
@@ -278,7 +278,7 @@ service inherits it. On a headless box two things need doing first, and
 
 ```
 $ collins-service --check
-service:      0.1.5, app id com.episode6.Collins
+service:      0.2.0, app id com.episode6.Collins
 lingering:    off (on a headless box the service and its sessions end at the last logout; to keep them: loginctl enable-linger you)
 runtime dir:  /run/user/1000
 socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
