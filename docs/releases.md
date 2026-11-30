@@ -37,6 +37,8 @@ downloads of each version, see the
 
 ## Changelog
 
+### v0.2.1 — UNRELEASED
+
 ### v0.2.0 — 2026-11-30
 
 - **Collins is a client and a server.** The sessions now run in
