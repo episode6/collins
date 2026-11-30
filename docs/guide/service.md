@@ -48,7 +48,11 @@ installed, else it spawns `collins-service` itself, detached. The unit
 ships in the `collins-service` package of every channel (the `.deb`, the
 RPM, the PPA and the AUR; the window's `collins` package depends on it), at
 `/usr/lib/systemd/user/collins-service.service` with the keeper's beside
-it, and is written by `collins --install-desktop` for a pip install. **The packages do not
+it. For a pip or pipx install, `collins --install-desktop` writes both
+units beside the launcher, and `collins-service --install-server-units`
+writes only the units, needing no GTK, for a headless box
+(`--uninstall-server-units` disables and removes them). Both point
+`ExecStart` at the install's own commands. **The packages do not
 enable it**: nothing runs until a window asks, and nothing starts at login.
 To have it run from login, enable it yourself:
 
@@ -282,6 +286,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    /run/user/1000/gcr/ssh (from systemd; a sandbox gets it with Share SSH agent on)
 bwrap:        /usr/bin/bwrap
+units:        /home/you/.local/share/systemd/user/collins-service.service
 ```
 
 `shell:` names the shell the capture used and what it read: *login profile
@@ -293,6 +298,22 @@ answered, one of *no answer within 5 s*, *`shell` could not be run* (with
 the reason: the shell is not installed) and *no PATH read from either
 round*. In those three the service runs on its own environment. It never
 makes `--check` exit 1.
+
+`units:` names the file the user manager would load
+`collins-service.service` from (your own under `~/.config/systemd/user/`
+or `~/.local/share/systemd/user/` first, then a package's under
+`/usr/lib/systemd/user/`). It says *none installed* when there is none, which
+is a pipx install's state until `collins-service --install-server-units`
+writes them; when the keeper's unit is missing beside the service's; when a
+unit is masked; when a unit's `ExecStart` is a bare command name (what
+`--install-desktop` writes when it finds no installed command) or names a
+program that is no longer installed (a pipx venv removed or moved), which is
+the *stale `ExecStart`* the window falls back from; and when your copy under
+`~/.local/share/systemd/user/` is loaded ahead of a package's, so a package
+upgrade's change to the unit does not reach you
+(`--install-server-units` warns of that too, and
+`--uninstall-server-units` goes back to the package's). Like lingering, it never makes `--check` exit 1: the window
+spawns the service itself where there is no unit.
 
 It exits 1 when `$XDG_RUNTIME_DIR` is unset or `claude` is not on the
 login shell's `PATH`.
@@ -334,7 +355,9 @@ login shell's `PATH`.
   `--check` reports.
 
 `collins-service --print-socket` starts the service if needed and prints the
-socket's path.
+socket's path. It starts it as a local window does: the default app id's
+through `collins-service.service` when the unit is installed, detached
+when it is not or its start fails.
 
 ## The ssh agent
 

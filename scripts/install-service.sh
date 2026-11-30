@@ -102,24 +102,12 @@ VENV="$(pipx environment --value PIPX_LOCAL_VENVS)/collins"
 
 # == the units ==================================================================
 
-# `collins --install-desktop` writes these too, but it needs GTK, which a
-# headless box does not have, and it adds a launcher nothing there would show.
+# Run out of the venv, so each ExecStart names the venv's own command; the
+# service's own option reloads the user manager too. The default app id's,
+# whatever COLLINS_APP_ID this shell has.
 if command -v systemctl >/dev/null; then
-  "$VENV/bin/python" -I -c '
-import sys
-from pathlib import Path
-
-from collins import desktopentry as d
-
-bin_dir = Path(sys.argv[1])
-units = d.systemd_user_dir()
-units.mkdir(parents=True, exist_ok=True)
-for unit, command in ((d.UNIT, "collins-service"), (d.KEEPER_UNIT, "collins-keeper")):
-    template = (d._PACKAGE / unit).read_text()
-    (units / unit).write_text(d.service_unit(template, d._quote_exec(str(bin_dir / command))))
-    print(f"install-service: wrote {units / unit}")
-' "$VENV/bin"
-  systemctl --user daemon-reload 2>/dev/null || true
+  "$VENV/bin/collins-service" --app-id com.episode6.Collins --install-server-units 2>&1 \
+    | sed 's/^/install-service: /'
 fi
 
 # == what a window on another machine will find =================================

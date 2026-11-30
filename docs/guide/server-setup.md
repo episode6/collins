@@ -59,6 +59,13 @@ sudo dnf install ./collins-service-*.noarch.rpm
 # Debian/Ubuntu: sudo apt install python3-gi gir1.2-glib-2.0 gir1.2-soup-3.0
 # Fedora:        sudo dnf install python3-gobject-base libsoup3
 pipx install --system-site-packages collins
+collins-service --install-server-units   # the systemd user units
+```
+
+```bash [From a checkout]
+# needs pipx and the same PyGObject and libsoup 3 as the pipx tab
+git clone https://github.com/episode6/collins && cd collins
+./scripts/install-service.sh
 ```
 
 :::
@@ -71,11 +78,27 @@ and PR action Collins takes runs on the box.
 Nothing is enabled or started by the install. The first window that
 connects starts the service.
 
-A pipx install comes with no systemd units (`collins --install-desktop`,
-which writes them, is the window's and needs GTK). The service runs fine
-without them, spawning itself and its keeper detached; the `systemctl` and
-`journalctl` lines below need the units. From a checkout,
-`./scripts/install-service.sh` installs with pipx *and* writes both units.
+**Where the systemd units come from.** Each package (PPA, COPR, `.deb`,
+RPM) installs the service's and the keeper's units to
+`/usr/lib/systemd/user/`. A pipx install has none until
+`collins-service --install-server-units` writes them under
+`~/.local/share/systemd/user/`, pointed at the install's own commands. It
+needs no GTK and enables nothing. Run it again if you reinstall somewhere
+else; `collins-service --uninstall-server-units` disables and removes them.
+`./scripts/install-service.sh` installs whatever is checked out with pipx,
+writes the units the same way, and first stops every running
+`collins-service` of your user. The service runs without units, spawning
+itself and its keeper detached, but the `systemctl` and `journalctl` lines
+below need them.
+
+A window's start (`--print-socket` over ssh, for a remote one) goes
+through the unit once it exists, and spawns the service detached only
+where there is none or its start fails. If a window started the service
+before the pipx units existed, that service keeps running outside systemd,
+and a unit started meanwhile exits at once; `--install-server-units` says
+so. Stop it (the window's **Restart service** does): the next start, a
+window's or `systemctl --user start collins-service.service`, goes through
+the unit.
 
 ## 3. Keep it running after you log out
 
@@ -131,7 +154,11 @@ by an earlier connection anyway.
 collins-service --check
 ```
 
-```
+What it prints, by how you installed it in step 2:
+
+::: code-group
+
+```text [Ubuntu PPA]
 service:      0.1.5, app id com.episode6.Collins
 lingering:    on
 runtime dir:  /run/user/1000
@@ -140,12 +167,81 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
+units:        /usr/lib/systemd/user/collins-service.service
 ```
+
+```text [Fedora COPR]
+service:      0.1.5, app id com.episode6.Collins
+lingering:    on
+runtime dir:  /run/user/1000
+socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
+shell:        /bin/bash (login profile and interactive rc read)
+claude:       /home/you/.local/bin/claude
+ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
+bwrap:        /usr/bin/bwrap
+units:        /usr/lib/systemd/user/collins-service.service
+```
+
+```text [Debian .deb]
+service:      0.1.5, app id com.episode6.Collins
+lingering:    on
+runtime dir:  /run/user/1000
+socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
+shell:        /bin/bash (login profile and interactive rc read)
+claude:       /home/you/.local/bin/claude
+ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
+bwrap:        /usr/bin/bwrap
+units:        /usr/lib/systemd/user/collins-service.service
+```
+
+```text [RPM download]
+service:      0.1.5, app id com.episode6.Collins
+lingering:    on
+runtime dir:  /run/user/1000
+socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
+shell:        /bin/bash (login profile and interactive rc read)
+claude:       /home/you/.local/bin/claude
+ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
+bwrap:        /usr/bin/bwrap
+units:        /usr/lib/systemd/user/collins-service.service
+```
+
+```text [pipx]
+service:      0.1.5, app id com.episode6.Collins
+lingering:    on
+runtime dir:  /run/user/1000
+socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
+shell:        /bin/bash (login profile and interactive rc read)
+claude:       /home/you/.local/bin/claude
+ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
+bwrap:        /usr/bin/bwrap
+units:        /home/you/.local/share/systemd/user/collins-service.service
+```
+
+```text [From a checkout]
+service:      0.1.5, app id com.episode6.Collins
+lingering:    on
+runtime dir:  /run/user/1000
+socket:       /run/user/1000/collins/com.episode6.Collins/api.sock (none)
+shell:        /bin/bash (login profile and interactive rc read)
+claude:       /home/you/.local/bin/claude
+ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
+bwrap:        /usr/bin/bwrap
+units:        /home/you/.local/share/systemd/user/collins-service.service
+```
+
+:::
 
 It exits 1 when something required is missing (no runtime directory,
 `claude` not on the login shell's `PATH`). `socket: … (none)` is expected:
-the service is not running yet. Each line is explained in
-[`collins-service --check`](./service#collins-service-check).
+the service is not running yet. `units:` names the unit file the user
+manager loads: a package's under `/usr/lib/systemd/user/`, or the one
+`--install-server-units` (or `install-service.sh`) wrote under
+`~/.local/share/systemd/user/`. A pipx install that skipped that command
+reads `units:        none installed (…)`, which is a note, not a failure.
+After installing a checkout over a package, the line reads `…, loaded
+ahead of /usr/lib/systemd/user/collins-service.service`. Each line is
+explained in [`collins-service --check`](./service#collins-service-check).
 
 ## 7. Make ssh work without a prompt, from your laptop
 

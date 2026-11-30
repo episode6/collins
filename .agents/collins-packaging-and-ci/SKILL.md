@@ -50,7 +50,24 @@ silently, hence `scripts/verify_wheel_data.py` in the `packaging` job.
 `collins --install-desktop` (`desktopentry.py`, no gi) writes launcher, icon
 and metainfo under `XDG_DATA_HOME`; `Exec=` is the resolved script path,
 quoted per the Desktop Entry Spec (`desktop-file-validate` errors on an
-unquoted one). Adding an asset means: the file under `data/`, a
+unquoted one). It is reached only through `collins`, an `Adw.Application`,
+so the GTK-free way to the two systemd user units is the service's own
+`collins-service --install-server-units` / `--uninstall-server-units`
+(`collins/service/units.py`): only the units, each `ExecStart` the console
+script beside the one running (`desktopentry._running_bin_dir`, resolved
+through pipx's `~/.local/bin` symlinks into the venv), refusing rather than
+writing a bare name. A unit's `ExecStart` is quoted by
+`desktopentry.quote_exec_start` (systemd's `%%` escape, then double
+quotes), never by `_quote_exec`, which is Desktop Entry quoting and leaves
+`%` for systemd to expand. No `$$`: systemd substitutes variables in the
+arguments only, and a `$$` in the program is looked for as written
+(`systemd-analyze --user verify` says so). `--check`'s `units:` line reads the
+same unit search path (a mask, a bare or vanished `ExecStart`, a user copy
+shadowing a package's), and the install warns of a service already running
+outside systemd: it holds `service.lock`, so the unit's start exits 0 at once. `desktopentry` is a client module, so a new disk site in it is filed
+in `tests/pathless_allowlist.py`'s `DEVICE`; the service-only lookups live
+in `service/units.py`, which the pathless walker does not read. Adding an
+asset means: the file under `data/`, a
 package-data glob (or an explicit entry), `verify_wheel_data.py`,
 `data/install.sh`, `scripts/build_deb.sh`, `debian/rules`, the spec's
 `%files` if not covered — action icons are globbed everywhere already;
@@ -95,9 +112,9 @@ other half.
 | PPA (`debian/`) | two stanzas in `control`; pybuild stages into `debian/python3-collins` (`PYBUILD_NAME`; noble's pyproject plugin ignores `PYBUILD_DESTDIR`, so don't reach for it), `dh_install` / `dh_missing --fail-missing` run with `--sourcedir=debian/python3-collins`, and `debian/collins-service.install` / `collins.install` divide it (`debian/clean` removes the staging tree); `collins-service (= ${source:Version})`; `collins-service` has `Breaks`/`Replaces: collins (<< 0.1.5~)`, the transition from a pre-split `collins` that owned the Python tree (also in `build_deb.sh`; a fixed marker, never bumped; `verify_package_split.py` checks it; rpm and pacman need nothing) | pybuild's console scripts | `install -Dm644` into `debian/collins-service/usr/lib/systemd/user/`; `dh_installsystemduser --no-enable` and `dh_installsystemd --no-enable --no-start` overridden so the maintainer scripts neither enable nor (re)start them |
 | RPM (`collins.spec`) | `%package service`; `%files service -f %{pyproject_files}`; `Requires: collins-service = %{version}-%{release}`; the service needs `python3-gobject-base` (no cairo), the window `python3-gobject` | `%{_bindir}/collins-service`, `collins-keeper` in `%files service` | `%{_userunitdir}` (`BuildRequires: systemd-rpm-macros`), in `%files service` |
 | AUR (`PKGBUILD`) | `pkgname=('collins' 'collins-service')`; `build()` stages one `python -m installer` run, each `package_*()` takes its half; `.SRCINFO`'s `depends = collins-service=<pkgver>-<pkgrel>` is checked by `verify_versions.py` | python-installer's console scripts | `install -Dm644` to `/usr/lib/systemd/user/` |
-| pip / pipx | one wheel | the console scripts | `collins --install-desktop` |
+| pip / pipx | one wheel | the console scripts | `collins --install-desktop` (with the launcher), or `collins-service --install-server-units` (only the units, no GTK: `service/units.py`, sharing `desktopentry.write_units` and the ExecStart resolution) |
 | checkout (`data/install.sh`) | — | none: `connection.service_argv` falls back to `python3 -m collins.service.main`, the service to `python3 -m collins.service.keeper` | none |
-| checkout, as a user install (`scripts/install-service.sh`) | one wheel | pipx's console scripts | written by the script under `$XDG_DATA_HOME/systemd/user/` (`--install-desktop` imports GTK, which a headless box lacks) |
+| checkout, as a user install (`scripts/install-service.sh`) | one wheel | pipx's console scripts | written under `$XDG_DATA_HOME/systemd/user/` by the venv's own `collins-service --install-server-units` |
 
 `scripts/install-service.sh` stops every running `collins-service` of the user before it installs and again after (a connected window may have restarted the old one meanwhile). It signals only what `SERVICE_RE` matches, a command line that is the service itself, and `tests/test_install_service_script.py` pins that pattern: a loose one would signal a shell, a `journalctl` or an agent that merely mentions the name. **It stops debug and e2e services too, so never run it on a machine to test it**: run it in a container (pipe the tree in, since a bind mount of the repo trips the worktree guard).
 
@@ -139,8 +156,8 @@ overrides, and no `%systemd_user_post` / `%systemd_user_postun` scriptlets
 in the spec), so the old service keeps serving the new window through the
 protocol window until *Restart service*; changing the unit's `ExecStart`
 or `KillMode` reaches a running install only at that restart (and the
-`--install-desktop` copy only when it is run again). Keep
-`data/collins-service.service`, the `--install-desktop` writer and the
+`--install-desktop` or `--install-server-units` copy only when it is run again). Keep
+`data/collins-service.service`, the `desktopentry.write_units` writer and the
 spec's `%changelog` / `debian/changelog` wording ("never enabled, never
 restarted by the package") in step.
 

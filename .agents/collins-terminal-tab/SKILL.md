@@ -760,7 +760,10 @@ find and start were (`ConnectionManager.start_remote` at launch,
 `switch` while running): *find* probes the forward's local socket
 (`<runtime dir>/collins/remote/<connection id>.sock`, `none` while no
 forward runs), *start* runs `ssh TARGET collins-service --print-socket`
-(10 s, bounded; exit 255 is ssh's "could not connect" with stderr's last
+(which starts a service the way a local window does,
+`connection.default_starter`: the unit first for the default id, a spawn
+once `unit_state` says `failed` or `inactive`, all inside its one wait;
+10 s, bounded; exit 255 is ssh's "could not connect" with stderr's last
 line, any other exit `collins-service`'s own) and then the `-N -L` child of
 §3.2 (`BatchMode=yes`, `ServerAliveInterval=15`, `ControlMaster=no` so the
 forward is a connection of its own), unlinking the local socket first and

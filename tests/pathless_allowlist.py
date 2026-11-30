@@ -120,8 +120,8 @@ DEVICE = frozenset(
         "desktopentry:<module>:Path.resolve",
         "desktopentry:_refresh:shutil.which",
         "desktopentry:_refresh:subprocess.run",
-        "desktopentry:_reload_units:shutil.which",
-        "desktopentry:_reload_units:subprocess.run",
+        "desktopentry:systemctl_user:shutil.which",
+        "desktopentry:systemctl_user:subprocess.run",
         "desktopentry:install:Path.is_file",  # the package's own unit and icon files
         "desktopentry:install:Path.mkdir",
         "desktopentry:install:Path.read_text",
@@ -134,6 +134,14 @@ DEVICE = frozenset(
         "desktopentry:service_launcher_path:Path.is_file",
         "desktopentry:service_launcher_path:Path.resolve",
         "desktopentry:service_launcher_path:shutil.which",
+        # the console script it runs as, whose bin directory names the units'
+        # commands, and the two units themselves (shared with the service's
+        # `--install-server-units`, `service/units.py`)
+        "desktopentry:_running_bin_dir:Path.is_file",
+        "desktopentry:_running_bin_dir:Path.resolve",
+        "desktopentry:write_units:Path.mkdir",
+        "desktopentry:write_units:Path.read_text",
+        "desktopentry:write_units:Path.write_text",
         # -- the update check: its stamp under ~/.cache/collins, and whether this
         # device has a `gh` to ask with ------------------------------------------------
         "updatecheck:gh_usable:shutil.which",

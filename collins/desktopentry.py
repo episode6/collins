@@ -78,13 +78,36 @@ def exec_command() -> str:
 UNIT = "collins-service.service"
 # The keeper's unit (PR-3.6), installed beside the service's.
 KEEPER_UNIT = "collins-keeper.service"
+# Each unit and the console script its ExecStart runs.
+UNIT_COMMANDS = {UNIT: "collins-service", KEEPER_UNIT: "collins-keeper"}
+UNITS = tuple(UNIT_COMMANDS)
+
+
+# The package's console scripts: a pip or pipx install puts all three in
+# one bin directory.
+_COMMANDS = ("collins", "collins-service", "collins-keeper")
+
+
+def _running_bin_dir() -> Path | None:
+    """The bin directory of the console script we are running as (`collins
+    --install-desktop` or `collins-service --install-server-units`), resolved
+    through pipx's ~/.local/bin symlink to the venv's own; None for
+    `python3 -m ...`."""
+    if not sys.argv or not sys.argv[0]:
+        return None
+    script = Path(sys.argv[0]).resolve()
+    if script.name in _COMMANDS and script.is_file():
+        return script.parent
+    return None
 
 
 def service_launcher_path(command: str = "collins-service") -> Path | None:
     """The installed `collins-service` command (or another of the
-    package's, *command*: `collins-keeper`): beside the `collins` launcher
-    when there is one (a pip or pipx install puts them all in the same bin
-    directory), else whatever is on this shell's PATH."""
+    package's, *command*: `collins-keeper`): beside the console script we
+    are running as when there is one, else beside the `collins` on this
+    shell's PATH, else whatever is on the PATH."""
+    if (bin_dir := _running_bin_dir()) is not None and (here := bin_dir / command).is_file():
+        return here
     launcher = launcher_path()
     if launcher is not None and (sibling := launcher.with_name(command)).is_file():
         return sibling
@@ -113,10 +136,23 @@ def service_unit(template: str, command: str, app_id: str | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def quote_exec_start(command: str) -> str:
+    """A path as a systemd ExecStart= program: ``%`` doubled
+    (systemd.unit(5)'s specifier escape, which the Desktop Entry quoting of
+    `_quote_exec` leaves alone), then double-quoted with backslash escapes
+    when it holds whitespace, a quote or a backslash. ``$`` stays as it is:
+    systemd substitutes variables in the arguments only, so a ``$$`` in the
+    program would be looked for as written."""
+    command = command.replace("%", "%%")
+    if not any(c.isspace() or c in "\"'\\" for c in command):
+        return command
+    return '"' + command.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def service_exec_command(command: str = "collins-service") -> str:
     """A unit's ExecStart: an absolute path when there is one to give."""
     if (launcher := service_launcher_path(command)) is not None:
-        return _quote_exec(str(launcher))
+        return quote_exec_start(str(launcher))
     return command
 
 
@@ -192,9 +228,9 @@ def install(root: Path | None = None) -> list[Path]:
     template = _PACKAGE / f"{APP_ID}.desktop"
     icon = _PACKAGE / "icons" / f"{APP_ID}.svg"
     appdata = _PACKAGE / f"{APP_ID}.metainfo.xml"
-    unit = _PACKAGE / UNIT
-    keeper_unit = _PACKAGE / KEEPER_UNIT
-    if missing := [p for p in (template, icon, appdata, unit, keeper_unit) if not p.is_file()]:
+    if missing := [
+        p for p in (template, icon, appdata, *(_PACKAGE / u for u in UNITS)) if not p.is_file()
+    ]:
         raise FileNotFoundError(
             "these files are missing from the installed package: "
             + ", ".join(str(p) for p in missing)
@@ -207,36 +243,54 @@ def install(root: Path | None = None) -> list[Path]:
     entry.write_text(desktop_entry(template.read_text(), exec_command()))
     shutil.copyfile(icon, icons / icon.name)
     shutil.copyfile(appdata, metainfo / appdata.name)
-    # The service's user unit (§3.10): installed, never enabled; the app
-    # starts it on demand and *Start at login* (a later PR) enables it.
-    units = systemd_user_dir(root)
-    units.mkdir(parents=True, exist_ok=True)
-    unit_path = units / UNIT
-    unit_path.write_text(service_unit(unit.read_text(), service_exec_command()))
-    # The keeper's unit beside it (PR-3.6): the service starts it on demand.
-    keeper_path = units / KEEPER_UNIT
-    keeper_path.write_text(service_unit(keeper_unit.read_text(), service_exec_command("collins-keeper")))
+    # Lenient where `install_server_units` is strict: a command that cannot be
+    # found becomes a bare name, as Exec= does for the launcher.
+    unit_paths = write_units(
+        systemd_user_dir(root), {u: service_exec_command(c) for u, c in UNIT_COMMANDS.items()}
+    )
     _refresh(applications, root / "icons" / "hicolor")
     _reload_units()
-    return [entry, icons / icon.name, metainfo / appdata.name, unit_path, keeper_path]
+    return [entry, icons / icon.name, metainfo / appdata.name, *unit_paths]
 
 
-def _reload_units() -> None:
-    """Let the user manager see the unit. Best effort: no systemd, no
-    session, or a failing daemon-reload leaves the files in place."""
+def write_units(units: Path, commands: dict[str, str]) -> list[Path]:
+    """The service's user unit (§3.10) and the keeper's beside it
+    (PR-3.6), written under *units* with ExecStart= set to each command:
+    installed, never enabled; a window starts the service on demand and
+    the service starts the keeper."""
+    units.mkdir(parents=True, exist_ok=True)
+    written = []
+    for unit, command in commands.items():
+        path = units / unit
+        path.write_text(service_unit((_PACKAGE / unit).read_text(), command))
+        written.append(path)
+    return written
+
+
+def systemctl_user(*args: str) -> int | None:
+    """``systemctl --user ARGS``, best effort: its exit status, or None
+    when there is no systemctl or it could not be run (no systemd, no
+    session); a failure leaves things as they are. Shared with the
+    service's ``--install-server-units`` (`service/units.py`)."""
     if shutil.which("systemctl") is None:
-        return
+        return None
     try:
-        subprocess.run(
-            ["systemctl", "--user", "daemon-reload"],
+        return subprocess.run(
+            ["systemctl", "--user", *args],
             check=False,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=15,
-        )
+        ).returncode
     except (OSError, subprocess.TimeoutExpired):
-        pass  # the files are in place; the next login reads them
+        return None
+
+
+def _reload_units() -> None:
+    """Let the user manager see the unit. Best effort: a failing
+    daemon-reload leaves the files in place; the next login reads them."""
+    systemctl_user("daemon-reload")
 
 
 def install_cli() -> int:
