@@ -1,10 +1,10 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-31. Full change history: git log for this file.
+# fork. Last modified: 2026-11-30. Full change history: git log for this file.
 
 pkgbase = collins
 	pkgdesc = Native GTK4 desktop app to manage and resume Claude Code sessions
-	pkgver = 0.1.4
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/episode6/collins
 	arch = any
@@ -15,11 +15,11 @@ pkgbase = collins
 	makedepends = python-installer
 	makedepends = python-wheel
 	makedepends = python-setuptools
-	source = collins-0.1.4.tar.gz::https://github.com/episode6/collins/archive/refs/tags/v0.1.4.tar.gz
+	source = collins-0.2.0.tar.gz::https://github.com/episode6/collins/archive/refs/tags/v0.2.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = collins
-	depends = collins-service=0.1.4-1
+	depends = collins-service=0.2.0-1
 	depends = python
 	depends = python-gobject
 	depends = gtk4
