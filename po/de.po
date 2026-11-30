@@ -467,9 +467,6 @@ msgstr "Alle Gruppen einklappen"
 msgid "Expand all groups"
 msgstr "Alle Gruppen ausklappen"
 
-msgid "{n} sessions"
-msgstr "{n} Sitzungen"
-
 msgid "{n} projects"
 msgstr "{n} Projekte"
 
@@ -760,6 +757,9 @@ msgstr "Öffne Collins erneut, indem du es neu startest oder über die Benachric
 
 msgid "no sessions open"
 msgstr "keine Sitzungen geöffnet"
+
+msgid "{n} sessions"
+msgstr "{n} Sitzungen"
 
 msgid "Finished a run"
 msgstr "Hat einen Lauf beendet"
@@ -1178,9 +1178,6 @@ msgstr "{name} im Editor öffnen"
 msgid "Session behavior"
 msgstr "Sitzungsverhalten"
 
-msgid "Composer"
-msgstr "Composer"
-
 msgid "Built-in MCP tools"
 msgstr "Eingebaute MCP-Werkzeuge"
 
@@ -1255,6 +1252,9 @@ msgstr "Modelle werden geladen…"
 
 msgid "Copy model id"
 msgstr "Modell-ID kopieren"
+
+msgid "Composer"
+msgstr "Composer"
 
 msgid "Dock the composer below the terminal"
 msgstr "Composer unter dem Terminal andocken"
@@ -4035,10 +4035,10 @@ msgid "Could not connect to {name}: {detail}"
 msgstr "Verbindung zu {name} fehlgeschlagen: {detail}"
 
 msgid "“{name}” contains unsaved changes, and the service they belong to is not connected: they cannot be saved from here."
-msgstr "„{name}“ enthält ungespeicherte Änderungen, und der Dienst, zu dem sie gehören, ist nicht verbunden: Sie können hier nicht gespeichert werden."
+msgstr "„{name}“ enthält ungespeicherte Änderungen, und der Dienst, zu dem sie gehören, ist nicht verbunden: Die Änderungen lassen sich von hier aus nicht speichern."
 
 msgid "{n} files contain unsaved changes, and the service they belong to is not connected: they cannot be saved from here."
-msgstr "Dateien mit ungespeicherten Änderungen: {n}. Der Dienst, zu dem sie gehören, ist nicht verbunden: Sie können hier nicht gespeichert werden."
+msgstr "Dateien mit ungespeicherten Änderungen: {n}. Der Dienst, zu dem sie gehören, ist nicht verbunden: Die Änderungen lassen sich von hier aus nicht speichern."
 
 msgid "Discard unsaved changes?"
 msgstr "Ungespeicherte Änderungen verwerfen?"

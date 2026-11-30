@@ -467,9 +467,6 @@ msgstr "Összes csoport összecsukása"
 msgid "Expand all groups"
 msgstr "Összes csoport kibontása"
 
-msgid "{n} sessions"
-msgstr "{n} munkamenet"
-
 msgid "{n} projects"
 msgstr "{n} projekt"
 
@@ -760,6 +757,9 @@ msgstr "Nyisd meg újra a Collins elindításával vagy egy munkamenet értesít
 
 msgid "no sessions open"
 msgstr "nincs nyitott munkamenet"
+
+msgid "{n} sessions"
+msgstr "{n} munkamenet"
 
 msgid "Finished a run"
 msgstr "Befejezett egy futást"
@@ -1178,9 +1178,6 @@ msgstr "A(z) {name} megnyitása a szerkesztőben"
 msgid "Session behavior"
 msgstr "Munkamenetek viselkedése"
 
-msgid "Composer"
-msgstr "Üzenetszerkesztő"
-
 msgid "Built-in MCP tools"
 msgstr "Beépített MCP-eszközök"
 
@@ -1255,6 +1252,9 @@ msgstr "Modellek betöltése…"
 
 msgid "Copy model id"
 msgstr "Modellazonosító másolása"
+
+msgid "Composer"
+msgstr "Üzenetszerkesztő"
 
 msgid "Dock the composer below the terminal"
 msgstr "Üzenetszerkesztő dokkolása a terminál alá"
@@ -4539,7 +4539,7 @@ msgid "Couldn't check whether this folder is a git checkout. Nothing was started
 msgstr "Nem sikerült ellenőrizni, hogy ez a mappa git-munkapéldány-e. Semmi sem indult el."
 
 msgid "Detaching instead keeps the agent running in the Collins service — open the session later to re-attach."
-msgstr "A leválasztás helyett az ügynök tovább fut a Collins szolgáltatásban — a munkamenet későbbi megnyitásával újracsatlakozhat."
+msgstr "A leválasztás ehelyett futva hagyja az ügynököt a Collins szolgáltatásban — a munkamenet későbbi megnyitásával újracsatlakozhat."
 
 msgid "The Collins service did not answer"
 msgstr "A Collins szolgáltatás nem válaszolt"

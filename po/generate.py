@@ -224,7 +224,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "A session is working": "Egy munkamenet dolgozik",
         "Collapse all groups": "Összes csoport összecsukása",
         "Expand all groups": "Összes csoport kibontása",
-        "{n} sessions": "{n} munkamenet",
         "{n} projects": "{n} projekt",
         "{n} open": "{n} megnyitva",
         "Favorites": "Kedvencek",
@@ -492,7 +491,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Agent files": "Ügynökfájlok",
         "Open {name} in the editor": "A(z) {name} megnyitása a szerkesztőben",
         "Session behavior": "Munkamenetek viselkedése",
-        "Composer": "Szerkesztő",
         "Built-in MCP tools": "Beépített MCP-eszközök",
         "Every enabled tool's definition rides in each session's context, "
         "read_terminal sends the panel's text into the conversation, and a "
@@ -2733,7 +2731,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Couldn't check whether this folder is a git checkout. Nothing was started.":
             'Nem sikerült ellenőrizni, hogy ez a mappa git-munkapéldány-e. Semmi sem indult el.',
         'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
-            'A leválasztás helyett az ügynök tovább fut a Collins szolgáltatásban — a munkamenet későbbi megnyitásával újracsatlakozhat.',
+            'A leválasztás ehelyett futva hagyja az ügynököt a Collins szolgáltatásban — a munkamenet későbbi megnyitásával újracsatlakozhat.',
         'The Collins service did not answer':
             'A Collins szolgáltatás nem válaszolt',
         'Restart When Idle':
@@ -2950,7 +2948,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "A session is working": "Eine Sitzung arbeitet",
         "Collapse all groups": "Alle Gruppen einklappen",
         "Expand all groups": "Alle Gruppen ausklappen",
-        "{n} sessions": "{n} Sitzungen",
         "{n} projects": "{n} Projekte",
         "{n} open": "{n} geöffnet",
         "Favorites": "Favoriten",
@@ -3223,7 +3220,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Agent files": "Agent-Dateien",
         "Open {name} in the editor": "{name} im Editor öffnen",
         "Session behavior": "Sitzungsverhalten",
-        "Composer": "Composer",
         "Built-in MCP tools": "Eingebaute MCP-Werkzeuge",
         "Every enabled tool's definition rides in each session's context, "
         "read_terminal sends the panel's text into the conversation, and a "
@@ -5130,9 +5126,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         'Could not connect to {name}: {detail}':
             'Verbindung zu {name} fehlgeschlagen: {detail}',
         '“{name}” contains unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
-            '„{name}“ enthält ungespeicherte Änderungen, und der Dienst, zu dem sie gehören, ist nicht verbunden: Sie können hier nicht gespeichert werden.',
+            '„{name}“ enthält ungespeicherte Änderungen, und der Dienst, zu dem sie gehören, ist nicht verbunden: Die Änderungen lassen sich von hier aus nicht speichern.',
         '{n} files contain unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
-            'Dateien mit ungespeicherten Änderungen: {n}. Der Dienst, zu dem sie gehören, ist nicht verbunden: Sie können hier nicht gespeichert werden.',
+            'Dateien mit ungespeicherten Änderungen: {n}. Der Dienst, zu dem sie gehören, ist nicht verbunden: Die Änderungen lassen sich von hier aus nicht speichern.',
         'Discard unsaved changes?':
             'Ungespeicherte Änderungen verwerfen?',
         'Discard Changes':
@@ -5684,7 +5680,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "A session is working": "Una sesión está trabajando",
         "Collapse all groups": "Contraer todos los grupos",
         "Expand all groups": "Expandir todos los grupos",
-        "{n} sessions": "{n} sesiones",
         "{n} projects": "{n} proyectos",
         "{n} open": "{n} abiertas",
         "Favorites": "Favoritos",
@@ -5955,7 +5950,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Agent files": "Archivos del agente",
         "Open {name} in the editor": "Abrir {name} en el editor",
         "Session behavior": "Comportamiento de las sesiones",
-        "Composer": "Compositor",
         "Built-in MCP tools": "Herramientas MCP integradas",
         "Every enabled tool's definition rides in each session's context, "
         "read_terminal sends the panel's text into the conversation, and a "
@@ -8082,7 +8076,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         '{n} sessions keep running through the restart, {busy} of them working: the keeper holds their terminals. Each open tab shows its session again once the service is back.':
             'Sesiones que siguen en ejecución durante el reinicio: {n}, {busy} de ellas trabajando; el keeper conserva sus terminales. Cada pestaña abierta vuelve a mostrar su sesión cuando el servicio regresa.',
         '{n} of them were started while the keeper was away: they end with the service and resume.':
-            '{n} de ellas se iniciaron mientras el keeper no estaba: terminan con el servicio y se reanudan.',
+            'Iniciadas mientras el keeper no estaba: {n}. Terminan con el servicio y se reanudan.',
         '{n} sessions end with it, {busy} of them working. Each open tab resumes its session once the service is back.':
             'Sesiones que terminan con él: {n}, {busy} de ellas trabajando. Cada pestaña abierta reanuda su sesión cuando el servicio regresa.',
         'No session is running.':
@@ -8413,7 +8407,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "A session is working": "Une session travaille",
         "Collapse all groups": "Réduire tous les groupes",
         "Expand all groups": "Développer tous les groupes",
-        "{n} sessions": "{n} sessions",
         "{n} projects": "{n} projets",
         "{n} open": "{n} ouvertes",
         "Favorites": "Favoris",
@@ -8685,7 +8678,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Agent files": "Fichiers de l’agent",
         "Open {name} in the editor": "Ouvrir {name} dans l’éditeur",
         "Session behavior": "Comportement des sessions",
-        "Composer": "Compositeur",
         "Built-in MCP tools": "Outils MCP intégrés",
         "Every enabled tool's definition rides in each session's context, "
         "read_terminal sends the panel's text into the conversation, and a "
@@ -10813,7 +10805,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         '{n} sessions keep running through the restart, {busy} of them working: the keeper holds their terminals. Each open tab shows its session again once the service is back.':
             'Sessions qui continuent pendant le redémarrage : {n}, dont {busy} au travail ; le gardien tient leurs terminaux. Chaque onglet ouvert réaffiche sa session une fois le service revenu.',
         '{n} of them were started while the keeper was away: they end with the service and resume.':
-            "Parmi elles, {n} ont démarré pendant l'absence du gardien : elles se terminent avec le service puis reprennent.",
+            "Démarrées pendant l'absence du gardien : {n}. Elles se terminent avec le service puis reprennent.",
         '{n} sessions end with it, {busy} of them working. Each open tab resumes its session once the service is back.':
             'Sessions qui se terminent avec lui : {n}, dont {busy} au travail. Chaque onglet ouvert reprend sa session une fois le service revenu.',
         'No session is running.':

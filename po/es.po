@@ -467,9 +467,6 @@ msgstr "Contraer todos los grupos"
 msgid "Expand all groups"
 msgstr "Expandir todos los grupos"
 
-msgid "{n} sessions"
-msgstr "{n} sesiones"
-
 msgid "{n} projects"
 msgstr "{n} proyectos"
 
@@ -760,6 +757,9 @@ msgstr "Vuelve a abrirlo iniciando Collins de nuevo o desde la notificación de 
 
 msgid "no sessions open"
 msgstr "no hay sesiones abiertas"
+
+msgid "{n} sessions"
+msgstr "{n} sesiones"
 
 msgid "Finished a run"
 msgstr "Terminó una ejecución"
@@ -1178,9 +1178,6 @@ msgstr "Abrir {name} en el editor"
 msgid "Session behavior"
 msgstr "Comportamiento de las sesiones"
 
-msgid "Composer"
-msgstr "Redactor"
-
 msgid "Built-in MCP tools"
 msgstr "Herramientas MCP integradas"
 
@@ -1255,6 +1252,9 @@ msgstr "Cargando modelos…"
 
 msgid "Copy model id"
 msgstr "Copiar el id del modelo"
+
+msgid "Composer"
+msgstr "Redactor"
 
 msgid "Dock the composer below the terminal"
 msgstr "Acoplar el redactor debajo de la terminal"
@@ -4368,7 +4368,7 @@ msgid "{n} sessions keep running through the restart, {busy} of them working: th
 msgstr "Sesiones que siguen en ejecución durante el reinicio: {n}, {busy} de ellas trabajando; el keeper conserva sus terminales. Cada pestaña abierta vuelve a mostrar su sesión cuando el servicio regresa."
 
 msgid "{n} of them were started while the keeper was away: they end with the service and resume."
-msgstr "{n} de ellas se iniciaron mientras el keeper no estaba: terminan con el servicio y se reanudan."
+msgstr "Iniciadas mientras el keeper no estaba: {n}. Terminan con el servicio y se reanudan."
 
 msgid "{n} sessions end with it, {busy} of them working. Each open tab resumes its session once the service is back."
 msgstr "Sesiones que terminan con él: {n}, {busy} de ellas trabajando. Cada pestaña abierta reanuda su sesión cuando el servicio regresa."

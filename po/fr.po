@@ -467,9 +467,6 @@ msgstr "Réduire tous les groupes"
 msgid "Expand all groups"
 msgstr "Développer tous les groupes"
 
-msgid "{n} sessions"
-msgstr "{n} sessions"
-
 msgid "{n} projects"
 msgstr "{n} projets"
 
@@ -760,6 +757,9 @@ msgstr "Rouvrez-le en relançant Collins ou depuis la notification d’une sessi
 
 msgid "no sessions open"
 msgstr "aucune session ouverte"
+
+msgid "{n} sessions"
+msgstr "{n} sessions"
 
 msgid "Finished a run"
 msgstr "A terminé une exécution"
@@ -1178,9 +1178,6 @@ msgstr "Ouvrir {name} dans l’éditeur"
 msgid "Session behavior"
 msgstr "Comportement des sessions"
 
-msgid "Composer"
-msgstr "Rédacteur"
-
 msgid "Built-in MCP tools"
 msgstr "Outils MCP intégrés"
 
@@ -1255,6 +1252,9 @@ msgstr "Chargement des modèles…"
 
 msgid "Copy model id"
 msgstr "Copier l'id du modèle"
+
+msgid "Composer"
+msgstr "Rédacteur"
 
 msgid "Dock the composer below the terminal"
 msgstr "Ancrer le rédacteur sous le terminal"
@@ -4368,7 +4368,7 @@ msgid "{n} sessions keep running through the restart, {busy} of them working: th
 msgstr "Sessions qui continuent pendant le redémarrage : {n}, dont {busy} au travail ; le gardien tient leurs terminaux. Chaque onglet ouvert réaffiche sa session une fois le service revenu."
 
 msgid "{n} of them were started while the keeper was away: they end with the service and resume."
-msgstr "Parmi elles, {n} ont démarré pendant l'absence du gardien : elles se terminent avec le service puis reprennent."
+msgstr "Démarrées pendant l'absence du gardien : {n}. Elles se terminent avec le service puis reprennent."
 
 msgid "{n} sessions end with it, {busy} of them working. Each open tab resumes its session once the service is back."
 msgstr "Sessions qui se terminent avec lui : {n}, dont {busy} au travail. Chaque onglet ouvert reprend sa session une fois le service revenu."
