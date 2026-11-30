@@ -1205,6 +1205,21 @@ is running in:
   and warns it when the URL was a `localhost` one). For the page you'd
   want next — the PR it just opened, its dev server, a CI run.
 
+  It is also the browser of every program the session runs. The agent's
+  shell and its panel shells start with Collins' opener as `$BROWSER`
+  and in front of `xdg-open` on `PATH`, so `gh pr view --web`, Python's
+  `webbrowser`, a script's `xdg-open https://…` and the CLI's own links
+  all land in the browser at your window — your laptop's, over a remote
+  connection. A `localhost` address (most often a login's callback,
+  which listens on the session's machine), anything that isn't an
+  `http(s)` page, and anything the tool refuses (switched off, no window
+  open, a sandbox that doesn't offer it) go to the machine's own
+  `xdg-open` with your `$BROWSER` put back. Sandboxed shells don't get
+  the opener. *Open shells' web pages here*, under the same group in
+  Preferences, turns it off for shells opened after the change. A shell
+  rc that rewrites `PATH` from scratch or sets its own `$BROWSER` wins
+  over it.
+
 Each tool asks for permission the first time a session calls it, like any
 other MCP tool, and **each has its own switch** in Preferences → *Built-in
 MCP tools* (all on by default): a tool switched off isn't offered to the

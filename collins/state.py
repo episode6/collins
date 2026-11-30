@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-28. Full change history: git log for this file.
+# fork. Last modified: 2026-11-30. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -106,6 +106,13 @@ DEFAULT_SETTINGS = {
     # _agent_tab_environment). Off = the inferred sources alone, as before;
     # the env half only takes effect for tabs opened after a change.
     "progress_termprop": True,
+    # Put Collins' opener in front of every unsandboxed agent and panel
+    # shell the service spawns (mcptools.browser_environment, read by
+    # ServiceCore._spawn_env): BROWSER and a PATH entry shadowing xdg-open,
+    # so a program that opens an http(s) page sends it to the session's
+    # open_in_browser tool (collins/browser_shim.py), i.e. to the browser
+    # at the Collins window. Applies to shells spawned after a change.
+    "redirect_browser_opens": True,
     # Read each new session's first prompt for pull request URLs and attach
     # every PR it links to the session's row (see prattach.py). URLs only:
     # "PR 1" is as often a PR the session is about to open as one that exists.
@@ -493,6 +500,7 @@ SERVICE_SETTINGS: frozenset[str] = frozenset({
     "auto_delete_archived_unit",
     "background_status_poll",
     "progress_termprop",
+    "redirect_browser_opens",
     "git_parent_branch",
     "git_untracked",
     "git_log_page",

@@ -53,6 +53,17 @@ downloads of each version, see the
   command exits. The service used to take the agent's own Bash tool shell
   for the agent, because its command line mentions `~/.claude`, and saw
   nothing running below it.
+- **Web pages a session's programs open go to your browser.** The
+  agent's shell and every panel shell now start with Collins' opener as
+  `$BROWSER` and in front of `xdg-open`, so `gh pr view --web`, a
+  script's `webbrowser.open` or the CLI's own link opens through
+  `open_in_browser`, in the browser of the window you are at. Over a
+  remote connection that is your machine rather than the service's.
+  `localhost` addresses (a login's callback) and anything that isn't an
+  `http(s)` page still go to the machine's own opener, as does
+  everything the tool refuses. Sandboxed shells are left as they were.
+  Switch it off under Preferences → *Built-in MCP tools*; it applies to
+  shells opened after the change.
 
 ### v0.2.0 — 2026-11-30
 

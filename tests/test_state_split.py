@@ -30,6 +30,8 @@ SPEC_SERVICE_SETTINGS = {
     "auto_delete_archived_unit", "background_status_poll", "progress_termprop",
     "git_parent_branch", "git_untracked", "git_log_page", "welcome_seen",
     "gh_welcome_dismissed",
+    # Added after the spec: the shells' browser redirect (browser_shim.py).
+    "redirect_browser_opens",
 }
 
 # The spec's §3.8 service top-level keys that the code writes. The spec also
@@ -58,8 +60,8 @@ NEW_SERVICE_RECORDS = {
 NEW_DEVICE_SETTINGS = {"quit_detach_migrated", "quit_notice_shown"}
 
 # Service settings added since v0.1.4: the command a notification with no
-# client attached runs (PR-3.4).
-NEW_SERVICE_SETTINGS = {"notify_command"}
+# client attached runs (PR-3.4), and the shells' browser redirect.
+NEW_SERVICE_SETTINGS = {"notify_command", "redirect_browser_opens"}
 
 # Every settings key v0.1.4 wrote, frozen as a literal: the migration
 # fixture is built from this list, not from DEFAULT_SETTINGS, so a key the

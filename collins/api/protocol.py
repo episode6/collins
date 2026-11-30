@@ -3230,6 +3230,9 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     "auto_delete_archived_unit": ServiceSetting("string", "That unit: `days`, `weeks`, `months` or `years`."),
     "background_status_poll": ServiceSetting("boolean", "Poll background agents' status on a timer as well."),
     "progress_termprop": ServiceSetting("boolean", "Read busy from the CLI's own progress announcements."),
+    "redirect_browser_opens": ServiceSetting(
+        "boolean", "Send the http(s) pages a session's programs open to the client's browser.",
+    ),
     "git_parent_branch": ServiceSetting(
         "string", "The branch a session's branch is measured against when none is found.",
     ),

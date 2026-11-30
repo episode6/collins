@@ -18,6 +18,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
@@ -2018,3 +2019,77 @@ def write_config(app_id: str) -> str | None:
         return str(path)
     except OSError:
         return None
+
+
+# -- the browser redirect (browser_shim) ----------------------------------------
+
+# The directory under config_dir holding the two opener scripts, and their
+# names (browser_shim.XDG_OPEN / OPEN_URL, mirrored: the opener imports
+# nothing from here).
+BROWSER_BIN_DIR = "browser-bin"
+BROWSER_SCRIPTS = ("xdg-open", "collins-open-url")
+
+
+def browser_bin_dir(app_id: str) -> str:
+    return os.path.join(config_dir(app_id), BROWSER_BIN_DIR)
+
+
+def browser_script(app_id: str) -> str:
+    """One opener script's text: a shell script that execs the service's
+    interpreter on `collins.browser_shim` with the socket's path ahead of
+    its own arguments. `-I` so neither the project's directory (the shell's
+    cwd) nor its environment can put another `collins` in front of the
+    package; the package's parent goes on `sys.path` by hand instead."""
+    program = (
+        "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+        "from collins.browser_shim import main; sys.exit(main())"
+    )
+    words = [sys.executable, "-I", "-c", program, package_parent(), socket_path(app_id)]
+    return (
+        "#!/bin/sh\n"
+        "# Written by Collins: sends a session's browser opens to its\n"
+        "# open_in_browser tool (collins/browser_shim.py). Rewritten at every\n"
+        "# service start.\n"
+        f'exec {" ".join(shlex.quote(word) for word in words)} "$@"\n'
+    )
+
+
+def write_browser_bin(app_id: str) -> str | None:
+    """Write the opener scripts (`BROWSER_SCRIPTS`, each `browser_script`)
+    into `browser_bin_dir` and return it, or None on failure: best-effort
+    like `write_config`, a failure only meaning the shells spawn without
+    the redirect."""
+    directory = Path(browser_bin_dir(app_id))
+    text = browser_script(app_id)
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+        for name in BROWSER_SCRIPTS:
+            path = directory / name
+            tmp = directory / (name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.chmod(tmp, 0o700)
+            tmp.replace(path)
+        return str(directory)
+    except OSError:
+        return None
+
+
+def browser_environment(env: dict[str, str], bin_dir: str) -> dict[str, str]:
+    """*env* with the redirect in it: *bin_dir* first on `PATH` (its
+    `xdg-open` shadows the desktop's), `BROWSER` its `collins-open-url`,
+    and what the opener needs to undo both for its fallback
+    (browser_shim.BIN_ENV / FALLBACK_ENV)."""
+    out = dict(env)
+    rest = [entry for entry in out.get("PATH", "").split(os.pathsep) if entry and entry != bin_dir]
+    out["PATH"] = os.pathsep.join([bin_dir, *rest])
+    opener = os.path.join(bin_dir, BROWSER_SCRIPTS[1])
+    previous = out.get("BROWSER")
+    if previous != opener:  # applied again, the first one's record stands
+        out.pop("COLLINS_BROWSER_FALLBACK", None)
+        if previous:
+            out["COLLINS_BROWSER_FALLBACK"] = previous
+    out["BROWSER"] = opener
+    out["COLLINS_BROWSER_BIN"] = bin_dir
+    out.pop("COLLINS_BROWSER_REDIRECTED", None)
+    return out

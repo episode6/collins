@@ -491,6 +491,47 @@ def test_a_sandboxed_session_reads_only_its_boxs_shells(world):
     assert ok and "boxed$" in text and "host$" not in text
 
 
+class _ShellPty(FakePty):
+    def __init__(self, pty_id, history, pid):
+        super().__init__(pty_id, history)
+        self._pid = pid
+
+    def child_pid(self):
+        return self._pid
+
+
+def test_a_panel_shells_program_opens_a_browser_as_its_session(world, monkeypatch):
+    """The browser opener (browser_shim.py) run in a panel shell: found by
+    the shell's pty, for open_in_browser alone."""
+    chain = {700: {700, 600, 1}, 701: {701, 1}}
+    monkeypatch.setattr(proctree, "ancestor_pids", lambda pid: chain.get(pid, {pid, 1}))
+    world["tools"].ptys = FakePtys([_ShellPty(3, "sid-1", 600), _ShellPty(4, "gone", 601)])
+    client = attach(world, answer=lambda event: (True, "Opened."))
+    tools = world["tools"]
+    assert tools.find(700) is None  # not the agent's
+    assert tools.find_shell_owner(700) is world["sessions"][0]
+    assert tools.find_shell_owner(701) is None
+    assert tools.dispatch(700, "open_in_browser", {"url": "https://example.com/"}) == (True, "Opened.")
+    assert client.events[-1]["handle"] == world["sessions"][0].handle
+    # Every other tool stays the agent's own.
+    assert tools.dispatch(700, "set_session_title", {"title": "x"}) == (False, mcptools.NOT_FROM_TAB_ERROR)
+    # And a program in no session's shell is refused.
+    assert tools.dispatch(701, "open_in_browser", {"url": "https://example.com/"}) == (
+        False,
+        mcptools.NOT_FROM_TAB_ERROR,
+    )
+
+
+def test_a_sandboxed_sessions_panel_shell_keeps_its_box_policy(world, monkeypatch):
+    monkeypatch.setattr(proctree, "ancestor_pids", lambda pid: {pid, 600, 1})
+    world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
+    world["holder"]["host"] = FakeHost(overrides={})
+    world["tools"].ptys = FakePtys([_ShellPty(3, "sid-1", 600)])
+    attach(world)
+    ok, _text = world["tools"].dispatch(700, "open_in_browser", {"url": "https://example.com/"})
+    assert ok is False  # off in a box unless its switches say otherwise
+
+
 # -- through the core and the loopback ------------------------------------------------
 
 
