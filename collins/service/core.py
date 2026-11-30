@@ -2142,6 +2142,7 @@ class ServiceCore:
             mcptools.socket_path(app_id),
             list_tools=self.tools.list_tools,
             dispatch=self.tools.dispatch,
+            instructions=self.tools.instructions,
         )
         try:
             service.start()

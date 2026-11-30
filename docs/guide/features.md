@@ -1192,7 +1192,10 @@ is running in:
   says where the session really started: in its worktree, or in the tree it
   shares and why (no git checkout there, or the CLI couldn't cut one). A
   wanted worktree Collins can't check for starts nothing. Spawned sessions get
-  these same tools, so they can spawn siblings of their own.
+  these same tools, so they can spawn siblings of their own. Ask a session
+  for "a new session" and this is the tool it uses: Collins tells every
+  session offered it that this is what the phrase means, unless you say
+  otherwise. Asking for a subagent still gets you a subagent.
 - **`read_terminal(terminal?, lines?)`** — read the terminal panel's tabs,
   text and scrollback, exactly as you see it — so "the error over there" is
   something the agent can just look at instead of asking you to paste it.

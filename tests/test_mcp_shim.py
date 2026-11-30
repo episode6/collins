@@ -11,6 +11,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -29,11 +30,15 @@ class FakeCollins:
 
     `mode` picks the personality: "ok" answers everything, "error" fails tool
     calls the way the app's dispatch does, "silent" reads requests and never
-    replies (a wedged main loop, from the shim's point of view).
+    replies (a wedged main loop, from the shim's point of view), "old" is a
+    service from before the `instructions` op, which closes the connection
+    on an op it doesn't know. `instructions` is what "ok" answers that op
+    with (any JSON value: the shim has to cope with a wrong one).
     """
 
-    def __init__(self, path, mode="ok", tools=None):
+    def __init__(self, path, mode="ok", tools=None, instructions=""):
         self.mode = mode
+        self.instructions = instructions
         self.tools = tools if tools is not None else mcptools.TOOLS
         self.hellos = []
         self.requests = []
@@ -55,7 +60,10 @@ class FakeCollins:
                     outer.requests.append(request)
                     if outer.mode == "silent":
                         continue
-                    self.wfile.write(mcptools.encode_message(outer._reply(request)))
+                    reply = outer._reply(request)
+                    if reply is None:
+                        return  # hang up, as the service does on an unknown op
+                    self.wfile.write(mcptools.encode_message(reply))
 
         self.server = socketserver.ThreadingUnixStreamServer(str(path), Handler)
         self.server.daemon_threads = True
@@ -65,6 +73,10 @@ class FakeCollins:
     def _reply(self, request):
         if request["op"] == "list":
             return {"id": request["id"], "ok": True, "tools": self.tools}
+        if request["op"] == "instructions":
+            if self.mode == "old":
+                return None
+            return {"id": request["id"], "ok": True, "instructions": self.instructions}
         if self.mode == "error":
             return {"id": request["id"], "ok": False, "error": "no tab for that pid"}
         title = request.get("args", {}).get("title")
@@ -397,3 +409,82 @@ def test_stdout_carries_nothing_but_protocol_lines(shim_factory, tmp_path):
         message = json.loads(line)
         assert message["jsonrpc"] == "2.0"
         assert "result" in message or "error" in message
+
+
+# ---- the handshake's instructions -------------------------------------------------
+
+
+def test_initialize_carries_the_apps_instructions(shim_factory, tmp_path):
+    make_shim, make_server = shim_factory
+    path = tmp_path / "mcp.sock"
+    server = make_server(path, instructions="  You are inside Collins.\n")
+    shim = make_shim(path)
+    result = shim.handshake()["result"]
+    assert result["instructions"] == "You are inside Collins."
+    assert result["serverInfo"]["name"] == "collins"
+    assert [r["op"] for r in server.requests] == ["instructions"]
+    # One connection for the handshake and what follows it.
+    assert shim.request("tools/list")["result"]["tools"]
+    assert len(server.hellos) == 1
+
+
+@pytest.mark.parametrize(
+    "instructions",
+    ["", "   ", None, 7, ["text"], {"text": "x"}, "x" * 4097],
+    ids=["empty", "blank", "null", "number", "list", "object", "over-long"],
+)
+def test_instructions_that_are_not_bounded_text_are_left_out(shim_factory, tmp_path, instructions):
+    """Dropped, never truncated: the key is absent, and the session has its
+    tools all the same."""
+    make_shim, make_server = shim_factory
+    path = tmp_path / "mcp.sock"
+    make_server(path, instructions=instructions)
+    shim = make_shim(path)
+    assert "instructions" not in shim.handshake()["result"]
+    assert shim.request("tools/list")["result"]["tools"]
+
+
+def test_instructions_at_the_limit_are_kept(shim_factory, tmp_path):
+    make_shim, make_server = shim_factory
+    path = tmp_path / "mcp.sock"
+    make_server(path, instructions="x" * 4096)
+    assert make_shim(path).handshake()["result"]["instructions"] == "x" * 4096
+
+
+def test_no_collins_means_no_instructions_and_no_wait(shim_factory, tmp_path):
+    make_shim, _ = shim_factory
+    for socket_path in (None, tmp_path / "never-bound.sock"):
+        shim = make_shim(socket_path)
+        started = time.monotonic()
+        result = shim.handshake()["result"]
+        assert "instructions" not in result
+        assert "tools" in result["capabilities"]
+        assert time.monotonic() - started < 3
+
+
+def test_a_wedged_collins_costs_the_handshake_one_short_timeout(shim_factory, tmp_path):
+    """The CLI is waiting on initialize: a Collins that never answers means
+    no instructions after the one bounded wait, never a hung handshake."""
+    make_shim, make_server = shim_factory
+    path = tmp_path / "mcp.sock"
+    make_server(path, mode="silent")
+    shim = make_shim(path)
+    started = time.monotonic()
+    result = shim.handshake()["result"]
+    assert time.monotonic() - started < 3
+    assert "instructions" not in result
+    reply = shim.request("tools/list", timeout=20)
+    assert "did not respond in time" in reply["error"]["message"]
+
+
+def test_a_service_from_before_the_op_still_serves_the_session(shim_factory, tmp_path):
+    """An older service hangs up on an op it doesn't know. That is "no
+    instructions", and the next request reconnects and works."""
+    make_shim, make_server = shim_factory
+    path = tmp_path / "mcp.sock"
+    server = make_server(path, mode="old")
+    shim = make_shim(path)
+    assert "instructions" not in shim.handshake()["result"]
+    tools = shim.request("tools/list")["result"]["tools"]
+    assert [tool["name"] for tool in tools] == [tool["name"] for tool in mcptools.TOOLS]
+    assert len(server.hellos) == 2

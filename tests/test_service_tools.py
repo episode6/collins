@@ -236,6 +236,35 @@ def test_a_switched_off_tool_is_refused_before_identity(world):
     assert "notify_user" not in [t["name"] for t in world["tools"].list_tools(4242)]
 
 
+# -- the MCP instructions: only for a tool the session is offered ----------------
+
+
+def test_a_session_offered_start_session_is_told_what_a_new_session_means(world):
+    text = world["tools"].instructions(4242)
+    assert text == mcptools.session_instructions(lambda _name: True)
+    assert "mcp__collins__start_session" in text
+
+
+def test_a_switched_off_start_session_means_no_instructions_at_all(world):
+    world["state"].settings["mcp_tool_start_session"] = False
+    assert world["tools"].instructions(4242) == ""
+
+
+def test_a_sandboxed_session_is_told_only_when_its_box_offers_the_tool(world):
+    world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
+    world["holder"]["host"] = FakeHost()
+    assert world["tools"].instructions(4242) == ""
+    world["holder"]["host"] = FakeHost(overrides={"box-1": {"start_session": True}})
+    assert "mcp__collins__start_session" in world["tools"].instructions(4242)
+    # The switch for every session wins inside a box too.
+    world["state"].settings["mcp_tool_start_session"] = False
+    assert world["tools"].instructions(4242) == ""
+
+
+def test_a_caller_no_session_owns_is_told_nothing(world):
+    assert world["tools"].instructions(99) == ""
+
+
 # -- the session's own data, with or without a client -----------------------------
 
 

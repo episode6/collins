@@ -106,10 +106,15 @@ def rpc(message):
     return json.loads(shim.stdout.readline())
 
 
-rpc({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+handshake = rpc({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
     "protocolVersion": "2025-06-18", "capabilities": {},
     "clientInfo": {"name": "check_show_diff", "version": "0"},
 }})
+# What the shim answered the handshake with, for the script to read: the
+# server's `instructions` ride in it.
+with open(os.path.join(RPC, "initialize.tmp"), "w", encoding="utf-8") as fh:
+    json.dump(handshake, fh)
+os.replace(os.path.join(RPC, "initialize.tmp"), os.path.join(RPC, "initialize.json"))
 rpc({"jsonrpc": "2.0", "method": "notifications/initialized"})
 while True:
     for name in sorted(os.listdir(RPC)):
@@ -288,6 +293,19 @@ def script():
         names,
     )
     check("…among every tool in the table", set(names) == {t["name"] for t in mcptools.TOOLS}, names)
+
+    # -- the handshake's instructions, asked of the service by the real shim --
+    try:
+        with open(os.path.join(RPC, "initialize.json"), encoding="utf-8") as fh:
+            handshake = json.load(fh).get("result") or {}
+    except (OSError, ValueError) as exc:
+        handshake = {"error": repr(exc)}
+    check(
+        "the handshake tells the session what a new session means",
+        handshake.get("instructions") == mcptools.session_instructions(lambda _name: True)
+        and "mcp__collins__start_session" in handshake.get("instructions", ""),
+        handshake,
+    )
 
     # -- nothing but show_diff before a page is open --
     for name, args in (
