@@ -224,8 +224,12 @@ context reader** (no gap rows: the patch is all there is) and
 `image_previewer=self._image_preview` (`prfileimages.preview` of the
 matching `PrFile`); the view patches by stable key, so an untouched hunk
 keeps its widget, selection and notes across a refetch, and a changed one
-drops its notes. A file over `_LARGE_PATCH_LINES` hunk lines is folded the
-first time it is seen (`_seen_paths`). Review threads hang in each file's
+drops its notes. A file over `_LARGE_PATCH_LINES` hunk lines lands folded
+with its hunk views unbuilt the first time it is seen (`load(defer=)`,
+`_seen_paths`) — the old section's lazy buffer, kept, since a few
+multi-thousand-line files built at once would wedge the main loop. The
+keyboard in a thread card's reply box turns the view's `git.*` chords
+and its Escape off (`DiffView.on_footer_focus`), so the reply types. Review threads hang in each file's
 `DiffView.file_footer(path)` (outside the body, so a folded file still
 shows them), patched per file by thread id in `_footer_slots` — rebuilt
 when the footer box changes identity (the file's section went);

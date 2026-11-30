@@ -683,7 +683,21 @@ PR's `prfileimages.preview`). Every `_FileSection` has a `footer` box
 after its body (hidden until `file_footer(path)` asks for it; outside
 the body so a fold leaves it showing) that the host hangs widgets in —
 the PR's review threads; `fold_file` / `file_folded` fold a section from
-outside. The page owns the `git` action group, so a host that wants the
+outside. **The keyboard in a footer silences the chords**: the view
+follows its root's `notify::focus-widget` while mapped
+(`on_footer_focus` walks up from the focused widget to the view looking
+for `_FOOTER_CLASS`) and sets the capture-phase shortcut controller's
+phase to NONE meanwhile, and `_on_key_pressed` lets Escape through —
+or `c`, `.` and `j` typed in a PR thread's reply box fire the diff's
+actions. An `EventControllerFocus` on the footer box hears nothing (it
+takes no focus itself: neither `enter` nor the contains-focus notify
+comes), which is why it is the window's signal; `chords_live` probes
+it. `load(defer=)` builds a new section **folded with no hunk widgets**
+(`_FileSection.deferred`) until its first unfold (header, `reveal`,
+`fold_file`), then `on_section_built` re-applies the marks and the
+find bar's matches; `file_deferred` probes it. A review view's `loaded`
+is opaque (the PR page passes a tuple): only `repr()` it outside a
+`review` guard. The page owns the `git` action group, so a host that wants the
 chords inserts its own (the PR page binds the walks, `c`, `E`, `?`).
 Changes here are seen by both pages: run `check_pr_page_patch.py` with
 the git page's checks.

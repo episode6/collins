@@ -187,10 +187,11 @@ _IMAGE_FOLD_LINES = 4
 _TITLE_LINES = 3
 # Byline avatars, GitHub's own inline size.
 _AVATAR_PX = 24
-# A file whose hunks run past this many lines starts folded the first time
-# the Files view shows it: the PR's other files shouldn't sit thousands of
-# lines of scroll away. (diffmodel's own too-large cap draws nothing past
-# its bound at all.)
+# A file whose hunks run past this many lines starts folded, its hunk views
+# unbuilt until the first unfold (DiffView.load's defer), the first time the
+# Files view shows it: a handful of multi-thousand-line files built up front
+# would wedge the main loop, and the PR's other files shouldn't sit
+# thousands of lines of scroll away.
 _LARGE_PATCH_LINES = 2_000
 # The file list's share of the Files view until the user drags the divider —
 # the editor gives its file tree the same kind of sliver (_TREE_INITIAL_WIDTH).
@@ -1129,15 +1130,18 @@ class PrViewPage(Adw.Bin):
         self._files_message_show(spinner)
 
     def _diff_load(self) -> tuple:
-        """The Loaded the view is handed for this PR: its URL and commits,
-        and whether pictures render — a new push or a flipped setting is
-        news for an image's preview, a reload of the same reply is not."""
+        """The Loaded the view is handed for this PR: its URL, commits and
+        head repository (where an image's blobs come from), and whether
+        pictures render — a new push or a flipped setting is news for an
+        image's preview, a reload of the same reply is not. Opaque to the
+        view (see DiffView.review)."""
         detail = self._detail
         return (
             "pr",
             self._pr.url,
             detail.base_oid if detail is not None else "",
             detail.head_oid if detail is not None else "",
+            detail.head_repository if detail is not None else "",
             self._inline_images,
         )
 
@@ -1174,21 +1178,25 @@ class PrViewPage(Adw.Bin):
                 slots.clear()
         self._pr_files = {f.path: f for f in detail.files}
         files = prdiff.diff_files(detail.files)
+        seen = self._seen_paths
+
+        def defer(file) -> bool:
+            # A long patch starts folded with its hunks unbuilt, as it always
+            # did here: building it up front would stall the main loop, and
+            # the PR's other files shouldn't sit thousands of lines away.
+            # Only the first time the file shows: after that its section is
+            # kept, folded or not as the reader left it.
+            return file.path not in seen and sum(len(h.lines) for h in file.hunks) > _LARGE_PATCH_LINES
+
         self._diffview.load(
             files,
             self._diff_load(),
             None,
             repo=self._pr.repository,
             image_previewer=self._image_preview,
+            defer=defer,
         )
-        for file in files:
-            if file.path in self._seen_paths:
-                continue
-            self._seen_paths.add(file.path)
-            # A long patch starts folded, as it always did here: the PR's
-            # other files shouldn't be a scroll of thousands of lines away.
-            if sum(len(h.lines) for h in file.hunks) > _LARGE_PATCH_LINES:
-                self._diffview.fold_file(file.path, True)
+        seen.update(file.path for file in files)
         if files:
             self._files_stack.set_visible_child_name("diff")
         else:

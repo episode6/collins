@@ -55,7 +55,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import e2e_service  # noqa: E402
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from collins import i18n, prdetail, prview  # noqa: E402
 from collins.app import apply_gtk_settings  # noqa: E402
@@ -393,13 +393,67 @@ def step_file_changed() -> bool:
     check("…its changed hunk rebuilt", serials["collins/b.py"] != state["serials"]["collins/b.py"], serials)
     check("…the note on it dropped with it", view.note_rows("collins/b.py", 0) == [])
     check("…the other file's hunks kept", serials["collins/a.py"] == state["serials"]["collins/a.py"])
-    # Last, since the menu pops up on the next turn and takes the keyboard.
-    labels = view.context_menu_labels("collins/a.py", 0, 0)
-    check("a right-click offers Copy and Add note alone", labels == ["Copy", "Add note"], labels)
     rows = page._list_slots.widgets
     check("…its list row new", rows[1] is not before["list"][1])
     check("…the other row kept", rows[0] is before["list"][0])
     check("…in order", [label_text(r) for r in rows] == ["collins/a.py", "collins/b.py"])
+    # The keyboard in a thread's reply box under a file: the diff's bare-letter
+    # chords and its Escape go quiet, or `c` and `.` never reach the reply. (A
+    # real key press can't be made in-process under GTK 4: the gate is read.)
+    page._stack.set_visible_child_name("files")  # the reader is on the Files tab
+    return later(step_files_shown, 150)
+
+
+def step_files_shown() -> bool:
+    page = state["page"]
+    view = page.diff_view
+    check("the diff's chords are live in the diff", view.chords_live)
+    view.select_lines("collins/a.py", 0, 0, 1)
+    twin = page.file_thread_cards("collins/a.py")[0]
+    if not twin._reveal.get_reveal_child():
+        twin._on_reply_toggled()
+    twin._text.grab_focus()
+    return later(step_footer_keys, 150)
+
+
+def step_footer_keys() -> bool:
+    page, win = state["page"], state["win"]
+    view = page.diff_view
+    twin = page.file_thread_cards("collins/a.py")[0]
+    check("the reply box under the file has the keyboard", win.get_focus() is twin._text,
+          type(win.get_focus()).__name__)
+    check("…and the chords are off", not view.chords_live)
+    check(
+        "…and Escape passes to it, the diff's selection kept",
+        view._on_key_pressed(None, Gdk.KEY_Escape, 0, 0) is False and view.has_selection(),
+    )
+    view.select_lines("collins/b.py", 0, 0, 0)  # the keyboard back in the diff
+    return later(step_chords_back, 150)
+
+
+def step_chords_back() -> bool:
+    page = state["page"]
+    check("back in the diff, the chords are live again", page.diff_view.chords_live)
+    # A long file lands: folded, its hunk views not built until it is asked for.
+    big = "@@ -1,1 +1,2101 @@\n context\n" + "".join(f"+line {i}\n" for i in range(2100))
+    files = (*page._detail.files, prdetail.PrFile(path="collins/big.py", additions=2100, deletions=0,
+                                                   patch=big))
+    return land(replace(page._detail, files=files), step_big_file)
+
+
+def step_big_file() -> bool:
+    page = state["page"]
+    view = page.diff_view
+    check("a long file lands folded", view.file_folded("collins/big.py") is True)
+    check("…its hunks not built", view.file_deferred("collins/big.py") and view.hunk_serials("collins/big.py") == [])
+    row = page._list_slots.widgets[2]
+    page._on_file_row(page._file_list, row)
+    check("its list row unfolds it", view.file_folded("collins/big.py") is False)
+    check("…building its hunk", not view.file_deferred("collins/big.py")
+          and len(view.hunk_serials("collins/big.py")) == 1)
+    # Last, since the menu pops up on the next turn and takes the keyboard.
+    labels = view.context_menu_labels("collins/a.py", 0, 0)
+    check("a right-click offers Copy and Add note alone", labels == ["Copy", "Add note"], labels)
     return done()
 
 
