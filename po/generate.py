@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-13. Full change history: git log for this file.
+# fork. Last modified: 2026-11-30. Full change history: git log for this file.
 """Generate per-language .po files and compile .mo into the package.
 
 Run from the repo root:  python3 po/generate.py
@@ -203,8 +203,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Archiving a session that is still running also closes its tab":
             "A még futó munkamenet archiválása a lapját is bezárja",
         "When quitting with running sessions": "Kilépéskor futó munkamenetekkel",
-        "Closing a window while agent sessions are still running":
-            "Ablak bezárása, miközben ügynök-munkamenetek még futnak",
         "Archive on claude.ai too": "Archiválás a claude.ai-n is",
         "A session that also appears on claude.ai is archived and restored "
         "there along with the toggle here; best-effort, archiving locally "
@@ -321,21 +319,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Continuing the previous session — earlier messages aren't shown here.":
             "A korábbi munkamenet folytatása — a régebbi üzenetek itt nem jelennek meg.",
         "Exit session and close tab": "Kilépés a munkamenetből és a lap bezárása",
-        "Background session and close tab": "Munkamenet a háttérbe és a lap bezárása",
         "Exit Session": "Kilépés a munkamenetből",
-        "Exit Sessions": "Kilépés a munkamenetekből",
-        "Background Session": "Munkamenet a háttérbe",
-        "Background Sessions": "Munkamenetek a háttérbe",
-        "Backgrounding instead keeps the agent running detached — reopen the "
-        "session later to re-attach.":
-            "A háttérbe küldéssel az ügynök leválasztva tovább fut — a munkamenet "
-            "későbbi megnyitásával újra csatlakozhatsz.",
-        "Agents are asked to exit cleanly first; other running commands will be "
-        "terminated. Backgrounding instead keeps the agents running detached — "
-        "reopen a session later to re-attach.":
-            "Az ügynököket először tiszta kilépésre kérjük; a többi futó parancs "
-            "leáll. A háttérbe küldéssel az ügynökök leválasztva tovább futnak — "
-            "egy munkamenet későbbi megnyitásával újra csatlakozhatsz.",
         "No session open": "Nincs megnyitott munkamenet",
         "Pick a session from the sidebar, or start a new one.":
             "Válassz egy munkamenetet az oldalsávból, vagy indíts egy újat.",
@@ -436,8 +420,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Right-click to open on GitHub": "Jobb kattintás a GitHubon való megnyitáshoz",
         "Open on GitHub": "Megnyitás GitHubon",
         "Git pull failed": "A git pull sikertelen",
-        "git was not found on PATH.": "A git nem található a PATH-on.",
-        "git exited with status {code}": "A git {code} státuszkóddal lépett ki",
         "Pulled {project} — {summary}": "{project} frissítve — {summary}",
         "Pulled {project}": "{project} frissítve",
         "Checkout {branch}": "{branch} ág kivétele",
@@ -1360,8 +1342,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Piszkozat elvetése és a lap bezárása',
         'Discard draft':
             'Piszkozat elvetése',
-        'Backgrounding is unavailable until this session is registered and any handoff in progress finishes':
-            'A háttérbe küldés nem érhető el, amíg ez a munkamenet nincs regisztrálva, és a folyamatban lévő átadás be nem fejeződik',
         'This session has no tab open.':
             'Ennek a munkamenetnek nincs nyitott lapja.',
         'Delete archived sessions…':
@@ -1474,22 +1454,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Az Anthropic nem érhető el — továbbra is a(z) {when} lekért lista látható',
         '{count} models, updated {when}':
             '{count} modell, frissítve {when}',
-        'Waiting for this session to be registered — backgrounding it now would leave the agent with no way back to it':
-            'Várakozás a munkamenet regisztrálására — ha most háttérbe kerülne, az ügynöknek nem lenne útja vissza hozzá',
-        'Another session is still being handed to the background — one at a time':
-            'Egy másik munkamenet átadása a háttérnek még tart — egyszerre csak egy',
         'New chat (scratch folder)':
             'Új csevegés (ideiglenes mappa)',
-        'Close window with {n} active session(s)?':
-            'Bezárja az ablakot {n} aktív munkamenettel?',
-        'Agents are asked to exit cleanly first; other running commands will be terminated.':
-            'Az ügynököket először tiszta kilépésre kérjük; a többi futó parancs leáll.',
-        'Backgrounding sessions…':
-            'Munkamenetek háttérbe küldése…',
-        'Quit Now':
-            'Kilépés most',
-        'Handing each session to a background agent, one at a time, so every one is paired with the agent it becomes. {done} of {total} done.':
-            'Minden munkamenet átadása egy-egy háttérügynöknek, egyenként, hogy mindegyik azzal az ügynökkel párosuljon, amellyé válik. {done} / {total} kész.',
         'New session in {project} (no worktree)':
             'Új munkamenet itt: {project} (munkafa nélkül)',
         'New session in {project} (in a worktree)':
@@ -1514,10 +1480,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Az ügynököt először tiszta kilépésre kérjük.',
         "A command is still running in this tab's terminal panel and will be terminated.":
             'A lap terminálpaneljén még fut egy parancs, amely le lesz állítva.',
-        "Backgrounding isn't available yet: this session hasn't been registered, so a detached agent would have no way back to it.":
-            'A háttérbe küldés még nem érhető el: ez a munkamenet nincs regisztrálva, így a leválasztott ügynöknek nem lenne útja vissza hozzá.',
-        "Backgrounding isn't available right now: another session is still being handed to the background.":
-            'A háttérbe küldés most nem érhető el: egy másik munkamenet átadása a háttérnek még tart.',
         'No matching agent':
             'Nincs egyező ügynök',
         'No background agent matches this session — either its agent is gone, or more than one candidate matched and guessing would link the wrong one. The transcript itself is intact.':
@@ -2138,8 +2100,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Egy fájl útban van: az útvonal egy része nem mappa',
         'A new folder, cloned from {origin} with {tool}':
             'Új mappa, klónozva innen: {origin}, ezzel: {tool}',
-        "A sandboxed session can't be backgrounded — the CLI's daemon would run it outside the sandbox":
-            'Homokozós munkamenet nem küldhető a háttérbe — a CLI démonja a homokozón kívül futtatná',
         'Add project → Clone repository starts in {folder}':
             'Projekt hozzáadása → Tároló klónozása itt kezd: {folder}',
         'Allow a directory':
@@ -2426,6 +2386,362 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'A(z) {side} oldalon nincsenek ezek: {listed}: a feloldás eltávolítja őket a munkafából és az indexből (`git rm`).',
         "~/.claude settings, skills, commands, agents and CLAUDE.md, the repository's git hooks, ~/.local/bin. Needed for /model and /effort to persist inside and for a symlinked settings.json; what is written there runs in every session":
             'A ~/.claude beállításai, skilljei, parancsai, ügynökei és CLAUDE.md fájlja, a tároló git hookjai, ~/.local/bin. Szükséges ahhoz, hogy a /model és az /effort megmaradjon odabent, és egy szimbolikus linkkel mutatott settings.json-hoz; ami oda íródik, minden munkamenetben lefut',
+        'Connect to a saved connection by name ("local" for this computer)':
+            'Csatlakozás egy mentett kapcsolathoz név szerint („local” ehhez a számítógéphez)',
+        'Could not connect to {name}':
+            'Nem sikerült csatlakozni: {name}',
+        '{detail}\n\nConnect to the Collins service on this computer instead?':
+            '{detail}\n\nCsatlakozik inkább a Collins szolgáltatáshoz ezen a számítógépen?',
+        'Connect to This Computer':
+            'Csatlakozás ehhez a számítógéphez',
+        'Could not connect to {name}: {detail}':
+            'Nem sikerült csatlakozni: {name}: {detail}',
+        '“{name}” contains unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
+            'A(z) „{name}” mentetlen módosításokat tartalmaz, és a szolgáltatás, amelyhez tartozik, nincs csatlakoztatva: innen nem menthetők.',
+        '{n} files contain unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
+            '{n} fájl mentetlen módosításokat tartalmaz, és a szolgáltatás, amelyhez tartoznak, nincs csatlakoztatva: innen nem menthetők.',
+        'Discard unsaved changes?':
+            'Elveti a mentetlen módosításokat?',
+        'Discard Changes':
+            'Módosítások elvetése',
+        'Switching to this computer':
+            'Váltás erre a számítógépre',
+        'Switching to {name}':
+            'Váltás erre: {name}',
+        'No connection is named {name}':
+            'Nincs ilyen nevű kapcsolat: {name}',
+        'Collins and its service speak different protocols':
+            'A Collins és a szolgáltatása eltérő protokollt beszél',
+        'The Collins service speaks protocol {service} and this Collins speaks protocol {client}. Restarting the service starts the one this Collins came with; every session it runs ends, and resumes when it is reopened.':
+            'A Collins szolgáltatás a(z) {service} protokollt beszéli, ez a Collins a(z) {client} protokollt. A szolgáltatás újraindítása azt indítja el, amellyel ez a Collins érkezett; minden általa futtatott munkamenet véget ér, és újranyitáskor folytatódik.',
+        'The Collins service speaks protocol {service} and this Collins speaks protocol {client}. The service is newer: upgrade Collins to use it.':
+            'A Collins szolgáltatás a(z) {service} protokollt beszéli, ez a Collins a(z) {client} protokollt. A szolgáltatás újabb: a használatához frissítse a Collinst.',
+        'Restart Service':
+            'Szolgáltatás újraindítása',
+        'The service that started still speaks protocol {service}; upgrade Collins.':
+            'Az elindult szolgáltatás továbbra is a(z) {service} protokollt beszéli; frissítse a Collinst.',
+        "couldn't fetch that file: {reason}":
+            'nem sikerült lekérni a fájlt: {reason}',
+        "only pictures and plain documents open from the service's machine: {path}":
+            'a szolgáltatás gépéről csak képek és egyszerű dokumentumok nyithatók meg: {path}',
+        'This service does not offer that':
+            'Ez a szolgáltatás ezt nem kínálja',
+        'Not connected to the service':
+            'Nincs kapcsolat a szolgáltatással',
+        'The service did not answer.':
+            'A szolgáltatás nem válaszolt.',
+        'That file is too large to show.':
+            'A fájl túl nagy a megjelenítéshez.',
+        'The service refused to read that file.':
+            'A szolgáltatás megtagadta a fájl olvasását.',
+        'Not a file the service can name.':
+            'Nem olyan fájl, amelyet a szolgáltatás meg tud nevezni.',
+        "The service couldn't fetch that image.":
+            'A szolgáltatás nem tudta lekérni a képet.',
+        'The service answered {status}.':
+            'A szolgáltatás válasza: {status}.',
+        'Add to chat failed':
+            'A Hozzáadás a csevegéshez sikertelen',
+        'Type a clone address':
+            'Adjon meg egy klónozási címet',
+        'Checking {folder} on the service…':
+            '{folder} ellenőrzése a szolgáltatáson…',
+        "Couldn't check the folder first: {reason}":
+            'Nem sikerült előbb ellenőrizni a mappát: {reason}',
+        'The clone failed':
+            'A klónozás sikertelen',
+        'This service does not take dropped files':
+            'Ez a szolgáltatás nem fogad ejtett fájlokat',
+        "couldn't send a dropped file: {reason}":
+            'nem sikerült elküldeni egy ejtett fájlt: {reason}',
+        'Connections':
+            'Kapcsolatok',
+        'Connect':
+            'Csatlakozás',
+        'Services':
+            'Szolgáltatások',
+        'The Collins service this window shows. Switching detaches every tab; the sessions keep running where they are.':
+            'Az a Collins szolgáltatás, amelyet ez az ablak mutat. A váltás minden lapot leválaszt; a munkamenetek ott futnak tovább, ahol vannak.',
+        'Add ssh connection':
+            'ssh-kapcsolat hozzáadása',
+        "ssh runs in batch mode: the key must be in your ssh agent or need no passphrase, and the host must already be in known_hosts. On the host, collins-service must be on the login shell's PATH.":
+            'Az ssh kötegelt módban fut: a kulcsnak az ssh-ügynökben kell lennie, vagy jelmondat nélkülinek kell lennie, és a gépnek már szerepelnie kell a known_hosts fájlban. A gépen a collins-service-nek a bejelentkezési shell PATH-ján kell lennie.',
+        'Name':
+            'Név',
+        'user@host[:port]':
+            'user@host[:port]',
+        'Discovery command':
+            'Felderítő parancs',
+        "A program and its arguments, run on the host with exec; prints the socket's path":
+            'Egy program és argumentumai, a gépen exec-kel futtatva; kiírja a socket elérési útját',
+        'Advanced':
+            'Speciális',
+        'Test':
+            'Próba',
+        'Add':
+            'Hozzáadás',
+        'This computer':
+            'Ez a számítógép',
+        'The Collins service on this machine':
+            'A Collins szolgáltatás ezen a gépen',
+        'Connected':
+            'Csatlakozva',
+        'Enter the host as user@host or user@host:port.':
+            'Adja meg a gépet user@host vagy user@host:port alakban.',
+        'Give the connection a name.':
+            'Adjon nevet a kapcsolatnak.',
+        'A connection named {name} exists already.':
+            'Már létezik {name} nevű kapcsolat.',
+        'The discovery command must be a program and its arguments, on one line of plain text.':
+            'A felderítő parancsnak egy programnak és argumentumainak kell lennie, egyetlen sorban, egyszerű szövegként.',
+        'Connecting to {target}…':
+            'Csatlakozás: {target}…',
+        'A service answers at {path}':
+            'Szolgáltatás válaszol itt: {path}',
+        'No more connections can be added.':
+            'Több kapcsolat nem adható hozzá.',
+        'Added {name}.':
+            'Hozzáadva: {name}.',
+        'The Collins service is running unmanaged: its systemd unit failed. See journalctl --user -u collins-service.service':
+            'A Collins szolgáltatás felügyelet nélkül fut: a systemd egysége meghiúsult. Lásd: journalctl --user -u collins-service.service',
+        'The service refused the subscription':
+            'A szolgáltatás elutasította a feliratkozást',
+        "Couldn't paste: {message}":
+            'Nem sikerült beilleszteni: {message}',
+        '{name} is outside every project the service knows.':
+            'A(z) „{name}” kívül esik minden projekten, amelyet a szolgáltatás ismer.',
+        '{name} is still loading.':
+            'A(z) „{name}” még töltődik.',
+        '{name} is too large to save from the editor (over {max} characters).':
+            'A(z) „{name}” túl nagy ahhoz, hogy a szerkesztőből menteni lehessen (több mint {max} karakter).',
+        "{name} was saved as UTF-8: its {encoding} encoding couldn't carry the text.":
+            'A(z) „{name}” UTF-8 kódolással lett mentve: a(z) {encoding} kódolás nem tudta hordozni a szöveget.',
+        'git failed: {error}':
+            'a git sikertelen: {error}',
+        'The file changed since the request: reloading':
+            'A fájl a kérés óta megváltozott: újratöltés',
+        'This service has no background jobs':
+            'Ennek a szolgáltatásnak nincsenek háttérfeladatai',
+        'The connection to the service was lost':
+            'Megszakadt a kapcsolat a szolgáltatással',
+        'Type a name for the folder':
+            'Adjon nevet a mappának',
+        'A folder takes a bare name':
+            'A mappanév nem tartalmazhat elérési utat',
+        "A folder on the service's machine":
+            'Mappa a szolgáltatás gépén',
+        'Enclosing folder':
+            'Szülőmappa',
+        'Show hidden folders':
+            'Rejtett mappák megjelenítése',
+        'New folder':
+            'Új mappa',
+        'Type a full path':
+            'Adjon meg teljes elérési utat',
+        "A path on the service's machine starts with / or ~":
+            'A szolgáltatás gépén az elérési út / vagy ~ jellel kezdődik',
+        'Listing…':
+            'Listázás…',
+        "Can't list this folder":
+            'Ez a mappa nem listázható',
+        'A link to a folder':
+            'Hivatkozás egy mappára',
+        'Only the first folders are listed':
+            'Csak az első mappák szerepelnek a listában',
+        'No folders here':
+            'Itt nincsenek mappák',
+        'No folder starts with that':
+            'Egy mappa sem kezdődik így',
+        'Home':
+            'Saját mappa',
+        'Folder name':
+            'Mappanév',
+        'Create':
+            'Létrehozás',
+        'List a folder first':
+            'Előbb listázzon egy mappát',
+        'Type a full path: one that starts with / or ~':
+            'Adjon meg teljes elérési utat: / vagy ~ jellel kezdődőt',
+        'There is no folder at {path}':
+            'Nincs mappa itt: {path}',
+        'Choose a folder':
+            'Mappa kiválasztása',
+        "This service can't list its folders. Type the path of one on its machine.":
+            'Ez a szolgáltatás nem tudja listázni a mappáit. Adja meg egy mappa elérési útját a gépén.',
+        'Detach Session':
+            'Munkamenet leválasztása',
+        'Leave Running':
+            'Futva hagyás',
+        'Stop Sessions':
+            'Munkamenetek leállítása',
+        'This device':
+            'Ez az eszköz',
+        'Service':
+            'Szolgáltatás',
+        'The Collins service on {host}':
+            'A Collins szolgáltatás itt: {host}',
+        'The Collins service':
+            'A Collins szolgáltatás',
+        'Served by {name}':
+            'Kiszolgáló: {name}',
+        'Closing a window while agent sessions are still running. Leave Running quits and the sessions keep working in the Collins service':
+            'Ablak bezárása, miközben ügynök-munkamenetek még futnak. A Futva hagyás kilép, a munkamenetek pedig tovább dolgoznak a Collins szolgáltatásban',
+        'Notification command':
+            'Értesítési parancs',
+        'Send test':
+            'Próba küldése',
+        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell would split it but run without one; it gets 10 seconds":
+            'A szolgáltatás gépén fut egy üzenetnél vagy befejezett futtatásnál, ha nincs csatlakoztatva Collins-ablak. Az értesítés a COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION és _PROJECT változókban van. A parancsot úgy bontja fel, ahogy egy shell tenné, de shell nélkül futtatja; 10 másodperce van',
+        'Exit status {status}':
+            'Kilépési kód: {status}',
+        'Use this size':
+            'E méret használata',
+        'A command is running in a terminal panel':
+            'Egy terminálpanelen parancs fut',
+        '1 session keeps running in the Collins service':
+            '1 munkamenet tovább fut a Collins szolgáltatásban',
+        '{n} sessions keep running in the Collins service':
+            '{n} munkamenet tovább fut a Collins szolgáltatásban',
+        'This window closes and its agents keep working; their tabs come back the next time Collins opens. Stop Sessions and Quit asks each agent to exit first.':
+            'Ez az ablak bezárul, az ügynökei pedig tovább dolgoznak; a lapjaik a Collins következő megnyitásakor visszatérnek. A Munkamenetek leállítása és kilépés előbb minden ügynököt kilépésre kér.',
+        'Quit closes Collins and leaves every agent working; the tabs come back the next time Collins opens. Stop Sessions and Quit asks each agent to exit first.':
+            'A Kilépés bezárja a Collinst, és minden ügynököt dolgozni hagy; a lapok a Collins következő megnyitásakor visszatérnek. A Munkamenetek leállítása és kilépés előbb minden ügynököt kilépésre kér.',
+        'The command running in a terminal panel ends either way: panel shells go with their tabs. Only Keep Running keeps it.':
+            'A terminálpanelen futó parancs mindenképp véget ér: a panelek shelljei a lapjaikkal együtt mennek. Csak a Futás folytatása tartja meg.',
+        'Without a status icon, a hidden window comes back by launching Collins again.':
+            'Állapotikon nélkül az elrejtett ablak a Collins újbóli elindításával tér vissza.',
+        "Collins's status icon leaves with the window; the sessions keep running.":
+            'A Collins állapotikonja az ablakkal együtt távozik; a munkamenetek tovább futnak.',
+        'This service predates this window. Restart it to use every feature.':
+            'Ez a szolgáltatás régebbi ennél az ablaknál. Indítsa újra minden funkció használatához.',
+        'Or run {command} where it runs.':
+            'Vagy futtassa ezt ott, ahol fut: {command}',
+        '{n} sessions keep running through the restart, {busy} of them working: the keeper holds their terminals. Each open tab shows its session again once the service is back.':
+            '{n} munkamenet tovább fut az újraindítás alatt, ebből {busy} dolgozik: az őrző tartja a termináljaikat. Minden nyitott lap újra megmutatja a munkamenetét, amint a szolgáltatás visszatér.',
+        '{n} of them were started while the keeper was away: they end with the service and resume.':
+            'Közülük {n} az őrző távollétében indult: ezek a szolgáltatással együtt véget érnek, majd folytatódnak.',
+        '{n} sessions end with it, {busy} of them working. Each open tab resumes its session once the service is back.':
+            '{n} munkamenet véget ér vele, ebből {busy} dolgozik. Minden nyitott lap folytatja a munkamenetét, amint a szolgáltatás visszatér.',
+        'No session is running.':
+            'Nem fut munkamenet.',
+        "The background (/bg) agent keeps running: it is not the service's.":
+            'A háttér- (/bg) ügynök tovább fut: nem a szolgáltatásé.',
+        "The {n} background (/bg) agents keep running: they are not the service's.":
+            'A(z) {n} háttér- (/bg) ügynök tovább fut: nem a szolgáltatáséi.',
+        '{n} sessions are held by a keeper this service cannot take over (an older one, or one it could not read): stop it (systemctl --user stop collins-keeper.service) to go on with a keeper.':
+            '{n} munkamenetet olyan őrző tart, amelyet ez a szolgáltatás nem tud átvenni (egy régebbi, vagy egy, amelyet nem tudott olvasni): állítsa le (systemctl --user stop collins-keeper.service), hogy őrzővel folytassa.',
+        'Collins and its status icon stay while the service restarts.':
+            'A Collins és az állapotikonja megmarad, amíg a szolgáltatás újraindul.',
+        'Collins and {name} speak different protocols':
+            'A Collins és {name} eltérő protokollt beszél',
+        'The service on {name} speaks protocol {service} and this Collins speaks protocol {client}: upgrade Collins on {name}.':
+            'A(z) {name} szolgáltatása a(z) {service} protokollt beszéli, ez a Collins a(z) {client} protokollt: frissítse a Collinst itt: {name}.',
+        'The service on {name} speaks protocol {service} and this Collins speaks protocol {client}: upgrade Collins here.':
+            'A(z) {name} szolgáltatása a(z) {service} protokollt beszéli, ez a Collins a(z) {client} protokollt: frissítse itt a Collinst.',
+        'This service has no files':
+            'Ennek a szolgáltatásnak nincsenek fájljai',
+        'This service has no git':
+            'Ennek a szolgáltatásnak nincs gitje',
+        'The change is too large to send to the service: use git from a shell':
+            'A módosítás túl nagy ahhoz, hogy a szolgáltatásnak el lehessen küldeni: használja a gitet egy shellből',
+        'This service has no pull requests':
+            'Ennek a szolgáltatásnak nincsenek pull requestjei',
+        'Not saved: {reason}':
+            'Nincs mentve: {reason}',
+        'Not saved':
+            'Nincs mentve',
+        'That file is too large to send (over 64 MiB).':
+            'A fájl túl nagy a küldéshez (több mint 64 MiB).',
+        'The service refused the upload ({status}).':
+            'A szolgáltatás elutasította a feltöltést ({status}).',
+        'The service answered the upload with no path.':
+            'A szolgáltatás elérési út nélkül válaszolt a feltöltésre.',
+        "{name} isn't a file":
+            'A(z) „{name}” nem fájl',
+        'Not a transcript Collins reads':
+            'Nem olyan átirat, amelyet a Collins olvas',
+        'This session is running in a keeper this Collins service cannot read':
+            'Ez a munkamenet olyan őrzőben fut, amelyet ez a Collins szolgáltatás nem tud olvasni',
+        'The input box holds more than the composer can carry; it stays in the box':
+            'A beviteli mező többet tartalmaz, mint amennyit az üzenetszerkesztő elbír; a mezőben marad',
+        'fetching the default branch for the new worktree':
+            'az alapértelmezett ág lekérése az új munkafához',
+        "warning: couldn't fetch the default branch ({why}) — the worktree may start from a stale base":
+            'figyelmeztetés: nem sikerült lekérni az alapértelmezett ágat ({why}) — a munkafa elavult alapról indulhat',
+        'Detach session and close tab':
+            'Munkamenet leválasztása és a lap bezárása',
+        'Connect to…':
+            'Csatlakozás…',
+        'Restart service':
+            'Szolgáltatás újraindítása',
+        'Detach':
+            'Leválasztás',
+        'Sized for another device':
+            'Méretezve egy másik eszközhöz',
+        'Sized for {device}':
+            'Méretezve ehhez: {device}',
+        'ssh is not installed on this computer':
+            'Az ssh nincs telepítve ezen a számítógépen',
+        'ssh could not connect to {target}: {detail}':
+            'az ssh nem tudott csatlakozni ide: {target}: {detail}',
+        '{program} failed on {target} (exit {code}): {detail}':
+            'a(z) {program} sikertelen itt: {target} (kilépési kód: {code}): {detail}',
+        'no answer from {target} within {seconds} s':
+            'nincs válasz innen: {target}, {seconds} s alatt',
+        '{program} on {target} printed no socket path':
+            'a(z) {program} itt: {target} nem írt ki socket-útvonalat',
+        "{program} is not on the login shell's PATH on {target}":
+            'a(z) {program} nincs a bejelentkezési shell PATH-ján itt: {target}',
+        'the command never ran on {target}: a login or interactive startup file there (~/.profile, ~/.bash_profile, ~/.bashrc) hands the shell on (exec zsh, tmux)? Set the PATH above that line, or guard it with [ -t 0 ].':
+            'a parancs sosem futott itt: {target}: egy ottani bejelentkezési vagy interaktív indítófájl (~/.profile, ~/.bash_profile, ~/.bashrc) továbbadja a shellt (exec zsh, tmux)? Állítsa be a PATH-t e sor fölött, vagy védje [ -t 0 ] feltétellel.',
+        'exit 127 from the login shell on {target}: is $SHELL installed there?':
+            '127-es kilépési kód a bejelentkezési shelltől itt: {target}: telepítve van ott a $SHELL?',
+        'ssh to {target} ended: {detail}':
+            'az ssh kapcsolat véget ért ({target}): {detail}',
+        'the ssh forward to {target} closed':
+            'az ssh-továbbítás lezárult ({target})',
+        'the ssh forward to {target} ended (exit {code}): {detail}':
+            'az ssh-továbbítás véget ért ({target}, kilépési kód: {code}): {detail}',
+        "ssh runs in batch mode: the key must be in your ssh agent or need no passphrase, and the host's key must already be in known_hosts.":
+            'Az ssh kötegelt módban fut: a kulcsnak az ssh-ügynökben kell lennie, vagy jelmondat nélkülinek kell lennie, és a gép kulcsának már szerepelnie kell a known_hosts fájlban.',
+        'This service has no terminal panel':
+            'Ennek a szolgáltatásnak nincs terminálpanelje',
+        'failed to start shell':
+            'a shell indítása sikertelen',
+        "couldn't save a copy of the dropped image: {reason}":
+            'nem sikerült menteni az ejtett kép másolatát: {reason}',
+        "The agent's input box isn't empty":
+            'Az ügynök beviteli mezője nem üres',
+        "couldn't send the attached file: {reason}":
+            'nem sikerült elküldeni a csatolt fájlt: {reason}',
+        'Open web pages':
+            'Weboldalak megnyitása',
+        "open_in_browser — an http(s) page the agent names, in this device's default browser":
+            'open_in_browser — egy http(s) oldal, amelyet az ügynök megnevez, ennek az eszköznek az alapértelmezett böngészőjében',
+        'Reconnecting to the Collins service':
+            'Újracsatlakozás a Collins szolgáltatáshoz',
+        'Reconnecting to {name}: {detail}':
+            'Újracsatlakozás: {name}: {detail}',
+        'Reconnecting to {name}':
+            'Újracsatlakozás: {name}',
+        '{name} speaks another protocol; nothing is connected':
+            '{name} más protokollt beszél; semmi sincs csatlakoztatva',
+        'Restarting when idle':
+            'Újraindítás tétlenségkor',
+        'Stop Sessions and Quit':
+            'Munkamenetek leállítása és kilépés',
+        "Couldn't check whether this folder is a git checkout. Nothing was started.":
+            'Nem sikerült ellenőrizni, hogy ez a mappa git-munkapéldány-e. Semmi sem indult el.',
+        'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
+            'A leválasztás helyett az ügynök tovább fut a Collins szolgáltatásban — a munkamenet későbbi megnyitásával újracsatlakozhat.',
+        'The Collins service did not answer':
+            'A Collins szolgáltatás nem válaszolt',
+        'Restart When Idle':
+            'Újraindítás tétlenségkor',
+        'Restart Now':
+            'Újraindítás most',
+        'Restart the Collins service?':
+            'Újraindítja a Collins szolgáltatást?',
     },
     "de": {
         'Before you start':
@@ -2613,8 +2929,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Archiving a session that is still running also closes its tab":
             "Das Archivieren einer noch laufenden Sitzung schließt auch ihren Tab",
         "When quitting with running sessions": "Beim Beenden mit laufenden Sitzungen",
-        "Closing a window while agent sessions are still running":
-            "Schließen eines Fensters, während Agenten-Sitzungen noch laufen",
         "Archive on claude.ai too": "Auch auf claude.ai archivieren",
         "A session that also appears on claude.ai is archived and restored "
         "there along with the toggle here; best-effort, archiving locally "
@@ -2732,22 +3046,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Continuing the previous session — earlier messages aren't shown here.":
             "Frühere Sitzung wird fortgesetzt — ältere Nachrichten werden hier nicht angezeigt.",
         "Exit session and close tab": "Sitzung beenden und Tab schließen",
-        "Background session and close tab": "Sitzung in den Hintergrund und Tab schließen",
         "Exit Session": "Sitzung beenden",
-        "Exit Sessions": "Sitzungen beenden",
-        "Background Session": "Sitzung in den Hintergrund",
-        "Background Sessions": "Sitzungen in den Hintergrund",
-        "Backgrounding instead keeps the agent running detached — reopen the "
-        "session later to re-attach.":
-            "Beim Verschieben in den Hintergrund läuft der Agent abgekoppelt "
-            "weiter — öffne die Sitzung später erneut, um dich wieder zu verbinden.",
-        "Agents are asked to exit cleanly first; other running commands will be "
-        "terminated. Backgrounding instead keeps the agents running detached — "
-        "reopen a session later to re-attach.":
-            "Agenten werden zuerst gebeten, sich sauber zu beenden; andere laufende "
-            "Befehle werden abgebrochen. Beim Verschieben in den Hintergrund laufen "
-            "die Agenten abgekoppelt weiter — öffne eine Sitzung später erneut, um "
-            "dich wieder zu verbinden.",
         "No session open": "Keine Sitzung geöffnet",
         "Pick a session from the sidebar, or start a new one.":
             "Wähle eine Sitzung in der Seitenleiste oder starte eine neue.",
@@ -2851,8 +3150,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Right-click to open on GitHub": "Zum Öffnen auf GitHub rechtsklicken",
         "Open on GitHub": "Auf GitHub öffnen",
         "Git pull failed": "Git pull fehlgeschlagen",
-        "git was not found on PATH.": "git wurde nicht im PATH gefunden.",
-        "git exited with status {code}": "git wurde mit Status {code} beendet",
         "Pulled {project} — {summary}": "{project} aktualisiert — {summary}",
         "Pulled {project}": "{project} aktualisiert",
         "Checkout {branch}": "{branch} auschecken",
@@ -3778,8 +4075,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Entwurf verwerfen und Tab schließen',
         'Discard draft':
             'Entwurf verwerfen',
-        'Backgrounding is unavailable until this session is registered and any handoff in progress finishes':
-            'Das Verschieben in den Hintergrund ist erst möglich, wenn diese Sitzung registriert ist und eine laufende Übergabe abgeschlossen ist',
         'This session has no tab open.':
             'Diese Sitzung hat keinen offenen Tab.',
         'Delete archived sessions…':
@@ -3892,22 +4187,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Anthropic nicht erreichbar — gezeigt wird weiterhin die Liste, abgerufen {when}',
         '{count} models, updated {when}':
             '{count} Modelle, aktualisiert {when}',
-        'Waiting for this session to be registered — backgrounding it now would leave the agent with no way back to it':
-            'Warten, bis diese Sitzung registriert ist — sie jetzt in den Hintergrund zu schicken ließe dem Agenten keinen Weg zurück zu ihr',
-        'Another session is still being handed to the background — one at a time':
-            'Eine andere Sitzung wird noch in den Hintergrund übergeben — eine nach der anderen',
         'New chat (scratch folder)':
             'Neuer Chat (Arbeitsverzeichnis)',
-        'Close window with {n} active session(s)?':
-            'Fenster mit {n} aktiven Sitzung(en) schließen?',
-        'Agents are asked to exit cleanly first; other running commands will be terminated.':
-            'Agenten werden zuerst gebeten, sich sauber zu beenden; andere laufende Befehle werden abgebrochen.',
-        'Backgrounding sessions…':
-            'Sitzungen werden in den Hintergrund verschoben…',
-        'Quit Now':
-            'Jetzt beenden',
-        'Handing each session to a background agent, one at a time, so every one is paired with the agent it becomes. {done} of {total} done.':
-            'Jede Sitzung wird einzeln an einen Hintergrund-Agenten übergeben, damit jede mit dem Agenten gepaart ist, der sie wird. {done} von {total} erledigt.',
         'New session in {project} (no worktree)':
             'Neue Sitzung in {project} (ohne Worktree)',
         'New session in {project} (in a worktree)':
@@ -3932,10 +4213,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Der Agent wird zuerst gebeten, sich sauber zu beenden.',
         "A command is still running in this tab's terminal panel and will be terminated.":
             'Im Terminal-Panel dieses Tabs läuft noch ein Befehl, der beendet wird.',
-        "Backgrounding isn't available yet: this session hasn't been registered, so a detached agent would have no way back to it.":
-            'In den Hintergrund geht noch nicht: Diese Sitzung ist noch nicht registriert, ein abgekoppelter Agent fände also nicht zu ihr zurück.',
-        "Backgrounding isn't available right now: another session is still being handed to the background.":
-            'In den Hintergrund geht gerade nicht: Eine andere Sitzung wird noch in den Hintergrund übergeben.',
         'No matching agent':
             'Kein passender Agent',
         'No background agent matches this session — either its agent is gone, or more than one candidate matched and guessing would link the wrong one. The transcript itself is intact.':
@@ -4556,8 +4833,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Eine Datei steht im Weg: ein Teil dieses Pfads ist kein Ordner',
         'A new folder, cloned from {origin} with {tool}':
             'Ein neuer Ordner, geklont von {origin} mit {tool}',
-        "A sandboxed session can't be backgrounded — the CLI's daemon would run it outside the sandbox":
-            'Eine Sitzung in der Sandbox kann nicht in den Hintergrund geschickt werden — der Daemon der CLI würde sie außerhalb der Sandbox ausführen',
         'Add project → Clone repository starts in {folder}':
             'Projekt hinzufügen → Repository klonen beginnt in {folder}',
         'Allow a directory':
@@ -4844,6 +5119,362 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             '{side} hat keine Version von {listed}: Das Auflösen entfernt sie aus dem Arbeitsverzeichnis und dem Index (`git rm`).',
         "~/.claude settings, skills, commands, agents and CLAUDE.md, the repository's git hooks, ~/.local/bin. Needed for /model and /effort to persist inside and for a symlinked settings.json; what is written there runs in every session":
             '~/.claude-Einstellungen, Skills, Befehle, Agents und CLAUDE.md, die Git-Hooks des Repositorys, ~/.local/bin. Nötig, damit /model und /effort darin bestehen bleiben, und für eine per Symlink verknüpfte settings.json; was dort geschrieben wird, läuft in jeder Sitzung',
+        'Connect to a saved connection by name ("local" for this computer)':
+            'Mit einer gespeicherten Verbindung über ihren Namen verbinden („local“ für diesen Computer)',
+        'Could not connect to {name}':
+            'Verbindung zu {name} fehlgeschlagen',
+        '{detail}\n\nConnect to the Collins service on this computer instead?':
+            '{detail}\n\nStattdessen mit dem Collins-Dienst auf diesem Computer verbinden?',
+        'Connect to This Computer':
+            'Mit diesem Computer verbinden',
+        'Could not connect to {name}: {detail}':
+            'Verbindung zu {name} fehlgeschlagen: {detail}',
+        '“{name}” contains unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
+            '„{name}“ enthält ungespeicherte Änderungen, und der Dienst, zu dem sie gehören, ist nicht verbunden: Sie können hier nicht gespeichert werden.',
+        '{n} files contain unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
+            'Dateien mit ungespeicherten Änderungen: {n}. Der Dienst, zu dem sie gehören, ist nicht verbunden: Sie können hier nicht gespeichert werden.',
+        'Discard unsaved changes?':
+            'Ungespeicherte Änderungen verwerfen?',
+        'Discard Changes':
+            'Änderungen verwerfen',
+        'Switching to this computer':
+            'Wechsel zu diesem Computer',
+        'Switching to {name}':
+            'Wechsel zu {name}',
+        'No connection is named {name}':
+            'Keine Verbindung heißt {name}',
+        'Collins and its service speak different protocols':
+            'Collins und sein Dienst sprechen verschiedene Protokolle',
+        'The Collins service speaks protocol {service} and this Collins speaks protocol {client}. Restarting the service starts the one this Collins came with; every session it runs ends, and resumes when it is reopened.':
+            'Der Collins-Dienst spricht Protokoll {service}, dieses Collins spricht Protokoll {client}. Ein Neustart des Dienstes startet den, der zu diesem Collins gehört; jede Sitzung, die er ausführt, endet und wird beim erneuten Öffnen fortgesetzt.',
+        'The Collins service speaks protocol {service} and this Collins speaks protocol {client}. The service is newer: upgrade Collins to use it.':
+            'Der Collins-Dienst spricht Protokoll {service}, dieses Collins spricht Protokoll {client}. Der Dienst ist neuer: Aktualisieren Sie Collins, um ihn zu nutzen.',
+        'Restart Service':
+            'Dienst neu starten',
+        'The service that started still speaks protocol {service}; upgrade Collins.':
+            'Der gestartete Dienst spricht weiterhin Protokoll {service}; aktualisieren Sie Collins.',
+        "couldn't fetch that file: {reason}":
+            'diese Datei konnte nicht abgerufen werden: {reason}',
+        "only pictures and plain documents open from the service's machine: {path}":
+            'vom Rechner des Dienstes öffnen sich nur Bilder und einfache Dokumente: {path}',
+        'This service does not offer that':
+            'Dieser Dienst bietet das nicht an',
+        'Not connected to the service':
+            'Nicht mit dem Dienst verbunden',
+        'The service did not answer.':
+            'Der Dienst hat nicht geantwortet.',
+        'That file is too large to show.':
+            'Diese Datei ist zu groß zum Anzeigen.',
+        'The service refused to read that file.':
+            'Der Dienst hat das Lesen dieser Datei verweigert.',
+        'Not a file the service can name.':
+            'Keine Datei, die der Dienst benennen kann.',
+        "The service couldn't fetch that image.":
+            'Der Dienst konnte dieses Bild nicht abrufen.',
+        'The service answered {status}.':
+            'Der Dienst antwortete mit {status}.',
+        'Add to chat failed':
+            'Zum Chat hinzufügen fehlgeschlagen',
+        'Type a clone address':
+            'Eine Klon-Adresse eingeben',
+        'Checking {folder} on the service…':
+            '{folder} wird auf dem Dienst geprüft…',
+        "Couldn't check the folder first: {reason}":
+            'Der Ordner konnte vorher nicht geprüft werden: {reason}',
+        'The clone failed':
+            'Das Klonen ist fehlgeschlagen',
+        'This service does not take dropped files':
+            'Dieser Dienst nimmt keine abgelegten Dateien an',
+        "couldn't send a dropped file: {reason}":
+            'eine abgelegte Datei konnte nicht gesendet werden: {reason}',
+        'Connections':
+            'Verbindungen',
+        'Connect':
+            'Verbinden',
+        'Services':
+            'Dienste',
+        'The Collins service this window shows. Switching detaches every tab; the sessions keep running where they are.':
+            'Der Collins-Dienst, den dieses Fenster zeigt. Ein Wechsel koppelt jeden Tab ab; die Sitzungen laufen weiter, wo sie sind.',
+        'Add ssh connection':
+            'ssh-Verbindung hinzufügen',
+        "ssh runs in batch mode: the key must be in your ssh agent or need no passphrase, and the host must already be in known_hosts. On the host, collins-service must be on the login shell's PATH.":
+            'ssh läuft im Batch-Modus: Der Schlüssel muss in Ihrem ssh-Agenten liegen oder ohne Passphrase auskommen, und der Host muss bereits in known_hosts stehen. Auf dem Host muss collins-service im PATH der Login-Shell liegen.',
+        'Name':
+            'Name',
+        'user@host[:port]':
+            'user@host[:port]',
+        'Discovery command':
+            'Suchbefehl',
+        "A program and its arguments, run on the host with exec; prints the socket's path":
+            'Ein Programm mit seinen Argumenten, auf dem Host mit exec ausgeführt; gibt den Pfad des Sockets aus',
+        'Advanced':
+            'Erweitert',
+        'Test':
+            'Testen',
+        'Add':
+            'Hinzufügen',
+        'This computer':
+            'Dieser Computer',
+        'The Collins service on this machine':
+            'Der Collins-Dienst auf diesem Rechner',
+        'Connected':
+            'Verbunden',
+        'Enter the host as user@host or user@host:port.':
+            'Den Host als user@host oder user@host:port eingeben.',
+        'Give the connection a name.':
+            'Geben Sie der Verbindung einen Namen.',
+        'A connection named {name} exists already.':
+            'Eine Verbindung namens {name} existiert bereits.',
+        'The discovery command must be a program and its arguments, on one line of plain text.':
+            'Der Suchbefehl muss ein Programm mit seinen Argumenten sein, in einer Zeile einfachen Texts.',
+        'Connecting to {target}…':
+            'Verbinde mit {target}…',
+        'A service answers at {path}':
+            'Ein Dienst antwortet unter {path}',
+        'No more connections can be added.':
+            'Es können keine weiteren Verbindungen hinzugefügt werden.',
+        'Added {name}.':
+            '{name} hinzugefügt.',
+        'The Collins service is running unmanaged: its systemd unit failed. See journalctl --user -u collins-service.service':
+            'Der Collins-Dienst läuft unverwaltet: Seine systemd-Unit ist fehlgeschlagen. Siehe journalctl --user -u collins-service.service',
+        'The service refused the subscription':
+            'Der Dienst hat das Abonnement verweigert',
+        "Couldn't paste: {message}":
+            'Einfügen fehlgeschlagen: {message}',
+        '{name} is outside every project the service knows.':
+            '„{name}“ liegt außerhalb aller Projekte, die der Dienst kennt.',
+        '{name} is still loading.':
+            '„{name}“ wird noch geladen.',
+        '{name} is too large to save from the editor (over {max} characters).':
+            '„{name}“ ist zu groß, um aus dem Editor gespeichert zu werden (über {max} Zeichen).',
+        "{name} was saved as UTF-8: its {encoding} encoding couldn't carry the text.":
+            '„{name}“ wurde als UTF-8 gespeichert: Seine Kodierung {encoding} konnte den Text nicht abbilden.',
+        'git failed: {error}':
+            'git ist fehlgeschlagen: {error}',
+        'The file changed since the request: reloading':
+            'Die Datei hat sich seit der Anfrage geändert: wird neu geladen',
+        'This service has no background jobs':
+            'Dieser Dienst hat keine Hintergrundaufträge',
+        'The connection to the service was lost':
+            'Die Verbindung zum Dienst ist abgebrochen',
+        'Type a name for the folder':
+            'Einen Namen für den Ordner eingeben',
+        'A folder takes a bare name':
+            'Ein Ordner braucht einen bloßen Namen',
+        "A folder on the service's machine":
+            'Ein Ordner auf dem Rechner des Dienstes',
+        'Enclosing folder':
+            'Übergeordneter Ordner',
+        'Show hidden folders':
+            'Versteckte Ordner anzeigen',
+        'New folder':
+            'Neuer Ordner',
+        'Type a full path':
+            'Einen vollständigen Pfad eingeben',
+        "A path on the service's machine starts with / or ~":
+            'Ein Pfad auf dem Rechner des Dienstes beginnt mit / oder ~',
+        'Listing…':
+            'Wird aufgelistet…',
+        "Can't list this folder":
+            'Dieser Ordner kann nicht aufgelistet werden',
+        'A link to a folder':
+            'Ein Link auf einen Ordner',
+        'Only the first folders are listed':
+            'Nur die ersten Ordner werden aufgelistet',
+        'No folders here':
+            'Keine Ordner hier',
+        'No folder starts with that':
+            'Kein Ordner beginnt damit',
+        'Home':
+            'Persönlicher Ordner',
+        'Folder name':
+            'Ordnername',
+        'Create':
+            'Erstellen',
+        'List a folder first':
+            'Zuerst einen Ordner auflisten',
+        'Type a full path: one that starts with / or ~':
+            'Einen vollständigen Pfad eingeben: einen, der mit / oder ~ beginnt',
+        'There is no folder at {path}':
+            'Unter {path} gibt es keinen Ordner',
+        'Choose a folder':
+            'Einen Ordner wählen',
+        "This service can't list its folders. Type the path of one on its machine.":
+            'Dieser Dienst kann seine Ordner nicht auflisten. Geben Sie den Pfad eines Ordners auf seinem Rechner ein.',
+        'Detach Session':
+            'Sitzung abkoppeln',
+        'Leave Running':
+            'Laufen lassen',
+        'Stop Sessions':
+            'Sitzungen stoppen',
+        'This device':
+            'Dieses Gerät',
+        'Service':
+            'Dienst',
+        'The Collins service on {host}':
+            'Der Collins-Dienst auf {host}',
+        'The Collins service':
+            'Der Collins-Dienst',
+        'Served by {name}':
+            'Bereitgestellt von {name}',
+        'Closing a window while agent sessions are still running. Leave Running quits and the sessions keep working in the Collins service':
+            'Schließen eines Fensters, während Agenten-Sitzungen noch laufen. „Laufen lassen“ beendet und die Sitzungen arbeiten im Collins-Dienst weiter',
+        'Notification command':
+            'Benachrichtigungsbefehl',
+        'Send test':
+            'Test senden',
+        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell would split it but run without one; it gets 10 seconds":
+            'Läuft auf dem Rechner des Dienstes bei einer Nachricht oder einem beendeten Lauf, wenn kein Collins-Fenster verbunden ist. Die Benachrichtigung steht in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION und _PROJECT. Der Befehl wird wie von einer Shell zerlegt, aber ohne eine ausgeführt; er hat 10 Sekunden',
+        'Exit status {status}':
+            'Exit-Status {status}',
+        'Use this size':
+            'Diese Größe nutzen',
+        'A command is running in a terminal panel':
+            'In einem Terminal-Panel läuft ein Befehl',
+        '1 session keeps running in the Collins service':
+            '1 Sitzung läuft im Collins-Dienst weiter',
+        '{n} sessions keep running in the Collins service':
+            'Sitzungen, die im Collins-Dienst weiterlaufen: {n}',
+        'This window closes and its agents keep working; their tabs come back the next time Collins opens. Stop Sessions and Quit asks each agent to exit first.':
+            'Dieses Fenster schließt sich und seine Agenten arbeiten weiter; ihre Tabs kommen beim nächsten Öffnen von Collins zurück. „Sitzungen stoppen und beenden“ bittet zuerst jeden Agenten, sich zu beenden.',
+        'Quit closes Collins and leaves every agent working; the tabs come back the next time Collins opens. Stop Sessions and Quit asks each agent to exit first.':
+            '„Beenden“ schließt Collins und lässt jeden Agenten weiterarbeiten; die Tabs kommen beim nächsten Öffnen von Collins zurück. „Sitzungen stoppen und beenden“ bittet zuerst jeden Agenten, sich zu beenden.',
+        'The command running in a terminal panel ends either way: panel shells go with their tabs. Only Keep Running keeps it.':
+            'Der Befehl im Terminal-Panel endet so oder so: Panel-Shells gehen mit ihren Tabs. Nur „Weiterlaufen lassen“ erhält ihn.',
+        'Without a status icon, a hidden window comes back by launching Collins again.':
+            'Ohne Statussymbol kommt ein ausgeblendetes Fenster durch einen erneuten Start von Collins zurück.',
+        "Collins's status icon leaves with the window; the sessions keep running.":
+            'Das Statussymbol von Collins verschwindet mit dem Fenster; die Sitzungen laufen weiter.',
+        'This service predates this window. Restart it to use every feature.':
+            'Dieser Dienst ist älter als dieses Fenster. Starten Sie ihn neu, um alle Funktionen zu nutzen.',
+        'Or run {command} where it runs.':
+            'Oder führen Sie {command} dort aus, wo er läuft.',
+        '{n} sessions keep running through the restart, {busy} of them working: the keeper holds their terminals. Each open tab shows its session again once the service is back.':
+            'Sitzungen, die den Neustart überdauern: {n}, davon arbeitend: {busy}. Der Keeper hält ihre Terminals. Jeder offene Tab zeigt seine Sitzung wieder, sobald der Dienst zurück ist.',
+        '{n} of them were started while the keeper was away: they end with the service and resume.':
+            'Davon ohne Keeper gestartet: {n}. Sie enden mit dem Dienst und werden fortgesetzt.',
+        '{n} sessions end with it, {busy} of them working. Each open tab resumes its session once the service is back.':
+            'Sitzungen, die mit ihm enden: {n}, davon arbeitend: {busy}. Jeder offene Tab setzt seine Sitzung fort, sobald der Dienst zurück ist.',
+        'No session is running.':
+            'Keine Sitzung läuft.',
+        "The background (/bg) agent keeps running: it is not the service's.":
+            'Der Hintergrund-Agent (/bg) läuft weiter: Er gehört nicht dem Dienst.',
+        "The {n} background (/bg) agents keep running: they are not the service's.":
+            'Die Hintergrund-Agenten (/bg) laufen weiter ({n}): Sie gehören nicht dem Dienst.',
+        '{n} sessions are held by a keeper this service cannot take over (an older one, or one it could not read): stop it (systemctl --user stop collins-keeper.service) to go on with a keeper.':
+            'Sitzungen, die ein Keeper hält, den dieser Dienst nicht übernehmen kann (ein älterer oder einer, den er nicht lesen konnte): {n}. Stoppen Sie ihn (systemctl --user stop collins-keeper.service), um mit einem Keeper weiterzumachen.',
+        'Collins and its status icon stay while the service restarts.':
+            'Collins und sein Statussymbol bleiben, während der Dienst neu startet.',
+        'Collins and {name} speak different protocols':
+            'Collins und {name} sprechen verschiedene Protokolle',
+        'The service on {name} speaks protocol {service} and this Collins speaks protocol {client}: upgrade Collins on {name}.':
+            'Der Dienst auf {name} spricht Protokoll {service}, dieses Collins spricht Protokoll {client}: Aktualisieren Sie Collins auf {name}.',
+        'The service on {name} speaks protocol {service} and this Collins speaks protocol {client}: upgrade Collins here.':
+            'Der Dienst auf {name} spricht Protokoll {service}, dieses Collins spricht Protokoll {client}: Aktualisieren Sie Collins hier.',
+        'This service has no files':
+            'Dieser Dienst hat keine Dateien',
+        'This service has no git':
+            'Dieser Dienst hat kein git',
+        'The change is too large to send to the service: use git from a shell':
+            'Die Änderung ist zu groß, um sie an den Dienst zu senden: Verwenden Sie git in einer Shell',
+        'This service has no pull requests':
+            'Dieser Dienst hat keine Pull-Requests',
+        'Not saved: {reason}':
+            'Nicht gespeichert: {reason}',
+        'Not saved':
+            'Nicht gespeichert',
+        'That file is too large to send (over 64 MiB).':
+            'Diese Datei ist zu groß zum Senden (über 64 MiB).',
+        'The service refused the upload ({status}).':
+            'Der Dienst hat den Upload verweigert ({status}).',
+        'The service answered the upload with no path.':
+            'Der Dienst hat den Upload ohne Pfad beantwortet.',
+        "{name} isn't a file":
+            '„{name}“ ist keine Datei',
+        'Not a transcript Collins reads':
+            'Kein Protokoll, das Collins liest',
+        'This session is running in a keeper this Collins service cannot read':
+            'Diese Sitzung läuft in einem Keeper, den dieser Collins-Dienst nicht lesen kann',
+        'The input box holds more than the composer can carry; it stays in the box':
+            'Das Eingabefeld enthält mehr, als der Composer aufnehmen kann; es bleibt im Feld',
+        'fetching the default branch for the new worktree':
+            'Standard-Branch für den neuen Worktree wird abgerufen',
+        "warning: couldn't fetch the default branch ({why}) — the worktree may start from a stale base":
+            'Warnung: Standard-Branch konnte nicht abgerufen werden ({why}) — der Worktree startet womöglich von einer veralteten Basis',
+        'Detach session and close tab':
+            'Sitzung abkoppeln und Tab schließen',
+        'Connect to…':
+            'Verbinden mit…',
+        'Restart service':
+            'Dienst neu starten',
+        'Detach':
+            'Abkoppeln',
+        'Sized for another device':
+            'Für ein anderes Gerät bemessen',
+        'Sized for {device}':
+            'Für {device} bemessen',
+        'ssh is not installed on this computer':
+            'ssh ist auf diesem Computer nicht installiert',
+        'ssh could not connect to {target}: {detail}':
+            'ssh konnte keine Verbindung zu {target} herstellen: {detail}',
+        '{program} failed on {target} (exit {code}): {detail}':
+            '{program} ist auf {target} fehlgeschlagen (Exit {code}): {detail}',
+        'no answer from {target} within {seconds} s':
+            'keine Antwort von {target} innerhalb von {seconds} s',
+        '{program} on {target} printed no socket path':
+            '{program} auf {target} hat keinen Socket-Pfad ausgegeben',
+        "{program} is not on the login shell's PATH on {target}":
+            '{program} liegt auf {target} nicht im PATH der Login-Shell',
+        'the command never ran on {target}: a login or interactive startup file there (~/.profile, ~/.bash_profile, ~/.bashrc) hands the shell on (exec zsh, tmux)? Set the PATH above that line, or guard it with [ -t 0 ].':
+            'der Befehl lief auf {target} nie: Gibt dort eine Login- oder interaktive Startdatei (~/.profile, ~/.bash_profile, ~/.bashrc) die Shell weiter (exec zsh, tmux)? Setzen Sie PATH oberhalb dieser Zeile oder schützen Sie sie mit [ -t 0 ].',
+        'exit 127 from the login shell on {target}: is $SHELL installed there?':
+            'Exit 127 von der Login-Shell auf {target}: Ist $SHELL dort installiert?',
+        'ssh to {target} ended: {detail}':
+            'ssh zu {target} beendet: {detail}',
+        'the ssh forward to {target} closed':
+            'die ssh-Weiterleitung zu {target} wurde geschlossen',
+        'the ssh forward to {target} ended (exit {code}): {detail}':
+            'die ssh-Weiterleitung zu {target} endete (Exit {code}): {detail}',
+        "ssh runs in batch mode: the key must be in your ssh agent or need no passphrase, and the host's key must already be in known_hosts.":
+            'ssh läuft im Batch-Modus: Der Schlüssel muss in Ihrem ssh-Agenten liegen oder ohne Passphrase auskommen, und der Schlüssel des Hosts muss bereits in known_hosts stehen.',
+        'This service has no terminal panel':
+            'Dieser Dienst hat kein Terminal-Panel',
+        'failed to start shell':
+            'Shell konnte nicht gestartet werden',
+        "couldn't save a copy of the dropped image: {reason}":
+            'eine Kopie des abgelegten Bildes konnte nicht gespeichert werden: {reason}',
+        "The agent's input box isn't empty":
+            'Das Eingabefeld des Agenten ist nicht leer',
+        "couldn't send the attached file: {reason}":
+            'die angehängte Datei konnte nicht gesendet werden: {reason}',
+        'Open web pages':
+            'Webseiten öffnen',
+        "open_in_browser — an http(s) page the agent names, in this device's default browser":
+            'open_in_browser — eine vom Agenten genannte http(s)-Seite, im Standardbrowser dieses Geräts',
+        'Reconnecting to the Collins service':
+            'Verbinde erneut mit dem Collins-Dienst',
+        'Reconnecting to {name}: {detail}':
+            'Verbinde erneut mit {name}: {detail}',
+        'Reconnecting to {name}':
+            'Verbinde erneut mit {name}',
+        '{name} speaks another protocol; nothing is connected':
+            '{name} spricht ein anderes Protokoll; nichts ist verbunden',
+        'Restarting when idle':
+            'Neustart bei Leerlauf',
+        'Stop Sessions and Quit':
+            'Sitzungen stoppen und beenden',
+        "Couldn't check whether this folder is a git checkout. Nothing was started.":
+            'Es konnte nicht geprüft werden, ob dieser Ordner ein git-Checkout ist. Nichts wurde gestartet.',
+        'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
+            'Beim Abkoppeln läuft der Agent stattdessen im Collins-Dienst weiter — öffnen Sie die Sitzung später, um sich wieder zu verbinden.',
+        'The Collins service did not answer':
+            'Der Collins-Dienst hat nicht geantwortet',
+        'Restart When Idle':
+            'Bei Leerlauf neu starten',
+        'Restart Now':
+            'Jetzt neu starten',
+        'Restart the Collins service?':
+            'Den Collins-Dienst neu starten?',
     },
     "es": {
         'Before you start':
@@ -5032,8 +5663,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Archiving a session that is still running also closes its tab":
             "Archivar una sesión que sigue en ejecución también cierra su pestaña",
         "When quitting with running sessions": "Al salir con sesiones en ejecución",
-        "Closing a window while agent sessions are still running":
-            "Cerrar una ventana mientras las sesiones del agente siguen en ejecución",
         "Archive on claude.ai too": "Archivar también en claude.ai",
         "A session that also appears on claude.ai is archived and restored "
         "there along with the toggle here; best-effort, archiving locally "
@@ -5151,22 +5780,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Continuing the previous session — earlier messages aren't shown here.":
             "Continuando la sesión anterior: los mensajes anteriores no se muestran aquí.",
         "Exit session and close tab": "Salir de la sesión y cerrar la pestaña",
-        "Background session and close tab": "Sesión a segundo plano y cerrar la pestaña",
         "Exit Session": "Salir de la sesión",
-        "Exit Sessions": "Salir de las sesiones",
-        "Background Session": "Sesión a segundo plano",
-        "Background Sessions": "Sesiones a segundo plano",
-        "Backgrounding instead keeps the agent running detached — reopen the "
-        "session later to re-attach.":
-            "Al pasarla a segundo plano, el agente sigue ejecutándose desacoplado — "
-            "vuelve a abrir la sesión más tarde para reconectarte.",
-        "Agents are asked to exit cleanly first; other running commands will be "
-        "terminated. Backgrounding instead keeps the agents running detached — "
-        "reopen a session later to re-attach.":
-            "Primero se pide a los agentes que salgan limpiamente; los demás comandos "
-            "en ejecución se terminarán. Al pasarlas a segundo plano, los agentes "
-            "siguen ejecutándose desacoplados — vuelve a abrir una sesión más tarde "
-            "para reconectarte.",
         "No session open": "Ninguna sesión abierta",
         "Pick a session from the sidebar, or start a new one.":
             "Elige una sesión en la barra lateral o inicia una nueva.",
@@ -5269,8 +5883,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Right-click to open on GitHub": "Haz clic derecho para abrir en GitHub",
         "Open on GitHub": "Abrir en GitHub",
         "Git pull failed": "Falló git pull",
-        "git was not found on PATH.": "No se encontró git en el PATH.",
-        "git exited with status {code}": "git terminó con estado {code}",
         "Pulled {project} — {summary}": "{project} actualizado — {summary}",
         "Pulled {project}": "{project} actualizado",
         "Checkout {branch}": "Cambiar a {branch}",
@@ -6193,8 +6805,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Descartar el borrador y cerrar la pestaña',
         'Discard draft':
             'Descartar el borrador',
-        'Backgrounding is unavailable until this session is registered and any handoff in progress finishes':
-            'Pasar a segundo plano no está disponible hasta que esta sesión esté registrada y termine cualquier traspaso en curso',
         'This session has no tab open.':
             'Esta sesión no tiene ninguna pestaña abierta.',
         'Delete archived sessions…':
@@ -6307,22 +6917,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'No se pudo contactar con Anthropic — se sigue mostrando la lista obtenida {when}',
         '{count} models, updated {when}':
             '{count} modelos, actualizada {when}',
-        'Waiting for this session to be registered — backgrounding it now would leave the agent with no way back to it':
-            'Esperando a que esta sesión se registre — pasarla ahora a segundo plano dejaría al agente sin camino de vuelta a ella',
-        'Another session is still being handed to the background — one at a time':
-            'Otra sesión aún se está traspasando al segundo plano — de una en una',
         'New chat (scratch folder)':
             'Nuevo chat (carpeta temporal)',
-        'Close window with {n} active session(s)?':
-            '¿Cerrar la ventana con {n} sesión(es) activa(s)?',
-        'Agents are asked to exit cleanly first; other running commands will be terminated.':
-            'Primero se pide a los agentes que salgan limpiamente; los demás comandos en ejecución se terminarán.',
-        'Backgrounding sessions…':
-            'Pasando sesiones a segundo plano…',
-        'Quit Now':
-            'Salir ahora',
-        'Handing each session to a background agent, one at a time, so every one is paired with the agent it becomes. {done} of {total} done.':
-            'Traspasando cada sesión a un agente en segundo plano, de una en una, para que cada una quede emparejada con el agente en que se convierte. {done} de {total} hechas.',
         'New session in {project} (no worktree)':
             'Nueva sesión en {project} (sin worktree)',
         'New session in {project} (in a worktree)':
@@ -6347,10 +6943,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Primero se pide al agente que salga limpiamente.',
         "A command is still running in this tab's terminal panel and will be terminated.":
             'Todavía se está ejecutando un comando en el panel de terminal de esta pestaña y se terminará.',
-        "Backgrounding isn't available yet: this session hasn't been registered, so a detached agent would have no way back to it.":
-            'Pasar a segundo plano aún no está disponible: esta sesión no se ha registrado, así que un agente desacoplado no tendría camino de vuelta a ella.',
-        "Backgrounding isn't available right now: another session is still being handed to the background.":
-            'Pasar a segundo plano no está disponible ahora mismo: otra sesión aún se está traspasando al segundo plano.',
         'No matching agent':
             'Ningún agente coincide',
         'No background agent matches this session — either its agent is gone, or more than one candidate matched and guessing would link the wrong one. The transcript itself is intact.':
@@ -6971,8 +7563,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Un archivo estorba: parte de esa ruta no es una carpeta',
         'A new folder, cloned from {origin} with {tool}':
             'Una carpeta nueva, clonada de {origin} con {tool}',
-        "A sandboxed session can't be backgrounded — the CLI's daemon would run it outside the sandbox":
-            'Una sesión en sandbox no puede pasar a segundo plano: el daemon de la CLI la ejecutaría fuera del sandbox',
         'Add project → Clone repository starts in {folder}':
             'Añadir proyecto → Clonar repositorio empieza en {folder}',
         'Allow a directory':
@@ -7259,6 +7849,362 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             '{side} no tiene versión de {listed}: resolver los elimina del árbol de trabajo y del índice (`git rm`).',
         "~/.claude settings, skills, commands, agents and CLAUDE.md, the repository's git hooks, ~/.local/bin. Needed for /model and /effort to persist inside and for a symlinked settings.json; what is written there runs in every session":
             'Los ajustes, skills, comandos, agentes y CLAUDE.md de ~/.claude, los hooks de git del repositorio, ~/.local/bin. Necesario para que /model y /effort persistan dentro y para un settings.json enlazado simbólicamente; lo que se escribe ahí se ejecuta en todas las sesiones',
+        'Connect to a saved connection by name ("local" for this computer)':
+            'Conectar a una conexión guardada por su nombre ("local" para este equipo)',
+        'Could not connect to {name}':
+            'No se pudo conectar a {name}',
+        '{detail}\n\nConnect to the Collins service on this computer instead?':
+            '{detail}\n\n¿Conectar en su lugar al servicio de Collins de este equipo?',
+        'Connect to This Computer':
+            'Conectar a este equipo',
+        'Could not connect to {name}: {detail}':
+            'No se pudo conectar a {name}: {detail}',
+        '“{name}” contains unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
+            '«{name}» contiene cambios sin guardar y el servicio al que pertenecen no está conectado: no se pueden guardar desde aquí.',
+        '{n} files contain unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
+            '{n} archivos contienen cambios sin guardar y el servicio al que pertenecen no está conectado: no se pueden guardar desde aquí.',
+        'Discard unsaved changes?':
+            '¿Descartar los cambios sin guardar?',
+        'Discard Changes':
+            'Descartar cambios',
+        'Switching to this computer':
+            'Cambiando a este equipo',
+        'Switching to {name}':
+            'Cambiando a {name}',
+        'No connection is named {name}':
+            'Ninguna conexión se llama {name}',
+        'Collins and its service speak different protocols':
+            'Collins y su servicio hablan protocolos distintos',
+        'The Collins service speaks protocol {service} and this Collins speaks protocol {client}. Restarting the service starts the one this Collins came with; every session it runs ends, and resumes when it is reopened.':
+            'El servicio de Collins habla el protocolo {service} y este Collins habla el protocolo {client}. Reiniciar el servicio inicia el que vino con este Collins; cada sesión que ejecuta termina y se reanuda cuando se vuelve a abrir.',
+        'The Collins service speaks protocol {service} and this Collins speaks protocol {client}. The service is newer: upgrade Collins to use it.':
+            'El servicio de Collins habla el protocolo {service} y este Collins habla el protocolo {client}. El servicio es más reciente: actualiza Collins para usarlo.',
+        'Restart Service':
+            'Reiniciar servicio',
+        'The service that started still speaks protocol {service}; upgrade Collins.':
+            'El servicio que se inició sigue hablando el protocolo {service}; actualiza Collins.',
+        "couldn't fetch that file: {reason}":
+            'no se pudo obtener ese archivo: {reason}',
+        "only pictures and plain documents open from the service's machine: {path}":
+            'desde la máquina del servicio solo se abren imágenes y documentos simples: {path}',
+        'This service does not offer that':
+            'Este servicio no ofrece eso',
+        'Not connected to the service':
+            'No hay conexión con el servicio',
+        'The service did not answer.':
+            'El servicio no respondió.',
+        'That file is too large to show.':
+            'Ese archivo es demasiado grande para mostrarlo.',
+        'The service refused to read that file.':
+            'El servicio se negó a leer ese archivo.',
+        'Not a file the service can name.':
+            'No es un archivo que el servicio pueda nombrar.',
+        "The service couldn't fetch that image.":
+            'El servicio no pudo obtener esa imagen.',
+        'The service answered {status}.':
+            'El servicio respondió {status}.',
+        'Add to chat failed':
+            'Falló al añadir al chat',
+        'Type a clone address':
+            'Escribe una dirección de clonado',
+        'Checking {folder} on the service…':
+            'Comprobando {folder} en el servicio…',
+        "Couldn't check the folder first: {reason}":
+            'No se pudo comprobar la carpeta antes: {reason}',
+        'The clone failed':
+            'El clonado falló',
+        'This service does not take dropped files':
+            'Este servicio no acepta archivos soltados',
+        "couldn't send a dropped file: {reason}":
+            'no se pudo enviar un archivo soltado: {reason}',
+        'Connections':
+            'Conexiones',
+        'Connect':
+            'Conectar',
+        'Services':
+            'Servicios',
+        'The Collins service this window shows. Switching detaches every tab; the sessions keep running where they are.':
+            'El servicio de Collins que muestra esta ventana. Cambiar desacopla todas las pestañas; las sesiones siguen en ejecución donde están.',
+        'Add ssh connection':
+            'Añadir conexión ssh',
+        "ssh runs in batch mode: the key must be in your ssh agent or need no passphrase, and the host must already be in known_hosts. On the host, collins-service must be on the login shell's PATH.":
+            'ssh se ejecuta en modo batch: la clave debe estar en tu agente ssh o no necesitar frase de contraseña, y el host ya debe estar en known_hosts. En el host, collins-service debe estar en el PATH de la shell de inicio de sesión.',
+        'Name':
+            'Nombre',
+        'user@host[:port]':
+            'user@host[:port]',
+        'Discovery command':
+            'Comando de descubrimiento',
+        "A program and its arguments, run on the host with exec; prints the socket's path":
+            'Un programa y sus argumentos, ejecutados en el host con exec; imprime la ruta del socket',
+        'Advanced':
+            'Avanzado',
+        'Test':
+            'Probar',
+        'Add':
+            'Añadir',
+        'This computer':
+            'Este equipo',
+        'The Collins service on this machine':
+            'El servicio de Collins de esta máquina',
+        'Connected':
+            'Conectado',
+        'Enter the host as user@host or user@host:port.':
+            'Escribe el host como user@host o user@host:port.',
+        'Give the connection a name.':
+            'Ponle un nombre a la conexión.',
+        'A connection named {name} exists already.':
+            'Ya existe una conexión llamada {name}.',
+        'The discovery command must be a program and its arguments, on one line of plain text.':
+            'El comando de descubrimiento debe ser un programa y sus argumentos, en una línea de texto plano.',
+        'Connecting to {target}…':
+            'Conectando a {target}…',
+        'A service answers at {path}':
+            'Un servicio responde en {path}',
+        'No more connections can be added.':
+            'No se pueden añadir más conexiones.',
+        'Added {name}.':
+            '{name} añadida.',
+        'The Collins service is running unmanaged: its systemd unit failed. See journalctl --user -u collins-service.service':
+            'El servicio de Collins se ejecuta sin gestión: su unidad de systemd falló. Consulta journalctl --user -u collins-service.service',
+        'The service refused the subscription':
+            'El servicio rechazó la suscripción',
+        "Couldn't paste: {message}":
+            'No se pudo pegar: {message}',
+        '{name} is outside every project the service knows.':
+            '«{name}» está fuera de todos los proyectos que conoce el servicio.',
+        '{name} is still loading.':
+            '«{name}» todavía se está cargando.',
+        '{name} is too large to save from the editor (over {max} characters).':
+            '«{name}» es demasiado grande para guardarlo desde el editor (más de {max} caracteres).',
+        "{name} was saved as UTF-8: its {encoding} encoding couldn't carry the text.":
+            '«{name}» se guardó como UTF-8: su codificación {encoding} no podía contener el texto.',
+        'git failed: {error}':
+            'git falló: {error}',
+        'The file changed since the request: reloading':
+            'El archivo cambió desde la solicitud: recargando',
+        'This service has no background jobs':
+            'Este servicio no tiene trabajos en segundo plano',
+        'The connection to the service was lost':
+            'Se perdió la conexión con el servicio',
+        'Type a name for the folder':
+            'Escribe un nombre para la carpeta',
+        'A folder takes a bare name':
+            'Una carpeta lleva un nombre simple',
+        "A folder on the service's machine":
+            'Una carpeta en la máquina del servicio',
+        'Enclosing folder':
+            'Carpeta contenedora',
+        'Show hidden folders':
+            'Mostrar carpetas ocultas',
+        'New folder':
+            'Carpeta nueva',
+        'Type a full path':
+            'Escribe una ruta completa',
+        "A path on the service's machine starts with / or ~":
+            'Una ruta en la máquina del servicio empieza por / o ~',
+        'Listing…':
+            'Listando…',
+        "Can't list this folder":
+            'No se puede listar esta carpeta',
+        'A link to a folder':
+            'Un enlace a una carpeta',
+        'Only the first folders are listed':
+            'Solo se listan las primeras carpetas',
+        'No folders here':
+            'No hay carpetas aquí',
+        'No folder starts with that':
+            'Ninguna carpeta empieza así',
+        'Home':
+            'Inicio',
+        'Folder name':
+            'Nombre de la carpeta',
+        'Create':
+            'Crear',
+        'List a folder first':
+            'Lista primero una carpeta',
+        'Type a full path: one that starts with / or ~':
+            'Escribe una ruta completa: una que empiece por / o ~',
+        'There is no folder at {path}':
+            'No hay ninguna carpeta en {path}',
+        'Choose a folder':
+            'Elige una carpeta',
+        "This service can't list its folders. Type the path of one on its machine.":
+            'Este servicio no puede listar sus carpetas. Escribe la ruta de una en su máquina.',
+        'Detach Session':
+            'Desacoplar sesión',
+        'Leave Running':
+            'Dejar en ejecución',
+        'Stop Sessions':
+            'Detener sesiones',
+        'This device':
+            'Este dispositivo',
+        'Service':
+            'Servicio',
+        'The Collins service on {host}':
+            'El servicio de Collins en {host}',
+        'The Collins service':
+            'El servicio de Collins',
+        'Served by {name}':
+            'Servido por {name}',
+        'Closing a window while agent sessions are still running. Leave Running quits and the sessions keep working in the Collins service':
+            'Cerrar una ventana mientras las sesiones del agente siguen en ejecución. Dejar en ejecución sale y las sesiones siguen trabajando en el servicio de Collins',
+        'Notification command':
+            'Comando de notificación',
+        'Send test':
+            'Enviar prueba',
+        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell would split it but run without one; it gets 10 seconds":
+            'Se ejecuta en la máquina del servicio por un mensaje o una ejecución terminada cuando no hay ninguna ventana de Collins conectada. La notificación está en COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION y _PROJECT. El comando se divide como lo haría una shell, pero se ejecuta sin ella; tiene 10 segundos',
+        'Exit status {status}':
+            'Código de salida {status}',
+        'Use this size':
+            'Usar este tamaño',
+        'A command is running in a terminal panel':
+            'Se está ejecutando un comando en un panel de terminal',
+        '1 session keeps running in the Collins service':
+            '1 sesión sigue en ejecución en el servicio de Collins',
+        '{n} sessions keep running in the Collins service':
+            'Sesiones que siguen en ejecución en el servicio de Collins: {n}',
+        'This window closes and its agents keep working; their tabs come back the next time Collins opens. Stop Sessions and Quit asks each agent to exit first.':
+            'Esta ventana se cierra y sus agentes siguen trabajando; sus pestañas vuelven la próxima vez que se abra Collins. Detener sesiones y salir pide antes a cada agente que salga.',
+        'Quit closes Collins and leaves every agent working; the tabs come back the next time Collins opens. Stop Sessions and Quit asks each agent to exit first.':
+            'Salir cierra Collins y deja trabajando a cada agente; las pestañas vuelven la próxima vez que se abra Collins. Detener sesiones y salir pide antes a cada agente que salga.',
+        'The command running in a terminal panel ends either way: panel shells go with their tabs. Only Keep Running keeps it.':
+            'El comando que se ejecuta en un panel de terminal termina en cualquier caso: las shells del panel se van con sus pestañas. Solo Seguir en ejecución lo conserva.',
+        'Without a status icon, a hidden window comes back by launching Collins again.':
+            'Sin icono de estado, una ventana oculta vuelve al iniciar Collins de nuevo.',
+        "Collins's status icon leaves with the window; the sessions keep running.":
+            'El icono de estado de Collins se va con la ventana; las sesiones siguen en ejecución.',
+        'This service predates this window. Restart it to use every feature.':
+            'Este servicio es anterior a esta ventana. Reinícialo para usar todas las funciones.',
+        'Or run {command} where it runs.':
+            'O ejecuta {command} donde se ejecuta.',
+        '{n} sessions keep running through the restart, {busy} of them working: the keeper holds their terminals. Each open tab shows its session again once the service is back.':
+            'Sesiones que siguen en ejecución durante el reinicio: {n}, {busy} de ellas trabajando; el keeper conserva sus terminales. Cada pestaña abierta vuelve a mostrar su sesión cuando el servicio regresa.',
+        '{n} of them were started while the keeper was away: they end with the service and resume.':
+            '{n} de ellas se iniciaron mientras el keeper no estaba: terminan con el servicio y se reanudan.',
+        '{n} sessions end with it, {busy} of them working. Each open tab resumes its session once the service is back.':
+            'Sesiones que terminan con él: {n}, {busy} de ellas trabajando. Cada pestaña abierta reanuda su sesión cuando el servicio regresa.',
+        'No session is running.':
+            'No hay ninguna sesión en ejecución.',
+        "The background (/bg) agent keeps running: it is not the service's.":
+            'El agente en segundo plano (/bg) sigue en ejecución: no es del servicio.',
+        "The {n} background (/bg) agents keep running: they are not the service's.":
+            'Los agentes en segundo plano (/bg), {n} en total, siguen en ejecución: no son del servicio.',
+        '{n} sessions are held by a keeper this service cannot take over (an older one, or one it could not read): stop it (systemctl --user stop collins-keeper.service) to go on with a keeper.':
+            'Sesiones retenidas por un keeper que este servicio no puede asumir (uno más antiguo o uno que no pudo leer): {n}. Detenlo (systemctl --user stop collins-keeper.service) para continuar con un keeper.',
+        'Collins and its status icon stay while the service restarts.':
+            'Collins y su icono de estado se quedan mientras el servicio se reinicia.',
+        'Collins and {name} speak different protocols':
+            'Collins y {name} hablan protocolos distintos',
+        'The service on {name} speaks protocol {service} and this Collins speaks protocol {client}: upgrade Collins on {name}.':
+            'El servicio de {name} habla el protocolo {service} y este Collins habla el protocolo {client}: actualiza Collins en {name}.',
+        'The service on {name} speaks protocol {service} and this Collins speaks protocol {client}: upgrade Collins here.':
+            'El servicio de {name} habla el protocolo {service} y este Collins habla el protocolo {client}: actualiza Collins aquí.',
+        'This service has no files':
+            'Este servicio no tiene archivos',
+        'This service has no git':
+            'Este servicio no tiene git',
+        'The change is too large to send to the service: use git from a shell':
+            'El cambio es demasiado grande para enviarlo al servicio: usa git desde una shell',
+        'This service has no pull requests':
+            'Este servicio no tiene pull requests',
+        'Not saved: {reason}':
+            'No guardado: {reason}',
+        'Not saved':
+            'No guardado',
+        'That file is too large to send (over 64 MiB).':
+            'Ese archivo es demasiado grande para enviarlo (más de 64 MiB).',
+        'The service refused the upload ({status}).':
+            'El servicio rechazó la subida ({status}).',
+        'The service answered the upload with no path.':
+            'El servicio respondió a la subida sin ninguna ruta.',
+        "{name} isn't a file":
+            '«{name}» no es un archivo',
+        'Not a transcript Collins reads':
+            'No es una transcripción que Collins lea',
+        'This session is running in a keeper this Collins service cannot read':
+            'Esta sesión se ejecuta en un keeper que este servicio de Collins no puede leer',
+        'The input box holds more than the composer can carry; it stays in the box':
+            'El cuadro de entrada contiene más de lo que admite el redactor; se queda en el cuadro',
+        'fetching the default branch for the new worktree':
+            'obteniendo la rama predeterminada para el worktree nuevo',
+        "warning: couldn't fetch the default branch ({why}) — the worktree may start from a stale base":
+            'aviso: no se pudo obtener la rama predeterminada ({why}) — el worktree puede partir de una base desactualizada',
+        'Detach session and close tab':
+            'Desacoplar la sesión y cerrar la pestaña',
+        'Connect to…':
+            'Conectar a…',
+        'Restart service':
+            'Reiniciar el servicio',
+        'Detach':
+            'Desacoplar',
+        'Sized for another device':
+            'Ajustado a otro dispositivo',
+        'Sized for {device}':
+            'Ajustado a {device}',
+        'ssh is not installed on this computer':
+            'ssh no está instalado en este equipo',
+        'ssh could not connect to {target}: {detail}':
+            'ssh no pudo conectar a {target}: {detail}',
+        '{program} failed on {target} (exit {code}): {detail}':
+            '{program} falló en {target} (salida {code}): {detail}',
+        'no answer from {target} within {seconds} s':
+            'sin respuesta de {target} en {seconds} s',
+        '{program} on {target} printed no socket path':
+            '{program} en {target} no imprimió ninguna ruta de socket',
+        "{program} is not on the login shell's PATH on {target}":
+            '{program} no está en el PATH de la shell de inicio de sesión en {target}',
+        'the command never ran on {target}: a login or interactive startup file there (~/.profile, ~/.bash_profile, ~/.bashrc) hands the shell on (exec zsh, tmux)? Set the PATH above that line, or guard it with [ -t 0 ].':
+            'el comando nunca se ejecutó en {target}: ¿un archivo de inicio de sesión o interactivo de allí (~/.profile, ~/.bash_profile, ~/.bashrc) cede la shell a otra (exec zsh, tmux)? Define el PATH antes de esa línea o protégela con [ -t 0 ].',
+        'exit 127 from the login shell on {target}: is $SHELL installed there?':
+            'salida 127 de la shell de inicio de sesión en {target}: ¿está $SHELL instalado allí?',
+        'ssh to {target} ended: {detail}':
+            'ssh a {target} terminó: {detail}',
+        'the ssh forward to {target} closed':
+            'el reenvío ssh a {target} se cerró',
+        'the ssh forward to {target} ended (exit {code}): {detail}':
+            'el reenvío ssh a {target} terminó (salida {code}): {detail}',
+        "ssh runs in batch mode: the key must be in your ssh agent or need no passphrase, and the host's key must already be in known_hosts.":
+            'ssh se ejecuta en modo batch: la clave debe estar en tu agente ssh o no necesitar frase de contraseña, y la clave del host ya debe estar en known_hosts.',
+        'This service has no terminal panel':
+            'Este servicio no tiene panel de terminal',
+        'failed to start shell':
+            'no se pudo iniciar la shell',
+        "couldn't save a copy of the dropped image: {reason}":
+            'no se pudo guardar una copia de la imagen soltada: {reason}',
+        "The agent's input box isn't empty":
+            'El cuadro de entrada del agente no está vacío',
+        "couldn't send the attached file: {reason}":
+            'no se pudo enviar el archivo adjunto: {reason}',
+        'Open web pages':
+            'Abrir páginas web',
+        "open_in_browser — an http(s) page the agent names, in this device's default browser":
+            'open_in_browser — una página http(s) que indica el agente, en el navegador predeterminado de este dispositivo',
+        'Reconnecting to the Collins service':
+            'Reconectando con el servicio de Collins',
+        'Reconnecting to {name}: {detail}':
+            'Reconectando con {name}: {detail}',
+        'Reconnecting to {name}':
+            'Reconectando con {name}',
+        '{name} speaks another protocol; nothing is connected':
+            '{name} habla otro protocolo; no hay nada conectado',
+        'Restarting when idle':
+            'Se reiniciará al quedar inactivo',
+        'Stop Sessions and Quit':
+            'Detener sesiones y salir',
+        "Couldn't check whether this folder is a git checkout. Nothing was started.":
+            'No se pudo comprobar si esta carpeta es un checkout de git. No se inició nada.',
+        'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
+            'Al desacoplarla, el agente sigue ejecutándose en el servicio de Collins — abre la sesión más tarde para volver a acoplarla.',
+        'The Collins service did not answer':
+            'El servicio de Collins no respondió',
+        'Restart When Idle':
+            'Reiniciar al quedar inactivo',
+        'Restart Now':
+            'Reiniciar ahora',
+        'Restart the Collins service?':
+            '¿Reiniciar el servicio de Collins?',
     },
     "fr": {
         'Before you start':
@@ -7446,8 +8392,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Archiving a session that is still running also closes its tab":
             "Archiver une session encore en cours ferme aussi son onglet",
         "When quitting with running sessions": "À la fermeture avec des sessions en cours",
-        "Closing a window while agent sessions are still running":
-            "Fermer une fenêtre alors que des sessions d’agent sont encore en cours",
         "Archive on claude.ai too": "Archiver aussi sur claude.ai",
         "A session that also appears on claude.ai is archived and restored "
         "there along with the toggle here; best-effort, archiving locally "
@@ -7567,22 +8511,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Continuing the previous session — earlier messages aren't shown here.":
             "Reprise de la session précédente — les messages antérieurs ne sont pas affichés ici.",
         "Exit session and close tab": "Quitter la session et fermer l’onglet",
-        "Background session and close tab": "Session en arrière-plan et fermer l’onglet",
         "Exit Session": "Quitter la session",
-        "Exit Sessions": "Quitter les sessions",
-        "Background Session": "Session en arrière-plan",
-        "Background Sessions": "Sessions en arrière-plan",
-        "Backgrounding instead keeps the agent running detached — reopen the "
-        "session later to re-attach.":
-            "Le passage en arrière-plan laisse l'agent s'exécuter détaché — rouvrez "
-            "la session plus tard pour vous y rattacher.",
-        "Agents are asked to exit cleanly first; other running commands will be "
-        "terminated. Backgrounding instead keeps the agents running detached — "
-        "reopen a session later to re-attach.":
-            "Les agents sont d'abord invités à quitter proprement ; les autres "
-            "commandes en cours seront interrompues. Le passage en arrière-plan "
-            "laisse les agents s'exécuter détachés — rouvrez une session plus tard "
-            "pour vous y rattacher.",
         "No session open": "Aucune session ouverte",
         "Pick a session from the sidebar, or start a new one.":
             "Choisissez une session dans la barre latérale, ou démarrez-en une nouvelle.",
@@ -7684,8 +8613,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Right-click to open on GitHub": "Clic droit pour ouvrir sur GitHub",
         "Open on GitHub": "Ouvrir sur GitHub",
         "Git pull failed": "Échec de git pull",
-        "git was not found on PATH.": "git est introuvable dans le PATH.",
-        "git exited with status {code}": "git s'est terminé avec le statut {code}",
         "Pulled {project} — {summary}": "{project} mis à jour — {summary}",
         "Pulled {project}": "{project} mis à jour",
         "Checkout {branch}": "Basculer sur {branch}",
@@ -8609,8 +9536,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Abandonner le brouillon et fermer l'onglet",
         'Discard draft':
             'Abandonner le brouillon',
-        'Backgrounding is unavailable until this session is registered and any handoff in progress finishes':
-            "Le passage en arrière-plan est indisponible tant que cette session n'est pas enregistrée et qu'un transfert en cours n'est pas terminé",
         'This session has no tab open.':
             "Cette session n'a aucun onglet ouvert.",
         'Delete archived sessions…':
@@ -8723,22 +9648,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Impossible de joindre Anthropic — affiche encore la liste récupérée {when}',
         '{count} models, updated {when}':
             '{count} modèles, mise à jour {when}',
-        'Waiting for this session to be registered — backgrounding it now would leave the agent with no way back to it':
-            "En attente de l'enregistrement de cette session — la passer en arrière-plan maintenant laisserait l'agent sans moyen d'y revenir",
-        'Another session is still being handed to the background — one at a time':
-            'Une autre session est encore en cours de passage en arrière-plan — une à la fois',
         'New chat (scratch folder)':
             'Nouvelle discussion (dossier temporaire)',
-        'Close window with {n} active session(s)?':
-            'Fermer la fenêtre avec {n} session(s) active(s) ?',
-        'Agents are asked to exit cleanly first; other running commands will be terminated.':
-            "Les agents sont d'abord invités à quitter proprement ; les autres commandes en cours seront interrompues.",
-        'Backgrounding sessions…':
-            'Passage des sessions en arrière-plan…',
-        'Quit Now':
-            'Quitter maintenant',
-        'Handing each session to a background agent, one at a time, so every one is paired with the agent it becomes. {done} of {total} done.':
-            "Chaque session est confiée à un agent d'arrière-plan, une à la fois, pour que chacune soit appariée à l'agent qu'elle devient. {done} sur {total} faites.",
         'New session in {project} (no worktree)':
             'Nouvelle session dans {project} (sans worktree)',
         'New session in {project} (in a worktree)':
@@ -8763,10 +9674,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "L'agent est d'abord invité à quitter proprement.",
         "A command is still running in this tab's terminal panel and will be terminated.":
             "Une commande est encore en cours d'exécution dans le panneau de terminal de cet onglet et sera interrompue.",
-        "Backgrounding isn't available yet: this session hasn't been registered, so a detached agent would have no way back to it.":
-            "Le passage en arrière-plan n'est pas encore disponible : cette session n'a pas été enregistrée, donc un agent détaché n'aurait aucun moyen d'y revenir.",
-        "Backgrounding isn't available right now: another session is still being handed to the background.":
-            "Le passage en arrière-plan n'est pas disponible pour le moment : une autre session est encore en cours de passage en arrière-plan.",
         'No matching agent':
             'Aucun agent correspondant',
         'No background agent matches this session — either its agent is gone, or more than one candidate matched and guessing would link the wrong one. The transcript itself is intact.':
@@ -9387,8 +10294,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Un fichier gêne : une partie de ce chemin n'est pas un dossier",
         'A new folder, cloned from {origin} with {tool}':
             'Un nouveau dossier, cloné depuis {origin} avec {tool}',
-        "A sandboxed session can't be backgrounded — the CLI's daemon would run it outside the sandbox":
-            "Une session en bac à sable ne peut pas passer en arrière-plan — le démon de la CLI l'exécuterait hors du bac à sable",
         'Add project → Clone repository starts in {folder}':
             'Ajouter un projet → Cloner un dépôt commence dans {folder}',
         'Allow a directory':
@@ -9675,13 +10580,369 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "{side} n'a pas de version de {listed} : la résolution les supprime de l'arbre de travail et de l'index (`git rm`).",
         "~/.claude settings, skills, commands, agents and CLAUDE.md, the repository's git hooks, ~/.local/bin. Needed for /model and /effort to persist inside and for a symlinked settings.json; what is written there runs in every session":
             "Les réglages, skills, commandes, agents et CLAUDE.md de ~/.claude, les hooks git du dépôt, ~/.local/bin. Nécessaire pour que /model et /effort persistent à l'intérieur et pour un settings.json en lien symbolique ; ce qui y est écrit s'exécute dans chaque session",
+        'Connect to a saved connection by name ("local" for this computer)':
+            'Se connecter à une connexion enregistrée par son nom (« local » pour cet ordinateur)',
+        'Could not connect to {name}':
+            'Impossible de se connecter à {name}',
+        '{detail}\n\nConnect to the Collins service on this computer instead?':
+            '{detail}\n\nSe connecter plutôt au service Collins de cet ordinateur ?',
+        'Connect to This Computer':
+            'Se connecter à cet ordinateur',
+        'Could not connect to {name}: {detail}':
+            'Impossible de se connecter à {name} : {detail}',
+        '“{name}” contains unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
+            "« {name} » contient des modifications non enregistrées, et le service auquel elles appartiennent n'est pas connecté : elles ne peuvent pas être enregistrées d'ici.",
+        '{n} files contain unsaved changes, and the service they belong to is not connected: they cannot be saved from here.':
+            "{n} fichiers contiennent des modifications non enregistrées, et le service auquel elles appartiennent n'est pas connecté : elles ne peuvent pas être enregistrées d'ici.",
+        'Discard unsaved changes?':
+            'Abandonner les modifications non enregistrées ?',
+        'Discard Changes':
+            'Abandonner',
+        'Switching to this computer':
+            'Bascule vers cet ordinateur',
+        'Switching to {name}':
+            'Bascule vers {name}',
+        'No connection is named {name}':
+            "Aucune connexion ne s'appelle {name}",
+        'Collins and its service speak different protocols':
+            'Collins et son service parlent des protocoles différents',
+        'The Collins service speaks protocol {service} and this Collins speaks protocol {client}. Restarting the service starts the one this Collins came with; every session it runs ends, and resumes when it is reopened.':
+            "Le service Collins parle le protocole {service} et ce Collins parle le protocole {client}. Redémarrer le service démarre celui fourni avec ce Collins ; chaque session qu'il exécute se termine, puis reprend à sa réouverture.",
+        'The Collins service speaks protocol {service} and this Collins speaks protocol {client}. The service is newer: upgrade Collins to use it.':
+            "Le service Collins parle le protocole {service} et ce Collins parle le protocole {client}. Le service est plus récent : mettez Collins à jour pour l'utiliser.",
+        'Restart Service':
+            'Redémarrer le service',
+        'The service that started still speaks protocol {service}; upgrade Collins.':
+            'Le service démarré parle toujours le protocole {service} ; mettez Collins à jour.',
+        "couldn't fetch that file: {reason}":
+            'impossible de récupérer ce fichier : {reason}',
+        "only pictures and plain documents open from the service's machine: {path}":
+            "seuls les images et les documents simples s'ouvrent depuis la machine du service : {path}",
+        'This service does not offer that':
+            'Ce service ne le propose pas',
+        'Not connected to the service':
+            'Non connecté au service',
+        'The service did not answer.':
+            "Le service n'a pas répondu.",
+        'That file is too large to show.':
+            'Ce fichier est trop volumineux pour être affiché.',
+        'The service refused to read that file.':
+            'Le service a refusé de lire ce fichier.',
+        'Not a file the service can name.':
+            "Ce n'est pas un fichier que le service peut désigner.",
+        "The service couldn't fetch that image.":
+            "Le service n'a pas pu récupérer cette image.",
+        'The service answered {status}.':
+            'Le service a répondu {status}.',
+        'Add to chat failed':
+            "L'ajout à la discussion a échoué",
+        'Type a clone address':
+            'Saisissez une adresse de clonage',
+        'Checking {folder} on the service…':
+            'Vérification de {folder} sur le service…',
+        "Couldn't check the folder first: {reason}":
+            "Impossible de vérifier d'abord le dossier : {reason}",
+        'The clone failed':
+            'Le clonage a échoué',
+        'This service does not take dropped files':
+            "Ce service n'accepte pas les fichiers déposés",
+        "couldn't send a dropped file: {reason}":
+            "impossible d'envoyer un fichier déposé : {reason}",
+        'Connections':
+            'Connexions',
+        'Connect':
+            'Se connecter',
+        'Services':
+            'Services',
+        'The Collins service this window shows. Switching detaches every tab; the sessions keep running where they are.':
+            "Le service Collins affiché par cette fenêtre. Basculer détache chaque onglet ; les sessions continuent de s'exécuter là où elles sont.",
+        'Add ssh connection':
+            'Ajouter une connexion ssh',
+        "ssh runs in batch mode: the key must be in your ssh agent or need no passphrase, and the host must already be in known_hosts. On the host, collins-service must be on the login shell's PATH.":
+            "ssh s'exécute en mode batch : la clé doit être dans votre agent ssh ou sans phrase de passe, et l'hôte doit déjà figurer dans known_hosts. Sur l'hôte, collins-service doit être dans le PATH du shell de connexion.",
+        'Name':
+            'Nom',
+        'user@host[:port]':
+            'user@host[:port]',
+        'Discovery command':
+            'Commande de découverte',
+        "A program and its arguments, run on the host with exec; prints the socket's path":
+            "Un programme et ses arguments, lancé sur l'hôte avec exec ; affiche le chemin du socket",
+        'Advanced':
+            'Avancé',
+        'Test':
+            'Tester',
+        'Add':
+            'Ajouter',
+        'This computer':
+            'Cet ordinateur',
+        'The Collins service on this machine':
+            'Le service Collins de cette machine',
+        'Connected':
+            'Connecté',
+        'Enter the host as user@host or user@host:port.':
+            "Saisissez l'hôte sous la forme user@host ou user@host:port.",
+        'Give the connection a name.':
+            'Donnez un nom à la connexion.',
+        'A connection named {name} exists already.':
+            'Une connexion nommée {name} existe déjà.',
+        'The discovery command must be a program and its arguments, on one line of plain text.':
+            'La commande de découverte doit être un programme et ses arguments, sur une seule ligne de texte brut.',
+        'Connecting to {target}…':
+            'Connexion à {target}…',
+        'A service answers at {path}':
+            'Un service répond sur {path}',
+        'No more connections can be added.':
+            "Impossible d'ajouter d'autres connexions.",
+        'Added {name}.':
+            '{name} ajoutée.',
+        'The Collins service is running unmanaged: its systemd unit failed. See journalctl --user -u collins-service.service':
+            "Le service Collins s'exécute hors gestion : son unité systemd a échoué. Voir journalctl --user -u collins-service.service",
+        'The service refused the subscription':
+            "Le service a refusé l'abonnement",
+        "Couldn't paste: {message}":
+            'Impossible de coller : {message}',
+        '{name} is outside every project the service knows.':
+            '« {name} » est en dehors de tous les projets que le service connaît.',
+        '{name} is still loading.':
+            '« {name} » est encore en cours de chargement.',
+        '{name} is too large to save from the editor (over {max} characters).':
+            "« {name} » est trop volumineux pour être enregistré depuis l'éditeur (plus de {max} caractères).",
+        "{name} was saved as UTF-8: its {encoding} encoding couldn't carry the text.":
+            '« {name} » a été enregistré en UTF-8 : son encodage {encoding} ne pouvait pas contenir le texte.',
+        'git failed: {error}':
+            'échec de git : {error}',
+        'The file changed since the request: reloading':
+            'Le fichier a changé depuis la demande : rechargement',
+        'This service has no background jobs':
+            "Ce service n'a pas de tâches d'arrière-plan",
+        'The connection to the service was lost':
+            'La connexion au service a été perdue',
+        'Type a name for the folder':
+            'Saisissez un nom pour le dossier',
+        'A folder takes a bare name':
+            'Un dossier prend un nom simple',
+        "A folder on the service's machine":
+            'Un dossier sur la machine du service',
+        'Enclosing folder':
+            'Dossier parent',
+        'Show hidden folders':
+            'Afficher les dossiers cachés',
+        'New folder':
+            'Nouveau dossier',
+        'Type a full path':
+            'Saisissez un chemin complet',
+        "A path on the service's machine starts with / or ~":
+            'Un chemin sur la machine du service commence par / ou ~',
+        'Listing…':
+            'Listage…',
+        "Can't list this folder":
+            'Impossible de lister ce dossier',
+        'A link to a folder':
+            'Un lien vers un dossier',
+        'Only the first folders are listed':
+            'Seuls les premiers dossiers sont listés',
+        'No folders here':
+            'Aucun dossier ici',
+        'No folder starts with that':
+            'Aucun dossier ne commence ainsi',
+        'Home':
+            'Dossier personnel',
+        'Folder name':
+            'Nom du dossier',
+        'Create':
+            'Créer',
+        'List a folder first':
+            "Listez d'abord un dossier",
+        'Type a full path: one that starts with / or ~':
+            'Saisissez un chemin complet : un chemin qui commence par / ou ~',
+        'There is no folder at {path}':
+            "Il n'y a pas de dossier à {path}",
+        'Choose a folder':
+            'Choisir un dossier',
+        "This service can't list its folders. Type the path of one on its machine.":
+            "Ce service ne peut pas lister ses dossiers. Saisissez le chemin d'un dossier sur sa machine.",
+        'Detach Session':
+            'Détacher la session',
+        'Leave Running':
+            'Laisser tourner',
+        'Stop Sessions':
+            'Arrêter les sessions',
+        'This device':
+            'Cet appareil',
+        'Service':
+            'Service',
+        'The Collins service on {host}':
+            'Le service Collins sur {host}',
+        'The Collins service':
+            'Le service Collins',
+        'Served by {name}':
+            'Servi par {name}',
+        'Closing a window while agent sessions are still running. Leave Running quits and the sessions keep working in the Collins service':
+            "Fermer une fenêtre alors que des sessions d'agent sont encore en cours. Laisser tourner quitte et les sessions continuent de travailler dans le service Collins",
+        'Notification command':
+            'Commande de notification',
+        'Send test':
+            'Envoyer un test',
+        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell would split it but run without one; it gets 10 seconds":
+            "Exécutée sur la machine du service pour un message ou une exécution terminée quand aucune fenêtre Collins n'est rattachée. La notification est dans COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION et _PROJECT. La commande est découpée comme le ferait un shell mais lancée sans shell ; elle dispose de 10 secondes",
+        'Exit status {status}':
+            'Code de sortie {status}',
+        'Use this size':
+            'Utiliser cette taille',
+        'A command is running in a terminal panel':
+            "Une commande s'exécute dans un panneau de terminal",
+        '1 session keeps running in the Collins service':
+            "1 session continue de s'exécuter dans le service Collins",
+        '{n} sessions keep running in the Collins service':
+            "{n} sessions continuent de s'exécuter dans le service Collins",
+        'This window closes and its agents keep working; their tabs come back the next time Collins opens. Stop Sessions and Quit asks each agent to exit first.':
+            "Cette fenêtre se ferme et ses agents continuent de travailler ; leurs onglets reviennent à la prochaine ouverture de Collins. Arrêter les sessions et quitter demande d'abord à chaque agent de quitter.",
+        'Quit closes Collins and leaves every agent working; the tabs come back the next time Collins opens. Stop Sessions and Quit asks each agent to exit first.':
+            "Quitter ferme Collins et laisse chaque agent travailler ; les onglets reviennent à la prochaine ouverture de Collins. Arrêter les sessions et quitter demande d'abord à chaque agent de quitter.",
+        'The command running in a terminal panel ends either way: panel shells go with their tabs. Only Keep Running keeps it.':
+            "La commande en cours dans un panneau de terminal se termine dans tous les cas : les shells de panneau partent avec leurs onglets. Seul Continuer l'exécution la conserve.",
+        'Without a status icon, a hidden window comes back by launching Collins again.':
+            "Sans icône d'état, une fenêtre masquée revient en relançant Collins.",
+        "Collins's status icon leaves with the window; the sessions keep running.":
+            "L'icône d'état de Collins part avec la fenêtre ; les sessions continuent de s'exécuter.",
+        'This service predates this window. Restart it to use every feature.':
+            'Ce service est antérieur à cette fenêtre. Redémarrez-le pour profiter de toutes les fonctionnalités.',
+        'Or run {command} where it runs.':
+            "Ou lancez {command} là où il s'exécute.",
+        '{n} sessions keep running through the restart, {busy} of them working: the keeper holds their terminals. Each open tab shows its session again once the service is back.':
+            'Sessions qui continuent pendant le redémarrage : {n}, dont {busy} au travail ; le gardien tient leurs terminaux. Chaque onglet ouvert réaffiche sa session une fois le service revenu.',
+        '{n} of them were started while the keeper was away: they end with the service and resume.':
+            "Parmi elles, {n} ont démarré pendant l'absence du gardien : elles se terminent avec le service puis reprennent.",
+        '{n} sessions end with it, {busy} of them working. Each open tab resumes its session once the service is back.':
+            'Sessions qui se terminent avec lui : {n}, dont {busy} au travail. Chaque onglet ouvert reprend sa session une fois le service revenu.',
+        'No session is running.':
+            "Aucune session n'est en cours.",
+        "The background (/bg) agent keeps running: it is not the service's.":
+            "L'agent d'arrière-plan (/bg) continue de s'exécuter : il n'appartient pas au service.",
+        "The {n} background (/bg) agents keep running: they are not the service's.":
+            "Les agents d'arrière-plan (/bg), au nombre de {n}, continuent de s'exécuter : ils n'appartiennent pas au service.",
+        '{n} sessions are held by a keeper this service cannot take over (an older one, or one it could not read): stop it (systemctl --user stop collins-keeper.service) to go on with a keeper.':
+            'Sessions tenues par un gardien que ce service ne peut pas reprendre (plus ancien, ou illisible) : {n}. Arrêtez-le (systemctl --user stop collins-keeper.service) pour continuer avec un gardien.',
+        'Collins and its status icon stay while the service restarts.':
+            "Collins et son icône d'état restent pendant le redémarrage du service.",
+        'Collins and {name} speak different protocols':
+            'Collins et {name} parlent des protocoles différents',
+        'The service on {name} speaks protocol {service} and this Collins speaks protocol {client}: upgrade Collins on {name}.':
+            'Le service sur {name} parle le protocole {service} et ce Collins parle le protocole {client} : mettez Collins à jour sur {name}.',
+        'The service on {name} speaks protocol {service} and this Collins speaks protocol {client}: upgrade Collins here.':
+            'Le service sur {name} parle le protocole {service} et ce Collins parle le protocole {client} : mettez Collins à jour ici.',
+        'This service has no files':
+            "Ce service n'a pas de fichiers",
+        'This service has no git':
+            "Ce service n'a pas git",
+        'The change is too large to send to the service: use git from a shell':
+            'La modification est trop volumineuse pour être envoyée au service : utilisez git depuis un shell',
+        'This service has no pull requests':
+            "Ce service n'a pas de pull requests",
+        'Not saved: {reason}':
+            'Non enregistré : {reason}',
+        'Not saved':
+            'Non enregistré',
+        'That file is too large to send (over 64 MiB).':
+            'Ce fichier est trop volumineux pour être envoyé (plus de 64 MiB).',
+        'The service refused the upload ({status}).':
+            "Le service a refusé l'envoi ({status}).",
+        'The service answered the upload with no path.':
+            "Le service a répondu à l'envoi sans chemin.",
+        "{name} isn't a file":
+            "« {name} » n'est pas un fichier",
+        'Not a transcript Collins reads':
+            'Pas une transcription que Collins sait lire',
+        'This session is running in a keeper this Collins service cannot read':
+            "Cette session s'exécute dans un gardien que ce service Collins ne peut pas lire",
+        'The input box holds more than the composer can carry; it stays in the box':
+            'La zone de saisie contient plus que le rédacteur ne peut porter ; le texte reste dans la zone',
+        'fetching the default branch for the new worktree':
+            'récupération de la branche par défaut pour le nouveau worktree',
+        "warning: couldn't fetch the default branch ({why}) — the worktree may start from a stale base":
+            "avertissement : impossible de récupérer la branche par défaut ({why}) — le worktree risque de partir d'une base obsolète",
+        'Detach session and close tab':
+            "Détacher la session et fermer l'onglet",
+        'Connect to…':
+            'Se connecter à…',
+        'Restart service':
+            'Redémarrer le service',
+        'Detach':
+            'Détacher',
+        'Sized for another device':
+            'Dimensionné pour un autre appareil',
+        'Sized for {device}':
+            'Dimensionné pour {device}',
+        'ssh is not installed on this computer':
+            "ssh n'est pas installé sur cet ordinateur",
+        'ssh could not connect to {target}: {detail}':
+            "ssh n'a pas pu se connecter à {target} : {detail}",
+        '{program} failed on {target} (exit {code}): {detail}':
+            '{program} a échoué sur {target} (code {code}) : {detail}',
+        'no answer from {target} within {seconds} s':
+            'aucune réponse de {target} en {seconds} s',
+        '{program} on {target} printed no socket path':
+            "{program} sur {target} n'a affiché aucun chemin de socket",
+        "{program} is not on the login shell's PATH on {target}":
+            "{program} n'est pas dans le PATH du shell de connexion sur {target}",
+        'the command never ran on {target}: a login or interactive startup file there (~/.profile, ~/.bash_profile, ~/.bashrc) hands the shell on (exec zsh, tmux)? Set the PATH above that line, or guard it with [ -t 0 ].':
+            "la commande ne s'est jamais exécutée sur {target} : un fichier de démarrage de connexion ou interactif (~/.profile, ~/.bash_profile, ~/.bashrc) y passe-t-il la main à un autre shell (exec zsh, tmux) ? Définissez le PATH au-dessus de cette ligne, ou protégez-la avec [ -t 0 ].",
+        'exit 127 from the login shell on {target}: is $SHELL installed there?':
+            'code 127 du shell de connexion sur {target} : $SHELL y est-il installé ?',
+        'ssh to {target} ended: {detail}':
+            "ssh vers {target} s'est terminé : {detail}",
+        'the ssh forward to {target} closed':
+            "la redirection ssh vers {target} s'est fermée",
+        'the ssh forward to {target} ended (exit {code}): {detail}':
+            "la redirection ssh vers {target} s'est terminée (code {code}) : {detail}",
+        "ssh runs in batch mode: the key must be in your ssh agent or need no passphrase, and the host's key must already be in known_hosts.":
+            "ssh s'exécute en mode batch : la clé doit être dans votre agent ssh ou sans phrase de passe, et la clé de l'hôte doit déjà figurer dans known_hosts.",
+        'This service has no terminal panel':
+            "Ce service n'a pas de panneau de terminal",
+        'failed to start shell':
+            'échec du démarrage du shell',
+        "couldn't save a copy of the dropped image: {reason}":
+            "impossible d'enregistrer une copie de l'image déposée : {reason}",
+        "The agent's input box isn't empty":
+            "La zone de saisie de l'agent n'est pas vide",
+        "couldn't send the attached file: {reason}":
+            "impossible d'envoyer le fichier joint : {reason}",
+        'Open web pages':
+            'Ouvrir des pages web',
+        "open_in_browser — an http(s) page the agent names, in this device's default browser":
+            "open_in_browser — une page http(s) indiquée par l'agent, dans le navigateur par défaut de cet appareil",
+        'Reconnecting to the Collins service':
+            'Reconnexion au service Collins',
+        'Reconnecting to {name}: {detail}':
+            'Reconnexion à {name} : {detail}',
+        'Reconnecting to {name}':
+            'Reconnexion à {name}',
+        '{name} speaks another protocol; nothing is connected':
+            "{name} parle un autre protocole ; rien n'est connecté",
+        'Restarting when idle':
+            'Redémarrage au repos',
+        'Stop Sessions and Quit':
+            'Arrêter les sessions et quitter',
+        "Couldn't check whether this folder is a git checkout. Nothing was started.":
+            "Impossible de vérifier si ce dossier est un checkout git. Rien n'a été démarré.",
+        'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
+            "Détacher laisse plutôt l'agent s'exécuter dans le service Collins — ouvrez la session plus tard pour vous y rattacher.",
+        'The Collins service did not answer':
+            "Le service Collins n'a pas répondu",
+        'Restart When Idle':
+            'Redémarrer au repos',
+        'Restart Now':
+            'Redémarrer maintenant',
+        'Restart the Collins service?':
+            'Redémarrer le service Collins ?',
     },
 }
 
 _HEADER = (
     "# Modified from the original agent-session-manager\n"
     "# (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett\n"
-    "# fork. Last modified: 2026-10-13. Full change history: git log for this file.\n"
+    "# fork. Last modified: 2026-11-30. Full change history: git log for this file.\n"
     "# Generated by po/generate.py — do not edit by hand.\n"
     'msgid ""\n'
     'msgstr ""\n'
