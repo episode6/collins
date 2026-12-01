@@ -394,11 +394,30 @@ def test_open_in_browser_is_forwarded_to_the_client(world):
     assert event["arguments"] == {"url": "https://example.com/pr/1"}
 
 
-def test_start_session_needs_a_client_in_phase_one(world):
-    assert world["tools"].dispatch(4242, "start_session", {"prompt": "go"}) == (
+def test_start_session_with_no_client_is_the_services_own_starter(world):
+    """No window is needed to start a session (service.startsession); a
+    dispatcher built with no starter has nothing to spawn one with."""
+    tools = world["tools"]
+    assert tools.dispatch(4242, "start_session", {"prompt": "go"}) == (
         False,
         tools_mod.START_NEEDS_CLIENT,
     )
+    calls = []
+
+    def starter(session, args, sandboxed):
+        calls.append((session, args, sandboxed))
+        return True, "Started session abc in /tmp."
+
+    tools._start_session = starter
+    assert tools.dispatch(4242, "start_session", {"prompt": "go"}) == (
+        True,
+        "Started session abc in /tmp.",
+    )
+    assert calls == [(world["sessions"][0], {"prompt": "go"}, False)]
+    # With a client attached the call is still the window's.
+    attach(world)
+    assert tools.dispatch(4242, "start_session", {"prompt": "go"}) == (True, "done")
+    assert len(calls) == 1
 
 
 def test_notify_user_is_recorded_unread_and_flags_the_row(world):

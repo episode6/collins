@@ -197,6 +197,7 @@ from . import files as files_mod
 from . import keeper as keeper_mod
 from . import notifications as notifications_mod
 from . import sandbox as sandbox_mod
+from . import startsession as startsession_mod
 from . import tools as tools_mod
 from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID
 
@@ -748,6 +749,24 @@ class ServiceCore:
             return protocol.refuse(
                 message.id, protocol.ERROR_FAILED, "{type}: failed on the service", {"type": message.type}
             )
+
+    def ask(self, fields: dict) -> dict:
+        """A request the service makes of itself, held to the table and
+        routed as a client's is, with no client behind it: the reply or the
+        refusal, as `handle` answers. For the work a window would ask for
+        and no window is there to (`startsession`: a `spawn`, a
+        `sandbox.derive`), so it goes down the one road everything else
+        does. Only for a type answered at once, whose handler reads no
+        client."""
+        checked = protocol.validate({"id": 0, **fields}, protocol.CLIENT)
+        if isinstance(checked, protocol.Refusal):
+            return protocol.refuse(0, checked.error, checked.msgid, checked.args)
+        answer = self.handle(checked, None)
+        if isinstance(answer, protocol.Deferred):
+            return protocol.refuse(
+                0, protocol.ERROR_FAILED, "{type}: failed on the service", {"type": checked.type}
+            )
+        return answer
 
     def deliver(self, event: protocol.Message, client: Client) -> None:
         """A validated client event (`resize`, `focus`, `theme`)."""
@@ -2122,6 +2141,7 @@ class ServiceCore:
             notifications=notifications or self.notifications,
             diffs=diffs or self.diffs,
             shell_spawner=self._spawn_tool_shell,
+            session_starter=startsession_mod.SessionStarter(self).start,
             registry=self.image_registry,
             fetch_remote=self.remote_blobs.download_then,
         )

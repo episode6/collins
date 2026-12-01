@@ -276,8 +276,27 @@ service's `diffnotes` store over its own read of the diff (`service/
 diffs.py`); `read_terminal` / `run_in_terminal` reach the session's shell
 ptys on the pty server (`run_in_terminal` opens at most one shell of its
 own per session, reused and refused when busy, closed when the session's
-agent pty exits); `start_session` is refused with no client
-(`START_NEEDS_CLIENT`: its client half spawns a tab). With a
+agent pty exits); `start_session` is the service's own
+(`service/startsession.py`'s `SessionStarter`, handed to the dispatcher
+as `session_starter`; `START_NEEDS_CLIENT` is only a dispatcher built
+without one): the window half's rules in the window half's order, read
+from the service's own disk, `trust` and state (the cwd and its `~`,
+the collapse to the project root, the sibling's sandbox and the derived
+plan, mode / model / effort, the missing CLI, folder trust as a refusal,
+the worktree default and `trust_launch_dir`), the two requests a window
+would make (`sandbox.derive`, `spawn`) made of the core itself
+(`ServiceCore.ask`: validated as a client's and routed through `handle`
+with no client, so the session is built by the one road), then a poll
+of the new `Session` (`takes_prompt` → `inject_prompt_unfocused`, the
+bound id, the pty gone) under one 12 s deadline, and its own per-root
+queue (the two halves' queues are separate: only a window attaching or
+leaving between two back-to-back calls could overlap them). The sibling
+takes its parent's grid, runs with nobody attached and is a running row
+in the next window (`_unshown_ptys` while it has no id); on the
+deadline it is kept, never closed. `tests/test_core.py`'s
+`start_session_with_no_client` tests run it against real ptys, and
+`scripts/check_start_session_headless.py` against a real service with a
+link that never subscribes (no display needed). With a
 client, the tab is found by the event's `handle`
 (`ToolClient.found_for_handle`, `found_for_pid` through
 `SessionTools.find`); the sibling's derived plan and box come from the

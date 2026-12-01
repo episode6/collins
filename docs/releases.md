@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-30. Full change history: git log for this file.
+fork. Last modified: 2026-12-01. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -39,6 +39,14 @@ downloads of each version, see the
 
 ### v0.2.1 — UNRELEASED
 
+- **`start_session` works with no window open.** A session asking for a
+  sibling while only the service runs (every window quit, or a headless
+  server) used to be told no Collins window was open to start it in. The
+  service now starts the sibling itself: the same directory, sandbox,
+  worktree, model, effort and permission rules, the prompt typed into the
+  new session's box, and the reply naming the session it became. It runs
+  with nobody attached and is a running row in the next window's sidebar.
+  A folder Collins was never trusted in is still refused.
 - **Sessions know they run in Collins.** Ask one for a new session and it
   starts a Collins session with `start_session`, where it used to reach
   for a subagent or a `claude` of its own. The hint rides in the Collins

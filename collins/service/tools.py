@@ -40,8 +40,10 @@ set_session_title     the service's store renames; the      the same
                       client's tab title follows its mirror
 attach_pr             the session's own PR list             the same
                       (`Session.attach_pr`)
-start_session         the active client's window spawns     refused: no window to spawn it
-                      the sibling (a new tab)               in (`START_NEEDS_CLIENT`)
+start_session         the active client's window spawns     the service spawns the sibling itself
+                      the sibling (a new tab)               (`startsession.SessionStarter`): the same
+                                                            rules, prompt and reply, and a session
+                                                            that runs with nobody attached
 read_terminal,        the active client (the                the session's shell ptys on the pty server,
 run_in_terminal       shells' pages)                        read through the model; one of its own spawned
                                                             when none is idle (one at most, reused; busy
@@ -173,7 +175,8 @@ class SessionTools:
     None; *send_tool(session, event)* hands a `tool` event to the session's
     active client and answers which client took it (None: no client is
     attached); *store* is the service's SessionStore, *state* its AppState,
-    *ptys* its PtyServer, *notifications* its `notifications.
+    *ptys* its PtyServer, *session_starter* its start_session for when no
+    client is attached, *notifications* its `notifications.
     ServiceNotifications` and *diffs* its `diffs.DiffNotes` (each optional:
     a tool that needs a missing one answers as it would with no client).
     *timeout_add* / *source_remove* are GLib's (a test's fake clock)."""
@@ -191,6 +194,7 @@ class SessionTools:
         notifications=None,
         diffs=None,
         shell_spawner: Callable[[Any, bool], int | None] | None = None,
+        session_starter: Callable[[Any, dict, bool], mcptools.ToolResult] | None = None,
         timeout_add: Callable[..., int] | None = None,
         source_remove: Callable[[int], Any] | None = None,
         registry=None,
@@ -207,6 +211,9 @@ class SessionTools:
         self.notifications = notifications
         self.diffs = diffs
         self._spawn_shell = shell_spawner
+        # start_session with no client attached (`startsession.
+        # SessionStarter.start`); None refuses it (`START_NEEDS_CLIENT`).
+        self._start_session = session_starter
         # The paths a session's show_image named (service.blobs.ImageRegistry,
         # D38) and the service's download of a URL (PR-2.7).
         self.registry = registry
@@ -529,7 +536,11 @@ class SessionTools:
         return False, BROWSER_NEEDS_CLIENT
 
     def _headless_start_session(self, session, args: dict, sandboxed: bool = False):
-        return False, START_NEEDS_CLIENT
+        """The service spawns the sibling itself (`startsession`); a
+        dispatcher built without a starter has nothing to spawn it with."""
+        if self._start_session is None:
+            return False, START_NEEDS_CLIENT
+        return self._start_session(session, args, sandboxed)
 
     def _headless_show_image(self, session, args: dict, sandboxed: bool = False):
         """Recorded as an attachment (the record a lightbox sighting writes:

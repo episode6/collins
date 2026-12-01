@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-30. Full change history: git log for this file.
+fork. Last modified: 2026-12-01. Full change history: git log for this file.
 -->
 
 # Features
@@ -1198,7 +1198,10 @@ is running in:
   these same tools, so they can spawn siblings of their own. Ask a session
   for "a new session" and this is the tool it uses: Collins tells every
   session offered it that this is what the phrase means, unless you say
-  otherwise. Asking for a subagent still gets you a subagent.
+  otherwise. Asking for a subagent still gets you a subagent. It needs no
+  window: with only the service running (the window quit, a headless
+  server), the service starts the sibling itself, under the same rules, and
+  it is a running row in the sidebar of the next window that connects.
 - **`read_terminal(terminal?, lines?)`** — read the terminal panel's tabs,
   text and scrollback, exactly as you see it — so "the error over there" is
   something the agent can just look at instead of asking you to paste it.
