@@ -39,6 +39,16 @@ downloads of each version, see the
 
 ### v0.2.1 — UNRELEASED
 
+- **Sessions know they run in Collins.** Ask one for a new session and it
+  starts a Collins session with `start_session`, where it used to reach
+  for a subagent or a `claude` of its own. The hint rides in the Collins
+  MCP server's instructions, only for a session that is offered that tool
+  (so not while its switch is off, and not inside a sandbox that doesn't
+  offer it), and it leaves subagents alone: ask for one and you get one.
+  The same instructions have a session register every pull request that
+  becomes part of its work with `attach_pr`, so one a subagent opened, or
+  one you handed it to review, shows on its footer and sidebar row too.
+  Sessions you already have are told at their next resume.
 - **A PR page's Files view is the git page's diff.** The patch is drawn
   by the same native view — a card per file, a highlighted view per hunk,
   split or stacked per Preferences → Git, word emphasis — read-only: no

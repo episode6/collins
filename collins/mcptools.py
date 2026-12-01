@@ -582,7 +582,8 @@ TOOLS: list[dict] = [
         "description": (
             "Start a NEW agent session in Collins, in the background, and hand "
             "it a prompt to begin on — a sibling of yours working in parallel "
-            "while you keep going. It opens in a tab that never takes the "
+            "while you keep going. When the user asks for a new session, this "
+            "is the tool to use unless they say otherwise. It opens in a tab that never takes the "
             "user's tab selection, keyboard focus, or view: they find it as a "
             "new session row in the sidebar, the same as any session, and it "
             "rings and flashes if it needs them. Returns the new session's id "
@@ -940,6 +941,67 @@ def enabled_tools(is_enabled: Callable[[str], bool]) -> list[dict]:
     is why `run_tool_call` gates calls on the switch too.
     """
     return [tool for tool in TOOLS if is_enabled(tool["name"])]
+
+
+# The key of the one server in the `--mcp-config` file, and so the prefix of
+# every tool name the CLI shows: mcp__collins__<tool>.
+SERVER_NAME = "collins"
+
+# What the server's MCP `instructions` say (the initialize reply's field,
+# which the shim asks the service for; see `session_instructions`). The CLI
+# cuts a server's instructions at 4096 characters (measured, 2.1.332);
+# Collins stays well under it.
+INSTRUCTIONS_MAX_CHARS = 2000
+
+INSTRUCTIONS_PREAMBLE = (
+    "This session runs inside Collins, a desktop app that manages Claude "
+    "Code sessions. The user reads it in a Collins tab."
+)
+
+# Guidance per tool, sent only to a session that is offered the tool.
+# Agent-facing English, untranslated, like the tool descriptions. A part
+# only ever points a request at its tool: it forbids nothing (a test holds
+# the text to that), so a session is never made reluctant to do what it
+# would have done anyway. Keep the parts short: nothing shortens the text
+# at run time, so one over the shim's limit is dropped whole, and the test
+# that every part together fits INSTRUCTIONS_MAX_CHARS is the only guard.
+INSTRUCTION_PARTS: tuple[tuple[str, str], ...] = (
+    (
+        "start_session",
+        "When the user asks you to start, open or spawn a new session, or "
+        "to hand work to one, they mean a new Collins session: call this "
+        "server's `start_session` tool (`mcp__collins__start_session`), "
+        "unless they say otherwise. This is only about requests for a "
+        "session: when the user asks for a subagent, or you would use one "
+        "on your own, use subagents as usual.",
+    ),
+    (
+        "attach_pr",
+        "When a pull request becomes part of this session (you open "
+        "one, a subagent of yours opens one, or the user hands you one to "
+        "work on or review), register it with Collins too: call this "
+        "server's `attach_pr` tool (`mcp__collins__attach_pr`) with its "
+        "URL, so the user sees it on the session's footer and sidebar row. "
+        "Attaching one Collins already shows is harmless.",
+    ),
+)
+
+
+def session_instructions(is_offered: Callable[[str], bool]) -> str:
+    """The MCP `instructions` for one session, or "" for none.
+
+    The preamble, then the part of every tool *is_offered* says the session
+    may call. **No part, no text**: the CLI announces a server's
+    instructions once per conversation, the first time it sees any, and
+    records them (a server never announced is announced at a later launch;
+    one already announced never again, whatever it says then). A preamble
+    sent alone would spend that one announcement on nothing, and a session
+    whose tool is switched on later would never be told.
+    """
+    parts = [text for name, text in INSTRUCTION_PARTS if is_offered(name)]
+    if not parts:
+        return ""
+    return "\n\n".join([INSTRUCTIONS_PREAMBLE, *parts])
 
 
 def disabled_error(name: str) -> str:
@@ -1970,7 +2032,7 @@ def _stdio_servers(app_id: str) -> dict:
     `infrastructure_cmdlines`, so what the CLI is told to spawn and what the
     busy-tracking poll knows to ignore can never drift apart."""
     return {
-        "collins": {
+        SERVER_NAME: {
             "type": "stdio",
             "command": sys.executable,
             "args": ["-m", "collins.mcp_shim"],

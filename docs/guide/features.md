@@ -1178,7 +1178,10 @@ is running in:
 - **`attach_pr(url)`** — put a pull request on the session's footer and
   sidebar row, live status and all — for a PR Collins can't spot on its
   own, like one opened by a subagent, or one the session is reviewing
-  rather than authoring.
+  rather than authoring. Collins tells every session offered the tool to
+  call it whenever a pull request becomes part of its work, so the PR a
+  session opens, is handed or has a subagent open turns up on its row
+  without your asking.
 - **`start_session(prompt, model?, effort?, permission_mode?, …)`** — spawn a **sibling session**: a new agent
   in a background tab, handed a prompt to begin on, working in parallel
   while the caller keeps going. It never takes your tab selection or
@@ -1192,7 +1195,10 @@ is running in:
   says where the session really started: in its worktree, or in the tree it
   shares and why (no git checkout there, or the CLI couldn't cut one). A
   wanted worktree Collins can't check for starts nothing. Spawned sessions get
-  these same tools, so they can spawn siblings of their own.
+  these same tools, so they can spawn siblings of their own. Ask a session
+  for "a new session" and this is the tool it uses: Collins tells every
+  session offered it that this is what the phrase means, unless you say
+  otherwise. Asking for a subagent still gets you a subagent.
 - **`read_terminal(terminal?, lines?)`** — read the terminal panel's tabs,
   text and scrollback, exactly as you see it — so "the error over there" is
   something the agent can just look at instead of asking you to paste it.

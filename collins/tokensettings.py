@@ -57,8 +57,11 @@ MCP_TITLE = N_("Built-in MCP tools")
 MCP_DESCRIPTION = N_(
     "Every enabled tool's definition rides in each session's context, "
     "read_terminal sends the panel's text into the conversation, and a "
-    "session start_session starts is titled like any other. Turning one "
-    "off takes effect immediately; sessions already running are only "
+    "session start_session starts is titled like any other. Each session "
+    "is also told in a few lines that it runs inside Collins, that a new "
+    "session means start_session and that its pull requests go to "
+    "attach_pr, each only while that tool is on. Turning "
+    "one off takes effect immediately; sessions already running are only "
     "offered the tool again once they restart"
 )
 

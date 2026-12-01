@@ -5,6 +5,9 @@ the `--mcp-config` file Collins writes) and speaks MCP to it over stdio. The
 shim itself knows no tools: it relays `tools/list` and `tools/call` to the
 running Collins instance over the Unix socket named by `COLLINS_MCP_SOCKET`,
 so the tool set lives app-side and adding a tool never changes this file.
+The handshake's `instructions` come from there too (one bounded round trip
+during `initialize`): which tools a session is offered, and so what there is
+to tell it, is the service's to say.
 
 Two rules shape everything here:
 
@@ -35,6 +38,14 @@ import threading
 _CONNECT_TIMEOUT = 1.0
 _LIST_TIMEOUT = 3.0
 _CALL_TIMEOUT = 15.0
+# The one round trip the handshake makes: the server's `instructions` for
+# this session (see `_instructions`). Short, because the CLI is waiting on
+# `initialize`; a Collins that can't answer in time just means none.
+_INSTRUCTIONS_TIMEOUT = 1.0
+# Collins' own ceiling is mcptools.INSTRUCTIONS_MAX_CHARS (2000) and the CLI
+# cuts a server's instructions at 4096 characters: anything longer than the
+# CLI would keep whole is dropped, not truncated.
+_INSTRUCTIONS_MAX = 4096
 
 # Mirrors collins.mcptools.MAX_LINE (see the stdlib-only rule above).
 _MAX_LINE = 1024 * 1024
@@ -167,13 +178,42 @@ def _tool_text(text: str, is_error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
-def _handle_initialize(rid, params: dict) -> None:
+def _instructions(link: _AppLink) -> str:
+    """Collins' MCP `instructions` for this session, or "" for none.
+
+    Asked of the service because only it knows which tools this session is
+    offered. Every failure is "none" — Collins gone, wedged, or a service
+    from before the op existed (which closes the connection on it; the next
+    request reconnects) — and so is text that isn't a bounded string. The
+    handshake never waits longer than the connect and this one timeout.
+    """
+    try:
+        reply = link.request({"op": "instructions"}, _INSTRUCTIONS_TIMEOUT)
+    except _AppTimeout:
+        # The one miss worth a line: this launch runs without the text, and
+        # nothing else says why (the next launch asks again).
+        _log(f"! no instructions: Collins did not answer in {_INSTRUCTIONS_TIMEOUT} s\n")
+        return ""
+    except _AppUnavailable:
+        return ""
+    text = reply.get("instructions") if reply.get("ok") else None
+    if not isinstance(text, str):
+        return ""
+    text = text.strip()
+    return text if 0 < len(text) <= _INSTRUCTIONS_MAX else ""
+
+
+def _handle_initialize(rid, link: _AppLink, params: dict) -> None:
     version = params.get("protocolVersion")
-    _result(rid, {
+    result = {
         "protocolVersion": version if isinstance(version, str) and version else _PROTOCOL_VERSION,
         "capabilities": {"tools": {}},
         "serverInfo": {"name": "collins", "version": "1.0"},
-    })
+    }
+    text = _instructions(link)
+    if text:
+        result["instructions"] = text
+    _result(rid, result)
 
 
 def _handle_tools_list(rid, link: _AppLink) -> None:
@@ -229,7 +269,7 @@ def _handle(link: _AppLink, msg: dict) -> None:
     params = msg.get("params")
     params = params if isinstance(params, dict) else {}
     if method == "initialize":
-        _handle_initialize(rid, params)
+        _handle_initialize(rid, link, params)
     elif method == "ping":
         _result(rid, {})
     elif method == "tools/list":

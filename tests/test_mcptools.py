@@ -103,6 +103,69 @@ def test_show_diff_description_names_no_external_viewer():
     assert "diff view" in description
 
 
+def test_session_instructions_point_a_new_session_at_the_tool():
+    text = mcptools.session_instructions(lambda name: name == "start_session")
+    assert text.startswith(mcptools.INSTRUCTIONS_PREAMBLE + "\n\n")
+    assert "inside Collins" in text
+    assert "mcp__collins__start_session" in text
+    assert "unless they say otherwise" in text
+
+
+def test_session_instructions_say_nothing_without_a_tool_to_point_at():
+    """Not even the preamble: the CLI announces a server's instructions once
+    per conversation, and an announcement about nothing would be the one a
+    session gets."""
+    assert mcptools.session_instructions(lambda _name: False) == ""
+    assert mcptools.session_instructions(lambda name: name == "notify_user") == ""
+
+
+def test_session_instructions_register_a_sessions_pull_requests():
+    text = mcptools.session_instructions(lambda name: name == "attach_pr")
+    assert text.startswith(mcptools.INSTRUCTIONS_PREAMBLE + "\n\n")
+    assert "mcp__collins__attach_pr" in text
+    assert "pull request" in text
+    # A part is sent only with its tool: nothing about sessions here.
+    assert "start_session" not in text
+
+
+def test_session_instructions_carry_one_part_per_offered_tool():
+    both = mcptools.session_instructions(lambda _name: True)
+    assert both.count("\n\n") == len(mcptools.INSTRUCTION_PARTS)
+    assert both.index("mcp__collins__start_session") < both.index("mcp__collins__attach_pr")
+
+
+def test_session_instructions_fit_what_the_cli_keeps():
+    text = mcptools.session_instructions(lambda _name: True)
+    assert 0 < len(text) <= mcptools.INSTRUCTIONS_MAX_CHARS < 4096
+
+
+def test_every_instruction_part_names_a_real_tool_as_the_cli_shows_it():
+    assert list(mcptools._stdio_servers("x")) == [mcptools.SERVER_NAME]
+    for name, text in mcptools.INSTRUCTION_PARTS:
+        assert name in mcptools.tool_names()
+        assert f"mcp__{mcptools.SERVER_NAME}__{name}" in text
+
+
+def test_session_instructions_forbid_nothing():
+    """A part points a request at its tool and stops there. "A new session
+    means start_session" must never read as "don't use subagents": the user
+    asks for those too, and an agent uses them on its own."""
+    text = mcptools.session_instructions(lambda _name: True)
+    lowered = text.lower()
+    for word in ("do not", "don't", "never", "must not", "instead of"):
+        assert word not in lowered, word
+    assert "use subagents as usual" in text
+
+
+def test_start_sessions_description_says_it_is_the_new_session_tool():
+    """The one hint that is never frozen: tools/list is read at every launch,
+    and it is what the CLI's tool search matches on."""
+    description = next(
+        tool["description"] for tool in mcptools.TOOLS if tool["name"] == "start_session"
+    )
+    assert "When the user asks for a new session, this is the tool to use" in description
+
+
 def test_enabled_tools_can_serve_nothing_at_all():
     assert mcptools.enabled_tools(lambda _name: False) == []
     assert mcptools.enabled_tools(lambda _name: True) == mcptools.TOOLS

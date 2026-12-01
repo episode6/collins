@@ -3,9 +3,9 @@
 One `SessionToolService` listens on the per-instance Unix socket named in the
 `--mcp-config` file Collins writes (see `mcptools`); every session's shim
 (`mcp_shim.py`) connects here. The wire is newline-delimited JSON, framed and
-bounded by `mcptools`; the protocol is three ops — a `hello` carrying the
-shim's pid (the only session identity there is), then `list` and `call`
-round-trips correlated by id.
+bounded by `mcptools`; the protocol is four ops — a `hello` carrying the
+shim's pid (the only session identity there is), then `list`, `call` and
+`instructions` round-trips correlated by id.
 
 The service knows no tools and no widgets: it takes injected `list_tools(pid)`
 and `dispatch(pid, tool, args)` callables, so the whole connection machinery
@@ -33,6 +33,7 @@ Argument validation against the tool schemas is the dispatcher's job
 from __future__ import annotations
 
 import errno
+import logging
 import os
 import socket
 from collections.abc import Callable
@@ -40,6 +41,8 @@ from collections.abc import Callable
 from gi.repository import Gio, GLib
 
 from . import mcptools
+
+log = logging.getLogger(__name__)
 
 # `_reply_for`'s third answer, beside a frame and a drop: the dispatcher took
 # the call but hasn't finished it (`mcptools.DeferredResult`), so this
@@ -73,7 +76,9 @@ class SessionToolService:
     `dispatch(pid, tool,
     args)` runs one call and returns `(ok, text)` — the success message or the
     error string — or a `mcptools.DeferredResult` it will resolve with that
-    pair later. Both are invoked on the GLib main loop.
+    pair later. `instructions(pid)`, when given, is the MCP `instructions`
+    text for that peer ("" for none), which its shim asks for once, during
+    the CLI's handshake. All are invoked on the GLib main loop.
     """
 
     def __init__(
@@ -81,10 +86,12 @@ class SessionToolService:
         socket_path: str,
         list_tools: Callable[[int], list],
         dispatch: Callable[[int, str, object], mcptools.ToolResult],
+        instructions: Callable[[int], str] | None = None,
     ) -> None:
         self._path = socket_path
         self._list_tools = list_tools
         self._dispatch = dispatch
+        self._instructions = instructions
         self._service: Gio.SocketService | None = None
         self._clients: set[_Client] = set()
 
@@ -247,6 +254,15 @@ class SessionToolService:
                 )
                 return _PENDING
             return _result_frame(rid, *result)
+        if op == "instructions":
+            text: object = ""
+            if self._instructions is not None:
+                try:
+                    text = self._instructions(client.pid)
+                except Exception:  # never cost a session its tools over a hint
+                    log.exception("session instructions failed")
+                    text = ""
+            return {"id": rid, "ok": True, "instructions": text if isinstance(text, str) else ""}
         return None
 
     def _send(self, client: _Client, reply: dict) -> None:

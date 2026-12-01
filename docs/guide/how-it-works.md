@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-29. Full change history: git log for this file.
+fork. Last modified: 2026-11-30. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -224,7 +224,14 @@ that dialog has been answered.
 - **Built-in MCP tools** — no run of their own, but every enabled tool's
   definition rides in each session's context, `read_terminal` sends the
   panel's text into the conversation, and a session `start_session` starts
-  is titled like any other. One switch per tool. Every launched session is
+  is titled like any other. The server's `instructions` also tell each
+  session, in a few lines, that it runs inside Collins, that a request
+  for a new session means `start_session` (subagents are untouched: ask
+  for one and you get one) and that a pull request it opens or is handed
+  is to be registered with `attach_pr`, each only while that tool is on.
+  The CLI records that text in the conversation the first time it sees
+  it, so a conversation already told keeps it after a switch goes off. One switch
+  per tool. Every launched session is
   handed the Collins MCP server through `--mcp-config`; it offers
   fourteen tools — `set_session_title`, `open_in_editor`, `show_diff`,
   `diff_context`, `annotate_diff`, `highlight_diff`, `clear_diff_marks`,

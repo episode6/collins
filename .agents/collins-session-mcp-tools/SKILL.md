@@ -51,7 +51,19 @@ round trip marks the connection dead and the next request reconnects (that is
 what heals a Collins restart — no retry loops inside a request). Wire
 constants (`_MAX_LINE` = 1 MiB, `_CALL_TIMEOUT` = 15 s) are mirrored by hand.
 Debug output goes to `COLLINS_SHIM_LOG` — stdout is protocol bytes only.
-Error strings are agent-facing English, untranslated.
+Error strings are agent-facing English, untranslated. `initialize` is the
+one handshake step that asks Collins anything: `_instructions(link)` sends
+the `instructions` op with a 1 s bound (`_INSTRUCTIONS_TIMEOUT`) and puts
+the answer in the reply's `instructions` field. Every failure is "none" and
+the key is left out: no socket, a wedged service, a service from before the
+op (it hangs up on an op it doesn't know, and the next request reconnects),
+an answer that is not a string, is blank, or is over `_INSTRUCTIONS_MAX`
+(4096 characters: dropped, never truncated). The handshake still always
+succeeds, at worst one connect and that one timeout late. A miss on the
+bound is the one case logged (`! no instructions: …` in `COLLINS_SHIM_LOG`):
+that launch runs without the text, and the next one asks again. It is also
+why `check_show_diff.py`'s stub sends `initialize` up to five times: the
+shim asks just as the service is busy starting that session.
 
 **`mcptools.py` — GTK-free.** `TOOLS` is the table served verbatim to
 `tools/list`, in MCP's own shape with JSON schemas; `validate_args` checks
@@ -67,10 +79,26 @@ cmdline for the process-baseline that keeps it from reading as work),
 `inherited_permission_mode` (a caller's transcript mode passes through;
 `bypassPermissions` caps to `acceptEdits`), `terminal_reply` (shrinks
 `read_terminal` output to fit one frame), and `DeferredResult`.
+`SERVER_NAME` (`"collins"`) is the server's key in the config file and so
+the prefix of every tool name the CLI shows (`mcp__collins__<tool>`).
+`session_instructions(is_offered)` is the server's MCP `instructions` for
+one session: `INSTRUCTIONS_PREAMBLE`, then the `INSTRUCTION_PARTS` entry of
+every tool the session is offered (today two: a new session means
+`start_session`; a pull request that becomes part of the session is
+registered with `attach_pr`, which a sandboxed session is offered by
+default, so it is told that part and not the first). **No part, no text**, not even the preamble, and the
+reason is the CLI (below): an announcement about nothing would be the one a
+conversation gets. A part points a request at its tool and forbids nothing
+(`test_session_instructions_forbid_nothing`): "a new session means
+start_session" must never read as "don't use subagents".
 
 **`mcpserver.py` — Gio only.** `SessionToolService` listens on the socket;
-protocol is `hello` (carrying the shim's pid), then `list` and `call`
-correlated by id. Everything runs on the GLib main loop with Gio async
+protocol is `hello` (carrying the shim's pid), then `list`, `call` and
+`instructions` correlated by id (`instructions` answers the injected
+`instructions(pid)` callable's text for the kernel's pid, `""` when there
+is none, it raises or it returns something that is no string;
+`SessionTools.instructions` is the service's: the session's own offer,
+`""` for a caller no session owns). Everything runs on the GLib main loop with Gio async
 sockets (no threads); per connection strictly read → reply → read, so a peer
 that stops reading stalls only itself. Every frame is untrusted: a malformed
 hello or broken framing disconnects the peer, and the pid that authorizes
@@ -493,6 +521,34 @@ prototyped) can't land inside its own call — the reply would never reach the
 shim — so it should arm and ride the busy→idle finish edge
 (`service.tracking.ServiceActivity._on_finished`, judged by `service/finish.py`).
 
+## What the CLI does with a server's instructions (measured, 2.1.332)
+
+Measured 2026-11-30 with `claude -p` against a fake API that records the
+request (`~/specs/collins/session-instructions.md`, §2.2; the scripts are
+in `~/specs/collins/assets/session-instructions/`). Headless only.
+
+- **MCP tools are deferred.** The request carries a tool's *name*
+  (`mcp__collins__start_session`) and nothing else until the model calls
+  the CLI's tool search, so a hint in a tool's description is invisible on
+  the turn that needs it. The server's `instructions` are in context from
+  the first turn; that is why the "new session" hint lives there, with one
+  sentence in the description for the search to match.
+- **Instructions are not in the system prompt.** They ride in a
+  `system`-role message under `# MCP Server Instructions` / `## collins`,
+  recorded in the transcript as an `attachment` of type
+  `mcp_instructions_delta` (`addedNames`, `addedBlocks`).
+- **Announced once per server name per conversation.** A server never
+  announced is announced at the next launch, a resume included, so
+  conversations from before the feature are told at their next resume. One
+  already announced is never announced again: changed text does not arrive,
+  and removed text stays (a session told about `start_session` keeps the
+  text after the switch goes off; its call is then refused with
+  `disabled_error`, which names the switch). `--system-prompt-snapshot off`
+  changes none of it.
+- **Cut at 4096 characters**, ending `… [truncated]`. Collins' own ceiling
+  is `INSTRUCTIONS_MAX_CHARS` (2000).
+- A server with instructions and an empty tool list is still announced.
+
 ## Adding a tool
 
 1. Append to `mcptools.TOOLS` with a tight schema and an agent-facing
@@ -500,6 +556,10 @@ shim — so it should arm and ride the busy→idle finish edge
    so does `sandbox_tool_<name>`, which is **off**: decide whether a
    sandboxed session should be offered the tool (it runs on the host,
    outside the box) and add it to `SANDBOX_DEFAULT_TOOLS` only if so.
+   A tool that needs standing guidance (when the user's words should mean
+   this tool) gets an `INSTRUCTION_PARTS` entry and a mention in
+   `tokensettings.MCP_DESCRIPTION`: it is context in every session offered
+   the tool. Most tools need none; the description says when to call it.
 2. Decide where it runs (§3.7): a tool a session's own data serves goes in
    `service.tools.SERVICE_TOOLS` with a `SessionTools._tool_<name>`; a
    UI-bound one gets a `ToolClient.<name>(found, args, sandboxed)` half

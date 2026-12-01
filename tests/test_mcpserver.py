@@ -26,7 +26,7 @@ def _default_dispatch(pid, tool, args):
     return True, f"pid={pid} tool={tool} args={json.dumps(args)}"
 
 
-def run_with_client(tmp_path, client_fn, list_tools=None, dispatch=None):
+def run_with_client(tmp_path, client_fn, list_tools=None, dispatch=None, instructions=None):
     """Start a service, run *client_fn(sock_path, service)* in a thread while
     the main loop serves it, and return what it returned."""
     sock_path = str(tmp_path / "mcp.sock")
@@ -34,6 +34,7 @@ def run_with_client(tmp_path, client_fn, list_tools=None, dispatch=None):
         sock_path,
         list_tools=list_tools or (lambda _pid: mcptools.TOOLS),
         dispatch=dispatch or _default_dispatch,
+        instructions=instructions,
     )
     service.start()
     loop = GLib.MainLoop()
@@ -530,3 +531,68 @@ def test_a_live_socket_is_refused_not_stolen(tmp_path):
         assert os.path.exists(path)  # untouched
     finally:
         listener.close()
+
+
+# ---- the instructions op ----------------------------------------------------------
+
+
+def _ask_instructions_then_list(path, _service):
+    c = Client(path)
+    c.send({"op": "hello", "pid": 1})  # somebody else's
+    c.send({"op": "instructions", "id": 1})
+    first = c.read()
+    c.send({"op": "list", "id": 2})
+    return first, c.read()
+
+
+def test_instructions_are_asked_for_the_peer_the_kernel_names(tmp_path):
+    asked = []
+
+    def instructions(pid):
+        asked.append(pid)
+        return "You are inside Collins."
+
+    first, second = run_with_client(
+        tmp_path, _ask_instructions_then_list, list_tools=lambda _pid: [], instructions=instructions
+    )
+    assert first == {"id": 1, "ok": True, "instructions": "You are inside Collins."}
+    assert second == {"id": 2, "ok": True, "tools": []}
+    assert asked == [os.getpid()]
+
+
+def test_a_service_given_no_instructions_answers_none(tmp_path):
+    first, second = run_with_client(tmp_path, _ask_instructions_then_list, list_tools=lambda _pid: [])
+    assert first == {"id": 1, "ok": True, "instructions": ""}
+    assert second == {"id": 2, "ok": True, "tools": []}
+
+
+@pytest.mark.parametrize("answer", [None, 7, ["text"]])
+def test_instructions_that_are_not_text_are_answered_as_none(tmp_path, answer):
+    first, _second = run_with_client(
+        tmp_path, _ask_instructions_then_list, list_tools=lambda _pid: [], instructions=lambda _pid: answer
+    )
+    assert first == {"id": 1, "ok": True, "instructions": ""}
+
+
+def test_failing_instructions_never_cost_a_session_its_tools(tmp_path):
+    def instructions(_pid):
+        raise RuntimeError("boom")
+
+    first, second = run_with_client(
+        tmp_path,
+        _ask_instructions_then_list,
+        list_tools=lambda _pid: [{"name": "t"}],
+        instructions=instructions,
+    )
+    assert first == {"id": 1, "ok": True, "instructions": ""}
+    assert second == {"id": 2, "ok": True, "tools": [{"name": "t"}]}
+
+
+def test_instructions_without_an_id_close_the_connection(tmp_path):
+    def client(sock_path, _service):
+        c = Client(sock_path)
+        c.hello()
+        c.send({"op": "instructions"})
+        return c.read()
+
+    assert run_with_client(tmp_path, client, instructions=lambda _pid: "x") is None

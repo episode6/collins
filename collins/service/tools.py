@@ -305,6 +305,17 @@ class SessionTools:
             lambda name: self.tool_enabled(name) and (found is None or self.tool_offered(found, name))
         )
 
+    def instructions(self, pid: int) -> str:
+        """The MCP instructions for the session whose shim is *pid*:
+        guidance for the tools it is offered (mcptools.session_instructions),
+        "" for a caller no session owns (it can call none of them)."""
+        found = self.find(pid)
+        if found is None:
+            return ""
+        return mcptools.session_instructions(
+            lambda name: self.tool_enabled(name) and self.tool_offered(found, name)
+        )
+
     def dispatch(self, pid: int, tool: str, args: object) -> mcptools.ToolResult:
         """Run one tool call from the shim at *pid*: (ok, message-or-error),
         or a DeferredResult (see the module docstring)."""
