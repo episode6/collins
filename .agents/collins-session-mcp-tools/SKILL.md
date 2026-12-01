@@ -46,9 +46,17 @@ by the CLI, not by Collins, and must never break a session: Collins gone
 (quit, crashed, stale config) degrades to an empty tool list and clean
 "Collins is not running" errors; the MCP handshake always succeeds. It
 relays `tools/list` and `tools/call` over the Unix socket named by
-`COLLINS_MCP_SOCKET`, one newline-delimited JSON frame each way; a failed
-round trip marks the connection dead and the next request reconnects (that is
-what heals a Collins restart — no retry loops inside a request). Wire
+`COLLINS_MCP_SOCKET`, one newline-delimited JSON frame each way. The
+connection opens at the handshake (the `instructions` op) and is kept, so a
+service restart while it sits idle leaves it hung up: before each send a
+reused connection is peeked (`MSG_PEEK` with the socket set non-blocking
+first — on a socket with a timeout Python waits that long before it reads,
+and a live connection would read as a `TimeoutError`; EOF or stray bytes
+mean the far end is done) and redialled, so the first call after a restart
+reaches the new service instead of failing with "Collins is not running". A
+round trip that fails after its request left marks the connection dead and
+the next request reconnects; it is never re-sent (a `start_session` must not
+run twice). Wire
 constants (`_MAX_LINE` = 1 MiB, `_CALL_TIMEOUT` = 15 s) are mirrored by hand.
 Debug output goes to `COLLINS_SHIM_LOG` — stdout is protocol bytes only.
 Error strings are agent-facing English, untranslated. `initialize` is the
