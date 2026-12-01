@@ -231,8 +231,13 @@ def test_acks_go_every_64k_or_100ms(link, tmp_path):
     first = next(t for p, _o, t in acks if p == pty)
     assert first - started < 1.0
     acks.clear()
-    # Past ACK_BYTES fed: an ack at once (cat echoes what it is sent).
-    link.send_input(pty, b"x" * (protocol.ACK_BYTES + 1024) + b"\r")
+    # Past ACK_BYTES fed: an ack at once. The bytes counted on are cat's own
+    # output, in lines the tty hands it whole (under 4096 each), not the
+    # tty's echo: the kernel drops echo whenever the service writes the
+    # master faster than it reads it (an 8 KiB pty buffer behind a 4 KiB
+    # echo buffer), so one 65 KiB line came back as anything from 24 KiB up.
+    line = b"x" * 1023 + b"\r"
+    link.send_input(pty, line * (protocol.ACK_BYTES // len(line) + 2))
     assert pump(5, lambda: any(o >= protocol.ACK_BYTES for _p, o, _t in acks))
     offsets = [o for _p, o, _t in acks]
     assert offsets == sorted(offsets)

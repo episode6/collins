@@ -74,9 +74,15 @@ def stage_cli(body: str | None = "exit 0") -> str:
         if os.path.exists(path):
             os.unlink(path)
         return path
-    with open(path, "w", encoding="utf-8") as fh:
+    # Renamed into place, never rewritten: a test stages again right after a
+    # spawn, while that spawn's shell is about to exec the file, and an exec
+    # of a file somebody holds open for writing is refused ("Text file
+    # busy": the shell stays alone and the wait for its CLI runs out).
+    staged = path + ".new"
+    with open(staged, "w", encoding="utf-8") as fh:
         fh.write(f'#!/bin/sh\nif [ "$1" = agents ]; then echo "[]"; exit 0; fi\n{body}\n')
-    os.chmod(path, 0o755)
+    os.chmod(staged, 0o755)
+    os.replace(staged, path)
     return path
 
 
@@ -1980,6 +1986,11 @@ def test_a_detached_sessions_cli_leaving_by_itself_closes_the_shell(tmp_path, mo
         pty = spawn_agent(client, tmp_path)["pty"]
         client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
         assert pump(5, lambda: core.ptys.get(pty).has_running_command())
+        # The service's own word on it is the /proc poll's: a settle sees the
+        # CLI only when one happens to land after the shell forked it, and a
+        # sleeping CLI draws nothing to start another. Read by hand here, as
+        # the tracker's tick does, since this core has no tracker.
+        core.sessions[pty].refresh_process_facts()
         assert core.sessions[pty].cli_ever_ran
         client.request({"t": "detach", "pty": pty})
         pump(0.3)
