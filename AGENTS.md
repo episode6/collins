@@ -702,12 +702,8 @@ the docs site (`docs`; a `<word>` outside a one-line code span breaks it). The
 e2e jobs appear late in `gh pr checks` output — a run is green only when
 `e2e` is listed and passed. **Wait for a PR's CI with
 `python3 scripts/wait_pr_checks.py <pr>`, not `gh pr checks --watch`**: it
-waits for `e2e` to be listed, ends at once on a conflicting PR (which never
-starts CI), and counts a check finished when it has a *conclusion*. GitHub
-can leave a finished job's status at `in_progress` (2026-12-01: the `lint`
-job, conclusion `success`, its run `completed`; 1 job in 794), the PR page
-shows it green, and `gh pr checks --watch` waits on it until its timeout.
-Not a rate limit: a 10 s watcher is a few hundred calls an hour of 5000.
+waits for `e2e` to be listed, ends at once on a conflicting PR, and counts
+a check finished when it has a conclusion, whatever its status says.
 When you change a signal signature or a method
 the e2e scripts poke, grep `scripts/check_*.py`.
 
