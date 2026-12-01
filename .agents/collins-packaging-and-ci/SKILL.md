@@ -248,8 +248,11 @@ branch carrying a fix — a tag's run is frozen on the workflow file as it was).
   `python3 scripts/wait_pr_checks.py <pr>` (`--timeout`, `--interval`,
   `--require NAME`, `--commit SHA`): a check is over when it has a
   conclusion, `e2e` must be listed before the run counts as over, a
-  conflicting or closed PR is exit 3 at once, a timeout is 124 with the
-  table of what was open, and the final table marks a check whose status
+  conflicting or closed PR is exit 3 at once (with the checks its head
+  already has, when the conflict came after them), a timeout is 124 with
+  the table of what was open (1 when a check had already failed), `gh`
+  failing six polls running is 4, two suites with one job name on a
+  commit are two checks, and the final table marks a check whose status
   GitHub has not caught up on. Its judging is `judge()`, pinned by
   `tests/test_wait_pr_checks.py`. To look at one by hand:
   `gh api repos/episode6/collins/commits/<sha>/check-runs -q '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'`.

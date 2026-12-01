@@ -18,8 +18,14 @@ _spec.loader.exec_module(wait_pr_checks)
 WAITING, PASSED, FAILED = wait_pr_checks.WAITING, wait_pr_checks.PASSED, wait_pr_checks.FAILED
 
 
-def run(name, status="completed", conclusion="success", rid=1):
-    return {"id": rid, "name": name, "status": status, "conclusion": conclusion}
+def run(name, status="completed", conclusion="success", rid=1, suite=1):
+    return {
+        "id": rid,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "check_suite": {"id": suite},
+    }
 
 
 def test_a_finished_job_github_still_calls_in_progress_is_finished():
@@ -94,6 +100,23 @@ def test_a_rerun_job_is_judged_by_its_newest_run():
     assert [r["id"] for r in wait_pr_checks.latest_runs([first, again])] == [20]
 
 
+def test_two_suites_with_one_job_name_are_two_checks():
+    """ci.yml runs on push and on pull_request, and a tag has `rpm` from two
+    workflows: a newer pass in one suite must not hide a failure in the
+    other."""
+    older_failure = run("rpm", conclusion="failure", rid=10, suite=1)
+    newer_pass = run("rpm", rid=20, suite=2)
+    state, runs = wait_pr_checks.judge([older_failure, newer_pass])
+    assert state == FAILED
+    assert [r["id"] for r in runs] == [10, 20]
+    assert wait_pr_checks.table(runs).splitlines() == ["rpm   failure", "rpm   success"]
+    # A re-run stays in its suite, and there the newer run does decide.
+    assert wait_pr_checks.judge([older_failure, run("rpm", rid=30, suite=1), newer_pass])[0] == PASSED
+    # A run with no suite on it is still judged.
+    bare = {"id": 1, "name": "x", "status": "completed", "conclusion": "failure"}
+    assert wait_pr_checks.judge([bare])[0] == FAILED
+
+
 def test_entries_that_are_not_check_runs_are_dropped():
     runs = wait_pr_checks.latest_runs([None, "x", {"id": 1}, {"name": 7}, run("ok")])
     assert [r["name"] for r in runs] == ["ok"]
@@ -142,6 +165,21 @@ def test_the_wait_judges_what_gh_answers(monkeypatch):
         assert wait_pr_checks.wait(7, 60, 1, ("e2e",)) == 3
 
 
+def test_a_conflict_that_came_after_the_checks_still_shows_them(monkeypatch, capsys):
+    """A base that moves makes a green pull request conflicting: the answer
+    is still "rebase", but never "CI will not start" over checks that ran."""
+    pr = {"state": "open", "mergeable": False, "head": {"sha": "c" * 40}}
+    monkeypatch.setattr(wait_pr_checks, "pull_request", lambda _n: pr)
+    monkeypatch.setattr(wait_pr_checks, "check_runs", lambda _sha: [run("e2e"), run("lint")])
+    assert wait_pr_checks.wait(7, 60, 1, ("e2e",)) == 3
+    out = capsys.readouterr().out
+    assert "e2e   success" in out and "ran before it did" in out
+    assert "will not start" not in out
+    monkeypatch.setattr(wait_pr_checks, "check_runs", lambda _sha: [])
+    assert wait_pr_checks.wait(7, 60, 1, ("e2e",)) == 3
+    assert "CI will not start until it is rebased" in capsys.readouterr().out
+
+
 def test_the_wait_times_out_and_gives_up_on_a_gh_that_keeps_failing(monkeypatch):
     monkeypatch.setattr(wait_pr_checks.time, "sleep", lambda _s: None)
     monkeypatch.setattr(
@@ -153,4 +191,17 @@ def test_the_wait_times_out_and_gives_up_on_a_gh_that_keeps_failing(monkeypatch)
         raise wait_pr_checks.GhError("HTTP 502")
 
     monkeypatch.setattr(wait_pr_checks, "check_runs", failing)
-    assert wait_pr_checks.wait(None, 3600, 1, (), commit="d" * 40) == 2
+    assert wait_pr_checks.wait(None, 3600, 1, (), commit="d" * 40) == 4  # not argparse's 2
+
+
+def test_a_timeout_with_a_failure_already_in_is_a_failure(monkeypatch, capsys):
+    """One job failed, another hangs: a caller branching on the status must
+    not read that as still running."""
+    monkeypatch.setattr(wait_pr_checks.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        wait_pr_checks,
+        "check_runs",
+        lambda _sha: [run("lint", conclusion="failure"), run("test", status="in_progress", conclusion=None)],
+    )
+    assert wait_pr_checks.wait(None, 0, 1, (), commit="d" * 40) == 1
+    assert "with a failed check" in capsys.readouterr().out

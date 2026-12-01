@@ -31,9 +31,14 @@ It asks for the pull request and for its head commit's check runs once per
 interval: two REST calls, 720 an hour at the default 10 s against a limit of
 5000. A push while it waits moves it to the new head.
 
-Exit status: 0 every check passed (or was skipped), 1 a check failed, 3 the
-pull request conflicts with its base or is closed, 124 the timeout came
-first (the table says what was still open), 2 `gh` kept failing.
+Only check runs are read, which is everything GitHub Actions reports; a
+commit status posted by some other service is not looked at.
+
+Exit status: 0 every check passed (or was skipped), 1 a check failed (also
+when the timeout came with a failure already in), 3 the pull request
+conflicts with its base or is closed, 124 the timeout came first with no
+failure known (the table says what was still open), 4 `gh` kept failing.
+2 is argparse's, a bad command line.
 """
 
 from __future__ import annotations
@@ -56,21 +61,38 @@ MAX_GH_FAILURES = 6
 
 
 def latest_runs(check_runs: list) -> list[dict]:
-    """One check run per name, the newest: a re-run job is a second run of
-    the same name, and only the newer one says how the check stands."""
-    newest: dict[str, dict] = {}
+    """One check run per name **and check suite**, the newest: a re-run job
+    is a second run of the same name in the same suite, and only the newer
+    one says how the check stands. Two suites on one commit are two
+    checks, whatever their jobs are called (ci.yml runs on push and on
+    pull_request, so a pull request from a release branch has every job
+    twice; a tagged commit has `rpm` from two workflows): a failure in one
+    is never hidden by a pass in the other."""
+    newest: dict[tuple[int, str], dict] = {}
     for run in check_runs:
         if not isinstance(run, dict) or not isinstance(run.get("name"), str):
             continue
-        held = newest.get(run["name"])
+        key = (_suite_id(run), run["name"])
+        held = newest.get(key)
         if held is None or _run_id(run) > _run_id(held):
-            newest[run["name"]] = run
-    return [newest[name] for name in sorted(newest)]
+            newest[key] = run
+    return [newest[key] for key in sorted(newest, key=lambda k: (k[1], k[0]))]
 
 
 def _run_id(run: dict) -> int:
     rid = run.get("id")
     return rid if isinstance(rid, int) else 0
+
+
+def _suite_id(run: dict) -> int:
+    suite = run.get("check_suite")
+    sid = suite.get("id") if isinstance(suite, dict) else None
+    return sid if isinstance(sid, int) else 0
+
+
+def failed(runs: list[dict]) -> bool:
+    """Whether a check that is over did not pass."""
+    return any(finished(run) and run["conclusion"] not in PASSING for run in runs)
 
 
 def finished(run: dict) -> bool:
@@ -99,9 +121,7 @@ def judge(check_runs: list, required: tuple[str, ...] = ()) -> tuple[str, list[d
         return WAITING, runs
     if not all(finished(run) for run in runs):
         return WAITING, runs
-    if all(run["conclusion"] in PASSING for run in runs):
-        return PASSED, runs
-    return FAILED, runs
+    return (FAILED if failed(runs) else PASSED), runs
 
 
 def table(runs: list[dict], required: tuple[str, ...] = ()) -> str:
@@ -206,16 +226,27 @@ def wait(
                 if pr.get("state") != "open":
                     print(f"pull request {number} is {pr.get('state')}: nothing to wait for")
                     return 3
-                if pr.get("mergeable") is False:
-                    # No merge commit, so no workflow run will ever be queued.
-                    print(
-                        f"pull request {number} conflicts with its base: "
-                        "CI will not start until it is rebased"
-                    )
-                    return 3
                 sha = pr["head"].get("sha") or ""
+                if pr.get("mergeable") is False:
+                    # No merge commit, so no workflow run is queued for a
+                    # push made now. A base that moved after the checks ran
+                    # leaves the ones this head already has: show them.
+                    had = latest_runs(check_runs(sha)) if sha else []
+                    if had:
+                        print(table(had))
+                        print(
+                            f"pull request {number} conflicts with its base: the checks "
+                            "above ran before it did; no new run starts until it is rebased"
+                        )
+                    else:
+                        print(
+                            f"pull request {number} conflicts with its base: "
+                            "CI will not start until it is rebased"
+                        )
+                    return 3
             if sha != head:
                 head = sha
+                runs = []  # the last head's table says nothing about this one
                 print(f"head {head[:12]}", flush=True)
             state, runs = judge(check_runs(head), required)
             failures = 0
@@ -224,7 +255,7 @@ def wait(
             print(f"gh: {exc}", file=sys.stderr, flush=True)
             if failures >= MAX_GH_FAILURES:
                 print(f"gave up after {failures} failed polls")
-                return 2
+                return 4
             state = WAITING
         if state != WAITING:
             print(table(runs, required))
@@ -236,6 +267,11 @@ def wait(
             print(line, flush=True)
         if time.monotonic() + interval > deadline:
             print(table(runs, required))
+            if failed(runs):
+                # A caller that branches on the status must not read a
+                # known failure as "still running".
+                print(f"timed out after {int(timeout)} s at {head[:12]}, with a failed check")
+                return 1
             print(f"timed out after {int(timeout)} s at {head[:12]}")
             return 124
         time.sleep(interval)

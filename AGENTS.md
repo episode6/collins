@@ -660,7 +660,7 @@ python3 scripts/run_conformance.py          # the conformance kit (conformance/)
 python3 -m collins.service.main --app-id X  # a service by hand (--check, --print-socket too)
 ./start-debug                               # a debug instance (COLLINS_APP_ID=com.episode6.Collins.Debug), logging to ~/.local/state/collins/debug.log
 ./scripts/install-service.sh                # pipx-install this checkout's service; stops every running service first
-python3 scripts/wait_pr_checks.py <pr>      # wait for a PR's CI (0 passed, 1 failed, 3 conflicting or closed, 124 timeout)
+python3 scripts/wait_pr_checks.py <pr>      # wait for a PR's CI (0 passed, 1 failed, 3 conflicting or closed, 124 timeout, 4 gh failing)
 ```
 
 **A change to a family's wire behaviour updates, in the same PR, the message
