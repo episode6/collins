@@ -74,9 +74,18 @@ def stage_cli(body: str | None = "exit 0") -> str:
         if os.path.exists(path):
             os.unlink(path)
         return path
-    with open(path, "w", encoding="utf-8") as fh:
+    # Renamed into place, never rewritten: a test stages again right after a
+    # spawn, while that spawn's shell is about to exec the file, and an exec
+    # of a file somebody holds open for writing is refused ("Text file
+    # busy": the shell stays alone and the wait for its CLI runs out), and
+    # one of a file just truncated runs an empty script. A shell already
+    # spawned may still run either body: stage a different one only once
+    # the earlier CLI is seen running.
+    staged = path + ".new"
+    with open(staged, "w", encoding="utf-8") as fh:
         fh.write(f'#!/bin/sh\nif [ "$1" = agents ]; then echo "[]"; exit 0; fi\n{body}\n')
-    os.chmod(path, 0o755)
+    os.chmod(staged, 0o755)
+    os.replace(staged, path)
     return path
 
 
@@ -1663,8 +1672,10 @@ def test_a_fork_of_a_running_session_is_spawned_not_refused(tmp_path, monkeypatc
     assert pump(5, lambda: core.ptys.get(fork["pty"]).has_running_command())
     assert origin["pty"] in core.ptys.ptys  # the origin's pty is not closed for it
     # The fork's pty names no session in the table: no stand-in for its origin.
-    # (The table is the facts' word, re-read a moment after the pty's own.)
-    assert pump(5, lambda: fork["pty"] in core.agent_pty_sessions())
+    # (The table is the facts' word: the /proc poll's, read by hand here, since
+    # this core has no tracker and a settle may land before the shell forks.)
+    core.sessions[fork["pty"]].refresh_process_facts()
+    assert fork["pty"] in core.agent_pty_sessions()
     assert core.agent_pty_sessions()[fork["pty"]] is None
     server.shutdown()
     pump(0.3)
@@ -1962,6 +1973,7 @@ def test_a_launch_whose_cli_comes_up_inside_the_hold_is_kept(tmp_path, monkeypat
         assert pump(5, lambda: core.ptys.get(pty).has_running_command())
         pump(1.8)  # past the hold's end and its re-check
         assert pty in core.ptys.ptys and record._orphan_recheck is None
+        record.refresh_process_facts()  # the /proc poll's tick, by hand: no tracker here
         assert record.cli_ever_ran
     finally:
         srv.shutdown()
@@ -1980,6 +1992,11 @@ def test_a_detached_sessions_cli_leaving_by_itself_closes_the_shell(tmp_path, mo
         pty = spawn_agent(client, tmp_path)["pty"]
         client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
         assert pump(5, lambda: core.ptys.get(pty).has_running_command())
+        # The service's own word on it is the /proc poll's: a settle sees the
+        # CLI only when one happens to land after the shell forked it, and a
+        # sleeping CLI draws nothing to start another. Read by hand here, as
+        # the tracker's tick does, since this core has no tracker.
+        core.sessions[pty].refresh_process_facts()
         assert core.sessions[pty].cli_ever_ran
         client.request({"t": "detach", "pty": pty})
         pump(0.3)

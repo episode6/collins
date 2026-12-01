@@ -220,6 +220,17 @@ default GLib main context by hand (its `pump`), no display, no GTK. Put the
 pty in raw mode from the master side (`tty.setraw(master)`) rather than
 with `stty` in the child: the child's `stty` races the first write, and the
 line discipline's `^[` echo of an escape then lands in the output.
+Three more that made tests fail under load (2026-12-01): never count the
+tty's **echo** as output (the kernel drops it whenever the master is
+written faster than it is read, so a 65 KiB line came back as 24 to 70
+KiB; count what the child writes, fed in lines under 4096 bytes); never
+rewrite a script a spawned shell may be exec'ing (`stage_cli` renames
+the new file into place: an exec of a file open for writing is "Text
+file busy"); and after seeing a process fact with your own read
+(`has_running_command()`), call `record.refresh_process_facts()` before
+asserting what the service made of it (`cli_ever_ran`, a `pty` row): a
+core with no tracker has no /proc poll, and a settle only sees the CLI
+when one happens to land after the shell forked it.
 
 Also: `ruff check collins/ tests/` (CI pins `ruff==0.16.4`, rules
 `E F W I UP B`, `E402` ignored for `gi.require_version` ordering; UP035 means
