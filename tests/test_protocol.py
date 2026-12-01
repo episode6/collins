@@ -111,7 +111,7 @@ FAMILIES = {
     "internal": {
         "transcript.update", "transcript.set", "transcript.relocate", "cwd.settle", "shells.follow",
         "finish.witness", "baseline.absorb", "baseline.cmdlines", "restart.worktreeless", "close.nudge",
-        "close.end", "shells", "focus.terminal", "service.restart", "cli.check",
+        "close.end", "shells", "focus.terminal", "service.restart", "cli.check", "pty.show",
     },
     "debug": {
         "debug.session.get", "debug.session.set", "debug.session.call", "debug.screen", "debug.pty",
@@ -256,6 +256,7 @@ def test_the_clients_list_and_the_servers_agree():
         "panel.key": "shells",
         "panel.history": "shells",
         "focus.terminal": "internal",
+        "pty.show": "internal",
         "resolver.arm": p.FAMILY_CORE,
         "transcript.update": "internal",
         "transcript.set": "internal",
@@ -325,6 +326,8 @@ PHASE_ONE_TYPES = [
     "focus",
     # PR-1.12a: the session asks its active client for the keyboard.
     "focus.terminal",
+    # start_session's sibling, started by the service: shown by the caller's client.
+    "pty.show",
     "theme",
     "ack",
     "spawn",
@@ -646,6 +649,7 @@ SAMPLES = {
     ("resize", p.EVENT): {"pty": 7, "cols": 100, "rows": 30},
     ("focus", p.EVENT): {"pty": 7, "focused": True},
     ("focus.terminal", p.EVENT): {"pty": 7},
+    ("pty.show", p.EVENT): {"pty": 8, "cwd": "/home/me/project", "handle": "s-3"},
     ("theme", p.EVENT): {"term": TERM},
     ("ack", p.EVENT): {"pty": 7, "offset": 65536},
     ("spawn", p.REQUEST): {

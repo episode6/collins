@@ -3002,13 +3002,13 @@ def test_notify_test_is_served_with_a_client_attached(app_state, tmp_path):
         pump(0.3)
 
 
-# -- start_session with no client attached (service.startsession) ------------------------------
+# -- start_session: the service starts the sibling (service.startsession) ---------------------
 
 
 def _starter_rig(server, client, tmp_path, monkeypatch, trusted=True):
     """A resolved parent session in one directory and an empty project in
-    another, nobody subscribed (so every tool call is the headless one),
-    the sibling's CLI always at an empty box, and fast polls."""
+    another, nobody subscribed, the sibling's CLI always at an empty box,
+    and fast polls."""
     from collins import sessions as sessions_mod
     from collins import trust
     from collins.service import session as session_mod
@@ -3162,7 +3162,7 @@ def test_start_session_with_no_client_keeps_a_sandboxed_parents_sibling_in_its_b
     call = {"prompt": "go", "cwd": str(rig.work)}
     # The box doesn't reach the directory: refused with the host's reason.
     server.core.sandbox = _Derives(reason="it lies outside the sandbox")
-    ok, text = rig.tools._headless_start_session(rig.parent, call, True)
+    ok, text = rig.tools._tool_start_session(rig.parent, call, True)
     assert not ok and "it lies outside the sandbox" in text
     kind, asked = server.core.sandbox.asked[-1]
     assert kind == "sandbox.derive" and asked["box"] == box and asked["cwd"] == str(rig.work)
@@ -3170,7 +3170,7 @@ def test_start_session_with_no_client_keeps_a_sandboxed_parents_sibling_in_its_b
     # Derived, then refused for its model: the plan and the box are dropped.
     plan = str(tmp_path / "plan.json")
     server.core.sandbox = _Derives(plan=plan, box=sibling_box, reason="")
-    ok, text = rig.tools._headless_start_session(rig.parent, {**call, "model": "not a model"}, True)
+    ok, text = rig.tools._tool_start_session(rig.parent, {**call, "model": "not a model"}, True)
     assert not ok and text.startswith("model must be")
     assert server.core.sandbox.asked[-1] == ("sandbox.drop", {"box": sibling_box, "plan": plan})
     # A sandboxed sibling may be given bypassPermissions: the box bounds it.
@@ -3183,14 +3183,62 @@ def test_start_session_with_no_client_keeps_a_sandboxed_parents_sibling_in_its_b
         return {"ok": False}  # the spawn: refused, so nothing launches here
 
     monkeypatch.setattr(server.core, "ask", ask)
-    rig.tools._headless_start_session(rig.parent, {**call, "permission_mode": "bypassPermissions"}, True)
+    rig.tools._tool_start_session(rig.parent, {**call, "permission_mode": "bypassPermissions"}, True)
     spawn = [fields for fields in seen if fields["t"] == "spawn"][-1]
     assert spawn["sandbox"] is True and spawn["permission_mode"] == "bypassPermissions"
     assert list(server.core.sessions) == [rig.parent_pty]
 
 
+def test_start_session_asks_the_callers_client_for_a_background_tab(server, tmp_path, monkeypatch):
+    """With a window attached the session is still the service's; the
+    caller's active client is only asked to show it (`pty.show`)."""
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    rig = _starter_rig(server, client, tmp_path, monkeypatch)
+    shown = []
+    monkeypatch.setattr(server.core, "_tool_client", lambda session: SimpleNamespace(deliver=shown.append))
+    answer = rig.tools.dispatch(1, "start_session", {"prompt": "go", "cwd": str(rig.work)})
+    record = _sibling(server, rig)
+    assert shown == [
+        {"t": "pty.show", "pty": record.pty_id, "cwd": str(rig.work), "handle": rig.parent.handle}
+    ]
+    assert isinstance(protocol.validate(dict(shown[0]), protocol.SERVICE), protocol.Message)
+    sid = "6f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    _write_transcript(rig.projects, rig.work, sid)
+    assert pump(3, lambda: answer.resolved)
+    assert answer.result() == (True, f"Started session {sid} in {rig.work}.")  # the service's reply
+    # Nobody attached: nobody is asked, and the call goes the same way.
+    monkeypatch.setattr(server.core, "_tool_client", lambda session: None)
+    assert server.core.show_pty(rig.parent, record.pty_id, str(rig.work)) is False
+
+
+def test_a_start_session_whose_poll_fails_still_answers_and_frees_the_queue(
+    server, tmp_path, monkeypatch
+):
+    """What the poll reads is the CLI's to move (rule 4): a poll that
+    raises answers its call and lets the next spawn for the root go."""
+    from collins.service import session as session_mod
+
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    rig = _starter_rig(server, client, tmp_path, monkeypatch)
+
+    def broken(self, text):
+        raise RuntimeError("the box moved")
+
+    monkeypatch.setattr(session_mod.Session, "inject_prompt_unfocused", broken)
+    first = rig.tools.dispatch(1, "start_session", {"prompt": "one", "cwd": str(rig.work)})
+    second = rig.tools.dispatch(1, "start_session", {"prompt": "two", "cwd": str(rig.work)})
+    assert pump(3, lambda: first.resolved and second.resolved)
+    assert first.result()[0] is False and "internal error" in first.result()[1]
+    assert len(server.core.sessions) == 3  # the second spawned behind the first
+    assert rig.tools._start_session.__self__._chains == {}
+
+
 def test_a_request_the_service_asks_itself_is_held_to_the_table(server, tmp_path):
     refused = server.core.ask({"t": "spawn", "kind": "agent"})  # no cwd
     assert refused["ok"] is False and refused["error"] == protocol.ERROR_INVALID
+    other = server.core.ask({"t": "service.status"})  # not one of its own asks
+    assert other["ok"] is False and other["error"] == protocol.ERROR_REFUSED
     reply = server.core.ask({"t": "spawn", "kind": "agent", "cwd": str(tmp_path), "cols": 80, "rows": 24})
     assert reply["ok"] is True and reply["pty"] in server.core.sessions

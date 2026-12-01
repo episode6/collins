@@ -354,6 +354,13 @@ def found():
     return state["win"], state["caller"]
 
 
+def start_session_from(tab, args: dict):
+    """start_session's handler on the service for the session in *tab*,
+    read as sandboxed and past the box's switches (the tool is off inside
+    a box by default): ``(ok, text)``, or the id of a deferred reply."""
+    return e2e_service.call_tool(tab.probe_call("child_pid"), "start_session", args, True)
+
+
 def bail(reason: str) -> bool:
     print(reason, file=sys.stderr)
     app.quit()
@@ -856,7 +863,7 @@ def siblings() -> bool:
     refused, no_box, reason = host.derive(plan, f"{HOME}/.ssh")
     check("a sibling in ~/.ssh is refused", refused is None and "outside the sandbox" in reason, reason)
     check("…and gets no box", no_box == "", no_box)
-    got = app.tool_client.start_session(found(), {"prompt": "hi", "cwd": f"{HOME}/.ssh"}, True)
+    got = start_session_from(found()[1], {"prompt": "hi", "cwd": f"{HOME}/.ssh"})
     check(
         "start_session from the box refuses a cwd outside it",
         isinstance(got, tuple)
@@ -865,12 +872,10 @@ def siblings() -> bool:
         got,
     )
     check("…naming the rule", isinstance(got, tuple) and "allowed directories" in got[1], got)
-    got = app.tool_client.start_session(
-        found(), {"prompt": "hi", "cwd": SUB, "model": "not a model; rm -rf"}, True
-    )
+    got = start_session_from(found()[1], {"prompt": "hi", "cwd": SUB, "model": "not a model; rm -rf"})
     check("a refusal past the derive", isinstance(got, tuple) and got[0] is False, got)
     before = win.tab_view.get_n_pages()
-    got = app.tool_client.start_session(found(), {"prompt": "hi", "cwd": SUB}, True)
+    got = start_session_from(found()[1], {"prompt": "hi", "cwd": SUB})
     check("start_session from the box spawns a sibling", not isinstance(got, tuple), got)
     GLib.timeout_add(3000, sibling_up, before)
     return GLib.SOURCE_REMOVE
@@ -1267,7 +1272,7 @@ def narrowed_up(tab) -> None:
     # The checkout is not "already inside": the user can allow it.
     check("the guard would allow the checkout", host.grant_reason(own, CHECKOUT) == "", host.grant_reason(own, CHECKOUT))
     # A sibling collapses to the repository, which the box can't write.
-    got = app.tool_client.start_session((state["win"], tab), {"prompt": "hi", "cwd": own}, True)
+    got = start_session_from(tab, {"prompt": "hi", "cwd": own})
     check(
         "a sibling of a session in its worktree is refused",
         isinstance(got, tuple) and got[0] is False and "outside the sandbox's workspace" in got[1],
@@ -1450,7 +1455,7 @@ def delivered() -> bool:
     check("no Restart to apply: the box holds what the state grants", "Restart to apply" not in names, names)
     check("both rows can be removed", len([b for b in buttons(chip._content) if b.get_icon_name() == "list-remove-symbolic"]) == 2)
     # A sibling can't start inside a directory its parent holds only live.
-    got = app.tool_client.start_session(found(), {"prompt": "hi", "cwd": LIVE}, True)
+    got = start_session_from(found()[1], {"prompt": "hi", "cwd": LIVE})
     check(
         "a sibling inside the live grant is refused, and told why",
         isinstance(got, tuple) and got[0] is False and "was allowed while the parent session was running" in got[1],

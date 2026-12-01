@@ -17,15 +17,15 @@ requests, because a failure means two different things:
   any failure answers False: a worktree launch is then simply not offered,
   which is the safe direction.
 - `ask_answer` is for a launch already meant to be isolated (the new-chat
-  screen's Send, a `start_session` sibling that wants a worktree). There
+  screen's Send). There
   False is not safe: launching plain would put the session in the checkout
   the worktree was meant to protect. So a failure is its own answer, None
   ("could not ask"), on which the caller does not launch.
 
 Both wait ANSWER_TIMEOUT_S, not the files' CALL_TIMEOUT_S (sized for 5 MiB
-reads): a person is waiting on each of them, at a Send, at a right-click
-whose menu is built on the answer, or at a `start_session` tool call whose
-tab opens on it.
+reads): a person is waiting on each of them, at a Send or at a right-click
+whose menu is built on the answer. (A `start_session` sibling is started
+by the service, which looks at its own disk.)
 """
 
 from __future__ import annotations

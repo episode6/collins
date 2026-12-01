@@ -42,11 +42,15 @@ downloads of each version, see the
 - **`start_session` works with no window open.** A session asking for a
   sibling while only the service runs (every window quit, or a headless
   server) used to be told no Collins window was open to start it in. The
-  service now starts the sibling itself: the same directory, sandbox,
-  worktree, model, effort and permission rules, the prompt typed into the
-  new session's box, and the reply naming the session it became. It runs
-  with nobody attached and is a running row in the next window's sidebar.
-  A folder Collins was never trusted in is still refused.
+  tool is the service's now, whoever is attached: it applies the
+  directory, sandbox, worktree, model, effort and permission rules, queues
+  back-to-back calls in one project, types the prompt into the new
+  session's box and replies with the session it became. A window that is
+  open is only asked for a background tab on it (so it is on screen and
+  Caffeine Mode counts it); with none it runs with nobody attached and is
+  a running row in the next window's sidebar. A folder Collins was never
+  trusted in is still refused. An older window against a newer service
+  opens no tab for a sibling; it is in the sidebar.
 - **Sessions know they run in Collins.** Ask one for a new session and it
   starts a Collins session with `start_session`, where it used to reach
   for a subagent or a `claude` of its own. The hint rides in the Collins

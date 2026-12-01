@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-15. Full change history: git log for this file.
+# fork. Last modified: 2026-12-01. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -1911,24 +1911,35 @@ class MainWindow(Adw.ApplicationWindow):
                 self.open_session(session)
         self._select_reopened(self._reopen_active)
 
-    def open_running_pty(self, pty: int, background: bool = False) -> TerminalTab | None:
+    def open_running_pty(
+        self, pty: int, background: bool = False, cwd: str | None = None
+    ) -> TerminalTab | None:
         """A tab over agent pty *pty*, which the service runs with no tab
         on this device (a running "New session" row, an ``open_tabs``
         entry of an unresolved session): attached, never spawned. Jumps to
         the tab that shows it already; None when the service no longer
-        runs it."""
+        runs it.
+
+        *background* with *cwd* is the service's own ask (`pty.show`: a
+        session it just started for start_session, in *cwd*): the tab
+        takes neither the selection, the focus nor the view, a tab that
+        shows the pty already is left where it is, and the pty need not be
+        in the table yet (its row comes when its CLI is up)."""
         app = self.get_application()
         for window in app.get_windows() if app is not None else [self]:
             if isinstance(window, MainWindow):
                 page = window._page_for_pty(pty)
                 if page is not None:
-                    window.tab_view.set_selected_page(page)
-                    if window is not self:
-                        window.present()
+                    if not background:
+                        window.tab_view.set_selected_page(page)
+                        if window is not self:
+                            window.present()
                     return page.get_child()
         row = self.store.agent_ptys().get(pty)
         if row is None:
-            return None
+            if not (background and cwd):
+                return None
+            row = {"cwd": cwd}
         if row.get("session"):
             session = self.store.get_session(row["session"])
             if session is not None:
@@ -2443,9 +2454,9 @@ class MainWindow(Adw.ApplicationWindow):
         is_git: bool | None = None,
     ) -> TerminalTab | None:
         """Start a session in a tab that never takes the selection, the focus,
-        or the view — the launch path behind a session asking for a sibling
-        (see the `start_session` MCP tool). Returns the new tab, or None if the
-        folder isn't trusted.
+        or the view. Returns the new tab, or None if the folder isn't
+        trusted. (The `start_session` tool's sibling is started by the
+        service, which asks for a background tab on it: `open_running_pty`.)
 
         Trust is a *refusal* here, not a question: the whole point is that the
         user isn't interrupted, and a modal dialog over their work asking on

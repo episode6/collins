@@ -1183,8 +1183,9 @@ is running in:
   session opens, is handed or has a subagent open turns up on its row
   without your asking.
 - **`start_session(prompt, model?, effort?, permission_mode?, …)`** — spawn a **sibling session**: a new agent
-  in a background tab, handed a prompt to begin on, working in parallel
-  while the caller keeps going. It never takes your tab selection or
+  handed a prompt to begin on, working in parallel while the caller keeps
+  going. The service starts it, and a window that is open gets a
+  background tab on it. It never takes your tab selection or
   keyboard — it turns up as a new row in the sidebar, rings and flashes if
   it needs you, and unless told otherwise — `model`, `effort` (`low` …
   `max`) and `permission_mode` each override — runs on the **model, effort
@@ -1193,15 +1194,15 @@ is running in:
   unattended session can't mint more of itself). `worktree` starts it in a
   fresh git worktree or not, over the project's usual setting, and the reply
   says where the session really started: in its worktree, or in the tree it
-  shares and why (no git checkout there, or the CLI couldn't cut one). A
-  wanted worktree Collins can't check for starts nothing. Spawned sessions get
+  shares and why (no git checkout there, or the CLI couldn't cut one).
+  Spawned sessions get
   these same tools, so they can spawn siblings of their own. Ask a session
   for "a new session" and this is the tool it uses: Collins tells every
   session offered it that this is what the phrase means, unless you say
   otherwise. Asking for a subagent still gets you a subagent. It needs no
   window: with only the service running (the window quit, a headless
-  server), the service starts the sibling itself, under the same rules, and
-  it is a running row in the sidebar of the next window that connects.
+  server), the sibling starts all the same, with no tab, and is a running
+  row in the sidebar of the next window that connects.
 - **`read_terminal(terminal?, lines?)`** — read the terminal panel's tabs,
   text and scrollback, exactly as you see it — so "the error over there" is
   something the agent can just look at instead of asking you to paste it.

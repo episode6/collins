@@ -313,8 +313,8 @@ class SandboxRequests:
         return protocol.reply(message.id, **fields)
 
     def _drop(self, message: protocol.Message, box: str) -> dict:
-        """A derived plan and its box let go of (toolclient's
-        `_drop_sibling_box`): the plan file released — only one this
+        """A derived plan and its box let go of (`startsession.
+        SessionStarter.drop_box`): the plan file released — only one this
         service derived for that box, under its own plan directory — the
         box's lease released and the box forgotten with the grants
         recorded for it. A box a session runs in is not dropped."""

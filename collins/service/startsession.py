@@ -1,28 +1,30 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
-"""start_session with no client attached (`service.tools`' table).
+"""start_session: the service starts the sibling itself (`service.tools`).
 
-With a window open the tool is the window's: `toolclient.ToolClient.
-start_session` opens a background tab, whose `spawn` the service serves.
-With none, nothing of that needs a window: the service resolves the
-directory on its own disk, settles the sandbox and the permission mode
-from its own state, spawns the agent's pty itself, types the prompt once
-the CLI is at its box and answers with the id its resolver binds. The
-session then runs with nobody attached, like one a window detached from:
-its row is a running one in the next window's sidebar.
+The tool is the service's whoever is attached. It resolves the directory
+on its own disk, settles the sandbox and the permission mode from its own
+state, spawns the agent's pty, types the prompt once the CLI is at its box
+and answers with the id its resolver binds. The two requests a window used
+to make for this (`sandbox.derive`, `spawn`) are made of the core itself
+(`ServiceCore.ask`), so the session is built by the one road every other
+session is.
 
-The rules are the window half's, in its order, and both halves read them
-from `mcptools` where they are pure (the sibling's sandbox, the inherited
-mode, model and effort, the reply's sentences). What differs is where a
-fact comes from: here the disk, `trust` and the state are read directly,
-and the two requests a window would make (`sandbox.derive`, `spawn`) are
-made of the core itself (`ServiceCore.ask`), so the session is built by
-the one road every other session is.
+A window has one part left, and only when one is attached: the caller's
+active client is asked to open a background tab on the new pty
+(`ServiceCore.show_pty`, the `pty.show` event), so the session is on
+screen where the user works and counts for what reads the window's tabs
+(Caffeine Mode). With no client the session runs with nobody attached,
+like one a window detached from, and is a running row in the next
+window's sidebar.
 
-Spawns run one at a time per project root, as the window's do
-(`toolclient._BackgroundSpawn`): two fresh sessions resolving in one
-directory at once could each take the other's transcript for its own.
-The two halves keep separate queues, so only a window attaching or leaving
-between two back-to-back calls could overlap them.
+Spawns run one at a time per project root: two fresh sessions resolving
+in one directory at once could each take the other's transcript for its
+own. The queue is here alone, so a window attaching or leaving between
+two calls changes nothing about it.
+
+The directory's two stats (is it a directory, is it a checkout) are read
+inline on the main loop, as `tools.resolve_file` reads a tool's path: a
+call names one directory, and the reply waits on it either way.
 
 GLib only; nothing here imports GTK.
 """
@@ -41,13 +43,16 @@ from . import files as files_mod
 
 log = logging.getLogger(__name__)
 
-# The whole wait, spawn to id: the window half's
-# (`toolclient._START_SESSION_DEADLINE_MS`), under the shim's 15 s.
+# The whole wait, spawn to id. It must come in under the CLI's own MCP
+# tool-call timeout (probed 2026-08-15: about 17 s) and the shim's 15 s: a
+# reply sent after the caller gave up is an opaque "did not respond in
+# time" in place of our own words, and the id is lost. A healthy spawn
+# resolves in a few seconds, a fresh worktree's in about five.
 DEADLINE_MS = 12_000
 # How often the spawned session is looked at: its box, its id, its pty.
 POLL_MS = 200
 # The grid of a session nobody has ever looked at, when its parent's pty
-# has none to copy (the window's `_BACKGROUND_TERMINAL_SIZE`).
+# has none to copy. A window that opens a tab on it sizes it to its own.
 DEFAULT_SIZE = (120, 40)
 
 NOT_TRUSTED = (
@@ -57,9 +62,10 @@ NOT_TRUSTED = (
 EXITED = "The session exited on launch (status {status}) before it could start."
 NO_ID = (
     "The session didn't report its id within the time limit. It is still "
-    "running in the Collins service, which will keep trying to resolve it; "
-    "no Collins window is open, and it is listed in the next one."
+    "running in Collins, which will keep trying to resolve it, and is listed "
+    "in the sidebar."
 )
+FAILED = "Collins couldn't start the session: {reason}"
 
 
 class _Spawn:
@@ -82,11 +88,22 @@ class _Spawn:
         self._record = None
         self._pty = None
         self._typed = False
-        self._ticks_left = max(1, DEADLINE_MS // POLL_MS)
         self._source = 0
+        self._deadline = 0
         self._finished = False
 
     def begin(self) -> None:
+        """Start the spawn. Whatever fails, the call is answered and the
+        root's queue moves on (rule 4: the box's grammar, the process tree
+        and the transcript are read from here on)."""
+        try:
+            self._begin()
+        except Exception:
+            log.exception("start_session: the spawn in %s failed", self._cwd)
+            self._starter.drop_box(self._options)
+            self._finish(False, FAILED.format(reason="an internal error"))
+
+    def _begin(self) -> None:
         cwd, options = self._cwd, self._options
         wanted = self._asked
         if wanted is None:
@@ -129,13 +146,31 @@ class _Spawn:
             # Nothing adopted the sibling's plan or its box.
             self._starter.drop_box(options)
             reason = english(reply.get("msgid") or "", reply.get("args")) or "no pty"
-            self._finish(False, f"Collins couldn't start the session: {reason}")
+            self._finish(False, FAILED.format(reason=reason))
             return
         self._record = record
         self._pty = record.pty()
         self._source = self._starter.timeout_add(POLL_MS, self._tick)
+        self._deadline = self._starter.timeout_add(DEADLINE_MS, self._on_deadline)
+        # A window attached: a background tab on the session, where the
+        # user works. The session is the service's either way.
+        self._core.show_pty(self._parent, record.pty_id, record.session.cwd or cwd)
+
+    def _on_deadline(self) -> bool:
+        self._deadline = 0
+        self._finish(False, NO_ID)
+        return False
 
     def _tick(self) -> bool:
+        try:
+            return self._poll()
+        except Exception:
+            log.exception("start_session: the poll of the new session failed")
+            self._source = 0
+            self._finish(False, FAILED.format(reason="an internal error"))
+            return False
+
+    def _poll(self) -> bool:
         if self._finished:
             self._source = 0
             return False
@@ -164,22 +199,21 @@ class _Spawn:
             # written when its first prompt is submitted.
             session.inject_prompt_unfocused(self._prompt)
             self._typed = True
-        self._ticks_left -= 1
-        if self._ticks_left <= 0:
-            self._source = 0
-            self._finish(False, NO_ID)
-            return False
         return True
 
     def _finish(self, ok: bool, text: str) -> None:
         if self._finished:
             return
         self._finished = True
-        if self._source:
-            self._starter.source_remove(self._source)
-            self._source = 0
-        self._deferred.resolve(ok, text)
-        self._on_done()
+        for name in ("_source", "_deadline"):
+            source = getattr(self, name)
+            if source:
+                self._starter.source_remove(source)
+                setattr(self, name, 0)
+        try:
+            self._deferred.resolve(ok, text)
+        finally:
+            self._on_done()
 
 
 class SessionStarter:
@@ -248,8 +282,8 @@ class SessionStarter:
     # -- the call ---------------------------------------------------------------
 
     def start(self, session, args: dict, sandboxed: bool = False) -> mcptools.ToolResult:
-        """`SessionTools._headless_start_session`: everything up to the
-        spawn checked at once, then the spawn queued behind its root's."""
+        """`SessionTools._tool_start_session`: everything up to the spawn
+        checked at once, then the spawn queued behind its root's."""
         provider = session.provider
         if not getattr(provider, "supports_mcp_config", False):
             return False, "This session's agent can't start Collins sessions."

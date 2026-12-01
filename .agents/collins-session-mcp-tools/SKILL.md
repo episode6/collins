@@ -252,8 +252,9 @@ settings.
 
 **Where a tool runs** (the split spec's §3.7 table, in the module
 docstring): `set_session_title` (the service store renames; the tab's
-title follows the name through the state mirror) and `attach_pr`
-(`Session.attach_pr`) run on the service whoever is attached. Every other
+title follows the name through the state mirror), `attach_pr`
+(`Session.attach_pr`) and `start_session` (below) run on the service
+whoever is attached (`service.tools.SERVICE_TOOLS`). Every other
 tool is **UI-bound**: a `tool` event (`call`, `session`, `handle`, `name`,
 `arguments`, and `sandboxed`: the service's reading of the caller) to the
 session's **active client** (`ServiceCore._tool_client`, D20) and a
@@ -264,8 +265,7 @@ answers inside the event, so a call that finishes at once still returns
 half is `toolclient.ToolClient` (`app.tool_client`): it finds the tab by
 the Session's `handle` (an unresolved session is still found) and runs
 `<tool>(found, args, sandboxed)` with `found = (window, tab)` —
-`_ShowDiff`, `_BackgroundSpawn` and the per-root spawn queue
-(`app._start_session_chains`, shared). **With no
+`_ShowDiff`. **With no
 client attached** each tool does what §3.7 says (`_headless_<tool>`):
 `open_in_editor` replies that no window is open; `show_image` records the
 attachment; `notify_user` records an unread row in the service's history
@@ -276,32 +276,48 @@ service's `diffnotes` store over its own read of the diff (`service/
 diffs.py`); `read_terminal` / `run_in_terminal` reach the session's shell
 ptys on the pty server (`run_in_terminal` opens at most one shell of its
 own per session, reused and refused when busy, closed when the session's
-agent pty exits); `start_session` is the service's own
-(`service/startsession.py`'s `SessionStarter`, handed to the dispatcher
-as `session_starter`; `START_NEEDS_CLIENT` is only a dispatcher built
-without one): the window half's rules in the window half's order, read
-from the service's own disk, `trust` and state (the cwd and its `~`,
-the collapse to the project root, the sibling's sandbox and the derived
-plan, mode / model / effort, the missing CLI, folder trust as a refusal,
-the worktree default and `trust_launch_dir`), the two requests a window
-would make (`sandbox.derive`, `spawn`) made of the core itself
-(`ServiceCore.ask`: validated as a client's and routed through `handle`
-with no client, so the session is built by the one road), then a poll
-of the new `Session` (`takes_prompt` → `inject_prompt_unfocused`, the
-bound id, the pty gone) under one 12 s deadline, and its own per-root
-queue (the two halves' queues are separate: only a window attaching or
-leaving between two back-to-back calls could overlap them). The sibling
-takes its parent's grid, runs with nobody attached and is a running row
-in the next window (`_unshown_ptys` while it has no id); on the
-deadline it is kept, never closed. `tests/test_core.py`'s
-`start_session_with_no_client` tests run it against real ptys, and
-`scripts/check_start_session_headless.py` against a real service with a
-link that never subscribes (no display needed). With a
+agent pty exits). With a
 client, the tab is found by the event's `handle`
 (`ToolClient.found_for_handle`, `found_for_pid` through
-`SessionTools.find`); the sibling's derived plan and box come from the
-service (`sandbox.derive`, `sandbox.drop` when the sibling will not
-launch after all).
+`SessionTools.find`).
+
+**`start_session` is the service's alone** (`service/startsession.py`'s
+`SessionStarter`, handed to the dispatcher as `session_starter`;
+`START_UNAVAILABLE` is only a dispatcher built without one). No `tool`
+event goes to a client for it and `toolclient` has no half of it. The
+service reads its own disk, `trust` and state for the rules (the cwd and
+its `~`, the collapse to the project root, the sibling's sandbox and the
+derived plan, mode / model / effort, the missing CLI, folder trust as a
+refusal, the worktree default and `trust_launch_dir`); makes the two
+requests a window used to make (`sandbox.derive`, `spawn`) of the core
+itself (`ServiceCore.ask`: only the types in `core.ASKABLE`, validated
+as a client's and routed through `handle` with no client, so the session
+is built by the one road); polls the new `Session` (`takes_prompt` →
+`inject_prompt_unfocused`, the bound id, the pty gone) under a 12 s
+deadline of its own timer; and holds the one per-root queue
+(`SessionStarter._chains`). `begin` and the poll are guarded: a failure
+answers the call and frees the queue (rule 4). **The window's only part**
+is a tab, and only when one is attached: right after the spawn the
+service sends the caller's active client `pty.show {pty, cwd, handle}`
+(`ServiceCore.show_pty`; an `internal` event a client may ignore), and
+`ToolClient._on_pty_show` opens `MainWindow.open_running_pty(pty,
+background=True, cwd=...)` in the caller's window: attached, never
+spawned, taking neither selection, focus nor view, and not waiting for
+the pty's row (which the table gets only once the CLI is up). The tab is
+there so the session is on screen and counts for what reads the tabs
+(Caffeine Mode); with no client the sibling runs with nobody attached, a
+running row in the next window (`_unshown_ptys` while it has no id). On
+the deadline the session is kept, never closed. `tests/test_core.py`'s
+`start_session` tests run it against real ptys;
+`scripts/check_start_session.py` with a window attached,
+`check_start_session_worktree.py` for the reply's sentences, and
+`check_start_session_headless.py` against a service with a link that
+never subscribes (no display needed). The checks call it through the
+service (`e2e_service.call_tool`: `debug_tools_dispatch`, or
+`debug_tools_handle` for the handler alone with a forced `sandboxed`),
+and a check's calling session must have its id first, as a real caller
+has: an unresolved caller's own resolver would take the sibling's
+transcript.
 
 **Deferred replies.** The whole dispatch runs on the main loop, so a handler
 that blocks freezes the window. Return `mcptools.DeferredResult` and resolve
@@ -419,43 +435,35 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
 - `attach_pr` — puts a PR the transcript never mentioned (one a subagent
   opened) on the session via `pr_store.attach`; a `/pull/` URL attaches bare
   when `gh` can't answer.
-- `start_session` — its `cwd` is the service's `fs.stat` (a `~` expanded
-  there, a relative one taken against the caller's agent cwd; PR-3.0 item
-  4: the client neither expands nor stats it), and a missing CLI is
-  `remotecli.missing()`, the service's word (the service assembles the
-  sibling's command); spawns a sibling session into a **background tab**
-  (`MainWindow.start_background_session`: no selection, focus or view change;
-  terminal sized like the visible one else 120x40), from the caller's
-  **project root** (`worktree_project_root(cwd) or cwd` — launching inside the
-  caller's worktree broke the resolver's follow), inheriting the caller's
-  transcript permission mode, model and effort (`inherited_effort` passes
-  only one of `claudemodels.EFFORT_LEVELS`; the schema's enum gates an
-  explicit pick), injecting the prompt unfocused, and
-  answering with the new session id once `session-resolved` fires (12 s
-  deadline, `process-exited` fail-fast, tab kept on failure). **The reply
-  reports what happened** (`mcptools.start_session_reply`): the event naming
-  the session carries the agent's cwd and options as they stand on the service
-  (`SessionRecord.session_resolved`), since the mirror's `agent_cwd` otherwise
-  moves only on the 2 s cwd poll and the resolver can bind a `-w` session
-  between two ticks; "isn't a git checkout" takes the service's answer, "a
-  worktree couldn't be created" is a flag the session dropped after the CLI
-  refused, and a wanted worktree the service couldn't be asked about
-  (`checkouts.ask_answer`'s None) starts nothing
-  (`check_start_session_worktree.py` holds the poll off and pins each). Spawns
-  **serialize per project root** (`_start_session_chains`) so two siblings
-  can't claim each other's transcript. Whether there is a `claude` to
-  spawn is the **service's word** (`remotecli.missing()`, from
-  `service.status`'s `cli`), never this process's PATH: the service types
-  the command (`service/session.py`'s `_launch_command`) on the login
-  shell's PATH with `claude_cli_path` appended, and a desktop-launched
-  window has no `~/.local/bin` — asking `provider.new_command()` here
-  refused the tool with "The Claude CLI isn't available" on a machine where
-  every launch worked (2026-10-31). `check_start_session.py` pins it by
-  dropping the shim's folder from the client's PATH before the calls. The
+- `start_session` — the service's own (`service/startsession.py`, above).
+  Its `cwd` is read on the service's disk (a `~` its home, a relative one
+  against the caller's agent cwd), and a missing CLI is the service's own
+  lookup (`ServiceCore.cli_found`: the login shell's PATH with
+  `claude_cli_path` appended, never a window's PATH, which on a
+  desktop-launched window has no `~/.local/bin`). It spawns a sibling
+  session from the caller's **project root** (`worktree_project_root(cwd)
+  or cwd` — launching inside the caller's worktree broke the resolver's
+  follow) at the caller's grid (else 120x40; a window's tab resizes it to
+  its own), inheriting the caller's transcript permission mode, model and
+  effort (`inherited_effort` passes only one of
+  `claudemodels.EFFORT_LEVELS`; the schema's enum gates an explicit pick),
+  types the prompt unfocused, and answers with the new session id once the
+  resolver binds it (12 s deadline, an exit fails fast, the session kept
+  on failure). With a window attached it gets a **background tab**
+  (`pty.show`). **The reply reports what happened**
+  (`mcptools.start_session_reply`), read off the `Session` itself: where
+  the agent is now (`current_agent_cwd`, live, so a `-w` session bound
+  between two ticks of the 2 s cwd poll is still placed right), "isn't a
+  git checkout" from the service's own look at `.git`, and "a worktree
+  couldn't be created" from the flag the session dropped after the CLI
+  refused (`check_start_session_worktree.py` holds the poll off and pins
+  each). Spawns **serialize per project root** on the service
+  (`SessionStarter._chains`) so two siblings can't claim each other's
+  transcript. The
   sibling is sandboxed whenever
   its parent is (`mcptools.sibling_sandboxed` — never an unsandboxed
   sibling from a sandboxed parent), else per the project's default
-  (`window._sandbox_for_new_session`); a sandboxed parent's sibling runs
+  (`SessionStarter.sandbox_default`, the window's rule); a sandboxed parent's sibling runs
   on the parent's *launched* plan re-issued for its directory and for a
   box of its own — the service host's `derive` (the `sandbox.derive`
   request) returns (plan file, box id, reason), records the parent's launch-time grants as the sibling's
@@ -468,7 +476,7 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   holds only *live* included (`derive(..., live=grants.live_paths(parent
   box))` on the service: "restart the parent session to start a sibling
   there"). Every refusal past the derive drops
-  both (`toolclient._drop_sibling_box`). `bypassPermissions` is granted —
+  both (`SessionStarter.drop_box`). `bypassPermissions` is granted —
   explicit or inherited — only to a sandboxed sibling
   (`inherited_permission_mode(..., sandboxed=True)`); otherwise it is
   refused; the trust dialog becomes a refusal. See

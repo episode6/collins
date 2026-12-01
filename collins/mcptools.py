@@ -1874,18 +1874,6 @@ def start_session_reply(
     return f"{started} in {actual}."
 
 
-def start_session_unasked(cwd: str) -> str:
-    """The start_session reply when a worktree was wanted and the service
-    couldn't say whether *cwd* is a git checkout: nothing was started, since
-    starting anyway would put the session in the tree it was to be kept out
-    of (the new-chat screen's Send refuses the same way)."""
-    return (
-        f"Nothing was started: a worktree was wanted, but Collins couldn't find "
-        f"out whether {cwd} is a git checkout. Try again, or pass worktree=false "
-        "to start in that tree."
-    )
-
-
 def run_tool_call(
     tool: str,
     args: object,

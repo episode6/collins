@@ -271,7 +271,7 @@ Lifting the text out of the CLI's input box and putting it back, switching the m
 
 What the Collins service does for its own window's timing and its own test suite. Another server need not serve it.
 
-**Message types:** `focus.terminal`, `close.nudge`, `close.end`, `shells`, `transcript.update`, `transcript.set`, `transcript.relocate`, `cwd.settle`, `shells.follow`, `finish.witness`, `baseline.absorb`, `baseline.cmdlines`, `restart.worktreeless`, `service.restart`, `cli.check`
+**Message types:** `focus.terminal`, `pty.show`, `close.nudge`, `close.end`, `shells`, `transcript.update`, `transcript.set`, `transcript.relocate`, `cwd.settle`, `shells.follow`, `finish.witness`, `baseline.absorb`, `baseline.cmdlines`, `restart.worktreeless`, `service.restart`, `cli.check`
 
 **State keys:** `process_baselines`, `resume_on_start`, `ptys`, `pty_next_id`, `inflight_copies`
 
@@ -471,6 +471,24 @@ Family: `internal` · Level 3
 | Field | Value | Presence |
 | --- | --- | --- |
 | `pty` | integer, 1–2^32 − 1 | required |
+
+### `pty.show`
+
+The service started a session for another one and asks the caller's active client to show it.
+
+Family: `internal` · Level 3
+
+*Optional for another client.* Asks a client to show a session a tool call started. A client can ignore it: the session runs either way and is in the pty table.
+
+*Event*, service → client, never answered.
+
+**Event fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `pty` | integer, 1–2^32 − 1 | required |
+| `cwd` | absolute path, at most 4,096 characters, no NUL | optional |
+| `handle` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | optional |
 
 ### `theme`
 
