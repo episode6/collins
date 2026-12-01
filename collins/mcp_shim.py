@@ -157,8 +157,8 @@ class _AppLink:
     def _hung_up(self) -> bool:
         """Whether the far end closed this idle connection already.
 
-        The connection opens at the session's first `tools/list` and may sit
-        idle for hours; a service restart meanwhile closes the far end, and
+        The connection opens at the session's handshake and may sit idle for
+        hours; a service restart meanwhile closes the far end, and
         nothing tells the shim until it next sends. Sending on it would fail
         the request with "Collins is not running" while the new service
         listens on the same path, so a reused connection is looked at first:
@@ -166,9 +166,15 @@ class _AppLink:
         either EOF (it hung up) or bytes that don't belong to any request —
         either way the stream is done. Only a request that never left is
         ever re-sent this way, so no tool call can run twice.
+
+        The socket is made non-blocking for the look: on a socket with a
+        timeout Python waits that long for readability before it reads, so
+        a live idle connection would sit out the last request's timeout and
+        then read as a TimeoutError. `request` sets the timeout again.
         """
         try:
-            peeked = self._sock.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+            self._sock.setblocking(False)
+            peeked = self._sock.recv(1, socket.MSG_PEEK)
         except (BlockingIOError, InterruptedError):
             return False  # nothing to read: the connection is alive and idle
         except OSError:

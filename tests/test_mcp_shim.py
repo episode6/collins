@@ -403,8 +403,9 @@ def test_first_call_after_an_idle_restart_reaches_the_new_service(shim_factory, 
     result = shim.call_tool("set_session_title", {"title": "found"})["result"]
     assert result["isError"] is False
     assert result["content"][0]["text"] == "Renamed to found"
-    assert first.requests == [{"op": "list", "id": 1}]
+    assert [r["op"] for r in first.requests] == ["instructions", "list"]
     assert [r["op"] for r in second.requests] == ["call"]
+    assert len(first.hellos) == len(second.hellos) == 1
 
 
 def test_a_request_that_left_is_never_resent(shim_factory, tmp_path):
@@ -420,9 +421,9 @@ def test_a_request_that_left_is_never_resent(shim_factory, tmp_path):
         "params": {"name": "set_session_title", "arguments": {"title": "once"}},
     })
     deadline = time.monotonic() + 5
-    while not first.requests and time.monotonic() < deadline:
+    while len(first.requests) < 2 and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert [r["op"] for r in first.requests] == ["call"]
+    assert [r["op"] for r in first.requests] == ["instructions", "call"]
     first.stop()
     second = make_server(path)
     reply = shim.read_reply()
