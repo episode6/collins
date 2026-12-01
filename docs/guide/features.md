@@ -1178,7 +1178,10 @@ is running in:
 - **`attach_pr(url)`** — put a pull request on the session's footer and
   sidebar row, live status and all — for a PR Collins can't spot on its
   own, like one opened by a subagent, or one the session is reviewing
-  rather than authoring.
+  rather than authoring. Collins tells every session offered the tool to
+  call it whenever a pull request becomes part of its work, so the PR a
+  session opens, is handed or has a subagent open turns up on its row
+  without your asking.
 - **`start_session(prompt, model?, effort?, permission_mode?, …)`** — spawn a **sibling session**: a new agent
   in a background tab, handed a prompt to begin on, working in parallel
   while the caller keeps going. It never takes your tab selection or

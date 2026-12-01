@@ -390,8 +390,9 @@ no-client behaviour), and the client halves of the UI-bound ones in
 `/proc` to a service `Session`. The server's MCP `instructions` are assembled
 per session too (`mcptools.session_instructions`, asked of the service by the
 shim during the handshake): a session offered `start_session` is told that a
-new session means that tool, and one offered nothing with a part is told
-nothing at all.
+new session means that tool, one offered `attach_pr` to register its pull
+requests with it, and one offered nothing with a part is told nothing at
+all.
 
 **The debug API.** With `COLLINS_DEBUG_API=1` in the service's environment the
 `debug.*` requests are served (an attribute of a session read, written or

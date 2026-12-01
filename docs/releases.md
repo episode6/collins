@@ -45,6 +45,9 @@ downloads of each version, see the
   MCP server's instructions, only for a session that is offered that tool
   (so not while its switch is off, and not inside a sandbox that doesn't
   offer it), and it leaves subagents alone: ask for one and you get one.
+  The same instructions have a session register every pull request that
+  becomes part of its work with `attach_pr`, so one a subagent opened, or
+  one you handed it to review, shows on its footer and sidebar row too.
   Sessions you already have are told at their next resume.
 - **A PR page's Files view is the git page's diff.** The patch is drawn
   by the same native view — a card per file, a highlighted view per hunk,

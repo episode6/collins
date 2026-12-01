@@ -975,6 +975,15 @@ INSTRUCTION_PARTS: tuple[tuple[str, str], ...] = (
         "session: when the user asks for a subagent, or you would use one "
         "on your own, use subagents as usual.",
     ),
+    (
+        "attach_pr",
+        "When a pull request becomes part of this session (you open "
+        "one, a subagent of yours opens one, or the user hands you one to "
+        "work on or review), register it with Collins too: call this "
+        "server's `attach_pr` tool (`mcp__collins__attach_pr`) with its "
+        "URL, so the user sees it on the session's footer and sidebar row. "
+        "Attaching one Collins already shows is harmless.",
+    ),
 )
 
 

@@ -119,6 +119,21 @@ def test_session_instructions_say_nothing_without_a_tool_to_point_at():
     assert mcptools.session_instructions(lambda name: name == "notify_user") == ""
 
 
+def test_session_instructions_register_a_sessions_pull_requests():
+    text = mcptools.session_instructions(lambda name: name == "attach_pr")
+    assert text.startswith(mcptools.INSTRUCTIONS_PREAMBLE + "\n\n")
+    assert "mcp__collins__attach_pr" in text
+    assert "pull request" in text
+    # A part is sent only with its tool: nothing about sessions here.
+    assert "start_session" not in text
+
+
+def test_session_instructions_carry_one_part_per_offered_tool():
+    both = mcptools.session_instructions(lambda _name: True)
+    assert both.count("\n\n") == len(mcptools.INSTRUCTION_PARTS)
+    assert both.index("mcp__collins__start_session") < both.index("mcp__collins__attach_pr")
+
+
 def test_session_instructions_fit_what_the_cli_keeps():
     text = mcptools.session_instructions(lambda _name: True)
     assert 0 < len(text) <= mcptools.INSTRUCTIONS_MAX_CHARS < 4096

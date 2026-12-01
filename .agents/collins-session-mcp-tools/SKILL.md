@@ -83,8 +83,10 @@ cmdline for the process-baseline that keeps it from reading as work),
 the prefix of every tool name the CLI shows (`mcp__collins__<tool>`).
 `session_instructions(is_offered)` is the server's MCP `instructions` for
 one session: `INSTRUCTIONS_PREAMBLE`, then the `INSTRUCTION_PARTS` entry of
-every tool the session is offered (today one: a new session means
-`start_session`). **No part, no text**, not even the preamble, and the
+every tool the session is offered (today two: a new session means
+`start_session`; a pull request that becomes part of the session is
+registered with `attach_pr`, which a sandboxed session is offered by
+default, so it is told that part and not the first). **No part, no text**, not even the preamble, and the
 reason is the CLI (below): an announcement about nothing would be the one a
 conversation gets. A part points a request at its tool and forbids nothing
 (`test_session_instructions_forbid_nothing`): "a new session means
