@@ -18,9 +18,12 @@ Two rules shape everything here:
   mirrored by hand for the same reason.
 - **Never break the session.** Collins being gone (quit, crashed, stale
   config) degrades to an empty tool list and clean "Collins is not running"
-  tool errors; the MCP handshake always succeeds. A failed round trip marks
-  the connection dead and the next request reconnects from scratch, which is
-  what heals a Collins restart — there are no retry loops within a request.
+  tool errors; the MCP handshake always succeeds. A connection the service
+  hung up on while it sat idle (a service restart between two calls) is
+  noticed before the next request is sent and redialled, so that request
+  reaches the new service. A round trip that fails after its request left
+  marks the connection dead and the next request reconnects from scratch;
+  it is never re-sent, so a tool call can't run twice.
 
 Stdout carries protocol bytes only (MCP's stdio framing is one JSON-RPC 2.0
 message per line); debugging goes to the file named by `COLLINS_SHIM_LOG`,
@@ -81,8 +84,9 @@ class _AppTimeout(Exception):
 class _AppLink:
     """The lazy connection to the Collins socket service.
 
-    Nothing is dialed until the first request needs it, and any failure tears
-    the connection down so the next request starts fresh. One round trip is in
+    Nothing is dialed until the first request needs it, a connection found
+    hung up before a send is redialled, and any failure tears the connection
+    down so the next request starts fresh. One round trip is in
     flight at a time — the app replies in order, correlated by id, and the
     lock keeps a send and its readline paired.
     """
@@ -101,6 +105,8 @@ class _AppLink:
         already dropped and the next request will reconnect.
         """
         with self._lock:
+            if self._sock is not None and self._hung_up():
+                self._drop()
             if self._sock is None:
                 self._connect()
             self._next_id += 1
@@ -147,6 +153,28 @@ class _AppLink:
             raise _AppUnavailable() from None
         self._sock = sock
         self._reader = sock.makefile("rb")
+
+    def _hung_up(self) -> bool:
+        """Whether the far end closed this idle connection already.
+
+        The connection opens at the session's first `tools/list` and may sit
+        idle for hours; a service restart meanwhile closes the far end, and
+        nothing tells the shim until it next sends. Sending on it would fail
+        the request with "Collins is not running" while the new service
+        listens on the same path, so a reused connection is looked at first:
+        between round trips Collins sends nothing, so anything readable is
+        either EOF (it hung up) or bytes that don't belong to any request —
+        either way the stream is done. Only a request that never left is
+        ever re-sent this way, so no tool call can run twice.
+        """
+        try:
+            peeked = self._sock.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+        except (BlockingIOError, InterruptedError):
+            return False  # nothing to read: the connection is alive and idle
+        except OSError:
+            return True
+        del peeked  # EOF (b"") or stray bytes: both end the stream
+        return True
 
     def _drop(self) -> None:
         for closable in (self._reader, self._sock):

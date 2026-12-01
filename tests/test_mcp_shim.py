@@ -386,6 +386,52 @@ def test_reconnects_after_a_collins_restart(shim_factory, tmp_path):
     assert second.hellos == [{"op": "hello", "pid": shim.proc.pid, "v": 1}]
 
 
+def test_first_call_after_an_idle_restart_reaches_the_new_service(shim_factory, tmp_path):
+    """The shim keeps the connection its launch's tools/list opened; a
+    service restart while the session sits idle hangs it up unseen. The next
+    call must notice that before sending and reach the new service — not
+    fail once with "Collins is not running" (session 35954abf, 2026-11-30:
+    a start_session eight hours after a restart)."""
+    make_shim, make_server = shim_factory
+    path = tmp_path / "mcp.sock"
+    first = make_server(path)
+    shim = make_shim(path)
+    shim.handshake()
+    assert shim.request("tools/list")["result"]["tools"]
+    first.stop()
+    second = make_server(path)
+    result = shim.call_tool("set_session_title", {"title": "found"})["result"]
+    assert result["isError"] is False
+    assert result["content"][0]["text"] == "Renamed to found"
+    assert first.requests == [{"op": "list", "id": 1}]
+    assert [r["op"] for r in second.requests] == ["call"]
+
+
+def test_a_request_that_left_is_never_resent(shim_factory, tmp_path):
+    """The service dying after a call was sent fails that call; the shim does
+    not repeat it on a new connection (a tool may already have acted)."""
+    make_shim, make_server = shim_factory
+    path = tmp_path / "mcp.sock"
+    first = make_server(path, mode="silent")
+    shim = make_shim(path)
+    shim.handshake()
+    shim.send({
+        "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+        "params": {"name": "set_session_title", "arguments": {"title": "once"}},
+    })
+    deadline = time.monotonic() + 5
+    while not first.requests and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert [r["op"] for r in first.requests] == ["call"]
+    first.stop()
+    second = make_server(path)
+    reply = shim.read_reply()
+    assert reply["id"] == 99
+    assert reply["result"]["isError"] is True
+    assert "Collins is not running" in reply["result"]["content"][0]["text"]
+    assert second.requests == []
+
+
 # ---- protocol hygiene --------------------------------------------------------
 
 
