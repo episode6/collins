@@ -233,6 +233,26 @@ branch carrying a fix — a tag's run is frozen on the workflow file as it was).
 
 - The e2e job shows up late in `gh pr checks`; green means `e2e` listed and
   passed.
+- **`gh pr checks --watch` can wait for ever on a run that is over.** A
+  check run has a `status` and a `conclusion`, and GitHub has left the
+  first at `in_progress` on a job whose conclusion was `success` and whose
+  workflow run was `completed` (2026-12-01, the `lint` job of run
+  46544766459: done in 8 s, still `in_progress` hours later; the only one
+  among the 794 jobs of the last 100 runs, so rare, and nothing in the
+  workflow causes it). The PR page reads the conclusion and shows green;
+  `gh pr checks` reads the status, lists the check `pending` (with a
+  duration, which only a finished job has: that pairing is the signature)
+  and its `--watch` never exits. It is not a rate limit: the watcher's
+  calls were answered, `gh api rate_limit` showed 4976 of 5000 left, and
+  the REST check-runs endpoint returns the same stale field. Use
+  `python3 scripts/wait_pr_checks.py <pr>` (`--timeout`, `--interval`,
+  `--require NAME`, `--commit SHA`): a check is over when it has a
+  conclusion, `e2e` must be listed before the run counts as over, a
+  conflicting or closed PR is exit 3 at once, a timeout is 124 with the
+  table of what was open, and the final table marks a check whose status
+  GitHub has not caught up on. Its judging is `judge()`, pinned by
+  `tests/test_wait_pr_checks.py`. To look at one by hand:
+  `gh api repos/episode6/collins/commits/<sha>/check-runs -q '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'`.
 - `ppa-source` and `rpm` exist so a missing build-dep or renamed runtime
   package fails a PR, not a published tag (v0.1.1's PPA leg died on a missing
   `build-essential` with the tag already out).

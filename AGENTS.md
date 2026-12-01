@@ -660,6 +660,7 @@ python3 scripts/run_conformance.py          # the conformance kit (conformance/)
 python3 -m collins.service.main --app-id X  # a service by hand (--check, --print-socket too)
 ./start-debug                               # a debug instance (COLLINS_APP_ID=com.episode6.Collins.Debug), logging to ~/.local/state/collins/debug.log
 ./scripts/install-service.sh                # pipx-install this checkout's service; stops every running service first
+python3 scripts/wait_pr_checks.py <pr>      # wait for a PR's CI (0 passed, 1 failed, 3 conflicting or closed, 124 timeout)
 ```
 
 **A change to a family's wire behaviour updates, in the same PR, the message
@@ -699,7 +700,15 @@ with `scripts/verify_wheel_data.py`, PPA source builds for noble and resolute,
 an RPM build + `dnf install`, version verification, and a VitePress build of
 the docs site (`docs`; a `<word>` outside a one-line code span breaks it). The
 e2e jobs appear late in `gh pr checks` output — a run is green only when
-`e2e` is listed and passed. When you change a signal signature or a method
+`e2e` is listed and passed. **Wait for a PR's CI with
+`python3 scripts/wait_pr_checks.py <pr>`, not `gh pr checks --watch`**: it
+waits for `e2e` to be listed, ends at once on a conflicting PR (which never
+starts CI), and counts a check finished when it has a *conclusion*. GitHub
+can leave a finished job's status at `in_progress` (2026-12-01: the `lint`
+job, conclusion `success`, its run `completed`; 1 job in 794), the PR page
+shows it green, and `gh pr checks --watch` waits on it until its timeout.
+Not a rate limit: a 10 s watcher is a few hundred calls an hour of 5000.
+When you change a signal signature or a method
 the e2e scripts poke, grep `scripts/check_*.py`.
 
 Docs: the README's feature list and `docs/guide/*.md` (VitePress; built by
