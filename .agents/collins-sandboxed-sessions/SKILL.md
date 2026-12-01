@@ -840,7 +840,7 @@ three host-reaching handlers apply the policy:
 `terminal_reply`'s fourth tuple slot) and open one with
 `tab.open_panel_shell(sandboxed=True)` when none is idle — the user's own
 Ctrl+J shell is never typed into or read from inside a box.
-`ToolClient.start_session`: `mcptools.sibling_sandboxed(parent, project_default)`
+start_session (`service/startsession.py`, the service's alone): `mcptools.sibling_sandboxed(parent, project_default)`
 (a sandboxed parent's sibling is always sandboxed — the unit test says so
 in those words), and for a sandboxed parent the sibling gets
 `host.derive(parent's launch plan, cwd)`: the parent's exact mounts
@@ -850,9 +850,10 @@ seeds its home, mirrors trust for the cwd, scrubs, writes the plan and
 holds the lease, returning (plan file, box id, reason) — refused
 through `mcptools.sibling_cwd_refusal` when the cwd lies outside the
 plan's workspace or grants (`plan_reaches`); the derived plan and box
-ride in `options.sandbox_plan` / `sandbox_box`, the sibling tab adopts
-and releases them, and a refusal past the derive, or a
-spawn that never made a tab, drops both (`app._drop_sibling_box`).
+ride in `options.sandbox_plan` / `sandbox_box` on the service's own
+`spawn`, the sibling's session adopts and releases them, and a refusal
+past the derive, or a spawn that was refused, drops both
+(`SessionStarter.drop_box`).
 bypass is granted (explicit or inherited) only when the sibling is
 sandboxed. A parent in a linked worktree gets its sibling refused: the
 sibling collapses to the repo root (the resolver's rule), which the

@@ -588,8 +588,9 @@ back inside one round trip launches with its current Send, and the screen
 is released in a `finally` around the launch. The menus
 build when it lands (an ask a newer one overtook adds nothing: the header
 entry's `_alt_new_asked`, the project header's `_group_menu_asked`), and
-`start_background_session(..., is_git=)` is handed the answer
-(`_BackgroundSpawn.begin` asks only when the launch would use a worktree).
+`start_background_session(..., is_git=)` is handed the answer. (A
+`start_session` sibling asks nobody: the service starts it and looks at
+`.git` on its own disk, `service/startsession.py`.)
 
 Easy copy & paste (`easy_copy_paste`): Ctrl+C copies when there is a
 selection else SIGINT, Ctrl+V pastes; these live in `_on_key_pressed`
@@ -1097,8 +1098,8 @@ The `Session` is the service's (spec §3.19). The pieces:
 - **The requests** (`ServiceCore._req_*`, each routed to the session by
   its pty): `prompt {text, focus, when_empty}` (with `when_empty` the
   service re-reads `takes_prompt` off the live screen and refuses with
-  `PROMPT_BLOCK_MSGID`: the PR menu's send and `start_session`'s poll use
-  it), `write {text, mention}`, `switch {model|effort,
+  `PROMPT_BLOCK_MSGID`: the PR menu's send uses it; `start_session`
+  reads the `Session` directly, on the service), `write {text, mention}`, `switch {model|effort,
   composer_open}`, `send {text, composer_open}` (reply `sent`: now, or
   waiting on a cut, which comes back as `composer resend`), `cut` (reply
   the cut's `handle`), `cut.cancel`, `draft.restore` (reply `restored`),

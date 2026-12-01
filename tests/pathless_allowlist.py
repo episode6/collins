@@ -289,7 +289,9 @@ LOCAL_EXTRAS = frozenset(
 #   `toolclient.start_session` (`os.path.isdir`, `expanduser`,
 #   toolclient.py:878-879). PR-3.0 (D54 (5)): the `expanduser`s went, a
 #   `~` path is the service's `fs.stat`, and start_session's `isdir` is
-#   one. **Moved in PR-3.2 (D54 (7))**: `resolve_file`'s `isfile` of a
+#   one (and since PR 678 the tool has no client half at all: the service
+#   starts the sibling, `service/startsession.py`). **Moved in PR-3.2
+#   (D54 (7))**: `resolve_file`'s `isfile` of a
 #   path that is no `~` is the service's `fs.stat` too, one per trial (the
 #   agent's cwd, then the editor root: at most two).
 # - `dialogs.details_dialog` through `provider.parse_details(jsonl_path)`

@@ -303,6 +303,36 @@ if __name__ == "__main__":
         stop_service(proc)
 
 
+def core_call(name: str, *args):
+    """A method of the service's core by name (the probe, D27), over the
+    current link."""
+    from collins import apilink
+
+    message = {"t": "debug.sandbox", "target": "core", "name": name, "args": list(args)}
+    return apilink.call(message)["value"]
+
+
+def call_tool(pid: int, tool: str, args: dict, sandboxed: bool | None = None):
+    """One tool call for the session whose shell is *pid*, on the service:
+    through every gate as the MCP socket hands it over, or, with
+    *sandboxed* given, the handler alone with that reading of the caller.
+    ``(ok, text)`` when it answered at once, else the id of a deferred
+    reply for `tool_result`."""
+    if sandboxed is None:
+        got = core_call("debug_tools_dispatch", int(pid), tool, args)
+    else:
+        got = core_call("debug_tools_handle", int(pid), tool, args, bool(sandboxed))
+    if isinstance(got, dict):
+        return got.get("deferred")
+    return tuple(got)
+
+
+def tool_result(call_id: str):
+    """A deferred tool call's ``(ok, text)``, None while it waits."""
+    got = core_call("debug_tools_result", call_id)
+    return None if got is None else tuple(got)
+
+
 def wait_until(predicate, timeout_s: float = 5.0, step_s: float = 0.02) -> bool:
     """Pump the main loop until *predicate* is true or *timeout_s* passes;
     returns the predicate's last word. What the loopback answered inside

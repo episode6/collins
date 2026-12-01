@@ -1214,6 +1214,13 @@ _TABLE: tuple[MessageType, ...] = (
         event=_event(SERVICE, {"pty": _req(_PTY)}),
     ),
     MessageType(
+        "pty.show",
+        "The service started a session for another one and asks the caller's active client to show it.",
+        family=CAP_INTERNAL, level=3,
+        # `cwd`: where it started. `handle`: the session that asked for it.
+        event=_event(SERVICE, {"pty": _req(_PTY), "cwd": _PATH, "handle": _ID}),
+    ),
+    MessageType(
         "theme",
         "The client's terminal colours or scheme changed.",
         family=FAMILY_CORE, level=1,
@@ -3249,6 +3256,10 @@ OPTIONAL_TYPES: Mapping[str, str] = {
     "composer": "Asks a client with a composer for something. Without one, ignore it.",
     "shells": "About shells beside a session. A client that opens none can ignore it.",
     "focus.terminal": "Asks for the keyboard to go to the terminal. A client can ignore it.",
+    "pty.show": (
+        "Asks a client to show a session a tool call started. A client can ignore it: the session runs "
+        "either way and is in the pty table."
+    ),
     "resolver.arm": (
         "The window sends this when a tab is first shown. The service binds a session to its id without it."
     ),

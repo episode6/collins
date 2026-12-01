@@ -197,6 +197,7 @@ from . import files as files_mod
 from . import keeper as keeper_mod
 from . import notifications as notifications_mod
 from . import sandbox as sandbox_mod
+from . import startsession as startsession_mod
 from . import tools as tools_mod
 from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID
 
@@ -236,6 +237,10 @@ LANDING_WAIT_S = 10.0
 # How often the archive sweep asks autodelete whether a day has passed
 # (the hour the client's update check rode before PR-1.12d).
 SWEEP_POLL_S = 3600
+
+
+# The requests the service makes of itself (`ServiceCore.ask`).
+ASKABLE = frozenset({"spawn", "sandbox.derive", "sandbox.drop"})
 
 
 class Client(Protocol):
@@ -748,6 +753,49 @@ class ServiceCore:
             return protocol.refuse(
                 message.id, protocol.ERROR_FAILED, "{type}: failed on the service", {"type": message.type}
             )
+
+    def ask(self, fields: dict) -> dict:
+        """A request the service makes of itself, held to the table and
+        routed as a client's is, with no client behind it: the reply or the
+        refusal, as `handle` answers. For work a window used to ask for
+        that is the service's own now (`startsession`: a `spawn`, a
+        `sandbox.derive`), so it goes down the one road everything else
+        does. Only the types in `ASKABLE`: each is answered at once by a
+        handler that reads no client."""
+        if fields.get("t") not in ASKABLE:
+            return protocol.refuse(
+                0, protocol.ERROR_REFUSED, "{type}: not served here", {"type": str(fields.get("t"))}
+            )
+        checked = protocol.validate({"id": 0, **fields}, protocol.CLIENT)
+        if isinstance(checked, protocol.Refusal):
+            return protocol.refuse(0, checked.error, checked.msgid, checked.args)
+        answer = self.handle(checked, None)
+        if isinstance(answer, protocol.Deferred):
+            return protocol.refuse(
+                0, protocol.ERROR_FAILED, "{type}: failed on the service", {"type": checked.type}
+            )
+        return answer
+
+    def show_pty(self, session, pty_id: int, cwd: str) -> bool:
+        """Ask *session*'s active client to open a background tab on agent
+        pty *pty_id*, which the service just started in *cwd* for it
+        (`pty.show`; start_session's sibling). Whether a client was asked:
+        with none attached nothing is, and the pty is a running row in the
+        next window."""
+        client = self._tool_client(session)
+        if client is None:
+            return False
+        event = {"t": "pty.show", "pty": pty_id, "cwd": cwd, "handle": session.handle}
+        checked = protocol.validate(dict(event), protocol.SERVICE)
+        if isinstance(checked, protocol.Refusal):
+            log.warning("pty.show: an event the protocol refuses: %s", checked.msgid)
+            return False
+        try:
+            client.deliver(event)
+        except Exception:
+            log.exception("pty.show: a client's delivery failed")
+            return False
+        return True
 
     def deliver(self, event: protocol.Message, client: Client) -> None:
         """A validated client event (`resize`, `focus`, `theme`)."""
@@ -2122,10 +2170,18 @@ class ServiceCore:
             notifications=notifications or self.notifications,
             diffs=diffs or self.diffs,
             shell_spawner=self._spawn_tool_shell,
+            session_starter=self._session_starter().start,
             registry=self.image_registry,
             fetch_remote=self.remote_blobs.download_then,
         )
         return self.tools
+
+    def _session_starter(self) -> startsession_mod.SessionStarter:
+        """The service's start_session (one per core: it holds the queue)."""
+        starter = getattr(self, "_starter", None)
+        if starter is None:
+            starter = self._starter = startsession_mod.SessionStarter(self)
+        return starter
 
     def start_mcp(self, app_id: str) -> str | None:
         """The socket every launched session's MCP shim relays its calls
@@ -2918,6 +2974,31 @@ class ServiceCore:
         call_id = f"d-{len(deferred) + 1}"
         deferred[call_id] = result
         return {"deferred": call_id}
+
+    def debug_tools_handle(self, pid: int, tool: str, args: dict, sandboxed: bool = False):
+        """The tool's handler alone, for the session at *pid* and with
+        *sandboxed* as the check says it: past the switches and what the
+        session is offered, which `debug_tools_dispatch` goes through
+        (D27). The same answer shapes."""
+        session = self.tools.find(int(pid)) if self.tools is not None else None
+        if session is None:
+            return [False, "no session"]
+        handler = self.tools._handler(str(tool))
+        result = tools_mod._settled(handler(session, dict(args or {}), bool(sandboxed)))
+        if isinstance(result, tuple):
+            return [bool(result[0]), str(result[1])]
+        deferred = getattr(self, "_debug_deferred", None)
+        if deferred is None:
+            deferred = self._debug_deferred = {}
+        call_id = f"d-{len(deferred) + 1}"
+        deferred[call_id] = result
+        return {"deferred": call_id}
+
+    def debug_start_queue(self) -> dict[str, int]:
+        """The start_session spawns waiting per project root, the one in
+        flight counted (D27)."""
+        starter = getattr(self, "_starter", None)
+        return {root: len(queue) for root, queue in starter._chains.items()} if starter else {}
 
     def debug_tools_result(self, call_id: str):
         """A deferred tool call's settled ``[ok, text]``, or None while it

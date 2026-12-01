@@ -696,7 +696,7 @@ dialog opens no folder and runs no `which` of this device's).
 
 - Two unresolved fresh tabs in one cwd race for the same new transcript;
   serialize spawn→inject→resolve per project root (the `start_session` tool
-  does).
+  does, on the service: `startsession.SessionStarter._chains`).
 - A `claude -w` refusal ("Error creating worktree:") is fatal and silent to
   everything downstream; the tab watches the screen and retypes without `-w`.
 - The CLI picks a `-w` worktree's base itself (`worktree.baseRef`), and its

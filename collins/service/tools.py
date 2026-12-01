@@ -40,8 +40,13 @@ set_session_title     the service's store renames; the      the same
                       client's tab title follows its mirror
 attach_pr             the session's own PR list             the same
                       (`Session.attach_pr`)
-start_session         the active client's window spawns     refused: no window to spawn it
-                      the sibling (a new tab)               in (`START_NEEDS_CLIENT`)
+start_session         the service spawns the sibling        the same, and no tab: the session runs
+                      itself (`startsession.                with nobody attached, a running row in
+                      SessionStarter`: the rules, the       the next window
+                      per-root queue, the prompt, the
+                      reply) and asks the active client
+                      to open a background tab on it
+                      (`pty.show`)
 read_terminal,        the active client (the                the session's shell ptys on the pty server,
 run_in_terminal       shells' pages)                        read through the model; one of its own spawned
                                                             when none is idle (one at most, reused; busy
@@ -114,17 +119,16 @@ log = logging.getLogger(__name__)
 # Collins' words rather than a transport timeout. That leaves about a
 # second for the answer to cross back to the shim, which a local socket needs a
 # fraction of; a remote link may want more.
-# It stays above the client's own deadlines (a show_diff's load and a
-# start_session's spawn are 12 s, gitloads.SHOW_DIFF_DEADLINE_S and
-# toolclient._START_SESSION_DEADLINE_MS) on purpose: their failure says
-# what went wrong, and must reach the agent before this generic one.
+# It stays above the client's own deadline (a show_diff's load is 12 s,
+# gitloads.SHOW_DIFF_DEADLINE_S) on purpose: its failure says what went
+# wrong, and must reach the agent before this generic one.
 TOOL_BOUND_S = 14.0
 # How long a show_diff with no client attached waits for one before
 # answering "queued" (§3.7: up to 10 s).
 PENDING_DIFF_WAIT_S = 10.0
 
 # The tools a session's own data serves, whoever is attached.
-SERVICE_TOOLS = frozenset({"set_session_title", "attach_pr"})
+SERVICE_TOOLS = frozenset({"set_session_title", "attach_pr", "start_session"})
 # The tools a program in one of a session's panel shells may call as that
 # session (`SessionTools.find_shell_owner`): the browser opener's, which a
 # shell's BROWSER and xdg-open send to (collins/browser_shim.py). Every
@@ -141,7 +145,7 @@ SHOW_IMAGE_RECORDED = (
 NOTIFY_RECORDED = (
     "No Collins window is open: the message is in the user's notification history, unread."
 )
-START_NEEDS_CLIENT = "No Collins window is open to start a session in"
+START_UNAVAILABLE = "Collins can't start sessions here"
 BROWSER_NEEDS_CLIENT = "No Collins window is open, so there is no browser of the user's to open it in"
 
 
@@ -173,7 +177,8 @@ class SessionTools:
     None; *send_tool(session, event)* hands a `tool` event to the session's
     active client and answers which client took it (None: no client is
     attached); *store* is the service's SessionStore, *state* its AppState,
-    *ptys* its PtyServer, *notifications* its `notifications.
+    *ptys* its PtyServer, *session_starter* its start_session,
+    *notifications* its `notifications.
     ServiceNotifications` and *diffs* its `diffs.DiffNotes` (each optional:
     a tool that needs a missing one answers as it would with no client).
     *timeout_add* / *source_remove* are GLib's (a test's fake clock)."""
@@ -191,6 +196,7 @@ class SessionTools:
         notifications=None,
         diffs=None,
         shell_spawner: Callable[[Any, bool], int | None] | None = None,
+        session_starter: Callable[[Any, dict, bool], mcptools.ToolResult] | None = None,
         timeout_add: Callable[..., int] | None = None,
         source_remove: Callable[[int], Any] | None = None,
         registry=None,
@@ -207,6 +213,9 @@ class SessionTools:
         self.notifications = notifications
         self.diffs = diffs
         self._spawn_shell = shell_spawner
+        # start_session (`startsession.SessionStarter.start`); None refuses
+        # it (`START_UNAVAILABLE`: a dispatcher over no core, a test's).
+        self._start_session = session_starter
         # The paths a session's show_image named (service.blobs.ImageRegistry,
         # D38) and the service's download of a URL (PR-2.7).
         self.registry = registry
@@ -520,6 +529,14 @@ class SessionTools:
             return True, f"{pr.slug} is already attached to this session."
         return True, f"Attached {pr.slug} to this session."
 
+    def _tool_start_session(self, session, args: dict, sandboxed: bool = False):
+        """The service spawns the sibling itself, whoever is attached
+        (`startsession`); a dispatcher built without a starter has nothing
+        to spawn it with."""
+        if self._start_session is None:
+            return False, START_UNAVAILABLE
+        return self._start_session(session, args, sandboxed)
+
     # -- with no client attached (§3.7's last column) ----------------------------
 
     def _headless_open_in_editor(self, session, args: dict, sandboxed: bool = False):
@@ -527,9 +544,6 @@ class SessionTools:
 
     def _headless_open_in_browser(self, session, args: dict, sandboxed: bool = False):
         return False, BROWSER_NEEDS_CLIENT
-
-    def _headless_start_session(self, session, args: dict, sandboxed: bool = False):
-        return False, START_NEEDS_CLIENT
 
     def _headless_show_image(self, session, args: dict, sandboxed: bool = False):
         """Recorded as an attachment (the record a lightbox sighting writes:

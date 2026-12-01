@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end check for the start_session MCP tool — run on a dev machine.
 
-Exercises the start_session tool (toolclient.ToolClient.start_session) against a real App: a real window, a real
+Exercises the start_session tool (service/startsession.py, called through the service's dispatcher as the MCP
+socket hands it over) with a real App attached: a real window, a real
 AdwTabView, real VTEs spawning real children. It builds on
 check_background_session.py (the launch path PR) and adds the tool half — the
 deferred spawn → inject → resolve dance, and the per-project-root serialization
@@ -111,7 +112,7 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
-from collins import i18n, mcptools, remotecli, terminal, trust  # noqa: E402
+from collins import i18n, remotecli, terminal, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.sessions import worktree_project_root  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -179,7 +180,16 @@ def stage() -> bool:
     state["caller"] = caller
     state["caller_page"] = win.tab_view.get_selected_page()
     check("caller tab is the selected one", state["caller_page"].get_child() is caller)
-    GLib.timeout_add(2500, fire_tool)  # let the caller settle on screen
+    GLib.timeout_add(2500, warm_caller)  # let the caller settle on screen
+    return GLib.SOURCE_REMOVE
+
+
+def warm_caller() -> bool:
+    """A session that calls a tool has had a prompt, so it has its id: give
+    the caller one. Left unresolved, its own resolver would be looking for a
+    new transcript in the very directory the siblings write theirs to."""
+    state["caller"].inject_prompt_unfocused("The caller's own first prompt.")
+    GLib.timeout_add(2500, fire_tool)
     return GLib.SOURCE_REMOVE
 
 
@@ -189,6 +199,7 @@ def fire_tool() -> bool:
     win = app.get_active_window()
     caller = state["caller"]
     before = win.tab_view.get_n_pages()
+    check("the caller has its id", bool(caller.session.session_id), caller.session.session_id)
 
     # The CLI is the service's, not this process's: a window started from a
     # desktop launcher has a PATH without the CLI's folder while the service
@@ -209,31 +220,24 @@ def fire_tool() -> bool:
         remotecli.found_at(),
     )
 
-    first = app.tool_client.start_session((win, caller), {"prompt": PROMPT, "cwd": TRUSTED})
-    second = app.tool_client.start_session(
-        (win, caller), {"prompt": "Second sibling, go.", "cwd": TRUSTED}
-    )
-    check("the tool returns a deferred answer", isinstance(first, mcptools.DeferredResult))
-    check("both calls deferred", isinstance(second, mcptools.DeferredResult))
+    # The tool is the service's: called as the MCP socket hands it over,
+    # from a pid under the caller's shell. The window is only asked for a
+    # background tab on each session the service starts.
+    pid = caller.probe_call("child_pid")
+    running = len(e2e_service.core_call("agent_pty_sessions", True))
+    first = e2e_service.call_tool(pid, "start_session", {"prompt": PROMPT, "cwd": TRUSTED})
+    second = e2e_service.call_tool(pid, "start_session", {"prompt": "Second sibling, go.", "cwd": TRUSTED})
+    check("the tool returns a deferred answer", isinstance(first, str), first)
+    check("both calls deferred", isinstance(second, str), second)
 
-    # Two enqueued for the root; only the first has spawned a tab.
-    queue = app._start_session_chains.get(ROOT)
-    check("both spawns queued under one root", queue is not None and len(queue) == 2,
-          None if queue is None else len(queue))
-    check(
-        "only the first spawn opened a tab (the second waits)",
-        win.tab_view.get_n_pages() == before + 1,
-        win.tab_view.get_n_pages(),
-    )
+    # Two enqueued for the root, on the service; only the first has spawned.
+    queue = e2e_service.core_call("debug_start_queue")
+    check("both spawns queued under one root", queue.get(ROOT) == 2, queue)
+    now = len(e2e_service.core_call("agent_pty_sessions", True))
+    check("only the first spawn started a session (the second waits)", now == running + 1, now)
     check("selection didn't move to spawn", win.tab_view.get_selected_page() is state["caller_page"])
 
-    results: dict = {}
-    for name, answer in (("first", first), ("second", second)):
-        if isinstance(answer, mcptools.DeferredResult):
-            answer.watch(lambda ok, text, name=name: results.__setitem__(name, (ok, text)))
-        else:  # refused on the spot: verify reports the refusal's text
-            results[name] = tuple(answer)
-    state["results"] = results
+    state["calls"] = {"first": first, "second": second}
     state["before"] = before
     GLib.timeout_add(9000, verify)  # both spawn, inject, resolve well within this
     return GLib.SOURCE_REMOVE
@@ -241,7 +245,11 @@ def fire_tool() -> bool:
 
 def verify() -> bool:
     win = app.get_active_window()
-    results = state["results"]
+    results = {}
+    for name, call in state["calls"].items():
+        answer = e2e_service.tool_result(call) if isinstance(call, str) else call
+        if answer is not None:
+            results[name] = answer
     os.environ["PATH"] = state["path"]  # the client sees the shim again (the cleanup below)
     check("the first call resolved", "first" in results, results)
     check("the second call resolved", "second" in results, results)
@@ -270,7 +278,7 @@ def verify() -> bool:
         "selection never moved through the whole run",
         win.tab_view.get_selected_page() is state["caller_page"],
     )
-    check("the root's queue drained", ROOT not in app._start_session_chains)
+    check("the root's queue drained", ROOT not in e2e_service.core_call("debug_start_queue"))
 
     # The prompt reached the child intact, newlines and all — the paste wrapper
     # carried it without a line submitting early.

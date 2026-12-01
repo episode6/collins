@@ -905,7 +905,7 @@ class Session:
     def inject_prompt_unfocused(self, text: str) -> None:
         """Submit *text* to the agent without taking focus or the view — what
         a background spawn does with the prompt the start_session tool handed
-        it (see App._mcp_start_session). inject_prompt's sibling, minus the
+        it (`startsession._Spawn`). inject_prompt's sibling, minus the
         grab: a session no one is looking at must not pull the keyboard over.
 
         Where inject_prompt only ever carried the PR menu's one-liners, a tool

@@ -899,11 +899,6 @@ def test_start_session_reply_for_an_agent_that_moved_on_its_own():
     assert text == f"Started session {SID} in {WORKTREE}."
 
 
-def test_start_session_unasked_names_the_directory_and_the_way_on():
-    text = mcptools.start_session_unasked(REPO)
-    assert text.startswith("Nothing was started") and REPO in text and "worktree=false" in text
-
-
 def test_start_session_cwd_is_an_optional_string():
     assert (
         mcptools.validate_args(

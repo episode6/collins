@@ -107,8 +107,7 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
-from collins import apilink, i18n, mcptools, remotefiles, trust  # noqa: E402
-from collins.api.protocol import RequestRefused  # noqa: E402
+from collins import apilink, i18n, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.sessions import project_name_for_cwd  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -154,19 +153,6 @@ exit_code = 1
 tries = 0
 state: dict = {}
 
-# One way to not be able to ask: the service refuses the `.git` stat. It is
-# the client's own function, and the only directory whose marker it refuses.
-_real_stat = remotefiles.stat_path
-
-
-def _stat(path, *args, **kwargs):
-    if path == f"{UNANSWERED}/.git":
-        raise RequestRefused("failed", "stubbed: the service could not be asked")
-    return _real_stat(path, *args, **kwargs)
-
-
-remotefiles.stat_path = _stat
-
 STARTED = "Started session "
 SCENES = [
     # (name, cwd, the tool's `worktree` argument or absent, the flags that ran)
@@ -203,16 +189,25 @@ def stage() -> bool:
 
 def next_scene() -> bool:
     if not SCENES:
-        return refused_scene()
+        return done()
     name, cwd, worktree, _expected = SCENES[0]
     args = {"prompt": "go", "cwd": cwd}
     if worktree is not None:
         args["worktree"] = worktree
-    answer = app.tool_client.start_session((state["win"], state["caller"]), args)
-    check(f"{name}: the tool defers", isinstance(answer, mcptools.DeferredResult), answer)
-    if not isinstance(answer, mcptools.DeferredResult):
+    pid = state["caller"].probe_call("child_pid")
+    call = e2e_service.call_tool(pid, "start_session", args)
+    check(f"{name}: the tool defers", isinstance(call, str), call)
+    if not isinstance(call, str):
         return done()
-    answer.watch(lambda ok, text: GLib.timeout_add(100, scene_landed, ok, text))
+    GLib.timeout_add(100, scene_poll, call)
+    return GLib.SOURCE_REMOVE
+
+
+def scene_poll(call: str) -> bool:
+    answer = e2e_service.tool_result(call)
+    if answer is None:
+        return GLib.SOURCE_CONTINUE
+    scene_landed(*answer)
     return GLib.SOURCE_REMOVE
 
 
@@ -238,30 +233,6 @@ def scene_landed(ok: bool, text: str) -> bool:
     else:
         check(f"{name}: names the directory and nothing else", text.endswith(f" in {cwd}."), text)
     next_scene()
-    return GLib.SOURCE_REMOVE
-
-
-def refused_scene() -> bool:
-    """The service can't say whether it is a checkout: nothing starts, since a
-    session started anyway would edit the tree the worktree was to protect."""
-    win = state["win"]
-    state["pages"] = win.tab_view.get_n_pages()
-    answer = app.tool_client.start_session(
-        (win, state["caller"]), {"prompt": "go", "cwd": UNANSWERED, "worktree": True}
-    )
-    check("an unanswered ask defers", isinstance(answer, mcptools.DeferredResult), answer)
-    if not isinstance(answer, mcptools.DeferredResult):
-        return done()
-    answer.watch(lambda ok, text: GLib.timeout_add(100, refused_landed, ok, text))
-    return GLib.SOURCE_REMOVE
-
-
-def refused_landed(ok: bool, text: str) -> bool:
-    print(f"      an unanswered ask: {text}")
-    check("an unanswered ask is a refusal", not ok and UNANSWERED in text, text)
-    check("an unanswered ask ran nothing", launches(UNANSWERED) == [], launches(UNANSWERED))
-    check("an unanswered ask opened no tab", state["win"].tab_view.get_n_pages() == state["pages"])
-    done()
     return GLib.SOURCE_REMOVE
 
 

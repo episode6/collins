@@ -74,6 +74,7 @@ CHECK_SECONDS = {
     "check_terminal_tools.py": 14.2,
     "check_git_page.py": 13.8,
     "check_start_session.py": 12.7,
+    "check_start_session_headless.py": 20.0,  # a local run (PR 678)
     "check_notifications.py": 10.2,
     "check_show_diff.py": 8.1,
     "check_hide_on_close.py": 8.0,

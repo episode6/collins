@@ -340,7 +340,7 @@ def test_a_held_call_resolves_on_the_late_reply(world):
 
 def test_a_call_nobody_answers_ends_at_the_bound(world):
     attach(world, answer=lambda event: None)
-    got = world["tools"].dispatch(4242, "start_session", {"prompt": "go"})
+    got = world["tools"].dispatch(4242, "open_in_editor", {"path": "a.py"})
     ((ms, _fn, _args),) = world["timers"].due.values()
     assert ms == int(tools_mod.TOOL_BOUND_S * 1000) < 15_000  # under the shim's call timeout
     world["timers"].fire_all()
@@ -394,11 +394,34 @@ def test_open_in_browser_is_forwarded_to_the_client(world):
     assert event["arguments"] == {"url": "https://example.com/pr/1"}
 
 
-def test_start_session_needs_a_client_in_phase_one(world):
-    assert world["tools"].dispatch(4242, "start_session", {"prompt": "go"}) == (
+def test_start_session_is_the_services_own_whoever_is_attached(world):
+    """The service starts the sibling itself (service.startsession): no
+    `tool` event goes to a client for it. A dispatcher built with no
+    starter has nothing to spawn one with."""
+    tools = world["tools"]
+    assert tools.dispatch(4242, "start_session", {"prompt": "go"}) == (
         False,
-        tools_mod.START_NEEDS_CLIENT,
+        tools_mod.START_UNAVAILABLE,
     )
+    calls = []
+
+    def starter(session, args, sandboxed):
+        calls.append((session, args, sandboxed))
+        return True, "Started session abc in /tmp."
+
+    tools._start_session = starter
+    assert tools.dispatch(4242, "start_session", {"prompt": "go"}) == (
+        True,
+        "Started session abc in /tmp.",
+    )
+    assert calls == [(world["sessions"][0], {"prompt": "go"}, False)]
+    # A client attached changes nothing: the call is never forwarded.
+    client = attach(world)
+    assert tools.dispatch(4242, "start_session", {"prompt": "go"}) == (
+        True,
+        "Started session abc in /tmp.",
+    )
+    assert len(calls) == 2 and client.events == []
 
 
 def test_notify_user_is_recorded_unread_and_flags_the_row(world):

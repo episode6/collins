@@ -85,25 +85,25 @@ def test_what_is_no_site_is_pinned_with_its_reason_and_its_count():
         assert len(reason) > 20, site  # says what the receiver is
 
 
-def test_start_session_asks_the_service_for_the_cli():
-    """The `start_session` tool's "is there a claude" check is the service's
-    word (`remotecli.missing()`: `service.status`'s ``cli``), never a
-    command built from this process's PATH (`provider.new_command()`):
-    the walker cannot see that read (it is `shutil.which` inside
-    providers.py, D50's record item 2), and it refused the tool from a
-    window started without `~/.local/bin` on its PATH while the service,
-    with the login shell's PATH and `claude_cli_path` appended, launched
-    sessions fine. The service assembles the command at spawn
-    (`service/session.py`, `_launch_command`), so the client has no
-    command to build here at all."""
+def test_start_session_is_not_the_clients_to_run():
+    """The `start_session` tool is the service's alone
+    (`service/startsession.py`): the window has no half of it, so no
+    "is there a claude" check on this process's PATH (which once refused
+    the tool from a window started without `~/.local/bin`, while the
+    service launched sessions fine) and no command built here. The
+    service asks its own lookup (`ServiceCore.cli_found`)."""
     source = (pathless.ROOT / "toolclient.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
     calls = {
         node.func.attr
-        for node in ast.walk(ast.parse(source))
+        for node in ast.walk(tree)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
     }
-    assert "missing" in calls  # remotecli.missing()
     assert not calls & {"new_command", "resume_command", "continue_command"}, calls
+    defined = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    assert "start_session" not in defined
+    service = (pathless.ROOT / "service" / "startsession.py").read_text(encoding="utf-8")
+    assert "cli_found()" in service
 
 
 def test_the_git_pages_sites_are_gone():
