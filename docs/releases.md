@@ -73,14 +73,14 @@ downloads of each version, see the
   pages whose `redirect_uri` is one, and anything that isn't an
   `http(s)` page still go to the machine's own opener, as does
   everything the tool refuses. Sandboxed shells are left as they were.
+  Switch it off under Preferences → *Built-in MCP tools*; it applies to
+  shells opened after the change.
 - **A session's first Collins tool call after a service restart works.**
   A session kept its connection to the service it started with, and the
   first call after a restart (`start_session`, `show_diff`, ...) failed
   with "Collins is not running" while the new service was up; only the
   call after it got through. The session now notices the old service hung
   up and reaches the new one before sending.
-  Switch it off under Preferences → *Built-in MCP tools*; it applies to
-  shells opened after the change.
 
 ### v0.2.0 — 2026-11-30
 

@@ -174,13 +174,12 @@ class _AppLink:
         """
         try:
             self._sock.setblocking(False)
-            peeked = self._sock.recv(1, socket.MSG_PEEK)
-        except (BlockingIOError, InterruptedError):
+            self._sock.recv(1, socket.MSG_PEEK)
+        except BlockingIOError:
             return False  # nothing to read: the connection is alive and idle
         except OSError:
             return True
-        del peeked  # EOF (b"") or stray bytes: both end the stream
-        return True
+        return True  # EOF (b"") or stray bytes: both end the stream
 
     def _drop(self) -> None:
         for closable in (self._reader, self._sock):

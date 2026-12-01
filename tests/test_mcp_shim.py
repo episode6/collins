@@ -387,7 +387,7 @@ def test_reconnects_after_a_collins_restart(shim_factory, tmp_path):
 
 
 def test_first_call_after_an_idle_restart_reaches_the_new_service(shim_factory, tmp_path):
-    """The shim keeps the connection its launch's tools/list opened; a
+    """The shim keeps the connection its handshake's instructions op opened; a
     service restart while the session sits idle hangs it up unseen. The next
     call must notice that before sending and reach the new service — not
     fail once with "Collins is not running" (session 35954abf, 2026-11-30:
