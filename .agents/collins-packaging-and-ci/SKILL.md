@@ -233,6 +233,16 @@ branch carrying a fix — a tag's run is frozen on the workflow file as it was).
 
 - The e2e job shows up late in `gh pr checks`; green means `e2e` listed and
   passed.
+- **Wait for a PR's CI with `python3 scripts/wait_pr_checks.py <pr>`**
+  (`--timeout`, `--interval`, `--require NAME`, `--commit SHA`), not
+  `gh pr checks --watch`, which goes by a check's status and never returns
+  when GitHub leaves a finished job's at `in_progress` (the `lint` job of
+  run 46544766459). Here a check is over when it has a conclusion and
+  `e2e` must be listed before the run counts as over. Exit 0 passed, 1
+  failed (also a timeout with a failure already in), 3 conflicting or
+  closed, 124 timeout, 4 `gh` failing six polls running. Two suites with
+  one job name on a commit are two checks. Its judging is `judge()`,
+  pinned by `tests/test_wait_pr_checks.py`.
 - `ppa-source` and `rpm` exist so a missing build-dep or renamed runtime
   package fails a PR, not a published tag (v0.1.1's PPA leg died on a missing
   `build-essential` with the tag already out).
