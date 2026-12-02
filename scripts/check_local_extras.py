@@ -8,7 +8,8 @@ the things that hand a path of the service's to something on this device:
 Open in Ghostty, "Open In…" and Reveal transcript in the sidebar's menus,
 the footer's file manager button, app launchers and the panel toggle's
 right-click, the file rows' "Open In…", the attachments panel's Show in
-Folder, a clicked folder in the terminal. A window
+Folder, a clicked folder in the terminal, a clicked file outside the
+project (the default app). A window
 that is not local has none of them: **hidden, not greyed out**, and the
 actions behind them do nothing.
 
@@ -18,6 +19,11 @@ of those surfaces while the link is `local`, then takes the proof away
 to the service alike, D60) and reads them again. What is not a local extra
 is asserted to survive: New session here, Details, the Markdown export
 (asked of the service both times: `store.transcript-export`), Copy Path.
+
+A clicked file outside every root has no default app on a window that is
+not local; it opens read-only in the tab's built-in editor instead (the
+service reads it for any client, and refuses its write), and a binary one
+is refused there with the editor's notice.
 
 The attachments panel's Open With… and a file row's default app are for
 every client (D51): the file itself for a local one, this device's cached
@@ -90,6 +96,16 @@ with open(f"{PROJECT}/README.md", "w", encoding="utf-8") as fh:
     fh.write("# alpha\n")
 with open(f"{PROJECT}/notes.pdf", "wb") as fh:
     fh.write(b"%PDF-1.4\n")
+# Two files outside every root the service knows: a clicked text one and a
+# binary one.
+ELSEWHERE = f"{E2E}/elsewhere"
+OUTSIDE_TEXT = f"{ELSEWHERE}/outside.md"
+OUTSIDE_BINARY = f"{ELSEWHERE}/outside.bin"
+os.makedirs(ELSEWHERE, exist_ok=True)
+with open(OUTSIDE_TEXT, "w", encoding="utf-8") as fh:
+    fh.write("# outside\nsecond line\n")
+with open(OUTSIDE_BINARY, "wb") as fh:
+    fh.write(b"\x7fELF\x00\x00binary")
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     fh.write('{"settings": {"welcome_seen": true, "gh_welcome_dismissed": true}}')
@@ -585,6 +601,78 @@ def footer(tab, local: bool) -> None:
         made = LAUNCHER_CALLS[before:]
         wanted = [("launch", uri)] if local else []
         check(f"[{say}] a clicked {uri.split(':')[0]}: link", made == wanted, made)
+    clicked_outside(tab, local)
+
+
+def clicked_outside(tab, local: bool) -> None:
+    """A Ctrl+clicked file outside every root: the default app on the
+    service's machine; elsewhere, read-only in this tab's editor, and a
+    binary one refused there (no page, nothing launched)."""
+    say = "local" if local else "not local"
+    editor = tab._editor
+    before = len(LAUNCHER_CALLS)
+    terminal_mod._open_file_reference(tab.terminal, OUTSIDE_TEXT, 2, 0)
+    if local:
+        launched_it = e2e_service.wait_until(lambda: LAUNCHER_CALLS[before:] == [("launch", OUTSIDE_TEXT)])
+        check(f"[{say}] a clicked file outside the project goes to the default app",
+              launched_it, LAUNCHER_CALLS[before:])
+        check(f"[{say}] …and not to the editor", OUTSIDE_TEXT not in editor.open_paths(), editor.open_paths())
+        return
+    opened = e2e_service.wait_until(
+        lambda: (editor._open.get(OUTSIDE_TEXT) is not None and editor._open[OUTSIDE_TEXT].filled),
+        timeout_s=6.0,
+    )
+    check(f"[{say}] a clicked file outside every root opens in the tab's editor", opened, editor.open_paths())
+    page = editor._open.get(OUTSIDE_TEXT)
+    if page is not None:
+        buffer = page.buffer
+        text = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
+        check(f"[{say}] …with the service's text", text.startswith("# outside"), text)
+        check(f"[{say}] …read-only", page.read_only and not page.view.get_editable())
+        line = buffer.get_iter_at_mark(buffer.get_insert()).get_line()
+        check(f"[{say}] …at the clicked line", line == 1, line)
+        check(f"[{say}] …and remembered read-only", OUTSIDE_TEXT in editor.read_only_paths())
+    check(f"[{say}] …with nothing launched", LAUNCHER_CALLS[before:] == [], LAUNCHER_CALLS[before:])
+    reply = None
+    try:
+        apilink.call({"t": "fs.write", "path": OUTSIDE_TEXT, "text": "x", "expect_mtime": None})
+    except Exception as refused:  # noqa: BLE001 - the refusal is the point
+        reply = refused
+    check(f"[{say}] …and the service refuses its write", reply is not None, reply)
+    with open(OUTSIDE_TEXT, encoding="utf-8") as fh:
+        check(f"[{say}] …which left the file as it was", fh.read().startswith("# outside"))
+    # The binary one: the editor is asked (recorded, so a click that did
+    # nothing cannot pass), then refuses it and closes the page.
+    asked: list[tuple[str, bool]] = []
+    real_open = editor.open_file
+
+    def recording(path, restore_cursor=None, read_only=False):
+        asked.append((str(path), read_only))
+        return real_open(path, restore_cursor=restore_cursor, read_only=read_only)
+
+    editor.open_file = recording
+    try:
+        terminal_mod._open_file_reference(tab.terminal, OUTSIDE_BINARY, None, None)
+        handed = e2e_service.wait_until(lambda: (OUTSIDE_BINARY, True) in asked, timeout_s=6.0)
+        check(f"[{say}] a clicked binary file outside every root goes to the editor read-only", handed, asked)
+        gone = e2e_service.wait_until(lambda: OUTSIDE_BINARY not in editor.open_paths(), timeout_s=6.0)
+        check(f"[{say}] …which refuses it", handed and gone, editor.open_paths())
+    finally:
+        del editor.open_file
+    check(f"[{say}] …with nothing launched", LAUNCHER_CALLS[before:] == [], LAUNCHER_CALLS[before:])
+    # A read-only view of a file inside the root, opened again plainly (a
+    # re-root, the agent's open_in_editor): it becomes editable.
+    readme = f"{PROJECT}/README.md"
+    editor.open_file(readme, read_only=True)
+    filled = e2e_service.wait_until(
+        lambda: editor._open.get(readme) is not None and editor._open[readme].filled
+    )
+    view = editor._open.get(readme)
+    check(f"[{say}] a read-only view of a project file is read-only",
+          filled and view is not None and not view.view.get_editable())
+    editor.open_file(readme)
+    unlocked = e2e_service.wait_until(lambda: view is not None and view.view.get_editable(), timeout_s=6.0)
+    check(f"[{say}] …and editable once opened plainly", unlocked and not view.read_only)
 
 
 seed = AppState()

@@ -180,8 +180,9 @@ Enter opens, Esc closes.
   launchers, its file manager button and the panel toggle's right-click,
   **Open in Ghostty**, **Reveal transcript**, the attachments panel's
   **Show in Folder**, a Ctrl+click on a folder or on a file outside the
-  project (the default app), and real `file:` references on the clipboard
-  so a copied file round-trips with your file manager. (**Open With…** in
+  project (the default app; a remote window opens such a file read-only
+  in the built-in editor instead), and real `file:` references on the
+  clipboard so a copied file round-trips with your file manager. (**Open With…** in
   the lightbox and the attachments panel, and a click on a file in that
   panel, are there either way: on the service's machine the app is handed
   the file itself, elsewhere the window's own cached copy of it. Only

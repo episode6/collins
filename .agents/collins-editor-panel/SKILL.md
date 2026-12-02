@@ -90,12 +90,17 @@ files.py` the service's:
   thread, the answer landed at `GLib.PRIORITY_DEFAULT`) and `_on_loaded`
   fills the buffer outside the undo history (`_fill`), keeping the reply's
   `mtime` and `encoding` on the `_OpenFile`. The guards moved with the
-  read: the service refuses a path that is not a regular file, one over
-  5 MiB (`protocol.FILE_TEXT_MAX`) and one outside every root it knows
-  (`files.Confinement`, the roots' names on the main loop and the resolving
-  on the worker, for the read, the write and the watch alike: a live
+  read: the service refuses a path that is not a regular file and one over
+  5 MiB (`protocol.FILE_TEXT_MAX`); the **write** (and a directory watch)
+  is also refused outside every root it knows (`files.Confinement`, the
+  roots' names on the main loop and the resolving on the worker: a live
   session's cwd, a store session's cwd or project root, anything for a
-  `local` client), and flags `binary` (a NUL anywhere
+  `local` client), while the read and a file watch are unconfined, for the
+  **read-only view** (`open_file(read_only=True)`, `_OpenFile.read_only`:
+  the inside-the-root guard skipped, never editable, `_save` / `_do_save`
+  write nothing, a `gone` marks nothing modified, persisted as the editor
+  state's `read_only` list) that a window that is not local opens for a
+  clicked file outside every tab's project (`win.view-in-editor`), and flags `binary` (a NUL anywhere
   in the bytes: `GtkSource.Buffer.set_text` stops at one, so a sniff of the
   first 8 KiB let a later NUL cut the buffer short and a save write the
   cut; `_on_loaded` refuses a NUL in the text too, `editorfiles.holds_nul`)

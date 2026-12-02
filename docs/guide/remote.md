@@ -290,6 +290,12 @@ would open the wrong file on the wrong machine:
 *Open With…* on a picture or a plain document (pdf, txt, md, csv, json,
 log) still works: it hands your desktop app the window's cached copy.
 
+A Ctrl+click on a file outside the session's project, which a window on
+the box hands to the default app, opens in the built-in editor instead:
+in the editor of the tab whose project holds it, or else read-only in
+the clicking tab's (a lock on its tab, nothing saved). A binary file is
+refused there with a notice; a folder still opens nothing.
+
 The window also hides what the service at the other end doesn't serve. A box
 running `collins-service` serves everything; [A service that serves
 less](./features#a-service-that-serves-less) lists what goes when one doesn't.

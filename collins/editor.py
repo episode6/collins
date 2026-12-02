@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 import gi
@@ -126,6 +126,10 @@ class _OpenFile:
         # buffer too, so its next save still has its stale check.
         self.gone_marked = False
         self.gone_mtime: int | None = None
+        # A view of a file outside this pane's root (a remote window's
+        # clicked link, `open_file(read_only=True)`): never editable, never
+        # saved, never marked modified; the service refuses its write too.
+        self.read_only = False
         self.saving = False
         # A save asked for while one was in flight: sent from _on_saved
         # with the new mtime, its waiters answered with that save's.
@@ -910,11 +914,23 @@ class EditorPane(Gtk.Box):
 
     # -- opening files -----------------------------------------------------
 
-    def open_file(self, path: str | Path, restore_cursor: list | None = None) -> None:
+    def open_file(
+        self, path: str | Path, restore_cursor: list | None = None, read_only: bool = False
+    ) -> None:
+        """Open *path* in a page of its own (or select the page it has).
+        *read_only* is the view of a file outside this root that a remote
+        window opens for a clicked link (no default app to hand it to): the
+        inside-the-root guard is skipped, the buffer is never editable and
+        never saved. A read-only page asked for again without *read_only*
+        (the window's open-in-editor, the agent's tool, after a re-root put
+        the file inside the root) becomes editable once the service says
+        the file is inside this root (`_unlock_if_inside`)."""
         path = Path(path)
         key = str(path)
         existing = self._pages.get(key)
         if existing is not None:
+            if not read_only:
+                self._unlock_if_inside(key)
             self._select_page(existing)
             if restore_cursor:
                 # A clicked `path:line` reference re-targets a page that is
@@ -949,13 +965,16 @@ class EditorPane(Gtk.Box):
         view.set_editable(False)  # until the first fill: nothing typed into an empty buffer is saved
 
         opened = _OpenFile(path, buffer, view)
+        opened.read_only = read_only
         self._apply_font(opened)
         self._open[key] = opened
 
         scrolled = Gtk.ScrolledWindow(child=view, vexpand=True, hexpand=True)
         page = self._tab_view.append(scrolled)
         page.set_title(path.name)
-        page.set_tooltip(key)
+        page.set_tooltip(_("{path} (read-only)").format(path=key) if read_only else key)
+        if read_only:
+            page.set_icon(Gio.ThemedIcon.new("changes-prevent-symbolic"))
         self._pages[key] = page
         self._page_key[page] = key
 
@@ -989,12 +1008,14 @@ class EditorPane(Gtk.Box):
         load_id = opened.load_id
         path = str(opened.path)
         root = str(self._root)
+        confine = not reload and not opened.read_only
 
         def work() -> remotefiles.FileText:
             # A fresh open is confined to this pane's root (`open_file`'s
             # guard); a reload is not: a file left open outside the root
-            # by a re-root goes on reloading from where it is.
-            if not reload:
+            # by a re-root goes on reloading from where it is. Nor is a
+            # read-only view, which is what a file outside is opened as.
+            if confine:
                 found = remotefiles.stat_path(path, root)
                 # Nothing there is the read's `gone` to say, not "outside"
                 # (the service answers `inside: false` for a missing path).
@@ -1021,6 +1042,30 @@ class EditorPane(Gtk.Box):
             GLib.idle_add(lambda: land(*result) and False, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=run, name="editor-files", daemon=True).start()
+
+    def _unlock_if_inside(self, key: str) -> None:
+        """A read-only view asked for as a plain open: made editable when
+        `fs.stat` says the file resolves inside this root now (the
+        `open_file` guard's own question), asked off the main loop; left
+        read-only otherwise."""
+        opened = self._open.get(key)
+        if opened is None or not opened.read_only:
+            return
+        root = str(self._root)
+
+        def landed(kind: str, found) -> None:
+            if self._shut or self._open.get(key) is not opened or not opened.read_only:
+                return
+            if kind != "ok" or not found.inside or str(self._root) != root:
+                return
+            opened.read_only = False
+            opened.view.set_editable(opened.filled)
+            page = self._pages.get(key)
+            if page is not None:
+                page.set_tooltip(key)
+                page.set_icon(None)
+
+        self._off_main(lambda: remotefiles.stat_path(key, root), landed)
 
     def _outside_message(self, path: Path) -> str:
         return _("{name} is outside this project and can't be opened here.").format(name=path.name)
@@ -1191,7 +1236,7 @@ class EditorPane(Gtk.Box):
         opened.size = read.size
         opened.encoding = read.encoding
         opened.filled = True
-        opened.view.set_editable(True)
+        opened.view.set_editable(not opened.read_only)
         remotefiles.watcher().update(opened.watch_handle, read.mtime)
 
     def _guard_message(self, path: Path, guard) -> str:
@@ -1216,6 +1261,9 @@ class EditorPane(Gtk.Box):
         a file that moved underneath the buffer is refused `stale` by the
         service (nothing written) and the user is asked before it is
         overwritten (`_on_saved`)."""
+        if opened.read_only:
+            self._notify(_("{name} is open read-only.").format(name=opened.path.name))
+            return
         self._do_save(opened, expect=opened.mtime)
 
     def _do_save(self, opened: _OpenFile, on_done=None, expect: int | None = None) -> None:
@@ -1228,6 +1276,12 @@ class EditorPane(Gtk.Box):
         a save while one is in flight waits for it and goes next, with the
         mtime that save answers (two quick Ctrl+S are two writes, no
         spurious "changed on disk")."""
+        if opened.read_only:
+            # Nothing to write: a view is never edited (and the service
+            # refuses a write outside its roots to a remote client).
+            if on_done is not None:
+                on_done(True)
+            return
         if not opened.filled:
             self._notify(_("{name} is still loading.").format(name=opened.path.name))
             if on_done is not None:
@@ -1431,8 +1485,9 @@ class EditorPane(Gtk.Box):
                 return  # already told
             opened.gone_mtime = opened.mtime
             opened.mtime = None
-            opened.gone_marked = not opened.buffer.get_modified()
-            opened.buffer.set_modified(True)  # nothing on disk to save over silently
+            if not opened.read_only:  # a view has nothing of the user's to keep
+                opened.gone_marked = not opened.buffer.get_modified()
+                opened.buffer.set_modified(True)  # nothing on disk to save over silently
             self._notify(_("{name} was deleted.").format(name=opened.path.name))
         elif (event.get("mtime"), event.get("size")) != (opened.mtime, opened.size):
             if opened.buffer.get_modified():
@@ -1972,6 +2027,11 @@ class EditorPane(Gtk.Box):
         # part of the session's remembered files.
         return list(self._pages.keys())
 
+    def read_only_paths(self) -> list[str]:
+        """The open pages that are read-only views (`open_file`'s
+        *read_only*), so a restore opens them as such again."""
+        return [key for key, opened in self._open.items() if opened.read_only]
+
     def active_path(self) -> str | None:
         return self._selected_key()
 
@@ -1982,9 +2042,15 @@ class EditorPane(Gtk.Box):
             positions[key] = [it.get_line(), it.get_line_offset()]
         return positions
 
-    def restore(self, files: list[str], active: str | None, cursors: dict[str, list]) -> None:
+    def restore(
+        self,
+        files: list[str],
+        active: str | None,
+        cursors: dict[str, list],
+        read_only: Collection[str] = (),
+    ) -> None:
         for key in files[:_MAX_RECENT_FILES]:
-            self.open_file(key, restore_cursor=cursors.get(key))
+            self.open_file(key, restore_cursor=cursors.get(key), read_only=key in read_only)
         if active and active in self._pages:
             self._select_page(self._pages[active])
 
