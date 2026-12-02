@@ -170,11 +170,19 @@ def check_read_outside_roots(run: Run, directory: str, notes: list[str]) -> None
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("outside\n")
         remote = run.client("conformance-files-remote")  # sends no proof
-        read = remote.call("fs.read", path=path)
-        if not read.ok and read.error == "gone":
+        # `fs.stat` says whether a path is inside a root the server knows, for
+        # any client: a server with a broad root (a session in `/tmp`, `/`)
+        # holds the temporary folder too, and has no outside to check here.
+        where = remote.call("fs.stat", path=path)
+        if where.ok and where.get("kind") == "missing":
             notes.append("the server does not see the kit's temporary folder: no read outside the roots")
             remote.close()
             return
+        if not where.ok or where.get("inside") is not False:
+            notes.append("the kit's temporary folder is inside a root the server knows: no read outside them")
+            remote.close()
+            return
+        read = remote.call("fs.read", path=path)
         if not read.ok or read.get("text") != "outside\n":
             raise CheckFailed(f"fs.read of a file outside every root, not local: {read.describe()}")
         watch = remote.call("fs.watch", path=path, kind="file", handle="kit-outside")

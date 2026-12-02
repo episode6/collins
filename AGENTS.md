@@ -434,7 +434,9 @@ per page handle) and a plan is `git.plan`, refused `stale` when a stable
 key moved; `service/files.py` is the trash, the rule confining every
 path to a root the service knows (`Confinement`: the roots' names on the
 main loop, the resolving on the request's worker; anything for a `local`
-client) and, since PR-2.3, the editor's files: `fs.read` (text, encoding,
+client; `fs.read`, a file's `fs.watch`, `fs.stat` and the path picker's
+two are unconfined for every client, the read so a remote window can
+view a clicked file outside every root read-only) and, since PR-2.3, the editor's files: `fs.read` (text, encoding,
 mtime, size, `binary` for a NUL anywhere), `fs.write` (compared against
 `expect_mtime` right before the write, `stale` with nothing written when
 it moved) and `fs.watch` / `file-changed` (a `Gio.FileMonitor` per client

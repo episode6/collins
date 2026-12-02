@@ -641,12 +641,38 @@ def clicked_outside(tab, local: bool) -> None:
     check(f"[{say}] …and the service refuses its write", reply is not None, reply)
     with open(OUTSIDE_TEXT, encoding="utf-8") as fh:
         check(f"[{say}] …which left the file as it was", fh.read().startswith("# outside"))
-    terminal_mod._open_file_reference(tab.terminal, OUTSIDE_BINARY, None, None)
-    e2e_service.wait_until(lambda: OUTSIDE_BINARY in editor.open_paths(), timeout_s=2.0)
-    gone = e2e_service.wait_until(lambda: OUTSIDE_BINARY not in editor.open_paths(), timeout_s=6.0)
-    check(f"[{say}] a clicked binary file outside every root is refused in the editor", gone,
-          editor.open_paths())
+    # The binary one: the editor is asked (recorded, so a click that did
+    # nothing cannot pass), then refuses it and closes the page.
+    asked: list[tuple[str, bool]] = []
+    real_open = editor.open_file
+
+    def recording(path, restore_cursor=None, read_only=False):
+        asked.append((str(path), read_only))
+        return real_open(path, restore_cursor=restore_cursor, read_only=read_only)
+
+    editor.open_file = recording
+    try:
+        terminal_mod._open_file_reference(tab.terminal, OUTSIDE_BINARY, None, None)
+        handed = e2e_service.wait_until(lambda: (OUTSIDE_BINARY, True) in asked, timeout_s=6.0)
+        check(f"[{say}] a clicked binary file outside every root goes to the editor read-only", handed, asked)
+        gone = e2e_service.wait_until(lambda: OUTSIDE_BINARY not in editor.open_paths(), timeout_s=6.0)
+        check(f"[{say}] …which refuses it", handed and gone, editor.open_paths())
+    finally:
+        del editor.open_file
     check(f"[{say}] …with nothing launched", LAUNCHER_CALLS[before:] == [], LAUNCHER_CALLS[before:])
+    # A read-only view of a file inside the root, opened again plainly (a
+    # re-root, the agent's open_in_editor): it becomes editable.
+    readme = f"{PROJECT}/README.md"
+    editor.open_file(readme, read_only=True)
+    filled = e2e_service.wait_until(
+        lambda: editor._open.get(readme) is not None and editor._open[readme].filled
+    )
+    view = editor._open.get(readme)
+    check(f"[{say}] a read-only view of a project file is read-only",
+          filled and view is not None and not view.view.get_editable())
+    editor.open_file(readme)
+    unlocked = e2e_service.wait_until(lambda: view is not None and view.view.get_editable(), timeout_s=6.0)
+    check(f"[{say}] …and editable once opened plainly", unlocked and not view.read_only)
 
 
 seed = AppState()

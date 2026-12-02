@@ -427,12 +427,13 @@ def _failure_words(exc: BaseException) -> str:
     return type(exc).__name__[: protocol.ARG_TEXT_MAX]
 
 
-def read_file(path: str, max_bytes: int, roots: Sequence[str] | None = None) -> dict:
+def read_file(path: str, max_bytes: int) -> dict:
     """`fs.read`'s work (a worker thread): the reply's fields, or a
-    `ReadRefused`. The open is non-blocking and the file's kind is read
-    off the open descriptor, so a FIFO or a device swapped in for the file
-    is refused rather than waited on."""
-    real = confined(path, roots)
+    `ReadRefused`. Unconfined (the module docstring): the path is resolved
+    through its links and read wherever it is. The open is non-blocking and
+    the file's kind is read off the open descriptor, so a FIFO or a device
+    swapped in for the file is refused rather than waited on."""
+    real = os.path.realpath(path)
     try:
         fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
     except FileNotFoundError:

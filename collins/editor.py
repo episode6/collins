@@ -921,11 +921,16 @@ class EditorPane(Gtk.Box):
         *read_only* is the view of a file outside this root that a remote
         window opens for a clicked link (no default app to hand it to): the
         inside-the-root guard is skipped, the buffer is never editable and
-        never saved. A page already open keeps what it was opened as."""
+        never saved. A read-only page asked for again without *read_only*
+        (the window's open-in-editor, the agent's tool, after a re-root put
+        the file inside the root) becomes editable once the service says
+        the file is inside this root (`_unlock_if_inside`)."""
         path = Path(path)
         key = str(path)
         existing = self._pages.get(key)
         if existing is not None:
+            if not read_only:
+                self._unlock_if_inside(key)
             self._select_page(existing)
             if restore_cursor:
                 # A clicked `path:line` reference re-targets a page that is
@@ -1037,6 +1042,30 @@ class EditorPane(Gtk.Box):
             GLib.idle_add(lambda: land(*result) and False, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=run, name="editor-files", daemon=True).start()
+
+    def _unlock_if_inside(self, key: str) -> None:
+        """A read-only view asked for as a plain open: made editable when
+        `fs.stat` says the file resolves inside this root now (the
+        `open_file` guard's own question), asked off the main loop; left
+        read-only otherwise."""
+        opened = self._open.get(key)
+        if opened is None or not opened.read_only:
+            return
+        root = str(self._root)
+
+        def landed(kind: str, found) -> None:
+            if self._shut or self._open.get(key) is not opened or not opened.read_only:
+                return
+            if kind != "ok" or not found.inside or str(self._root) != root:
+                return
+            opened.read_only = False
+            opened.view.set_editable(opened.filled)
+            page = self._pages.get(key)
+            if page is not None:
+                page.set_tooltip(key)
+                page.set_icon(None)
+
+        self._off_main(lambda: remotefiles.stat_path(key, root), landed)
 
     def _outside_message(self, path: Path) -> str:
         return _("{name} is outside this project and can't be opened here.").format(name=path.name)
