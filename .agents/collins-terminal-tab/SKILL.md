@@ -500,7 +500,10 @@ swallowed where it used to fall through to the terminal; a click on no
 candidate (the token under the pointer stands in) is not claimed and opens
 on the reply. **The default app is a local extra** (§3.12, PR-2.8):
 `_launch_default` (a directory, a file outside the project) and
-`_launch_local_uri` return at once unless `apilink.is_local()`.
+`_launch_local_uri` return at once unless `apilink.is_local()`; a file
+outside the project on a window that is not local goes to
+`win.view-in-editor` instead (another tab's project's editor, else this
+tab's, read-only; a binary one is refused there).
 `_launch_uri` sends an http, https or mailto link to `_launch_web` (any
 client: a web or mail address names nothing of the service's machine)
 and **every other scheme** to `_launch_local_uri` (a `file:` URI with no

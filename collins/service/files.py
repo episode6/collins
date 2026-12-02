@@ -18,8 +18,11 @@ PR-2.3 adds the editor's requests, served by `Files`:
   are not UTF-8, as latin-1 with the encoding flagged (so the save writes
   them back the same way); `binary` (a NUL anywhere in the bytes) with an
   empty text; the `mtime` (microseconds) the save that follows expects
-  and the `size`. Refused `refused` over `max` (FILE_TEXT_MAX at most),
-  for a path that is not a regular file, and outside every root.
+  and the `size`. Refused `refused` over `max` (FILE_TEXT_MAX at most)
+  and for a path that is not a regular file. Unconfined since the remote
+  window's read-only view (a clicked file outside every root opens in the
+  editor, read-only): a read leaks nothing a shell could not, any client
+  of the socket can spawn one, and the write keeps its confinement.
 - `fs.write {path, text, expect_mtime, encoding}`: the text written the
   way `GtkSource.FileSaver` wrote it (`write_file`: in place for a hard
   link, a read-only directory or another owner's file, else by a
@@ -38,11 +41,13 @@ PR-2.3 adds the editor's requests, served by `Files`:
   differs is one `file-changed` at once), then debounced 300 ms and one
   `file-changed {handle, path, mtime, size, gone}` per burst whose stat
   moved.
-- Confinement for the read and the write runs on the worker, against the
-  roots computed on the main loop (`confined`): the path is resolved
-  through its symlinks right before the open, so a link swapped in
-  between points nowhere outside a root. The watch's runs on a worker too
-  (`Confinement.allows`), the monitor installed when its verdict lands.
+- Confinement for the write runs on the worker, against the roots
+  computed on the main loop (`confined`): the path is resolved through
+  its symlinks right before the open, so a link swapped in between points
+  nowhere outside a root. A directory watch's runs on a worker too
+  (`Confinement.allows`), the monitor installed when its verdict lands;
+  a file watch is unconfined, as the read it follows is (it tells only
+  what `fs.stat` would).
 
 PR-2.4 adds the tree's, quick open's and the roots' requests:
 
@@ -955,11 +960,12 @@ class Files:
         if not isinstance(max_bytes, int) or max_bytes < 1:
             max_bytes = protocol.FILE_TEXT_MAX
         max_bytes = min(max_bytes, protocol.FILE_TEXT_MAX)
-        allowed_roots = self._roots(client)
 
         def work() -> dict:
             try:
-                fields = read_file(path, max_bytes, allowed_roots)
+                # Unconfined (the module docstring): the read-only view of a
+                # file outside every root reads it; only the write is held.
+                fields = read_file(path, max_bytes)
             except ReadRefused as refused:
                 return protocol.refuse(message.id, refused.error, refused.msgid, refused.details)
             return protocol.reply(message.id, **fields)
@@ -1257,8 +1263,9 @@ class Files:
         """`fs.watch {path, kind, handle, mtime}`: a `_FileWatch` (`kind:
         file`, seeded with the client's `mtime` when it sends one) or a
         `_DirWatch` (`kind: dir`) under the client's handle (the same
-        handle again replaces). The confinement is the read's and the
-        write's (`Confinement`): the roots' names on the main loop, the
+        handle again replaces). A file watch is unconfined, as `fs.read`
+        is; a directory watch's confinement is `fs.list`'s
+        (`Confinement`): the roots' names on the main loop, the
         resolving on a worker (a root on a stalled mount blocks no other
         client's request: the Fable review of PR 609, should-fix 4), and
         the monitor is installed when the worker's verdict lands
@@ -1300,7 +1307,9 @@ class Files:
 
         def run() -> None:
             try:
-                inside = conf.allows(path)  # the resolves, on the worker
+                # the resolves, on the worker; a file watch tells only what
+                # fs.stat would, and follows a read that is unconfined
+                inside = kind == protocol.WATCH_FILE or conf.allows(path)
             except Exception:
                 log.exception("files: fs.watch confinement failed on its thread")
                 inside = False

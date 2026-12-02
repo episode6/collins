@@ -2634,8 +2634,8 @@ _TABLE: tuple[MessageType, ...] = (
     # -- files over the API (§3.23, PR-2.3): the editor's files
     MessageType(
         "fs.read",
-        "A file's text off the service's machine, with the mtime the save that follows expects. Confined "
-        "to the service's roots for a client that has not proved local.",
+        "A file's text off the service's machine, with the mtime the save that follows expects. "
+        "Unconfined: any regular file, for every client.",
         family=CAP_FILES, level=3,
         request=_request(
             {
@@ -2686,7 +2686,8 @@ _TABLE: tuple[MessageType, ...] = (
     MessageType(
         "fs.watch",
         "Watch a file (file-changed) or a directory's entries (dir-changed) for this client, on the "
-        "service. Confined to the service's roots for a client that has not proved local.",
+        "service. A file watch is unconfined; a directory watch is confined to the service's roots for "
+        "a client that has not proved local.",
         family=CAP_FILES, level=3,
         request=_request(
             {
@@ -3443,7 +3444,8 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "`GET /api/blob?kind=icon`.",
             "Every path an `fs.*` request of a client that has not proved local names is confined to the "
             "roots the server knows (its sessions' directories) and refused `refused` outside them, except "
-            "`fs.dirs` and `fs.newdir`, which browse the whole filesystem.",
+            "`fs.dirs` and `fs.newdir`, which browse the whole filesystem, and `fs.read` and a file's "
+            "`fs.watch`, which read any regular file.",
         ),
         session_fields=("touched_files",),
     ),

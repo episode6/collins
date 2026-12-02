@@ -39,6 +39,15 @@ downloads of each version, see the
 
 ### v0.2.1 — UNRELEASED
 
+- **A remote window opens clicked files in the editor.** A Ctrl+click on
+  a text file outside the session's project did nothing in a window
+  connected to another machine's service (the default app is your
+  computer's, the file the box's). It now opens in the built-in editor:
+  the editor of the tab whose project holds it, else read-only in the
+  clicking tab's, marked with a lock and never saved. A binary file gets
+  the editor's notice. To serve it, the API's `fs.read` and a file's
+  `fs.watch` are no longer confined to the service's roots; `fs.write`
+  still is.
 - **`start_session` works with no window open.** A session asking for a
   sibling while only the service runs (every window quit, or a headless
   server) used to be told no Collins window was open to start it in. The

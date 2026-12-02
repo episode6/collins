@@ -266,7 +266,10 @@ request of a client that has not proved local names is held to the roots
 the service knows (its sessions' directories), and one outside them is
 refused `refused` with "The path is outside every root the service knows",
 except for `fs.dirs` and `fs.newdir`, the path picker's, which browse the
-whole filesystem. The reference marks each. `fs.stat` answers whether a
+whole filesystem, and for `fs.read` and an `fs.watch` of `kind: file`,
+which read and follow any regular file (a remote window views a file
+outside every root read-only; writing one stays confined). The reference
+marks each. `fs.stat` answers whether a
 path is inside a root for any client, and, when the request sets
 `check_empty`, of a folder whether it is `empty`: true when it holds no
 entry at all, names starting with a dot counted, false when it holds any.

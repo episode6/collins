@@ -172,7 +172,7 @@ The editor's files, the file tree, quick open, the path picker and a project's i
 **Also:**
 
 - `GET /api/blob?kind=icon`.
-- Every path an `fs.*` request of a client that has not proved local names is confined to the roots the server knows (its sessions' directories) and refused `refused` outside them, except `fs.dirs` and `fs.newdir`, which browse the whole filesystem.
+- Every path an `fs.*` request of a client that has not proved local names is confined to the roots the server knows (its sessions' directories) and refused `refused` outside them, except `fs.dirs` and `fs.newdir`, which browse the whole filesystem, and `fs.read` and a file's `fs.watch`, which read any regular file.
 
 ### Family `prs`: Pull requests
 
@@ -3175,7 +3175,7 @@ Family: `files` · Level 3
 
 ### `fs.read`
 
-A file's text off the service's machine, with the mtime the save that follows expects. Confined to the service's roots for a client that has not proved local.
+A file's text off the service's machine, with the mtime the save that follows expects. Unconfined: any regular file, for every client.
 
 Family: `files` · Level 3
 
@@ -3229,7 +3229,7 @@ Family: `files` · Level 3
 
 ### `fs.watch`
 
-Watch a file (file-changed) or a directory's entries (dir-changed) for this client, on the service. Confined to the service's roots for a client that has not proved local.
+Watch a file (file-changed) or a directory's entries (dir-changed) for this client, on the service. A file watch is unconfined; a directory watch is confined to the service's roots for a client that has not proved local.
 
 Family: `files` · Level 3
 

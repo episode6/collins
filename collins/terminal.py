@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-01. Full change history: git log for this file.
+# fork. Last modified: 2026-12-02. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -842,7 +842,12 @@ def _open_file_reference(
     "Open in Editor" button handles the editor handoff), files inside the
     clicking tab's project in that tab's editor at the referenced line, and
     everything else — directories, outside-project files, no editor — in the
-    default app, as `file:` URIs always opened.
+    default app, as `file:` URIs always opened. A window that is not on the
+    service's machine has no default app for the service's files (a local
+    extra), so there a file outside the project goes to the window's
+    `view-in-editor`: another tab's project's editor when one holds it,
+    else this tab's editor, read-only (a binary file is refused there with
+    the editor's own notice).
 
     Which of those it is, is one `fs.stat` of the service's (§3.23): the
     kind, and `inside` of the tab's editor root, asked off the main loop;
@@ -862,6 +867,11 @@ def _open_file_reference(
             _present_image(terminal, path, inside, click)
             return
         if not inside:
+            if tab is not None and not apilink.is_local():
+                terminal.activate_action(
+                    "win.view-in-editor", GLib.Variant("(sii)", (path, line or 0, col or 0))
+                )
+                return
             _launch_default(terminal, path)
             return
         # The window's action, not the tab directly: it also presents a
@@ -6217,15 +6227,16 @@ class TerminalTab(Gtk.Box):
 
         self.ask_can_open_in_editor(path, landed)
 
-    def open_in_editor(self, path: str | Path, cursor: list | None = None) -> None:
+    def open_in_editor(self, path: str | Path, cursor: list | None = None, read_only: bool = False) -> None:
         """Open *path* in this tab's editor, revealing the panel if it is
         closed, optionally placing the cursor (*cursor* is open_file's
-        restore_cursor: [0-based line, char offset]). While the pane is
-        popped out its window already shows it — presenting that window is
-        the caller's job (it owns the windows)."""
+        restore_cursor: [0-based line, char offset]); *read_only* is the
+        view of a file outside the project (`EditorPane.open_file`). While
+        the pane is popped out its window already shows it — presenting
+        that window is the caller's job (it owns the windows)."""
         if not self._editor_detached and not self.editor_visible:
             self.show_editor()
-        self._editor.open_file(path, restore_cursor=cursor)
+        self._editor.open_file(path, restore_cursor=cursor, read_only=read_only)
         self._editor.focus_default()
 
     def set_editor_width_lookup(self, lookup) -> None:
@@ -6258,6 +6269,9 @@ class TerminalTab(Gtk.Box):
         active = self._editor.active_path()
         if active:
             state["active"] = active
+        read_only = self._editor.read_only_paths()
+        if read_only:
+            state["read_only"] = read_only
         width = self._outer_sizer.remembered("editor")
         if width:
             state["width"] = width
@@ -6272,7 +6286,13 @@ class TerminalTab(Gtk.Box):
         files = state.get("files")
         if isinstance(files, list) and files:
             cursors = state.get("cursors")
-            self._editor.restore(files, state.get("active"), cursors if isinstance(cursors, dict) else {})
+            read_only = state.get("read_only")
+            self._editor.restore(
+                files,
+                state.get("active"),
+                cursors if isinstance(cursors, dict) else {},
+                {p for p in read_only if isinstance(p, str)} if isinstance(read_only, list) else set(),
+            )
         if state.get("open"):
             self.show_editor()
 

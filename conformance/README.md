@@ -128,7 +128,8 @@ archive with `put-away` and `store.page-archived`, a posted notification and
 a builder, a builder the server lacks refused `unknown`, an argument of the
 wrong type `invalid`), `files` (read, write, `stale`,
 list, `fs.stat`'s `empty` of a folder with and without an entry, the chunked
-round trip under a session's directory), `prs` (with
+round trip under a session's directory, and a file outside every root read
+and watched by a client that has not proved local, its write refused), `prs` (with
 `--with-gh` only), `sandbox` (a clean refusal of what does not exist), `tools`
 (the blob and upload endpoints), `jobs` (an unknown kind is `invalid`), `usage`
 (`models.defaults`), `background` (answered), `shells` (a shell pty, `clear`,

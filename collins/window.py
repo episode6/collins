@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-01. Full change history: git log for this file.
+# fork. Last modified: 2026-12-02. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -1673,6 +1673,14 @@ class MainWindow(Adw.ApplicationWindow):
         )
         open_in_editor.connect("activate", self._on_open_in_editor)
         self.add_action(open_in_editor)
+        # The same, for a remote window's clicked link to a file no tab's
+        # project holds: it opens read-only in the current tab's editor
+        # instead of nowhere (the default app is a local extra).
+        view_in_editor = Gio.SimpleAction(
+            name="view-in-editor", parameter_type=GLib.VariantType("(sii)")
+        )
+        view_in_editor.connect("activate", self._on_view_in_editor)
+        self.add_action(view_in_editor)
 
         # (setting key, value) from the git page's keys and header menu (the
         # native viewer's layout, line numbers, wrap, hide whitespace):
@@ -4800,6 +4808,10 @@ class MainWindow(Adw.ApplicationWindow):
         path, line, col = param.unpack()
         self._open_in_editor(path, [line - 1, col] if line > 0 else None)
 
+    def _on_view_in_editor(self, _action, param: GLib.Variant) -> None:
+        path, line, col = param.unpack()
+        self._open_in_editor(path, [line - 1, col] if line > 0 else None, read_only_fallback=True)
+
     def _on_git_option(self, _action, param: GLib.Variant) -> None:
         """win.git-option(key, value): the git page's `0` `1` `2` `l` `w`
         keys and its header menu writing Preferences → Git's layout, line
@@ -4818,12 +4830,16 @@ class MainWindow(Adw.ApplicationWindow):
         self.state.set_setting(key, value)
         self.apply_preferences()
 
-    def _open_in_editor(self, path: str, cursor: list | None = None) -> None:
+    def _open_in_editor(
+        self, path: str, cursor: list | None = None, read_only_fallback: bool = False
+    ) -> None:
         """win.open-in-editor(path, line, col): the current terminal tab's
         editor when the file belongs to its project, else whichever tab's
         project it does belong to (chat tabs have no editor, but their tool
         chips fire this). Nowhere to open it → quietly nothing, like the
-        other editor actions. Which project the file belongs to is the
+        other editor actions, unless *read_only_fallback* (win.view-in-editor,
+        a remote window's clicked link): then the current tab's editor shows
+        it read-only. Which project the file belongs to is the
         service's answer (`fs.stat`'s `inside` of each tab's editor root,
         PR-2.4), asked off the main loop in order — the current tab first —
         and acted on when it lands."""
@@ -4844,7 +4860,11 @@ class MainWindow(Adw.ApplicationWindow):
             return None
 
         def landed(kind: str, index) -> None:
-            if kind != "ok" or index is None:
+            if kind != "ok":
+                return
+            if index is None:
+                if read_only_fallback and current is not None and current.get_root() is self:
+                    self.open_in_tab_editor(current, path, cursor, read_only=True)
                 return
             tab = candidates[index]
             if tab.get_root() is not self:
@@ -4855,7 +4875,9 @@ class MainWindow(Adw.ApplicationWindow):
 
         remotefiles.off_main(work, landed, name="window-open-in-editor")
 
-    def open_in_tab_editor(self, tab: TerminalTab, path: str, cursor: list | None = None) -> None:
+    def open_in_tab_editor(
+        self, tab: TerminalTab, path: str, cursor: list | None = None, read_only: bool = False
+    ) -> None:
         """Open *path* in *tab*'s editor specifically, wherever that editor
         lives right now (docked panel, popped-out window, or about to pop out
         on a small screen). Public for the session MCP tools: an agent's
@@ -4867,7 +4889,7 @@ class MainWindow(Adw.ApplicationWindow):
             win.present()  # the pane lives in its own window right now
         elif not tab.editor_visible and self._editor_opens_popped_out():
             self._pop_out_editor(tab)
-        tab.open_in_editor(path, cursor)
+        tab.open_in_editor(path, cursor, read_only=read_only)
 
     # -- popped-out editor windows --------------------------------------------
 

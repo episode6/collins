@@ -8,9 +8,11 @@
 
 `git`: `git.info` and a builder on a scratch repository. `files`: a read,
 a write, a `stale` write, `fs.stat`'s `empty` of a folder with an entry
-and of one without, and the chunked round trip under a session's
-directory. `prs`: skipped unless `--with-gh`. `sandbox`: a clean refusal
-of what does not exist. `tools`: the blob and upload endpoints. `jobs`: an
+and of one without, the chunked round trip under a session's
+directory, and a client that has not proved local reading and watching a
+file outside every root while its write there is refused. `prs`:
+skipped unless `--with-gh`. `sandbox`: a clean refusal of what does not
+exist. `tools`: the blob and upload endpoints. `jobs`: an
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
 `store.forward` answered. `shells`: a shell pty, `clear`, `panel.key`.
 `composer`: the cut and the draft's restore on the fake's box. `internal`
@@ -21,7 +23,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import time
 
 from .. import client as apiclient
@@ -145,6 +149,50 @@ def check_files(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     notes.append(
         "the chunked round trip under the session's directory" + (" (local)" if client.local_proved else "")
     )
+    check_read_outside_roots(run, directory, notes)
+
+
+def check_read_outside_roots(run: Run, directory: str, notes: list[str]) -> None:
+    """The API page, under The local proof: `fs.read` and an `fs.watch` of
+    `kind: file` read and follow any regular file for every client, while
+    a write outside the roots the server knows is refused `refused` to a
+    client that has not proved local. The file is made beside the kit in
+    a fresh temporary folder, so the check needs the kit on the server's
+    machine: a server that answers `gone` for it is on another, and the
+    check is noted, not failed."""
+    folder = tempfile.mkdtemp(prefix="collins-kit-outside-")
+    try:
+        real = os.path.realpath(folder)
+        if real == os.path.realpath(directory) or real.startswith(os.path.realpath(directory) + os.sep):
+            notes.append("the temporary folder is under the session's directory: no read outside the roots")
+            return
+        path = os.path.join(folder, "outside.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("outside\n")
+        remote = run.client("conformance-files-remote")  # sends no proof
+        read = remote.call("fs.read", path=path)
+        if not read.ok and read.error == "gone":
+            notes.append("the server does not see the kit's temporary folder: no read outside the roots")
+            remote.close()
+            return
+        if not read.ok or read.get("text") != "outside\n":
+            raise CheckFailed(f"fs.read of a file outside every root, not local: {read.describe()}")
+        watch = remote.call("fs.watch", path=path, kind="file", handle="kit-outside")
+        if not watch.ok:
+            raise CheckFailed(f"fs.watch of a file outside every root, not local: {watch.describe()}")
+        remote.call("fs.unwatch", handle="kit-outside")
+        write = remote.call("fs.write", path=path, text="changed\n", expect_mtime=None)
+        if write.ok or write.error != "refused":
+            raise CheckFailed(
+                f"fs.write of a file outside every root, not local: {write.describe()}, expected `refused`"
+            )
+        with open(path, encoding="utf-8") as handle:
+            if handle.read() != "outside\n":
+                raise CheckFailed("a refused write outside the roots changed the file")
+        notes.append("a file outside the roots read and watched, its write refused (not local)")
+        remote.close()
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def check_stat_empty(client: apiclient.Client, directory: str, notes: list[str]) -> None:
@@ -388,7 +436,12 @@ def run_families(run: Run) -> None:
     client.local_proved = prove_local(run, client)
     checks = (
         ("git", "git.info and a builder on a scratch repository", check_git),
-        ("files", "fs.read, fs.write, stale, fs.list, fs.stat empty, the chunked round trip", check_files),
+        (
+            "files",
+            "fs.read, fs.write, stale, fs.list, fs.stat empty, the chunked round trip, "
+            "a read outside the roots",
+            check_files,
+        ),
         ("prs", "pr.fetch and pr.detail", check_prs),
         ("sandbox", "a clean refusal of what does not exist", check_sandbox),
         ("tools", "GET /api/blob, PUT /api/upload, diff.set-notes, tool-reply", check_tools),

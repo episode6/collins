@@ -140,26 +140,45 @@ def test_read_refuses_a_directory_and_a_missing_file(served):
     assert refused.value.error == protocol.ERROR_GONE
 
 
-def test_read_write_and_watch_are_confined(served, tmp_path):
-    """A client that is not local may name a path under a root the service
-    knows and nothing else; a symlink out of the root is outside it."""
+def test_write_and_a_directory_watch_are_confined(served, tmp_path):
+    """A client that is not local may write, or watch a directory, under a
+    root the service knows and nothing else; a symlink out of the root is
+    outside it."""
     core, client, project, _events = served
     client.local = False
     for message in (
-        {"t": "fs.read", "path": str(project / "a.txt")},
         {"t": "fs.write", "path": str(project / "a.txt"), "text": "x", "expect_mtime": None},
-        {"t": "fs.watch", "path": str(project / "a.txt"), "kind": "file", "handle": "w1"},
+        {"t": "fs.watch", "path": str(project), "kind": "dir", "handle": "w1"},
     ):
         with pytest.raises(inproc.RequestRefused) as refused:
             client.request(message)
         assert refused.value.error == protocol.ERROR_REFUSED
     core.store = type("Store", (), {"all_sessions": lambda self: [type("S", (), {"cwd": str(project)})()]})()
-    assert client.request({"t": "fs.read", "path": str(project / "a.txt")})["text"] == "one\ntwo\n"
+    client.request({"t": "fs.write", "path": str(project / "a.txt"), "text": "x\n", "expect_mtime": None})
     outside = tmp_path / "outside.txt"
     outside.write_text("secret")
     (project / "link.txt").symlink_to(outside)
     with pytest.raises(inproc.RequestRefused):
-        client.request({"t": "fs.read", "path": str(project / "link.txt")})
+        link = str(project / "link.txt")
+        client.request({"t": "fs.write", "path": link, "text": "x", "expect_mtime": None})
+    assert outside.read_text() == "secret"
+
+
+def test_read_and_a_file_watch_are_unconfined(served, tmp_path):
+    """The remote window's read-only view: a client that is not local reads
+    and follows a file outside every root (a read leaks nothing a shell
+    could not); writing it stays refused."""
+    _core, client, _project, _events = served
+    client.local = False
+    outside = tmp_path / "elsewhere" / "notes.md"
+    outside.parent.mkdir()
+    outside.write_text("# notes\n")
+    assert client.request({"t": "fs.read", "path": str(outside)})["text"] == "# notes\n"
+    client.request({"t": "fs.watch", "path": str(outside), "kind": "file", "handle": "w1"})
+    with pytest.raises(inproc.RequestRefused) as refused:
+        client.request({"t": "fs.write", "path": str(outside), "text": "x", "expect_mtime": None})
+    assert refused.value.error == protocol.ERROR_REFUSED
+    assert outside.read_text() == "# notes\n"
 
 
 # -- fs.write --------------------------------------------------------------------------
@@ -828,7 +847,7 @@ def test_a_watch_confines_on_the_worker_not_the_main_loop(served, monkeypatch, t
         return real_resolve(self, *args, **kwargs)
 
     monkeypatch.setattr(pathlib.Path, "resolve", counting)
-    inside = {"t": "fs.watch", "path": str(project / "a.txt"), "kind": "file", "handle": "w1"}
+    inside = {"t": "fs.watch", "path": str(project), "kind": "dir", "handle": "w1"}
     deferred = _ask(core, client, inside)
     assert isinstance(deferred, protocol.Deferred) and not deferred.settled
     assert resolves == [] and len(workers) == 1  # the main-loop half resolved no root
@@ -836,9 +855,9 @@ def test_a_watch_confines_on_the_worker_not_the_main_loop(served, monkeypatch, t
     workers.pop()()  # the worker: the resolves, then the install lands
     assert resolves and core.files.watching(client, "w1")
     assert deferred.settled and deferred.reply.get("ok") is True
-    outside = tmp_path / "outside.txt"
-    outside.write_text("secret")
-    deferred = _ask(core, client, {"t": "fs.watch", "path": str(outside), "kind": "file", "handle": "w2"})
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    deferred = _ask(core, client, {"t": "fs.watch", "path": str(outside), "kind": "dir", "handle": "w2"})
     workers.pop()()
     reply = deferred.reply
     assert reply["ok"] is False and reply["error"] == protocol.ERROR_REFUSED
@@ -1003,18 +1022,15 @@ def test_confinement_is_checked_on_the_worker_against_the_resolved_file(served, 
     outside.write_text("secret")
     link = project / "link.txt"
     link.symlink_to(outside)
-    for message in (
-        {"t": "fs.read", "path": str(link)},
-        {"t": "fs.write", "path": str(link), "text": "x", "expect_mtime": None},
-    ):
-        with pytest.raises(inproc.RequestRefused) as refused:
-            client.request(message)
-        assert refused.value.error == protocol.ERROR_REFUSED and refused.value.msgid == files.OUTSIDE_MSGID
+    with pytest.raises(inproc.RequestRefused) as refused:
+        client.request({"t": "fs.write", "path": str(link), "text": "x", "expect_mtime": None})
+    assert refused.value.error == protocol.ERROR_REFUSED and refused.value.msgid == files.OUTSIDE_MSGID
     assert outside.read_text() == "secret"
     inside = project / "inside.txt"
     inside.write_text("fine")
     (project / "link2.txt").symlink_to(inside)
-    assert client.request({"t": "fs.read", "path": str(project / "link2.txt")})["text"] == "fine"
+    client.request({"t": "fs.write", "path": str(project / "link2.txt"), "text": "ok", "expect_mtime": None})
+    assert inside.read_text() == "ok"
 
 
 def test_read_of_a_fifo_is_refused_not_waited_on(served):
