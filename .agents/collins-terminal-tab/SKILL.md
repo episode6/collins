@@ -356,6 +356,11 @@ meanwhile) falls back to a resume. `open_running_pty(pty)` does the same
 for a session with no id yet (a running "New session" row, a `pty:<id>`
 entry of `open_tabs`), with a placeholder row like a fresh tab's.
 
+The status icon's Quit (`request_quit(detach=True)`, `_quit_detach`)
+overrides the setting with `detach` on both the fast path and
+`_confirm_quit`, unless a terminal panel runs a command (then it asks);
+the flag is set only when no flow is already asking, and cleared on every
+way the flow ends without quitting.
 Quitting: `_on_close_request` → `_begin_quit_flow` → `_confirm_quit`, by
 `quit_with_running_sessions`: **detach** (the default since PR-1.12c, D30:
 `do_detach` records `open_tabs` with `_close_for_good`, marks every tab

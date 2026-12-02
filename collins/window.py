@@ -1043,14 +1043,19 @@ class MainWindow(Adw.ApplicationWindow):
 
         *detach* (the status icon's Quit): skip the running-sessions question
         and detach every session, as the dialog's plain Quit would. Unsaved
-        editor buffers are still asked about."""
-        if detach:
+        editor buffers are still asked about, and so is a command running in
+        a terminal panel (the quit ends it). The flag is set only when this
+        request can start a flow: one already asking keeps its own answer,
+        and a flag left over would turn every later close into a detach."""
+        if detach and not self._quit_asking and not self._quitting:
             self._quit_detach = True
         self._quit_requested = True
         try:
             self.close()
         finally:
             self._quit_requested = False
+            if not self._quit_asking and not self._quitting:
+                self._quit_detach = False
 
     def _sync_new_menu(self) -> None:
         """Fill the New menu for the service as the last hello lists it: at
@@ -1427,6 +1432,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         def do_hide() -> None:
             self._quit_asking = False
+            self._quit_detach = False
             self._hide_window()
 
         def do_detach() -> None:
@@ -1461,17 +1467,19 @@ class MainWindow(Adw.ApplicationWindow):
                 self.tab_view.close_page(page)
 
         behavior = self.state.get_setting("quit_with_running_sessions")
-        if detach:
+        if detach and not self._panel_busy():
             # The status icon's Quit: the sessions run on in the service, so
-            # there is nothing to ask — whatever the setting says.
+            # there is nothing to ask — whatever the setting says. A command
+            # running in a terminal panel would end with its tab, so that one
+            # still gets the dialog below, whatever the setting says too.
             do_detach()
             return
-        if behavior == "exit":
+        if not detach and behavior == "exit":
             do_quit()
             return
         # "background" is what an older build stored for handing every
         # session to /bg: keeping them running is a detach now.
-        if behavior in ("detach", "background"):
+        if not detach and behavior in ("detach", "background"):
             do_detach()
             return
         # "ask" — or "hide" during an explicit app.quit, which never hides
@@ -1506,6 +1514,7 @@ class MainWindow(Adw.ApplicationWindow):
                 do_hide()
             else:
                 self._quit_asking = False
+                self._quit_detach = False
 
         dialogs.answer_dialog(
             self,

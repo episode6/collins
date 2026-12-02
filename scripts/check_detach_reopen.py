@@ -13,9 +13,9 @@ same service and scratch dirs, reopens the tab on launch, attached to the
 same pty, the typing still on its screen.
 
 Between the two, a middle Collins in a child process reopens the tab with
-*When quitting with running sessions* on Stop Sessions and quits through
-the status icon's Quit: no dialog, and the session is detached rather than
-stopped (the status icon's Quit ignores the setting).
+*When quitting with running sessions* on Ask, its agent busy, and quits
+through the status icon's Quit: no dialog (the setting would ask), and the
+session is detached and keeps running.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_detach_reopen.py
@@ -328,8 +328,14 @@ def steps():
         yield 200
     say("reopened", page is not None)
     yield 600
-    # Stop Sessions would end the session; the status icon's Quit must not.
-    app.state.set_setting("quit_with_running_sessions", "exit")
+    # Ask, with the agent busy: app.quit would put up the dialog; the
+    # status icon's Quit must not.
+    app.state.set_setting("quit_with_running_sessions", "ask")
+    for _ in range(30):
+        if win._busy_tab_count():
+            break
+        yield 200
+    say("busy", win._busy_tab_count())
     yield 300
     app.quit_all_windows(detach=True)  # what StatusIcon's on_quit calls
     yield 100
@@ -367,11 +373,13 @@ while time.monotonic() < deadline:
 middle.wait(30)
 check("the middle Collins reopened the tab", middle_said.get("reopened") == ["True"],
       middle_said.get("reopened"))
+check("the middle tab counts as busy (so Ask would ask)",
+      (middle_said.get("busy") or ["0"])[0] not in ("0", ""), middle_said.get("busy"))
 check("the status icon's Quit put up no dialog", "dialog-shown" not in middle_said, sorted(middle_said))
 check("the status icon's Quit quit the middle Collins", "quit" in middle_said and middle.returncode == 0,
       middle.returncode)
 rows_after_tray = (read_json(STATE_FILE).get("ptys") or {}).get(os.environ["COLLINS_APP_ID"]) or {}
-check("the pty outlived the status icon's Quit, Stop Sessions set", str(pty_id) in rows_after_tray,
+check("the pty outlived the status icon's Quit", str(pty_id) in rows_after_tray,
       sorted(rows_after_tray))
 blocks = read_json(UI_FILE).get("services") or {}
 open_tabs = [tab for block in blocks.values() for tab in block.get("open_tabs") or []]

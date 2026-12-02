@@ -1087,8 +1087,9 @@ watched — and reached — without the window:
   back (*Show Collins*), opens a new window, or quits — and Quit from here
   really quits, hidden windows and all, without the running-sessions
   question: every session detaches and keeps running in the service,
-  whatever *When quitting with running sessions* says (unsaved editor
-  changes are still asked about).
+  whatever *When quitting with running sessions* says. It still asks about
+  unsaved editor changes, and still shows the quit dialog when a command
+  runs in a terminal panel, which quitting would end.
 - The icon **wears an unread badge**: it counts unread notifications — the
   same number as the bell in the header bar. Every session that finished a
   run nobody has looked at yet is one (the sidebar's green pulse, counted),

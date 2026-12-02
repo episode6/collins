@@ -110,8 +110,9 @@ A tab is a view over a session's terminal on the service.
   sessions* says otherwise). With sessions running, the quit dialog says
   so and offers *Quit*, *Stop Sessions and Quit* (each agent asked to exit
   first, as quitting always did before the service) and *Keep Running (Hide
-  Window)*. The status icon's Quit never asks: it detaches every
-  session whatever the setting. The status icon belongs to the window: it goes with it, though
+  Window)*. The status icon's Quit detaches every session whatever the
+  setting, asking only when a terminal panel runs a command (which ends
+  with its tab). The status icon belongs to the window: it goes with it, though
   the sessions keep running. A New Thread whose first prompt was never
   sent, and a tab whose agent has already exited, end with the window:
   nothing of theirs is left to keep running.

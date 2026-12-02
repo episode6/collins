@@ -41,8 +41,9 @@ downloads of each version, see the
 
 - **The status icon's Quit doesn't ask.** Quitting from the status icon's
   menu now detaches every session with no running-sessions dialog (they
-  keep running in the service, so there is nothing to end); unsaved
-  editor changes are still asked about. Quit from the app menu, Ctrl+Q
+  keep running in the service, so there is nothing to end). It still
+  asks about unsaved editor changes, and about a command running in a
+  terminal panel, which the quit would end. Quit from the app menu, Ctrl+Q
   and closing the window still follow *When quitting with running
   sessions*.
 - **A remote window opens clicked files in the editor.** A Ctrl+click on
