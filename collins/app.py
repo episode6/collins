@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-15. Full change history: git log for this file.
+# fork. Last modified: 2026-12-02. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -1984,7 +1984,7 @@ class App(Adw.Application):
             if isinstance(window, MainWindow):  # editor windows have no win.* chords
                 window.reinstall_shortcuts()
 
-    def quit_all_windows(self) -> None:
+    def quit_all_windows(self, detach: bool = False) -> None:
         """app.quit: close every main window the way its own close button
         would. A tray menu without a Quit item is a trap, and this is the one
         place that offers it while no window is on screen.
@@ -1998,10 +1998,15 @@ class App(Adw.Application):
         (quit_with_running_sessions = "hide") a plain close would hide the
         window instead of quitting — and a window already hidden gets its
         questions too, presented first (dialogs._present unhides it).
+
+        *detach* is the status icon's Quit: no running-sessions question,
+        whatever quit_with_running_sessions says — every session detaches and
+        keeps running in the service, so there is nothing to kill. Unsaved
+        editor buffers are still asked about.
         """
         for window in list(self.get_windows()):
             if isinstance(window, MainWindow):
-                window.request_quit()
+                window.request_quit(detach=detach)
 
     # -- the status icon -----------------------------------------------------
 
@@ -2042,7 +2047,7 @@ class App(Adw.Application):
             on_show=self._present_main_window,
             on_focus=lambda sid: self.activate_action("focus-session", GLib.Variant("s", sid)),
             on_new_window=lambda: self.activate_action("new-window", None),
-            on_quit=self.quit_all_windows,
+            on_quit=lambda: self.quit_all_windows(detach=True),
             on_activation_token=self._take_activation_token,
         )
         if icon.start():

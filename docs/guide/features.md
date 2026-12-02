@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-01. Full change history: git log for this file.
+fork. Last modified: 2026-12-02. Full change history: git log for this file.
 -->
 
 # Features
@@ -1085,7 +1085,10 @@ watched — and reached — without the window:
 
 - Its menu **jumps to any open session** by name, brings a hidden window
   back (*Show Collins*), opens a new window, or quits — and Quit from here
-  really quits, hidden windows and all.
+  really quits, hidden windows and all, without the running-sessions
+  question: every session detaches and keeps running in the service,
+  whatever *When quitting with running sessions* says (unsaved editor
+  changes are still asked about).
 - The icon **wears an unread badge**: it counts unread notifications — the
   same number as the bell in the header bar. Every session that finished a
   run nobody has looked at yet is one (the sidebar's green pulse, counted),

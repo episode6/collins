@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-01. Full change history: git log for this file.
+fork. Last modified: 2026-12-02. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -39,6 +39,12 @@ downloads of each version, see the
 
 ### v0.2.1 — UNRELEASED
 
+- **The status icon's Quit doesn't ask.** Quitting from the status icon's
+  menu now detaches every session with no running-sessions dialog (they
+  keep running in the service, so there is nothing to end); unsaved
+  editor changes are still asked about. Quit from the app menu, Ctrl+Q
+  and closing the window still follow *When quitting with running
+  sessions*.
 - **A remote window opens clicked files in the editor.** A Ctrl+click on
   a text file outside the session's project did nothing in a window
   connected to another machine's service (the default app is your

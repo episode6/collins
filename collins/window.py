@@ -333,6 +333,12 @@ class MainWindow(Adw.ApplicationWindow):
         # app.quit reached this window: the close it issues must never take
         # the hide branch — quit means quit, from any state (see request_quit).
         self._quit_requested = False
+        # The status icon's Quit reached this window: every running session
+        # detaches with no question, whatever quit_with_running_sessions
+        # says (they keep running in the service, so nothing is lost). Held
+        # across the Save Changes? question and its reissued close; cleared
+        # when the flow is cancelled (see request_quit).
+        self._quit_detach = False
         # Pages closing as a *Detach* (§3.21): no ask, no graceful exit, the
         # pty left running on the service (see detach_page).
         self._detached_pages: set[Adw.TabPage] = set()
@@ -750,7 +756,7 @@ class MainWindow(Adw.ApplicationWindow):
             return False  # tabs drained (or the user insisted) — really close
         self._last_active_session = self._active_restore_id() or ""
         busy = self._busy_tab_count()
-        behavior = self.state.get_setting("quit_with_running_sessions")
+        behavior = "detach" if self._quit_detach else self.state.get_setting("quit_with_running_sessions")
         if busy and not self._quit_requested and not self._quit_asking and behavior == "hide":
             # Keep everything exactly as it is; only the surface goes. The
             # window object lives on with every tab, handler and timer, so
@@ -1027,13 +1033,19 @@ class MainWindow(Adw.ApplicationWindow):
         notification.set_default_action("app.show-windows")
         app.send_notification(HIDE_NOTICE_ID, notification)
 
-    def request_quit(self) -> None:
+    def request_quit(self, detach: bool = False) -> None:
         """app.quit's way in: a real close, never the hide branch.
 
         With hiding on, the close button no longer destroys anything, so this
         is the path that reaches the drain — dialogs and all. The flag only
         covers the synchronous close-request; the quit flow's later reissued
-        closes come in under _quitting or the nothing-busy fast path."""
+        closes come in under _quitting or the nothing-busy fast path.
+
+        *detach* (the status icon's Quit): skip the running-sessions question
+        and detach every session, as the dialog's plain Quit would. Unsaved
+        editor buffers are still asked about."""
+        if detach:
+            self._quit_detach = True
         self._quit_requested = True
         try:
             self.close()
@@ -1371,6 +1383,7 @@ class MainWindow(Adw.ApplicationWindow):
         Cancelling either dialog keeps the window open."""
         self._quit_asking = True
         explicit_quit = self._quit_requested  # captured: the dialogs are async
+        detach = self._quit_detach
         tabs = []
         for i in range(self.tab_view.get_n_pages()):
             tab = self.tab_view.get_nth_page(i).get_child()
@@ -1380,7 +1393,7 @@ class MainWindow(Adw.ApplicationWindow):
         def after_editor() -> None:
             busy = self._busy_tab_count()
             if busy:
-                self._confirm_quit(busy, explicit_quit)
+                self._confirm_quit(busy, explicit_quit, detach)
                 return
             # Nothing running, and the buffers are saved or their loss agreed
             # to: reissue the close, waving it past the editor check once.
@@ -1390,10 +1403,11 @@ class MainWindow(Adw.ApplicationWindow):
 
         def cancelled() -> None:
             self._quit_asking = False
+            self._quit_detach = False
 
         self._ask_save_editors(tabs, after_editor, cancelled)
 
-    def _confirm_quit(self, busy: int, explicit_quit: bool = False) -> None:
+    def _confirm_quit(self, busy: int, explicit_quit: bool = False, detach: bool = False) -> None:
         self._quit_asking = True
 
         def do_quit() -> None:
@@ -1447,6 +1461,11 @@ class MainWindow(Adw.ApplicationWindow):
                 self.tab_view.close_page(page)
 
         behavior = self.state.get_setting("quit_with_running_sessions")
+        if detach:
+            # The status icon's Quit: the sessions run on in the service, so
+            # there is nothing to ask — whatever the setting says.
+            do_detach()
+            return
         if behavior == "exit":
             do_quit()
             return
