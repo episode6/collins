@@ -39,6 +39,14 @@ downloads of each version, see the
 
 ### v0.2.2 — UNRELEASED
 
+- **No busy pointer after the status icon's Quit.** On GNOME, quitting
+  from the status icon's menu left the mouse pointer spinning for fifteen
+  seconds after the window had gone: the tray host starts a launch
+  sequence for every menu click, and Quit never finished it. It now does,
+  on the window that is closing. With every window hidden the pointer
+  still waits out the timeout, since finishing it would mean flashing a
+  window on screen.
+
 ### v0.2.1 — 2026-12-03
 
 - **The status icon's Quit doesn't ask.** Quitting from the status icon's

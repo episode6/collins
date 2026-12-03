@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-02. Full change history: git log for this file.
+# fork. Last modified: 2026-12-03. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -2004,9 +2004,40 @@ class App(Adw.Application):
         keeps running in the service, so there is nothing to kill. Unsaved
         editor buffers are still asked about.
         """
+        self._spend_activation_token_on_quit()
         for window in list(self.get_windows()):
             if isinstance(window, MainWindow):
                 window.request_quit(detach=detach)
+
+    def _spend_activation_token_on_quit(self) -> None:
+        """End the tray host's startup sequence before the windows go.
+
+        The status icon's Quit arrives with a token like every other menu
+        click (see _take_activation_token), and GNOME's busy pointer stays up
+        until a *mapped* surface is activated with it: mutter keeps a token
+        sent for an unmapped surface pending until it maps, and drops it
+        uncompleted if the window is destroyed first. A Quit that presents
+        nothing therefore left the pointer spinning for the sequence's full
+        fifteen seconds after the window had gone. Spending it on the front
+        window that is still on screen, right before that window's close,
+        completes the sequence; the activate reaches the compositor ahead of
+        the unmap because both travel on the one Wayland connection in order.
+        A token with every window hidden can only time out: mapping a window
+        just to spend it would flash it on screen during a quit.
+        """
+        token, self._activation_token = self._activation_token, ""
+        if not token:
+            return
+        front = next(
+            (
+                w for w in self.get_windows()
+                if isinstance(w, MainWindow) and w.get_mapped()
+            ),
+            None,
+        )
+        if front is not None:
+            front.set_startup_id(token)
+            front.present()
 
     # -- the status icon -----------------------------------------------------
 

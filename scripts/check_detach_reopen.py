@@ -337,7 +337,20 @@ def steps():
         yield 200
     say("busy", win._busy_tab_count())
     yield 300
+    # The tray host's activation token comes with the click (a startup
+    # sequence on GNOME): the Quit must spend it on the window on screen,
+    # or the busy pointer outlives the window by fifteen seconds.
+    spent = []
+    _set_startup_id = type(win).set_startup_id
+    def _record(window, token):
+        spent.append(token)
+        say("token-spent", token)
+        return _set_startup_id(window, token)
+    type(win).set_startup_id = _record
+    app._take_activation_token("e2e-tray-token")
     app.quit_all_windows(detach=True)  # what StatusIcon's on_quit calls
+    app._take_activation_token("")  # as traymodel.tokened_action does after
+    say("token-left", repr(app._activation_token))
     yield 100
 
 gen = steps()
@@ -376,6 +389,8 @@ check("the middle Collins reopened the tab", middle_said.get("reopened") == ["Tr
 check("the middle tab counts as busy (so Ask would ask)",
       (middle_said.get("busy") or ["0"])[0] not in ("0", ""), middle_said.get("busy"))
 check("the status icon's Quit put up no dialog", "dialog-shown" not in middle_said, sorted(middle_said))
+check("the status icon's Quit spent the tray's activation token on the window",
+      middle_said.get("token-spent") == ["e2e-tray-token"], middle_said.get("token-spent"))
 check("the status icon's Quit quit the middle Collins", "quit" in middle_said and middle.returncode == 0,
       middle.returncode)
 rows_after_tray = (read_json(STATE_FILE).get("ptys") or {}).get(os.environ["COLLINS_APP_ID"]) or {}
