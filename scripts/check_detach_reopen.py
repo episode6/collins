@@ -12,6 +12,11 @@ quit dialog's *Quit* closes the window while the session keeps running.
 same service and scratch dirs, reopens the tab on launch, attached to the
 same pty, the typing still on its screen.
 
+Between the two, a middle Collins in a child process reopens the tab with
+*When quitting with running sessions* on Ask, its agent busy, and quits
+through the status icon's Quit: no dialog (the setting would ask), and the
+session is detached and keeps running.
+
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_detach_reopen.py
 """
@@ -118,7 +123,7 @@ def check(label: str, ok: bool, detail: object = "") -> None:
 
 
 def watchdog() -> None:
-    time.sleep(240)
+    time.sleep(290)
     print("timed out", file=sys.stderr)
     os._exit(3)
 
@@ -286,6 +291,99 @@ check("open_tabs names the session", open_tabs == [session_id], open_tabs)
 settings = (read_json(UI_FILE).get("device") or {}).get("settings") or {}
 check("the status-icon notice is shown once", settings.get("quit_notice_shown") is True,
       settings.get("quit_notice_shown"))
+
+# -- the middle Collins, in a child: the status icon's Quit asks nothing --------------
+
+MIDDLE = r"""
+import os, sys, threading
+sys.path.insert(0, %(repo)r)
+import gi
+gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); gi.require_version("Vte", "3.91")
+from gi.repository import GLib
+from collins import dialogs, i18n
+from collins.app import App
+from collins.state import AppState
+i18n.init(AppState().get_setting("language"))
+app = App()
+
+def say(*words):
+    print("MIDDLE", *words, flush=True)
+
+_answer_dialog = dialogs.answer_dialog
+def _recorded(*args, **kwargs):
+    say("dialog-shown")
+    return _answer_dialog(*args, **kwargs)
+dialogs.answer_dialog = _recorded
+
+def steps():
+    win = app.get_active_window()
+    while win is None:
+        yield 100
+        win = app.get_active_window()
+    page = None
+    for _ in range(50):
+        page = win._page_for_pty(%(pty)d)
+        if page is not None:
+            break
+        yield 200
+    say("reopened", page is not None)
+    yield 600
+    # Ask, with the agent busy: app.quit would put up the dialog; the
+    # status icon's Quit must not.
+    app.state.set_setting("quit_with_running_sessions", "ask")
+    for _ in range(30):
+        if win._busy_tab_count():
+            break
+        yield 200
+    say("busy", win._busy_tab_count())
+    yield 300
+    app.quit_all_windows(detach=True)  # what StatusIcon's on_quit calls
+    yield 100
+
+gen = steps()
+def tick():
+    try:
+        delay = next(gen)
+    except StopIteration:
+        return GLib.SOURCE_REMOVE
+    GLib.timeout_add(delay, tick)
+    return GLib.SOURCE_REMOVE
+GLib.timeout_add(250, tick)
+threading.Thread(target=lambda: (__import__("time").sleep(60), os._exit(4)), daemon=True).start()
+app.run([])
+say("quit")
+"""
+
+middle = subprocess.Popen(
+    [sys.executable, "-c", MIDDLE % {"repo": REPO, "pty": pty_id if pty_id is not None else -1}],
+    stdout=subprocess.PIPE,
+    text=True,
+    env=dict(os.environ, PYTHONPATH=REPO),
+)
+middle_said: dict[str, list[str]] = {}
+deadline = time.monotonic() + 70
+while time.monotonic() < deadline:
+    line = middle.stdout.readline()
+    if not line:
+        break
+    sys.stdout.write("    middle> " + line)
+    parts = line.split()
+    if parts and parts[0] == "MIDDLE" and len(parts) > 1:
+        middle_said[parts[1]] = parts[2:]
+middle.wait(30)
+check("the middle Collins reopened the tab", middle_said.get("reopened") == ["True"],
+      middle_said.get("reopened"))
+check("the middle tab counts as busy (so Ask would ask)",
+      (middle_said.get("busy") or ["0"])[0] not in ("0", ""), middle_said.get("busy"))
+check("the status icon's Quit put up no dialog", "dialog-shown" not in middle_said, sorted(middle_said))
+check("the status icon's Quit quit the middle Collins", "quit" in middle_said and middle.returncode == 0,
+      middle.returncode)
+rows_after_tray = (read_json(STATE_FILE).get("ptys") or {}).get(os.environ["COLLINS_APP_ID"]) or {}
+check("the pty outlived the status icon's Quit", str(pty_id) in rows_after_tray,
+      sorted(rows_after_tray))
+blocks = read_json(UI_FILE).get("services") or {}
+open_tabs = [tab for block in blocks.values() for tab in block.get("open_tabs") or []]
+check("open_tabs still names the session", open_tabs == [session_id], open_tabs)
 
 # -- the second Collins, here: the tab is back on the same pty -------------------------
 

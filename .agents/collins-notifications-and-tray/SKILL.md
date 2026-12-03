@@ -235,6 +235,14 @@ Running) hides the window, sessions keep running with no
 again (`App._present_main_window`); every dialog presents through
 `dialogs._present`, which unhides an invisible parent first.
 
+The tray menu's Quit is `App.quit_all_windows(detach=True)` →
+`MainWindow.request_quit(detach=True)`: it skips the running-sessions
+dialog and detaches every session whatever `quit_with_running_sessions`
+says (the sessions run on in the service). It still asks Save Changes? for
+unsaved editor buffers, and still shows the running-sessions dialog when a
+terminal panel runs a command (`_panel_busy`), which the quit would end.
+`app.quit` (the app menu, Ctrl+Q) and the window's close follow the setting.
+
 **A stuck dock badge** has two sources: ours, and Ubuntu Dock's own counter
 of undismissed notifications in GNOME's message list. Read the live item's
 `ToolTip` over `gdbus` — if it says unread 0, the number is the dock's; clear
