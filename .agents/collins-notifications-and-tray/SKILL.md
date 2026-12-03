@@ -217,7 +217,13 @@ no frame API and every `NewIcon` is a round trip), `tooltip_for`,
 `menu_entries` (jump to any open session, show windows, quit), and
 `tokened_action` (spend the host's activation token via
 `Gtk.Window.set_startup_id` right before `present()` — `App._present` — or
-mutter shows a busy cursor for 15 s). Facts about GNOME's
+mutter shows a busy cursor for 15 s). Every action spends it, Quit
+included (`App.quit_all_windows`): mutter completes the sequence only on a
+**mapped** window, keeps a token sent for an unmapped one pending until it
+maps and drops it uncompleted if the window goes first, so Quit presents
+the front on-screen window with the token before the close, and with every
+window hidden shows the front one and closes after its first frame
+(`App._after_first_frame`, a second at most). Facts about GNOME's
 `ubuntu-appindicators` host: property changes travel only as `New*` signals
 (`PropertiesChanged` is ignored); a `Passive` item defers refreshes; the
 DBusMenu client **merges** property dicts by id and resets nothing, so every

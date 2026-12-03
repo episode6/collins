@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-02. Full change history: git log for this file.
+# fork. Last modified: 2026-12-03. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -2003,10 +2003,81 @@ class App(Adw.Application):
         whatever quit_with_running_sessions says — every session detaches and
         keeps running in the service, so there is nothing to kill. Unsaved
         editor buffers are still asked about.
+
+        A pending activation token (the status icon's click) is spent on a
+        window on screen first, or GNOME's busy pointer outlives the quit by
+        fifteen seconds (_spend_quit_token). With every window hidden the
+        front one is shown to take it, and the windows close once it has
+        painted its first frame, a second at most (_after_first_frame).
         """
+        token, self._activation_token = self._activation_token, ""
+        windows = [w for w in self.get_windows() if isinstance(w, MainWindow)]
+        if token and windows and not any(w.get_mapped() for w in windows):
+            self._spend_quit_token(token, windows[0])
+            self._after_first_frame(windows[0], lambda: self._close_for_quit(detach))
+            return
+        if token:
+            front = next((w for w in windows if w.get_mapped()), None)
+            if front is not None:
+                self._spend_quit_token(token, front)
+        self._close_for_quit(detach)
+
+    def _close_for_quit(self, detach: bool) -> None:
         for window in list(self.get_windows()):
             if isinstance(window, MainWindow):
                 window.request_quit(detach=detach)
+
+    @staticmethod
+    def _spend_quit_token(token: str, window: Gtk.Window) -> None:
+        """End the tray host's startup sequence before the windows go.
+
+        The status icon's Quit arrives with a token like every other menu
+        click (see _take_activation_token), and GNOME's busy pointer stays up
+        until a *mapped* surface is activated with it: mutter keeps a token
+        sent for an unmapped surface pending until it maps, and drops it
+        uncompleted if the window is destroyed first. A Quit that presented
+        nothing therefore left the pointer spinning for the sequence's full
+        fifteen seconds after the window had gone. Spending it on the front
+        window still on screen, right before that window's close, completes
+        the sequence; the activate reaches the compositor ahead of the unmap
+        because both travel on the one Wayland connection in order. With
+        every window hidden, quit_all_windows shows the front one first, a
+        flash the user chose over the fifteen seconds of spinner.
+        """
+        window.set_startup_id(token)
+        window.present()
+
+    @staticmethod
+    def _after_first_frame(window: Gtk.Window, then) -> None:
+        """Run *then* once *window*, just presented (present() maps it at
+        once), has painted a frame, so its first buffer is committed and the
+        compositor has mapped it (the pending activation completes there),
+        or after a second if no frame comes, so a quit can never hang on a
+        window that does not show."""
+        done = False
+
+        def finish(*_args) -> bool:
+            nonlocal done
+            if not done:
+                done = True
+                then()
+            return GLib.SOURCE_REMOVE
+
+        GLib.timeout_add(1000, finish, priority=GLib.PRIORITY_DEFAULT)
+        clock = window.get_frame_clock()
+        if clock is None:
+            GLib.timeout_add(50, finish, priority=GLib.PRIORITY_DEFAULT)
+            return
+        handler = 0
+
+        def painted(*_args) -> None:
+            clock.disconnect(handler)
+            # One more beat at default priority: the commit is flushed once
+            # the paint returns to the loop.
+            GLib.timeout_add(50, finish, priority=GLib.PRIORITY_DEFAULT)
+
+        handler = clock.connect("after-paint", painted)
+        clock.request_phase(Gdk.FrameClockPhase.PAINT)
 
     # -- the status icon -----------------------------------------------------
 
