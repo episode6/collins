@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-03. Full change history: git log for this file.
 
 # Maintainer: episode6 <support@episode6.com>
 # Contributor: Máté Molnár <molnar.mate@zengo.eu> (original agent-session-manager)
@@ -15,7 +15,7 @@
 # of the same build, since the window's modules are in it.
 pkgbase=collins
 pkgname=('collins' 'collins-service')
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Native GTK4 desktop app to manage and resume Claude Code sessions"
 arch=('any')

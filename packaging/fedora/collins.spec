@@ -174,8 +174,13 @@ appstreamcli validate --no-net --override releases-not-in-order=info \
 # docs/releases.md. Dates are the release branch's cut date, like
 # debian/changelog's.
 %changelog
-* Mon Nov 30 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.1-1
-- Next release, in development.
+* Thu Dec 03 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.1-1
+- start_session works with no window open, and sessions are told they run
+  in Collins (a new session means start_session; their PRs go to
+  attach_pr). Web pages a session's shells open go to the window's browser;
+  a PR's Files view is the native diff; a remote window opens clicked files
+  in the editor, read-only; the status icon's Quit doesn't ask. Fixes a
+  lost busy indicator and the first tool call after a service restart.
 
 * Mon Nov 30 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.0-1
 - New requires libsoup3: the socket between the window and its session
