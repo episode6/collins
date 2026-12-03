@@ -210,8 +210,17 @@ def steps():
     say("reattached-ptys", app._service_link.call({"t": "service.status"}).get("ptys"))
     yield 600
     say("reattached-screen-typed", %(typed)r in screen(again, pty) if again else False)
-    # Quit, through the dialog's Quit.
+    # Quit, through the dialog's Quit, with a tray token pending and the
+    # window on screen: the token is spent on it right before its close.
+    _set_startup_id = type(win).set_startup_id
+    def _record(window, token):
+        say("token-spent", token, window.get_mapped())
+        return _set_startup_id(window, token)
+    type(win).set_startup_id = _record
+    app._take_activation_token("e2e-first-token")
     app.quit_all_windows()
+    say("token-left", repr(app._activation_token))
+    app._take_activation_token("")
     dialog = None
     for _ in range(30):
         dialog = win.get_visible_dialog()
@@ -280,6 +289,9 @@ check("the quit dialog says the sessions keep running", (said.get("quit-dialog")
       said.get("quit-dialog"))
 check("the first quit dialog carries the status-icon notice", said.get("quit-dialog-notice") == ["True"],
       said.get("quit-dialog-notice"))
+check("a Quit spent a pending tray token on the window on screen",
+      said.get("token-spent") == ["e2e-first-token", "True"], said.get("token-spent"))
+check("the first Quit consumed the token", said.get("token-left") == ["''"], said.get("token-left"))
 check("Quit quit the first Collins", "quit" in said and first.returncode == 0, first.returncode)
 check("the service is alive", service.poll() is None)
 # The pty table is keyed by app id since PR-3.6 (the ruling on the review of PR 629).
@@ -295,7 +307,7 @@ check("the status-icon notice is shown once", settings.get("quit_notice_shown") 
 # -- the middle Collins, in a child: the status icon's Quit asks nothing --------------
 
 MIDDLE = r"""
-import os, sys, threading
+import os, sys, threading, time
 sys.path.insert(0, %(repo)r)
 import gi
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); gi.require_version("Vte", "3.91")
@@ -350,14 +362,16 @@ def steps():
         return _set_startup_id(window, token)
     type(win).set_startup_id = _record
     _request_quit = type(win).request_quit
+    started = time.monotonic()
     def _quitting(window, *args, **kwargs):
         say("mapped-at-close", window.get_mapped())
+        say("close-after-ms", int((time.monotonic() - started) * 1000))
         return _request_quit(window, *args, **kwargs)
     type(win).request_quit = _quitting
     app._take_activation_token("e2e-tray-token")
     app.quit_all_windows(detach=True)  # what StatusIcon's on_quit calls
-    app._take_activation_token("")  # as traymodel.tokened_action does after
     say("token-left", repr(app._activation_token))
+    app._take_activation_token("")  # as traymodel.tokened_action does after
     yield 100
 
 gen = steps()
@@ -402,6 +416,13 @@ check("the window was hidden before the status icon's Quit",
       middle_said.get("hidden-before-quit") == ["True"], middle_said.get("hidden-before-quit"))
 check("the hidden window was back on screen before it closed",
       middle_said.get("mapped-at-close") == ["True"], middle_said.get("mapped-at-close"))
+check("the status icon's Quit consumed the token", middle_said.get("token-left") == ["''"],
+      middle_said.get("token-left"))
+# The close follows the window's first frame; the one-second cap is only a
+# safety net, and a close at the cap means the frame clock never painted.
+close_ms = (middle_said.get("close-after-ms") or ["-1"])[0]
+check("the hidden window closed on its first frame, not at the cap",
+      close_ms.lstrip("-").isdigit() and 0 <= int(close_ms) < 900, close_ms)
 check("the status icon's Quit quit the middle Collins", "quit" in middle_said and middle.returncode == 0,
       middle.returncode)
 rows_after_tray = (read_json(STATE_FILE).get("ptys") or {}).get(os.environ["COLLINS_APP_ID"]) or {}
