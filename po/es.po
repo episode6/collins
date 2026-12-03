@@ -1181,8 +1181,20 @@ msgstr "Comportamiento de las sesiones"
 msgid "Built-in MCP tools"
 msgstr "Herramientas MCP integradas"
 
-msgid "Every enabled tool's definition rides in each session's context, read_terminal sends the panel's text into the conversation, and a session start_session starts is titled like any other. Turning one off takes effect immediately; sessions already running are only offered the tool again once they restart"
-msgstr "La definición de cada herramienta activada viaja en el contexto de cada sesión, read_terminal envía el texto del panel a la conversación, y una sesión iniciada por start_session recibe título como cualquier otra. Desactivar una surte efecto de inmediato; las sesiones ya en marcha solo vuelven a recibirla cuando se reinician"
+msgid "Every enabled tool's definition rides in each session's context, read_terminal sends the panel's text into the conversation, and a session start_session starts is titled like any other. Each session is also told in a few lines that it runs inside Collins, that a new session means start_session and that its pull requests go to attach_pr, each only while that tool is on. Turning one off takes effect immediately; sessions already running are only offered the tool again once they restart"
+msgstr "La definición de cada herramienta activada viaja en el contexto de cada sesión, read_terminal envía el texto del panel a la conversación, y una sesión iniciada por start_session recibe título como cualquier otra. Cada sesión recibe además unas líneas que le dicen que se ejecuta dentro de Collins, que una sesión nueva significa start_session y que sus pull requests van a attach_pr, cada cosa solo mientras esa herramienta esté activada. Desactivar una surte efecto de inmediato; las sesiones ya en marcha solo vuelven a recibirla cuando se reinician"
+
+msgid "Open shells' web pages here"
+msgstr "Abrir aquí las páginas web de los shells"
+
+msgid "Pages that programs in a session or its panel shells open (xdg-open, $BROWSER) go to this window's browser through open_in_browser. Applies to shells opened after a change"
+msgstr "Las páginas que abren los programas de una sesión o de sus shells del panel (xdg-open, $BROWSER) van al navegador de esta ventana a través de open_in_browser. Se aplica a los shells abiertos después de un cambio"
+
+msgid "{name} is open read-only."
+msgstr "{name} está abierto en solo lectura."
+
+msgid "{path} (read-only)"
+msgstr "{path} (solo lectura)"
 
 msgid "Name its own session"
 msgstr "Ponerle nombre a su propia sesión"
@@ -2422,12 +2434,6 @@ msgstr "Marcar este hilo como resuelto"
 
 msgid "Post reply"
 msgstr "Publicar la respuesta"
-
-msgid "no diff — binary or too large"
-msgstr "sin diff — binario o demasiado grande"
-
-msgid "{n} line"
-msgstr "{n} línea"
 
 msgid "Show more"
 msgstr "Mostrar más"

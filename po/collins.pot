@@ -1,10 +1,10 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-03. Full change history: git log for this file.
 
 # SOME DESCRIPTIVE TITLE.
 # Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
-# This file is distributed under the same license as the collins package.
+# This file is distributed under the same license as the PACKAGE package.
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
 #: collins/remotestate.py:113
@@ -13,7 +13,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: collins\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-30 06:03-0500\n"
+"POT-Creation-Date: 2026-12-03 06:58-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -39,12 +39,12 @@ msgstr ""
 msgid "Connect to a saved connection by name (\"local\" for this computer)"
 msgstr ""
 
-#: collins/app.py:2283
+#: collins/app.py:2288
 #, python-brace-format
 msgid "Could not connect to {name}"
 msgstr ""
 
-#: collins/app.py:2284
+#: collins/app.py:2289
 #, python-brace-format
 msgid ""
 "{detail}\n"
@@ -52,56 +52,56 @@ msgid ""
 "Connect to the Collins service on this computer instead?"
 msgstr ""
 
-#: collins/app.py:2287 collins/quitrules.py:187
+#: collins/app.py:2292 collins/quitrules.py:187
 msgid "Connect to This Computer"
 msgstr ""
 
-#: collins/app.py:2325
+#: collins/app.py:2330
 #, python-brace-format
 msgid "Could not connect to {name}: {detail}"
 msgstr ""
 
-#: collins/app.py:2369
+#: collins/app.py:2374
 #, python-brace-format
 msgid ""
 "“{name}” contains unsaved changes, and the service they belong to is not "
 "connected: they cannot be saved from here."
 msgstr ""
 
-#: collins/app.py:2374
+#: collins/app.py:2379
 #, python-brace-format
 msgid ""
 "{n} files contain unsaved changes, and the service they belong to is not "
 "connected: they cannot be saved from here."
 msgstr ""
 
-#: collins/app.py:2379
+#: collins/app.py:2384
 msgid "Discard unsaved changes?"
 msgstr ""
 
-#: collins/app.py:2381
+#: collins/app.py:2386
 msgid "Discard Changes"
 msgstr ""
 
-#: collins/app.py:2403
+#: collins/app.py:2408
 msgid "Switching to this computer"
 msgstr ""
 
-#: collins/app.py:2404
+#: collins/app.py:2409
 #, python-brace-format
 msgid "Switching to {name}"
 msgstr ""
 
-#: collins/app.py:2422
+#: collins/app.py:2427
 #, python-brace-format
 msgid "No connection is named {name}"
 msgstr ""
 
-#: collins/app.py:2770
+#: collins/app.py:2775
 msgid "Collins and its service speak different protocols"
 msgstr ""
 
-#: collins/app.py:2773
+#: collins/app.py:2778
 #, python-brace-format
 msgid ""
 "The Collins service speaks protocol {service} and this Collins speaks "
@@ -109,30 +109,30 @@ msgid ""
 "with; every session it runs ends, and resumes when it is reopened."
 msgstr ""
 
-#: collins/app.py:2779
+#: collins/app.py:2784
 #, python-brace-format
 msgid ""
 "The Collins service speaks protocol {service} and this Collins speaks "
 "protocol {client}. The service is newer: upgrade Collins to use it."
 msgstr ""
 
-#: collins/app.py:2834 collins/app.py:2850 collins/app.py:2903
+#: collins/app.py:2839 collins/app.py:2855 collins/app.py:2908
 #: collins/keybindings.py:298 collins/sidebar.py:1572 collins/traymodel.py:289
-#: collins/welcome.py:198 collins/window.py:1498
+#: collins/welcome.py:198 collins/window.py:1526
 msgid "Quit"
 msgstr ""
 
-#: collins/app.py:2836 collins/app.py:2905
+#: collins/app.py:2841 collins/app.py:2910
 msgid "Restart Service"
 msgstr ""
 
-#: collins/app.py:2848
+#: collins/app.py:2853
 #, python-brace-format
 msgid ""
 "The service that started still speaks protocol {service}; upgrade Collins."
 msgstr ""
 
-#: collins/app.py:3075
+#: collins/app.py:3080
 msgid "Caffeine Mode is on"
 msgstr ""
 
@@ -231,7 +231,7 @@ msgstr ""
 msgid "That file is too large to show."
 msgstr ""
 
-#: collins/blobcache.py:388 collins/diffview.py:4407
+#: collins/blobcache.py:388 collins/diffview.py:4604
 msgid "No such file on this side."
 msgstr ""
 
@@ -429,12 +429,12 @@ msgstr ""
 msgid "This session isn't at an empty prompt."
 msgstr ""
 
-#: collins/clientsession.py:438 collins/service/core.py:1186
+#: collins/clientsession.py:438 collins/service/core.py:1244
 msgid "Add to chat: the agent isn't running in this tab"
 msgstr ""
 
-#: collins/clientsession.py:442 collins/service/core.py:1196
-#: collins/terminal.py:4518 collins/terminal.py:5277
+#: collins/clientsession.py:442 collins/service/core.py:1254
+#: collins/terminal.py:4528 collins/terminal.py:5287
 msgid "Add to chat isn't available for this file"
 msgstr ""
 
@@ -450,9 +450,9 @@ msgstr ""
 #: collins/dialogs.py:102 collins/dialogs.py:254 collins/dialogs.py:303
 #: collins/dialogs.py:343 collins/dialogs.py:399 collins/dialogs.py:435
 #: collins/dialogs.py:583 collins/dialogs.py:643 collins/dialogs.py:1053
-#: collins/diffview.py:1153 collins/keybindingsdialog.py:317
-#: collins/pathpicker.py:109 collins/pathpicker.py:472 collins/window.py:1161
-#: collins/window.py:6201
+#: collins/diffview.py:1166 collins/keybindingsdialog.py:317
+#: collins/pathpicker.py:109 collins/pathpicker.py:472 collins/window.py:1178
+#: collins/window.py:6262
 msgid "Cancel"
 msgstr ""
 
@@ -576,8 +576,8 @@ msgstr ""
 msgid "The clone failed"
 msgstr ""
 
-#: collins/commitcard.py:89 collins/commitcard.py:175 collins/prview.py:2669
-#: collins/prview.py:2690 collins/prview.py:2756
+#: collins/commitcard.py:89 collins/commitcard.py:175 collins/prview.py:2589
+#: collins/prview.py:2610 collins/prview.py:2676
 msgid "Show more"
 msgstr ""
 
@@ -585,11 +585,11 @@ msgstr ""
 msgid "(no subject)"
 msgstr ""
 
-#: collins/commitcard.py:135 collins/dialogs.py:794 collins/prview.py:2585
+#: collins/commitcard.py:135 collins/dialogs.py:794 collins/prview.py:2505
 msgid "unknown"
 msgstr ""
 
-#: collins/commitcard.py:175 collins/prview.py:2690
+#: collins/commitcard.py:175 collins/prview.py:2610
 msgid "Show less"
 msgstr ""
 
@@ -605,11 +605,11 @@ msgstr ""
 msgid "Switch the effort level for this session"
 msgstr ""
 
-#: collins/composer.py:294 collins/terminal.py:5220
+#: collins/composer.py:294 collins/terminal.py:5230
 msgid "Attach file"
 msgstr ""
 
-#: collins/composer.py:426 collins/terminal.py:4619
+#: collins/composer.py:426 collins/terminal.py:4629
 msgid "couldn't save a copy of the dropped image"
 msgstr ""
 
@@ -621,16 +621,16 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: collins/composer.py:453 collins/composer.py:471 collins/remoteuploads.py:54
-#: collins/terminal.py:4614 collins/terminal.py:4654 collins/terminal.py:5254
+#: collins/terminal.py:4624 collins/terminal.py:4664 collins/terminal.py:5264
 msgid "This service does not take dropped files"
 msgstr ""
 
-#: collins/composer.py:458 collins/terminal.py:4660
+#: collins/composer.py:458 collins/terminal.py:4670
 #, python-brace-format
 msgid "couldn't send a dropped file: {reason}"
 msgstr ""
 
-#: collins/composer.py:497 collins/terminal.py:4684
+#: collins/composer.py:497 collins/terminal.py:4694
 #, python-brace-format
 msgid "couldn't reference {n} dropped file name"
 msgid_plural "couldn't reference {n} dropped file names"
@@ -661,7 +661,7 @@ msgstr ""
 msgid "Dock the composer below the terminal"
 msgstr ""
 
-#: collins/composer.py:834 collins/prefs.py:1186
+#: collins/composer.py:834 collins/prefs.py:1200
 msgid "Composer"
 msgstr ""
 
@@ -737,7 +737,7 @@ msgid "Connected"
 msgstr ""
 
 #: collins/connectdialog.py:167 collins/notifypanel.py:517
-#: collins/prefs.py:2323
+#: collins/prefs.py:2341
 msgid "Remove"
 msgstr ""
 
@@ -814,7 +814,7 @@ msgid "Custom name"
 msgstr ""
 
 #: collins/dialogs.py:75 collins/dialogs.py:255 collins/dialogs.py:402
-#: collins/dialogs.py:1054 collins/diffview.py:1156
+#: collins/dialogs.py:1054 collins/diffview.py:1169
 msgid "Save"
 msgstr ""
 
@@ -969,7 +969,7 @@ msgstr ""
 msgid "Session details"
 msgstr ""
 
-#: collins/dialogs.py:792 collins/diffview.py:1175
+#: collins/dialogs.py:792 collins/diffview.py:1188
 msgid "Agent"
 msgstr ""
 
@@ -1025,7 +1025,7 @@ msgstr ""
 msgid "Recent activity"
 msgstr ""
 
-#: collins/dialogs.py:836 collins/diffview.py:1175
+#: collins/dialogs.py:836 collins/diffview.py:1188
 msgid "You"
 msgstr ""
 
@@ -1088,350 +1088,360 @@ msgstr ""
 msgid "Saving failed: {error}"
 msgstr ""
 
-#: collins/diffview.py:1103
+#: collins/diffview.py:1116
 msgid "Edit"
 msgstr ""
 
-#: collins/diffview.py:1108
+#: collins/diffview.py:1121
 msgid "Delete"
 msgstr ""
 
-#: collins/diffview.py:1149
+#: collins/diffview.py:1162
 msgid "Ctrl+Enter saves · Esc cancels"
 msgstr ""
 
-#: collins/diffview.py:1179
+#: collins/diffview.py:1192
 #, python-brace-format
 msgid "new line {n}"
 msgstr ""
 
-#: collins/diffview.py:1179
+#: collins/diffview.py:1192
 #, python-brace-format
 msgid "old line {n}"
 msgstr ""
 
-#: collins/diffview.py:1518 collins/diffview.py:2014 collins/filetree.py:655
-#: collins/terminal.py:2931
+#: collins/diffview.py:1527 collins/diffview.py:1539 collins/diffview.py:2038
+#: collins/filetree.py:655 collins/terminal.py:2941
 msgid "Copy"
 msgstr ""
 
-#: collins/diffview.py:1519 collins/diffview.py:2015 collins/gitmodel.py:744
-msgid "Open in editor"
-msgstr ""
-
-#: collins/diffview.py:1520 collins/diffview.py:2016
+#: collins/diffview.py:1528 collins/diffview.py:1541 collins/diffview.py:2041
 msgid "Add note"
 msgstr ""
 
-#: collins/diffview.py:1521
+#: collins/diffview.py:1530 collins/diffview.py:1542
 msgid "Expand context"
 msgstr ""
 
-#: collins/diffview.py:1963
+#: collins/diffview.py:1540 collins/diffview.py:2040 collins/gitmodel.py:744
+msgid "Open in editor"
+msgstr ""
+
+#: collins/diffview.py:1987
 msgid "Expand every unchanged line"
 msgstr ""
 
-#: collins/diffview.py:2099
+#: collins/diffview.py:2124
 #, python-brace-format
 msgid "⋯ {n} unchanged lines"
 msgstr ""
 
-#: collins/diffview.py:2232
+#: collins/diffview.py:2259
 msgid "Fold the unchanged lines back up"
 msgstr ""
 
-#: collins/diffview.py:2264 collins/diffview.py:2534
+#: collins/diffview.py:2296 collins/diffview.py:2587
 msgid "Fold this file"
 msgstr ""
 
-#: collins/diffview.py:2348
+#: collins/diffview.py:2388
 msgid "conflict"
 msgstr ""
 
-#: collins/diffview.py:2352
+#: collins/diffview.py:2392
 msgid "new"
 msgstr ""
 
-#: collins/diffview.py:2354
+#: collins/diffview.py:2394
 msgid "deleted"
 msgstr ""
 
-#: collins/diffview.py:2356
+#: collins/diffview.py:2396
 msgid "binary"
 msgstr ""
 
-#: collins/diffview.py:2358
+#: collins/diffview.py:2398
 #, python-brace-format
 msgid "too large: {n} changed lines"
 msgstr ""
 
-#: collins/diffview.py:2361
+#: collins/diffview.py:2401
 msgid "renamed"
 msgstr ""
 
-#: collins/diffview.py:2361 collins/diffview.py:2364
+#: collins/diffview.py:2401 collins/diffview.py:2404
 #, python-brace-format
 msgid "renamed {n}%"
 msgstr ""
 
-#: collins/diffview.py:2366
+#: collins/diffview.py:2406
 #, python-brace-format
 msgid "mode {a} → {b}"
 msgstr ""
 
-#: collins/diffview.py:2534
+#: collins/diffview.py:2587
 msgid "Unfold this file"
 msgstr ""
 
-#: collins/diffview.py:2676
+#: collins/diffview.py:2742
 msgid "No changes"
 msgstr ""
 
-#: collins/diffview.py:4206 collins/prfileimages.py:68
+#: collins/diffview.py:4403 collins/prfileimages.py:68
 msgid "Before"
 msgstr ""
 
-#: collins/diffview.py:4206 collins/prfileimages.py:68
+#: collins/diffview.py:4403 collins/prfileimages.py:68
 msgid "After"
 msgstr ""
 
-#: collins/editor.py:259 collins/panelstrip.py:116
+#: collins/editor.py:263 collins/panelstrip.py:116
 msgid "Close other tabs"
 msgstr ""
 
-#: collins/editor.py:260
+#: collins/editor.py:264
 msgid "Close tabs to the right"
 msgstr ""
 
-#: collins/editor.py:261
+#: collins/editor.py:265
 msgid "Close all tabs"
 msgstr ""
 
-#: collins/editor.py:275
+#: collins/editor.py:279
 msgid "Back to files"
 msgstr ""
 
-#: collins/editor.py:407 collins/editor.py:881 collins/filetree.py:654
+#: collins/editor.py:411 collins/editor.py:885 collins/filetree.py:654
 msgid "Add to chat"
 msgstr ""
 
-#: collins/editor.py:535
+#: collins/editor.py:539
 #, python-brace-format
 msgid "Couldn't rename {name}: {message}"
 msgstr ""
 
-#: collins/editor.py:552
+#: collins/editor.py:556
 #, python-brace-format
 msgid "A name is needed to rename {name}."
 msgstr ""
 
-#: collins/editor.py:554
+#: collins/editor.py:558
 #, python-brace-format
 msgid "“{new_name}” isn't a name — renaming can't move things elsewhere."
 msgstr ""
 
-#: collins/editor.py:558
+#: collins/editor.py:562
 #, python-brace-format
 msgid "“{new_name}” already exists here."
 msgstr ""
 
-#: collins/editor.py:560 collins/editor.py:655
+#: collins/editor.py:564 collins/editor.py:659
 #, python-brace-format
 msgid "{name} is no longer there."
 msgstr ""
 
-#: collins/editor.py:561
+#: collins/editor.py:565
 #, python-brace-format
 msgid "{name} can't be renamed to something outside this project."
 msgstr ""
 
-#: collins/editor.py:583
+#: collins/editor.py:587
 msgid "There's nothing on the clipboard to paste here."
 msgstr ""
 
-#: collins/editor.py:591
+#: collins/editor.py:595
 #, python-brace-format
 msgid "Couldn't paste: {message}"
 msgstr ""
 
-#: collins/editor.py:647
+#: collins/editor.py:651
 #, python-brace-format
 msgid "{count} item couldn't be pasted."
 msgid_plural "{count} items couldn't be pasted."
 msgstr[0] ""
 msgstr[1] ""
 
-#: collins/editor.py:657
+#: collins/editor.py:661
 #, python-brace-format
 msgid "{name} can't be pasted into itself."
 msgstr ""
 
-#: collins/editor.py:661
+#: collins/editor.py:665
 msgid "That folder is no longer there."
 msgstr ""
 
-#: collins/editor.py:663
+#: collins/editor.py:667
 #, python-brace-format
 msgid "{name} can't be pasted outside this project."
 msgstr ""
 
-#: collins/editor.py:665
+#: collins/editor.py:669
 #, python-brace-format
 msgid "{name} is outside every project the service knows."
 msgstr ""
 
-#: collins/editor.py:669
+#: collins/editor.py:673
 #, python-brace-format
 msgid "No free name for {name} here: too many copies, or the path is too long."
 msgstr ""
 
-#: collins/editor.py:672
+#: collins/editor.py:676
 #, python-brace-format
 msgid "Couldn't paste {name}: {message}"
 msgstr ""
 
-#: collins/editor.py:717 collins/editor.py:1436
+#: collins/editor.py:721 collins/editor.py:1491
 #, python-brace-format
 msgid "{name} was deleted."
 msgstr ""
 
-#: collins/editor.py:780
+#: collins/editor.py:784
 msgid "Agent files"
 msgstr ""
 
-#: collins/editor.py:885 collins/filetree.py:670 collins/gitmodel.py:746
+#: collins/editor.py:889 collins/filetree.py:670 collins/gitmodel.py:746
 #: collins/sidebar.py:2741 collins/sidebar.py:2996
 msgid "Open In…"
 msgstr ""
 
-#: collins/editor.py:899 collins/notifyoverlay.py:187 collins/usagepanel.py:451
+#: collins/editor.py:903 collins/notifyoverlay.py:187 collins/usagepanel.py:451
 msgid "Dismiss"
 msgstr ""
 
-#: collins/editor.py:1026
+#: collins/editor.py:975
+#, python-brace-format
+msgid "{path} (read-only)"
+msgstr ""
+
+#: collins/editor.py:1071
 #, python-brace-format
 msgid "{name} is outside this project and can't be opened here."
 msgstr ""
 
-#: collins/editor.py:1051 collins/editor.py:1140
+#: collins/editor.py:1096 collins/editor.py:1185
 #, python-brace-format
 msgid "Couldn't open {name}: {message}"
 msgstr ""
 
-#: collins/editor.py:1083
+#: collins/editor.py:1128
 #, python-brace-format
 msgid "{name} couldn't be decoded as an image."
 msgstr ""
 
-#: collins/editor.py:1130
+#: collins/editor.py:1175
 #, python-brace-format
 msgid "Couldn't reload {name}: {message}"
 msgstr ""
 
-#: collins/editor.py:1200
+#: collins/editor.py:1245
 #, python-brace-format
 msgid "{name} is too large to open in the editor."
 msgstr ""
 
-#: collins/editor.py:1202
+#: collins/editor.py:1247
 #, python-brace-format
 msgid "{name} looks like a binary file and can't be opened here."
 msgstr ""
 
-#: collins/editor.py:1204
+#: collins/editor.py:1249
 #, python-brace-format
 msgid "{name} is not a file."
 msgstr ""
 
-#: collins/editor.py:1205
+#: collins/editor.py:1250
 #, python-brace-format
 msgid "Couldn't open {name}."
 msgstr ""
 
-#: collins/editor.py:1232
+#: collins/editor.py:1265
+#, python-brace-format
+msgid "{name} is open read-only."
+msgstr ""
+
+#: collins/editor.py:1286
 #, python-brace-format
 msgid "{name} is still loading."
 msgstr ""
 
-#: collins/editor.py:1258
+#: collins/editor.py:1312
 #, python-brace-format
 msgid "{name} is too large to save from the editor (over {max} characters)."
 msgstr ""
 
-#: collins/editor.py:1300
+#: collins/editor.py:1354
 #, python-brace-format
 msgid "{name} changed on disk"
 msgstr ""
 
-#: collins/editor.py:1301
+#: collins/editor.py:1355
 msgid "Overwrite it with the changes you made here?"
 msgstr ""
 
-#: collins/editor.py:1302
+#: collins/editor.py:1356
 msgid "Overwrite"
 msgstr ""
 
-#: collins/editor.py:1309
+#: collins/editor.py:1363
 #, python-brace-format
 msgid "Couldn't save {name}: {message}"
 msgstr ""
 
-#: collins/editor.py:1322
+#: collins/editor.py:1376
 #, python-brace-format
 msgid ""
 "{name} was saved as UTF-8: its {encoding} encoding couldn't carry the text."
 msgstr ""
 
-#: collins/editor.py:1440
+#: collins/editor.py:1495
 #, python-brace-format
 msgid "{name} changed on disk."
 msgstr ""
 
-#: collins/editor.py:1441 collins/gitsidebar.py:1054
+#: collins/editor.py:1496 collins/gitsidebar.py:1054
 msgid "Reload"
 msgstr ""
 
-#: collins/editor.py:1618
+#: collins/editor.py:1673
 #, python-brace-format
 msgid "Session moved to {name}"
 msgstr ""
 
-#: collins/editor.py:1619
+#: collins/editor.py:1674
 msgid "Follow"
 msgstr ""
 
-#: collins/editor.py:1707 collins/window.py:1341
+#: collins/editor.py:1762 collins/window.py:1358
 #, python-brace-format
 msgid ""
 "“{name}” contains unsaved changes. Changes which are not saved will be "
 "permanently lost."
 msgstr ""
 
-#: collins/editor.py:1731
+#: collins/editor.py:1786
 msgid "Find in file…"
 msgstr ""
 
-#: collins/editor.py:1741 collins/terminal.py:2955
+#: collins/editor.py:1796 collins/terminal.py:2965
 msgid "Previous match"
 msgstr ""
 
-#: collins/editor.py:1743 collins/terminal.py:2957
+#: collins/editor.py:1798 collins/terminal.py:2967
 msgid "Next match"
 msgstr ""
 
-#: collins/editor.py:1843
+#: collins/editor.py:1898
 msgid "Save (Ctrl+S)"
 msgstr ""
 
-#: collins/editor.py:1850
+#: collins/editor.py:1905
 msgid "Move editor to its own window"
 msgstr ""
 
-#: collins/editor.py:1873
+#: collins/editor.py:1928
 msgid "Image"
 msgstr ""
 
-#: collins/editor.py:1879
+#: collins/editor.py:1934
 msgid "Plain Text"
 msgstr ""
 
@@ -1440,7 +1450,7 @@ msgid "Move editor back into its tab"
 msgstr ""
 
 #: collins/filetree.py:644 collins/filetree.py:657 collins/keybindings.py:258
-#: collins/terminal.py:2932
+#: collins/terminal.py:2942
 msgid "Paste"
 msgstr ""
 
@@ -1448,7 +1458,7 @@ msgstr ""
 msgid "Cut"
 msgstr ""
 
-#: collins/filetree.py:658 collins/sidebar.py:2744 collins/window.py:456
+#: collins/filetree.py:658 collins/sidebar.py:2744 collins/window.py:462
 msgid "Rename…"
 msgstr ""
 
@@ -1727,7 +1737,7 @@ msgid ""
 "conflict markers are lost."
 msgstr ""
 
-#: collins/gitmodel.py:774 collins/prview.py:2225 collins/prview.py:2304
+#: collins/gitmodel.py:774 collins/prview.py:2342 collins/prview.py:2421
 msgid "Resolve"
 msgstr ""
 
@@ -1800,7 +1810,7 @@ msgstr ""
 #: collins/gitmodel.py:840 collins/gitpage.py:1786 collins/gitpage.py:1789
 #: collins/gitpage.py:1839 collins/gitpage.py:1842 collins/gitpage.py:1910
 #: collins/gitpage.py:2039 collins/gitpage.py:2197 collins/gitpatch.py:1198
-#: collins/gitsidebar.py:940 collins/window.py:6137
+#: collins/gitsidebar.py:940 collins/window.py:6198
 msgid "git failed"
 msgstr ""
 
@@ -1850,7 +1860,7 @@ msgid "Discard the changes to {path}? This cannot be undone."
 msgstr ""
 
 #: collins/gitmodel.py:869 collins/gitpatch.py:1156 collins/gitpatch.py:1159
-#: collins/window.py:2942
+#: collins/window.py:2989
 msgid "Discard"
 msgstr ""
 
@@ -2052,19 +2062,19 @@ msgstr ""
 msgid "{n} of {m}"
 msgstr ""
 
-#: collins/gitpage.py:2274 collins/prefs.py:1420
+#: collins/gitpage.py:2274 collins/prefs.py:1434
 msgid "Layout"
 msgstr ""
 
-#: collins/gitpage.py:2276 collins/prefs.py:1427
+#: collins/gitpage.py:2276 collins/prefs.py:1441
 msgid "Line numbers"
 msgstr ""
 
-#: collins/gitpage.py:2277 collins/keybindings.py:219 collins/prefs.py:1436
+#: collins/gitpage.py:2277 collins/keybindings.py:219 collins/prefs.py:1450
 msgid "Wrap long lines"
 msgstr ""
 
-#: collins/gitpage.py:2278 collins/prefs.py:1450
+#: collins/gitpage.py:2278 collins/prefs.py:1464
 msgid "Hide whitespace changes"
 msgstr ""
 
@@ -2720,7 +2730,7 @@ msgstr ""
 msgid "Panels"
 msgstr ""
 
-#: collins/keybindings.py:50 collins/prefs.py:1565
+#: collins/keybindings.py:50 collins/prefs.py:1579
 msgid "Editor"
 msgstr ""
 
@@ -2728,7 +2738,7 @@ msgstr ""
 msgid "Git page"
 msgstr ""
 
-#: collins/keybindings.py:52 collins/prefs.py:1236 collins/sidebar.py:3083
+#: collins/keybindings.py:52 collins/prefs.py:1250 collins/sidebar.py:3083
 msgid "Terminal"
 msgstr ""
 
@@ -2784,7 +2794,7 @@ msgstr ""
 msgid "Show/hide the sidebar"
 msgstr ""
 
-#: collins/keybindings.py:104 collins/traymodel.py:288 collins/window.py:1084
+#: collins/keybindings.py:104 collins/traymodel.py:288 collins/window.py:1101
 msgid "New window"
 msgstr ""
 
@@ -3073,7 +3083,7 @@ msgstr ""
 msgid "{n} more lines on GitHub"
 msgstr ""
 
-#: collins/mdwidgets.py:231 collins/terminal.py:3340
+#: collins/mdwidgets.py:231 collins/terminal.py:3350
 msgid "Right-click to copy"
 msgstr ""
 
@@ -3124,8 +3134,8 @@ msgid "This model has no effort setting"
 msgstr ""
 
 #: collins/newchatview.py:150 collins/sidebar.py:287 collins/sidebar.py:309
-#: collins/sidebar.py:646 collins/sidebar.py:2827 collins/window.py:1952
-#: collins/window.py:2514 collins/window.py:2546 collins/window.py:2883
+#: collins/sidebar.py:646 collins/sidebar.py:2827 collins/window.py:1999
+#: collins/window.py:2561 collins/window.py:2593 collins/window.py:2930
 msgid "New chat"
 msgstr ""
 
@@ -3208,7 +3218,7 @@ msgstr ""
 
 #: collins/notifycenter.py:189 collins/notifycenter.py:922 collins/prefs.py:167
 #: collins/prefs.py:168 collins/sandboxchip.py:237 collins/sidebar.py:3114
-#: collins/tokensettings.py:267
+#: collins/tokensettings.py:270
 msgid "None"
 msgstr ""
 
@@ -3220,7 +3230,7 @@ msgstr ""
 msgid "Finished a run"
 msgstr ""
 
-#: collins/notifycenter.py:844 collins/notifypanel.py:294 collins/prefs.py:973
+#: collins/notifycenter.py:844 collins/notifypanel.py:294 collins/prefs.py:987
 msgid "Notifications"
 msgstr ""
 
@@ -3286,7 +3296,7 @@ msgid "Clear"
 msgstr ""
 
 #: collins/notifypanel.py:312 collins/practions.py:714 collins/practions.py:717
-#: collins/window.py:465
+#: collins/window.py:471
 msgid "Close"
 msgstr ""
 
@@ -3346,7 +3356,7 @@ msgstr ""
 msgid "Restore this tab to its size and place in the panel"
 msgstr ""
 
-#: collins/panelstrip.py:115 collins/panelstrip.py:471 collins/window.py:4053
+#: collins/panelstrip.py:115 collins/panelstrip.py:471 collins/window.py:4100
 msgid "Close Tab"
 msgstr ""
 
@@ -3362,7 +3372,7 @@ msgstr ""
 msgid "Move this tab to the other side"
 msgstr ""
 
-#: collins/panelstrip.py:469 collins/window.py:4046
+#: collins/panelstrip.py:469 collins/window.py:4093
 msgid "Close tab with a running command?"
 msgstr ""
 
@@ -3509,7 +3519,7 @@ msgid "Address unresolved comments"
 msgstr ""
 
 #: collins/practions.py:310 collins/practions.py:331 collins/practions.py:462
-#: collins/practions.py:479 collins/practions.py:492 collins/prview.py:1983
+#: collins/practions.py:479 collins/practions.py:492 collins/prview.py:2100
 #, python-brace-format
 msgid "Send “{prompt}” to this session"
 msgstr ""
@@ -3772,11 +3782,11 @@ msgstr ""
 msgid "Ask"
 msgstr ""
 
-#: collins/prefs.py:109 collins/window.py:4053
+#: collins/prefs.py:109 collins/window.py:4100
 msgid "Exit Session"
 msgstr ""
 
-#: collins/prefs.py:110 collins/window.py:4066
+#: collins/prefs.py:110 collins/window.py:4113
 msgid "Detach Session"
 msgstr ""
 
@@ -3812,7 +3822,7 @@ msgstr ""
 msgid "Stacked"
 msgstr ""
 
-#: collins/prefs.py:170 collins/tokensettings.py:209
+#: collins/prefs.py:170 collins/tokensettings.py:212
 msgid "Refresh"
 msgstr ""
 
@@ -3928,297 +3938,308 @@ msgstr ""
 msgid "Add project → Clone repository starts in {folder}"
 msgstr ""
 
+#: collins/prefs.py:615
+msgid "Open shells' web pages here"
+msgstr ""
+
 #: collins/prefs.py:617
+msgid ""
+"Pages that programs in a session or its panel shells open (xdg-open, "
+"$BROWSER) go to this window's browser through open_in_browser. Applies to "
+"shells opened after a change"
+msgstr ""
+
+#: collins/prefs.py:631
 msgid "Session behavior"
 msgstr ""
 
-#: collins/prefs.py:619
+#: collins/prefs.py:633
 msgid "Reopen the last session"
 msgstr ""
 
-#: collins/prefs.py:621
+#: collins/prefs.py:635
 msgid ""
 "Open the session that was active when the app was last closed. Off, the app "
 "launches with no session open"
 msgstr ""
 
-#: collins/prefs.py:632
+#: collins/prefs.py:646
 msgid "Start new sessions in a git worktree"
 msgstr ""
 
-#: collins/prefs.py:634
+#: collins/prefs.py:648
 msgid ""
 "Git projects only; each new session works in its own fresh worktree, so it "
 "won't see uncommitted local changes. Right-click a project header to "
 "override per project"
 msgstr ""
 
-#: collins/prefs.py:643
+#: collins/prefs.py:657
 msgid "Follow Claude's own session names"
 msgstr ""
 
-#: collins/prefs.py:645
+#: collins/prefs.py:659
 msgid ""
 "Rename sessions whenever Claude names or renames them — /rename and its "
 "automatic titles; manually renamed sessions keep their name"
 msgstr ""
 
-#: collins/prefs.py:655
+#: collins/prefs.py:669
 msgid "When archiving a running session"
 msgstr ""
 
-#: collins/prefs.py:656
+#: collins/prefs.py:670
 msgid "Archiving a session that is still running also closes its tab"
 msgstr ""
 
-#: collins/prefs.py:662
+#: collins/prefs.py:676
 msgid "When archiving a session in a git worktree"
 msgstr ""
 
-#: collins/prefs.py:664
+#: collins/prefs.py:678
 msgid ""
 "Whether to move the session's worktree to the trash once it has stopped; "
 "Undo brings it back with the session"
 msgstr ""
 
-#: collins/prefs.py:672
+#: collins/prefs.py:686
 msgid "When quitting with running sessions"
 msgstr ""
 
-#: collins/prefs.py:674 collins/prefs.py:1707
+#: collins/prefs.py:688 collins/prefs.py:1721
 msgid ""
 "Closing a window while agent sessions are still running. Leave Running quits "
 "and the sessions keep working in the Collins service"
 msgstr ""
 
-#: collins/prefs.py:686
+#: collins/prefs.py:700
 msgid "Archive on claude.ai too"
 msgstr ""
 
-#: collins/prefs.py:688
+#: collins/prefs.py:702
 msgid ""
 "A session that also appears on claude.ai is archived and restored there "
 "along with the toggle here; best-effort, archiving locally never waits on it"
 msgstr ""
 
-#: collins/prefs.py:701
+#: collins/prefs.py:715
 msgid "Show the attachments panel automatically"
 msgstr ""
 
-#: collins/prefs.py:703
+#: collins/prefs.py:717
 msgid ""
 "Dock a session's attachments panel beside it the first time it shows an "
 "image — only in a tab wide enough to spare the column, past the terminal's "
 "maximum width. Once per session tab, so one you close again stays closed"
 msgstr ""
 
-#: collins/prefs.py:718
+#: collins/prefs.py:732
 msgid "Exact busy tracking from the agent"
 msgstr ""
 
-#: collins/prefs.py:720
+#: collins/prefs.py:734
 msgid ""
 "Read Claude Code's own progress announcements for the sidebar's working "
 "indicator, instead of only inferring from terminal output (fully applies to "
 "newly opened tabs)"
 msgstr ""
 
-#: collins/prefs.py:729
+#: collins/prefs.py:743
 msgid "Poll for background sessions"
 msgstr ""
 
-#: collins/prefs.py:731
+#: collins/prefs.py:745
 msgid ""
 "Fallback: check the agent CLI every 20 seconds in case the yellow guide "
 "lines stop updating on their own"
 msgstr ""
 
-#: collins/prefs.py:747
+#: collins/prefs.py:761
 msgid "Delete archived sessions after"
 msgstr ""
 
-#: collins/prefs.py:750
+#: collins/prefs.py:764
 msgid ""
 "Move a session's transcript to the trash once it has been archived this "
 "long; 0 keeps them forever. Checked once a day"
 msgstr ""
 
-#: collins/prefs.py:790
+#: collins/prefs.py:804
 msgid "Sandbox"
 msgstr ""
 
-#: collins/prefs.py:804
+#: collins/prefs.py:818
 msgid "Sandbox new sessions"
 msgstr ""
 
-#: collins/prefs.py:806
+#: collins/prefs.py:820
 msgid ""
 "Run each new session in a bubblewrap box: the project read-write, ~/.claude "
 "and toolchain caches shared, the rest of the disk absent. Right-click a "
 "project header to override per project"
 msgstr ""
 
-#: collins/prefs.py:814
+#: collins/prefs.py:828
 msgid "Skip permission prompts inside"
 msgstr ""
 
-#: collins/prefs.py:816
+#: collins/prefs.py:830
 msgid ""
 "Sandboxed sessions start with --permission-mode bypassPermissions: the box "
 "is then the only barrier"
 msgstr ""
 
-#: collins/prefs.py:823
+#: collins/prefs.py:837
 msgid "Share GitHub CLI login"
 msgstr ""
 
-#: collins/prefs.py:825
+#: collins/prefs.py:839
 msgid ""
 "The agent inside holds your GitHub token (as GH_TOKEN); without it, gh is "
 "logged out and HTTPS pushes fail"
 msgstr ""
 
-#: collins/prefs.py:832
+#: collins/prefs.py:846
 msgid "Share SSH agent"
 msgstr ""
 
-#: collins/prefs.py:834
+#: collins/prefs.py:848
 msgid ""
 "The agent socket goes in: the agent inside can sign with your keys — push as "
 "you — without seeing them"
 msgstr ""
 
-#: collins/prefs.py:841
+#: collins/prefs.py:855
 msgid "Let sandboxed sessions write settings and hooks"
 msgstr ""
 
-#: collins/prefs.py:843
+#: collins/prefs.py:857
 msgid ""
 "~/.claude settings, skills, commands, agents and CLAUDE.md, the repository's "
 "git hooks, ~/.local/bin. Needed for /model and /effort to persist inside and "
 "for a symlinked settings.json; what is written there runs in every session"
 msgstr ""
 
-#: collins/prefs.py:856
+#: collins/prefs.py:870
 msgid "Tools a sandboxed session may call"
 msgstr ""
 
-#: collins/prefs.py:858
+#: collins/prefs.py:872
 msgid ""
 "Every tool runs outside the box. The Sandboxed chip changes the list for one "
 "session"
 msgstr ""
 
-#: collins/prefs.py:884
+#: collins/prefs.py:898
 msgid "Bubblewrap"
 msgstr ""
 
-#: collins/prefs.py:906
+#: collins/prefs.py:920
 msgid "Checking whether a sandbox can be built here…"
 msgstr ""
 
-#: collins/prefs.py:909
+#: collins/prefs.py:923
 msgid "bubblewrap found and user namespaces work: sessions can be sandboxed"
 msgstr ""
 
-#: collins/prefs.py:912
+#: collins/prefs.py:926
 msgid ""
 "bubblewrap not installed — install the bubblewrap package to sandbox sessions"
 msgstr ""
 
-#: collins/prefs.py:916
+#: collins/prefs.py:930
 msgid ""
 "user namespaces are restricted on this system, so bubblewrap can't build a "
 "sandbox"
 msgstr ""
 
-#: collins/prefs.py:942
+#: collins/prefs.py:956
 msgid "Allowed directories reach a running session"
 msgstr ""
 
-#: collins/prefs.py:944
+#: collins/prefs.py:958
 msgid "bindfs not installed"
 msgstr ""
 
-#: collins/prefs.py:945
+#: collins/prefs.py:959
 msgid "fusermount3 not installed"
 msgstr ""
 
-#: collins/prefs.py:946
+#: collins/prefs.py:960
 msgid "FUSE is not available"
 msgstr ""
 
-#: collins/prefs.py:948
+#: collins/prefs.py:962
 msgid "mounts don't propagate from the sandbox directory"
 msgstr ""
 
-#: collins/prefs.py:951
+#: collins/prefs.py:965
 #, python-brace-format
 msgid "Allowed directories apply at the next restart — {reason}"
 msgstr ""
 
-#: collins/prefs.py:977
+#: collins/prefs.py:991
 msgid "In-app notifications"
 msgstr ""
 
-#: collins/prefs.py:979
+#: collins/prefs.py:993
 msgid ""
 "Show a message from another session inside the window while Collins is "
 "focused. Off sends every notification to the desktop"
 msgstr ""
 
-#: collins/prefs.py:991
+#: collins/prefs.py:1005
 msgid "Card theme"
 msgstr ""
 
-#: collins/prefs.py:992
+#: collins/prefs.py:1006
 msgid "The in-app card's own light or dark, whatever the app is"
 msgstr ""
 
-#: collins/prefs.py:1006
+#: collins/prefs.py:1020
 msgid "Sound"
 msgstr ""
 
-#: collins/prefs.py:1013 collins/prefs.py:1039
+#: collins/prefs.py:1027 collins/prefs.py:1053
 msgid "Custom…"
 msgstr ""
 
-#: collins/prefs.py:1024
+#: collins/prefs.py:1038
 msgid "Choose a different sound file"
 msgstr ""
 
-#: collins/prefs.py:1032
+#: collins/prefs.py:1046
 msgid "Play the notification sound"
 msgstr ""
 
-#: collins/prefs.py:1044
+#: collins/prefs.py:1058
 msgid "Bells from other sessions"
 msgstr ""
 
-#: collins/prefs.py:1046
+#: collins/prefs.py:1060
 msgid ""
 "A terminal bell from a session you aren't looking at posts a notification "
 "and plays the sound. Off keeps the desktop's beep"
 msgstr ""
 
-#: collins/prefs.py:1055
+#: collins/prefs.py:1069
 msgid "Announce finished runs"
 msgstr ""
 
-#: collins/prefs.py:1056
+#: collins/prefs.py:1070
 msgid ""
 "Also notify when a session's run finishes, not only when it asks for you"
 msgstr ""
 
-#: collins/prefs.py:1078
+#: collins/prefs.py:1092
 msgid "Notification command"
 msgstr ""
 
-#: collins/prefs.py:1080
+#: collins/prefs.py:1094
 msgid "Send test"
 msgstr ""
 
-#: collins/prefs.py:1084
+#: collins/prefs.py:1098
 msgid ""
 "Run on the service's machine for a message or a finished run when no Collins "
 "window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, "
@@ -4226,242 +4247,242 @@ msgid ""
 "it but run without one; it gets 10 seconds"
 msgstr ""
 
-#: collins/prefs.py:1143
+#: collins/prefs.py:1157
 #, python-brace-format
 msgid "Exit status {status}"
 msgstr ""
 
-#: collins/prefs.py:1179
+#: collins/prefs.py:1193
 #, python-brace-format
 msgid "Sound needs GStreamer ({package}); the desktop's beep is used instead"
 msgstr ""
 
-#: collins/prefs.py:1188
+#: collins/prefs.py:1202
 msgid "Typing opens the composer"
 msgstr ""
 
-#: collins/prefs.py:1190
+#: collins/prefs.py:1204
 msgid ""
 "Start typing at an agent's empty prompt and the composer opens with what you "
 "typed. A dialog, a menu and the CLI's own /, !, # and @ keep their keys"
 msgstr ""
 
-#: collins/prefs.py:1200
+#: collins/prefs.py:1214
 msgid "Floating composer button"
 msgstr ""
 
-#: collins/prefs.py:1202
+#: collins/prefs.py:1216
 msgid ""
 "Overlay a semi-transparent button on the corner of each agent terminal that "
 "opens the composer, a spell-checked prompt box"
 msgstr ""
 
-#: collins/prefs.py:1211
+#: collins/prefs.py:1225
 msgid "Enter sends composer text"
 msgstr ""
 
-#: collins/prefs.py:1213
+#: collins/prefs.py:1227
 msgid ""
 "Off: Enter inserts a newline and Ctrl+Enter sends. Shift+Enter always "
 "inserts a newline"
 msgstr ""
 
-#: collins/prefs.py:1223
+#: collins/prefs.py:1237
 msgid "Right-click aims spell-check"
 msgstr ""
 
-#: collins/prefs.py:1225
+#: collins/prefs.py:1239
 msgid ""
 "Right-clicking a misspelled word in the composer offers corrections for that "
 "word. Off: corrections follow the text cursor instead, and a right-click "
 "never moves it"
 msgstr ""
 
-#: collins/prefs.py:1240
+#: collins/prefs.py:1254
 msgid "Color theme"
 msgstr ""
 
-#: collins/prefs.py:1257 collins/prefs.py:1596
+#: collins/prefs.py:1271 collins/prefs.py:1610
 msgid "Font"
 msgstr ""
 
-#: collins/prefs.py:1257
+#: collins/prefs.py:1271
 msgid "Applies to all terminal tabs"
 msgstr ""
 
-#: collins/prefs.py:1267
+#: collins/prefs.py:1281
 msgid "Reset to default font"
 msgstr ""
 
-#: collins/prefs.py:1273
+#: collins/prefs.py:1287
 msgid "Scrollback lines"
 msgstr ""
 
-#: collins/prefs.py:1279
+#: collins/prefs.py:1293
 msgid "Max width"
 msgstr ""
 
-#: collins/prefs.py:1281
+#: collins/prefs.py:1295
 msgid ""
 "Stop growing past this width and center in the tab instead (0 = no limit)"
 msgstr ""
 
-#: collins/prefs.py:1290
+#: collins/prefs.py:1304
 msgid "Easy copy & paste"
 msgstr ""
 
-#: collins/prefs.py:1293
+#: collins/prefs.py:1307
 msgid ""
 "Ctrl+C copies selected text (otherwise interrupts as usual), Ctrl+V pastes, "
 "and right-click opens a copy/paste menu"
 msgstr ""
 
-#: collins/prefs.py:1304
+#: collins/prefs.py:1318
 msgid "Footer apps"
 msgstr ""
 
-#: collins/prefs.py:1305
+#: collins/prefs.py:1319
 msgid "Buttons in each tab's footer that open the tab's directory"
 msgstr ""
 
-#: collins/prefs.py:1309 collins/prefs.py:1312
+#: collins/prefs.py:1323 collins/prefs.py:1326
 msgid "Add application…"
 msgstr ""
 
-#: collins/prefs.py:1324
+#: collins/prefs.py:1338
 msgid "Pull requests"
 msgstr ""
 
-#: collins/prefs.py:1326
+#: collins/prefs.py:1340
 msgid "Text size"
 msgstr ""
 
-#: collins/prefs.py:1329
+#: collins/prefs.py:1343
 msgid ""
 "Reading-text size in the pull request panel, as a percentage of the app "
 "font; buttons and menus keep the app size"
 msgstr ""
 
-#: collins/prefs.py:1340
+#: collins/prefs.py:1354
 msgid "Show embedded images"
 msgstr ""
 
-#: collins/prefs.py:1342
+#: collins/prefs.py:1356
 msgid ""
 "Render the images a description or comment embeds, and the changed image "
 "files, as pictures; click one to open it full size. Off, they stay links and "
 "patches, and opening a pull request downloads nothing"
 msgstr ""
 
-#: collins/prefs.py:1352
+#: collins/prefs.py:1366
 msgid "Open new pull requests automatically"
 msgstr ""
 
-#: collins/prefs.py:1354
+#: collins/prefs.py:1368
 msgid ""
 "Open a pull request's panel beside its session as soon as the session picks "
 "the PR up. Once per pull request, so one you close again stays closed"
 msgstr ""
 
-#: collins/prefs.py:1363
+#: collins/prefs.py:1377
 msgid "Confirm before merging"
 msgstr ""
 
-#: collins/prefs.py:1365
+#: collins/prefs.py:1379
 msgid ""
 "Ask before merging a pull request, enabling auto-merge, or merging and "
 "archiving the session. Off, the click merges; closing a pull request "
 "unmerged still asks either way"
 msgstr ""
 
-#: collins/prefs.py:1374
+#: collins/prefs.py:1388
 msgid "Attach pull requests linked in prompts"
 msgstr ""
 
-#: collins/prefs.py:1376
+#: collins/prefs.py:1390
 msgid ""
 "Put every pull request a new session's first prompt links by URL on that "
 "session's row, without waiting for the agent to touch it; \"PR 12\" alone is "
 "not enough"
 msgstr ""
 
-#: collins/prefs.py:1385
+#: collins/prefs.py:1399
 msgid "Rename sessions after their pull requests"
 msgstr ""
 
-#: collins/prefs.py:1387
+#: collins/prefs.py:1401
 msgid ""
 "Retitle a session to match the newest pull request opened in it; manually "
 "renamed sessions keep their name"
 msgstr ""
 
-#: collins/prefs.py:1395
+#: collins/prefs.py:1409
 msgid "Refresh pull requests at launch"
 msgstr ""
 
-#: collins/prefs.py:1397
+#: collins/prefs.py:1411
 msgid ""
 "Ask GitHub about every listed session's pull requests once on startup, so "
 "the marks in the sidebar start out current rather than as they were left"
 msgstr ""
 
-#: collins/prefs.py:1414
+#: collins/prefs.py:1428
 msgid "Git"
 msgstr ""
 
-#: collins/prefs.py:1415
+#: collins/prefs.py:1429
 msgid "The git page: how the diff is drawn and what the commits panel loads"
 msgstr ""
 
-#: collins/prefs.py:1421
+#: collins/prefs.py:1435
 msgid "Side by side, stacked, or whichever fits the width"
 msgstr ""
 
-#: collins/prefs.py:1428
+#: collins/prefs.py:1442
 msgid "The old and new line-number columns beside each hunk"
 msgstr ""
 
-#: collins/prefs.py:1437
+#: collins/prefs.py:1451
 msgid "Wrap instead of scrolling each hunk sideways"
 msgstr ""
 
-#: collins/prefs.py:1443
+#: collins/prefs.py:1457
 msgid "Highlight changed words"
 msgstr ""
 
-#: collins/prefs.py:1444
+#: collins/prefs.py:1458
 msgid "Emphasise what moved within a changed line"
 msgstr ""
 
-#: collins/prefs.py:1451
+#: collins/prefs.py:1465
 msgid "Draw lines that differ only in whitespace as unchanged"
 msgstr ""
 
-#: collins/prefs.py:1463
+#: collins/prefs.py:1477
 msgid "Show untracked files"
 msgstr ""
 
-#: collins/prefs.py:1465
+#: collins/prefs.py:1479
 msgid ""
 "List files git doesn't track yet in working-tree reviews. Off, the page and "
 "the files panel show only tracked changes"
 msgstr ""
 
-#: collins/prefs.py:1474
+#: collins/prefs.py:1488
 msgid "Commits per page"
 msgstr ""
 
-#: collins/prefs.py:1476
+#: collins/prefs.py:1490
 msgid ""
 "How many commits each group of the commits panel shows before its load more… "
 "row"
 msgstr ""
 
-#: collins/prefs.py:1486
+#: collins/prefs.py:1500
 msgid "Default parent branch"
 msgstr ""
 
-#: collins/prefs.py:1497
+#: collins/prefs.py:1511
 msgid ""
 "Empty: automatic. The page measures the branch against the local branch it "
 "stacks on when git shows one, else the attached pull request's base, then "
@@ -4469,143 +4490,143 @@ msgid ""
 "only the remote has), then the default branch"
 msgstr ""
 
-#: collins/prefs.py:1508
+#: collins/prefs.py:1522
 msgid "Caffeine Mode"
 msgstr ""
 
-#: collins/prefs.py:1510 collins/window.py:3699
+#: collins/prefs.py:1524 collins/window.py:3746
 msgid "Keep screen on"
 msgstr ""
 
-#: collins/prefs.py:1512
+#: collins/prefs.py:1526
 msgid ""
 "Hold the screen on as well as keeping the computer awake. Off lets the "
 "screen turn off as usual, while an unattended agent still keeps the computer "
 "from sleeping"
 msgstr ""
 
-#: collins/prefs.py:1523
+#: collins/prefs.py:1537
 msgid "Until idle grace period"
 msgstr ""
 
-#: collins/prefs.py:1526
+#: collins/prefs.py:1540
 msgid ""
 "How many minutes Until idle keeps the computer awake after the last session "
 "stops working; any session picking work back up restarts the wait"
 msgstr ""
 
-#: collins/prefs.py:1537
+#: collins/prefs.py:1551
 msgid "Turn on at launch"
 msgstr ""
 
-#: collins/prefs.py:1539
+#: collins/prefs.py:1553
 msgid ""
 "Start with Caffeine Mode already on, keeping the computer awake until you "
 "turn it off from the header"
 msgstr ""
 
-#: collins/prefs.py:1549
+#: collins/prefs.py:1563
 msgid "Turn off after"
 msgstr ""
 
-#: collins/prefs.py:1573 collins/prefs.py:1910
+#: collins/prefs.py:1587 collins/prefs.py:1924
 msgid "Follow app theme"
 msgstr ""
 
-#: collins/prefs.py:1576
+#: collins/prefs.py:1590
 msgid "Color scheme"
 msgstr ""
 
-#: collins/prefs.py:1596
+#: collins/prefs.py:1610
 msgid "Applies to the editor panel"
 msgstr ""
 
-#: collins/prefs.py:1606
+#: collins/prefs.py:1620
 msgid "Reset to system monospace"
 msgstr ""
 
-#: collins/prefs.py:1611
+#: collins/prefs.py:1625
 msgid "Show line numbers"
 msgstr ""
 
-#: collins/prefs.py:1617
+#: collins/prefs.py:1631
 msgid "Show hidden files"
 msgstr ""
 
-#: collins/prefs.py:1618
+#: collins/prefs.py:1632
 msgid "Show dotfiles in the editor's file tree"
 msgstr ""
 
-#: collins/prefs.py:1625
+#: collins/prefs.py:1639
 msgid "Open in a window on small screens"
 msgstr ""
 
-#: collins/prefs.py:1628
+#: collins/prefs.py:1642
 msgid ""
 "On screens this many pixels wide or narrower (after display scaling), the "
 "editor opens in its own window instead of a panel (0 = always open as a "
 "panel)"
 msgstr ""
 
-#: collins/prefs.py:1638
+#: collins/prefs.py:1652
 msgid "Single column when narrow"
 msgstr ""
 
-#: collins/prefs.py:1641
+#: collins/prefs.py:1655
 msgid ""
 "An editor column this many pixels wide or narrower shows the file tree and "
 "the open file one at a time, with a back button beside the tabs (0 = always "
 "side by side)"
 msgstr ""
 
-#: collins/prefs.py:1662
+#: collins/prefs.py:1676
 msgid "Show status icon"
 msgstr ""
 
-#: collins/prefs.py:1689
+#: collins/prefs.py:1703
 msgid ""
 "Shows Collins in the top bar, with a menu that jumps to any open session"
 msgstr ""
 
-#: collins/prefs.py:1692
+#: collins/prefs.py:1706
 msgid ""
 "No status-icon support was found in this desktop — GNOME needs an "
 "AppIndicator extension"
 msgstr ""
 
-#: collins/prefs.py:1697
+#: collins/prefs.py:1711
 msgid "Nothing on this desktop can show a status icon"
 msgstr ""
 
-#: collins/prefs.py:1712
+#: collins/prefs.py:1726
 msgid ""
 "Without a status icon, a hidden window comes back by relaunching Collins or "
 "clicking a session notification"
 msgstr ""
 
-#: collins/prefs.py:1728 collins/welcome.py:249
+#: collins/prefs.py:1742 collins/welcome.py:249
 msgid "Path to the claude executable"
 msgstr ""
 
-#: collins/prefs.py:1734 collins/prefs.py:1740 collins/prefs.py:1747
+#: collins/prefs.py:1748 collins/prefs.py:1754 collins/prefs.py:1761
 #: collins/welcome.py:255
 msgid "Browse…"
 msgstr ""
 
-#: collins/prefs.py:1793
+#: collins/prefs.py:1807
 #, python-brace-format
 msgid "Using the claude found on PATH at {path}."
 msgstr ""
 
-#: collins/prefs.py:1799
+#: collins/prefs.py:1813
 msgid "claude isn't on PATH — Collins will ask where it is at the next launch."
 msgstr ""
 
-#: collins/prefs.py:1811 collins/welcome.py:323
+#: collins/prefs.py:1825 collins/welcome.py:323
 msgid "Choose the claude executable"
 msgstr ""
 
-#: collins/prefs.py:2088
+#: collins/prefs.py:2102
 #, python-brace-format
 msgid ""
 "How long that launch-time Caffeine Mode runs before it turns itself off. "
@@ -4618,23 +4639,23 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: collins/prefs.py:2160
+#: collins/prefs.py:2174
 msgid "Choose a notification sound"
 msgstr ""
 
-#: collins/prefs.py:2162
+#: collins/prefs.py:2176
 msgid "Sound files"
 msgstr ""
 
-#: collins/prefs.py:2315
+#: collins/prefs.py:2333
 msgid "Move up"
 msgstr ""
 
-#: collins/prefs.py:2319
+#: collins/prefs.py:2337
 msgid "Move down"
 msgstr ""
 
-#: collins/prefs.py:2331
+#: collins/prefs.py:2349
 msgid "No apps configured"
 msgstr ""
 
@@ -4670,13 +4691,13 @@ msgstr ""
 msgid "Open on GitHub"
 msgstr ""
 
-#: collins/prmenu.py:962 collins/prview.py:1780 collins/prview.py:2061
-#: collins/prview.py:2332
+#: collins/prmenu.py:962 collins/prview.py:1897 collins/prview.py:2178
+#: collins/prview.py:2449
 msgid "Collins couldn't run that action."
 msgstr ""
 
-#: collins/prmenu.py:986 collins/prview.py:1791 collins/prview.py:2071
-#: collins/prview.py:2348
+#: collins/prmenu.py:986 collins/prview.py:1908 collins/prview.py:2188
+#: collins/prview.py:2465
 #, python-brace-format
 msgid "{action} failed"
 msgstr ""
@@ -4697,7 +4718,7 @@ msgstr ""
 msgid "Closed pull request"
 msgstr ""
 
-#: collins/prstatus.py:413 collins/prview.py:772
+#: collins/prstatus.py:413 collins/prview.py:792
 msgid "Pull request"
 msgstr ""
 
@@ -4746,172 +4767,161 @@ msgstr ""
 msgid "and {n} more"
 msgstr ""
 
-#: collins/prview.py:227
+#: collins/prview.py:232
 msgid "Approved"
 msgstr ""
 
-#: collins/prview.py:231
+#: collins/prview.py:236
 msgid "Changes requested"
 msgstr ""
 
-#: collins/prview.py:233
+#: collins/prview.py:238
 msgid "Review dismissed"
 msgstr ""
 
-#: collins/prview.py:235
+#: collins/prview.py:240
 msgid "Commented"
 msgstr ""
 
-#: collins/prview.py:353
+#: collins/prview.py:358
 msgid "Reload this pull request"
 msgstr ""
 
-#: collins/prview.py:490 collins/prview.py:906
+#: collins/prview.py:502 collins/prview.py:926
 msgid "Conversation"
 msgstr ""
 
-#: collins/prview.py:492
+#: collins/prview.py:504
 msgid "Files"
 msgstr ""
 
-#: collins/prview.py:547
+#: collins/prview.py:559
 msgid "Right-click to open on GitHub"
 msgstr ""
 
-#: collins/prview.py:737
+#: collins/prview.py:757
 msgid "Couldn't load this pull request — is the GitHub CLI signed in?"
 msgstr ""
 
-#: collins/prview.py:742 collins/prview.py:815
+#: collins/prview.py:762 collins/prview.py:835
 msgid "Nothing loaded yet."
 msgstr ""
 
-#: collins/prview.py:782
+#: collins/prview.py:802
 #, python-brace-format
 msgid "Merges {head} into {base}"
 msgstr ""
 
-#: collins/prview.py:787
+#: collins/prview.py:807
 #, python-brace-format
 msgid "{n} file"
 msgid_plural "{n} files"
 msgstr[0] ""
 msgstr[1] ""
 
-#: collins/prview.py:918
+#: collins/prview.py:938
 msgid "No comments yet."
 msgstr ""
 
-#: collins/prview.py:956
+#: collins/prview.py:976
 msgid "No description provided."
 msgstr ""
 
-#: collins/prview.py:1144
+#: collins/prview.py:1203
 msgid "No changed files."
 msgstr ""
 
-#: collins/prview.py:1316
+#: collins/prview.py:1433
 #, python-brace-format
 msgid "Checks ({n})"
 msgstr ""
 
-#: collins/prview.py:1316
+#: collins/prview.py:1433
 msgid "Checks"
 msgstr ""
 
-#: collins/prview.py:1633
+#: collins/prview.py:1750
 msgid "More actions"
 msgstr ""
 
-#: collins/prview.py:1665
+#: collins/prview.py:1782
 msgid "Right-click for more actions"
 msgstr ""
 
-#: collins/prview.py:1864
+#: collins/prview.py:1981
 msgid "Add a comment"
 msgstr ""
 
-#: collins/prview.py:1908 collins/prview.py:1913
+#: collins/prview.py:2025 collins/prview.py:2030
 msgid "Request changes"
 msgstr ""
 
-#: collins/prview.py:1918 collins/prview.py:1923
+#: collins/prview.py:2035 collins/prview.py:2040
 msgid "Approve"
 msgstr ""
 
-#: collins/prview.py:1928 collins/prview.py:1932 collins/prview.py:2012
+#: collins/prview.py:2045 collins/prview.py:2049 collins/prview.py:2129
 msgid "Comment"
 msgstr ""
 
-#: collins/prview.py:1948
+#: collins/prview.py:2065
 #, python-brace-format
 msgid "Comment on {slug}"
 msgstr ""
 
-#: collins/prview.py:1949
+#: collins/prview.py:2066
 #, python-brace-format
 msgid "Approve {slug}"
 msgstr ""
 
-#: collins/prview.py:1951
+#: collins/prview.py:2068
 #, python-brace-format
 msgid "Request changes on {slug}"
 msgstr ""
 
-#: collins/prview.py:1981
+#: collins/prview.py:2098
 msgid "Address comments"
 msgstr ""
 
-#: collins/prview.py:1994 collins/prview.py:2025
+#: collins/prview.py:2111 collins/prview.py:2142
 msgid "Request review"
 msgstr ""
 
-#: collins/prview.py:2155
+#: collins/prview.py:2272
 msgid "Outdated"
 msgstr ""
 
-#: collins/prview.py:2158
+#: collins/prview.py:2275
 msgid "The code this thread commented on has changed"
 msgstr ""
 
-#: collins/prview.py:2174
+#: collins/prview.py:2291
 msgid "Resolved"
 msgstr ""
 
-#: collins/prview.py:2218 collins/prview.py:2296
+#: collins/prview.py:2335 collins/prview.py:2413
 msgid "Reply"
 msgstr ""
 
-#: collins/prview.py:2220
+#: collins/prview.py:2337
 msgid "Reply in this thread"
 msgstr ""
 
-#: collins/prview.py:2225 collins/prview.py:2304
+#: collins/prview.py:2342 collins/prview.py:2421
 msgid "Unresolve"
 msgstr ""
 
-#: collins/prview.py:2228
+#: collins/prview.py:2345
 msgid "Reopen this thread"
 msgstr ""
 
-#: collins/prview.py:2228
+#: collins/prview.py:2345
 msgid "Mark this thread resolved"
 msgstr ""
 
-#: collins/prview.py:2252
+#: collins/prview.py:2369
 msgid "Post reply"
 msgstr ""
-
-#: collins/prview.py:2433
-msgid "no diff — binary or too large"
-msgstr ""
-
-#: collins/prview.py:2512
-#, python-brace-format
-msgid "{n} line"
-msgid_plural "{n} lines"
-msgstr[0] ""
-msgstr[1] ""
 
 #: collins/ptyclient.py:211
 msgid "Use this size"
@@ -5306,11 +5316,11 @@ msgstr ""
 msgid "Allowed {path} — inside the sandbox at {inside}"
 msgstr ""
 
-#: collins/service/core.py:204
+#: collins/service/core.py:206
 msgid "Not a transcript Collins reads"
 msgstr ""
 
-#: collins/service/core.py:227
+#: collins/service/core.py:229
 msgid "This session is running in a keeper this Collins service cannot read"
 msgstr ""
 
@@ -5327,7 +5337,7 @@ msgstr ""
 msgid "Effort switch: the agent isn't running in this tab"
 msgstr ""
 
-#: collins/service/session.py:1036 collins/terminal.py:4844
+#: collins/service/session.py:1036 collins/terminal.py:4854
 msgid "Composer: the agent isn't running in this tab"
 msgstr ""
 
@@ -5436,11 +5446,11 @@ msgstr ""
 msgid "Discard draft"
 msgstr ""
 
-#: collins/sidebar.py:753 collins/window.py:502
+#: collins/sidebar.py:753 collins/window.py:508
 msgid "Exit session and close tab"
 msgstr ""
 
-#: collins/sidebar.py:765 collins/window.py:508
+#: collins/sidebar.py:765 collins/window.py:514
 msgid "Detach session and close tab"
 msgstr ""
 
@@ -5452,7 +5462,7 @@ msgstr ""
 msgid "Archive session"
 msgstr ""
 
-#: collins/sidebar.py:1321 collins/terminal.py:3576
+#: collins/sidebar.py:1321 collins/terminal.py:3586
 msgid "Click to view in Collins"
 msgstr ""
 
@@ -5461,11 +5471,11 @@ msgstr ""
 msgid "Click to view #{number} in Collins"
 msgstr ""
 
-#: collins/sidebar.py:1327 collins/terminal.py:3576
+#: collins/sidebar.py:1327 collins/terminal.py:3586
 msgid "Right-click for actions"
 msgstr ""
 
-#: collins/sidebar.py:1421 collins/window.py:3864
+#: collins/sidebar.py:1421 collins/window.py:3911
 msgid "This session has no tab open."
 msgstr ""
 
@@ -5493,7 +5503,7 @@ msgstr ""
 msgid "MCP servers"
 msgstr ""
 
-#: collins/sidebar.py:1545 collins/window.py:1157
+#: collins/sidebar.py:1545 collins/window.py:1174
 msgid "Connect to…"
 msgstr ""
 
@@ -5536,7 +5546,7 @@ msgstr ""
 msgid "Clone repository…"
 msgstr ""
 
-#: collins/sidebar.py:1743 collins/window.py:1165
+#: collins/sidebar.py:1743 collins/window.py:1182
 msgid "Restart service"
 msgstr ""
 
@@ -5548,7 +5558,7 @@ msgstr ""
 msgid "Chats"
 msgstr ""
 
-#: collins/sidebar.py:1903 collins/window.py:2940
+#: collins/sidebar.py:1903 collins/window.py:2987
 msgid "Draft"
 msgstr ""
 
@@ -5580,7 +5590,7 @@ msgstr ""
 msgid "Move to new window"
 msgstr ""
 
-#: collins/sidebar.py:2709 collins/window.py:462
+#: collins/sidebar.py:2709 collins/window.py:468
 msgid "Detach"
 msgstr ""
 
@@ -5626,7 +5636,7 @@ msgstr ""
 msgid "Replay…"
 msgstr ""
 
-#: collins/sidebar.py:2790 collins/window.py:458
+#: collins/sidebar.py:2790 collins/window.py:464
 msgid "Copy session ID"
 msgstr ""
 
@@ -5812,91 +5822,91 @@ msgid ""
 "passphrase, and the host's key must already be in known_hosts."
 msgstr ""
 
-#: collins/terminal.py:1280
+#: collins/terminal.py:1290
 msgid "── restored panel history ──"
 msgstr ""
 
-#: collins/terminal.py:1302
+#: collins/terminal.py:1312
 msgid "no sandbox plan for this session — the shell was not started"
 msgstr ""
 
-#: collins/terminal.py:1323
+#: collins/terminal.py:1333
 msgid "This service has no terminal panel"
 msgstr ""
 
-#: collins/terminal.py:1348 collins/terminal.py:2621
+#: collins/terminal.py:1358 collins/terminal.py:2631
 msgid "failed to start shell"
 msgstr ""
 
-#: collins/terminal.py:1354 collins/terminal.py:2625
+#: collins/terminal.py:1364 collins/terminal.py:2635
 #, python-brace-format
 msgid "failed to start shell: {msg}"
 msgstr ""
 
-#: collins/terminal.py:1649
+#: collins/terminal.py:1659
 #, python-brace-format
 msgid "Sandboxed shell {number}"
 msgstr ""
 
-#: collins/terminal.py:1650
+#: collins/terminal.py:1660
 #, python-brace-format
 msgid "Terminal {number}"
 msgstr ""
 
-#: collins/terminal.py:1944
+#: collins/terminal.py:1954
 msgid "Open composer"
 msgstr ""
 
-#: collins/terminal.py:2000 collins/terminal.py:4050
+#: collins/terminal.py:2010 collins/terminal.py:4060
 msgid "Images and files this session has seen"
 msgstr ""
 
-#: collins/terminal.py:2785 collins/terminal.py:4858
+#: collins/terminal.py:2795 collins/terminal.py:4868
 msgid "Composer: the input box holds a paste Collins can't read"
 msgstr ""
 
-#: collins/terminal.py:2933
+#: collins/terminal.py:2943
 msgid "Select All"
 msgstr ""
 
-#: collins/terminal.py:2948
+#: collins/terminal.py:2958
 msgid "Find in terminal…"
 msgstr ""
 
-#: collins/terminal.py:3142
+#: collins/terminal.py:3152
 msgid "Every pull request this session has opened"
 msgstr ""
 
-#: collins/terminal.py:3173
+#: collins/terminal.py:3183
 msgid "Open this folder in your file manager"
 msgstr ""
 
-#: collins/terminal.py:3187
+#: collins/terminal.py:3197
 msgid "Show/hide terminal panel"
 msgstr ""
 
-#: collins/terminal.py:3189
+#: collins/terminal.py:3199
 msgid "Right-click to open this folder in your terminal"
 msgstr ""
 
-#: collins/terminal.py:3212
+#: collins/terminal.py:3222
 msgid "Show/hide git page"
 msgstr ""
 
-#: collins/terminal.py:3246 collins/terminal.py:6120 collins/terminal.py:6155
+#: collins/terminal.py:3256 collins/terminal.py:6130 collins/terminal.py:6165
 msgid "Show editor panel"
 msgstr ""
 
-#: collins/terminal.py:3340
+#: collins/terminal.py:3350
 msgid "Click to open the git page"
 msgstr ""
 
-#: collins/terminal.py:3409
+#: collins/terminal.py:3419
 #, python-brace-format
 msgid "Move terminals to {name}?"
 msgstr ""
 
-#: collins/terminal.py:3411
+#: collins/terminal.py:3421
 #, python-brace-format
 msgid ""
 "This session started in a worktree at {path}. The terminal open beside it is "
@@ -5909,83 +5919,83 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: collins/terminal.py:3421
+#: collins/terminal.py:3431
 msgid "Change Directory"
 msgstr ""
 
-#: collins/terminal.py:3437
+#: collins/terminal.py:3447
 #, python-brace-format
 msgid "{n} terminal is running a command and stayed where it was"
 msgid_plural "{n} terminals are running commands and stayed where they were"
 msgstr[0] ""
 msgstr[1] ""
 
-#: collins/terminal.py:3476
+#: collins/terminal.py:3486
 msgid "Click to switch the model"
 msgstr ""
 
-#: collins/terminal.py:3498 collins/terminal.py:3502
+#: collins/terminal.py:3508 collins/terminal.py:3512
 #, python-brace-format
 msgid "Effort: {level}"
 msgstr ""
 
-#: collins/terminal.py:3499
+#: collins/terminal.py:3509
 msgid "Click to switch the effort level"
 msgstr ""
 
-#: collins/terminal.py:4048
+#: collins/terminal.py:4058
 #, python-brace-format
 msgid "Images and files this session has seen ({n} new)"
 msgstr ""
 
-#: collins/terminal.py:4398
+#: collins/terminal.py:4408
 msgid "No pull request found for this branch"
 msgstr ""
 
-#: collins/terminal.py:4400
+#: collins/terminal.py:4410
 msgid "Re-check this branch's pull requests"
 msgstr ""
 
-#: collins/terminal.py:4402
+#: collins/terminal.py:4412
 msgid "Look for this branch's pull request"
 msgstr ""
 
-#: collins/terminal.py:4625
+#: collins/terminal.py:4635
 #, python-brace-format
 msgid "couldn't save a copy of the dropped image: {reason}"
 msgstr ""
 
-#: collins/terminal.py:4644
+#: collins/terminal.py:4654
 #, python-brace-format
 msgid "skipped {n} dropped item that isn't a local file"
 msgid_plural "skipped {n} dropped items that aren't local files"
 msgstr[0] ""
 msgstr[1] ""
 
-#: collins/terminal.py:5106
+#: collins/terminal.py:5116
 msgid "The agent's input box isn't empty"
 msgstr ""
 
-#: collins/terminal.py:5262
+#: collins/terminal.py:5272
 #, python-brace-format
 msgid "couldn't send the attached file: {reason}"
 msgstr ""
 
-#: collins/terminal.py:5800
+#: collins/terminal.py:5810
 msgid ""
 "the session's sandbox was restarted — this shell still runs in the box it "
 "was opened in, and the agent can no longer reach it"
 msgstr ""
 
-#: collins/terminal.py:6113
+#: collins/terminal.py:6123
 msgid "Hide editor panel"
 msgstr ""
 
-#: collins/terminal.py:6134
+#: collins/terminal.py:6144
 msgid "Bring editor back into this tab"
 msgstr ""
 
-#: collins/terminal.py:6384
+#: collins/terminal.py:6404
 #, python-brace-format
 msgid "Open in {name}"
 msgstr ""
@@ -6016,206 +6026,208 @@ msgstr ""
 msgid ""
 "Every enabled tool's definition rides in each session's context, "
 "read_terminal sends the panel's text into the conversation, and a session "
-"start_session starts is titled like any other. Turning one off takes effect "
-"immediately; sessions already running are only offered the tool again once "
-"they restart"
+"start_session starts is titled like any other. Each session is also told in "
+"a few lines that it runs inside Collins, that a new session means "
+"start_session and that its pull requests go to attach_pr, each only while "
+"that tool is on. Turning one off takes effect immediately; sessions already "
+"running are only offered the tool again once they restart"
 msgstr ""
 
-#: collins/tokensettings.py:73
+#: collins/tokensettings.py:76
 msgid "Name its own session"
 msgstr ""
 
-#: collins/tokensettings.py:74
+#: collins/tokensettings.py:77
 msgid "set_session_title — the session titles its own tab and sidebar row"
 msgstr ""
 
-#: collins/tokensettings.py:77
+#: collins/tokensettings.py:80
 msgid "Open files in the editor"
 msgstr ""
 
-#: collins/tokensettings.py:78
+#: collins/tokensettings.py:81
 msgid "open_in_editor — put a file from the project on screen, at a line"
 msgstr ""
 
-#: collins/tokensettings.py:81
+#: collins/tokensettings.py:84
 msgid "Show diffs in the git page"
 msgstr ""
 
-#: collins/tokensettings.py:83
+#: collins/tokensettings.py:86
 msgid ""
 "show_diff — open the git page on a working-tree, branch or commit diff, at a "
 "file, line or hunk"
 msgstr ""
 
-#: collins/tokensettings.py:88
+#: collins/tokensettings.py:91
 msgid "Read the git page"
 msgstr ""
 
-#: collins/tokensettings.py:90
+#: collins/tokensettings.py:93
 msgid ""
 "diff_context — what the page shows: the diff, the hunk and lines you are on, "
 "the files, the notes"
 msgstr ""
 
-#: collins/tokensettings.py:95
+#: collins/tokensettings.py:98
 msgid "Annotate the git page"
 msgstr ""
 
-#: collins/tokensettings.py:96
+#: collins/tokensettings.py:99
 msgid "annotate_diff — note cards under a hunk, anchored to a line of the diff"
 msgstr ""
 
-#: collins/tokensettings.py:99
+#: collins/tokensettings.py:102
 msgid "Highlight in the git page"
 msgstr ""
 
-#: collins/tokensettings.py:100
+#: collins/tokensettings.py:103
 msgid ""
 "highlight_diff — attention marks on character ranges of the diff's lines"
 msgstr ""
 
-#: collins/tokensettings.py:103
+#: collins/tokensettings.py:106
 msgid "Clear its marks in the git page"
 msgstr ""
 
-#: collins/tokensettings.py:104
+#: collins/tokensettings.py:107
 msgid "clear_diff_marks — remove the notes and highlights it put on the page"
 msgstr ""
 
-#: collins/tokensettings.py:107
+#: collins/tokensettings.py:110
 msgid "Show images"
 msgstr ""
 
-#: collins/tokensettings.py:111
+#: collins/tokensettings.py:114
 msgid ""
 "show_image — a screenshot, plot, render, or image URL in the in-app lightbox"
 msgstr ""
 
-#: collins/tokensettings.py:114
+#: collins/tokensettings.py:117
 msgid "Send notifications"
 msgstr ""
 
-#: collins/tokensettings.py:116
+#: collins/tokensettings.py:119
 msgid ""
 "notify_user — a card in the window or a desktop notification, titled with "
 "the session; clicking it opens the tab"
 msgstr ""
 
-#: collins/tokensettings.py:121
+#: collins/tokensettings.py:124
 msgid "Attach pull requests"
 msgstr ""
 
-#: collins/tokensettings.py:122
+#: collins/tokensettings.py:125
 msgid ""
 "attach_pr — put a pull request on the session's own footer and sidebar row"
 msgstr ""
 
-#: collins/tokensettings.py:125
+#: collins/tokensettings.py:128
 msgid "Start sessions in the background"
 msgstr ""
 
-#: collins/tokensettings.py:126
+#: collins/tokensettings.py:129
 msgid ""
 "start_session — spawn a sibling agent in a new background tab, with a prompt"
 msgstr ""
 
-#: collins/tokensettings.py:129
+#: collins/tokensettings.py:132
 msgid "Read the terminal panel"
 msgstr ""
 
-#: collins/tokensettings.py:132
+#: collins/tokensettings.py:135
 msgid ""
 "read_terminal — the panel tabs' text and scrollback, your own typing included"
 msgstr ""
 
-#: collins/tokensettings.py:135
+#: collins/tokensettings.py:138
 msgid "Run commands in the terminal panel"
 msgstr ""
 
-#: collins/tokensettings.py:136
+#: collins/tokensettings.py:139
 msgid ""
 "run_in_terminal — type a command into an idle panel tab (or a new one) and "
 "run it"
 msgstr ""
 
-#: collins/tokensettings.py:139
+#: collins/tokensettings.py:142
 msgid "Open web pages"
 msgstr ""
 
-#: collins/tokensettings.py:142
+#: collins/tokensettings.py:145
 msgid ""
 "open_in_browser — an http(s) page the agent names, in this device's default "
 "browser"
 msgstr ""
 
-#: collins/tokensettings.py:164
+#: collins/tokensettings.py:167
 msgid "Default (latest Haiku)"
 msgstr ""
 
-#: collins/tokensettings.py:165
+#: collins/tokensettings.py:168
 msgid "Default (latest Sonnet)"
 msgstr ""
 
-#: collins/tokensettings.py:180
+#: collins/tokensettings.py:183
 msgid "Session title model"
 msgstr ""
 
-#: collins/tokensettings.py:182
+#: collins/tokensettings.py:185
 msgid ""
 "Names each new session from its first prompt — every session Collins sees "
 "under ~/.claude/projects, including ones an agent or a terminal started. "
 "None: sessions keep the first words of their prompt, which costs nothing"
 msgstr ""
 
-#: collins/tokensettings.py:190
+#: collins/tokensettings.py:193
 msgid "Icon generation model"
 msgstr ""
 
-#: collins/tokensettings.py:192
+#: collins/tokensettings.py:195
 msgid ""
 "Model the sidebar's Generate Icon dialog starts with. None: the dialog waits "
 "for you to pick a model and click Generate"
 msgstr ""
 
-#: collins/tokensettings.py:207
+#: collins/tokensettings.py:210
 msgid "Model list"
 msgstr ""
 
-#: collins/tokensettings.py:208 collins/tokensettings.py:322
+#: collins/tokensettings.py:211 collins/tokensettings.py:325
 msgid "Checking…"
 msgstr ""
 
-#: collins/tokensettings.py:212
+#: collins/tokensettings.py:215
 msgid ""
 "Ask Anthropic for the model list now, rather than waiting for the saved one "
 "to age out"
 msgstr ""
 
-#: collins/tokensettings.py:290
+#: collins/tokensettings.py:293
 #, python-brace-format
 msgid "{status} · free, no tokens"
 msgstr ""
 
-#: collins/tokensettings.py:306
+#: collins/tokensettings.py:309
 msgid ""
 "Couldn't reach Anthropic — offering the CLI's aliases (opus, sonnet, haiku)"
 msgstr ""
 
-#: collins/tokensettings.py:314
+#: collins/tokensettings.py:317
 #, python-brace-format
 msgid "Couldn't reach Anthropic — still showing the list fetched {when}"
 msgstr ""
 
-#: collins/tokensettings.py:317
+#: collins/tokensettings.py:320
 #, python-brace-format
 msgid "{count} models, updated {when}"
 msgstr ""
 
-#: collins/tokensettings.py:396
+#: collins/tokensettings.py:399
 msgid "Auto-renew the Claude login"
 msgstr ""
 
-#: collins/tokensettings.py:398
+#: collins/tokensettings.py:401
 msgid ""
 "When the login the usage panel and model list are fetched with has expired — "
 "at launch, or when a fetch is refused later — run one throwaway claude -p (a "
@@ -6223,7 +6235,7 @@ msgid ""
 "claude yourself"
 msgstr ""
 
-#: collins/tokensettings.py:456
+#: collins/tokensettings.py:459
 msgid "Switched off for every session under Built-in MCP tools"
 msgstr ""
 
@@ -6404,359 +6416,359 @@ msgstr ""
 msgid "No Claude Code yet? Get it at {link}, then come back."
 msgstr ""
 
-#: collins/window.py:457
+#: collins/window.py:463
 msgid "Set emoji…"
 msgstr ""
 
-#: collins/window.py:476
+#: collins/window.py:482
 msgid "Toggle sidebar (F9)"
 msgstr ""
 
-#: collins/window.py:483
+#: collins/window.py:489
 msgid "New session (Ctrl+Shift+T)"
 msgstr ""
 
-#: collins/window.py:492
+#: collins/window.py:498
 msgid "Show or hide the tab bar"
 msgstr ""
 
-#: collins/window.py:540
+#: collins/window.py:546
 msgid "No session open"
 msgstr ""
 
-#: collins/window.py:541
+#: collins/window.py:547
 msgid "Pick a session from the sidebar, or start a new one."
 msgstr ""
 
-#: collins/window.py:652 collins/window.py:1151
+#: collins/window.py:658 collins/window.py:1168
 msgid "Reconnecting to the Collins service"
 msgstr ""
 
-#: collins/window.py:1022
+#: collins/window.py:1028
 msgid "Find it in the top bar."
 msgstr ""
 
-#: collins/window.py:1024
+#: collins/window.py:1030
 msgid "Reopen it by relaunching Collins, or from a session's notification."
 msgstr ""
 
-#: collins/window.py:1025
+#: collins/window.py:1031
 msgid "Collins is still running"
 msgstr ""
 
-#: collins/window.py:1051
+#: collins/window.py:1068
 #, python-brace-format
 msgid "New {name} session…"
 msgstr ""
 
-#: collins/window.py:1064
+#: collins/window.py:1081
 msgid "New chat (scratch folder)"
 msgstr ""
 
-#: collins/window.py:1067
+#: collins/window.py:1084
 #, python-brace-format
 msgid "Continue last {name} session…"
 msgstr ""
 
-#: collins/window.py:1078
+#: collins/window.py:1095
 #, python-brace-format
 msgid "New {name} native chat ({mode}) (experimental)"
 msgstr ""
 
-#: collins/window.py:1082
+#: collins/window.py:1099
 #, python-brace-format
 msgid "New {name} native chat (experimental)…"
 msgstr ""
 
-#: collins/window.py:1146
+#: collins/window.py:1163
 #, python-brace-format
 msgid "Reconnecting to {name}: {detail}"
 msgstr ""
 
-#: collins/window.py:1148
+#: collins/window.py:1165
 #, python-brace-format
 msgid "Reconnecting to {name}"
 msgstr ""
 
-#: collins/window.py:1155
+#: collins/window.py:1172
 #, python-brace-format
 msgid "{name} speaks another protocol; nothing is connected"
 msgstr ""
 
-#: collins/window.py:1160
+#: collins/window.py:1177
 msgid "Restarting when idle"
 msgstr ""
 
-#: collins/window.py:1346
+#: collins/window.py:1363
 #, python-brace-format
 msgid ""
 "{n} files contain unsaved changes. Changes which are not saved will be "
 "permanently lost."
 msgstr ""
 
-#: collins/window.py:1496
+#: collins/window.py:1524
 msgid "Keep Running (Hide Window)"
 msgstr ""
 
-#: collins/window.py:1497
+#: collins/window.py:1525
 msgid "Stop Sessions and Quit"
 msgstr ""
 
-#: collins/window.py:1840 collins/window.py:6866
+#: collins/window.py:1876 collins/window.py:6927
 msgid "Some transcripts could not be trashed"
 msgstr ""
 
-#: collins/window.py:1844
+#: collins/window.py:1880
 #, python-brace-format
 msgid "Move {n} transcript(s) to trash?"
 msgstr ""
 
-#: collins/window.py:1845
+#: collins/window.py:1881
 msgid "The files are moved to the trash and can be restored."
 msgstr ""
 
-#: collins/window.py:1846 collins/window.py:6878 collins/window.py:6960
+#: collins/window.py:1882 collins/window.py:6939 collins/window.py:7021
 msgid "Move to Trash"
 msgstr ""
 
-#: collins/window.py:2252
+#: collins/window.py:2299
 #, python-brace-format
 msgid "New session in {project} (no worktree)"
 msgstr ""
 
-#: collins/window.py:2254
+#: collins/window.py:2301
 #, python-brace-format
 msgid "New session in {project} (in a worktree)"
 msgstr ""
 
-#: collins/window.py:2279
+#: collins/window.py:2326
 msgid "Could not create chat directory"
 msgstr ""
 
-#: collins/window.py:2292 collins/window.py:2300 collins/window.py:2960
-#: collins/window.py:3541
+#: collins/window.py:2339 collins/window.py:2347 collins/window.py:3007
+#: collins/window.py:3588
 msgid "Choose project directory"
 msgstr ""
 
-#: collins/window.py:2310 collins/window.py:2331
+#: collins/window.py:2357 collins/window.py:2378
 msgid "Trust and add"
 msgstr ""
 
-#: collins/window.py:2790
+#: collins/window.py:2837
 msgid ""
 "Couldn't check whether this folder is a git checkout. Nothing was started."
 msgstr ""
 
-#: collins/window.py:2938
+#: collins/window.py:2985
 msgid "Discard draft?"
 msgstr ""
 
-#: collins/window.py:2939
+#: collins/window.py:2986
 #, python-brace-format
 msgid "“{label}” will be forgotten, along with any terminal panel it kept."
 msgstr ""
 
-#: collins/window.py:3572
+#: collins/window.py:3619
 #, python-brace-format
 msgid "Chat — {dir}"
 msgstr ""
 
-#: collins/window.py:3595
+#: collins/window.py:3642
 #, python-brace-format
 msgid "Chat — {name}"
 msgstr ""
 
-#: collins/window.py:3610
+#: collins/window.py:3657
 #, python-brace-format
 msgid "Replay — {name}"
 msgstr ""
 
-#: collins/window.py:3905
+#: collins/window.py:3952
 msgid "Couldn't send that to the session"
 msgstr ""
 
-#: collins/window.py:4039 collins/window.py:4043
+#: collins/window.py:4086 collins/window.py:4090
 msgid "Close tab with an active session?"
 msgstr ""
 
-#: collins/window.py:4040
+#: collins/window.py:4087
 msgid ""
 "The agent is asked to exit cleanly first; the command running in this tab's "
 "terminal panel will be terminated."
 msgstr ""
 
-#: collins/window.py:4044
+#: collins/window.py:4091
 msgid "The agent is asked to exit cleanly first."
 msgstr ""
 
-#: collins/window.py:4047
+#: collins/window.py:4094
 msgid ""
 "A command is still running in this tab's terminal panel and will be "
 "terminated."
 msgstr ""
 
-#: collins/window.py:4050
+#: collins/window.py:4097
 msgid ""
 "Detaching instead keeps the agent running in the Collins service — open the "
 "session later to re-attach."
 msgstr ""
 
-#: collins/window.py:4171
+#: collins/window.py:4218
 msgid "No matching agent"
 msgstr ""
 
-#: collins/window.py:4173
+#: collins/window.py:4220
 msgid ""
 "No background agent matches this session — either its agent is gone, or more "
 "than one candidate matched and guessing would link the wrong one. The "
 "transcript itself is intact."
 msgstr ""
 
-#: collins/window.py:4183
+#: collins/window.py:4230
 msgid "Session linked"
 msgstr ""
 
-#: collins/window.py:4184
+#: collins/window.py:4231
 msgid "Linked to its running background agent."
 msgstr ""
 
-#: collins/window.py:4189
+#: collins/window.py:4236
 msgid "Nothing to repair"
 msgstr ""
 
-#: collins/window.py:4191
+#: collins/window.py:4238
 msgid ""
 "This session is already its own background agent. Opening it attaches to "
 "that agent."
 msgstr ""
 
-#: collins/window.py:4717
+#: collins/window.py:4764
 msgid "This session isn't in a git repository"
 msgstr ""
 
-#: collins/window.py:4731
+#: collins/window.py:4778
 msgid "No pull request is linked to this session yet"
 msgstr ""
 
-#: collins/window.py:5556
+#: collins/window.py:5617
 msgid "Tab name"
 msgstr ""
 
-#: collins/window.py:5717
+#: collins/window.py:5778
 msgid "The Collins service did not answer"
 msgstr ""
 
-#: collins/window.py:5739
+#: collins/window.py:5800
 msgid "Restart When Idle"
 msgstr ""
 
-#: collins/window.py:5741
+#: collins/window.py:5802
 msgid "Restart Now"
 msgstr ""
 
-#: collins/window.py:5749
+#: collins/window.py:5810
 msgid "Restart the Collins service?"
 msgstr ""
 
-#: collins/window.py:6030
+#: collins/window.py:6091
 msgid "No terminal application found"
 msgstr ""
 
-#: collins/window.py:6031
+#: collins/window.py:6092
 msgid "Set $TERMINAL, or install a terminal emulator, to open folders here."
 msgstr ""
 
-#: collins/window.py:6068
+#: collins/window.py:6129
 msgid "Git pull failed"
 msgstr ""
 
-#: collins/window.py:6091 collins/window.py:6096
+#: collins/window.py:6152 collins/window.py:6157
 msgid "Git checkout failed"
 msgstr ""
 
-#: collins/window.py:6099
+#: collins/window.py:6160
 #, python-brace-format
 msgid "Checked out {branch} in {project}"
 msgstr ""
 
-#: collins/window.py:6165
+#: collins/window.py:6226
 msgid "Couldn't install the desktop icon"
 msgstr ""
 
-#: collins/window.py:6203
+#: collins/window.py:6264
 msgid "Run in Terminal"
 msgstr ""
 
-#: collins/window.py:6239
+#: collins/window.py:6300
 msgid "Add the Ubuntu PPA?"
 msgstr ""
 
-#: collins/window.py:6241
+#: collins/window.py:6302
 msgid ""
 "Collins isn't installed from ppa:episode6/stable yet. The PPA keeps it "
 "updated with the rest of the system: apt upgrade and the software updater "
 "both pick up new releases."
 msgstr ""
 
-#: collins/window.py:6246
+#: collins/window.py:6307
 msgid "Add the Fedora COPR?"
 msgstr ""
 
-#: collins/window.py:6248
+#: collins/window.py:6309
 msgid ""
 "Collins isn't installed from the episode6/stable COPR yet. The COPR keeps it "
 "updated with the rest of the system: dnf upgrade and the software updater "
 "both pick up new releases."
 msgstr ""
 
-#: collins/window.py:6254
+#: collins/window.py:6315
 msgid "Collins isn't installed from its package repository yet."
 msgstr ""
 
-#: collins/window.py:6256
+#: collins/window.py:6317
 msgid ""
 "These commands ask for your password; they run in a terminal in this session."
 msgstr ""
 
-#: collins/window.py:6258
+#: collins/window.py:6319
 msgid "Run these in a terminal — they ask for your password."
 msgstr ""
 
-#: collins/window.py:6277
+#: collins/window.py:6338
 msgid "Couldn't open a terminal"
 msgstr ""
 
-#: collins/window.py:6278
+#: collins/window.py:6339
 msgid "Run the commands in a terminal of your own instead."
 msgstr ""
 
-#: collins/window.py:6290
+#: collins/window.py:6351
 msgid "Collins is in your applications now"
 msgstr ""
 
-#: collins/window.py:6295
+#: collins/window.py:6356
 #, python-brace-format
 msgid "Pulled {project} — {summary}"
 msgstr ""
 
-#: collins/window.py:6297
+#: collins/window.py:6358
 #, python-brace-format
 msgid "Pulled {project}"
 msgstr ""
 
-#: collins/window.py:6324
+#: collins/window.py:6385
 msgid "Export session as Markdown"
 msgstr ""
 
-#: collins/window.py:6353
+#: collins/window.py:6414
 msgid "Export failed"
 msgstr ""
 
-#: collins/window.py:6482
+#: collins/window.py:6543
 msgid "Trash the session's worktree?"
 msgstr ""
 
-#: collins/window.py:6484
+#: collins/window.py:6545
 #, python-brace-format
 msgid ""
 "{path}\n"
@@ -6767,28 +6779,28 @@ msgid ""
 "leaves the session where it is."
 msgstr ""
 
-#: collins/window.py:6490
+#: collins/window.py:6551
 msgid "Trash Worktree"
 msgstr ""
 
-#: collins/window.py:6493
+#: collins/window.py:6554
 msgid "Keep Worktree"
 msgstr ""
 
-#: collins/window.py:6681
+#: collins/window.py:6742
 msgid "Moving the worktree to the trash failed"
 msgstr ""
 
-#: collins/window.py:6689
+#: collins/window.py:6750
 #, python-brace-format
 msgid "Moved worktree {name} to the trash"
 msgstr ""
 
-#: collins/window.py:6710
+#: collins/window.py:6771
 msgid "Restoring the worktree failed"
 msgstr ""
 
-#: collins/window.py:6712
+#: collins/window.py:6773
 #, python-brace-format
 msgid ""
 "{error}\n"
@@ -6796,88 +6808,88 @@ msgid ""
 "Whatever the trash still holds of {path} can be restored from there by hand."
 msgstr ""
 
-#: collins/window.py:6718
+#: collins/window.py:6779
 #, python-brace-format
 msgid "Restored worktree {name}"
 msgstr ""
 
-#: collins/window.py:6741
+#: collins/window.py:6802
 msgid "Undo"
 msgstr ""
 
-#: collins/window.py:6754
+#: collins/window.py:6815
 #, python-brace-format
 msgid "Archived “{name}”"
 msgstr ""
 
-#: collins/window.py:6755
+#: collins/window.py:6816
 #, python-brace-format
 msgid "Archived {n} sessions"
 msgstr ""
 
-#: collins/window.py:6876
+#: collins/window.py:6937
 #, python-brace-format
 msgid "Delete {n} archived session(s)?"
 msgstr ""
 
-#: collins/window.py:6894
+#: collins/window.py:6955
 #, python-brace-format
 msgid "Keep the {p} emptied project(s) in the sidebar"
 msgstr ""
 
-#: collins/window.py:6947
+#: collins/window.py:7008
 msgid "Could not trash transcript"
 msgstr ""
 
-#: collins/window.py:6954
+#: collins/window.py:7015
 msgid "Move transcript to trash?"
 msgstr ""
 
-#: collins/window.py:6955
+#: collins/window.py:7016
 #, python-brace-format
 msgid "“{name}” will be removed from Claude's history."
 msgstr ""
 
-#: collins/window.py:6959
+#: collins/window.py:7020
 msgid "The file is moved to the trash and can be restored."
 msgstr ""
 
-#: collins/window.py:6975
+#: collins/window.py:7036
 msgid "Could not delete transcript"
 msgstr ""
 
-#: collins/window.py:6982
+#: collins/window.py:7043
 msgid "Delete session permanently?"
 msgstr ""
 
-#: collins/window.py:6983
+#: collins/window.py:7044
 #, python-brace-format
 msgid ""
 "“{name}” and its transcript file will be permanently deleted. This cannot be "
 "undone."
 msgstr ""
 
-#: collins/window.py:6985
+#: collins/window.py:7046
 msgid "Delete permanently"
 msgstr ""
 
-#: collins/window.py:6993
+#: collins/window.py:7054
 msgid "Open session transcript"
 msgstr ""
 
-#: collins/window.py:6995
+#: collins/window.py:7056
 msgid "Session transcripts (*.jsonl)"
 msgstr ""
 
-#: collins/window.py:7017
+#: collins/window.py:7078
 msgid "Could not open transcript"
 msgstr ""
 
-#: collins/window.py:7018
+#: collins/window.py:7079
 msgid "The file couldn't be read as a session transcript."
 msgstr ""
 
-#: collins/window.py:7033
+#: collins/window.py:7094
 msgid ""
 "Manage and resume your AI coding agent sessions.\n"
 "\n"

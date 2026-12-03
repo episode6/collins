@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-03. Full change history: git log for this file.
 """Generate per-language .po files and compile .mo into the package.
 
 Run from the repo root:  python3 po/generate.py
@@ -494,14 +494,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Built-in MCP tools": "Beépített MCP-eszközök",
         "Every enabled tool's definition rides in each session's context, "
         "read_terminal sends the panel's text into the conversation, and a "
-        "session start_session starts is titled like any other. Turning one "
-        "off takes effect immediately; sessions already running are only "
-        "offered the tool again once they restart":
-            "Minden bekapcsolt eszköz leírása minden munkamenet kontextusába "
-            "bekerül, a read_terminal a panel szövegét küldi a beszélgetésbe, a "
-            "start_session által indított munkamenet pedig ugyanúgy címet kap, "
-            "mint bármelyik másik. A kikapcsolás azonnal érvénybe lép; a már futó "
-            "munkamenetek csak újraindításuk után kapják vissza az eszközt",
+        "session start_session starts is titled like any other. Each session "
+        "is also told in a few lines that it runs inside Collins, that a new "
+        "session means start_session and that its pull requests go to "
+        "attach_pr, each only while that tool is on. Turning one off takes "
+        "effect immediately; sessions already running are only offered the "
+        "tool again once they restart":
+            'Minden bekapcsolt eszköz leírása minden munkamenet kontextusába bekerül, a read_terminal a panel szövegét küldi a beszélgetésbe, a start_session által indított munkamenet pedig ugyanúgy címet kap, mint bármelyik másik. Minden munkamenet néhány sorban azt is megtudja, hogy a Collinsban fut, hogy egy új munkamenet a start_session-t jelenti, és hogy a pull requestjei az attach_pr-hez kerülnek, mindegyiket csak amíg az adott eszköz be van kapcsolva. A kikapcsolás azonnal érvénybe lép; a már futó munkamenetek csak újraindításuk után kapják vissza az eszközt',
+        "Open shells' web pages here":
+            'A shellek weboldalai itt nyíljanak meg',
+        "Pages that programs in a session or its panel shells open (xdg-open, $BROWSER) go to this window's browser through open_in_browser. Applies to shells opened after a change":
+            'A munkamenetben vagy a panel shelljeiben futó programok által megnyitott oldalak (xdg-open, $BROWSER) az open_in_browser útján ennek az ablaknak a böngészőjébe kerülnek. A módosítás után megnyitott shellekre vonatkozik',
+        '{name} is open read-only.':
+            '{name} csak olvasásra van megnyitva.',
+        '{path} (read-only)':
+            '{path} (csak olvasható)',
         "Name its own session": "Elnevezheti a saját munkamenetét",
         "set_session_title — the session titles its own tab and sidebar row":
             "set_session_title — a munkamenet elnevezi a saját lapját és oldalsávsorát",
@@ -1320,10 +1327,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'A szál megjelölése megoldottként',
         'Post reply':
             'Válasz elküldése',
-        'no diff — binary or too large':
-            'nincs diff — bináris vagy túl nagy',
-        '{n} line':
-            '{n} sor',
         'Show more':
             'Több megjelenítése',
         'Show less':
@@ -3223,15 +3226,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Built-in MCP tools": "Eingebaute MCP-Werkzeuge",
         "Every enabled tool's definition rides in each session's context, "
         "read_terminal sends the panel's text into the conversation, and a "
-        "session start_session starts is titled like any other. Turning one "
-        "off takes effect immediately; sessions already running are only "
-        "offered the tool again once they restart":
-            "Die Definition jedes eingeschalteten Werkzeugs steckt im Kontext "
-            "jeder Sitzung, read_terminal schickt den Text des Panels in die "
-            "Unterhaltung, und eine von start_session gestartete Sitzung wird "
-            "wie jede andere betitelt. Das Abschalten wirkt sofort; bereits "
-            "laufende Sitzungen bekommen das Werkzeug erst nach einem Neustart "
-            "wieder angeboten",
+        "session start_session starts is titled like any other. Each session "
+        "is also told in a few lines that it runs inside Collins, that a new "
+        "session means start_session and that its pull requests go to "
+        "attach_pr, each only while that tool is on. Turning one off takes "
+        "effect immediately; sessions already running are only offered the "
+        "tool again once they restart":
+            'Die Definition jedes eingeschalteten Werkzeugs steckt im Kontext jeder Sitzung, read_terminal schickt den Text des Panels in die Unterhaltung, und eine von start_session gestartete Sitzung wird wie jede andere betitelt. Jede Sitzung erfährt außerdem in ein paar Zeilen, dass sie in Collins läuft, dass eine neue Sitzung start_session bedeutet und dass ihre Pull Requests an attach_pr gehen, jeweils nur, solange das Werkzeug eingeschaltet ist. Das Abschalten wirkt sofort; bereits laufende Sitzungen bekommen das Werkzeug erst nach einem Neustart wieder angeboten',
+        "Open shells' web pages here":
+            'Webseiten aus Shells hier öffnen',
+        "Pages that programs in a session or its panel shells open (xdg-open, $BROWSER) go to this window's browser through open_in_browser. Applies to shells opened after a change":
+            'Seiten, die Programme in einer Sitzung oder ihren Panel-Shells öffnen (xdg-open, $BROWSER), gehen über open_in_browser an den Browser dieses Fensters. Gilt für Shells, die nach einer Änderung geöffnet werden',
+        '{name} is open read-only.':
+            '{name} ist schreibgeschützt geöffnet.',
+        '{path} (read-only)':
+            '{path} (schreibgeschützt)',
         "Name its own session": "Sitzung selbst benennen",
         "set_session_title — the session titles its own tab and sidebar row":
             "set_session_title — die Sitzung benennt ihren eigenen Tab und ihre "
@@ -4051,10 +4060,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Diesen Thread als erledigt markieren',
         'Post reply':
             'Antwort senden',
-        'no diff — binary or too large':
-            'kein Diff — binär oder zu groß',
-        '{n} line':
-            '{n} Zeile',
         'Show more':
             'Mehr anzeigen',
         'Show less':
@@ -5953,14 +5958,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Built-in MCP tools": "Herramientas MCP integradas",
         "Every enabled tool's definition rides in each session's context, "
         "read_terminal sends the panel's text into the conversation, and a "
-        "session start_session starts is titled like any other. Turning one "
-        "off takes effect immediately; sessions already running are only "
-        "offered the tool again once they restart":
-            "La definición de cada herramienta activada viaja en el contexto de "
-            "cada sesión, read_terminal envía el texto del panel a la "
-            "conversación, y una sesión iniciada por start_session recibe título "
-            "como cualquier otra. Desactivar una surte efecto de inmediato; las "
-            "sesiones ya en marcha solo vuelven a recibirla cuando se reinician",
+        "session start_session starts is titled like any other. Each session "
+        "is also told in a few lines that it runs inside Collins, that a new "
+        "session means start_session and that its pull requests go to "
+        "attach_pr, each only while that tool is on. Turning one off takes "
+        "effect immediately; sessions already running are only offered the "
+        "tool again once they restart":
+            'La definición de cada herramienta activada viaja en el contexto de cada sesión, read_terminal envía el texto del panel a la conversación, y una sesión iniciada por start_session recibe título como cualquier otra. Cada sesión recibe además unas líneas que le dicen que se ejecuta dentro de Collins, que una sesión nueva significa start_session y que sus pull requests van a attach_pr, cada cosa solo mientras esa herramienta esté activada. Desactivar una surte efecto de inmediato; las sesiones ya en marcha solo vuelven a recibirla cuando se reinician',
+        "Open shells' web pages here":
+            'Abrir aquí las páginas web de los shells',
+        "Pages that programs in a session or its panel shells open (xdg-open, $BROWSER) go to this window's browser through open_in_browser. Applies to shells opened after a change":
+            'Las páginas que abren los programas de una sesión o de sus shells del panel (xdg-open, $BROWSER) van al navegador de esta ventana a través de open_in_browser. Se aplica a los shells abiertos después de un cambio',
+        '{name} is open read-only.':
+            '{name} está abierto en solo lectura.',
+        '{path} (read-only)':
+            '{path} (solo lectura)',
         "Name its own session": "Ponerle nombre a su propia sesión",
         "set_session_title — the session titles its own tab and sidebar row":
             "set_session_title — la sesión titula su propia pestaña y su fila "
@@ -6779,10 +6791,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Marcar este hilo como resuelto',
         'Post reply':
             'Publicar la respuesta',
-        'no diff — binary or too large':
-            'sin diff — binario o demasiado grande',
-        '{n} line':
-            '{n} línea',
         'Show more':
             'Mostrar más',
         'Show less':
@@ -8681,15 +8689,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Built-in MCP tools": "Outils MCP intégrés",
         "Every enabled tool's definition rides in each session's context, "
         "read_terminal sends the panel's text into the conversation, and a "
-        "session start_session starts is titled like any other. Turning one "
-        "off takes effect immediately; sessions already running are only "
-        "offered the tool again once they restart":
-            "La définition de chaque outil activé accompagne le contexte de "
-            "chaque session, read_terminal envoie le texte du panneau dans la "
-            "conversation, et une session lancée par start_session est titrée "
-            "comme toute autre. La désactivation prend effet immédiatement ; les "
-            "sessions déjà lancées ne retrouvent l’outil qu’à leur prochain "
-            "démarrage",
+        "session start_session starts is titled like any other. Each session "
+        "is also told in a few lines that it runs inside Collins, that a new "
+        "session means start_session and that its pull requests go to "
+        "attach_pr, each only while that tool is on. Turning one off takes "
+        "effect immediately; sessions already running are only offered the "
+        "tool again once they restart":
+            'La définition de chaque outil activé accompagne le contexte de chaque session, read_terminal envoie le texte du panneau dans la conversation, et une session lancée par start_session est titrée comme toute autre. Chaque session apprend aussi en quelques lignes qu’elle tourne dans Collins, qu’une nouvelle session passe par start_session et que ses pull requests vont à attach_pr, chaque point seulement tant que l’outil est activé. La désactivation prend effet immédiatement ; les sessions déjà lancées ne retrouvent l’outil qu’à leur prochain démarrage',
+        "Open shells' web pages here":
+            'Ouvrir ici les pages web des shells',
+        "Pages that programs in a session or its panel shells open (xdg-open, $BROWSER) go to this window's browser through open_in_browser. Applies to shells opened after a change":
+            'Les pages qu’ouvrent les programmes d’une session ou de ses shells de panneau (xdg-open, $BROWSER) vont au navigateur de cette fenêtre via open_in_browser. S’applique aux shells ouverts après un changement',
+        '{name} is open read-only.':
+            '{name} est ouvert en lecture seule.',
+        '{path} (read-only)':
+            '{path} (lecture seule)',
         "Name its own session": "Nommer sa propre session",
         "set_session_title — the session titles its own tab and sidebar row":
             "set_session_title — la session nomme son propre onglet et sa ligne "
@@ -9508,10 +9522,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Marquer ce fil comme résolu',
         'Post reply':
             'Publier la réponse',
-        'no diff — binary or too large':
-            'pas de diff — binaire ou trop volumineux',
-        '{n} line':
-            '{n} ligne',
         'Show more':
             'Afficher plus',
         'Show less':

@@ -1181,8 +1181,20 @@ msgstr "Munkamenetek viselkedése"
 msgid "Built-in MCP tools"
 msgstr "Beépített MCP-eszközök"
 
-msgid "Every enabled tool's definition rides in each session's context, read_terminal sends the panel's text into the conversation, and a session start_session starts is titled like any other. Turning one off takes effect immediately; sessions already running are only offered the tool again once they restart"
-msgstr "Minden bekapcsolt eszköz leírása minden munkamenet kontextusába bekerül, a read_terminal a panel szövegét küldi a beszélgetésbe, a start_session által indított munkamenet pedig ugyanúgy címet kap, mint bármelyik másik. A kikapcsolás azonnal érvénybe lép; a már futó munkamenetek csak újraindításuk után kapják vissza az eszközt"
+msgid "Every enabled tool's definition rides in each session's context, read_terminal sends the panel's text into the conversation, and a session start_session starts is titled like any other. Each session is also told in a few lines that it runs inside Collins, that a new session means start_session and that its pull requests go to attach_pr, each only while that tool is on. Turning one off takes effect immediately; sessions already running are only offered the tool again once they restart"
+msgstr "Minden bekapcsolt eszköz leírása minden munkamenet kontextusába bekerül, a read_terminal a panel szövegét küldi a beszélgetésbe, a start_session által indított munkamenet pedig ugyanúgy címet kap, mint bármelyik másik. Minden munkamenet néhány sorban azt is megtudja, hogy a Collinsban fut, hogy egy új munkamenet a start_session-t jelenti, és hogy a pull requestjei az attach_pr-hez kerülnek, mindegyiket csak amíg az adott eszköz be van kapcsolva. A kikapcsolás azonnal érvénybe lép; a már futó munkamenetek csak újraindításuk után kapják vissza az eszközt"
+
+msgid "Open shells' web pages here"
+msgstr "A shellek weboldalai itt nyíljanak meg"
+
+msgid "Pages that programs in a session or its panel shells open (xdg-open, $BROWSER) go to this window's browser through open_in_browser. Applies to shells opened after a change"
+msgstr "A munkamenetben vagy a panel shelljeiben futó programok által megnyitott oldalak (xdg-open, $BROWSER) az open_in_browser útján ennek az ablaknak a böngészőjébe kerülnek. A módosítás után megnyitott shellekre vonatkozik"
+
+msgid "{name} is open read-only."
+msgstr "{name} csak olvasásra van megnyitva."
+
+msgid "{path} (read-only)"
+msgstr "{path} (csak olvasható)"
 
 msgid "Name its own session"
 msgstr "Elnevezheti a saját munkamenetét"
@@ -2422,12 +2434,6 @@ msgstr "A szál megjelölése megoldottként"
 
 msgid "Post reply"
 msgstr "Válasz elküldése"
-
-msgid "no diff — binary or too large"
-msgstr "nincs diff — bináris vagy túl nagy"
-
-msgid "{n} line"
-msgstr "{n} sor"
 
 msgid "Show more"
 msgstr "Több megjelenítése"
