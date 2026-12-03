@@ -43,9 +43,9 @@ downloads of each version, see the
   from the status icon's menu left the mouse pointer spinning for fifteen
   seconds after the window had gone: the tray host starts a launch
   sequence for every menu click, and Quit never finished it. It now does,
-  on the window that is closing. With every window hidden the pointer
-  still waits out the timeout, since finishing it would mean flashing a
-  window on screen.
+  on the window that is closing. With every window hidden, Collins
+  flashes on screen for a moment before it quits, which is what it
+  takes to finish the sequence.
 
 ### v0.2.1 — 2026-12-03
 

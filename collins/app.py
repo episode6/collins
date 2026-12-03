@@ -2004,40 +2004,90 @@ class App(Adw.Application):
         keeps running in the service, so there is nothing to kill. Unsaved
         editor buffers are still asked about.
         """
-        self._spend_activation_token_on_quit()
+        token, self._activation_token = self._activation_token, ""
+        windows = [w for w in self.get_windows() if isinstance(w, MainWindow)]
+        if token and windows and not any(w.get_mapped() for w in windows):
+            # Every window hidden: put the front one on screen to spend the
+            # token, and quit once it has been (see _spend_quit_token).
+            front = windows[0]
+            front.set_startup_id(token)
+            front.present()
+            self._after_first_frame(front, lambda: self._close_for_quit(detach))
+            return
+        self._spend_quit_token(token, windows)
+        self._close_for_quit(detach)
+
+    def _close_for_quit(self, detach: bool) -> None:
         for window in list(self.get_windows()):
             if isinstance(window, MainWindow):
                 window.request_quit(detach=detach)
 
-    def _spend_activation_token_on_quit(self) -> None:
+    @staticmethod
+    def _spend_quit_token(token: str, windows: list) -> None:
         """End the tray host's startup sequence before the windows go.
 
         The status icon's Quit arrives with a token like every other menu
         click (see _take_activation_token), and GNOME's busy pointer stays up
         until a *mapped* surface is activated with it: mutter keeps a token
         sent for an unmapped surface pending until it maps, and drops it
-        uncompleted if the window is destroyed first. A Quit that presents
+        uncompleted if the window is destroyed first. A Quit that presented
         nothing therefore left the pointer spinning for the sequence's full
         fifteen seconds after the window had gone. Spending it on the front
-        window that is still on screen, right before that window's close,
-        completes the sequence; the activate reaches the compositor ahead of
-        the unmap because both travel on the one Wayland connection in order.
-        A token with every window hidden can only time out: mapping a window
-        just to spend it would flash it on screen during a quit.
+        window still on screen, right before that window's close, completes
+        the sequence; the activate reaches the compositor ahead of the unmap
+        because both travel on the one Wayland connection in order. With
+        every window hidden, quit_all_windows shows the front one first, a
+        flash the user chose over the fifteen seconds of spinner.
         """
-        token, self._activation_token = self._activation_token, ""
         if not token:
             return
-        front = next(
-            (
-                w for w in self.get_windows()
-                if isinstance(w, MainWindow) and w.get_mapped()
-            ),
-            None,
-        )
+        front = next((w for w in windows if w.get_mapped()), None)
         if front is not None:
             front.set_startup_id(token)
             front.present()
+
+    @staticmethod
+    def _after_first_frame(window: Gtk.Window, then) -> None:
+        """Run *then* once *window* has painted a frame after its map, so
+        its first buffer is committed and the compositor has mapped it (the
+        pending activation completes there), or after a second if no frame
+        comes, so a quit can never hang on a window that does not show."""
+        done = False
+
+        def finish(*_args) -> bool:
+            nonlocal done
+            if not done:
+                done = True
+                then()
+            return GLib.SOURCE_REMOVE
+
+        def on_map(*_args) -> None:
+            clock = window.get_frame_clock()
+            if clock is None:
+                GLib.timeout_add(50, finish, priority=GLib.PRIORITY_DEFAULT)
+                return
+            handler = 0
+
+            def painted(*_a) -> None:
+                clock.disconnect(handler)
+                # One more beat at default priority: the commit is flushed
+                # once the paint returns to the loop.
+                GLib.timeout_add(50, finish, priority=GLib.PRIORITY_DEFAULT)
+
+            handler = clock.connect("after-paint", painted)
+            clock.request_phase(Gdk.FrameClockPhase.PAINT)
+
+        if window.get_mapped():
+            on_map()
+        else:
+            map_handler = 0
+
+            def mapped(*_args) -> None:
+                window.disconnect(map_handler)
+                on_map()
+
+            map_handler = window.connect("map", mapped)
+        GLib.timeout_add(1000, finish, priority=GLib.PRIORITY_DEFAULT)
 
     # -- the status icon -----------------------------------------------------
 
