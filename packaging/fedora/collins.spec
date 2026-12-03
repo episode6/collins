@@ -24,7 +24,7 @@
 # build bumps it to 2, and the next version bump resets it.
 
 Name:           collins
-Version:        0.2.1
+Version:        0.2.2
 Release:        1%{?dist}
 Summary:        Native GTK4 desktop app to manage Claude Code sessions
 License:        GPL-3.0-or-later AND CC0-1.0 AND MIT
@@ -174,8 +174,16 @@ appstreamcli validate --no-net --override releases-not-in-order=info \
 # docs/releases.md. Dates are the release branch's cut date, like
 # debian/changelog's.
 %changelog
-* Mon Nov 30 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.1-1
+* Thu Dec 03 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.2-1
 - Next release, in development.
+
+* Thu Dec 03 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.1-1
+- start_session works with no window open, and sessions are told they run
+  in Collins (a new session means start_session; their PRs go to
+  attach_pr). Web pages a session's shells open go to the window's browser;
+  a PR's Files view is the native diff; a remote window opens clicked files
+  in the editor, read-only; the status icon's Quit doesn't ask. Fixes a
+  lost busy indicator and the first tool call after a service restart.
 
 * Mon Nov 30 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.0-1
 - New requires libsoup3: the socket between the window and its session

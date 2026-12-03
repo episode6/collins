@@ -1,8 +1,31 @@
-collins (0.2.1) UNRELEASED; urgency=medium
+collins (0.2.2) UNRELEASED; urgency=medium
 
   * Next release, in development.
 
- -- Geoff Hackett <ghackett@episode6.com>  Mon, 30 Nov 2026 12:00:00 -0500
+ -- Geoff Hackett <ghackett@episode6.com>  Thu, 03 Dec 2026 12:00:00 -0500
+
+collins (0.2.1) UNRELEASED; urgency=medium
+
+  * start_session works with no window open: the service starts the new
+    session itself, applies its directory, sandbox, worktree, model and
+    permission rules and types the prompt in; an open window only gets a
+    background tab for it.
+  * Sessions are told they run in Collins: a new session means
+    start_session, and their pull requests go to attach_pr.
+  * Web pages that programs in a session's shells open (xdg-open,
+    $BROWSER) go to the window's browser through open_in_browser; a
+    Preferences switch turns it off.
+  * A PR page's Files view is the git page's native diff, read-only, with
+    notes and the git page's keys.
+  * A remote window opens a clicked file outside the project in the
+    built-in editor, read-only.
+  * The status icon's Quit detaches every session without the
+    running-sessions dialog.
+  * Fixes: a session waiting on a shell below it keeps its busy
+    indicator; a session's first Collins tool call after a service
+    restart no longer fails with "Collins is not running".
+
+ -- Geoff Hackett <ghackett@episode6.com>  Thu, 03 Dec 2026 12:00:00 -0500
 
 collins (0.2.0) UNRELEASED; urgency=medium
 

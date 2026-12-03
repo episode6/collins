@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-02. Full change history: git log for this file.
+fork. Last modified: 2026-12-03. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -37,7 +37,9 @@ downloads of each version, see the
 
 ## Changelog
 
-### v0.2.1 — UNRELEASED
+### v0.2.2 — UNRELEASED
+
+### v0.2.1 — 2026-12-03
 
 - **The status icon's Quit doesn't ask.** Quitting from the status icon's
   menu now detaches every session with no running-sessions dialog (they
