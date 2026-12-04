@@ -71,7 +71,7 @@ From a terminal, `collins --connect NAME` opens the window on a saved
 connection (`local` names this computer); if a window is already running,
 it switches. The connection you used last is the one the next launch
 connects to; when that box cannot be reached at launch, the window asks
-whether to connect to this computer instead or quit.
+whether to retry, connect to this computer instead, or quit.
 
 ## What ssh does for you
 

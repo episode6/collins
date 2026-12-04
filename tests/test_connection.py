@@ -1074,3 +1074,39 @@ def test_a_mismatch_over_a_forward_reaches_on_mismatch_and_says_remote():
         world.fire()
     assert world.manager.state == "mismatch" and len(mismatches) == 1
     assert world.manager.is_remote and transport.stopped == 0  # the owner decides; the forward stands
+
+
+def test_a_blocking_start_cancels_a_scheduled_reconnect():
+    """A forward's death can land inside the startup dialog's loop and
+    schedule a reconnect; the blocking connect Retry makes cancels it."""
+    world = World(live=False)
+    cancelled = []
+    world.manager._cancel = cancelled.append
+    first = FakeTransport(world)
+    world.manager.start_remote(first)
+    first.die()
+    pending = world.manager._pending
+    assert pending is not None
+    world.manager.start_remote(FakeTransport(world))
+    assert cancelled == [pending] and world.manager._pending is None
+
+
+def test_a_blocking_start_ignores_a_remote_start_left_in_flight():
+    """A reconnect's remote start, off the loop when the blocking connect
+    begins, lands late and must not shake hands a second time."""
+    world = World(live=False)
+    deferred = []
+    world.manager._run_async = deferred.append
+    first = FakeTransport(world)
+    world.manager.start_remote(first)
+    first.die()
+    world.fire()  # the retry starts the forward off the loop
+    assert deferred and world.manager.state == "starting"
+    world.manager.start_remote(FakeTransport(world))
+    connects = world.link.connects
+    for work in deferred:
+        work()  # the old round's start lands
+    world.fire()
+    assert world.manager.state == "connected"
+    assert world.link.connects == connects
+    assert world.connected == [True, False]

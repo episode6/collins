@@ -39,6 +39,10 @@ downloads of each version, see the
 
 ### v0.2.2 — UNRELEASED
 
+- **Retry a remote connection at launch.** When the connection Collins
+  opens with cannot be reached, the dialog that offers this computer
+  instead now has a **Retry** button too: it tries the same connection
+  again and, if it answers, opens Collins on it as usual.
 - **Fewer false "Finished a run" notifications.** When a background agent
   stops with background work of its own still running, the CLI wakes the
   session to say so and the agent answers that it is still waiting. That
