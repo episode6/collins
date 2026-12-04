@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-03. Full change history: git log for this file.
+# fork. Last modified: 2026-12-04. Full change history: git log for this file.
 """Generate per-language .po files and compile .mo into the package.
 
 Run from the repo root:  python3 po/generate.py
@@ -2391,8 +2391,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Csatlakozás egy mentett kapcsolathoz név szerint („local” ehhez a számítógéphez)',
         'Could not connect to {name}':
             'Nem sikerült csatlakozni: {name}',
-        '{detail}\n\nConnect to the Collins service on this computer instead?':
-            '{detail}\n\nCsatlakozik inkább a Collins szolgáltatáshoz ezen a számítógépen?',
+        '{detail}\n\nTry again, or connect to the Collins service on this computer instead?':
+            '{detail}\n\nÚjrapróbálja, vagy inkább a Collins szolgáltatáshoz csatlakozik ezen a számítógépen?',
+        'Retry': 'Újra',
         'Connect to This Computer':
             'Csatlakozás ehhez a számítógéphez',
         'Could not connect to {name}: {detail}':
@@ -5124,8 +5125,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Mit einer gespeicherten Verbindung über ihren Namen verbinden („local“ für diesen Computer)',
         'Could not connect to {name}':
             'Verbindung zu {name} fehlgeschlagen',
-        '{detail}\n\nConnect to the Collins service on this computer instead?':
-            '{detail}\n\nStattdessen mit dem Collins-Dienst auf diesem Computer verbinden?',
+        '{detail}\n\nTry again, or connect to the Collins service on this computer instead?':
+            '{detail}\n\nErneut versuchen oder stattdessen mit dem Collins-Dienst auf diesem Computer verbinden?',
+        'Retry': 'Erneut versuchen',
         'Connect to This Computer':
             'Mit diesem Computer verbinden',
         'Could not connect to {name}: {detail}':
@@ -7855,8 +7857,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Conectar a una conexión guardada por su nombre ("local" para este equipo)',
         'Could not connect to {name}':
             'No se pudo conectar a {name}',
-        '{detail}\n\nConnect to the Collins service on this computer instead?':
-            '{detail}\n\n¿Conectar en su lugar al servicio de Collins de este equipo?',
+        '{detail}\n\nTry again, or connect to the Collins service on this computer instead?':
+            '{detail}\n\n¿Reintentar, o conectar en su lugar al servicio de Collins de este equipo?',
+        'Retry': 'Reintentar',
         'Connect to This Computer':
             'Conectar a este equipo',
         'Could not connect to {name}: {detail}':
@@ -10586,8 +10589,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Se connecter à une connexion enregistrée par son nom (« local » pour cet ordinateur)',
         'Could not connect to {name}':
             'Impossible de se connecter à {name}',
-        '{detail}\n\nConnect to the Collins service on this computer instead?':
-            '{detail}\n\nSe connecter plutôt au service Collins de cet ordinateur ?',
+        '{detail}\n\nTry again, or connect to the Collins service on this computer instead?':
+            '{detail}\n\nRéessayer, ou se connecter plutôt au service Collins de cet ordinateur ?',
+        'Retry': 'Réessayer',
         'Connect to This Computer':
             'Se connecter à cet ordinateur',
         'Could not connect to {name}: {detail}':

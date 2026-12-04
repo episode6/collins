@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-03. Full change history: git log for this file.
+# fork. Last modified: 2026-12-04. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -2337,8 +2337,8 @@ class App(Adw.Application):
     def _start_connection(self, connection: connections.Connection) -> None:
         """The first connect, blocking (no window exists yet). A local
         service that cannot be reached is fatal, as before; a remote one
-        that cannot be reached is asked about: connect to this computer
-        instead, or quit."""
+        that cannot be reached is asked about: try it again, connect to
+        this computer instead, or quit."""
         if connection.is_local:
             self.current_connection = connections.LOCAL
             self.connections.set_last(None)
@@ -2357,11 +2357,19 @@ class App(Adw.Application):
             log.warning("could not connect to %s: %s", connection.name, exc)
             answer = self._ask_before_any_window(
                 _("Could not connect to {name}").format(name=connection.name),
-                _("{detail}\n\nConnect to the Collins service on this computer instead?").format(
-                    detail=self._connection.last_error or str(exc)
-                ),
-                [("local", _("Connect to This Computer"), "suggested")],
+                _(
+                    "{detail}\n\nTry again, or connect to the Collins service on this computer instead?"
+                ).format(detail=self._connection.last_error or str(exc)),
+                [
+                    ("local", _("Connect to This Computer"), ""),
+                    ("retry", _("Retry"), "suggested"),
+                ],
             )
+            if answer == "retry":
+                # A fresh transport; start_remote stops the failed one.
+                log.info("retrying the connection to %s", connection.name)
+                self._start_connection(connection)
+                return
             if answer != "local":
                 log.info("quitting: the remote connection failed")
                 self._connection.stop()  # the forward, if one bound, goes with the client
