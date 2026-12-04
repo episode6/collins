@@ -2349,32 +2349,30 @@ class App(Adw.Application):
             return
         self.current_connection = connection
         self.connections.set_last(connection)
-        try:
-            self._connection.start_remote(self._transport_for(connection))
-        except ProtocolMismatch as mismatch:
-            self._mismatch_at_startup(mismatch)
-        except Exception as exc:  # ConnectionLost, ForwardError
-            log.warning("could not connect to %s: %s", connection.name, exc)
-            answer = self._ask_before_any_window(
-                _("Could not connect to {name}").format(name=connection.name),
-                _(
-                    "{detail}\n\nTry again, or connect to the Collins service on this computer instead?"
-                ).format(detail=self._connection.last_error or str(exc)),
-                [
-                    ("local", _("Connect to This Computer"), ""),
-                    ("retry", _("Retry"), "suggested"),
-                ],
-            )
-            if answer == "retry":
-                # A fresh transport; start_remote stops the failed one.
-                log.info("retrying the connection to %s", connection.name)
-                self._start_connection(connection)
+        while True:
+            try:
+                # A fresh transport each round; start_remote stops the failed one.
+                self._connection.start_remote(self._transport_for(connection))
+            except ProtocolMismatch as mismatch:
+                self._mismatch_at_startup(mismatch)
                 return
-            if answer != "local":
+            except Exception as exc:  # ConnectionLost, ForwardError
+                log.warning("could not connect to %s: %s", connection.name, exc)
+                answer = self._ask_before_any_window(*quitrules.unreachable_words(
+                    remote_name=connection.name,
+                    detail=self._connection.last_error or str(exc),
+                ))
+            else:
+                return
+            if answer == quitrules.UNREACHABLE_RETRY:
+                log.info("retrying the connection to %s", connection.name)
+                continue
+            if answer != quitrules.UNREACHABLE_LOCAL:
                 log.info("quitting: the remote connection failed")
                 self._connection.stop()  # the forward, if one bound, goes with the client
                 sys.exit(0)
             self._start_connection(connections.LOCAL)
+            return
 
     def _transport_for(self, connection: connections.Connection) -> sshforward.RemoteTransport:
         """The ssh forward for *connection*, its exit landing on the main

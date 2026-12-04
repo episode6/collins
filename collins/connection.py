@@ -617,6 +617,13 @@ class ConnectionManager:
         self._retry()
 
     def _start_blocking(self, wait_s: float) -> None:
+        # A loss can land while the owner's startup dialog runs its own
+        # loop (a forward that died under a failed first connect): the
+        # retry it scheduled, or the start it has in flight, is nobody's
+        # once a blocking connect begins, or its landing would connect a
+        # second time behind this one.
+        self._cancel_pending()
+        self._generation += 1
         self.started_how = ""
         self.path, found = self._find(self.app_id)
         if found != "live":

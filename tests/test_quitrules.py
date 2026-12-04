@@ -128,3 +128,16 @@ def test_mismatch_over_a_forward_never_offers_restart():
     assert "upgrade Collins here" in body and [c[0] for c in choices] == [quitrules.MISMATCH_LOCAL]
     _h, body, choices = quitrules.mismatch_words(remote_name="box", service=None, client=2)
     assert "protocol ?" in body and "restart" not in [c[0] for c in choices]
+
+
+def test_an_unreachable_remote_offers_retry_as_the_default():
+    """A remote the first connect could not reach: *Connect to This
+    Computer*, then *Retry*, the last choice and so the dialog's default;
+    the body carries the forward's own word."""
+    heading, body, choices = quitrules.unreachable_words(
+        remote_name="box", detail="ssh could not connect to box: Permission denied"
+    )
+    assert heading == "Could not connect to box"
+    assert body.startswith("ssh could not connect to box: Permission denied\n\n")
+    assert [c[0] for c in choices] == [quitrules.UNREACHABLE_LOCAL, quitrules.UNREACHABLE_RETRY]
+    assert choices[-1][2] == "suggested"

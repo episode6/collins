@@ -186,3 +186,25 @@ def mismatch_words(*, remote_name: str, service: object, client: int) -> tuple[s
         ).format(name=remote_name, service=shown, client=client)
     choices = [(MISMATCH_LOCAL, _("Connect to This Computer"), "suggested")]
     return heading, body, choices
+
+
+# -- a remote that cannot be reached at launch (`App._start_connection`, §3.24) ---------
+
+UNREACHABLE_LOCAL = "local"  # *Connect to This Computer*
+UNREACHABLE_RETRY = "retry"  # the same connection again, a fresh forward
+
+
+def unreachable_words(*, remote_name: str, detail: str) -> tuple[str, str, list]:
+    """The dialog for a remote the first connect could not reach: the
+    heading, the body (the forward's or the socket's own word, then the
+    question) and the choices as `dialogs.answer_dialog` takes them.
+    *Retry* is last, so it is the default; the dialog's own Cancel quits."""
+    heading = _("Could not connect to {name}").format(name=remote_name)
+    body = _(
+        "{detail}\n\nTry again, or connect to the Collins service on this computer instead?"
+    ).format(detail=detail)
+    choices = [
+        (UNREACHABLE_LOCAL, _("Connect to This Computer"), ""),
+        (UNREACHABLE_RETRY, _("Retry"), "suggested"),
+    ]
+    return heading, body, choices
