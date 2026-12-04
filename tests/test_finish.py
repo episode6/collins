@@ -156,3 +156,51 @@ def test_stop_forgets_every_hold():
     judge.edge("sid")
     judge.stop()
     assert judge.held == {} and not timers.due
+
+
+
+class FakeTranscript:
+    def __init__(self, interim=False):
+        self.latest_turn_interim = interim
+
+
+def test_an_interim_wake_up_is_not_landed_and_moves_the_baseline():
+    """A turn the CLI opened with a background task's interim notification
+    (the task still has work of its own running) is a turn ending, not a
+    run finishing: the ledger counts it and moves on, nothing lands, and
+    the idle repaints after it are duplicates as usual."""
+    session = FakeSession()
+    session.transcript = FakeTranscript(interim=True)
+    session.finish_ledger.arm((1, 1), 100)
+    judge, landed, _timers, _sessions = make(session)
+    session.stamp = (2, 2)
+    judge.edge("sid")
+    assert landed == [] and judge.held == {}
+    assert session.finish_ledger.decide((2, 2), 100) == FINISH_DUPLICATE
+    # The next real turn, opened by anything else, counts again.
+    session.transcript.latest_turn_interim = False
+    session.stamp = (3, 3)
+    judge.edge("sid")
+    assert landed == ["sid"]
+
+
+def test_an_interim_wake_up_held_for_its_read_is_not_landed():
+    session = FakeSession()
+    session.transcript = FakeTranscript(interim=False)
+    session.finish_ledger.arm((1, 1), 100)
+    judge, landed, timers, _sessions = make(session)
+    judge.edge("sid")  # the read hasn't landed: held
+    session.stamp = (2, 2)
+    session.transcript.latest_turn_interim = True
+    judge.transcript_landed(session)
+    assert landed == [] and judge.held == {} and not timers.due
+
+
+def test_an_unarmed_ledger_lands_whatever_the_transcript_says():
+    """Before the first full read the transcript's word is not trusted
+    either way: every edge lands, as before."""
+    session = FakeSession()
+    session.transcript = FakeTranscript(interim=True)
+    judge, landed, _timers, _sessions = make(session)
+    judge.edge("sid")
+    assert landed == ["sid"]

@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-09-07. Full change history: git log for this file.
+# fork. Last modified: 2026-12-04. Full change history: git log for this file.
 
 """Read what a session is doing by tailing its JSONL transcript.
 
@@ -64,6 +64,55 @@ _MODEL_SET = "Set model to"
 _SYNTHETIC_MODEL = "<synthetic>"
 
 
+def _opens_turn(entry: dict) -> bool:
+    """Whether a main-chain ``user`` line opens a turn: a prompt (typed,
+    injected or a task notification), not a tool's result fed back
+    mid-turn."""
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return True
+    if isinstance(content, list):
+        return not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+    return False
+
+
+# What the CLI's task notification says of a background agent that stopped
+# with background work of its own still running (measured 2026-12-04; an
+# older CLI writes the note without `resultEndsInWaitingNote`).
+_INTERIM_NOTE = "background work of its own still running"
+
+
+def _text(entry: dict) -> str:
+    """A ``user`` line's text: its string content, or its text blocks."""
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, list):
+        return " ".join(
+            b.get("text", "") for b in content if isinstance(b, dict) and isinstance(b.get("text"), str)
+        )
+    return content if isinstance(content, str) else ""
+
+
+def _interim_wake_up(entry: dict) -> bool:
+    """Whether a turn-opening ``user`` line is a task notification whose
+    task is still working (see `TranscriptModel.latest_turn_interim`): the
+    line's origin (``origin.kind``, or ``turnOrigin`` beside it) says task
+    notification, and either the CLI's flag or the note says the task is
+    waiting. The note is looked for before the ``<result>`` alone: the result
+    is the background agent's own words, which may quote anything."""
+    origin = entry.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    if kind != "task-notification" and entry.get("turnOrigin") != "task_notification":
+        return False
+    if entry.get("resultEndsInWaitingNote") is True:
+        return True
+    return _INTERIM_NOTE in _text(entry).split("<result>", 1)[0]
+
+
+# The line the CLI writes when the person interrupts a turn, which ends it
+# without a `turn_duration`.
+_INTERRUPTED = "[Request interrupted by user"
+
+
 class TranscriptModel:
     def __init__(self, jsonl_path: str | Path | None) -> None:
         self.path = Path(jsonl_path) if jsonl_path else None
@@ -79,6 +128,11 @@ class TranscriptModel:
         # The finish witnesses (see `stamp`): main-chain turn ends and replies.
         self._turns_ended = 0
         self._replies = 0
+        # Whether a turn is open (an opener seen, its end not yet), and
+        # whether the latest turn is a background task's interim wake-up
+        # (see `latest_turn_interim`).
+        self._turn_open = False
+        self._turn_interim = False
         self._loaded = False  # the file has been read at least once
         self._offset = 0
         self._buf = b""
@@ -95,6 +149,8 @@ class TranscriptModel:
         self._images = {}
         self._turns_ended = 0
         self._replies = 0
+        self._turn_open = False
+        self._turn_interim = False
         self._loaded = False
         self._offset = 0
         self._buf = b""
@@ -134,6 +190,8 @@ class TranscriptModel:
             # "changed" to the finish ledger, the safe direction.
             self._turns_ended = 0
             self._replies = 0
+            self._turn_open = False
+            self._turn_interim = False
             self._offset, self._buf = 0, b""
         if size <= self._offset:
             return False
@@ -219,8 +277,39 @@ class TranscriptModel:
         if kind == "system":
             if entry.get("subtype") == "turn_duration":
                 self._turns_ended += 1
+                self._turn_open = False
         elif kind == "assistant":
             self._replies += 1
+        elif kind == "user" and _opens_turn(entry):
+            if _text(entry).startswith(_INTERRUPTED):
+                self._turn_open = False  # the turn ended, with no record of it
+                return
+            interim = _interim_wake_up(entry)
+            if not self._turn_open:
+                self._turn_interim = interim
+            elif not interim:
+                # A prompt inside an open turn: whatever opened it, this is
+                # the person's (or the CLI's) turn now, and it counts.
+                self._turn_interim = False
+            # An interim notification inside an open turn is no opener: the
+            # turn stays whatever it was, so a real run is never swallowed.
+            self._turn_open = True
+
+    @property
+    def latest_turn_interim(self) -> bool:
+        """Whether the latest turn, ended or still being written, is a
+        background task's interim wake-up: the CLI woke an idle agent with a
+        task notification saying the task stopped while background work of
+        its own still runs (its result "may be interim", the same task
+        notifying again later), and the agent answered. Its turn ending is
+        no run finishing: the finish judge (`service.finish`) does not count
+        it. The mark is the opener's, so a finish edge judged before the
+        turn's end has been read is judged the same. A notification that
+        arrives inside an open turn never sets it, and a turn the person
+        interrupted leaves none open (its end has no `turn_duration`).
+        Read off undocumented fields (rule 4): when they move this is False
+        and every turn counts, as before."""
+        return self._turn_interim
 
     def _record_model(self, entry: dict, message: dict) -> bool:
         """Remember which model wrote this reply. False when it isn't one, or

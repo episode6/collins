@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-02. Full change history: git log for this file.
+fork. Last modified: 2026-12-04. Full change history: git log for this file.
 -->
 
 # Features
@@ -1000,6 +1000,11 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   every finish too. A finish is announced only when the session's own
   transcript records a turn ending; the CLI's idle repaints, which it
   draws every so often after a turn, are not finishes and announce nothing.
+  Nor is the turn a session takes when a background agent it started stops
+  with background work of its own still running: the CLI wakes the idle
+  session to say the result may be interim, the agent answers, and no run
+  has finished. (A notification that arrives while the session is already
+  working changes nothing: that run still counts.)
 - **A command for when nobody is looking.** When no window is attached to the
   service, a `notify_user` call or a finished run (a counted finish, the one
   that would have turned a row green) has no card or desktop notification to

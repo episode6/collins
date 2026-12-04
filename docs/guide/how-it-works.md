@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-30. Full change history: git log for this file.
+fork. Last modified: 2026-12-04. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -325,6 +325,10 @@ progress report — so the repaints the CLI draws on an idle screen every so
 often, which look like output, flag nothing and announce nothing. An edge
 that finds the transcript unchanged is held for a few seconds while the
 file is re-read, in case the record is still being parsed, then dropped.
+A turn the CLI opened on an idle session with a background task's interim
+notification (a background agent stopped with work of its own still
+running, and says its result may be interim) is not a finish either, though
+it writes a turn end.
 Message, bell and update rows survive a restart; the finished-run rows
 don't. The sound itself
 plays through GStreamer when its typelibs are installed, and falls back to

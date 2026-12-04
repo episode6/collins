@@ -455,7 +455,8 @@ edge any "do this when the session is done" feature should ride — but it is
 judged against the session's transcript first (`service/finish.py`
 `FinishJudge`: `activity.FinishLedger` over `TranscriptModel.stamp`; the
 CLI's idle repaints land redraw-inferred edges with the transcript
-unchanged, and those are held, then dropped — see
+unchanged, and those are held, then dropped; a background task's interim
+wake-up turn is counted by the ledger and not landed — see
 `collins-notifications-and-tray`), so ride `_land_finish`'s verdict, never
 the raw tracker edge. A progress
 termprop clear (and a background agent's idle reading) does not land that

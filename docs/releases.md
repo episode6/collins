@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-03. Full change history: git log for this file.
+fork. Last modified: 2026-12-04. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -39,6 +39,12 @@ downloads of each version, see the
 
 ### v0.2.2 — UNRELEASED
 
+- **Fewer false "Finished a run" notifications.** When a background agent
+  stops with background work of its own still running, the CLI wakes the
+  session to say so and the agent answers that it is still waiting. That
+  turn counted as a finished run, so the row went green and, with no
+  window attached, the *Notification command* ran, while nothing had
+  finished. It no longer counts.
 - **No busy pointer after the status icon's Quit.** On GNOME, quitting
   from the status icon's menu left the mouse pointer spinning for fifteen
   seconds after the window had gone: the tray host starts a launch
