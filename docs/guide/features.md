@@ -1001,13 +1001,13 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   transcript records a turn ending; the CLI's idle repaints, which it
   draws every so often after a turn, are not finishes and announce nothing.
   Nor is the turn a session takes when a background agent it started stops
-  with background work of its own still running: the CLI wakes the session
-  to say the result may be interim, the agent says it is still waiting, and
-  no run has finished.
+  with background work of its own still running: the CLI wakes the idle
+  session to say the result may be interim, the agent answers, and no run
+  has finished. (A notification that arrives while the session is already
+  working changes nothing: that run still counts.)
 - **A command for when nobody is looking.** When no window is attached to the
-  service, a `notify_user` call or a finished run (a counted finish that
-  turns a row green; a row already green from a run you haven't looked at
-  sends nothing more) has no card or desktop notification to
+  service, a `notify_user` call or a finished run (a counted finish, the one
+  that would have turned a row green) has no card or desktop notification to
   go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
   to have the service run a program instead, on the service's machine:
   a script around your push service's CLI, a `curl` to ntfy, anything. It

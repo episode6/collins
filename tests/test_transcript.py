@@ -1116,7 +1116,7 @@ def test_an_interim_wake_up_turn_is_marked(tmp_path):
                _task_notification(flag=True), _plain_reply(), _turn_end_line()])
     m = TranscriptModel(p)
     m.update()
-    assert m.stamp == (2, 2) and m.last_turn_interim is True
+    assert m.stamp == (2, 2) and m.latest_turn_interim is True
 
 
 def test_the_note_alone_marks_it_on_an_older_cli(tmp_path):
@@ -1124,7 +1124,7 @@ def test_the_note_alone_marks_it_on_an_older_cli(tmp_path):
     _write(p, [_task_notification(flag=None), _plain_reply(), _turn_end_line()])
     m = TranscriptModel(p)
     m.update()
-    assert m.last_turn_interim is True
+    assert m.latest_turn_interim is True
 
 
 def test_a_final_task_notification_is_a_real_finish(tmp_path):
@@ -1132,7 +1132,7 @@ def test_a_final_task_notification_is_a_real_finish(tmp_path):
     _write(p, [_task_notification(note=False), _plain_reply(), _turn_end_line()])
     m = TranscriptModel(p)
     m.update()
-    assert m.last_turn_interim is False
+    assert m.latest_turn_interim is False
 
 
 def test_tool_results_keep_the_wake_up_turn_and_a_new_prompt_clears_it(tmp_path):
@@ -1140,13 +1140,56 @@ def test_tool_results_keep_the_wake_up_turn_and_a_new_prompt_clears_it(tmp_path)
     _write(p, [_task_notification(flag=True), _plain_reply(), _tool_result(), _plain_reply()])
     m = TranscriptModel(p)
     m.update()
-    assert m.last_turn_interim is False  # the turn hasn't ended yet
+    # The opener's mark, before the turn's end is read: an edge judged now
+    # is judged the same as one after it.
+    assert m.latest_turn_interim is True
     _append(p, [_turn_end_line()])
     m.update()
-    assert m.last_turn_interim is True
+    assert m.latest_turn_interim is True
     _append(p, [_prompt()])
     m.update()
-    assert m.last_turn_interim is False  # a new turn is open
+    assert m.latest_turn_interim is False  # a new turn is open
     _append(p, [_plain_reply(), _turn_end_line()])
     m.update()
-    assert m.last_turn_interim is False
+    assert m.latest_turn_interim is False
+
+
+def test_an_interim_notification_inside_an_open_turn_is_no_opener(tmp_path):
+    """The agent starts a background agent and keeps working; the
+    notification lands mid-turn. The person's run must still count."""
+    p = tmp_path / "s.jsonl"
+    _write(p, [_prompt(), _plain_reply(), _task_notification(flag=True), _plain_reply(), _turn_end_line()])
+    m = TranscriptModel(p)
+    m.update()
+    assert m.latest_turn_interim is False
+
+
+def test_a_prompt_inside_a_wake_up_turn_makes_it_count(tmp_path):
+    p = tmp_path / "s.jsonl"
+    _write(p, [_task_notification(flag=True), _plain_reply(), _prompt("and also"), _plain_reply()])
+    m = TranscriptModel(p)
+    m.update()
+    assert m.latest_turn_interim is False
+
+
+def test_an_interrupted_turn_leaves_no_turn_open(tmp_path):
+    p = tmp_path / "s.jsonl"
+    _write(p, [_prompt(), _plain_reply(), _prompt("[Request interrupted by user]"),
+               _task_notification(flag=True), _plain_reply(), _turn_end_line()])
+    m = TranscriptModel(p)
+    m.update()
+    assert m.latest_turn_interim is True
+
+
+def test_the_note_inside_the_result_is_not_the_cli_s(tmp_path):
+    """A final notification whose result quotes the phrase (a reviewer
+    reading this very code) is a real finish."""
+    line = _task_notification(note=False)
+    line["message"]["content"] = line["message"]["content"].replace(
+        "<result>Not reported yet.", "<result>It matches \"background work of its own still running\"."
+    )
+    p = tmp_path / "s.jsonl"
+    _write(p, [line, _plain_reply(), _turn_end_line()])
+    m = TranscriptModel(p)
+    m.update()
+    assert m.latest_turn_interim is False

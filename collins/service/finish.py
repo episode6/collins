@@ -19,7 +19,7 @@ busy again, which makes the held edge moot.
 
 A finish the ledger counts is still not landed when the turn that ended
 was a background task's interim wake-up (`TranscriptModel.
-last_turn_interim`): the CLI woke the agent to say a background agent
+latest_turn_interim`): the CLI woke the agent to say a background agent
 stopped with work of its own still running, the agent said so and ended
 the turn, and no run finished. The ledger has moved past it all the same,
 so the idle repaints after it are duplicates as usual.
@@ -102,7 +102,7 @@ class FinishJudge:
         if (
             session is not None
             and session.finish_ledger.armed
-            and getattr(transcript, "last_turn_interim", False) is True
+            and getattr(transcript, "latest_turn_interim", False) is True
         ):
             log.info("activity: %s finish not counted (a background task's interim wake-up)", session_id)
             return

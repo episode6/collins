@@ -2712,17 +2712,13 @@ class ServiceCore:
             target = getattr(target, part)
         return getattr(target, parts[-1])(*args, **kwargs)
 
-    def _announce_finished(self, session_id: str, flagged: bool = True) -> None:
+    def _announce_finished(self, session_id: str) -> None:
         """A counted finish, to every subscriber (§3.19): a `notify` event of
         kind ``finished`` (never persisted, as today), which a client's
         delivery runs on — the pull requests re-read, the green announced —
         before the row's unread flag follows it. With no client subscribed
-        it goes to the notify_command instead (§3.13), but only when it
-        newly flags a row (*flagged*, `ServiceActivity._land_finish`): a
-        window announces a finish on its row's green edge alone, so a run
-        finishing again on a row nobody has looked at since is no news
-        there either."""
-        if self.notifications is not None and not self._subscribers and flagged:
+        it goes to the notify_command instead (§3.13)."""
+        if self.notifications is not None and not self._subscribers:
             item = self.store.get_item(session_id) if self.store is not None else None
             self.notifications.sink(
                 notifycenter.KIND_FINISHED,

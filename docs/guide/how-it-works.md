@@ -325,9 +325,10 @@ progress report — so the repaints the CLI draws on an idle screen every so
 often, which look like output, flag nothing and announce nothing. An edge
 that finds the transcript unchanged is held for a few seconds while the
 file is re-read, in case the record is still being parsed, then dropped.
-A turn the CLI opened with a background task's interim notification (a
-background agent stopped with work of its own still running, and says its
-result may be interim) is not a finish either, though it writes a turn end.
+A turn the CLI opened on an idle session with a background task's interim
+notification (a background agent stopped with work of its own still
+running, and says its result may be interim) is not a finish either, though
+it writes a turn end.
 Message, bell and update rows survive a restart; the finished-run rows
 don't. The sound itself
 plays through GStreamer when its typelibs are installed, and falls back to

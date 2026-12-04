@@ -44,9 +44,7 @@ downloads of each version, see the
   session to say so and the agent answers that it is still waiting. That
   turn counted as a finished run, so the row went green and, with no
   window attached, the *Notification command* ran, while nothing had
-  finished. It no longer counts. The notification command also runs only
-  for a finish that turns a row green, as a window announces one: a
-  session that finishes again before you look at it sends nothing more.
+  finished. It no longer counts.
 - **No busy pointer after the status icon's Quit.** On GNOME, quitting
   from the status icon's menu left the mouse pointer spinning for fifteen
   seconds after the window had gone: the tray host starts a launch

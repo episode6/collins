@@ -161,7 +161,7 @@ def test_stop_forgets_every_hold():
 
 class FakeTranscript:
     def __init__(self, interim=False):
-        self.last_turn_interim = interim
+        self.latest_turn_interim = interim
 
 
 def test_an_interim_wake_up_is_not_landed_and_moves_the_baseline():
@@ -178,7 +178,7 @@ def test_an_interim_wake_up_is_not_landed_and_moves_the_baseline():
     assert landed == [] and judge.held == {}
     assert session.finish_ledger.decide((2, 2), 100) == FINISH_DUPLICATE
     # The next real turn, opened by anything else, counts again.
-    session.transcript.last_turn_interim = False
+    session.transcript.latest_turn_interim = False
     session.stamp = (3, 3)
     judge.edge("sid")
     assert landed == ["sid"]
@@ -191,7 +191,7 @@ def test_an_interim_wake_up_held_for_its_read_is_not_landed():
     judge, landed, timers, _sessions = make(session)
     judge.edge("sid")  # the read hasn't landed: held
     session.stamp = (2, 2)
-    session.transcript.last_turn_interim = True
+    session.transcript.latest_turn_interim = True
     judge.transcript_landed(session)
     assert landed == [] and judge.held == {} and not timers.due
 

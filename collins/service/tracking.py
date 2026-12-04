@@ -99,7 +99,7 @@ class ServiceActivity:
         source_remove: Callable[[int], Any] | None = None,
         land: Callable[..., None] | None = None,
         clock: Callable[[], float] | None = None,
-        announce: Callable[[str, bool], None] | None = None,
+        announce: Callable[[str], None] | None = None,
     ) -> None:
         self._records = records
         self.store = store
@@ -390,24 +390,8 @@ class ServiceActivity:
         """A finish that counts: the session's clients re-read its pull
         requests and announce the run, and its rows are flagged unread —
         the way MainWindow._land_finish always did it, exemptions
-        included. The announcement says whether the finish newly flags a
-        row (`flagged`): a window announces a run only on its row's green
-        edge, and the no-client sink follows it (`ServiceCore.
-        _announce_finished`). A session with no row to judge by (a
-        placeholder, a core with no store) counts as newly flagged."""
+        included."""
         busy = self.tracker.busy()
-        rows = self._rows(session_id)
-        # A row whose conversation still runs under another of its ids
-        # hasn't finished; a detaching session's parting progress-clear is
-        # a handoff, not a turn; a detached row with no tab keeps its
-        # status's line.
-        to_flag = [
-            row_id
-            for row_id in rows
-            if not self._chain(row_id) & busy
-            and not self._detaching(row_id)
-            and not self._detached_without_tab(row_id)
-        ]
         if not (self._chain(session_id) & busy or self._detaching_now(session_id)):
             # Every subscriber hears the finish (a `notify` of kind finished,
             # never persisted): the delivery and the PR refresh run there.
@@ -415,14 +399,17 @@ class ServiceActivity:
             if record is not None:
                 record.send({"finished": True})
             if self._announce is not None:
-                flagged = not rows or any(not self._unread(row_id) for row_id in to_flag)
-                self._announce(session_id, flagged)
-        for row_id in to_flag:
+                self._announce(session_id)
+        for row_id in self._rows(session_id):
+            # A row whose conversation still runs under another of its ids
+            # hasn't finished; a detaching session's parting progress-clear
+            # is a handoff, not a turn; a detached row with no tab keeps
+            # its status's line.
+            if self._chain(row_id) & busy:
+                continue
+            if self._detaching(row_id) or self._detached_without_tab(row_id):
+                continue
             self.store.set_unread(row_id, True)
-
-    def _unread(self, row_id: str) -> bool:
-        item = self.store.get_item(row_id) if self.store is not None else None
-        return bool(item is not None and item.unread)
 
     def transcript_landed(self, record) -> None:
         """A transcript read landed: a held finish is judged again."""

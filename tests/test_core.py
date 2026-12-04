@@ -2980,10 +2980,6 @@ def test_a_counted_finish_runs_the_notify_command_only_with_no_client(
         assert any(e.get("kind") == "finished" for e in ends.of("notify"))
         client.close()
         assert core._subscribers == []
-        # A finish that flagged no row afresh (it was unread already) is
-        # no news to a window, so none to the command either.
-        core._announce_finished(ids["alpha1"], False)
-        assert runs == []
         core._announce_finished(ids["alpha1"])
         ((template, env),) = runs
         assert template == "notify-me --flag"

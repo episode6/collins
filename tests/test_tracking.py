@@ -148,12 +148,6 @@ class FakeState:
 def make(*records, store=None, state=None, settings=None, clock=None):
     timers = Timers()
     announced = []
-    flagged = []
-
-    def announce(session_id, newly_flagged):
-        announced.append(session_id)
-        flagged.append(newly_flagged)
-
     activity = ServiceActivity(
         records=lambda: list(records),
         store=store,
@@ -162,10 +156,9 @@ def make(*records, store=None, state=None, settings=None, clock=None):
         timeout_add=timers.add,
         source_remove=timers.remove,
         land=lambda fn, *args: fn(*args),
-        announce=announce,
+        announce=announced.append,
         **({"clock": clock} if clock is not None else {}),
     )
-    activity.flagged = flagged  # the announcements' `flagged`, in order
     return activity, timers, announced
 
 
@@ -233,27 +226,6 @@ def test_a_bound_sessions_finish_is_the_judges_alone():
     expire(*args)
     assert record.sent.count({"finished": True}) == 1
     assert store.items[SID].unread is False and announced == [SID]
-
-
-def test_the_announcement_says_whether_the_finish_newly_flagged_a_row():
-    """The no-client sink follows a window's green edge: a finish on a row
-    nobody has looked at since the last one is announced with `flagged`
-    false."""
-    store, state = FakeStore(SID), FakeState()
-    session = FakeSession("s-1", SID)
-    record = FakeRecord(session)
-    activity, _timers, announced = make(record, store=store, state=state)
-    activity.tracker.mark(SID)
-    activity.tracker.finish(SID)
-    assert announced == [SID] and activity.flagged == [True]
-    assert store.items[SID].unread is True
-    activity.tracker.mark(SID)
-    activity.tracker.finish(SID)
-    assert announced == [SID, SID] and activity.flagged == [True, False]
-    store.items[SID].unread = False  # the person looked
-    activity.tracker.mark(SID)
-    activity.tracker.finish(SID)
-    assert activity.flagged == [True, False, True]
 
 
 def test_the_cli_leaving_closes_the_hint_and_finishes_with_the_clears_grace():
