@@ -33,8 +33,9 @@ tool with no client attached. The command sink for when no client is
 attached is `notify_command` (the sink, below).
 
 **The sink.** `notify_command` (a service setting, default empty) is an
-argv template run for a `notify_user` call and for a counted finish when
-no client is subscribed (`has_clients`, the core's subscriber list),
+argv template run for a `notify_user` call and for a counted finish that
+newly flags a row (`ServiceCore._announce_finished`) when no client is
+subscribed (`has_clients`, the core's subscriber list),
 with `COLLINS_NOTIFY_KIND`, `_TITLE`, `_BODY`, `_SESSION` and `_PROJECT`
 in its environment, `stdin=DEVNULL` and a 10 s timeout. The template is
 split with `shlex.split` and run as an argv, never through a shell, and

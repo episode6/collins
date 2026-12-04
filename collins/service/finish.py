@@ -17,6 +17,13 @@ re-reads its file, delivered the moment a read lands with the stamp
 advanced, and dropped when the window runs out — or when the session goes
 busy again, which makes the held edge moot.
 
+A finish the ledger counts is still not landed when the turn that ended
+was a background task's interim wake-up (`TranscriptModel.
+last_turn_interim`): the CLI woke the agent to say a background agent
+stopped with work of its own still running, the agent said so and ended
+the turn, and no run finished. The ledger has moved past it all the same,
+so the idle repaints after it are duplicates as usual.
+
 GLib only through the injected timers; nothing here imports GTK.
 """
 
@@ -83,9 +90,23 @@ class FinishJudge:
         if session_id in self.held:
             return
         if self.judge(session_id) == FINISH:
-            self._land(session_id)
+            self._deliver(session_id)
         else:
             self.hold(session_id)
+
+    def _deliver(self, session_id: str) -> None:
+        """Land a finish the ledger counted, unless the turn that ended was
+        an interim wake-up (see the module docstring)."""
+        session = self._session_for(session_id)
+        transcript = getattr(session, "transcript", None) if session is not None else None
+        if (
+            session is not None
+            and session.finish_ledger.armed
+            and getattr(transcript, "last_turn_interim", False) is True
+        ):
+            log.info("activity: %s finish not counted (a background task's interim wake-up)", session_id)
+            return
+        self._land(session_id)
 
     def hold(self, session_id: str) -> None:
         """The transcript hasn't moved since the last counted finish — but it
@@ -109,7 +130,7 @@ class FinishJudge:
             return False  # the session went away under the hold
         if self.judge(session_id, final=True) == FINISH:
             log.debug("activity: %s finish confirmed", session_id)
-            self._land(session_id)
+            self._deliver(session_id)
         else:
             log.debug("activity: %s finish ignored (transcript unchanged)", session_id)
         return False
@@ -125,7 +146,7 @@ class FinishJudge:
                 continue
             self.drop(session_id)
             log.debug("activity: %s finish confirmed", session_id)
-            self._land(session_id)
+            self._deliver(session_id)
 
     def drop(self, session_id: str) -> None:
         """Forget a held edge (the session went busy again, or away)."""

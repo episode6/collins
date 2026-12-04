@@ -56,7 +56,11 @@ when the setting is non-empty and `has_clients()` is false (the core
 passes `lambda: bool(self._subscribers)`; a bare instance uses its own
 subscribers). Two producers call it: `SessionTools._headless_notify_user`
 (kind `message`, the agent's text as the body) and
-`ServiceCore._announce_finished` when `_subscribers` is empty (kind
+`ServiceCore._announce_finished` when `_subscribers` is empty and the
+finish newly flagged a row (`flagged`, computed by
+`ServiceActivity._land_finish` before it sets unread: the window's own
+announcement rides the green edge alone, so a repeat finish on a row still
+unread runs nothing; a session with no row counts as flagged) (kind
 `finished`, body `Finished a run`, the item's name and project). The
 run (`run_command`) is `shlex.split` and a `Popen` argv, **never a
 shell and never expanded** (the values are in the environment only:
@@ -123,7 +127,14 @@ the service confirms it early (`transcript_landed`), a new busy edge drops
 it, the window running out drops it with `finish ignored (transcript
 unchanged)` in the debug log). The final verdict also takes the file's size
 as a second witness: growth the parser didn't understand still counts, so a
-CLI that stops writing the record can't silence a session. Unarmed sessions
+CLI that stops writing the record can't silence a session. A finish the
+ledger counts is still not landed when `TranscriptModel.last_turn_interim`
+says the turn that ended was a background task's interim wake-up
+(`FinishJudge._deliver`): its opening user line has `origin.kind:
+"task-notification"` and either `resultEndsInWaitingNote: true` or the note
+"background work of its own still running" (an older CLI writes the note
+alone; measured 2026-12-04). The ledger's baseline has moved past it, so the
+repaints after it stay duplicates. Unarmed sessions
 (fresh spawn before the resolver binds, an attach whose file is still
 loading, transcript saving off) pass every edge, logged once at INFO; a
 session with no row yet hears its edge as a `finished` field of its

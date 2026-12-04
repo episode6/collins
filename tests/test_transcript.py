@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-09-07. Full change history: git log for this file.
+# fork. Last modified: 2026-12-04. Full change history: git log for this file.
 
 import json
 
@@ -1058,3 +1058,95 @@ def test_truncation_zeroes_the_stamp_then_recounts(tmp_path):
     m.update()
     assert m.stamp == (0, 1)
     assert m.loaded is True
+
+
+
+def _task_notification(note=True, flag=None):
+    content = (
+        "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n"
+        "<summary>Agent \"Review\" is waiting on its own background work</summary>\n"
+    )
+    if note:
+        content += (
+            "<note>This agent stopped with background work of its own still running. It may "
+            "resume on its own when that work completes or reports, and the same task-id "
+            "notifies again if it does; the result below may be interim.</note>\n"
+        )
+    content += "<result>Not reported yet.</result>\n</task-notification>"
+    line = {
+        "type": "user",
+        "isSidechain": False,
+        "message": {"role": "user", "content": content},
+        "origin": {"kind": "task-notification", "producer": "session-task"},
+        "promptSource": "system",
+        "turnOrigin": "task_notification",
+    }
+    if flag is not None:
+        line["resultEndsInWaitingNote"] = flag
+    return line
+
+
+def _prompt(text="go on"):
+    return {"type": "user", "isSidechain": False, "message": {"role": "user", "content": text}}
+
+
+def _tool_result():
+    return {
+        "type": "user",
+        "isSidechain": False,
+        "message": {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}],
+        },
+    }
+
+
+def _append(p, lines):
+    with p.open("a", encoding="utf-8") as fh:
+        for line in lines:
+            fh.write(json.dumps(line) + "\n")
+
+
+def test_an_interim_wake_up_turn_is_marked(tmp_path):
+    """Measured 2026-12-04: a background agent that stops with work of its
+    own still running wakes its session with a task notification saying
+    so; the agent answers and ends the turn."""
+    p = tmp_path / "s.jsonl"
+    _write(p, [_prompt(), _plain_reply(), _turn_end_line(),
+               _task_notification(flag=True), _plain_reply(), _turn_end_line()])
+    m = TranscriptModel(p)
+    m.update()
+    assert m.stamp == (2, 2) and m.last_turn_interim is True
+
+
+def test_the_note_alone_marks_it_on_an_older_cli(tmp_path):
+    p = tmp_path / "s.jsonl"
+    _write(p, [_task_notification(flag=None), _plain_reply(), _turn_end_line()])
+    m = TranscriptModel(p)
+    m.update()
+    assert m.last_turn_interim is True
+
+
+def test_a_final_task_notification_is_a_real_finish(tmp_path):
+    p = tmp_path / "s.jsonl"
+    _write(p, [_task_notification(note=False), _plain_reply(), _turn_end_line()])
+    m = TranscriptModel(p)
+    m.update()
+    assert m.last_turn_interim is False
+
+
+def test_tool_results_keep_the_wake_up_turn_and_a_new_prompt_clears_it(tmp_path):
+    p = tmp_path / "s.jsonl"
+    _write(p, [_task_notification(flag=True), _plain_reply(), _tool_result(), _plain_reply()])
+    m = TranscriptModel(p)
+    m.update()
+    assert m.last_turn_interim is False  # the turn hasn't ended yet
+    _append(p, [_turn_end_line()])
+    m.update()
+    assert m.last_turn_interim is True
+    _append(p, [_prompt()])
+    m.update()
+    assert m.last_turn_interim is False  # a new turn is open
+    _append(p, [_plain_reply(), _turn_end_line()])
+    m.update()
+    assert m.last_turn_interim is False

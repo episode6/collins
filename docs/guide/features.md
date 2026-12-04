@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-02. Full change history: git log for this file.
+fork. Last modified: 2026-12-04. Full change history: git log for this file.
 -->
 
 # Features
@@ -1000,9 +1000,14 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   every finish too. A finish is announced only when the session's own
   transcript records a turn ending; the CLI's idle repaints, which it
   draws every so often after a turn, are not finishes and announce nothing.
+  Nor is the turn a session takes when a background agent it started stops
+  with background work of its own still running: the CLI wakes the session
+  to say the result may be interim, the agent says it is still waiting, and
+  no run has finished.
 - **A command for when nobody is looking.** When no window is attached to the
-  service, a `notify_user` call or a finished run (a counted finish, the one
-  that would have turned a row green) has no card or desktop notification to
+  service, a `notify_user` call or a finished run (a counted finish that
+  turns a row green; a row already green from a run you haven't looked at
+  sends nothing more) has no card or desktop notification to
   go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
   to have the service run a program instead, on the service's machine:
   a script around your push service's CLI, a `curl` to ntfy, anything. It
