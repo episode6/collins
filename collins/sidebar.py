@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-15. Full change history: git log for this file.
+# fork. Last modified: 2026-12-04. Full change history: git log for this file.
 
 """Session sidebar: search, project accordion, favorites, selection mode.
 
@@ -771,24 +771,15 @@ class SessionRow(Gtk.ListBoxRow):
         )
         self._detach_btn = detach_btn
 
-        # Archived rows are only listed while "Show archived sessions" is on,
-        # and toggling rebuilds the list, so the icon never goes stale.
-        archived = sidebar.store.state.is_archived(item.session_id)
-        archive_btn = Gtk.Button(
-            icon_name="unarchive-symbolic" if archived else "archive-symbolic",
-            valign=Gtk.Align.CENTER,
-        )
+        # Archive, or Restore for a row listed by "Show archived sessions".
+        # Its face is read off the live state (_sync_archive_btn) each time
+        # the pointer enters the row: a restore or an archive with that
+        # switch on leaves the row in place, with no rebuild to redraw it.
+        archive_btn = Gtk.Button(valign=Gtk.Align.CENTER)
         archive_btn.add_css_class("flat")
-        archive_btn.set_tooltip_text(_("Restore session") if archived else _("Archive session"))
-        archive_btn.connect(
-            "clicked",
-            lambda *_: self.activate_action("win.archive-session", GLib.Variant("s", item.session_id)),
-        )
-        # A row a /bg fork replaced isn't archived — it's out of sight because
-        # the fork's row stands in for it — so neither archiving nor restoring
-        # it would change anything the user can see. No button.
-        archive_btn.set_visible(sidebar.store.forward_state(item.session) != "moved")
+        archive_btn.connect("clicked", self._on_archive_clicked)
         self._archive_btn = archive_btn
+        self._sync_archive_btn()
         # Timeout for the ghost-out's second phase (see begin_archiving).
         self._archive_collapse: int | None = None
 
@@ -1125,6 +1116,7 @@ class SessionRow(Gtk.ListBoxRow):
         target.activate()
 
     def _on_hover_enter(self, *_args) -> None:
+        self._sync_archive_btn()
         self._action_stack.set_visible_child_name("hover")
 
     def _on_hover_leave(self, *_args) -> None:
@@ -1170,6 +1162,32 @@ class SessionRow(Gtk.ListBoxRow):
             pr_hub.disconnect(self._hub_session_handler)
             self._hub_session_handler = None
         Gtk.ListBoxRow.do_unroot(self)
+
+    def _sync_archive_btn(self) -> None:
+        """Give the archive button the face the session's live state asks for.
+
+        A row a /bg fork replaced isn't archived — it's out of sight because
+        the fork's row stands in for it — so neither archiving nor restoring
+        it would change anything the user can see: no button.
+        """
+        sidebar = self._sidebar
+        archived = sidebar.store.state.is_archived(self.item.session_id)
+        btn = self._archive_btn
+        btn.set_icon_name("unarchive-symbolic" if archived else "archive-symbolic")
+        btn.set_tooltip_text(_("Restore session") if archived else _("Archive session"))
+        btn.set_visible(sidebar.store.forward_state(self.item.session) != "moved")
+
+    def _on_archive_clicked(self, button: Gtk.Button) -> None:
+        # Read before the toggle: the store's mirror flips the state at once.
+        restoring = self._sidebar.store.state.is_archived(self.item.session_id)
+        self.activate_action("win.archive-session", GLib.Variant("s", self.item.session_id))
+        # Restoring leaves the row where it is (it was listed because
+        # "Show archived sessions" is on, and it is still in its group once
+        # restored), so nothing else on screen says the click landed: the
+        # button goes, and the next hover brings it back as Archive (or as
+        # Restore again, if the service refused).
+        if restoring:
+            button.set_visible(False)
 
     def _on_sensitive_changed(self, item: SessionItem, _pspec) -> None:
         self.set_sensitive(not (item.syncing or item.backgrounding))

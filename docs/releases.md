@@ -39,6 +39,11 @@ downloads of each version, see the
 
 ### v0.2.2 — UNRELEASED
 
+- **Restoring an archived session shows it.** With *Show archived
+  sessions* on, the row's **Restore session** button now hides as soon as
+  it is clicked, and comes back as **Archive** the next time the pointer
+  is over the row; before, the row stayed exactly as it was and the
+  restore looked like it had done nothing.
 - **Retry a remote connection at launch.** When the connection Collins
   opens with cannot be reached, the dialog that offers this computer
   instead now has a **Retry** button too: it tries the same connection
