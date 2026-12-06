@@ -1241,7 +1241,9 @@ The `Session` is the service's (spec §3.19). The pieces:
   else a fresh one; `repaint`: a resize of one row and back,
   `REPAINT_STEP_MS` apart), builds a `SessionRecord` over an agent's
   (`adopt_session`, `Session.adopt`: nothing typed, the transcript found
-  by the id, running when the CLI owns the terminal) and drops the rows
+  by the id and tailed with `set_transcript_path` as a spawn's is, since
+  the constructor's `jsonl_path` only aims the parser and starts no
+  monitor, poll or read; running when the CLI owns the terminal) and drops the rows
   the keeper has no pty for. A kept child's exit is the master's EOF plus
   the keeper's `reap` (`_reap_kept`, a timer while it lives on) and the
   kept poll of its `list` (`KEPT_POLL_MS`) for a child that died with its
