@@ -174,8 +174,11 @@ appstreamcli validate --no-net --override releases-not-in-order=info \
 # docs/releases.md. Dates are the release branch's cut date, like
 # debian/changelog's.
 %changelog
-* Thu Dec 03 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.2-1
-- Next release, in development.
+* Sun Dec 06 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.2-1
+- Retry for a remote connection that fails at launch; a restored
+  session's Restore button hides at once. Fixes false finishes from a
+  background agent's interim wake-up and a busy pointer after the
+  status icon's Quit.
 
 * Thu Dec 03 2026 Geoff Hackett <ghackett@episode6.com> - 0.2.1-1
 - start_session works with no window open, and sessions are told they run

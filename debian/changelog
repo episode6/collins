@@ -1,8 +1,14 @@
 collins (0.2.2) UNRELEASED; urgency=medium
 
-  * Next release, in development.
+  * The dialog shown when the connection Collins opens with cannot be
+    reached has a Retry button beside "use this computer".
+  * Restoring an archived session hides its Restore button at once, so
+    the click visibly took.
+  * Fixes: a background agent's interim "still waiting" turn no longer
+    counts as a finished run (no green row, no notification command);
+    the status icon's Quit no longer leaves a busy pointer on GNOME.
 
- -- Geoff Hackett <ghackett@episode6.com>  Thu, 03 Dec 2026 12:00:00 -0500
+ -- Geoff Hackett <ghackett@episode6.com>  Sun, 06 Dec 2026 12:00:00 -0500
 
 collins (0.2.1) UNRELEASED; urgency=medium
 
