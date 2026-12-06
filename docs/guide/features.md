@@ -435,7 +435,9 @@ Enter opens, Esc closes.
   `scripts/install-service.sh` carries the commit it was installed from. When
   the window and the service share a version but run different commits (or
   one had uncommitted changes and the other didn't), the banner names both
-  builds.
+  builds, and says to restart the service or reopen the window. Two trees
+  with uncommitted changes on the same commit look the same to it, whatever
+  the changes.
 - The window title names the focused session, and the sidebar is
   **resizable**, its width remembered. The next launch reopens the tabs
   that were open when Collins quit; with none, it opens with no session —

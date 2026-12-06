@@ -73,6 +73,6 @@ def test_a_version_difference_outranks_the_builds():
 def test_the_build_words_name_short_builds():
     words = banner_words(BUILD_DIFFERENT, "0.2.3", "0.2.3", service_build=A, window_build=B + ".dirty")
     assert "aaaaaaaaa" in words and "bbbbbbbbb.dirty" in words and A not in words
-    assert "Restart" in words
+    assert "Restart" in words and "reopen" in words
     remote = banner_words(BUILD_DIFFERENT, "0.2.3", "0.2.3", remote="box", service_build=A, window_build=B)
     assert "box" in remote and "aaaaaaaaa" in remote and "Restart" not in remote

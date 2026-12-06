@@ -1152,7 +1152,7 @@ _TABLE: tuple[MessageType, ...] = (
                 # Which exact build the server runs, opaque (a commit, say),
                 # for a client to say that two builds of one version differ.
                 # Nothing may be gated on it either.
-                "build": _s(BUILD_MAX),
+                "build": _s(BUILD_MAX, low=1),
                 "caps": Field(K_LIST, high=CAPS_MAX, item=Field(K_STR, high=64, pattern=_CAP_RE)),
                 "local_proof": Field(
                     K_OBJ,

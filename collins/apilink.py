@@ -259,8 +259,9 @@ def collins_service_version() -> str | None:
 def collins_service_build() -> str | None:
     """The `build` of the last hello, under the same rules as
     `collins_service_version`: a Collins service's alone, bounded, None
-    otherwise. Only a debug service sends one (its commit, `buildinfo`),
-    for the version banner's `BUILD_DIFFERENT`."""
+    otherwise. A service that knows its commit sends one (a debug checkout,
+    or an install-service.sh install's stamp: `buildinfo.own_build`), for
+    the version banner's `BUILD_DIFFERENT`."""
     if implementation() != protocol.IMPLEMENTATION:
         return None
     hello = getattr(_current, "hello", None)

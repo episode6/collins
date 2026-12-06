@@ -19,9 +19,12 @@ A build from source is one version across many commits, so a service
 that knows its commit (a debug checkout, or an `install-service.sh`
 install's stamp: `buildinfo.own_build`) sends it as the hello's `build`,
 and a window that knows its own compares the two (`BUILD_DIFFERENT`) when
-the versions agree. On this machine **Restart service** starts the
-service again from the window's checkout, which is what `start-debug`
-points it at; a remote's is only named, like its version.
+the versions agree. Builds have no order, so the banner cannot tell which
+side is behind: on this machine it names both ways out (restart the
+service, which reads its checkout or install again; or quit and reopen
+the window), with **Restart service** for the first; a remote's builds
+are only named, like its version. Two dirty trees of one commit compare
+equal whatever their edits: the build says a tree had changes, not which.
 """
 
 from __future__ import annotations
@@ -35,8 +38,10 @@ SERVICE_OLDER = "service-older"  # a restart of the service picks up the install
 WINDOW_OLDER = "window-older"  # this window is the stale one: quit and reopen it
 DIFFERENT = "different"  # the two differ in a way that orders neither first
 BUILD_DIFFERENT = "build-different"  # one version, two builds from source (commits)
-# The verdicts a restart of this machine's service puts right: the
-# installed build, or the window's checkout under start-debug.
+# The verdicts *Restart service* is offered for on this machine: an older
+# service, which a restart moves to the installed build, and two builds,
+# which have no order, so a restart is one of the two ways out (the words
+# name the other, reopening the window).
 RESTART_HELPS = frozenset({SERVICE_OLDER, BUILD_DIFFERENT})
 
 # What `collins.__version__` ships: a release, or its `.devN` snapshot.
@@ -97,7 +102,7 @@ def banner_words(
             return _("The service on {name} runs build {service}; this window runs {window}.").format(
                 name=remote, service=short(service_build), window=short(window_build))
         return _("The service runs build {service}; this window runs {window}. "
-                 "Restart it to run this window's code.").format(
+                 "Restart the service, or quit and reopen Collins, to bring them together.").format(
             service=short(service_build), window=short(window_build))
     if remote:
         return _("The service on {name} runs Collins {service}; this window runs {window}.").format(

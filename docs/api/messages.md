@@ -337,7 +337,7 @@ Family: `core` · Level 0
 | `service_id` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | required |
 | `host` | string, at most 255 characters | optional |
 | `implementation` | string, at most 64 characters | optional |
-| `build` | string, at most 80 characters | optional |
+| `build` | string, 1–80 characters | optional |
 | `caps` | list of at most 64 items of: string, at most 64 characters, matching `[a-z][a-z0-9_.-]{0,63}` | optional |
 | `local_proof` | object (fields below) | optional |
 | `local_proof.path` | absolute path, at most 4,096 characters, no NUL | required |

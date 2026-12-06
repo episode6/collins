@@ -702,8 +702,9 @@ class ApiServer:
         self.debug = debug
         self.on_restart = on_restart
         self.version = version
-        # The debug build's commit (`buildinfo.BuildInfo.ident`), sent as
-        # the hello's `build`; None for every other service, which sends none.
+        # The commit this service runs (`buildinfo.own_build`: a debug
+        # checkout's, or an install-service.sh install's stamp), sent as the
+        # hello's `build`; None for a package, which sends none.
         self.build = build
         self.path = socket_path(app_id)
         self.proof_file = proof_path(app_id)

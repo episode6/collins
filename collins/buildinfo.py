@@ -105,10 +105,23 @@ def captured() -> BuildInfo | None:
     return _captured
 
 
+# The stamp as this process first read it: a reinstall rewrites the file
+# under a running window, which still runs the build it was loaded from.
+_UNREAD = object()
+_stamp: object = _UNREAD
+
+
 def stamped() -> str | None:
     """The build `install-service.sh` stamped into this install, or None
     (no stamp, as in every package but that script's, or one that does
-    not have the stamp's shape)."""
+    not have the stamp's shape). Read once per process (`_stamp`)."""
+    global _stamp
+    if _stamp is _UNREAD:
+        _stamp = _read_stamp()
+    return _stamp  # type: ignore[return-value]
+
+
+def _read_stamp() -> str | None:
     try:
         with open(STAMP, "rb") as handle:
             text = handle.read(128).decode("ascii", "replace").strip()
@@ -135,6 +148,10 @@ def short(build: str) -> str:
 
 
 def _read(root: Path) -> BuildInfo | None:
+    # The package's own checkout, never a repository it merely sits in (an
+    # install under a home directory kept in git). A worktree's .git is a file.
+    if not (root / ".git").exists():
+        return None
     git = shutil.which("git")
     if git is None:
         return None

@@ -154,7 +154,8 @@ DEVICE = frozenset(
         "buildinfo:_read:shutil.which",
         "buildinfo:_read:subprocess.run",
         # and the stamp scripts/install-service.sh put in the installed package
-        "buildinfo:stamped:open",
+        "buildinfo:_read_stamp:open",
+        "buildinfo:_read:Path.exists",  # only the package's own checkout
         # -- the service's process, which this device finds and starts (§3.10,
         # §3.20): its pid, its launcher, the user unit ----------------------------------
         "connection:pid_is_alive:open",

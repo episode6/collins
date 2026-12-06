@@ -87,7 +87,7 @@ oldest it speaks, its package version, its id, its hostname, its product
 name (`implementation`, optional: for a log line or a settings row, and never
 a reason to behave differently), the capabilities it offers (`caps`) and where
 its local proof is. A server built from source may add `build` (optional,
-opaque: a commit, say), which tells two builds of one `version` apart. A client
+non-empty, opaque: a commit, say), which tells two builds of one `version` apart. A client
 may show that the two differ and must not behave differently because of it.
 
 ```json

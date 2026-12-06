@@ -134,6 +134,7 @@ def stamp(tmp_path, monkeypatch):
     path = tmp_path / "build-stamp"
     monkeypatch.setattr(buildinfo, "STAMP", path)
     monkeypatch.setattr(buildinfo, "_captured", None)
+    monkeypatch.setattr(buildinfo, "_stamp", buildinfo._UNREAD)
     return path
 
 
@@ -153,6 +154,21 @@ def test_a_stamp_of_the_right_shape_is_the_installs_build(stamp, text):
 def test_a_stamp_of_another_shape_is_dropped(stamp, text):
     stamp.write_text(text)
     assert buildinfo.stamped() is None
+
+
+def test_the_stamp_is_read_once_per_process(stamp):
+    """A reinstall rewrites the stamp under a running window, which still
+    runs the build it was loaded from."""
+    stamp.write_text(FULL)
+    assert buildinfo.own_build() == FULL
+    stamp.write_text("f" * 40)
+    assert buildinfo.own_build() == FULL
+
+
+def test_a_directory_inside_another_repository_is_no_checkout(repo):
+    inner = repo / "site-packages"
+    inner.mkdir()
+    assert _read(inner) is None
 
 
 def test_the_checkouts_build_wins_over_a_stamp(stamp, monkeypatch):

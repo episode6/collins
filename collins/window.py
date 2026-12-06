@@ -1146,9 +1146,10 @@ class MainWindow(Adw.ApplicationWindow):
         stands (reconnecting, a restart pending, a remote that speaks
         another protocol): `_sync_service_banner` calls this on every
         change. On this machine's service the button is *Restart service*
-        when the service is the older one, or a debug service runs another
-        commit than this window (`buildinfo.own_build`), and a restart is
-        served; on a
+        when the service is the older one, or the two run different commits
+        of one version (`buildinfo.own_build`: a debug checkout, an
+        install-service.sh stamp; the words name reopening the window too,
+        since builds have no order), and a restart is served; on a
         remote, where neither a restart nor a reopen changes a version, the
         words only name both and the button dismisses the pair."""
         banner = getattr(self, "version_banner", None)
