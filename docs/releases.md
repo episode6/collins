@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-04. Full change history: git log for this file.
+fork. Last modified: 2026-12-06. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -37,7 +37,9 @@ downloads of each version, see the
 
 ## Changelog
 
-### v0.2.2 — UNRELEASED
+### v0.2.3 — UNRELEASED
+
+### v0.2.2 — 2026-12-06
 
 - **Restoring an archived session shows it.** With *Show archived
   sessions* on, the row's **Restore session** button now hides as soon as
