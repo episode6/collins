@@ -146,9 +146,19 @@ def test_hello_answers_the_services_facts(served):
     assert reply["implementation"] == "collins-service"
     assert reply["local_proof"] == {"path": server.proof_file, "length": 32}
     assert reply["service_id"] and reply["version"]
+    assert "build" not in reply  # a service that knows no build names none
     assert "client-1" in server.clients and server.clients["client-1"].device == "laptop"
     client.close()
     assert pump(2, lambda: "client-1" not in server.clients)
+
+
+def test_hello_names_the_build_the_service_knows(served):
+    server, path = served
+    server.build = "a" * 40 + ".dirty"
+    client = Raw(path)
+    reply = client.hello()
+    assert reply["ok"] and reply["build"] == "a" * 40 + ".dirty"
+    client.close()
 
 
 def test_a_client_outside_the_window_is_refused_and_closed(served):

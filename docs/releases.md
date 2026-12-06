@@ -39,6 +39,12 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **The version banner tells builds apart.** A debug window and a debug
+  service each name the commit they run, and a service installed with
+  `scripts/install-service.sh` names the commit it was installed from, so
+  the orange banner also appears when the two share a version but run
+  different code.
+
 - **A banner for mismatched versions.** When the window and the Collins
   service run different versions (after a package upgrade, until each
   restarts), an orange banner across the top of the window says which is

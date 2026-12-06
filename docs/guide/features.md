@@ -429,7 +429,13 @@ Enter opens, Esc closes.
   leaves until each restarts. When the service is the older one it offers
   **Restart service**; when the window is, quit and reopen Collins. On a
   remote connection the two are two machines' installs, so the banner only
-  names both versions, with **Dismiss**.
+  names both versions, with **Dismiss**. Builds from source say which commit
+  they run as well: a debug window (`./start-debug`) and a debug service each
+  read their checkout's commit, and a service installed with
+  `scripts/install-service.sh` carries the commit it was installed from. When
+  the window and the service share a version but run different commits (or
+  one had uncommitted changes and the other didn't), the banner names both
+  builds.
 - The window title names the focused session, and the sidebar is
   **resizable**, its width remembered. The next launch reopens the tabs
   that were open when Collins quit; with none, it opens with no session —

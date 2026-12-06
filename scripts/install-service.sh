@@ -90,6 +90,22 @@ stop_services
 # Both are build output, ignored by git.
 rm -rf "$ROOT/build" "$ROOT/collins.egg-info"
 
+# The commit being installed (full, with .dirty for uncommitted changes),
+# stamped into the package: a pipx install has no checkout to ask, and the
+# service names it in its hello so a window can tell two builds of one
+# version apart (collins/buildinfo.py). Gitignored, and gone from the
+# checkout again however this script ends.
+STAMP="$ROOT/collins/build-stamp"
+rm -f "$STAMP"
+if COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)"; then
+  if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
+    COMMIT="$COMMIT.dirty"
+  fi
+  printf '%s\n' "$COMMIT" >"$STAMP"
+  trap 'rm -f "$STAMP"' EXIT
+  say "stamping build $COMMIT"
+fi
+
 say "installing $ROOT"
 pipx install --force --system-site-packages "$ROOT"
 

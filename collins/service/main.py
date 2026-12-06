@@ -79,7 +79,7 @@ from dataclasses import dataclass, field
 
 from gi.repository import GLib
 
-from .. import APP_ID, __version__, desktopentry, i18n, providers, sshagent
+from .. import APP_ID, __version__, buildinfo, desktopentry, i18n, is_debug_app_id, providers, sshagent
 from ..api import server as api_server
 from . import keeper as keeper_mod
 from . import units
@@ -721,6 +721,7 @@ class Service:
             app_id,
             debug=os.environ.get("COLLINS_DEBUG_API") == "1",
             on_restart=self._on_restart,
+            build=_service_build(app_id),
         )
         self.loop = GLib.MainLoop()
         self.stopping = False
@@ -932,6 +933,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--foreground", action="store_true", help="run in the foreground (the default)")
     parser.add_argument("--version", action="version", version=__version__)
     return parser.parse_args(argv)
+
+
+def _service_build(app_id: str) -> str | None:
+    """The hello's `build`: which commit this service runs, so a window can
+    say the two halves run different code of one version. A debug
+    service reads its checkout once at start, as the debug window does; an
+    install `scripts/install-service.sh` made carries its stamp. None for
+    a package, which names no build (`buildinfo.own_build`)."""
+    if is_debug_app_id(app_id):
+        buildinfo.capture()
+    return buildinfo.own_build()
 
 
 DESCRIPTOR_LIMIT = 65536

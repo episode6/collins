@@ -361,9 +361,10 @@ class MainWindow(Adw.ApplicationWindow):
         # with a *Restart service* button, for as long as its hello is the
         # last one (sync_legacy_banner).
         self._banner_legacy = False
-        # The version banner's last (remote, service, window) versions, and
-        # the remote pair its *Dismiss* put away for this window's life.
-        self._version_pair: tuple = ("", None, "")
+        # The version banner's last (remote, service, window, service build,
+        # window build), and the remote one its *Dismiss* put away for this
+        # window's life.
+        self._version_pair: tuple = ("", None, "", "", "")
         self._version_dismissed: tuple | None = None
         # Active tab's session at the first close request, before the tab
         # drain disturbs the selection ("" = none); persisted when the last
@@ -1145,17 +1146,21 @@ class MainWindow(Adw.ApplicationWindow):
         stands (reconnecting, a restart pending, a remote that speaks
         another protocol): `_sync_service_banner` calls this on every
         change. On this machine's service the button is *Restart service*
-        when the service is the older one and a restart is served; on a
+        when the service is the older one, or a debug service runs another
+        commit than this window (`buildinfo.own_build`), and a restart is
+        served; on a
         remote, where neither a restart nor a reopen changes a version, the
         words only name both and the button dismisses the pair."""
         banner = getattr(self, "version_banner", None)
         if banner is None:
             return
         service = apilink.collins_service_version()
-        verdict = versionmismatch.compare(service, __version__)
+        service_build = apilink.collins_service_build() or ""
+        window_build = buildinfo.own_build() or ""
+        verdict = versionmismatch.compare(service, __version__, service_build, window_build)
         app = self.get_application()
         remote = app.connection_label() if hasattr(app, "connection_label") else ""
-        pair = (remote, service, __version__)
+        pair = (remote, service, __version__, service_build, window_build)
         if (
             verdict is None
             or self._banner_reconnecting
@@ -1165,10 +1170,12 @@ class MainWindow(Adw.ApplicationWindow):
         ):
             banner.set_revealed(False)
             return
-        banner.set_title(versionmismatch.banner_words(verdict, service, __version__, remote=remote))
+        banner.set_title(versionmismatch.banner_words(
+            verdict, service, __version__, remote=remote,
+            service_build=service_build, window_build=window_build))
         if remote:
             label = _("Dismiss")
-        elif verdict == versionmismatch.SERVICE_OLDER and apilink.serves_restart():
+        elif verdict in versionmismatch.RESTART_HELPS and apilink.serves_restart():
             label = _("Restart service")
         else:
             label = None

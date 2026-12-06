@@ -75,6 +75,9 @@ collins = [
     # the service's and, since PR-3.6, the keeper's.
     "collins-service.service",
     "collins-keeper.service",
+    # The commit scripts/install-service.sh stamps into the install it makes
+    # (buildinfo.stamped); absent from every other build, which names none.
+    "build-stamp",
 ]
 
 [tool.ruff]

@@ -87,7 +87,9 @@ needs no GTK and enables nothing. Run it again if you reinstall somewhere
 else; `collins-service --uninstall-server-units` disables and removes them.
 `./scripts/install-service.sh` installs whatever is checked out with pipx,
 writes the units the same way, and first stops every running
-`collins-service` of your user. The service runs without units, spawning
+`collins-service` of your user. It stamps the install with the commit it came
+from, which the service names to a connecting window: a debug window on
+another commit of the same version shows the orange version banner. The service runs without units, spawning
 itself and its keeper detached, but the `systemctl` and `journalctl` lines
 below need them.
 

@@ -9,6 +9,12 @@ startup — dirtiness especially is a statement about launch time, since the
 checkout keeps changing under a long-lived instance — and the About dialog
 shows whatever was captured.
 
+An installed copy has no checkout to ask, so `scripts/install-service.sh`
+(a pipx install of whatever is checked out, for a box reached with
+*Connect to…*) writes the commit into the package as `build-stamp`
+(`stamped`). Either answer is the build a service names in its hello and a
+window compares with its own (`own_build`, `versionmismatch`).
+
 Everything here is best-effort. A missing git, a checkout that isn't a
 repository (an installed package), or a slow answer all degrade to "no build
 info", never to an error: this is a developer convenience, not a feature the
@@ -18,6 +24,7 @@ app depends on.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -37,6 +44,13 @@ _TIMEOUT_S = 2.0
 # <repo>/collins/buildinfo.py.
 _SOURCE_ROOT = Path(__file__).resolve().parent.parent
 
+# The commit `scripts/install-service.sh` stamps into the package it
+# installs (package data; gitignored, and removed from the checkout once
+# pipx has copied it): a full hash, with `.dirty` for a tree that had
+# changes. Untrusted as any file is: read bounded, kept only if it fits.
+STAMP = Path(__file__).resolve().parent / "build-stamp"
+_STAMP_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\.dirty)?$")
+
 
 @dataclass(frozen=True)
 class BuildInfo:
@@ -46,6 +60,13 @@ class BuildInfo:
     title: str  # the commit's subject line
     branch: str | None  # None on a detached HEAD
     dirty: bool  # uncommitted changes at launch (staged, unstaged or untracked)
+    commit: str = ""  # the full hash (short ones differ in length between clones)
+
+    def ident(self) -> str:
+        """The full commit, with ``.dirty`` for a tree that had changes at
+        launch: the build a debug service names in its hello's `build` and
+        the window compares (`versionmismatch`). The format a stamp has."""
+        return (self.commit or self.sha) + (".dirty" if self.dirty else "")
 
     def chip(self) -> str:
         """Build-metadata suffix for the About dialog's version chip — the
@@ -84,13 +105,42 @@ def captured() -> BuildInfo | None:
     return _captured
 
 
+def stamped() -> str | None:
+    """The build `install-service.sh` stamped into this install, or None
+    (no stamp, as in every package but that script's, or one that does
+    not have the stamp's shape)."""
+    try:
+        with open(STAMP, "rb") as handle:
+            text = handle.read(128).decode("ascii", "replace").strip()
+    except OSError:
+        return None
+    return text if _STAMP_RE.fullmatch(text) else None
+
+
+def own_build() -> str | None:
+    """This process's build, for the hello's `build` and the window's
+    comparison: the checkout's, as `capture` read it (a debug instance),
+    else the install's stamp, else None (a package, which names none)."""
+    info = _captured
+    if info is not None:
+        return info.ident()
+    return stamped()
+
+
+def short(build: str) -> str:
+    """A build as the banner shows it: the hash cut to nine characters,
+    its ``.dirty`` kept."""
+    commit, dot, rest = build.partition(".")
+    return commit[:9] + dot + rest
+
+
 def _read(root: Path) -> BuildInfo | None:
     git = shutil.which("git")
     if git is None:
         return None
     try:
         result = subprocess.run(
-            [git, "--no-optional-locks", "log", "-1", "--format=%h%n%s"],
+            [git, "--no-optional-locks", "log", "-1", "--format=%H%n%h%n%s"],
             capture_output=True,
             text=True,
             timeout=_TIMEOUT_S,
@@ -101,8 +151,9 @@ def _read(root: Path) -> BuildInfo | None:
         return None
     if result.returncode != 0:
         return None
-    sha, _, title = result.stdout.strip().partition("\n")
-    if not sha:
+    commit, _, rest = result.stdout.strip().partition("\n")
+    sha, _, title = rest.partition("\n")
+    if not sha or not commit:
         return None
     # A branch name read straight off .git/HEAD, and the same dirty question
     # the PR menu asks. On a detached HEAD current_branch echoes back a
@@ -115,4 +166,5 @@ def _read(root: Path) -> BuildInfo | None:
         title=title,
         branch=branch,
         dirty=gitinfo.has_changes(root),
+        commit=commit,
     )
