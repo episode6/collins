@@ -447,3 +447,46 @@ def test_a_kept_pty_with_no_row_is_adopted_as_a_shell_and_never_signalled(kept, 
     finally:
         kill_child(child)
         settle(0.1)
+
+
+def test_an_adopted_session_tails_its_transcript(kept, tmp_path, app_state, monkeypatch):
+    """A session adopted after a service restart reads its transcript as a
+    spawned one does: the file is found by the id (here under a worktree's
+    project key, as a `claude -w` launch leaves it), watched, polled and
+    read, so the footer's model is there without the session having to
+    write again. The adoption once aimed the parser at the file and never
+    started the tail, so the model stayed blank for the rest of the run."""
+    from collins import sessions
+    from collins.service.core import ServiceCore
+
+    session_id = "2e58f559-128b-4daf-8a6f-d68713c64088"
+    projects = tmp_path / "projects"
+    worktree = projects / "-launch--claude-worktrees-x"
+    worktree.mkdir(parents=True)
+    reply = {
+        "type": "assistant",
+        "message": {"role": "assistant", "model": "claude-fable-5-2", "content": []},
+    }
+    (worktree / f"{session_id}.jsonl").write_text(json.dumps(reply) + "\n")
+    monkeypatch.setattr(sessions, "CLAUDE_PROJECTS_DIR", projects)
+    state = app_state.AppState()
+    app = "com.example.Tail"
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty", app_id=app)
+    core.attach_keeper(kept.client())
+    pty_id = core.ptys.spawn(
+        "agent", ["sleep", "60"], str(tmp_path), ENV, 80, 24, session=session_id
+    )
+    child = core.ptys.get(pty_id).pid
+    try:
+        core.ptys.suspend()
+        again = ServiceCore(state=state, state_dir=tmp_path / "pty", app_id=app)
+        again.attach_keeper(kept.client())
+        assert again.adopt_ptys() == [pty_id]
+        session = again.sessions[pty_id].session
+        assert session.transcript_path == str(worktree / f"{session_id}.jsonl")
+        assert session._transcript_monitor is not None
+        assert session._poll_source is not None
+        pump(lambda: session.transcript.model() == "claude-fable-5-2", what="the model read")
+    finally:
+        kill_child(child)
+        settle(0.1)

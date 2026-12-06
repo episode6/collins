@@ -39,6 +39,12 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **Sessions kept across a service restart read their transcript again.**
+  A session the restarted service took over from the keeper never started
+  following its transcript, so its footer showed no model or effort, its
+  PR chips and the editor's agent files stopped updating, and finishes
+  were judged without it, for the rest of the run.
+
 - **The version banner tells builds apart.** A debug window and a debug
   service each name the commit they run, and a service installed with
   `scripts/install-service.sh` names the commit it was installed from, so

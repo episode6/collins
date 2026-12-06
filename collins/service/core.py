@@ -590,7 +590,7 @@ class ServiceCore:
     def adopt_session(self, pty: ptyserver.Pty) -> hosting.SessionRecord:
         """The `SessionRecord` of an adopted agent pty: built from the row
         (its session id, cwd, options, box and plan) with nothing typed,
-        the transcript found by the id, and registered as a running
+        the transcript found by the id and tailed, and registered as a running
         session when its CLI owns the terminal."""
         provider = providers.get_provider("claude")
         options = providers.options_from_record(pty.options)
@@ -610,6 +610,11 @@ class ServiceCore:
         pty.handle = record.handle
         self.sessions[pty.id] = record
         record.session.adopt(pty.cwd, box=pty.box or "", plan=pty.plan)
+        # The constructor only aims the parser at the file; the tail (the
+        # file monitor, the backstop poll and the first read) starts here,
+        # as `spawn` starts it, or the footer's model and effort, the PR
+        # chips and the agent's files stay blank for the rest of the run.
+        record.session.set_transcript_path(transcript)
         record.cli_ever_ran = True
         if not pty.session and pty.cwd:
             # No id yet (its first prompt not sent when the last service
