@@ -240,6 +240,22 @@ def implementation() -> str | None:
     return None
 
 
+def collins_service_version() -> str | None:
+    """The `version` of the last hello, when it is a Collins service's
+    (`protocol.IMPLEMENTATION`): what the window's version-mismatch banner
+    compares with its own (`versionmismatch`). Only that banner reads it,
+    and nothing is gated on it: another server's version numbers its own
+    product, so for one it is None, as with no link or before a hello.
+    Bounded to `protocol.VERSION_MAX` (rule 5)."""
+    if implementation() != protocol.IMPLEMENTATION:
+        return None
+    hello = getattr(_current, "hello", None)
+    version = hello.get("version") if isinstance(hello, dict) else None
+    if isinstance(version, str) and 0 < len(version) <= protocol.VERSION_MAX:
+        return version
+    return None
+
+
 def service_home() -> str | None:
     """The service's home folder (PR-3.0 item 3): what its paths are
     abbreviated with (`formatting.display_path`) and where a shell with no

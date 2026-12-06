@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-02. Full change history: git log for this file.
+# fork. Last modified: 2026-12-06. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -59,6 +59,7 @@ from . import (
     sandboxstatus,
     uistate,
     updatecheck,
+    versionmismatch,
     welcome,
 )
 from .api import protocol
@@ -360,6 +361,10 @@ class MainWindow(Adw.ApplicationWindow):
         # with a *Restart service* button, for as long as its hello is the
         # last one (sync_legacy_banner).
         self._banner_legacy = False
+        # The version banner's last (remote, service, window) versions, and
+        # the remote pair its *Dismiss* put away for this window's life.
+        self._version_pair: tuple = ("", None, "")
+        self._version_dismissed: tuple | None = None
         # Active tab's session at the first close request, before the tab
         # drain disturbs the selection ("" = none); persisted when the last
         # window really closes so the next launch can reopen it.
@@ -663,7 +668,17 @@ class MainWindow(Adw.ApplicationWindow):
         # The same place says "Restarting when idle" while a restart waits
         # for the sessions, with the button that calls it off (§3.21).
         self.reconnect_banner.connect("button-clicked", self._on_banner_button)
+        # The service and this window run different Collins builds (a
+        # package upgrade leaves the running service, or this window, on the
+        # old code): orange, above the service banner, for as long as the
+        # last hello says so (sync_version_banner, versionmismatch.py).
+        self.version_banner = Adw.Banner(title="")
+        self.version_banner.set_use_markup(False)
+        self.version_banner.add_css_class("version-mismatch")
+        self.version_banner.set_revealed(False)
+        self.version_banner.connect("button-clicked", self._on_version_banner_button)
         content_with_banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content_with_banner.append(self.version_banner)
         content_with_banner.append(self.reconnect_banner)
         self.lightbox_overlay.set_vexpand(True)
         content_with_banner.append(self.lightbox_overlay)
@@ -1122,6 +1137,52 @@ class MainWindow(Adw.ApplicationWindow):
         self._banner_legacy = apilink.predates_families()
         self._sync_service_banner()
 
+    def sync_version_banner(self) -> None:
+        """Raise the orange banner when the last hello is a Collins
+        service of another version than this window's (`versionmismatch`);
+        lower it otherwise. It speaks for the hello it was read off, so it
+        is lowered while the service banner says that hello no longer
+        stands (reconnecting, a restart pending, a remote that speaks
+        another protocol): `_sync_service_banner` calls this on every
+        change. On this machine's service the button is *Restart service*
+        when the service is the older one and a restart is served; on a
+        remote, where neither a restart nor a reopen changes a version, the
+        words only name both and the button dismisses the pair."""
+        banner = getattr(self, "version_banner", None)
+        if banner is None:
+            return
+        service = apilink.collins_service_version()
+        verdict = versionmismatch.compare(service, __version__)
+        app = self.get_application()
+        remote = app.connection_label() if hasattr(app, "connection_label") else ""
+        pair = (remote, service, __version__)
+        if (
+            verdict is None
+            or self._banner_reconnecting
+            or self._banner_mismatch
+            or self._banner_restart_pending
+            or pair == self._version_dismissed
+        ):
+            banner.set_revealed(False)
+            return
+        banner.set_title(versionmismatch.banner_words(verdict, service, __version__, remote=remote))
+        if remote:
+            label = _("Dismiss")
+        elif verdict == versionmismatch.SERVICE_OLDER and apilink.serves_restart():
+            label = _("Restart service")
+        else:
+            label = None
+        banner.set_button_label(label)
+        self._version_pair = pair
+        banner.set_revealed(True)
+
+    def _on_version_banner_button(self, _banner) -> None:
+        if self._version_pair[0]:
+            self._version_dismissed = self._version_pair
+            self.sync_version_banner()
+        else:
+            self._ask_restart_service()
+
     def _legacy_banner_title(self) -> str:
         app = self.get_application()
         label = app.connection_label() if hasattr(app, "connection_label") else ""
@@ -1152,6 +1213,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._sync_service_banner()
 
     def _sync_service_banner(self) -> None:
+        self.sync_version_banner()
         banner = getattr(self, "reconnect_banner", None)
         if banner is None:
             return

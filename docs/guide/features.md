@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-04. Full change history: git log for this file.
+fork. Last modified: 2026-12-06. Full change history: git log for this file.
 -->
 
 # Features
@@ -424,6 +424,12 @@ Enter opens, Esc closes.
   stands where the reconnect banner goes, with **Cancel**. A window that
   finds an older service speaking a protocol it does not offers the same
   restart, or Quit; a newer service asks for Collins to be upgraded.
+- **An orange banner** across the top of the window says when the service
+  and the window run different Collins versions, which a package upgrade
+  leaves until each restarts. When the service is the older one it offers
+  **Restart service**; when the window is, quit and reopen Collins. On a
+  remote connection the two are two machines' installs, so the banner only
+  names both versions, with **Dismiss**.
 - The window title names the focused session, and the sidebar is
   **resizable**, its width remembered. The next launch reopens the tabs
   that were open when Collins quit; with none, it opens with no session —

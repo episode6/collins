@@ -494,6 +494,20 @@ def test_implementation_is_bounded(bare_link) -> None:
     assert apilink.implementation() is None
 
 
+def test_the_service_version_is_a_collins_services_alone(bare_link) -> None:
+    assert apilink.collins_service_version() is None
+    bare_link.hello = {"implementation": protocol.IMPLEMENTATION, "version": "0.2.2"}
+    assert apilink.collins_service_version() == "0.2.2"
+    bare_link.hello = {"implementation": "clinic-server", "version": "0.2.2"}
+    assert apilink.collins_service_version() is None
+    bare_link.hello = {"implementation": protocol.IMPLEMENTATION, "version": "x" * (protocol.VERSION_MAX + 1)}
+    assert apilink.collins_service_version() is None
+    bare_link.hello = {"implementation": protocol.IMPLEMENTATION, "version": 2}
+    assert apilink.collins_service_version() is None
+    apilink.set_current(None)
+    assert apilink.collins_service_version() is None
+
+
 def test_files_answer_with_no_round_trip(bare_link) -> None:
     from collins import remotefiles
 
