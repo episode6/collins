@@ -361,6 +361,10 @@ class MainWindow(Adw.ApplicationWindow):
         # with a *Restart service* button, for as long as its hello is the
         # last one (sync_legacy_banner).
         self._banner_legacy = False
+        # The version banner's last (remote, service, window) versions, and
+        # the remote pair its *Dismiss* put away for this window's life.
+        self._version_pair: tuple = ("", None, "")
+        self._version_dismissed: tuple | None = None
         # Active tab's session at the first close request, before the tab
         # drain disturbs the selection ("" = none); persisted when the last
         # window really closes so the next launch can reopen it.
@@ -672,7 +676,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.version_banner.set_use_markup(False)
         self.version_banner.add_css_class("version-mismatch")
         self.version_banner.set_revealed(False)
-        self.version_banner.connect("button-clicked", lambda *_: self._ask_restart_service())
+        self.version_banner.connect("button-clicked", self._on_version_banner_button)
         content_with_banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content_with_banner.append(self.version_banner)
         content_with_banner.append(self.reconnect_banner)
@@ -1132,26 +1136,52 @@ class MainWindow(Adw.ApplicationWindow):
         and this is the way out. It goes with the next hello that lists one."""
         self._banner_legacy = apilink.predates_families()
         self._sync_service_banner()
-        self.sync_version_banner()
 
     def sync_version_banner(self) -> None:
         """Raise the orange banner when the last hello is a Collins
-        service of another version than this window's (`versionmismatch`),
-        with *Restart service* when it is the service that is behind and a
-        restart is served; lower it otherwise. Lowered, too, while the
-        legacy banner speaks for a service from before families."""
+        service of another version than this window's (`versionmismatch`);
+        lower it otherwise. It speaks for the hello it was read off, so it
+        is lowered while the service banner says that hello no longer
+        stands (reconnecting, a restart pending, a remote that speaks
+        another protocol): `_sync_service_banner` calls this on every
+        change. On this machine's service the button is *Restart service*
+        when the service is the older one and a restart is served; on a
+        remote, where neither a restart nor a reopen changes a version, the
+        words only name both and the button dismisses the pair."""
         banner = getattr(self, "version_banner", None)
         if banner is None:
             return
         service = apilink.collins_service_version()
-        verdict = None if self._banner_legacy else versionmismatch.compare(service, __version__)
-        if verdict is None:
+        verdict = versionmismatch.compare(service, __version__)
+        app = self.get_application()
+        remote = app.connection_label() if hasattr(app, "connection_label") else ""
+        pair = (remote, service, __version__)
+        if (
+            verdict is None
+            or self._banner_reconnecting
+            or self._banner_mismatch
+            or self._banner_restart_pending
+            or pair == self._version_dismissed
+        ):
             banner.set_revealed(False)
             return
-        banner.set_title(versionmismatch.banner_words(verdict, service, __version__))
-        restart = verdict == versionmismatch.SERVICE_OLDER and apilink.serves_restart()
-        banner.set_button_label(_("Restart service") if restart else None)
+        banner.set_title(versionmismatch.banner_words(verdict, service, __version__, remote=remote))
+        if remote:
+            label = _("Dismiss")
+        elif verdict == versionmismatch.SERVICE_OLDER and apilink.serves_restart():
+            label = _("Restart service")
+        else:
+            label = None
+        banner.set_button_label(label)
+        self._version_pair = pair
         banner.set_revealed(True)
+
+    def _on_version_banner_button(self, _banner) -> None:
+        if self._version_pair[0]:
+            self._version_dismissed = self._version_pair
+            self.sync_version_banner()
+        else:
+            self._ask_restart_service()
 
     def _legacy_banner_title(self) -> str:
         app = self.get_application()
@@ -1183,6 +1213,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._sync_service_banner()
 
     def _sync_service_banner(self) -> None:
+        self.sync_version_banner()
         banner = getattr(self, "reconnect_banner", None)
         if banner is None:
             return

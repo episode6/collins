@@ -1313,7 +1313,7 @@ popover.menu button.open-with-row:hover {
    (MainWindow.sync_version_banner): orange, so it reads apart from the
    accent-tinted reconnect banner below it */
 banner.version-mismatch > revealer > widget {
-  background-color: #e66100;
+  background-color: #c64600;
   color: #ffffff;
 }
 banner.version-mismatch > revealer > widget button {

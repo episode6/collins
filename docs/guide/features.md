@@ -427,7 +427,9 @@ Enter opens, Esc closes.
 - **An orange banner** across the top of the window says when the service
   and the window run different Collins versions, which a package upgrade
   leaves until each restarts. When the service is the older one it offers
-  **Restart service**; when the window is, quit and reopen Collins.
+  **Restart service**; when the window is, quit and reopen Collins. On a
+  remote connection the two are two machines' installs, so the banner only
+  names both versions, with **Dismiss**.
 - The window title names the focused session, and the sidebar is
   **resizable**, its width remembered. The next launch reopens the tabs
   that were open when Collins quit; with none, it opens with no session —

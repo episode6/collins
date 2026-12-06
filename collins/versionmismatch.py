@@ -9,6 +9,11 @@ read off the hello's `version` beside this window's `collins.__version__`.
 
 Only a Collins service is compared (`apilink.collins_service_version`):
 another server's version numbers its own product, not ours.
+
+On a remote connection the two sides are two machines' packages: a
+restart or a reopen brings back the same builds, and the protocol window
+deliberately lets them pair. There the banner only names both versions,
+and its button dismisses it.
 """
 
 from __future__ import annotations
@@ -21,26 +26,22 @@ SERVICE_OLDER = "service-older"  # a restart of the service picks up the install
 WINDOW_OLDER = "window-older"  # this window is the stale one: quit and reopen it
 DIFFERENT = "different"  # the two differ in a way that orders neither first
 
-_RELEASE_RE = re.compile(r"^v?(\d+(?:\.\d+)*)(.*)$")
-_DEV_RE = re.compile(r"^[.\-~+]?dev(\d*)$")
+# What `collins.__version__` ships: a release, or its `.devN` snapshot.
+_VERSION_RE = re.compile(r"^(\d+(?:\.\d+)*)(?:\.dev(\d+))?$")
 
 
 def _key(version: str) -> tuple | None:
     """A sort key for the versions Collins ships: ``X.Y.Z`` and its
     ``X.Y.Z.dev0`` snapshot, which comes before it. None for anything else."""
-    match = _RELEASE_RE.match(version.strip())
+    match = _VERSION_RE.match(version)
     if match is None:
         return None
     release = tuple(int(part) for part in match.group(1).split("."))
     while len(release) > 1 and release[-1] == 0:
         release = release[:-1]
-    rest = match.group(2)
-    if not rest:
+    if match.group(2) is None:
         return (release, 1, 0)
-    dev = _DEV_RE.match(rest)
-    if dev is None:
-        return None
-    return (release, 0, int(dev.group(1) or 0))
+    return (release, 0, int(match.group(2)))
 
 
 def compare(service: str | None, window: str) -> str | None:
@@ -55,8 +56,13 @@ def compare(service: str | None, window: str) -> str | None:
     return SERVICE_OLDER if service_key < window_key else WINDOW_OLDER
 
 
-def banner_words(verdict: str, service: str, window: str) -> str:
-    """What the banner says for a `compare` verdict."""
+def banner_words(verdict: str, service: str, window: str, remote: str = "") -> str:
+    """What the banner says for a `compare` verdict. *remote* is a remote
+    connection's name ("" for this machine's service): there neither
+    side's advice would change a version, so the words only name both."""
+    if remote:
+        return _("The service on {name} runs Collins {service}; this window runs {window}.").format(
+            name=remote, service=service, window=window)
     if verdict == SERVICE_OLDER:
         return _("The service runs Collins {service}, older than this window's {window}. "
                  "Restart it to run the installed version.").format(service=service, window=window)

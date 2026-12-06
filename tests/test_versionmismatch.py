@@ -25,6 +25,8 @@ def test_an_unordered_difference_is_still_a_mismatch():
     assert compare("0.2.3+local", "0.2.3") == DIFFERENT
     assert compare("0.2", "0.2.0") == DIFFERENT
     assert compare("something", "0.2.3") == DIFFERENT
+    assert compare("v0.2.2", "0.2.3") == DIFFERENT  # not a form __version__ takes
+    assert compare("0.2.3-dev0", "0.2.3") == DIFFERENT
 
 
 def test_the_words_name_both_versions():
@@ -33,3 +35,10 @@ def test_the_words_name_both_versions():
         assert "0.2.2" in words and "0.2.3" in words
     assert "Restart" in banner_words(SERVICE_OLDER, "0.2.2", "0.2.3")
     assert "reopen" in banner_words(WINDOW_OLDER, "0.2.4", "0.2.3")
+
+
+def test_a_remote_service_is_only_named():
+    for verdict in (SERVICE_OLDER, WINDOW_OLDER, DIFFERENT):
+        words = banner_words(verdict, "0.2.2", "0.2.3", remote="box")
+        assert "box" in words and "0.2.2" in words and "0.2.3" in words
+        assert "Restart" not in words and "reopen" not in words
