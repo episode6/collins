@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-04. Full change history: git log for this file.
+# fork. Last modified: 2026-12-06. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -1308,6 +1308,17 @@ popover.menu button.open-with-row:hover {
   padding: 0px 8px;
   border-radius: 99px;
   background-color: alpha(currentColor, 0.12);
+}
+/* the window's service and this window run different Collins versions
+   (MainWindow.sync_version_banner): orange, so it reads apart from the
+   accent-tinted reconnect banner below it */
+banner.version-mismatch > revealer > widget {
+  background-color: #e66100;
+  color: #ffffff;
+}
+banner.version-mismatch > revealer > widget button {
+  color: #ffffff;
+  background-color: alpha(#ffffff, 0.18);
 }
 /* the couldn't-load banner: content stays visible underneath, so this only
    has to read as a note, not an error page */

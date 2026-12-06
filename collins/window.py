@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-02. Full change history: git log for this file.
+# fork. Last modified: 2026-12-06. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -59,6 +59,7 @@ from . import (
     sandboxstatus,
     uistate,
     updatecheck,
+    versionmismatch,
     welcome,
 )
 from .api import protocol
@@ -663,7 +664,17 @@ class MainWindow(Adw.ApplicationWindow):
         # The same place says "Restarting when idle" while a restart waits
         # for the sessions, with the button that calls it off (§3.21).
         self.reconnect_banner.connect("button-clicked", self._on_banner_button)
+        # The service and this window run different Collins builds (a
+        # package upgrade leaves the running service, or this window, on the
+        # old code): orange, above the service banner, for as long as the
+        # last hello says so (sync_version_banner, versionmismatch.py).
+        self.version_banner = Adw.Banner(title="")
+        self.version_banner.set_use_markup(False)
+        self.version_banner.add_css_class("version-mismatch")
+        self.version_banner.set_revealed(False)
+        self.version_banner.connect("button-clicked", lambda *_: self._ask_restart_service())
         content_with_banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content_with_banner.append(self.version_banner)
         content_with_banner.append(self.reconnect_banner)
         self.lightbox_overlay.set_vexpand(True)
         content_with_banner.append(self.lightbox_overlay)
@@ -1121,6 +1132,26 @@ class MainWindow(Adw.ApplicationWindow):
         and this is the way out. It goes with the next hello that lists one."""
         self._banner_legacy = apilink.predates_families()
         self._sync_service_banner()
+        self.sync_version_banner()
+
+    def sync_version_banner(self) -> None:
+        """Raise the orange banner when the last hello is a Collins
+        service of another version than this window's (`versionmismatch`),
+        with *Restart service* when it is the service that is behind and a
+        restart is served; lower it otherwise. Lowered, too, while the
+        legacy banner speaks for a service from before families."""
+        banner = getattr(self, "version_banner", None)
+        if banner is None:
+            return
+        service = apilink.collins_service_version()
+        verdict = None if self._banner_legacy else versionmismatch.compare(service, __version__)
+        if verdict is None:
+            banner.set_revealed(False)
+            return
+        banner.set_title(versionmismatch.banner_words(verdict, service, __version__))
+        restart = verdict == versionmismatch.SERVICE_OLDER and apilink.serves_restart()
+        banner.set_button_label(_("Restart service") if restart else None)
+        banner.set_revealed(True)
 
     def _legacy_banner_title(self) -> str:
         app = self.get_application()

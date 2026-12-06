@@ -39,6 +39,11 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **A banner for mismatched versions.** When the window and the Collins
+  service run different versions (after a package upgrade, until each
+  restarts), an orange banner across the top of the window says which is
+  older, with **Restart service** when it is the service.
+
 ### v0.2.2 — 2026-12-06
 
 - **Restoring an archived session shows it.** With *Show archived
