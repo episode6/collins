@@ -94,3 +94,16 @@ def test_the_keeper_note_finds_the_keeper(command_line):
 def test_the_script_parses_and_is_executable():
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
     assert os.stat(SCRIPT).st_mode & stat.S_IXUSR
+
+
+def test_the_install_is_stamped_and_the_checkout_left_clean():
+    """The commit goes into the package before pipx copies it, and the
+    stamp leaves the checkout however the script ends (buildinfo.stamped)."""
+    text = SCRIPT.read_text()
+    assert text.index('>"$STAMP"') < text.index("pipx install --force")
+    assert "trap 'rm -f \"$STAMP\"' EXIT" in text
+    assert 'STAMP="$ROOT/collins/build-stamp"' in text
+    pyproject = (SCRIPT.parent.parent / "pyproject.toml").read_text()
+    assert '"build-stamp"' in pyproject
+    gitignore = (SCRIPT.parent.parent / ".gitignore").read_text()
+    assert "collins/build-stamp" in gitignore.splitlines()

@@ -508,6 +508,18 @@ def test_the_service_version_is_a_collins_services_alone(bare_link) -> None:
     assert apilink.collins_service_version() is None
 
 
+def test_the_service_build_is_a_collins_services_alone(bare_link) -> None:
+    assert apilink.collins_service_build() is None
+    bare_link.hello = {"implementation": protocol.IMPLEMENTATION, "build": "a" * 40}
+    assert apilink.collins_service_build() == "a" * 40
+    bare_link.hello = {"implementation": "clinic-server", "build": "a" * 40}
+    assert apilink.collins_service_build() is None
+    bare_link.hello = {"implementation": protocol.IMPLEMENTATION, "build": "x" * (protocol.BUILD_MAX + 1)}
+    assert apilink.collins_service_build() is None
+    bare_link.hello = {"implementation": protocol.IMPLEMENTATION}
+    assert apilink.collins_service_build() is None
+
+
 def test_files_answer_with_no_round_trip(bare_link) -> None:
     from collins import remotefiles
 

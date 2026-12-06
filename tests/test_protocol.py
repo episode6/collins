@@ -1027,6 +1027,7 @@ REPLIES = {
         "service_id": ID,
         "host": "box",
         "implementation": "collins-service",
+        "build": "0123456789abcdef0123456789abcdef01234567",
         "caps": ["local"],
         "local_proof": {"path": "/run/user/1000/collins/x/local-proof", "length": 32},
     },

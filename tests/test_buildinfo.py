@@ -45,6 +45,7 @@ def test_reads_commit_branch_and_clean_tree(repo):
         title="first commit",
         branch="main",
         dirty=False,
+        commit=_git(repo, "rev-parse", "HEAD"),
     )
 
 
@@ -114,3 +115,68 @@ def test_describe_escapes_markup_in_git_strings():
     info = BuildInfo(sha="abc1234", title="Map A -> B & C <fast>", branch="a<b", dirty=False)
     assert "<b>Commit:</b> [abc1234] Map A -&gt; B &amp; C &lt;fast&gt;\n" in info.describe()
     assert "<b>Branch:</b> a&lt;b\n" in info.describe()
+
+
+# -- the build a hello names -----------------------------------------------------
+
+FULL = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_ident_is_the_full_commit_and_dirtiness():
+    assert BuildInfo("0123456", "t", "main", dirty=False, commit=FULL).ident() == FULL
+    assert BuildInfo("0123456", "t", "main", dirty=True, commit=FULL).ident() == FULL + ".dirty"
+    # The About chip keeps the short hash.
+    assert BuildInfo("0123456", "t", "main", dirty=True, commit=FULL).chip() == "+0123456.dirty"
+
+
+@pytest.fixture
+def stamp(tmp_path, monkeypatch):
+    path = tmp_path / "build-stamp"
+    monkeypatch.setattr(buildinfo, "STAMP", path)
+    monkeypatch.setattr(buildinfo, "_captured", None)
+    monkeypatch.setattr(buildinfo, "_stamp", buildinfo._UNREAD)
+    return path
+
+
+def test_no_stamp_is_no_build(stamp):
+    assert buildinfo.stamped() is None
+    assert buildinfo.own_build() is None
+
+
+@pytest.mark.parametrize("text", [FULL, FULL + ".dirty", "a" * 64, FULL + "\n"])
+def test_a_stamp_of_the_right_shape_is_the_installs_build(stamp, text):
+    stamp.write_text(text)
+    assert buildinfo.stamped() == text.strip()
+    assert buildinfo.own_build() == text.strip()
+
+
+@pytest.mark.parametrize("text", ["0123456", FULL.upper(), FULL + ".modified", "<b>x</b>", "", FULL * 4])
+def test_a_stamp_of_another_shape_is_dropped(stamp, text):
+    stamp.write_text(text)
+    assert buildinfo.stamped() is None
+
+
+def test_the_stamp_is_read_once_per_process(stamp):
+    """A reinstall rewrites the stamp under a running window, which still
+    runs the build it was loaded from."""
+    stamp.write_text(FULL)
+    assert buildinfo.own_build() == FULL
+    stamp.write_text("f" * 40)
+    assert buildinfo.own_build() == FULL
+
+
+def test_a_directory_inside_another_repository_is_no_checkout(repo):
+    inner = repo / "site-packages"
+    inner.mkdir()
+    assert _read(inner) is None
+
+
+def test_the_checkouts_build_wins_over_a_stamp(stamp, monkeypatch):
+    stamp.write_text("f" * 40)
+    monkeypatch.setattr(buildinfo, "_captured", BuildInfo("0123456", "t", "main", dirty=False, commit=FULL))
+    assert buildinfo.own_build() == FULL
+
+
+def test_short_cuts_the_hash_and_keeps_dirty():
+    assert buildinfo.short(FULL) == "012345678"
+    assert buildinfo.short(FULL + ".dirty") == "012345678.dirty"

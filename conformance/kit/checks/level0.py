@@ -65,6 +65,8 @@ def check_hello(run: Run, notes: list[str]) -> None:
             "no `implementation` in the hello: a server should send one, or a Collins window reads a "
             "family-less hello as a service from before families"
         )
+    if "build" in reply.fields and (not isinstance(reply["build"], str) or not reply["build"]):
+        raise CheckFailed("the hello's `build` is there but is not a non-empty string")
     if "local_proof" in reply.fields and "local" not in run.caps:
         raise CheckFailed("the hello names a `local_proof` but does not list `local`")
     if "local" in run.caps and "local_proof" not in reply.fields:

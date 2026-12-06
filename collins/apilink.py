@@ -256,6 +256,21 @@ def collins_service_version() -> str | None:
     return None
 
 
+def collins_service_build() -> str | None:
+    """The `build` of the last hello, under the same rules as
+    `collins_service_version`: a Collins service's alone, bounded, None
+    otherwise. A service that knows its commit sends one (a debug checkout,
+    or an install-service.sh install's stamp: `buildinfo.own_build`), for
+    the version banner's `BUILD_DIFFERENT`."""
+    if implementation() != protocol.IMPLEMENTATION:
+        return None
+    hello = getattr(_current, "hello", None)
+    build = hello.get("build") if isinstance(hello, dict) else None
+    if isinstance(build, str) and 0 < len(build) <= protocol.BUILD_MAX:
+        return build
+    return None
+
+
 def service_home() -> str | None:
     """The service's home folder (PR-3.0 item 3): what its paths are
     abbreviated with (`formatting.display_path`) and where a shell with no

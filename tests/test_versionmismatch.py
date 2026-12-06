@@ -1,6 +1,16 @@
 """The service-and-window version comparison behind the orange banner."""
 
-from collins.versionmismatch import DIFFERENT, SERVICE_OLDER, WINDOW_OLDER, banner_words, compare
+from collins.versionmismatch import (
+    BUILD_DIFFERENT,
+    DIFFERENT,
+    SERVICE_OLDER,
+    WINDOW_OLDER,
+    banner_words,
+    compare,
+)
+
+A = "a" * 40
+B = "b" * 40
 
 
 def test_the_same_version_or_none_says_nothing():
@@ -42,3 +52,27 @@ def test_a_remote_service_is_only_named():
         words = banner_words(verdict, "0.2.2", "0.2.3", remote="box")
         assert "box" in words and "0.2.2" in words and "0.2.3" in words
         assert "Restart" not in words and "reopen" not in words
+
+
+def test_two_builds_of_one_version_differ():
+    assert compare("0.2.3", "0.2.3", A, B) == BUILD_DIFFERENT
+    assert compare("0.2.3", "0.2.3", A, A + ".dirty") == BUILD_DIFFERENT
+    assert compare("0.2.3", "0.2.3", A, A) is None
+
+
+def test_builds_are_compared_only_when_both_sides_have_one():
+    assert compare("0.2.3", "0.2.3", A, None) is None
+    assert compare("0.2.3", "0.2.3", None, B) is None
+    assert compare("0.2.3", "0.2.3", "", B) is None
+
+
+def test_a_version_difference_outranks_the_builds():
+    assert compare("0.2.2", "0.2.3", A, B) == SERVICE_OLDER
+
+
+def test_the_build_words_name_short_builds():
+    words = banner_words(BUILD_DIFFERENT, "0.2.3", "0.2.3", service_build=A, window_build=B + ".dirty")
+    assert "aaaaaaaaa" in words and "bbbbbbbbb.dirty" in words and A not in words
+    assert "Restart" in words and "reopen" in words
+    remote = banner_words(BUILD_DIFFERENT, "0.2.3", "0.2.3", remote="box", service_build=A, window_build=B)
+    assert "box" in remote and "aaaaaaaaa" in remote and "Restart" not in remote

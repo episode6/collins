@@ -695,12 +695,17 @@ class ApiServer:
         debug: bool = False,
         on_restart: Callable[[str], None] | None = None,
         version: str = __version__,
+        build: str | None = None,
     ) -> None:
         self.core = core
         self.app_id = app_id
         self.debug = debug
         self.on_restart = on_restart
         self.version = version
+        # The commit this service runs (`buildinfo.own_build`: a debug
+        # checkout's, or an install-service.sh install's stamp), sent as the
+        # hello's `build`; None for a package, which sends none.
+        self.build = build
         self.path = socket_path(app_id)
         self.proof_file = proof_path(app_id)
         self.proof = b""
@@ -926,6 +931,7 @@ class ApiServer:
         caps = self._caps()
         state = getattr(self.core, "state", None)
         service_id = str(getattr(state, "service_id", "") or "") or "service"
+        build = {"build": self.build} if self.build else {}
         return protocol.reply(
             message.id,
             protocol=agreed,
@@ -936,6 +942,7 @@ class ApiServer:
             implementation=protocol.IMPLEMENTATION,
             caps=caps,
             local_proof={"path": self.proof_file, "length": len(self.proof)},
+            **build,
         )
 
     def _caps(self) -> list[str]:
