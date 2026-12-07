@@ -279,3 +279,8 @@ def test_display_name_says_the_local_words_for_this_computer():
     remote = connections.Connection(id=ID_A, name="build box", kind=connections.KIND_SSH,
                                     target="me@box")
     assert connections.display_name(remote, "This computer") == "build box"
+
+
+def test_menu_label_doubles_underscores_for_gtk_mnemonics():
+    assert connections.menu_label("build_box") == "build__box"
+    assert connections.menu_label("plain") == "plain"

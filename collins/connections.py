@@ -124,6 +124,13 @@ def display_name(connection: Connection | None, local_words: str) -> str:
     return connection.name or local_words
 
 
+def menu_label(text: str) -> str:
+    """*text* for a `Gio.Menu` item's label, which GTK reads with
+    mnemonics on: every underscore doubled, so a name like ``build_box``
+    shows as written."""
+    return text.replace("_", "__")
+
+
 def from_record(raw: object) -> Connection | None:
     """One row of the file as a `Connection`, or None when it does not fit
     (rule 5). Only ``ssh`` rows live in the file: a ``local`` row, or an

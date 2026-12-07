@@ -147,7 +147,7 @@ class ConnectDialog(Adw.Dialog):
         for connection in [connections.LOCAL, *self._app.connections.all()]:
             row = Adw.ActionRow(
                 title=GLib.markup_escape_text(
-                    _("This computer") if connection.is_local else connection.name
+                    connections.display_name(connection, _("This computer"))
                 ),
                 subtitle=GLib.markup_escape_text(
                     _("The Collins service on this machine") if connection.is_local

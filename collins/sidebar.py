@@ -1555,7 +1555,7 @@ class SessionSidebar(Gtk.Box):
         self._server_btn = Gtk.MenuButton(child=server_content, menu_model=self._server_menu)
         self._server_btn.add_css_class("flat")
         self._server_btn.set_tooltip_text(_("Switch Collins service"))
-        self._server_btn.connect("notify::active", self._on_server_menu_toggled)
+        self._server_btn.set_create_popup_func(self._fill_server_menu)
         self._title_stack.add_named(self._server_btn, "title")
         # A window's sidebar learns its app only once it is in the window.
         self.connect("map", lambda *_: self.sync_server_title())
@@ -2557,9 +2557,8 @@ class SessionSidebar(Gtk.Box):
         self._server_label.set_label(connections.display_name(current, _("This computer")))
         self._server_action.set_state(GLib.Variant.new_string(current.id))
 
-    def _on_server_menu_toggled(self, button, _pspec) -> None:
-        if not button.get_active():
-            return
+    def _fill_server_menu(self, _button) -> None:
+        """Fill the switcher's menu just before it pops up."""
         self.sync_server_title()
         app = self._app()
         known = getattr(app, "connections", None)
@@ -2568,7 +2567,8 @@ class SessionSidebar(Gtk.Box):
         choices = Gio.Menu()
         for connection in rows:
             item = Gio.MenuItem.new(
-                connections.display_name(connection, _("This computer")), None
+                connections.menu_label(connections.display_name(connection, _("This computer"))),
+                None,
             )
             item.set_action_and_target_value(
                 "sidebar.server", GLib.Variant.new_string(connection.id)
