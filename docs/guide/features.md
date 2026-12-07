@@ -1040,6 +1040,13 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   either way. *Send test* runs it once with a test notification, whether or
   not a window is attached, and shows its exit status or why it did not
   run. Empty (the default) runs nothing.
+  It also runs while windows are attached but nobody is at them: once every
+  attached window's desktop has had no keyboard or pointer input for
+  **Idle minutes** (`notify_idle_minutes`, Preferences → *Service*, 2 by
+  default; 0 turns this off), the windows still show the notification and
+  the command runs as well. The idle time is GNOME's (Mutter's idle
+  monitor); on a desktop that does not report one, a window never counts
+  as idle.
 - **Bells from other sessions** ring the same way: a terminal bell (`\a`,
   from the agent or from a `make` in a session's panel shell) in a session
   you aren't looking at is a card in Collins, a desktop notification

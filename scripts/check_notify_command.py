@@ -209,12 +209,20 @@ def step_layout() -> bool:
     service = dialog._group("notifications", "service")
     check("This device keeps the five rows it had", titles(device) == DEVICE_TITLES, titles(device))
     check(
-        "the Service half is the command and its caption",
-        titles(service) == ["Notification command", ""],
+        "the Service half is the command, its caption and the idle minutes",
+        titles(service) == ["Notification command", "", "Idle minutes"],
         titles(service),
     )
-    entry, caption = service.rows
+    entry, caption, idle = service.rows
     state.update(entry=entry, caption=caption, service=service)
+    check("the idle minutes open on the default, 2", idle.get_value() == 2, idle.get_value())
+    idle.set_value(5)
+    settle()
+    check("a new value is the service's setting", setting("notify_idle_minutes") == 5,
+          setting("notify_idle_minutes"))
+    idle.set_value(0)
+    settle()
+    check("and 0 (never) saves too", setting("notify_idle_minutes") == 0, setting("notify_idle_minutes"))
     # The Send test button is the entry row's suffix.
     found = []
 

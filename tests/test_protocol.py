@@ -85,7 +85,7 @@ LEVELS = {
         "store.forget-project", "store.move-project", "store.forget", "store.transcript-tail",
         "store.transcript-export", "trust.check", "trust.grant", "put-away", "forgotten",
         "notify", "notify.post", "notify.remove", "notify.clear", "notify.green", "notify.rekey",
-        "notify.test", "seen",
+        "notify.test", "away", "seen",
     },
 }
 FAMILIES = {
@@ -256,6 +256,7 @@ def test_the_clients_list_and_the_servers_agree():
         "panel.key": "shells",
         "panel.history": "shells",
         "focus.terminal": "internal",
+        "away": p.FAMILY_CORE,
         "pty.show": "internal",
         "resolver.arm": p.FAMILY_CORE,
         "transcript.update": "internal",
@@ -432,6 +433,8 @@ PHASE_ONE_TYPES = [
     "notify.rekey",
     # PR-3.4 (Phase 3, like fs.dirs below: the list is the whole table).
     "notify.test",
+    # A client's person is away: the notify command runs with every client away.
+    "away",
     "seen",
     "job.start",
     "job.cancel",
@@ -648,6 +651,7 @@ SAMPLES = {
     ("detach", p.REQUEST): {"pty": 7},
     ("resize", p.EVENT): {"pty": 7, "cols": 100, "rows": 30},
     ("focus", p.EVENT): {"pty": 7, "focused": True},
+    ("away", p.EVENT): {"away": True},
     ("focus.terminal", p.EVENT): {"pty": 7},
     ("pty.show", p.EVENT): {"pty": 8, "cwd": "/home/me/project", "handle": "s-3"},
     ("theme", p.EVENT): {"term": TERM},

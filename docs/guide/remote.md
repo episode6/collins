@@ -272,6 +272,11 @@ into words and run directly, never through a shell, so the usual shape
 is a small script on the box that hands the title and body to your push
 service (ntfy, a webhook, anything). *Send test* runs it once, attached
 or not. The command runs on the box, so the program has to be there.
+It runs too while a window is attached but you are not at it: each
+window tells the service when its own desktop (your computer, not the
+box) has had no input for **Idle minutes** (`notify_idle_minutes`, 2 by
+default, 0 for never), and with every attached window idle the command
+runs as if none were attached.
 
 ## What is different when the service is elsewhere
 

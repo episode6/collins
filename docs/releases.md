@@ -39,6 +39,13 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **The notification command runs when you are away, not only when no
+  window is attached.** Each window tells the service when its desktop
+  has had no keyboard or pointer input for **Idle minutes** (Preferences
+  → *Service*, 2 by default, 0 for never; GNOME's idle monitor), and with
+  every attached window idle a message or a finished run also goes to
+  `notify_command`.
+
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started
   following its transcript, so its footer showed no model or effort, its

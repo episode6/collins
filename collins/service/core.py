@@ -399,6 +399,10 @@ class ServiceCore:
         # The subscribed clients, in the order they subscribed: who a
         # UI-bound tool call can go to (_tool_client).
         self._subscribers: list[Client] = []
+        # The connected clients that said their person is away (the `away`
+        # event, id(client)): with every subscriber in it, nobody is
+        # watching and a notification goes to the notify_command.
+        self._away: set[int] = set()
         # A restart waiting for no session to be busy (restart_when_idle):
         # what to call, and the poll's source.
         self._restart_waiting: Callable[[], None] | None = None
@@ -682,7 +686,7 @@ class ServiceCore:
         self.notifications = notifications_mod.ServiceNotifications(
             self.state,
             get_setting=self._get_setting,
-            has_clients=lambda: bool(self._subscribers),
+            has_clients=self.watched,
             environment=self._spawn_env,
         )
         # The PR hub is the store's own; its events go to the same
@@ -702,6 +706,7 @@ class ServiceCore:
         """A client went away however it went: nothing changes on the
         service but "no client is attached" (§3.1 rule 5)."""
         self._clients.discard(id(client))
+        self._away.discard(id(client))
         self.jobs.forget(client.deliver)
         self.git.client_gone(client)
         self.files.client_gone(client)
@@ -2722,8 +2727,9 @@ class ServiceCore:
         kind ``finished`` (never persisted, as today), which a client's
         delivery runs on — the pull requests re-read, the green announced —
         before the row's unread flag follows it. With no client subscribed
-        it goes to the notify_command instead (§3.13)."""
-        if self.notifications is not None and not self._subscribers:
+        it goes to the notify_command instead (§3.13), and so it does when
+        every one subscribed is away (`watched`)."""
+        if self.notifications is not None and not self.watched():
             item = self.store.get_item(session_id) if self.store is not None else None
             self.notifications.sink(
                 notifycenter.KIND_FINISHED,
@@ -2843,6 +2849,20 @@ class ServiceCore:
     def _ev_focus(self, event: protocol.Message, client: Client) -> None:
         pty_id = event.get("pty")
         self.ptys.focus(pty_id, client.sink_for(pty_id), bool(event.get("focused")))
+
+    def _ev_away(self, event: protocol.Message, client: Client) -> None:
+        """A client's person left its desktop, or came back: a
+        notification with every subscriber away goes to the notify_command
+        as if none were attached (`watched`)."""
+        if event.get("away"):
+            self._away.add(id(client))
+        else:
+            self._away.discard(id(client))
+
+    def watched(self) -> bool:
+        """Whether some subscribed client is not away: someone is there to
+        see a notification. False with none subscribed."""
+        return any(id(c) not in self._away for c in self._subscribers)
 
     def _ev_theme(self, event: protocol.Message, client: Client) -> None:
         """A client's terminal: its own (its sinks answer `term` from it),

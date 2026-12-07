@@ -57,7 +57,8 @@ show_image            the lightbox, recorded too: a path    recorded as an attac
                       first (the client shows it over
                       `kind=remote`)
 notify_user           the client's delivery table; the      recorded in the history, the row unread and
-                      row is the service's (notify.post)    the session flagged (the sink is PR-3.4's)
+                      row is the service's (notify.post);   the session flagged (the sink is PR-3.4's)
+                      the sink too with every client away
 open_in_editor        the editor                            "no client attached"
 open_in_browser       the client's default browser (the     "no client attached": there is no machine
                       URL checked here first, and again     of the user's to open it on
@@ -356,6 +357,8 @@ class SessionTools:
             args = diffs_mod.resolve_tool_files(name, args, session.current_agent_cwd())
             forwarded = self._forward(session, name, args, sandboxed)
             if forwarded is not None:
+                if name == "notify_user":
+                    self._sink_away(session, args)
                 return forwarded
             headless = getattr(self, "_headless_" + name, None)
             if headless is None:
@@ -597,6 +600,17 @@ class SessionTools:
         if session.session_id and self.store is not None:
             self.store.set_unread(session.session_id, True)
         return True, NOTIFY_RECORDED
+
+    def _sink_away(self, session, args: dict) -> None:
+        """A notify_user a client was handed: the `notify_command` runs for
+        it too when every subscribed client is away (the sink judges that
+        itself, `has_clients`, and runs nothing otherwise)."""
+        if self.notifications is None:
+            return
+        title, project = self._identity(session)
+        self.notifications.sink(
+            notifycenter.KIND_MESSAGE, session.session_id or "", title, project, args["message"]
+        )
 
     def _identity(self, session) -> tuple[str, str]:
         item = None

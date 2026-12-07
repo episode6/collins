@@ -20,7 +20,7 @@ from collins.state import DEFAULT_SETTINGS, DEVICE_SETTINGS, SERVICE_SETTINGS
 # The spec's §3.8 service settings, by name. mcp_tool_* and sandbox_tool_*
 # come from the tool table and are listed as patterns below.
 SPEC_SERVICE_SETTINGS = {
-    "claude_cli_path", "notify_command", "title_model", "icon_model", "auto_renew_login",
+    "claude_cli_path", "notify_command", "notify_idle_minutes", "title_model", "icon_model", "auto_renew_login",
     "worktree_new_sessions", "clone_directory",
     "sandbox_new_sessions", "sandbox_bypass_permissions", "sandbox_share_gh",
     "sandbox_share_ssh", "sandbox_settings_editable",
@@ -60,8 +60,9 @@ NEW_SERVICE_RECORDS = {
 NEW_DEVICE_SETTINGS = {"quit_detach_migrated", "quit_notice_shown"}
 
 # Service settings added since v0.1.4: the command a notification with no
-# client attached runs (PR-3.4), and the shells' browser redirect.
-NEW_SERVICE_SETTINGS = {"notify_command", "redirect_browser_opens"}
+# client attached runs (PR-3.4), the shells' browser redirect, and the idle
+# minutes after which a client counts as away for that command.
+NEW_SERVICE_SETTINGS = {"notify_command", "redirect_browser_opens", "notify_idle_minutes"}
 
 # Every settings key v0.1.4 wrote, frozen as a literal: the migration
 # fixture is built from this list, not from DEFAULT_SETTINGS, so a key the

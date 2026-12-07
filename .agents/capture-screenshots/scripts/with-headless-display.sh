@@ -52,6 +52,11 @@ if [ -z "${COLLINS_UPLOADS_DIR:-}" ]; then
     trap 'rm -rf "$uploads_scratch"' EXIT
 fi
 
+# The window reads the desktop's idle clock (awaywatch) over the session
+# bus, which this wrapper leaves as the real one: a check would read the
+# user's own idle time. Unknown unless the caller names one.
+export COLLINS_IDLE_SECONDS="${COLLINS_IDLE_SECONDS:-none}"
+
 if ! command -v gnome-shell >/dev/null 2>&1 || ! command -v dbus-run-session >/dev/null 2>&1; then
     echo "with-headless-display: gnome-shell/dbus-run-session not found;" \
          "running on the current display (a window will appear)" >&2
