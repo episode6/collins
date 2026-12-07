@@ -5,6 +5,7 @@ resubscribe, the systemd-or-spawn starter, the backoff ladder, and the
 remote path (a transport in place of find and start, §3.24)."""
 
 import os
+import time
 
 from collins import APP_ID, connection
 from collins.api import protocol
@@ -917,21 +918,84 @@ def test_a_pumped_start_remote_raises_the_workers_error_here():
     assert world.connected == []
 
 
-def test_a_loss_landing_while_a_pumped_start_reaches_schedules_no_retry():
+def test_a_loss_after_a_pumped_hello_lands_no_connect_and_schedules_no_retry():
+    from collins.api.client import ConnectionLost
+
     world = World(live=False)
     transport = FakeTransport(world)
+    connect = world.link.connect
+
+    def connect_then_die():
+        reply = connect()
+        world.manager._land(lambda: world.manager.lost("ssh to box ended"))
+        return reply
+
+    world.link.connect = connect_then_die
+    _queue, pump, _on = _pumped(world)
+    try:
+        world.manager.start_remote(transport, pump=pump)
+    except ConnectionLost as exc:
+        assert "ssh to box ended" in str(exc)
+    else:
+        raise AssertionError("expected ConnectionLost")
+    assert world.connected == [] and world.lost == [] and world.timers == []
+    assert world.manager.last_error == "ssh to box ended"  # the forward's word, for the question
+
+
+def test_the_forwards_death_under_a_pumped_wait_ends_it_with_its_word():
+    from collins.api.client import ConnectionLost
+
+    world = World(live=False)
+    transport = FakeTransport(world)
+    transport.find = lambda app_id: (transport.path, "none")  # the socket never answers
     start = transport.start
 
     def start_then_die(app_id):
         how = start(app_id)
-        world.manager._land(lambda: world.manager.lost("ssh to box ended"))
+        world.manager._land(lambda: world.manager.lost("ssh: Connection reset by peer"))
         return how
 
     transport.start = start_then_die
     _queue, pump, _on = _pumped(world)
-    world.manager.start_remote(transport, pump=pump)
-    assert world.lost == [] and world.timers == []  # the reach's own outcome decides
-    assert world.manager.state == "connected"
+    world.sleep = lambda seconds: time.sleep(0.005)  # the clock stands still: only the loss can end the wait
+    world.manager._sleep = world.sleep
+    try:
+        world.manager.start_remote(transport, wait_s=1.0, pump=pump)
+    except ConnectionLost as exc:
+        assert "Connection reset by peer" in str(exc)
+    else:
+        raise AssertionError("expected ConnectionLost")
+    assert world.manager.last_error == "ssh: Connection reset by peer"  # not "no service answered"
+    assert world.timers == [] and world.connected == []
+
+
+def test_a_pump_that_gives_up_ends_the_start_and_hears_nothing_after():
+    import threading
+
+    world = World(live=False)
+    transport = FakeTransport(world)
+    transport.find = lambda app_id: (transport.path, "none")
+    world.sleep = lambda seconds: time.sleep(0.005)
+    world.manager._sleep = world.sleep
+    said_on = []
+    world.manager.on_state = lambda state: said_on.append(threading.current_thread())
+    queue, _pump, _on = _pumped(world)
+
+    def give_up(done):
+        raise connection.StartCancelled("box")
+
+    try:
+        world.manager.start_remote(transport, wait_s=5.0, pump=give_up)
+    except connection.StartCancelled:
+        pass
+    else:
+        raise AssertionError("expected StartCancelled")
+    time.sleep(0.05)  # the worker sees it was given up at its next poll
+    for fn in list(queue):
+        fn()
+    assert world.connected == []
+    assert all(thread is threading.current_thread() for thread in said_on)
+    assert said_on == []  # what the given-up worker said was dropped
 
 
 def test_the_forwards_death_is_lost_and_the_retry_restarts_it():

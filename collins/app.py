@@ -1690,6 +1690,17 @@ class App(Adw.Application):
         # `language` (a device key) off the merged view before any GTK
         # object exists; the service's own AppState commits the split when
         # it finds an unsplit file.
+        #
+        # `collins --connect NAME` reaching this instance (§3.24) is taken
+        # from here on: the first connect to a remote runs the main context
+        # under its connecting dialog, so a second launch's request can come
+        # before startup is over, and is then kept for after it
+        # (`_on_connect_action`).
+        self._startup_connect: str | None = None
+        self._starting = True
+        connect_action = Gio.SimpleAction.new("connect", GLib.VariantType("s"))
+        connect_action.connect("activate", self._on_connect_action)
+        self.add_action(connect_action)
         self._start_service()
         # The client's side of it: the link's two channels, the mirrors of
         # the store and the state on it (remotestore, remotestate), filled
@@ -1708,10 +1719,15 @@ class App(Adw.Application):
         new_window.connect("activate", lambda *_: self._new_window())
         self.add_action(new_window)
 
-        # `collins --connect NAME` reaching a running instance (§3.24).
-        connect_action = Gio.SimpleAction.new("connect", GLib.VariantType("s"))
-        connect_action.connect("activate", self._on_connect_action)
-        self.add_action(connect_action)
+        self._starting = False
+        if self._startup_connect is not None:
+            # Asked while the first connect ran: switched once the window is up.
+            request = GLib.Variant.new_string(self._startup_connect)
+            self._startup_connect = None
+            GLib.idle_add(
+                lambda: (self._on_connect_action(None, request), GLib.SOURCE_REMOVE)[1],
+                priority=GLib.PRIORITY_DEFAULT,
+            )
 
         quit_action = Gio.SimpleAction.new("quit", None)
         quit_action.connect("activate", lambda *_: self.quit_all_windows())
@@ -2448,7 +2464,10 @@ class App(Adw.Application):
                     return GLib.SOURCE_REMOVE
                 return GLib.SOURCE_CONTINUE
 
-            sources["show"] = GLib.timeout_add(self.CONNECTING_DIALOG_DELAY_MS, show)
+            # A retry's round shows at once: its window is already up, and
+            # must not sit there with no dialog and a spent close handler.
+            again = getattr(self, "_startup_window", None) is not None
+            sources["show"] = GLib.timeout_add(0 if again else self.CONNECTING_DIALOG_DELAY_MS, show)
             sources["watch"] = GLib.timeout_add(50, watch)
             try:
                 loop.run()
@@ -2614,8 +2633,13 @@ class App(Adw.Application):
 
     def _on_connect_action(self, _action, param: GLib.Variant) -> None:
         """`app.connect NAME` (a second `collins --connect NAME` reaching the
-        running instance): switch, or say the name is unknown."""
+        running instance): switch, or say the name is unknown. One that
+        comes while startup is still connecting is kept for after it."""
         name = param.get_string()
+        if getattr(self, "_starting", False):
+            log.info("--connect %r came during startup: kept for after it", name)
+            self._startup_connect = name
+            return
         connection = self.connections.find(name)
         self._present_main_window()  # a hidden window would show nothing of the switch
         if connection is None:

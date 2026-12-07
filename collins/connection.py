@@ -269,7 +269,19 @@ UNIT_IN_PROGRESS = frozenset({"activating", "deactivating", "reloading"})
 class StartCancelled(Exception):
     """Raised by a pump (`ConnectionManager.start_remote`'s) whose person
     gave up waiting: the first connect ends at once, its worker left to the
-    transport's stop."""
+    transport's stop. A `--print-socket` run already under way is not
+    killed (a plain subprocess on the worker): it ends on its own bound,
+    and may still have started the remote service."""
+
+
+class _Reach:
+    """A pumped first connect in flight (`ConnectionManager._start_pumped`):
+    whether the pump gave it up, and the word of a loss
+    that landed while it ran (the forward's, when one came)."""
+
+    def __init__(self) -> None:
+        self.abandoned = False
+        self.lost: str | None = None
 
 
 @dataclass
@@ -385,7 +397,12 @@ class ConnectionManager:
         # startup is synchronous, no window exists yet.
         self._run_async = run_async or self._thread
         self._land = land or (lambda fn: fn())
-        self._state_off_thread = False  # a pumped first connect's worker is running
+        # A pumped first connect (`_start_pumped`): `_reach` on the owner's
+        # thread while its pump runs, and the same record in the worker's
+        # thread-local, so that what the worker says lands on the owner's loop.
+        self._reach: _Reach | None = None
+        self._forward_word = ""  # the forward's word for a pumped reach's loss
+        self._worker = threading.local()
         self._sleep = sleep
         self._now = now
         self.on_state = on_state
@@ -542,11 +559,17 @@ class ConnectionManager:
 
     def _set_state(self, state: str) -> None:
         self.state = state
-        if self.on_state is not None and self._state_off_thread:
-            # A pumped first connect's worker (`_start_pumped`): the owner
-            # hears it on its own loop.
-            # One said after the connect landed is stale: dropped.
-            self._land(lambda: self._say_state(state) if self.state == state else None)
+        reach = getattr(self._worker, "reach", None)
+        if reach is not None:
+            # Said on a pumped first connect's worker (`_start_pumped`): the
+            # owner hears it on its own loop, never on this thread. A state
+            # the manager has moved past by the landing, or one of a reach
+            # the pump gave up, is stale there and dropped.
+            if self.on_state is not None:
+                self._land(
+                    lambda: self._say_state(state)
+                    if self.state == state and not reach.abandoned else None
+                )
             return
         self._say_state(state)
 
@@ -588,9 +611,15 @@ class ConnectionManager:
                 self._start_blocking(wait_s)
             else:
                 self._start_pumped(wait_s, pump)
+        except StartCancelled:
+            raise  # given up: no failure to word
         except Exception as exc:
-            self.last_error = str(exc)
+            # The forward's own word, when it died under a pumped reach,
+            # says more than what the reach ran into after it.
+            self.last_error = self._forward_word or str(exc)
             raise
+        finally:
+            self._forward_word = ""
 
     @property
     def is_remote(self) -> bool:
@@ -653,10 +682,14 @@ class ConnectionManager:
         """`_start_blocking` with its reach on a worker (`start_remote`'s
         *pump*). The pump returns when the worker is done; the worker's
         exception is raised here, on the calling thread."""
+        from .api.client import ConnectionLost
+
         done = threading.Event()
         outcome: dict = {}
+        record = _Reach()
 
-        def reach() -> None:
+        def run() -> None:
+            self._worker.reach = record
             try:
                 outcome["regained"] = self._reach_blocking(wait_s)
             except BaseException as exc:  # handed to the calling thread
@@ -665,16 +698,29 @@ class ConnectionManager:
                 done.set()
 
         # Held until the pump is over, not the worker: what the worker
-        # landed is still being run by the pump's loop after it ends.
-        self._state_off_thread = True
+        # landed is still being run by the pump's loop after it ends, and a
+        # loss landing then is this reach's (`_on_link_lost`).
+        self._reach = record
         try:
-            threading.Thread(target=reach, name="collins-first-connect", daemon=True).start()
-            pump(done)
+            threading.Thread(target=run, name="collins-first-connect", daemon=True).start()
+            try:
+                pump(done)
+            except BaseException:
+                # Given up: whatever the worker still says is nobody's, and
+                # it stops at its next poll (`_wait_blocking`).
+                record.abandoned = True
+                raise
             done.wait()  # a pump that returned early (its window closed) still waits for the reach
         finally:
-            self._state_off_thread = False
+            self._reach = None
         if "error" in outcome:
             raise outcome["error"]
+        if record.lost is not None or not getattr(self.link, "connected", True):
+            # The link or the forward died after the hello but before the
+            # landing: no connect lands on a dead link. The owner's question
+            # follows, with the loss's word (`start_remote` keeps it).
+            self.link.close()
+            raise ConnectionLost(record.lost or "the connection closed as it opened")
         self._connected_how(outcome["regained"])
         self._land_connected()
 
@@ -719,8 +765,17 @@ class ConnectionManager:
         raise ConnectionLost(f"no service answered on {self.path} within {wait_s:.0f} s")
 
     def _wait_blocking(self, wait_s: float) -> bool:
+        from .api.client import ConnectionLost
+
         deadline = self._now() + wait_s
+        reach = getattr(self._worker, "reach", None)  # a pumped first connect's
         while self._now() < deadline:
+            if reach is not None and reach.abandoned:
+                raise ConnectionLost("given up")
+            if reach is not None and reach.lost is not None:
+                # The forward died under the wait: nothing will answer, and
+                # the question can come now, with its word.
+                raise ConnectionLost(reach.lost)
             self.path, found = self._find(self.app_id)
             if found == "live":
                 return True
@@ -767,13 +822,17 @@ class ConnectionManager:
     def _on_link_lost(self, reason: str, from_link: bool = True) -> None:
         if self.stopped:
             return
-        if self._state_off_thread:
-            # A pumped first connect is reaching (`_start_pumped`): its own
-            # outcome says whether it failed, and a retry scheduled here
-            # would connect a second time behind it. The forward's word is
-            # kept for the question that follows a failure.
+        reach = self._reach
+        if reach is not None:
+            # A pumped first connect is reaching (`_start_pumped`): a retry
+            # scheduled here would connect a second time behind it. The
+            # reach ends on the loss instead (its wait stops, a hello that
+            # made it is not landed), and the forward's word, when it comes,
+            # is kept for the question that follows.
             if not from_link and reason:
-                self.last_error = reason
+                reach.lost = self.last_error = self._forward_word = reason
+            elif reach.lost is None:
+                reach.lost = reason or "the connection closed"
             return
         if self.state == LOST:
             # Already lost: a second word for the same loss. Over a forward
