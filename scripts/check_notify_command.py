@@ -327,6 +327,10 @@ def step_search() -> bool:
         dialog._apply_filter()
         rows = visible_rows(dialog)
         check(f"searching {query!r} finds {expected}", rows == expected, rows)
+    entry.set_text("away")
+    dialog._apply_filter()
+    rows = visible_rows(dialog)
+    check("searching 'away' finds the idle minutes", "Idle minutes" in rows, rows)
     entry.set_text("")
     dialog._apply_filter()
     check(

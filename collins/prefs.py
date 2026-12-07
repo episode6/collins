@@ -1123,7 +1123,9 @@ class PreferencesDialog(Adw.Dialog):
         )
         idle_row.set_value(int(state.get_setting("notify_idle_minutes") or 0))
         idle_row.connect("notify::value", self._on_notify_idle_minutes_changed)
-        group.add(_searchable(idle_row, *terms, "idle", "inactive", "minutes"), "notify_idle_minutes")
+        group.add(
+            _searchable(idle_row, "idle", "inactive", "away", "push", "phone", "minutes"), "notify_idle_minutes"
+        )
 
     def _refresh_notify_test_button(self) -> None:
         text = self._notify_command_row.get_text()
