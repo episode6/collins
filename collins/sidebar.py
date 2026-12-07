@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-04. Full change history: git log for this file.
+# fork. Last modified: 2026-12-07. Full change history: git log for this file.
 
 """Session sidebar: search, project accordion, favorites, selection mode.
 
@@ -32,6 +32,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 from . import (
     apilink,
     checkouts,
+    connections,
     contextmenu,
     desktopentry,
     footerapps,
@@ -1511,7 +1512,8 @@ class SessionSidebar(Gtk.Box):
         # the header and the row read as one signal in two places rather than
         # as two unrelated ones.
         #
-        # It rides in the title widget, immediately left of "Sessions", and
+        # It rides in the title widget, immediately left of the server
+        # switcher (the service's name), and
         # keeps that slot whether or not anything is working — only the paint
         # comes and goes (see set_sessions_working). Hiding the widget instead
         # would re-centre the title every time a turn starts or stops, and
@@ -1521,8 +1523,8 @@ class SessionSidebar(Gtk.Box):
         # The pole sits beside what the header is showing rather than inside
         # it, so opening search (which swaps title for entry, see
         # _set_search_active) doesn't take the window's one "something is
-        # working" light away with it. No spacing on the box: AdwWindowTitle
-        # brings its own horizontal padding, which is the gap the pole wants,
+        # working" light away with it. No spacing on the box: the flat
+        # switcher button brings its own horizontal padding, which is the gap the pole wants,
         # and the entry has a frame of its own to sit off.
         # Neither expanding nor horizontally homogeneous, so the title box
         # sits at the width of whichever child is showing and the header
@@ -1532,10 +1534,34 @@ class SessionSidebar(Gtk.Box):
         # _set_search_active), because an entry that doesn't fill the bar
         # looks like a mistake.
         self._title_stack = Gtk.Stack(hhomogeneous=False)
-        self._title_stack.add_named(Adw.WindowTitle(title=_("Sessions")), "title")
+        # The title is the quick switcher between Collins services: it names
+        # the one this window shows (*This computer*, or a remote
+        # connection's name) and drops down every known connection, then
+        # *Connect to…* for the rest (adding, editing). The menu is rebuilt
+        # each time it opens, so a connection the dialog added shows at once.
+        self._server_action = Gio.SimpleAction.new_stateful(
+            "server", GLib.VariantType("s"), GLib.Variant.new_string(connections.LOCAL_ID)
+        )
+        self._server_action.connect("change-state", self._on_server_chosen)
+        actions.add_action(self._server_action)
+        self._server_menu = Gio.Menu()
+        self._server_label = Gtk.Label(
+            label=_("This computer"), ellipsize=_ELLIPSIZE_END, max_width_chars=24
+        )
+        self._server_label.add_css_class("heading")
+        server_content = Gtk.Box(spacing=4)
+        server_content.append(self._server_label)
+        server_content.append(Gtk.Image(icon_name="pan-down-symbolic"))
+        self._server_btn = Gtk.MenuButton(child=server_content, menu_model=self._server_menu)
+        self._server_btn.add_css_class("flat")
+        self._server_btn.set_tooltip_text(_("Switch Collins service"))
+        self._server_btn.set_create_popup_func(self._fill_server_menu)
+        self._title_stack.add_named(self._server_btn, "title")
+        # A window's sidebar learns its app only once it is in the window.
+        self.connect("map", lambda *_: self.sync_server_title())
         # Centred, not filled: a title widget that fills gets the whole bar
         # between the buttons, and the pole would ride its far-left edge while
-        # AdwWindowTitle centred the words half a header away. Centring the
+        # the switcher centred its words half a header away. Centring the
         # box is what puts the pole against the title. Search fills again (see
         # _set_search_active).
         self._title_box = Gtk.Box(halign=Gtk.Align.CENTER)
@@ -2515,6 +2541,59 @@ class SessionSidebar(Gtk.Box):
         else:
             self.search_entry.set_text("")  # closing search unfilters the list
             self._title_stack.set_visible_child_name("title")
+
+    # -- the server switcher -----------------------------------------------
+
+    def _app(self):
+        root = self.get_root()
+        return root.get_application() if isinstance(root, Gtk.Window) else None
+
+    def sync_server_title(self) -> None:
+        """Name the service this window shows in the header: *This
+        computer* for the local one, else the connection's name. Called by
+        the app when the connection changes and when the sidebar is shown."""
+        app = self._app()
+        current = getattr(app, "current_connection", None) or connections.LOCAL
+        self._server_label.set_label(connections.display_name(current, _("This computer")))
+        self._server_action.set_state(GLib.Variant.new_string(current.id))
+
+    def _fill_server_menu(self, _button) -> None:
+        """Fill the switcher's menu just before it pops up."""
+        self.sync_server_title()
+        app = self._app()
+        known = getattr(app, "connections", None)
+        rows = [connections.LOCAL, *(known.all() if known is not None else [])]
+        self._server_menu.remove_all()
+        choices = Gio.Menu()
+        for connection in rows:
+            item = Gio.MenuItem.new(
+                connections.menu_label(connections.display_name(connection, _("This computer"))),
+                None,
+            )
+            item.set_action_and_target_value(
+                "sidebar.server", GLib.Variant.new_string(connection.id)
+            )
+            choices.append_item(item)
+        self._server_menu.append_section(None, choices)
+        manage = Gio.Menu()
+        manage.append(_("Connect to…"), "win.connect-to")
+        self._server_menu.append_section(None, manage)
+
+    def _on_server_chosen(self, _action, value: GLib.Variant) -> None:
+        app = self._app()
+        known = getattr(app, "connections", None)
+        if app is None or known is None or not hasattr(app, "switch_connection"):
+            return
+        wanted = value.get_string()
+        connection = connections.LOCAL if wanted == connections.LOCAL_ID else next(
+            (c for c in known.all() if c.id == wanted), None
+        )
+        if connection is None:
+            return
+        # The state follows the app, not the click: a switch can be
+        # cancelled (an editor's Cancel), and the title must not claim it.
+        app.switch_connection(connection)
+        self.sync_server_title()
 
     def focus_search(self) -> None:
         """Open search if it is folded away, and put the cursor in it."""

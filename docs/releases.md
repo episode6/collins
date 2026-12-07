@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-06. Full change history: git log for this file.
+fork. Last modified: 2026-12-07. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -38,6 +38,11 @@ downloads of each version, see the
 ## Changelog
 
 ### v0.2.3 — UNRELEASED
+
+- **Switch services from the sidebar's title.** The sidebar header names
+  the service the window shows (*This computer*, or a connection's name)
+  instead of *Sessions*, and clicking it drops down every known
+  connection to switch to, with *Connect to…* below them.
 
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started

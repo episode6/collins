@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-06. Full change history: git log for this file.
+fork. Last modified: 2026-12-07. Full change history: git log for this file.
 -->
 
 # Features
@@ -143,6 +143,10 @@ Enter opens, Esc closes.
   shell's prompt, and `read_terminal` / `run_in_terminal` read and type
   through it. Nothing looks different by design, except what *quit* and
   *close* mean: see *Detach*, *Quit* and *Restart service* below.
+- **The sidebar's title names the service the window shows** (*This
+  computer*, or a connection's name) and is a quick switcher: click it for
+  every known connection, and **Connect to…** at its foot to add or edit
+  them.
 - **Connect to…** (the app menu) picks which service the window shows:
   *This computer*, or a box reached over ssh. **Add ssh connection** takes
   a name and `user@host[:port]`, **Test** runs, in short, `ssh -o BatchMode=yes TARGET

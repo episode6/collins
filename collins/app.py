@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-06. Full change history: git log for this file.
+# fork. Last modified: 2026-12-07. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -755,7 +755,7 @@ row.session-child.detached.busy {
     #e5a50a 0px, #e5a50a 4.243px, #f9f06b 4.243px, #f9f06b 8.485px);
 }
 
-/* The same pole, standing in the sidebar header beside the "Sessions" title:
+/* The same pole, standing in the sidebar header beside the server switcher:
    the panel's answer when the row carrying one is scrolled out of the list or
    folded shut inside a collapsed project (see SessionPanel's header, and
    set_sessions_working for which sessions count). Same two blues, same 135deg,
@@ -2491,6 +2491,9 @@ class App(Adw.Application):
         self._set_restart_pending(None)
         self.current_connection = connection
         self.connections.set_last(connection)
+        for window in self.get_windows():
+            if isinstance(window, MainWindow):
+                window.sidebar.sync_server_title()  # the header's switcher names it
         self._switched = True  # the next connect is another machine's: see _on_connected
         reason = (
             _("Switching to this computer") if connection.is_local
