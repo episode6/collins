@@ -5,6 +5,7 @@ resubscribe, the systemd-or-spawn starter, the backoff ladder, and the
 remote path (a transport in place of find and start, §3.24)."""
 
 import os
+import time
 
 from collins import APP_ID, connection
 from collins.api import protocol
@@ -850,6 +851,151 @@ def test_start_remote_gives_up_when_the_forwards_socket_never_answers():
         raise AssertionError("expected ConnectionLost")
     # A forward start is never systemd's: no unit is asked, the round is over.
     assert transport.starts == 1
+
+
+def _pumped(world):
+    """A main loop for `start_remote`'s pump: what the worker lands is
+    queued, and the pump runs the queue until the worker is done, as the
+    app's connecting window runs its loop. Returns (land queue, pump,
+    the threads the pump ran on)."""
+    import threading
+
+    queue: list = []
+    lock = threading.Lock()
+    pumped_on: list = []
+
+    def land(fn):
+        with lock:
+            queue.append(fn)
+
+    def drain():
+        with lock:
+            due, queue[:] = list(queue), []
+        for fn in due:
+            fn()
+
+    def pump(done):
+        pumped_on.append(threading.current_thread())
+        while not done.wait(0.01):
+            drain()
+        drain()
+
+    world.manager._land = land
+    return queue, pump, pumped_on
+
+
+def test_a_pumped_start_remote_reaches_on_a_worker_and_lands_here():
+    import threading
+
+    world = World(live=False)
+    transport = FakeTransport(world)
+    starts_on = []
+    start = transport.start
+    transport.start = lambda app_id: (starts_on.append(threading.current_thread()), start(app_id))[1]
+    _queue, pump, pumped_on = _pumped(world)
+    world.manager.start_remote(transport, pump=pump)
+    assert pumped_on == [threading.current_thread()]
+    assert starts_on and starts_on[0] is not threading.current_thread()  # print-socket off this loop
+    # The worker's states land on the pump's loop; one the manager already
+    # moved past by then is dropped, so the order holds and "connected" ends it.
+    order = ["starting", "waiting", "connecting", "connected"]
+    assert world.states[-1] == "connected"
+    assert world.states == [state for state in order if state in world.states]
+    assert world.connected == [True] and world.manager.state == "connected"
+    assert world.link.path == transport.path and world.link.proved == 0
+
+
+def test_a_pumped_start_remote_raises_the_workers_error_here():
+    world = World(live=False)
+    transport = FakeTransport(world, start_fails=1)
+    _queue, pump, _on = _pumped(world)
+    try:
+        world.manager.start_remote(transport, pump=pump)
+    except OSError as exc:
+        assert world.manager.last_error == str(exc)
+    else:
+        raise AssertionError("expected OSError")
+    assert world.connected == []
+
+
+def test_a_loss_after_a_pumped_hello_lands_no_connect_and_schedules_no_retry():
+    from collins.api.client import ConnectionLost
+
+    world = World(live=False)
+    transport = FakeTransport(world)
+    connect = world.link.connect
+
+    def connect_then_die():
+        reply = connect()
+        world.manager._land(lambda: world.manager.lost("ssh to box ended"))
+        return reply
+
+    world.link.connect = connect_then_die
+    _queue, pump, _on = _pumped(world)
+    try:
+        world.manager.start_remote(transport, pump=pump)
+    except ConnectionLost as exc:
+        assert "ssh to box ended" in str(exc)
+    else:
+        raise AssertionError("expected ConnectionLost")
+    assert world.connected == [] and world.lost == [] and world.timers == []
+    assert world.manager.last_error == "ssh to box ended"  # the forward's word, for the question
+
+
+def test_the_forwards_death_under_a_pumped_wait_ends_it_with_its_word():
+    from collins.api.client import ConnectionLost
+
+    world = World(live=False)
+    transport = FakeTransport(world)
+    transport.find = lambda app_id: (transport.path, "none")  # the socket never answers
+    start = transport.start
+
+    def start_then_die(app_id):
+        how = start(app_id)
+        world.manager._land(lambda: world.manager.lost("ssh: Connection reset by peer"))
+        return how
+
+    transport.start = start_then_die
+    _queue, pump, _on = _pumped(world)
+    world.sleep = lambda seconds: time.sleep(0.005)  # the clock stands still: only the loss can end the wait
+    world.manager._sleep = world.sleep
+    try:
+        world.manager.start_remote(transport, wait_s=1.0, pump=pump)
+    except ConnectionLost as exc:
+        assert "Connection reset by peer" in str(exc)
+    else:
+        raise AssertionError("expected ConnectionLost")
+    assert world.manager.last_error == "ssh: Connection reset by peer"  # not "no service answered"
+    assert world.timers == [] and world.connected == []
+
+
+def test_a_pump_that_gives_up_ends_the_start_and_hears_nothing_after():
+    import threading
+
+    world = World(live=False)
+    transport = FakeTransport(world)
+    transport.find = lambda app_id: (transport.path, "none")
+    world.sleep = lambda seconds: time.sleep(0.005)
+    world.manager._sleep = world.sleep
+    said_on = []
+    world.manager.on_state = lambda state: said_on.append(threading.current_thread())
+    queue, _pump, _on = _pumped(world)
+
+    def give_up(done):
+        raise connection.StartCancelled("box")
+
+    try:
+        world.manager.start_remote(transport, wait_s=5.0, pump=give_up)
+    except connection.StartCancelled:
+        pass
+    else:
+        raise AssertionError("expected StartCancelled")
+    time.sleep(0.05)  # the worker sees it was given up at its next poll
+    for fn in list(queue):
+        fn()
+    assert world.connected == []
+    assert all(thread is threading.current_thread() for thread in said_on)
+    assert said_on == []  # what the given-up worker said was dropped
 
 
 def test_the_forwards_death_is_lost_and_the_retry_restarts_it():

@@ -784,8 +784,23 @@ forward (ssh accepts, the remote service is dead) tells the transport
 (`connect_failed`), whose next find says `none` so the next start runs
 `--print-socket` again, which restarts it; the local service's loop never
 loops on a socket nobody answers. On a reconnect the remote start runs on
-the owner's thread (`_start_async`) so the banner paints; at launch it
-blocks like `start_local`. Footguns: the manager sets `link.path` itself
+the owner's thread (`_start_async`) so the banner paints. At launch
+`start_remote` is handed a `pump` (`App._connecting_pump`): the reach
+(print-socket, the forward, the wait, the hello) runs on a worker while the
+pump runs the main context under a "Connecting to <name>" dialog with a
+spinner and *Quit* (shown after `CONNECTING_DIALOG_DELAY_MS`, at once on a
+retry), over the one bare startup window (`_startup_host`) that the
+"Could not connect" question reuses; the connect still lands on the main
+thread. While it reaches, the worker's states land through `land` (a stale
+one, or a given-up reach's, dropped), and a loss ends the reach instead of
+scheduling a retry: its wait stops, a hello that made it is not landed
+(`ConnectionLost`), and the forward's word is the question's. *Quit*
+raises `StartCancelled` out of the pump; the print-socket run already
+under way is left to its own 10 s bound. Because the main context runs
+during `do_startup`, the `connect` action is registered before the first
+connect and a second launch's `--connect NAME` that arrives then is kept
+and switched to once startup is over. `scripts/check_remote_connecting.py`
+covers the dialog, the shared window, Retry and Quit. Footguns: the manager sets `link.path` itself
 before every connect (the forward's socket or the local one); a `switch`
 closes the link deliberately (no loss reported) and takes the lost road
 with no backoff; the `local` proof is read from *this* device's proof file

@@ -44,6 +44,11 @@ downloads of each version, see the
   instead of *Sessions*, and clicking it drops down every known
   connection to switch to, with *Connect to…* below them.
 
+- **A spinner while a launch connects to a remote.** Opening Collins on a
+  saved ssh connection used to show nothing until the box answered; a
+  dialog now names the connection being reached, with a spinner and a
+  **Quit** button, until the window opens.
+
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started
   following its transcript, so its footer showed no model or effort, its

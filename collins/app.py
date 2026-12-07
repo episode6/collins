@@ -57,7 +57,7 @@ from .api import protocol
 from .api.client import ProtocolMismatch, SocketLink, default_locale
 from .api.protocol import RequestRefused
 from .caffeine import duration_seconds, follow_poll, follows_activity, grace_seconds
-from .connection import ConnectionManager
+from .connection import ConnectionManager, StartCancelled
 from .copylabel import open_uri
 from .i18n import _
 from .prefs import apply_color_scheme
@@ -1690,6 +1690,17 @@ class App(Adw.Application):
         # `language` (a device key) off the merged view before any GTK
         # object exists; the service's own AppState commits the split when
         # it finds an unsplit file.
+        #
+        # `collins --connect NAME` reaching this instance (§3.24) is taken
+        # from here on: the first connect to a remote runs the main context
+        # under its connecting dialog, so a second launch's request can come
+        # before startup is over, and is then kept for after it
+        # (`_on_connect_action`).
+        self._startup_connect: str | None = None
+        self._starting = True
+        connect_action = Gio.SimpleAction.new("connect", GLib.VariantType("s"))
+        connect_action.connect("activate", self._on_connect_action)
+        self.add_action(connect_action)
         self._start_service()
         # The client's side of it: the link's two channels, the mirrors of
         # the store and the state on it (remotestore, remotestate), filled
@@ -1708,10 +1719,15 @@ class App(Adw.Application):
         new_window.connect("activate", lambda *_: self._new_window())
         self.add_action(new_window)
 
-        # `collins --connect NAME` reaching a running instance (§3.24).
-        connect_action = Gio.SimpleAction.new("connect", GLib.VariantType("s"))
-        connect_action.connect("activate", self._on_connect_action)
-        self.add_action(connect_action)
+        self._starting = False
+        if self._startup_connect is not None:
+            # Asked while the first connect ran: switched once the window is up.
+            request = GLib.Variant.new_string(self._startup_connect)
+            self._startup_connect = None
+            GLib.idle_add(
+                lambda: (self._on_connect_action(None, request), GLib.SOURCE_REMOVE)[1],
+                priority=GLib.PRIORITY_DEFAULT,
+            )
 
         quit_action = Gio.SimpleAction.new("quit", None)
         quit_action.connect("activate", lambda *_: self.quit_all_windows())
@@ -2348,7 +2364,8 @@ class App(Adw.Application):
     def _start_connection(self, connection: connections.Connection) -> None:
         """The first connect, blocking (no window exists yet). A local
         service that cannot be reached is fatal, as before; a remote one
-        that cannot be reached is asked about: try it again, connect to
+        is reached under the connecting dialog (`_connecting_pump`) and,
+        when it cannot be reached, asked about: try it again, connect to
         this computer instead, or quit."""
         if connection.is_local:
             self.current_connection = connections.LOCAL
@@ -2362,9 +2379,19 @@ class App(Adw.Application):
         self.connections.set_last(connection)
         while True:
             try:
-                # A fresh transport each round; start_remote stops the failed one.
-                self._connection.start_remote(self._transport_for(connection))
+                # A fresh transport each round; start_remote stops the failed
+                # one. The reach (ssh, the forward, the hello) runs on a
+                # worker while the connecting dialog spins here.
+                self._connection.start_remote(
+                    self._transport_for(connection), pump=self._connecting_pump(connection)
+                )
+            except StartCancelled:
+                log.info("quitting: the connection to %s was given up", connection.name)
+                self._drop_startup_host()
+                self._connection.stop()  # the forward, if one bound, goes with the client
+                sys.exit(0)
             except ProtocolMismatch as mismatch:
+                self._drop_startup_host()
                 self._mismatch_at_startup(mismatch)
                 return
             except Exception as exc:  # ConnectionLost, ForwardError
@@ -2372,18 +2399,114 @@ class App(Adw.Application):
                 answer = self._ask_before_any_window(*quitrules.unreachable_words(
                     remote_name=connection.name,
                     detail=self._connection.last_error or str(exc),
-                ))
+                ), keep_host=True)
             else:
+                self._drop_startup_host()
                 return
             if answer == quitrules.UNREACHABLE_RETRY:
                 log.info("retrying the connection to %s", connection.name)
                 continue
+            self._drop_startup_host()
             if answer != quitrules.UNREACHABLE_LOCAL:
                 log.info("quitting: the remote connection failed")
                 self._connection.stop()  # the forward, if one bound, goes with the client
                 sys.exit(0)
             self._start_connection(connections.LOCAL)
             return
+
+    # The connecting dialog waits this long before it shows: a remote that
+    # answers at once opens its window with no flash of a dialog first.
+    CONNECTING_DIALOG_DELAY_MS = 300
+
+    def _connecting_pump(self, connection: connections.Connection):
+        """`ConnectionManager.start_remote`'s pump for the first connect to
+        *connection*: a loop of its own runs until the reach is done, and
+        past `CONNECTING_DIALOG_DELAY_MS` a dialog over the bare startup
+        window says who is being reached, with a spinner and *Quit*
+        (`StartCancelled`). No window of the app exists yet."""
+
+        def pump(done) -> None:
+            loop = GLib.MainLoop()
+            quit_asked = {"value": False}
+            alerts: list = []
+            sources = {"show": None, "watch": None}
+            self._mismatch_asking = True  # a second launch's activate waits: see do_activate
+
+            def give_up(*_args) -> bool:
+                quit_asked["value"] = True
+                loop.quit()
+                return True  # close-request: the host goes with the startup, not here
+
+            def show() -> bool:
+                sources["show"] = None
+                if done.is_set():
+                    return GLib.SOURCE_REMOVE
+                host = self._startup_host(give_up)
+                heading, body, quit_label = quitrules.connecting_words(
+                    remote_name=connection.name, target=connection.target
+                )
+                alert = Adw.AlertDialog(heading=heading, body=body)
+                alert.add_response(quitrules.CONNECTING_QUIT, quit_label)
+                alert.set_close_response(quitrules.CONNECTING_QUIT)
+                alert.set_extra_child(Gtk.Spinner(
+                    spinning=True, width_request=32, height_request=32, halign=Gtk.Align.CENTER
+                ))
+                handler = alert.connect("response", give_up)
+                alerts.append((alert, handler))
+                host.present()
+                alert.present(host)
+                return GLib.SOURCE_REMOVE
+
+            def watch() -> bool:
+                if done.is_set():
+                    sources["watch"] = None
+                    loop.quit()
+                    return GLib.SOURCE_REMOVE
+                return GLib.SOURCE_CONTINUE
+
+            # A retry's round shows at once: its window is already up, and
+            # must not sit there with no dialog and a spent close handler.
+            again = getattr(self, "_startup_window", None) is not None
+            sources["show"] = GLib.timeout_add(0 if again else self.CONNECTING_DIALOG_DELAY_MS, show)
+            sources["watch"] = GLib.timeout_add(50, watch)
+            try:
+                loop.run()
+            finally:
+                self._mismatch_asking = False
+                for source in sources.values():
+                    if source is not None:
+                        GLib.source_remove(source)
+                for alert, handler in alerts:
+                    alert.disconnect(handler)  # its closing below is no Quit
+                    alert.force_close()
+            if quit_asked["value"]:
+                raise StartCancelled(connection.name)
+
+        return pump
+
+    def _startup_host(self, on_close) -> Adw.Window:
+        """The bare window the dialogs before any window sit on, one for the
+        whole first connect (the connecting dialog, then the question when
+        it failed, then the dialog of a retry) so they do not flicker
+        between windows. Closing it answers *on_close*, the dialog of the
+        moment's own way out."""
+        host = getattr(self, "_startup_window", None)
+        if host is None:
+            host = Adw.Window(title=traymodel.APP_NAME, default_width=560, default_height=360)
+            host.set_content(Adw.StatusPage(icon_name=APP_ID, title=traymodel.APP_NAME))
+            self._startup_window = host
+        old = getattr(self, "_startup_close_handler", None)
+        if old is not None:
+            host.disconnect(old)
+        self._startup_close_handler = host.connect("close-request", on_close)
+        return host
+
+    def _drop_startup_host(self) -> None:
+        host = getattr(self, "_startup_window", None)
+        self._startup_window = None
+        self._startup_close_handler = None
+        if host is not None:
+            host.destroy()
 
     def _transport_for(self, connection: connections.Connection) -> sshforward.RemoteTransport:
         """The ssh forward for *connection*, its exit landing on the main
@@ -2510,8 +2633,13 @@ class App(Adw.Application):
 
     def _on_connect_action(self, _action, param: GLib.Variant) -> None:
         """`app.connect NAME` (a second `collins --connect NAME` reaching the
-        running instance): switch, or say the name is unknown."""
+        running instance): switch, or say the name is unknown. One that
+        comes while startup is still connecting is kept for after it."""
         name = param.get_string()
+        if getattr(self, "_starting", False):
+            log.info("--connect %r came during startup: kept for after it", name)
+            self._startup_connect = name
+            return
         connection = self.connections.find(name)
         self._present_main_window()  # a hidden window would show nothing of the switch
         if connection is None:
@@ -2877,17 +3005,19 @@ class App(Adw.Application):
             ).format(service=service, client=mismatch.client)
         return heading, body, can_restart
 
-    def _ask_before_any_window(self, heading: str, body: str, choices: list) -> str:
+    def _ask_before_any_window(
+        self, heading: str, body: str, choices: list, keep_host: bool = False
+    ) -> str:
         """An answer asked before any window exists: a dialog over a bare
-        window, on a loop of its own. Escape and closing answer "quit"."""
+        window (`_startup_host`), on a loop of its own. Escape and closing
+        answer "quit". With *keep_host* the window stays for what the
+        caller shows next (`_drop_startup_host` ends it)."""
         answer = {"value": "quit"}
         # While the loop runs, a second launch's activate finds no app yet
         # (do_activate): the mirrors are built once the startup goes on.
         self._mismatch_asking = True
         loop = GLib.MainLoop()
-        host = Adw.Window(title=traymodel.APP_NAME, default_width=520, default_height=260)
-        host.set_content(Adw.StatusPage(icon_name=APP_ID, title=traymodel.APP_NAME))
-        host.connect("close-request", lambda *_a: (loop.quit(), False)[1])
+        host = self._startup_host(lambda *_a: (loop.quit(), True)[1])
 
         def answered(response: str) -> None:
             answer["value"] = "quit" if response == "cancel" else response
@@ -2899,7 +3029,8 @@ class App(Adw.Application):
         )
         loop.run()
         self._mismatch_asking = False
-        host.destroy()
+        if not keep_host:
+            self._drop_startup_host()
         return answer["value"]
 
     def _mismatch_at_startup(self, mismatch) -> None:

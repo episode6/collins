@@ -141,3 +141,13 @@ def test_an_unreachable_remote_offers_retry_as_the_default():
     assert body.startswith("ssh could not connect to box: Permission denied\n\n")
     assert [c[0] for c in choices] == [quitrules.UNREACHABLE_LOCAL, quitrules.UNREACHABLE_RETRY]
     assert choices[-1][2] == "suggested"
+
+
+def test_connecting_words_name_the_remote_and_its_target():
+    heading, body, quit_label = quitrules.connecting_words(
+        remote_name="build box", target="collins@build.example.net:2222"
+    )
+    assert heading == "Connecting to build box"
+    assert "collins@build.example.net:2222" in body
+    assert quit_label == "Quit"
+    assert quitrules.CONNECTING_QUIT == "cancel"

@@ -188,6 +188,21 @@ def mismatch_words(*, remote_name: str, service: object, client: int) -> tuple[s
     return heading, body, choices
 
 
+# -- a remote being reached at launch (`App._start_connection`, §3.24) -------------------
+
+CONNECTING_QUIT = "cancel"  # the connecting dialog's one button, and Escape: Quit
+
+
+def connecting_words(*, remote_name: str, target: str) -> tuple[str, str, str]:
+    """The dialog shown, spinner and all, while the first connect reaches
+    a remote before any window exists (ssh's `--print-socket`, the forward,
+    the hello): the heading, the body (the ssh target it dials) and its
+    one button's label, which quits."""
+    heading = _("Connecting to {name}").format(name=remote_name)
+    body = _("Reaching the Collins service over ssh ({target})").format(target=target)
+    return heading, body, _("Quit")
+
+
 # -- a remote that cannot be reached at launch (`App._start_connection`, §3.24) ---------
 
 UNREACHABLE_LOCAL = "local"  # *Connect to This Computer*

@@ -299,7 +299,9 @@ ours", nothing signalled). `collins/sshforward.py`
 (GTK-free, GPL) is Collins' side of them: the socket's place at
 `<runtime dir>/collins/remote/<app id>/<id>.sock`, the words the dialog and
 the banner show, and `RemoteTransport`, the
-manager's find/start for a remote (`start_remote`, `switch`; the forward's
+manager's find/start for a remote (`start_remote`, `switch`; at launch
+`start_remote`'s reach runs on a worker under `App._connecting_pump`'s
+"Connecting to <name>" dialog, the connect landing on the main thread; the forward's
 exit is the manager's `lost`, a hello that fails over a live forward makes
 the next find `none` so `--print-socket` restarts the remote service). The
 connect dialog (`connectdialog.py`, the app menu's *Connect to…*), the
