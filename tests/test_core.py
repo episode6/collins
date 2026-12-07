@@ -2996,6 +2996,52 @@ def test_a_counted_finish_runs_the_notify_command_only_with_no_client(
         pump(0.3)
 
 
+def test_a_counted_finish_runs_the_notify_command_when_every_client_is_away(
+    app_state, projects_dir, tmp_path
+):
+    """With every subscribed client away (the `away` event, its desktop idle
+    for `notify_idle_minutes`), nobody is watching: the finish goes to the
+    notify_command as with none attached. One client back is enough to stop
+    it, and a client that leaves takes its away with it."""
+    _root, ids = projects_dir
+    service_state = app_state.AppState(migrate=True, device=False)
+    service_state.set_setting("notify_command", "notify-me")
+    core = ServiceCore(state=service_state, state_dir=tmp_path / "pty")
+    store = SessionStore(service_state)
+    core.start_store(store)
+    store._last_sessions = discover_sessions()
+    store._apply()
+    runs = []
+    core.notifications._run_async = lambda fn: fn()
+    core.notifications._run = lambda template, env: runs.append(env["COLLINS_NOTIFY_KIND"]) or (0, "")
+    srv = loopback.LoopbackServer(core)
+    try:
+        one, two = Client(), Client()
+        first = srv.connect(one.on_output, one.on_event, device="desk")
+        second = srv.connect(two.on_output, two.on_event, device="laptop")
+        first.request({"t": "subscribe"})
+        second.request({"t": "subscribe"})
+        first.send_event({"t": "away", "away": True})
+        core._announce_finished(ids["alpha1"])
+        assert runs == []  # the laptop is still watched
+        second.send_event({"t": "away", "away": True})
+        assert not core.watched()
+        core._announce_finished(ids["alpha1"])
+        assert runs == ["finished"]
+        # The clients are still told: a person who comes back sees it.
+        assert any(e.get("kind") == "finished" for e in two.of("notify"))
+        second.send_event({"t": "away", "away": False})
+        core._announce_finished(ids["alpha1"])
+        assert runs == ["finished"]
+        second.close()
+        assert not core.watched()  # the desk is all there is, and it is away
+        first.send_event({"t": "away", "away": False})
+        assert core.watched()
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
 def test_notify_test_is_served_with_a_client_attached(app_state, tmp_path):
     """`notify.test` runs the command it carries whether or not anyone is
     subscribed (the saved setting is empty here), and the reply carries the

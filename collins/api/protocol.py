@@ -2233,6 +2233,15 @@ _TABLE: tuple[MessageType, ...] = (
         ),
     ),
     MessageType(
+        "away",
+        "A client's desktop has had no input for the service's `notify_idle_minutes` (or has again).",
+        family=FAMILY_CORE, level=2,
+        # `away`: true once the person has been gone that long, false when
+        # they are back. A client is not away until it says so, and every
+        # connection starts not away.
+        event=_event(CLIENT, {"away": _req(_BOOL)}),
+    ),
+    MessageType(
         "seen",
         "Notifications or a session were seen: a client says so, the service tells the rest.",
         family=FAMILY_CORE, level=2,
@@ -3209,7 +3218,10 @@ class ServiceSetting:
 SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     "claude_cli_path": ServiceSetting("string", "Where the CLI is when the service's `PATH` doesn't say."),
     "notify_command": ServiceSetting(
-        "string", "A command run for a notification when no client is attached.",
+        "string", "A command run for a notification when no client is attached, or every one is away.",
+    ),
+    "notify_idle_minutes": ServiceSetting(
+        "integer", "Minutes without input on a client's desktop before it reports itself away; 0 is never.",
     ),
     "title_model": ServiceSetting(
         "string", "The `--model` for generated session titles; empty is automatic.",
@@ -3263,6 +3275,10 @@ OPTIONAL_TYPES: Mapping[str, str] = {
     "composer": "Asks a client with a composer for something. Without one, ignore it.",
     "shells": "About shells beside a session. A client that opens none can ignore it.",
     "focus.terminal": "Asks for the keyboard to go to the terminal. A client can ignore it.",
+    "away": (
+        "Only for a client that can tell its person is gone. One that never sends it is never away, so the "
+        "notify command runs only when no client is attached."
+    ),
     "pty.show": (
         "Asks a client to show a session a tool call started. A client can ignore it: the session runs "
         "either way and is in the pty table."

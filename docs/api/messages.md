@@ -144,7 +144,7 @@ Enough to run a Claude Code session in a terminal, with its list row, whether it
 
 A list a person can organise: names, favorites, archives, projects, trash, the transcript's links and export, folder trust and the notification history. Levels 1 and 2 together are the *sessions* profile, the one to aim for first.
 
-**Message types:** `put-away`, `forgotten`, `store.lookup`, `store.page-archived`, `store.refresh`, `store.show-archived`, `store.rename`, `store.regenerate-name`, `store.favorite`, `store.archive`, `store.archive-project`, `store.trash`, `store.delete`, `store.add-project`, `store.keep-projects`, `store.forget-project`, `store.move-project`, `store.forget`, `store.transcript-tail`, `store.transcript-export`, `trust.check`, `trust.grant`, `notify`, `notify.post`, `notify.remove`, `notify.clear`, `notify.green`, `notify.rekey`, `notify.test`, `seen`
+**Message types:** `put-away`, `forgotten`, `store.lookup`, `store.page-archived`, `store.refresh`, `store.show-archived`, `store.rename`, `store.regenerate-name`, `store.favorite`, `store.archive`, `store.archive-project`, `store.trash`, `store.delete`, `store.add-project`, `store.keep-projects`, `store.forget-project`, `store.move-project`, `store.forget`, `store.transcript-tail`, `store.transcript-export`, `trust.check`, `trust.grant`, `notify`, `notify.post`, `notify.remove`, `notify.clear`, `notify.green`, `notify.rekey`, `notify.test`, `away`, `seen`
 
 **State keys:** `names`, `generated_names`, `cli_titles`, `emojis`, `favorites`, `archived`, `archived_at`, `archived_projects`, `project_order`, `virtual_projects`, `project_worktree`, `session_drafts`, `new_chat_drafts`, `expanded_groups`, `notifications`
 
@@ -2459,6 +2459,22 @@ Family: `core` · Level 2
 | `status` | integer, -255–255 | optional |
 | `error` | string, at most 4,096 characters | optional |
 
+### `away`
+
+A client's desktop has had no input for the service's `notify_idle_minutes` (or has again).
+
+Family: `core` · Level 2
+
+*Optional for another client.* Only for a client that can tell its person is gone. One that never sends it is never away, so the notify command runs only when no client is attached.
+
+*Event*, client → service, never answered.
+
+**Event fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `away` | boolean | required |
+
 ### `seen`
 
 Notifications or a session were seen: a client says so, the service tells the rest.
@@ -3696,7 +3712,8 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | Setting | Value | What it does |
 | --- | --- | --- |
 | `claude_cli_path` | string | Where the CLI is when the service's `PATH` doesn't say. |
-| `notify_command` | string | A command run for a notification when no client is attached. |
+| `notify_command` | string | A command run for a notification when no client is attached, or every one is away. |
+| `notify_idle_minutes` | integer | Minutes without input on a client's desktop before it reports itself away; 0 is never. |
 | `title_model` | string | The `--model` for generated session titles; empty is automatic. |
 | `icon_model` | string | The `--model` for generated project icons; empty is automatic. |
 | `auto_renew_login` | boolean | Repair an expired CLI login with one headless run. |

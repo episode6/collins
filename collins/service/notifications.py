@@ -30,11 +30,14 @@ which are the service's verdicts), a
 placeholder's rows filed under the session it resolved to
 (`notify.rekey`). A producer on this side (`post`) is the `notify_user`
 tool with no client attached. The command sink for when no client is
-attached is `notify_command` (the sink, below).
+attached, or with every client away, is `notify_command` (the sink,
+below).
 
 **The sink.** `notify_command` (a service setting, default empty) is an
 argv template run for a `notify_user` call and for a counted finish when
-no client is subscribed (`has_clients`, the core's subscriber list),
+no client is watching (`has_clients`, the core's `watched`: none is
+subscribed, or every one subscribed sent `away`, its desktop idle for
+`notify_idle_minutes`),
 with `COLLINS_NOTIFY_KIND`, `_TITLE`, `_BODY`, `_SESSION` and `_PROJECT`
 in its environment, `stdin=DEVNULL` and a 10 s timeout. The template is
 split with `shlex.split` and run as an argv, never through a shell, and
@@ -197,8 +200,9 @@ class ServiceNotifications:
         environment: Callable[[], dict[str, str]] | None = None,
     ) -> None:
         """*get_setting* reads the service's settings (the core's),
-        *has_clients* says whether a client is subscribed (the core's
-        `_subscribers`; by default this class's own subscribers),
+        *has_clients* says whether a client is watching (the core's
+        `watched`: subscribed and not away; by default whether this class
+        has subscribers),
         *run_async* starts the sink's blocking work off the loop, *run* is
         `run_command`, *dispatch* lands a thread's answer on the main
         loop, and *environment* is the environment the command spawns from

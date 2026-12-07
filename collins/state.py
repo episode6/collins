@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-06. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -208,6 +208,12 @@ DEFAULT_SETTINGS = {
     # notifications.ServiceNotifications; Preferences -> Service has the row
     # and a Send test button.
     "notify_command": "",
+    # Minutes without keyboard or pointer input on a client's desktop after
+    # which that client counts as away (awaywatch.py measures it and sends
+    # the `away` event); with every attached client away the notify_command
+    # runs as if none were attached. 0 = only with no client attached.
+    # Read by awaywatch.AwayWatch; Preferences -> Service has the row.
+    "notify_idle_minutes": 2,
     # Whether the "better with the GitHub CLI" notice has been waved off for
     # good. Set only by its own "Don't show this again" box — until that is
     # ticked it appears on every launch that finds gh missing or signed out,
@@ -477,6 +483,7 @@ DEFAULT_SETTINGS = {
 SERVICE_SETTINGS: frozenset[str] = frozenset({
     "claude_cli_path",
     "notify_command",
+    "notify_idle_minutes",
     "title_model",
     "icon_model",
     "auto_renew_login",

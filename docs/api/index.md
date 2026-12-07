@@ -351,7 +351,12 @@ The sequence the Collins window follows, which any client can:
    service's own verdicts (`busy`, `unread`, `background`) come back as
    `item` fields and are refused when a client sends them.
 8. **Everything else** is one of the [families](./messages#conformance) in the reference: the PR hub
-   and every `gh` call (`pr.*`), notifications (`notify.*`, `seen`), jobs
+   and every `gh` call (`pr.*`), notifications (`notify.*`, `seen`, and
+   the `away` event, which a client sends when its person has been gone
+   for the `notify_idle_minutes` setting and again when they are back: a
+   connection starts not away, a client that never sends it is never
+   away, and with every subscribed client away the service treats a
+   notification as one nobody is watching), jobs
    (`job.start` and `job` events for a clone, a login repair, an icon
    generation), token use (`usage.get`, `models.get`), the session tools a
    running agent calls that need a screen (`tool` events and `tool-reply`),

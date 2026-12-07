@@ -53,10 +53,19 @@ flagged (`service/tools.py`), and goes to the command sink.
 `SERVICE_SETTINGS` string, default `""`: an argv template.
 `ServiceNotifications.sink(kind, session, title, project, body)` runs it
 when the setting is non-empty and `has_clients()` is false (the core
-passes `lambda: bool(self._subscribers)`; a bare instance uses its own
-subscribers). Two producers call it: `SessionTools._headless_notify_user`
-(kind `message`, the agent's text as the body) and
-`ServiceCore._announce_finished` when `_subscribers` is empty (kind
+passes `ServiceCore.watched`: some subscriber has not sent `away`; a bare
+instance uses its own subscribers). **Away**: the window's
+`awaywatch.AwayWatch` polls Mutter's `IdleMonitor.GetIdletime` every 10 s
+and sends the `away` event (core, level 2, optional) when its desktop's
+idle time crosses `notify_idle_minutes` (a service setting, default 2,
+0 off) and back; a connection starts not away (`reset` resends after
+every subscribe), a desktop with no idle monitor is never away, and
+`COLLINS_IDLE_SECONDS` stands in for it (the headless wrapper sets
+`none`, since it keeps the real session bus). Three producers call the
+sink: `SessionTools._headless_notify_user` and `_sink_away` (a
+notify_user forwarded to a client: the sink's own check decides) (kind
+`message`, the agent's text as the body) and
+`ServiceCore._announce_finished` when nobody is `watched` (kind
 `finished`, body `Finished a run`, the item's name and project). It runs
 for every counted finish, not on the green edge a window announces on:
 with no client nobody can clear `unread`, so an edge rule would send one

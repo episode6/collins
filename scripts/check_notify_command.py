@@ -209,12 +209,20 @@ def step_layout() -> bool:
     service = dialog._group("notifications", "service")
     check("This device keeps the five rows it had", titles(device) == DEVICE_TITLES, titles(device))
     check(
-        "the Service half is the command and its caption",
-        titles(service) == ["Notification command", ""],
+        "the Service half is the command, its caption and the idle minutes",
+        titles(service) == ["Notification command", "", "Idle minutes"],
         titles(service),
     )
-    entry, caption = service.rows
+    entry, caption, idle = service.rows
     state.update(entry=entry, caption=caption, service=service)
+    check("the idle minutes open on the default, 2", idle.get_value() == 2, idle.get_value())
+    idle.set_value(5)
+    settle()
+    check("a new value is the service's setting", setting("notify_idle_minutes") == 5,
+          setting("notify_idle_minutes"))
+    idle.set_value(0)
+    settle()
+    check("and 0 (never) saves too", setting("notify_idle_minutes") == 0, setting("notify_idle_minutes"))
     # The Send test button is the entry row's suffix.
     found = []
 
@@ -319,6 +327,10 @@ def step_search() -> bool:
         dialog._apply_filter()
         rows = visible_rows(dialog)
         check(f"searching {query!r} finds {expected}", rows == expected, rows)
+    entry.set_text("away")
+    dialog._apply_filter()
+    rows = visible_rows(dialog)
+    check("searching 'away' finds the idle minutes", "Idle minutes" in rows, rows)
     entry.set_text("")
     dialog._apply_filter()
     check(
@@ -333,6 +345,35 @@ def step_search() -> bool:
         rows,
     )
     dialog.force_close()
+    return later(step_away, 100)
+
+
+def step_away() -> bool:
+    """The window's away watch reaches the service (awaywatch, `away`):
+    the idle clock is COLLINS_IDLE_SECONDS here, read at every tick."""
+    watch = app._away_watch
+    check("the window runs an away watch", watch is not None)
+    app.state.set_setting("notify_idle_minutes", 2)
+    settle()
+    os.environ["COLLINS_IDLE_SECONDS"] = "none"
+    watch._tick()
+    settle()
+    check("with no idle clock the window is watching", e2e_service.core_call("watched") is True)
+    os.environ["COLLINS_IDLE_SECONDS"] = "600"
+    watch._tick()
+    e2e_service.wait_until(lambda: e2e_service.core_call("watched") is False, timeout_s=5)
+    check("ten idle minutes make it away: nobody is watching", e2e_service.core_call("watched") is False)
+    os.environ["COLLINS_IDLE_SECONDS"] = "5"
+    watch._tick()
+    e2e_service.wait_until(lambda: e2e_service.core_call("watched") is True, timeout_s=5)
+    check("and input again brings it back", e2e_service.core_call("watched") is True)
+    app.state.set_setting("notify_idle_minutes", 0)
+    os.environ["COLLINS_IDLE_SECONDS"] = "600"
+    settle()
+    watch._tick()
+    settle()
+    check("with the minutes at 0 it is never away", e2e_service.core_call("watched") is True)
+    os.environ["COLLINS_IDLE_SECONDS"] = "none"
     return done()
 
 

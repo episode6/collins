@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-06. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -1116,6 +1116,15 @@ class PreferencesDialog(Adw.Dialog):
         self.connect("closed", lambda *_a: self._flush_notify_command())
         group.add(_searchable(self._notify_command_row, *terms), "notify_command")
         group.add(_searchable(self._notify_command_caption, *terms), "notify_command")
+        idle_row = Adw.SpinRow.new_with_range(0, 240, 1)
+        idle_row.set_title(_("Idle minutes"))
+        idle_row.set_subtitle(
+            _("Also run it when every attached window's desktop has had no input this long; 0 is never")
+        )
+        idle_row.set_value(int(state.get_setting("notify_idle_minutes") or 0))
+        idle_row.connect("notify::value", self._on_notify_idle_minutes_changed)
+        idle_terms = ("idle", "inactive", "away", "push", "phone", "minutes")
+        group.add(_searchable(idle_row, *idle_terms), "notify_idle_minutes")
 
     def _refresh_notify_test_button(self) -> None:
         text = self._notify_command_row.get_text()
@@ -2057,6 +2066,10 @@ class PreferencesDialog(Adw.Dialog):
 
     def _on_git_untracked_changed(self, row: Adw.SwitchRow, _pspec) -> None:
         self._state.set_setting("git_untracked", bool(row.get_active()))
+        self._on_change()
+
+    def _on_notify_idle_minutes_changed(self, row: Adw.SpinRow, _pspec) -> None:
+        self._state.set_setting("notify_idle_minutes", int(row.get_value()))
         self._on_change()
 
     def _on_git_log_page_changed(self, row: Adw.SpinRow, _pspec) -> None:

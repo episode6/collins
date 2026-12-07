@@ -23,6 +23,7 @@ from . import (
     APP_ID,
     DEBUG_APP_ID,
     apilink,
+    awaywatch,
     buildinfo,
     connection,
     connections,
@@ -2565,6 +2566,23 @@ class App(Adw.Application):
                 self._connection.lost(_(connection.SUBSCRIPTION_REFUSED))
             return
         self._refresh_service_status()
+        self._start_away_watch()
+
+    def _start_away_watch(self) -> None:
+        """Tell the service when this desktop has been idle for its
+        `notify_idle_minutes` (awaywatch): with every client away, its
+        notify_command runs as if none were attached."""
+        if getattr(self, "_away_watch", None) is not None:
+            return
+        link = self._service_link
+        self._away_watch = awaywatch.AwayWatch(
+            link.send_event,
+            lambda: self.state.get_setting(awaywatch.SETTING),
+            # Read straight off the link: a rename fails loudly, not silently.
+            connected=lambda: bool(link.connected),
+            bus=self.get_dbus_connection(),
+        )
+        self._away_watch.start()
 
     def _note_families(self) -> None:
         """What this hello's server is and serves, for the log (D2: nothing
@@ -2707,6 +2725,10 @@ class App(Adw.Application):
         # notification comes down for a row the service still holds unread.
         self.notification_center.resynced()
         self._refresh_service_status()
+        if getattr(self, "_away_watch", None) is not None:
+            self._away_watch.reset()  # a new connection starts not away
+        else:
+            self._start_away_watch()
         if getattr(self, "_switched", False):
             # Another machine's service (§3.24): the usage panel's numbers
             # were the old login's; it asks the new service for its own.
@@ -3034,6 +3056,10 @@ class App(Adw.Application):
                 window.refresh_sandbox_availability()
 
     def do_shutdown(self) -> None:
+        away = getattr(self, "_away_watch", None)
+        if away is not None:
+            away.stop()
+            self._away_watch = None
         state = getattr(self, "state", None)
         if state is not None:
             # A draft still waiting on the debounce reaches the service

@@ -789,6 +789,31 @@ def test_show_image_of_a_url_that_lands_cancels_its_bound(world):
     assert got == (True, "done") and world["timers"].due == {}
 
 
+def test_notify_user_to_a_client_runs_the_notify_command_only_when_nobody_watches(world):
+    """A notify_user a client is handed still runs the notify_command when
+    every client is away (the sink's `has_clients` says nobody watches)."""
+    runs = []
+    watched = [True]
+    world["tools"].notifications = ServiceNotifications(
+        world["state"],
+        get_setting=lambda key: "notify-me" if key == "notify_command" else None,
+        has_clients=lambda: watched[0],
+        run_async=lambda fn: fn(),
+        run=lambda template, env: runs.append(env["COLLINS_NOTIFY_BODY"]) or (0, ""),
+    )
+    attach(world)
+    assert world["tools"].dispatch(4242, "notify_user", {"message": "Seen"}) == (True, "done")
+    assert runs == []
+    watched[0] = False
+    assert world["tools"].dispatch(4242, "notify_user", {"message": "Away"}) == (True, "done")
+    assert runs == ["Away"]
+    # A call the agent was told failed is no push either.
+    huge = "x" * (protocol.TEXT_MAX + 1)
+    got = world["tools"]._handler("notify_user")(world["sessions"][0], {"message": huge}, False)
+    assert got == (False, tools_mod.ARGS_DONT_FIT)
+    assert runs == ["Away"]
+
+
 def test_notify_user_with_no_client_runs_the_notify_command(world):
     runs = []
     world["tools"].notifications = ServiceNotifications(
