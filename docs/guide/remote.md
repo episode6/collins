@@ -276,7 +276,10 @@ It runs too while a window is attached but you are not at it: each
 window tells the service when its own desktop (your computer, not the
 box) has had no input for **Idle minutes** (`notify_idle_minutes`, 2 by
 default, 0 for never), and with every attached window idle the command
-runs as if none were attached.
+runs as if none were attached. A window that cannot tell (a desktop
+other than GNOME, an older Collins, or a laptop that went to sleep before
+the minutes were up while its ssh forward has not yet timed out) counts
+as someone watching, so it still holds the command back.
 
 ## What is different when the service is elsewhere
 

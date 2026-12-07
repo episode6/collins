@@ -345,6 +345,35 @@ def step_search() -> bool:
         rows,
     )
     dialog.force_close()
+    return later(step_away, 100)
+
+
+def step_away() -> bool:
+    """The window's away watch reaches the service (awaywatch, `away`):
+    the idle clock is COLLINS_IDLE_SECONDS here, read at every tick."""
+    watch = app._away_watch
+    check("the window runs an away watch", watch is not None)
+    app.state.set_setting("notify_idle_minutes", 2)
+    settle()
+    os.environ["COLLINS_IDLE_SECONDS"] = "none"
+    watch._tick()
+    settle()
+    check("with no idle clock the window is watching", e2e_service.core_call("watched") is True)
+    os.environ["COLLINS_IDLE_SECONDS"] = "600"
+    watch._tick()
+    e2e_service.wait_until(lambda: e2e_service.core_call("watched") is False, timeout_s=5)
+    check("ten idle minutes make it away: nobody is watching", e2e_service.core_call("watched") is False)
+    os.environ["COLLINS_IDLE_SECONDS"] = "5"
+    watch._tick()
+    e2e_service.wait_until(lambda: e2e_service.core_call("watched") is True, timeout_s=5)
+    check("and input again brings it back", e2e_service.core_call("watched") is True)
+    app.state.set_setting("notify_idle_minutes", 0)
+    os.environ["COLLINS_IDLE_SECONDS"] = "600"
+    settle()
+    watch._tick()
+    settle()
+    check("with the minutes at 0 it is never away", e2e_service.core_call("watched") is True)
+    os.environ["COLLINS_IDLE_SECONDS"] = "none"
     return done()
 
 

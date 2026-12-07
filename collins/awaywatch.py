@@ -15,7 +15,8 @@ The idle time is the compositor's, read every `POLL_S` seconds:
 `org.gnome.Mutter.IdleMonitor.GetIdletime` on the session bus (GNOME).
 Where nothing answers (another desktop, no session bus) the idle time is
 unknown and the client is never away, so the command runs only with no
-client attached, as before. `COLLINS_IDLE_SECONDS` stands in for the
+client attached, as before; once the bus says the monitor has no owner the
+watch stops asking until the next connection (`reset`). `COLLINS_IDLE_SECONDS` stands in for the
 compositor (a number of seconds, or ``none`` for unknown): the headless
 wrapper sets ``none`` so a check never reads the real desktop's clock.
 
@@ -38,6 +39,9 @@ ENV = "COLLINS_IDLE_SECONDS"
 _MUTTER = ("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
            "org.gnome.Mutter.IdleMonitor", "GetIdletime")
 _CALL_TIMEOUT_MS = 2000
+# The bus's words for "nobody owns that name": no point asking again soon.
+_NO_OWNER = ("org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner",
+             "org.freedesktop.DBus.Error.UnknownObject", "org.freedesktop.DBus.Error.UnknownMethod")
 
 
 def minutes(value: object) -> int:
@@ -70,22 +74,26 @@ class AwayWatch:
     """Polls the idle time and calls *send* with ``{"t": "away", "away": b}``
     whenever the verdict moves, and again after `reset` (a new connection
     starts not away on the service). *threshold* reads the setting's
-    minutes; *connected* says whether the link is up."""
+    minutes; *connected* says whether the link is up; *bus* is the session
+    bus to ask (the application's own; looked up once when None)."""
 
     def __init__(
         self,
         send: Callable[[dict], None],
         threshold: Callable[[], object],
         connected: Callable[[], bool] = lambda: True,
+        bus: Gio.DBusConnection | None = None,
     ) -> None:
         self._send = send
         self._threshold = threshold
         self._connected = connected
         self._sent: bool | None = None
         self._source = 0
-        self._bus: Gio.DBusConnection | None = None
-        self._bus_tried = False
+        self._bus: Gio.DBusConnection | None = bus
+        self._bus_tried = bus is not None
         self._cancel: Gio.Cancellable | None = None
+        # The monitor has no owner on this bus: unknown until `reset`.
+        self._unanswered = False
 
     def start(self) -> None:
         if not self._source:
@@ -104,6 +112,7 @@ class AwayWatch:
         """A new connection: the service has this client not away, so the
         next verdict is sent whatever it is, and it is read now."""
         self._sent = None
+        self._unanswered = False
         if self._source:
             self._tick()
 
@@ -120,33 +129,41 @@ class AwayWatch:
         if overridden:
             self._verdict(is_away(seconds, threshold))
             return True
-        bus = self._session_bus()
+        bus = None if self._unanswered else self._session_bus()
         if bus is None or self._cancel is not None:
             if bus is None:
                 self._verdict(False)
             return True
-        self._cancel = Gio.Cancellable()
+        cancel = self._cancel = Gio.Cancellable()
         name, path, iface, method = _MUTTER
         bus.call(
             name, path, iface, method, None, GLib.VariantType.new("(t)"),
-            Gio.DBusCallFlags.NO_AUTO_START, _CALL_TIMEOUT_MS, self._cancel,
-            self._on_idletime, threshold,
+            Gio.DBusCallFlags.NO_AUTO_START, _CALL_TIMEOUT_MS, cancel,
+            self._on_idletime, (threshold, cancel),
         )
         return True
 
-    def _on_idletime(self, bus: Gio.DBusConnection, result: Gio.AsyncResult, threshold: int) -> None:
-        self._cancel = None
+    def _on_idletime(self, bus: Gio.DBusConnection, result: Gio.AsyncResult, data) -> None:
+        threshold, cancel = data
+        if cancel is self._cancel:
+            self._cancel = None
         try:
             (idle_ms,) = bus.call_finish(result).unpack()
             seconds: float | None = idle_ms / 1000.0
         except GLib.Error as error:
             if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
                 return
-            log.debug("away: no idle time: %s", error.message)
+            if Gio.DBusError.get_remote_error(error) in _NO_OWNER:
+                log.info("away: no idle monitor on this desktop: %s", error.message)
+                self._unanswered = True
+            else:
+                log.debug("away: no idle time: %s", error.message)
             seconds = None
         except Exception:
             log.exception("away: the idle time didn't read")
             seconds = None
+        if cancel.is_cancelled():
+            return  # stopped meanwhile
         self._verdict(is_away(seconds, threshold))
 
     def _session_bus(self) -> Gio.DBusConnection | None:

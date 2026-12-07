@@ -2578,7 +2578,9 @@ class App(Adw.Application):
         self._away_watch = awaywatch.AwayWatch(
             link.send_event,
             lambda: self.state.get_setting(awaywatch.SETTING),
-            connected=lambda: bool(getattr(link, "connected", False)),
+            # Read straight off the link: a rename fails loudly, not silently.
+            connected=lambda: bool(link.connected),
+            bus=self.get_dbus_connection(),
         )
         self._away_watch.start()
 

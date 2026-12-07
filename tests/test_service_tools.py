@@ -807,6 +807,11 @@ def test_notify_user_to_a_client_runs_the_notify_command_only_when_nobody_watche
     watched[0] = False
     assert world["tools"].dispatch(4242, "notify_user", {"message": "Away"}) == (True, "done")
     assert runs == ["Away"]
+    # A call the agent was told failed is no push either.
+    huge = "x" * (protocol.TEXT_MAX + 1)
+    got = world["tools"]._handler("notify_user")(world["sessions"][0], {"message": huge}, False)
+    assert got == (False, tools_mod.ARGS_DONT_FIT)
+    assert runs == ["Away"]
 
 
 def test_notify_user_with_no_client_runs_the_notify_command(world):

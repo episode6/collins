@@ -357,7 +357,11 @@ class SessionTools:
             args = diffs_mod.resolve_tool_files(name, args, session.current_agent_cwd())
             forwarded = self._forward(session, name, args, sandboxed)
             if forwarded is not None:
-                if name == "notify_user":
+                # Not for a call that already failed (an argument past the
+                # protocol's bounds, a client that refused at once): the
+                # agent was told it did not go through.
+                failed = isinstance(forwarded, tuple) and not forwarded[0]
+                if name == "notify_user" and not failed:
                     self._sink_away(session, args)
                 return forwarded
             headless = getattr(self, "_headless_" + name, None)
