@@ -269,3 +269,13 @@ def test_names_refuse_unicode_format_characters():
     assert connections.from_record(
         {"id": ID_A, "name": "x‮", "kind": "ssh", "target": "h"}
     ) is None
+
+
+def test_display_name_says_the_local_words_for_this_computer():
+    """The sidebar's switcher title: the caller's words for the local
+    service (or none at all), a remote connection's own name otherwise."""
+    assert connections.display_name(connections.LOCAL, "This computer") == "This computer"
+    assert connections.display_name(None, "This computer") == "This computer"
+    remote = connections.Connection(id=ID_A, name="build box", kind=connections.KIND_SSH,
+                                    target="me@box")
+    assert connections.display_name(remote, "This computer") == "build box"

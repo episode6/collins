@@ -39,6 +39,11 @@ there come back. The banner says *Reconnecting to \<name\>* while the
 forward is being set up. Switching back is the same gesture with *This
 computer* selected.
 
+The sidebar's title names the service the window shows (*This computer*
+for the local one) and is the quick way to switch: click it, pick a
+connection, and the window switches just as **Connect** does. Its last
+item, **Connect to…**, opens the dialog.
+
 ![The Connections dialog: This computer, a saved ssh connection, and the Add ssh connection form](/img/connect-dialog.png)
 
 **Add ssh connection** takes a name and the host as `user@host`,

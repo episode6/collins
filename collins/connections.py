@@ -115,6 +115,15 @@ class Connection:
 LOCAL = Connection(id=LOCAL_ID, name=LOCAL_NAME, kind=KIND_LOCAL)
 
 
+def display_name(connection: Connection | None, local_words: str) -> str:
+    """What a person reads for *connection*: *local_words* (the caller's
+    translated "This computer") for the local service or none, else the
+    connection's own name."""
+    if connection is None or connection.is_local:
+        return local_words
+    return connection.name or local_words
+
+
 def from_record(raw: object) -> Connection | None:
     """One row of the file as a `Connection`, or None when it does not fit
     (rule 5). Only ``ssh`` rows live in the file: a ``local`` row, or an
