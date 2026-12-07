@@ -852,6 +852,88 @@ def test_start_remote_gives_up_when_the_forwards_socket_never_answers():
     assert transport.starts == 1
 
 
+def _pumped(world):
+    """A main loop for `start_remote`'s pump: what the worker lands is
+    queued, and the pump runs the queue until the worker is done, as the
+    app's connecting window runs its loop. Returns (land queue, pump,
+    the threads the pump ran on)."""
+    import threading
+
+    queue: list = []
+    lock = threading.Lock()
+    pumped_on: list = []
+
+    def land(fn):
+        with lock:
+            queue.append(fn)
+
+    def drain():
+        with lock:
+            due, queue[:] = list(queue), []
+        for fn in due:
+            fn()
+
+    def pump(done):
+        pumped_on.append(threading.current_thread())
+        while not done.wait(0.01):
+            drain()
+        drain()
+
+    world.manager._land = land
+    return queue, pump, pumped_on
+
+
+def test_a_pumped_start_remote_reaches_on_a_worker_and_lands_here():
+    import threading
+
+    world = World(live=False)
+    transport = FakeTransport(world)
+    starts_on = []
+    start = transport.start
+    transport.start = lambda app_id: (starts_on.append(threading.current_thread()), start(app_id))[1]
+    _queue, pump, pumped_on = _pumped(world)
+    world.manager.start_remote(transport, pump=pump)
+    assert pumped_on == [threading.current_thread()]
+    assert starts_on and starts_on[0] is not threading.current_thread()  # print-socket off this loop
+    # The worker's states land on the pump's loop; one the manager already
+    # moved past by then is dropped, so the order holds and "connected" ends it.
+    order = ["starting", "waiting", "connecting", "connected"]
+    assert world.states[-1] == "connected"
+    assert world.states == [state for state in order if state in world.states]
+    assert world.connected == [True] and world.manager.state == "connected"
+    assert world.link.path == transport.path and world.link.proved == 0
+
+
+def test_a_pumped_start_remote_raises_the_workers_error_here():
+    world = World(live=False)
+    transport = FakeTransport(world, start_fails=1)
+    _queue, pump, _on = _pumped(world)
+    try:
+        world.manager.start_remote(transport, pump=pump)
+    except OSError as exc:
+        assert world.manager.last_error == str(exc)
+    else:
+        raise AssertionError("expected OSError")
+    assert world.connected == []
+
+
+def test_a_loss_landing_while_a_pumped_start_reaches_schedules_no_retry():
+    world = World(live=False)
+    transport = FakeTransport(world)
+    start = transport.start
+
+    def start_then_die(app_id):
+        how = start(app_id)
+        world.manager._land(lambda: world.manager.lost("ssh to box ended"))
+        return how
+
+    transport.start = start_then_die
+    _queue, pump, _on = _pumped(world)
+    world.manager.start_remote(transport, pump=pump)
+    assert world.lost == [] and world.timers == []  # the reach's own outcome decides
+    assert world.manager.state == "connected"
+
+
 def test_the_forwards_death_is_lost_and_the_retry_restarts_it():
     world = World(live=False)
     transport = FakeTransport(world)

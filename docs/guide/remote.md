@@ -75,8 +75,9 @@ messages name the program it runs.
 From a terminal, `collins --connect NAME` opens the window on a saved
 connection (`local` names this computer); if a window is already running,
 it switches. The connection you used last is the one the next launch
-connects to; when that box cannot be reached at launch, the window asks
-whether to retry, connect to this computer instead, or quit.
+connects to. While a launch reaches the box, a dialog with a spinner
+names it (its **Quit** gives up); when the box cannot be reached, the
+dialog asks whether to retry, connect to this computer instead, or quit.
 
 ## What ssh does for you
 
