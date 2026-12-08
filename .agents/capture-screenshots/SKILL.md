@@ -279,7 +279,13 @@ so the tab is pinned under its *Sized for* banner; the shim clears
 scrollback too, or the redraw shows the typed command above it) and
 `path-picker` (the service-side folder picker on `~/dev`, titled as the
 sites title it; the entry is put back to `~/dev/` through the picker's quiet
-setter once the listing has landed) — the remote guide's three, `welcome` and `welcome-cli`
+setter once the listing has landed) — the remote guide's three —
+`server-switcher` (the sidebar title's service quick switcher dropped down
+over three staged ssh connections, on the home page and the remote guide;
+the menu is its own surface, so `capture()` renders the popover apart and
+pastes it under its anchor, autohide off so it maps without a grab — the
+same `popover_shot` hook serves any scene that leaves a popover open),
+`welcome` and `welcome-cli`
 (the first-launch dialog with the CLI found, and with it not found — the
 shot runs with `welcome_seen` set back to false, and the not-found one
 hides the service's `claude` from remotecli and seeds `~/.local/bin/claude`

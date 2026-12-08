@@ -44,6 +44,8 @@ for the local one) and is the quick way to switch: click it, pick a
 connection, and the window switches just as **Connect** does. Its last
 item, **Connect to…**, opens the dialog.
 
+![The sidebar title's service switcher dropped down: This computer checked, three ssh connections below it, and Connect to… at its foot](/img/server-switcher.png)
+
 ![The Connections dialog: This computer, a saved ssh connection, and the Add ssh connection form](/img/connect-dialog.png)
 
 **Add ssh connection** takes a name and the host as `user@host`,

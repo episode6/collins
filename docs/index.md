@@ -1,7 +1,7 @@
 ---
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-29. Full change history: git log for this file.
+# fork. Last modified: 2026-12-08. Full change history: git log for this file.
 # https://vitepress.dev/reference/default-theme-home-page
 layout: home
 
@@ -74,6 +74,11 @@ Put the service on a box that stays on and the window on your laptop, and
 the agents keep working while you are away; the window connects over the
 ssh login you already have, with nothing listening on the network. See
 [Set up a Collins server](/guide/server-setup).
+
+The sidebar's title names the service the window shows; click it to switch
+to another in one step.
+
+![The sidebar title's service switcher dropped down: This computer checked, three ssh connections below it, and Connect to… at its foot](/img/server-switcher.png)
 
 ## Why "Collins"?
 
