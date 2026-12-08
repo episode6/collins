@@ -16,8 +16,8 @@ connects or tests anywhere) with the add form filled in. sized-for opens
 a session's tab and attaches a second client on another device to its pty,
 which takes the size (the check_two_clients.py recipe), so the tab is
 pinned under its "Sized for <device>" banner. path-picker opens the
-service-side folder picker on ~/dev. All three are the remote guide's.
-server-switcher opens a session and drops down the sidebar title's
+service-side folder picker on ~/dev. The remote guide shows all three.
+server-switcher (the home page's and the remote guide's) opens a session and drops down the sidebar title's
 service quick switcher over three staged ssh connections; the menu is
 its own surface, so it is rendered apart and pasted onto the window at
 the title button (nothing is picked, nothing connects).
@@ -713,17 +713,24 @@ def _paste_popover(win, texture):
     from gi.repository import Gdk, GdkPixbuf
 
     anchor, popover = popover_shot
+    if not popover.get_mapped():
+        raise RuntimeError("the scene's popover never mapped")
     pw, ph = popover.get_width(), popover.get_height()
     top = Gdk.pixbuf_get_from_texture(_render(popover, pw, ph))
     bottom = Gdk.pixbuf_get_from_texture(texture)
     _ok, bounds = anchor.compute_bounds(win)
-    # A bottom-pointing popover centred under its anchor; its own box
-    # carries the shadow margin and the arrow above the menu.
+    # The position is assumed, not read (a popover's surface position is
+    # the compositor's): a bottom-pointing popover centred under its
+    # anchor, its own box carrying the shadow margin and the arrow above
+    # the menu. A popover GTK flips, or one with another position, would
+    # be pasted where it is not.
     x = int(bounds.origin.x + bounds.size.width / 2 - pw / 2)
     y = int(bounds.origin.y + bounds.size.height)
     x = max(0, min(x, bottom.get_width() - pw))
     w = min(pw, bottom.get_width() - x)
     h = min(ph, bottom.get_height() - y)
+    if w <= 0 or h <= 0:
+        raise RuntimeError("the scene's popover falls outside the window")
     top.composite(bottom, x, y, w, h, x, y, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
     return Gdk.Texture.new_for_pixbuf(bottom)
 

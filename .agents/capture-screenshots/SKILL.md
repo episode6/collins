@@ -284,7 +284,10 @@ setter once the listing has landed) — the remote guide's three —
 over three staged ssh connections, on the home page and the remote guide;
 the menu is its own surface, so `capture()` renders the popover apart and
 pastes it under its anchor, autohide off so it maps without a grab — the
-same `popover_shot` hook serves any scene that leaves a popover open),
+same `popover_shot` hook serves any scene that leaves a popover open
+*pointing down, centred under its anchor*: the paste position is assumed,
+not read, so a flipped or slid popover lands in the wrong place; an
+unmapped one fails the shot),
 `welcome` and `welcome-cli`
 (the first-launch dialog with the CLI found, and with it not found — the
 shot runs with `welcome_seen` set back to false, and the not-found one
