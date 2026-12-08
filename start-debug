@@ -9,6 +9,23 @@ cd "$(dirname "$(readlink -f "$0")")"
 export COLLINS_APP_ID=com.episode6.Collins.Debug
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 
+# A debug window already running owns its app id on the session bus, and a
+# second `python3 -m collins` only raises it. Stopping the service and the
+# keeper under it would end every one of its sessions for nothing, the old
+# code still running in the window: raise it and stop nothing. Quit it
+# first to run the checkout's code. (No gdbus, no answer: carry on.)
+debug_window_running() {
+    command -v gdbus >/dev/null || return 1
+    gdbus call --session --dest org.freedesktop.DBus \
+        --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner "$COLLINS_APP_ID" 2>/dev/null \
+        | grep -q true
+}
+if debug_window_running; then
+    echo "start-debug: $COLLINS_APP_ID is already running; raising it (quit it first to run this checkout's code)" >&2
+    exec python3 -m collins
+fi
+
 # The app id as a literal inside an extended regex (its dots escaped).
 APP_ID_RE=${COLLINS_APP_ID//./\\.}
 # How long a SIGTERMed process gets before SIGKILL: past the service's
