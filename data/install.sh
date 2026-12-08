@@ -59,7 +59,7 @@ sed "s|^Path=.*|Path=$(dirname "$DATA_DIR")|" "$DATA_DIR/$APP_ID.desktop" > "$AP
 # the checkout only in the window, whose service would be the installed one.
 sed -e "s|^Path=.*|Path=$(dirname "$DATA_DIR")|" \
     -e "s|^Name=.*|Name=Collins (Debug)|" \
-    -e "s|^Exec=.*|Exec=$(dirname "$DATA_DIR")/start-debug|" \
+    -e "s|^Exec=.*|Exec=\"$(dirname "$DATA_DIR")/start-debug\"|" \
     -e "s|^Icon=.*|Icon=$APP_ID.Debug|" \
     -e "s|^StartupWMClass=.*|StartupWMClass=$APP_ID.Debug|" \
     "$DATA_DIR/$APP_ID.desktop" > "$APPS_DIR/$APP_ID.Debug.desktop"

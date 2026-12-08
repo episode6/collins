@@ -58,6 +58,16 @@ bail() {
 }
 
 cd "\$REPO" || bail "\$REPO is gone — reinstall the launcher from a checkout."
+[ -x "\$REPO/start-debug" ] || bail "\$REPO/start-debug is missing — reinstall the launcher from a checkout."
+
+# A debug window already running is only raised (start-debug stops nothing
+# under it): no pull either, since the running window imports modules
+# lazily and must not find new code on disk halfway through its life.
+if gdbus call --session --dest org.freedesktop.DBus \\
+    --object-path /org/freedesktop/DBus \\
+    --method org.freedesktop.DBus.NameHasOwner $DEBUG_ID 2>/dev/null | grep -q true; then
+  exec "\$REPO/start-debug"
+fi
 
 # Every check below appends its own stderr here, so an unwritable log would
 # fail them all and report the wrong reason. Say what actually went wrong.
@@ -84,8 +94,10 @@ git pull --ff-only >>"\$LOG" 2>&1 \\
 # checkout on PYTHONPATH, so the service the window spawns (whichever
 # collins-service is on PATH: a pipx or apt install) and the keeper that
 # service spawns import the code just pulled too, and it stops the debug
-# service and keeper still running the old code first.
-exec "\$REPO/start-debug"
+# service and keeper still running the old code first, which ends the debug
+# instance's sessions. Its own lines (those stops, which can take a while)
+# go to the log; once the window starts it logs to debug.log.
+exec "\$REPO/start-debug" 2>>"\$LOG"
 EOF
 chmod +x "$LAUNCHER"
 
