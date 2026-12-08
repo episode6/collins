@@ -7,7 +7,8 @@ Scenes: main-window, hero, quick-switcher, session-details, mcp-servers,
 preferences, terminal-panel, new-chat, composer, pr-page, editor-panel,
 editor-picker, attachments-panel, notifications, notification-card,
 preferences-notifications, preferences-notify-command, welcome, welcome-cli,
-git-page, git-page-notes, connect-dialog, sized-for, path-picker.
+git-page, git-page-notes, connect-dialog, sized-for, path-picker,
+server-switcher.
 
 connect-dialog opens the app menu's Connect to... dialog over a staged
 ssh connection (written to ui-state.json before the app starts; nothing
@@ -15,7 +16,11 @@ connects or tests anywhere) with the add form filled in. sized-for opens
 a session's tab and attaches a second client on another device to its pty,
 which takes the size (the check_two_clients.py recipe), so the tab is
 pinned under its "Sized for <device>" banner. path-picker opens the
-service-side folder picker on ~/dev. All three are the remote guide's.
+service-side folder picker on ~/dev. The remote guide shows all three.
+server-switcher (the home page's and the remote guide's) opens a session and drops down the sidebar title's
+service quick switcher over three staged ssh connections; the menu is
+its own surface, so it is rendered apart and pasted onto the window at
+the title button (nothing is picked, nothing connects).
 
 git-page opens a session's git page on its working tree (stage-docs-data.sh
 leaves alpha-widgets with an unstaged edit, a staged one and an untracked
@@ -95,6 +100,7 @@ SCENES = (
     "preferences-search", "preferences-notify-command", "welcome", "welcome-cli",
     "git-page", "git-page-notes", "git-page-commit", "git-page-commit-folded",
     "git-page-gap-note", "connect-dialog", "sized-for", "path-picker",
+    "server-switcher",
 )
 if args.scene not in SCENES:
     parser.error(f"unknown scene {args.scene}")
@@ -165,11 +171,21 @@ def stage_ui_state() -> None:
             "id": uuid.uuid4().hex, "name": "build box", "kind": "ssh",
             "target": "collins@build.example.net:2222", "remote_app_id": "",
         }]
+    if args.scene == "server-switcher":
+        data["connections"] = [
+            {"id": uuid.uuid4().hex, "name": name, "kind": "ssh",
+             "target": target, "remote_app_id": ""}
+            for name, target in (
+                ("build box", "collins@build.example.net:2222"),
+                ("workstation", "collins@workstation.example.net"),
+                ("gpu rig", "collins@gpu.example.net"),
+            )
+        ]
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
 
 
-if args.scene in ("connect-dialog", "sized-for", "path-picker"):
+if args.scene in ("connect-dialog", "sized-for", "path-picker", "server-switcher"):
     stage_ui_state()
 
 sys.path.insert(0, args.repo_root)
@@ -547,6 +563,22 @@ def stage(win) -> list[tuple[int, callable]]:
             dialog.advanced_row.set_expanded(True)
 
         return [(800, fill_form)]
+    elif scene == "server-switcher":
+        open_tab(win, U1)
+
+        def drop_down() -> None:
+            global popover_shot
+            button = win.sidebar._server_btn
+            # Fill the menu the way a click does, then pop it without a
+            # grab: a grabbing popup never maps under the headless shell.
+            button.popup()
+            popover = button.get_popover()
+            popover.popdown()
+            popover.set_autohide(False)
+            popover.popup()
+            popover_shot = (button, popover)
+
+        return [(1500, drop_down)]
     elif scene == "path-picker":
         from collins import pathpicker
 
@@ -662,17 +694,55 @@ def _walk(widget):
         child = child.get_next_sibling()
 
 
+# (anchor, popover) when the scene leaves a popover open: a popover is its
+# own Gtk.Native, which the window's render does not include, so capture()
+# renders it apart and pastes it under its anchor.
+popover_shot = None
+
+
+def _render(widget, w: int, h: int):
+    paintable = Gtk.WidgetPaintable.new(widget)
+    snapshot = Gtk.Snapshot()
+    paintable.snapshot(snapshot, w, h)
+    node = snapshot.to_node()
+    renderer = widget.get_native().get_renderer()
+    return renderer.render_texture(node, Graphene.Rect().init(0, 0, w, h))
+
+
+def _paste_popover(win, texture):
+    from gi.repository import Gdk, GdkPixbuf
+
+    anchor, popover = popover_shot
+    if not popover.get_mapped():
+        raise RuntimeError("the scene's popover never mapped")
+    pw, ph = popover.get_width(), popover.get_height()
+    top = Gdk.pixbuf_get_from_texture(_render(popover, pw, ph))
+    bottom = Gdk.pixbuf_get_from_texture(texture)
+    _ok, bounds = anchor.compute_bounds(win)
+    # The position is assumed, not read (a popover's surface position is
+    # the compositor's): a bottom-pointing popover centred under its
+    # anchor, its own box carrying the shadow margin and the arrow above
+    # the menu. A popover GTK flips, or one with another position, would
+    # be pasted where it is not.
+    x = int(bounds.origin.x + bounds.size.width / 2 - pw / 2)
+    y = int(bounds.origin.y + bounds.size.height)
+    x = max(0, min(x, bottom.get_width() - pw))
+    w = min(pw, bottom.get_width() - x)
+    h = min(ph, bottom.get_height() - y)
+    if w <= 0 or h <= 0:
+        raise RuntimeError("the scene's popover falls outside the window")
+    top.composite(bottom, x, y, w, h, x, y, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
+    return Gdk.Texture.new_for_pixbuf(bottom)
+
+
 def capture() -> bool:
     global exit_code
     win = app.get_active_window()
     try:
         w, h = win.get_width(), win.get_height()
-        paintable = Gtk.WidgetPaintable.new(win)
-        snapshot = Gtk.Snapshot()
-        paintable.snapshot(snapshot, w, h)
-        node = snapshot.to_node()
-        renderer = win.get_native().get_renderer()
-        texture = renderer.render_texture(node, Graphene.Rect().init(0, 0, w, h))
+        texture = _render(win, w, h)
+        if popover_shot is not None:
+            texture = _paste_popover(win, texture)
         texture.save_to_png(args.out_png)
         print(f"saved {args.out_png} ({w}x{h})")
         exit_code = 0
