@@ -76,7 +76,12 @@ A service spawned without the unit has no restart policy; one the unit
 runs is restarted on failure. A source checkout (`data/install.sh`
 installs the launcher and icons, no unit) spawns the service too: with no
 `collins-service` on `PATH`, the window runs `python3 -m
-collins.service.main` from its own checkout. The debug instance
+collins.service.main` from its own checkout. With one on `PATH` (a
+package or a pipx install), a bare `python3 -m collins` spawns that one,
+which runs the installed code, not the checkout's; `./start-debug` puts
+the checkout on `PYTHONPATH` so whichever `collins-service` it spawns
+imports the checkout, and the debug launchers (`data/install.sh`'s hidden
+entry, `scripts/install-debug-launcher.sh`'s Debug + Pull) run it. The debug instance
 (`./start-debug`, app id `com.episode6.Collins.Debug`) always spawns its
 own, with no unit, beside your real one: the script first stops any
 service (and keeper) already running under the debug id, so the window
