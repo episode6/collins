@@ -1,0 +1,736 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+"""Client reach as the service core wires it (collins.service.core over
+collins.service.reach), against real ptys through the loopback: the attach
+that sends the `reach` event, the offers, a stream opened through the debug
+API (nothing else opens one yet), and every edge the pty table tells the
+relay of: a detach, a client going, a pty's exit, the role moving, the
+service stopping. The relay's own logic is `tests/test_reach_relay.py`'s."""
+
+import os
+import shutil
+import tempfile
+import time
+
+import inproc as loopback
+import pytest
+from gi.repository import GLib
+
+from collins.api import protocol
+from collins.service import core as core_mod
+from collins.service import reach
+from collins.service.core import ServiceCore
+
+CAT = "/bin/cat"
+ROUTES = ["192.168.7.0/24"]
+
+
+def pump(seconds=0.5, until=None):
+    ctx = GLib.MainContext.default()
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        ctx.iteration(False)
+        if until is not None and until():
+            return True
+        time.sleep(0.005)
+    return until() if until is not None else True
+
+
+class Ends:
+    def __init__(self):
+        self.events = []
+
+    def on_output(self, pty, data, flags):
+        pass
+
+    def on_event(self, event):
+        self.events.append(event)
+
+    def of(self, kind, pty=None):
+        return [e for e in self.events if e.get("t") == kind and pty in (None, e.get("pty"))]
+
+
+@pytest.fixture(autouse=True)
+def fake_cli(monkeypatch):
+    """A `claude` for the service's lookup, so an agent spawn assembles its
+    command. It is never run: the "shell" every pty here starts is `cat`,
+    which echoes the typed command and stays."""
+    from collins import clisetup
+
+    monkeypatch.setattr(clisetup, "_search_base", None)
+    directory = tempfile.mkdtemp(prefix="c-")
+    path = os.path.join(directory, "claude")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\nexit 0\n")
+    os.chmod(path, 0o755)
+    rest = [
+        d for d in os.environ.get("PATH", "").split(os.pathsep)
+        if d and not os.path.exists(os.path.join(d, "claude"))
+    ]  # fmt: skip
+    monkeypatch.setenv("PATH", os.pathsep.join([directory, *rest]))
+    yield path
+    shutil.rmtree(directory, ignore_errors=True)
+
+
+class Served:
+    def __init__(self, tmp_path, settings):
+        self.settings = settings
+        self.core = ServiceCore(
+            state_dir=tmp_path / "pty", get_setting=lambda key: self.settings.get(key, True)
+        )
+        self.server = loopback.LoopbackServer(self.core)
+        self.tmp_path = tmp_path
+
+    def client(self, device, reach_channel=True):
+        ends = Ends()
+        client = self.server.connect(ends.on_output, ends.on_event, device=device)
+        client.reach_open = reach_channel
+        client.ends = ends
+        return client
+
+    def agent(self, client, attach=True, **extra):
+        reply = client.request(
+            {"t": "spawn", "kind": "agent", "cwd": str(self.tmp_path), "cols": 80, "rows": 24, **extra}
+        )
+        if attach:
+            client.request({"t": "attach", "pty": reply["pty"], "cols": 80, "rows": 24})
+        return reply["pty"]
+
+    def shell(self, client):
+        reply = client.request(
+            {"t": "spawn", "kind": "shell", "cwd": str(self.tmp_path), "cols": 80, "rows": 24}
+        )
+        client.request({"t": "attach", "pty": reply["pty"], "cols": 80, "rows": 24})
+        return reply["pty"]
+
+
+@pytest.fixture
+def served(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHELL", CAT)
+    monkeypatch.delenv("COLLINS_DEBUG_API", raising=False)
+    # The new-session default is off, as it ships; a test turns it on.
+    srv = Served(tmp_path, {"reach_new_sessions": False})
+    yield srv
+    srv.server.shutdown()
+    pump(0.3)
+
+
+def offer(client, pty, routes=ROUTES, exec_=False):
+    client.send_event(
+        {"t": "reach.offer", "pty": pty, "net": bool(routes), "routes": list(routes), "exec": exec_}
+    )
+
+
+def opens(client):
+    return [entry[1] for entry in client.reach_log if entry[0] == "event" and entry[1]["t"] == "reach.open"]
+
+
+def closes(client):
+    return [entry[1] for entry in client.reach_log if entry[0] == "event" and entry[1]["t"] == "reach.close"]
+
+
+def frames(client, stream):
+    return [entry[2:] for entry in client.reach_log if entry[0] == "frame" and entry[1] == stream]
+
+
+def open_tcp(served, client, pty, host="192.168.7.20", port=8080):
+    """A stream opened through the debug API and answered ok: (the handle
+    of its session end, the stream id)."""
+    before = len(opens(client))
+    handle = served.core.debug_reach_open_tcp(pty, host, port)
+    assert len(opens(client)) == before + 1, served.core.debug_reach_read(handle)
+    stream = opens(client)[-1]["stream"]
+    client.send_event({"t": "reach.result", "stream": stream, "ok": True})
+    assert served.core.debug_reach_read(handle)["state"] == "open"
+    return handle, stream
+
+
+# ---- the attach ------------------------------------------------------------------
+
+
+def test_an_attach_is_sent_the_reach_event_whole_once_after_the_sessions_facts(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    (event,) = client.ends.of("reach")
+    assert event == {
+        "t": "reach", "pty": pty, "ready": False, "reason": "off", "net": False, "exec": False,
+        "device": "", "routes": [], "streams": 0, "commands": 0,
+    }  # fmt: skip
+    kinds = [e["t"] for e in client.ends.events]
+    assert kinds.index("session") < kinds.index("reach")
+    # A second client is sent it too, and the first is not sent it again.
+    second = served.client("desk")
+    second.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert len(second.ends.of("reach")) == 1 and len(client.ends.of("reach")) == 1
+    # An attach said again is answered whole again.
+    client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert len(client.ends.of("reach")) == 2
+
+
+def test_a_shell_has_no_reach(served):
+    client = served.client("laptop")
+    pty = served.shell(client)
+    assert client.ends.of("reach") == []
+    offer(client, pty)
+    assert client.ends.of("reach") == []
+    assert served.core.reach._offers == {}
+    handle = served.core.debug_reach_open_tcp(pty, "192.168.7.20", 80)
+    assert served.core.debug_reach_read(handle)["reason"] == "disabled"
+    client.request({"t": "detach", "pty": pty})
+    assert served.core.reach._announced == {} and served.core._reach_sinks == {}
+
+
+def test_an_offer_for_a_pty_that_is_not_there_is_dropped(served):
+    client = served.client("laptop")
+    offer(client, 4242)
+    assert served.core.reach._offers == {}
+
+
+# ---- how the session was asked to launch -----------------------------------------
+
+
+def test_a_session_asked_to_launch_ready_launches_plainly_and_says_unavailable(served):
+    client = served.client("laptop")
+    asked = served.agent(client, reach=True)
+    assert client.ends.of("reach", asked)[-1]["reason"] == "unavailable"
+    assert client.ends.of("reach", asked)[-1]["ready"] is False
+    plain = served.agent(client)
+    assert client.ends.of("reach", plain)[-1]["reason"] == "off"
+    # The setting is a new session's default, and the request overrides it.
+    served.settings["reach_new_sessions"] = True
+    by_setting = served.agent(client)
+    assert client.ends.of("reach", by_setting)[-1]["reason"] == "unavailable"
+    refused = served.agent(client, reach=False)
+    assert client.ends.of("reach", refused)[-1]["reason"] == "off"
+
+
+def test_the_status_says_reach_is_not_available_and_the_restart_is_refused(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    status = client.request({"t": "service.status"})
+    assert status["reach"] and status["reach"] != "available"
+    with pytest.raises(loopback.RequestRefused) as gone:
+        client.request({"t": "reach.restart", "pty": 4242, "ready": True})
+    assert gone.value.error == protocol.ERROR_GONE and gone.value.msgid == protocol.PTY_GONE_MSGID
+    with pytest.raises(loopback.RequestRefused) as refused:
+        client.request({"t": "reach.restart", "pty": pty, "ready": True})
+    assert refused.value.error == protocol.ERROR_REFUSED
+    assert refused.value.msgid == core_mod.REACH_RESTART_UNAVAILABLE_MSGID
+    assert refused.value.details == {"reason": status["reach"]}
+    with pytest.raises(loopback.RequestRefused) as plain:
+        client.request({"t": "reach.restart", "pty": pty, "ready": False})
+    assert plain.value.error == protocol.ERROR_REFUSED
+    assert plain.value.msgid == core_mod.REACH_RESTART_REFUSED_MSGID
+
+
+# ---- an offer, and a stream ------------------------------------------------------
+
+
+def test_an_offer_is_announced_to_every_attached_client(served):
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(desk, pty, routes=["192.168.7.0/24", "127.0.0.0/8", "10.1.2.3/8"])
+    for client in (laptop, desk):
+        event = client.ends.of("reach", pty)[-1]
+        assert (event["net"], event["exec"], event["device"]) == (True, False, "desk")
+        assert event["routes"] == ["192.168.7.0/24"]  # cleaned
+
+
+def test_a_stream_from_the_ask_to_its_close(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty)
+    handle, stream = open_tcp(served, client, pty)
+    assert opens(client)[-1] == {
+        "t": "reach.open", "stream": stream, "pty": pty, "kind": "tcp", "host": "192.168.7.20", "port": 8080,
+    }  # fmt: skip
+    assert client.ends.of("reach", pty)[-1]["streams"] == 1
+    # Toward the client, toward the session, and a credit when a quarter window is owed.
+    assert served.core.debug_reach_write(handle, b"GET /".hex())
+    assert frames(client, stream) == [(0, 0, b"GET /")]
+    client.reach_frame(stream, 0, b"x" * (protocol.REACH_WINDOW // 4))
+    seen = served.core.debug_reach_read(handle)
+    assert bytes.fromhex(seen["out"]) == b"x" * (protocol.REACH_WINDOW // 4)
+    credits = [e[1] for e in client.reach_log if e[0] == "event" and e[1]["t"] == "reach.credit"]
+    assert credits == [{"t": "reach.credit", "stream": stream, "bytes": protocol.REACH_WINDOW // 4}]
+    # Held by the session's end, nothing is credited; drained, it is.
+    served.core.debug_reach_queued(handle, 1)
+    client.reach_frame(stream, 0, b"y" * (protocol.REACH_WINDOW // 4))
+    assert len([e for e in client.reach_log if e[0] == "event" and e[1]["t"] == "reach.credit"]) == 1
+    served.core.debug_reach_queued(handle, 0)
+    assert len([e for e in client.reach_log if e[0] == "event" and e[1]["t"] == "reach.credit"]) == 2
+    client.send_event({"t": "reach.close", "stream": stream, "reason": "eof"})
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    assert served.core.reach.stream_count() == 0
+    assert not served.core.debug_reach_write(handle, "00")
+
+
+def test_an_address_outside_the_offer_is_refused(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty)
+    handle = served.core.debug_reach_open_tcp(pty, "10.0.0.1", 80)
+    assert served.core.debug_reach_read(handle) == {
+        "state": "refused", "reason": "policy", "code": None,
+        "out": "", "err": "", "eof": False, "paused": False,
+    }  # fmt: skip
+    assert served.core.reach.stream_count() == 0
+
+
+def test_a_client_with_no_reach_channel_serves_nothing_and_another_does(served):
+    laptop, desk = served.client("laptop", reach_channel=False), served.client("desk")
+    pty = served.agent(laptop)  # the laptop is the active client
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(laptop, pty)
+    assert laptop.ends.of("reach", pty)[-1]["net"] is False  # an offer with no channel to serve it on
+    handle = served.core.debug_reach_open_tcp(pty, "192.168.7.20", 80)
+    assert served.core.debug_reach_read(handle)["reason"] == "disabled"
+    offer(desk, pty, routes=["10.9.0.0/16"])
+    event = laptop.ends.of("reach", pty)[-1]
+    assert (event["net"], event["device"], event["routes"]) == (True, "desk", ["10.9.0.0/16"])
+    open_tcp(served, desk, pty, host="10.9.0.4")
+    # The active client's channel opens: the offer it made all along counts.
+    laptop.open_reach()
+    event = desk.ends.of("reach", pty)[-1]
+    assert (event["device"], event["routes"]) == ("laptop", ROUTES)
+    open_tcp(served, laptop, pty)
+    assert served.core.reach.stream_count() == 2 and closes(desk) == []
+
+
+def test_an_offer_takes_effect_whatever_its_routes_hold(served):
+    """Rule 1 through the table: a list too long, and entries that are no
+    network, cost the entries. The switches are always read."""
+    client = served.client("laptop")
+    pty = served.agent(client)
+    many = [f"10.{n}.0.0/16" for n in range(protocol.REACH_ROUTES_MAX + 1)]
+    client.send_event(
+        {"t": "reach.offer", "pty": pty, "net": True, "routes": [None, 7, "x" * 200, *many], "exec": False}
+    )
+    assert client.ends.of("reach", pty)[-1]["routes"] == many[: protocol.REACH_ROUTES_MAX]
+    handle, stream = open_tcp(served, client, pty, host="10.3.0.9")
+    # The network switched off with the same list sent along: a withdrawal.
+    client.send_event({"t": "reach.offer", "pty": pty, "net": False, "routes": many, "exec": False})
+    assert closes(client) == [{"t": "reach.close", "stream": stream, "reason": "offer"}]
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    assert served.core.reach._offers == {} and client.ends.of("reach", pty)[-1]["net"] is False
+
+
+def test_an_offer_the_table_refuses_withdraws(served):
+    client = served.client("laptop")
+    pty, other = served.agent(client), served.agent(client)
+    offer(client, pty, exec_=True)
+    offer(client, other)
+    handle, stream = open_tcp(served, client, pty)
+    too_many = ["10.0.0.0/8"] * (protocol.REACH_OFFER_LIST_MAX + 1)
+    for bad in (
+        {"pty": pty, "net": False, "exec": False, "routes": [["nested"]]},
+        {"pty": pty, "net": False, "exec": False, "routes": too_many},
+        {"pty": pty, "net": False},  # a switch missing
+        {"pty": pty, "net": "no", "exec": False},
+    ):
+        offer(client, pty, exec_=True)
+        with pytest.raises(ValueError):
+            client.send_event({"t": "reach.offer", **bad})
+        assert pty not in served.core.reach._offers.get(client, {}), bad
+        assert client.ends.of("reach", pty)[-1]["net"] is False
+    assert closes(client) == [{"t": "reach.close", "stream": stream, "reason": "offer"}]
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    assert other in served.core.reach._offers[client]  # the other session's offer stands
+    # With no pty that can be read, every offer of that client goes.
+    offer(client, pty)
+    for bad in ({"net": False, "exec": False}, {"pty": "seven", "net": False, "exec": False}):
+        with pytest.raises(ValueError):
+            client.send_event({"t": "reach.offer", **bad})
+    assert served.core.reach._offers == {}
+    assert client.ends.of("reach", other)[-1]["net"] is False
+    served.core.reach_offer_unread(True, client)  # and nothing to withdraw is nothing
+
+
+def test_a_command_is_asked_only_of_a_client_whose_hello_listed_it(served):
+    client = served.client("laptop")
+    client.reach_exec = False  # its hello came while the setting was off
+    pty = served.agent(client)
+    offer(client, pty, exec_=True)
+    event = client.ends.of("reach", pty)[-1]
+    assert (event["net"], event["exec"]) == (True, False)
+    handle = served.core.debug_reach_open_exec(pty, ["uname"])
+    assert served.core.debug_reach_read(handle)["reason"] == "disabled" and opens(client) == []
+    open_tcp(served, client, pty)
+
+
+def test_a_sink_the_pty_server_drops_is_a_detach(served):
+    """The pty server detaches a sink that failed by itself, past the
+    `detach` request: the relay hears that detach too."""
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(desk, pty)
+    handle, stream = open_tcp(served, desk, pty)
+
+    def broken(*_args):
+        raise RuntimeError("the sink is broken")
+
+    desk._on_output = broken
+    laptop.send_input(pty, b"anything\n")  # `cat` echoes it: output for every sink
+    assert pump(5, lambda: served.core.debug_reach_read(handle)["state"] == "closed")
+    assert closes(desk) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
+    assert served.core.reach._offers == {} and served.core.reach.stream_count() == 0
+    assert laptop.ends.of("reach", pty)[-1]["net"] is False
+    assert [entry[1] for entry in served.core._reach_sinks[pty].values()] == [laptop]
+
+
+def test_commands_follow_the_services_switch(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty, routes=[], exec_=True)
+    assert client.ends.of("reach", pty)[-1]["exec"] is True
+    handle = served.core.debug_reach_open_exec(pty, ["uname", "-a"])
+    assert opens(client)[-1]["argv"] == ["uname", "-a"]
+    stream = opens(client)[-1]["stream"]
+    client.send_event({"t": "reach.result", "stream": stream, "ok": True})
+    client.reach_frame(stream, protocol.FLAG_REACH_ERR, b"warn")
+    client.send_event({"t": "reach.close", "stream": stream, "reason": "exit", "code": 3})
+    seen = served.core.debug_reach_read(handle)
+    assert (seen["state"], seen["code"], bytes.fromhex(seen["err"])) == ("closed", 3, b"warn")
+    assert seen["reason"] == "exit"  # the end is told why: a clean end, its output written on
+    served.settings["reach_exec"] = False
+    assert served.core.reach_exec_allowed() is False
+    handle = served.core.debug_reach_open_exec(pty, ["uname"])
+    assert served.core.debug_reach_read(handle)["reason"] == "disabled"
+    served.core.reach.exec_switched()
+    assert client.ends.of("reach", pty)[-1]["exec"] is False
+
+
+def test_the_recording_forwarder_makes_a_pty_ready_and_hears_the_routes(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    served.core.debug_reach_forwarder(pty)
+    assert client.ends.of("reach", pty)[-1]["ready"] is True
+    assert client.ends.of("reach", pty)[-1]["reason"] == ""
+    offer(client, pty)
+    offer(client, pty, routes=[])
+    assert served.core.debug_reach_routes(pty) == [[], ROUTES, []]
+    assert served.core.debug_reach_snapshot(pty)["ready"] is True
+    served.core.debug_reach_forwarder(pty, False)
+    assert client.ends.of("reach", pty)[-1]["ready"] is False
+    with pytest.raises(KeyError):
+        served.core.debug_reach_forwarder(4242)
+
+
+def test_the_debug_calls_are_served_only_with_the_flag(tmp_path, monkeypatch, served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    call = {"t": "debug.sandbox", "target": "core", "name": "debug_reach_open_tcp"}
+    call["args"] = [pty, "10.0.0.1", 80]
+    with pytest.raises(loopback.RequestRefused) as refused:
+        client.request(call)
+    assert refused.value.error == protocol.ERROR_UNKNOWN
+    served.core.debug = True
+    handle = client.request(call)["value"]
+    read = {"t": "debug.sandbox", "target": "core", "name": "debug_reach_read", "args": [handle]}
+    assert client.request(read)["value"]["reason"] == "disabled"
+
+
+# ---- the edges the pty table tells the relay of ----------------------------------
+
+
+def test_a_detach_ends_the_clients_streams_and_forgets_its_offer(served):
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(laptop, pty)
+    handle, stream = open_tcp(served, laptop, pty)
+    laptop.request({"t": "detach", "pty": pty})
+    assert closes(laptop) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    assert desk.ends.of("reach", pty)[-1]["net"] is False
+    assert served.core.reach._offers == {}
+    assert list(served.core._reach_sinks[pty].values())[0][1] is desk
+    # Back again, it serves nothing until it offers again.
+    laptop.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert laptop.ends.of("reach", pty)[-1]["net"] is False
+
+
+def test_a_client_going_ends_its_streams_and_the_next_one_serves(served):
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(laptop, pty)
+    offer(desk, pty, routes=["10.9.0.0/16"])
+    handle, _stream = open_tcp(served, laptop, pty)  # the laptop is active: it serves
+    sent = len(laptop.reach_log)
+    laptop.close()
+    assert len(laptop.reach_log) == sent  # nothing down a connection that is gone
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    event = desk.ends.of("reach", pty)[-1]
+    assert (event["device"], event["routes"], event["streams"]) == ("desk", ["10.9.0.0/16"], 0)
+    assert list(served.core.reach._offers) == [desk]
+    assert [entry[1] for entry in served.core._reach_sinks[pty].values()] == [desk]
+    open_tcp(served, desk, pty, host="10.9.0.4")
+
+
+def test_the_reach_channel_closing_alone_ends_streams_and_keeps_the_offer(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty)
+    handle, _stream = open_tcp(served, client, pty)
+    client.close_reach()
+    seen = served.core.debug_reach_read(handle)
+    assert (seen["state"], seen["reason"]) == ("closed", "gone")
+    assert client.ends.of("reach", pty)[-1]["net"] is False  # nobody serves meanwhile
+    assert served.core.reach._offers[client][pty].routes == ROUTES
+    client.open_reach()
+    assert client.ends.of("reach", pty)[-1]["net"] is True
+    open_tcp(served, client, pty)
+
+
+def test_a_pty_exit_ends_its_streams_and_forgets_the_pty(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty)
+    handle, stream = open_tcp(served, client, pty)
+    client.request({"t": "close", "pty": pty, "mode": "kill"})
+    assert pump(5, lambda: client.ends.of("pty-exited", pty))
+    assert closes(client) == [{"t": "reach.close", "stream": stream, "reason": "pty"}]
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    relay = served.core.reach
+    assert relay._offers == {} and pty not in relay._announced and relay.stream_count() == 0
+    assert pty not in served.core._reach_sinks
+    assert relay._hold == {}
+
+
+def test_the_role_moving_moves_who_serves_later_streams(served):
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(laptop, pty)
+    offer(desk, pty, routes=["10.9.0.0/16"])
+    assert desk.ends.of("reach", pty)[-1]["device"] == "laptop"  # the active client's offer wins
+    first, first_stream = open_tcp(served, laptop, pty)
+    desk.send_event({"t": "focus", "pty": pty, "focused": True})  # the desk takes the role
+    for client in (laptop, desk):
+        event = client.ends.of("reach", pty)[-1]
+        assert (event["device"], event["routes"]) == ("desk", ["10.9.0.0/16"])
+    assert closes(laptop) == [] and served.core.debug_reach_read(first)["state"] == "open"
+    open_tcp(served, desk, pty, host="10.9.0.4")
+    refused = served.core.debug_reach_open_tcp(pty, "192.168.7.20", 80)  # the laptop's subnet: not served now
+    assert served.core.debug_reach_read(refused)["reason"] == "policy"
+    # The first stream is still the laptop's.
+    laptop.reach_frame(first_stream, 0, b"still here")
+    assert bytes.fromhex(served.core.debug_reach_read(first)["out"]) == b"still here"
+
+
+def test_a_stream_event_from_another_client_is_not_the_streams(served):
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(laptop, pty)
+    handle, stream = open_tcp(served, laptop, pty)
+    desk.send_event({"t": "reach.close", "stream": stream, "reason": "reset"})
+    desk.reach_frame(stream, 0, b"not mine")
+    seen = served.core.debug_reach_read(handle)
+    assert (seen["state"], seen["out"]) == ("open", "")
+
+
+def test_stopping_and_suspending_end_every_stream(served):
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty)
+    handle, _stream = open_tcp(served, client, pty)
+    end = served.core._debug_reach[handle]
+    sent = len(client.reach_log)
+    served.core._stop_services()
+    assert end.state == "closed" and served.core.reach.stream_count() == 0
+    assert len(client.reach_log) == sent  # "gone": no event
+    assert served.core.reach._offers == {} and served.core._reach_sinks == {}
+
+
+def test_the_relay_is_built_on_the_main_loops_timers(served):
+    """The dial timer is a GLib source: an unanswered ask is refused when it
+    fires."""
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty)
+    original = protocol.REACH_DIAL_S
+    try:
+        reach.protocol.REACH_DIAL_S = -reach.DIAL_GRACE_S  # fires at once
+        handle = served.core.debug_reach_open_tcp(pty, "192.168.7.20", 80)
+    finally:
+        reach.protocol.REACH_DIAL_S = original
+    end = served.core._debug_reach[handle]
+    assert pump(2, lambda: end.state == "refused")
+    assert end.reason == "timeout"
+    assert closes(client)[-1]["reason"] == "timeout"
+
+
+def test_a_relay_that_fails_never_stops_the_pty_tables_own_roads(served, monkeypatch):
+    """Rule 4: the relay is told of each edge from a road that is the pty
+    table's own, and a failure in it is logged there, never raised into
+    the attach, the detach, the exit or the client's going."""
+    relay = served.core.reach
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("the relay broke")
+
+    for edge in (
+        "client_attached", "client_detached", "client_gone", "pty_exited", "role_changed", "set_reason",
+        "session_changed", "frame", "stop_all",
+    ):  # fmt: skip
+        monkeypatch.setattr(relay, edge, broken)
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop, reach=True)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert laptop.ends.of("session", pty) and desk.ends.of("session", pty)
+    desk.request({"t": "detach", "pty": pty})
+    assert list(served.core.ptys.get(pty).attachments) == [id(laptop.sink_for(pty))]
+    laptop.reach_frame(1, 0, b"x")
+    other = served.agent(desk)
+    desk.close()
+    assert served.core.ptys.get(other).attachments == {}
+    laptop.request({"t": "close", "pty": pty, "mode": "kill"})
+    assert pump(5, lambda: laptop.ends.of("pty-exited", pty))
+    assert pty not in served.core.sessions and pty not in served.core._reach_sinks
+
+
+# ---- what the review of the relay's wiring found ---------------------------------
+
+
+def _break_once(monkeypatch, owner, name):
+    """*owner*.*name* raises the next time it is called, and is itself
+    again after."""
+    real = getattr(owner, name)
+    state = {"armed": True}
+
+    def broken(*args, **kwargs):
+        if state["armed"]:
+            state["armed"] = False
+            raise RuntimeError(f"{name} failed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, broken)
+
+
+def test_an_attach_said_again_that_fails_leaves_its_detach_ending_the_streams(served, monkeypatch):
+    """A sink that was attached before an attach failed is attached after
+    it, and its client's streams still end at its detach."""
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(laptop, pty)
+    handle, stream = open_tcp(served, laptop, pty)
+    _break_once(monkeypatch, served.core.ptys, "_redraw")
+    with pytest.raises(loopback.RequestRefused) as failed:
+        laptop.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert failed.value.error == protocol.ERROR_FAILED
+    sink = laptop.sink_for(pty)
+    assert id(sink) in served.core.ptys.get(pty).attachments  # the pty table still has it
+    assert served.core._reach_sinks[pty][id(sink)] == (sink, laptop)
+    assert served.core._reach_attaching is None
+    assert served.core.debug_reach_read(handle)["state"] == "open" and closes(laptop) == []
+    assert desk.ends.of("reach", pty)[-1]["device"] == "laptop"  # and it serves as it did
+    laptop.request({"t": "detach", "pty": pty})
+    assert closes(laptop) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    assert served.core.reach.stream_count() == 0 and served.core.reach._offers == {}
+    assert desk.ends.of("reach", pty)[-1]["net"] is False
+    assert [entry[1] for entry in served.core._reach_sinks[pty].values()] == [desk]
+
+
+def test_a_first_attach_that_fails_is_remembered_only_if_the_pty_table_took_it(served, monkeypatch):
+    laptop, desk, third = served.client("laptop"), served.client("desk"), served.client("third")
+    pty = served.agent(laptop)
+    held = served.core._reach_sinks[pty]
+    # The pty server never took the sink: nothing of it is kept.
+    _break_once(monkeypatch, served.core.ptys, "attach")
+    with pytest.raises(loopback.RequestRefused):
+        desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert [entry[1] for entry in held.values()] == [laptop]
+    assert id(desk.sink_for(pty)) not in served.core.ptys.get(pty).attachments
+    # It took the sink and then failed: attached, by the pty table, so its
+    # detach is told to the relay like any other.
+    offer(third, pty)  # made before the attach: it counts once the client is attached
+    _break_once(monkeypatch, served.core.ptys, "_redraw")
+    with pytest.raises(loopback.RequestRefused):
+        third.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert id(third.sink_for(pty)) in served.core.ptys.get(pty).attachments
+    assert [entry[1] for entry in held.values()] == [laptop, third]
+    assert laptop.ends.of("reach", pty)[-1]["device"] == "third"  # picked again, and announced
+    handle, stream = open_tcp(served, third, pty)
+    third.request({"t": "detach", "pty": pty})
+    assert closes(third) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    assert [entry[1] for entry in held.values()] == [laptop] and served.core.reach._offers == {}
+
+
+def test_nothing_of_reach_stops_a_launch(served, monkeypatch, caplog):
+    """Reading how the session was to launch fails: the session launched
+    all the same, and its `reach` event says what a plain launch's does."""
+    real = served.core._get_setting
+
+    def broken(key):
+        if key == "reach_new_sessions":
+            raise RuntimeError("the setting could not be read")
+        return real(key)
+
+    monkeypatch.setattr(served.core, "_get_setting", broken)
+    client = served.client("laptop")
+    with caplog.at_level("ERROR", logger="collins.service.core"):
+        pty = served.agent(client)
+    assert any("how the session was to launch" in record.message for record in caplog.records)
+    assert pty in served.core.sessions and served.core.ptys.ptys.get(pty) is not None
+    event = client.ends.of("reach", pty)[-1]
+    assert (event["ready"], event["reason"]) == (False, "off")
+    # The same from the record of a resumed session.
+    monkeypatch.setattr(served.core, "_reach_launched", lambda *_args: 1 / 0)
+    again = served.agent(client)
+    assert again in served.core.sessions and client.ends.of("session", again)
+
+
+def test_the_switch_written_by_a_client_ends_the_commands_that_run(app_state, projects_dir, tmp_path):
+    """`reach_exec` written off through `state.set`, as Preferences writes
+    it: the commands running on clients end at once, a connection is left
+    alone, and switched back on nothing comes back by itself."""
+    from collins.store import SessionStore
+
+    state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    core.start_store(SessionStore(state))
+    server = loopback.LoopbackServer(core)
+    ends = Ends()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    client.reach_open = True
+
+    def switch(value):
+        client.request({"t": "state.set", "key": "settings", "entry": "reach_exec", "value": value})
+
+    try:
+        pty = core.ptys.spawn("agent", [CAT], str(tmp_path), cols=80, rows=24)
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        offer(client, pty, exec_=True)
+        command = core.debug_reach_open_exec(pty, ["sleep", "600"])
+        stream = opens(client)[-1]["stream"]
+        client.send_event({"t": "reach.result", "stream": stream, "ok": True})
+        asked = core.debug_reach_open_exec(pty, ["sleep", "601"])
+        unanswered = opens(client)[-1]["stream"]
+        connection = core.debug_reach_open_tcp(pty, "192.168.7.20", 22)
+        client.send_event({"t": "reach.result", "stream": opens(client)[-1]["stream"], "ok": True})
+        assert ends.of("reach", pty)[-1]["exec"] is True
+        switch(False)
+        assert closes(client) == [
+            {"t": "reach.close", "stream": stream, "reason": "offer"},
+            {"t": "reach.close", "stream": unanswered, "reason": "offer"},
+        ]
+        seen = core.debug_reach_read(command)
+        assert (seen["state"], seen["reason"]) == ("closed", "offer")
+        assert core.debug_reach_read(asked)["state"] == "refused"
+        assert core.debug_reach_read(connection)["state"] == "open"
+        event = ends.of("reach", pty)[-1]
+        assert (event["exec"], event["net"], event["streams"], event["commands"]) == (False, True, 1, 0)
+        refused = core.debug_reach_open_exec(pty, ["true"])
+        assert core.debug_reach_read(refused)["reason"] == "disabled"
+        switch(True)
+        assert ends.of("reach", pty)[-1]["exec"] is True
+        assert core.reach.stream_count() == 1 and len(closes(client)) == 2
+    finally:
+        server.shutdown()
+        pump(0.3)

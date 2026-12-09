@@ -404,6 +404,47 @@ otherwise refuses them as `unknown`, and the flag is stripped from the shells
 it spawns. The e2e checks reach past the protocol only through it
 (`tab.probe` / `probe_set` / `probe_call`).
 
+**Client reach** (the `reach` family; `~/specs/collins/client-reach.md`
+is the design, `docs/api/sessions.md`'s *Client reach* section the
+contract). A client can lend a session its network (TCP connections to
+subnets it names, dialled from the client) or its machine (a command run
+there), over **streams** the service opens to the client on a third
+WebSocket, the **reach channel** (`channel: "reach"` on the sync
+channel's rules; it carries `reach.open`, `reach.result`, `reach.credit`,
+`reach.close` and the `TAG_REACH` (`0x05`) frames and nothing else, and
+`api/server.py` drops them anywhere else). `service/reach.py`'s
+`ReachRelay` (GTK-free, no Gio, every effect injected, on fakes in
+`tests/test_reach_relay.py`) is the service's whole end: the offers per
+client and agent pty (cleaned: `127.0.0.0/8` and friends never pass;
+an offer the table refuses **withdraws**, `offer_unread`, never dropped),
+the serving client per kind (of the attached clients with an offer for
+the kind, an open reach channel and, for `exec`, a hello that listed
+`reach-exec`: the active client if it is one, else the most recent
+offer; a live stream never moves), a stream's life with its window
+each way, and the `reach` event. A stream's session end is a `LocalEnd`,
+whose `close(reason, code)` writes on what it holds after a clean end
+(`CLEAN_CLOSES`: `eof`, `exit`) and drops it after any other.
+`ServiceCore.reach` is told of every
+agent pty's attach, detach, client-gone and exit where the pty table's
+own clean-ups run, of a role change by `PtyServer`'s `on_role`
+(called at every `pty.active` assignment) and of a sink the pty server
+dropped by itself by its `on_detach`; a stop and a suspend end
+every stream. `reach-exec` in the hello's caps follows the `reach_exec`
+setting, and `SocketClient.reach_exec` keeps what each client was told;
+the setting written off ends every live `exec` stream at once
+(`ReachRelay.exec_switched`, reason `offer`). An offer is read from the
+primary alone: on the sync channel it grants nothing and withdraws like
+an unread one, on the reach channel it is dropped. The core remembers
+whose sink is whose by the pty table (`_reach_sinks`: a failed attach
+forgets a sink only when `pty.attachments` does not hold it), and
+nothing of reach can fail a spawn (`_reach_launched` is guarded).
+Only the debug API opens a stream so far
+(`ServiceCore.debug_reach_*` through `debug.sandbox`, target `core`);
+the window's end, the namespace launch that makes a session `ready`, and
+`reach.restart`'s restart come in the PRs after (until then
+`service.status`'s `reach` is never "available" and a session asked to
+launch ready launches plainly, `reason: "unavailable"`).
+
 **Everything Claude-shaped runs on the CLI's own login.** Titles
 (`titles.py`), project icons (`icongen.py`) and login repair
 (`tokenrefresh.py`) are headless `claude -p` runs. The usage panel
@@ -572,6 +613,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | MCP socket | `$XDG_RUNTIME_DIR/collins/<app id>/mcp.sock` |
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
+| Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |
 | The keeper's socket, the pid file it writes beside it and the `flock` it holds for its life (a second keeper for the path exits 0 on it) | `<runtime dir>/collins/<app id>/keeper.sock`, `keeper.pid` and `keeper.lock` |
 | The keeper's systemd user unit (never enabled by a package; started on demand by the service, which spawns `collins-keeper` itself where there is none) | `data/collins-keeper.service`, installed beside the service's by `collins --install-desktop` or `collins-service --install-server-units` (the packages: PR-3.7) |
 | The tree copies `fs.paste` has in flight (destination directory and temporary name each), written around every top temporary directory and read at the next start to remove exactly those trees | `state.json` (`inflight_copies`, the service's alone) |
@@ -730,7 +772,7 @@ spec's `%changelog`.
 | --- | --- | --- |
 | Session discovery, the store and its mirror, sidebar, state.json and its mirror, titles, worktrees, background agents, busy detection, adding and cloning projects | `sessions` `providers` `store` `remotestore` `models` `state` `remotestate` `sidebar` `titles` `bgstatus` `bgblock` `service/bgagents` `activity` `trust` `chats` `projecticons` `remoteicons` `uploads` `clonerepo` `clonedialog` | `collins-sessions-and-sidebar` |
 | The session tab: VTE, spawn/resume/attach, close flows, prompt-line reading, links (the click resolved on the service, the transcript's tail read there, the root's names), the "is this a git checkout" question, footer, transcript resolver | `terminal` `window` `shellinput` `linkpatterns` `transcriptlinks` `service/transcripttail` `checkouts` `transcript` `vtehtml` `proctree` `taborder` | `collins-terminal-tab` |
-| Service (the split): `collins-service`'s process (lock, login-shell capture, stop sequence, `--check`); the keeper (every pty child's parent, the masters handed over its socket, the adoption and the repaint at the next start); the pty stream filter, query responder and mode tracker; the screen model of record with its goldens, parity check and redraw; the pty server (spawn, the read loop and write queue, attach by redraw, the active client's size, sinks and their flow control, exit, the saved model, the `ptys` table); the request router; a session on the service (`Session`, its hosted record and pushed facts, the busy and finish tracker, background agents); the socket (server, client with its sync channel, the connection manager and its reconnect); the client's mirror of a session, the childless VTE and its ports; the API's message table, validation, framing, binary header, protocol version; the debug API | `service/main` `service/keeper` `service/core` `service/termstream` `service/termscreen` `service/ptyserver` `service/storefeed` `service/jobs` `service/diffs` `service/gitfeed` `service/files` `service/session` `service/hosting` `service/ports` `service/tracking` `service/finish` `service/bgagents` `api/protocol` `api/server` `api/client` `apilink` `versionmismatch` `connection` `clientsession` `ptyclient` `jobclient` `remotediffs` `remotegit` `blobcache` `remotestore` `remotestate` `sandboxstatus` `bgblock` | `collins-terminal-tab` (the stream, the screen model, the pty server, Session, the client side, detach and reopen), `collins-panel-dock` (panel shells on the pty server, the history the service writes), `collins-session-mcp-tools` (the protocol), `collins-sessions-and-sidebar` (the store and state over the API, the mirrors, running rows, background agents), `collins-sandboxed-sessions` (the sandbox host on the service), `collins-testing` (the per-check service, the debug API) |
+| Service (the split): `collins-service`'s process (lock, login-shell capture, stop sequence, `--check`); the keeper (every pty child's parent, the masters handed over its socket, the adoption and the repaint at the next start); the pty stream filter, query responder and mode tracker; the screen model of record with its goldens, parity check and redraw; the pty server (spawn, the read loop and write queue, attach by redraw, the active client's size, sinks and their flow control, exit, the saved model, the `ptys` table); the request router; a session on the service (`Session`, its hosted record and pushed facts, the busy and finish tracker, background agents); the socket (server, client with its sync channel, the connection manager and its reconnect); the client's mirror of a session, the childless VTE and its ports; the API's message table, validation, framing, binary header, protocol version; the debug API; client reach's relay (offers, the serving client, streams and their windows, the `reach` event, the reach channel) | `service/main` `service/keeper` `service/core` `service/reach` `service/termstream` `service/termscreen` `service/ptyserver` `service/storefeed` `service/jobs` `service/diffs` `service/gitfeed` `service/files` `service/session` `service/hosting` `service/ports` `service/tracking` `service/finish` `service/bgagents` `api/protocol` `api/server` `api/client` `apilink` `versionmismatch` `connection` `clientsession` `ptyclient` `jobclient` `remotediffs` `remotegit` `blobcache` `remotestore` `remotestate` `sandboxstatus` `bgblock` | `collins-terminal-tab` (the stream, the screen model, the pty server, Session, the client side, detach and reopen), `collins-panel-dock` (panel shells on the pty server, the history the service writes), `collins-session-mcp-tools` (the protocol), `collins-sessions-and-sidebar` (the store and state over the API, the mirrors, running rows, background agents), `collins-sandboxed-sessions` (the sandbox host on the service), `collins-testing` (the per-check service, the debug API) |
 | Sandboxed sessions: the bubblewrap mount plan, the host launcher, the sticky flag and per-project override, the new-chat checkbox, trust mirroring, the /bg and attach refusals, the probe and the Preferences group, the footer chip with its grants and restart, live grants (a directory allowed while a session runs, mounted into the running box), the sandboxed panel shell, the session tools a sandboxed session is offered and the policy for the ones that reach the host, a worktree launch narrowed to its worktree | `sandboxplan` `sandboxrun` `sandboxgrants` `sandboxchip` `sandboxstatus` `service/sandbox` | `collins-sandboxed-sessions` |
 | Panel docking: strips, splits, DnD, layout persistence, sizes | `docktree` `dockzones` `paneldock` `panelstrip` `paneldnd` `tabguard` `panellayout` `panelhistory` `panedsizer` `panelsizing` `panelkeys` | `collins-panel-dock` |
 | Composer, drafts, the new-chat screen, model/effort pickers, drops and pastes, the folder choosers and the path picker | `composer` `composerkeys` `newchat` `newchatview` `modelmenu` `dropimages` `remoteuploads` `choosers` `pathpicker` `pathpickermodel` `growbox` `textheight` | `collins-composer-and-new-chat` |

@@ -102,6 +102,21 @@ NUMBERS = (
     ("JSON_MAX_NODES", "The most values in a free JSON value, all depths together."),
     ("FILE_TEXT_MAX", "The most bytes of a file `fs.read` answers or `fs.write` takes."),
     ("TRANSCRIPT_EXPORT_MAX", "The most characters of a Markdown export."),
+    ("REACH_FRAME_MAX", "The most payload bytes one frame of a reach stream carries."),
+    (
+        "REACH_WINDOW",
+        "The most payload bytes of a reach stream a sender has unacknowledged, per direction.",
+    ),
+    ("REACH_STREAMS_MAX", "The most live reach streams of one pty."),
+    ("REACH_EXEC_MAX", "The most of those that are commands."),
+    ("REACH_ROUTES_MAX", "The most subnets one `reach.offer` names: a server uses no more."),
+    (
+        "REACH_OFFER_LIST_MAX",
+        "The most entries a `reach.offer`'s `routes` holds, usable or not, before the offer is unreadable.",
+    ),
+    ("REACH_DIAL_S", "The seconds a client has to answer a `reach.open`."),
+    ("REACH_ARGV_MAX", "The most arguments of a command a `reach.open` carries."),
+    ("REACH_ARG_MAX", "The most bytes of UTF-8 of one of those arguments."),
 )
 
 ENUMERATIONS = (
@@ -118,6 +133,7 @@ ENUMERATIONS = (
     ("PLAN_OPS", "The operations a `git.plan` carries."),
     ("FILE_ENCODINGS", "The encodings `fs.read` answers and `fs.write` takes."),
     ("WATCH_KINDS", "What `fs.watch` watches."),
+    ("REACH_KINDS", "What a reach stream is: a TCP connection the client dials, or a command it runs."),
     ("FS_STAT_KINDS", "What `fs.stat` finds at a path."),
     ("FS_ENTRY_KINDS", "What an `fs.list` entry is."),
     ("FS_RENAME_REASONS", "Why `fs.rename` was refused (the refusal's `reason`)."),
@@ -152,10 +168,13 @@ FRAME_TAGS = (
     ("TAG_OUTPUT", "pty output, service to client; `stream` is the pty"),
     ("TAG_INPUT", "pty input, client to service; `stream` is the pty"),
     ("TAG_BLOB", "a chunk of a chunked message, either way; `stream` is the message id masked to 32 bits"),
+    ("TAG_REACH", "a reach stream's bytes, either way, on the reach channel; `stream` is the stream"),
 )
 FRAME_FLAGS = (
     ("FLAG_REDRAW", "output: part of a redraw (not counted, not acked)"),
     ("FLAG_REDRAW_END", "output: the redraw's last frame"),
+    ("FLAG_REACH_ERR", "reach, client to service, a command's stream only: the payload is its stderr"),
+    ("FLAG_REACH_EOF", "reach: the sender sends no more on this stream; the payload may be empty"),
 )
 
 _POWERS = {2**k - 1: f"2^{k} − 1" for k in (31, 32, 53, 64)}
@@ -294,6 +313,8 @@ def fields_table(title: str, fields, one_of=()) -> list[str]:
 
 
 def _peer(sender: str) -> str:
+    if sender == p.EITHER:
+        return "either way"
     return "client → service" if sender == p.CLIENT else "service → client"
 
 

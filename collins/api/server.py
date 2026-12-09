@@ -20,17 +20,37 @@ nothing is ever sent down it unasked. A request from either connection is
 answered on the connection that asked. The primary closing ends the client
 (`ServiceCore.client_gone`: nothing changes on the service but "no client
 is attached", §3.1 rule 5) and closes its sync channel; the sync channel
-closing alone drops only itself.
+closing alone drops only itself. The **reach channel** (a third WebSocket,
+``channel: "reach"``, on the sync channel's rules: after the primary, a
+second replacing the first) carries a client-reach stream's four events and
+its ``TAG_REACH`` frames, both ways, and nothing else: a stream event or a
+reach frame that arrives on another connection is dropped, a request on
+the reach channel is refused ``sequence``, and any other event or frame
+there is dropped. `SocketClient.send_reach` and `send_reach_frame` are the
+relay's way down it (`ServiceCore.reach`), each False for an event or a
+frame that was not sent (no channel, or one that fits no frame), and
+`has_reach` is whether the channel is open: a client without one serves no
+stream. The reach channel closing ends the client's streams
+(`ReachRelay.client_gone`, its offers kept for the channel it opens next,
+`ReachRelay.channel_opened`); the primary closing ends them with everything
+else. A `reach.offer` the table refuses is not only dropped: it withdraws
+(`ServiceCore.reach_offer_unread`), so that no malformed message leaves a
+client serving what it meant to take back.
 
 Text frames are `protocol.decode`d and `validate`d (rule 5: every frame is
 foreign content); a request goes to `ServiceCore.handle` and its reply is
 `encode`d back, a client event to `ServiceCore.deliver`, a binary frame is
 `unpack_frame`d, `check_frame`d and ``TAG_INPUT`` goes to
-`ServiceCore.input`. The server itself serves `hello` (`negotiate` the
+`ServiceCore.input`, ``TAG_REACH`` from the reach channel to
+`ServiceCore.reach_frame`. The server itself serves `hello` (`negotiate` the
 protocol window, a client outside it refused ``protocol`` with both
 versions and closed after the reply; `client_id`, `device`, `locale` and
 `term` recorded; the reply carries `PROTOCOL`, `MIN_PROTOCOL`, the package
-version, the state's `service_id`, the hostname, the caps and the proof
+version, the state's `service_id`, the hostname, the caps (every one but
+``debug`` without the debug API and ``reach-exec`` with the `reach_exec`
+setting off; `SocketClient.reach_exec` records whether the primary's hello
+listed it, a later channel's hello never lists it when that one did not,
+and only a client that was told is asked to run a command) and the proof
 file), `local` (the hex against the 32 random bytes written to
 ``local-proof`` at start, D11) and `service.restart` (``now``: handed to
 the `on_restart` callback `service.main` gives it; ``idle``: handed to it
@@ -121,6 +141,10 @@ HELLO_TIMEOUT_S = 5  # a connection with no hello by then is closed
 # FILE_TEXT_MAX characters (four bytes each in UTF-8 at the worst); past
 # the budget the oldest transfer goes.
 CHUNKED_REQUEST_BUDGET = 4 * protocol.FILE_TEXT_MAX
+# The events a client sends on its reach channel, and only there (the
+# service's `reach.open` goes down the same one): a stream's, kept in order
+# with its frames.
+REACH_CHANNEL_EVENTS = frozenset({"reach.result", "reach.credit", "reach.close"})
 
 
 # ---- paths -----------------------------------------------------------------------
@@ -366,6 +390,11 @@ class SocketClient:
         self.local = False
         self.primary: Connection | None = None
         self.sync: Connection | None = None
+        self.reach: Connection | None = None
+        # Whether this client's hello listed `reach-exec`: a client told
+        # that this server opens no command is asked for none, whatever
+        # the setting says later (its next hello reads it again).
+        self.reach_exec = False
         self._sinks: dict[int, _Sink] = {}
         self.gone = False
 
@@ -393,6 +422,45 @@ class SocketClient:
             self.forget(int(checked.get("pty")))
         self.primary.send_text(event)
 
+    def send_reach(self, event: dict) -> bool:
+        """An event of a reach stream for this client: validated, then
+        sent down its reach channel. False when it was not sent: the
+        client has no channel open, or the event fits no frame (the relay
+        then ends the stream instead of waiting on an answer to nothing)."""
+        connection = self.reach
+        if self.gone or connection is None or not connection.is_open():
+            return False
+        checked = protocol.validate(dict(event), protocol.SERVICE)
+        if isinstance(checked, protocol.Refusal):
+            log.error("api: the service sent a reach event the protocol refuses: %s", checked.msgid)
+            return False
+        try:
+            text = protocol.encode(event)
+        except ValueError as exc:
+            log.error("api: could not send %s: %s", event.get("t"), exc)
+            return False
+        connection.send_encoded(text)
+        return True
+
+    def has_reach(self) -> bool:
+        """Whether this client's reach channel is open now."""
+        connection = self.reach
+        return not self.gone and connection is not None and connection.is_open()
+
+    def send_reach_frame(self, stream: int, flags: int, offset: int, data: bytes) -> bool:
+        """A reach stream's bytes for this client, down its reach channel.
+        False when it has none open."""
+        connection = self.reach
+        if self.gone or connection is None or not connection.is_open():
+            return False
+        try:
+            frame = protocol.pack_frame(protocol.TAG_REACH, flags, stream, offset, data)
+        except ValueError as exc:
+            log.error("api: a reach frame that does not pack: %s", exc)
+            return False
+        connection.send_binary(frame)
+        return True
+
     # -- what the connections ask
 
     def send_binary(self, frame: bytes) -> None:
@@ -411,10 +479,37 @@ class SocketClient:
         if connection is self.sync:
             self.sync = None
             return
+        if connection is self.reach:
+            self.reach = None
+            self.reach_gone()
+            return
         if connection is not self.primary:
             return
         self.primary = None
         self.end()
+
+    def reach_gone(self) -> None:
+        """This client's reach channel closed (or is being replaced): the
+        streams that ran on it are over. Its offers stand, for the channel
+        it opens next."""
+        relay = getattr(self.server.core, "reach", None)
+        if relay is None:
+            return
+        try:
+            relay.client_gone(self, offers=False)
+        except Exception:
+            log.exception("api: ending the reach streams of %s failed", self.client_id)
+
+    def reach_opened(self) -> None:
+        """This client's reach channel opened: the offers it has count
+        (again), and who serves each of their sessions is picked again."""
+        relay = getattr(self.server.core, "reach", None)
+        if relay is None:
+            return
+        try:
+            relay.channel_opened(self)
+        except Exception:
+            log.exception("api: the reach channel of %s was not announced", self.client_id)
 
     def end(self) -> None:
         """The client is gone however it went (§3.1 rule 5)."""
@@ -424,6 +519,10 @@ class SocketClient:
         if self.sync is not None:
             self.sync.close()
             self.sync = None
+        if self.reach is not None:
+            # Its streams end in `client_gone` below, with its offers.
+            self.reach.close()
+            self.reach = None
         if self.primary is not None:
             self.primary.close()
             self.primary = None
@@ -496,6 +595,9 @@ class Connection:
         except GLib.Error as exc:
             log.error("api: could not send a binary frame: %s", exc)
 
+    def is_open(self) -> bool:
+        return not self.closed and self.ws.get_state() == Soup.WebsocketState.OPEN
+
     def close(self) -> None:
         if self.closed:
             return
@@ -547,6 +649,8 @@ class Connection:
             reply = checked.to_message()
             if reply is not None:
                 self.send_text(reply)
+            if message.get("t") == "reach.offer":
+                self._offer_unread(message)
             return
         if checked.kind == protocol.REQUEST:
             answer = self._answer(checked)
@@ -559,6 +663,20 @@ class Connection:
                 self.send_reply(answer, checked.type)
         else:
             self._event(checked)
+
+    def _offer_unread(self, message: dict) -> None:
+        """A `reach.offer` this server does not read: one the table
+        refused, or one that came on the sync channel (an offer is the
+        primary's, `_event`). Every other refused event is dropped; this
+        one withdraws, since what it may have meant to say is "no longer"
+        and a client must never be left serving by a message that was not
+        read. From a reach channel, which carries streams and nothing
+        else, it is dropped like everything else there."""
+        if self.client is None or self.channel == protocol.CHANNEL_REACH:
+            return
+        unread = getattr(self.server.core, "reach_offer_unread", None)
+        if unread is not None:
+            unread(message.get("pty"), self.client)
 
     def send_reply(self, reply: dict, type_: str = "") -> None:
         """A response, split into TAG_BLOB frames and a slim reply when it
@@ -588,6 +706,12 @@ class Connection:
             return protocol.refuse(
                 message.id, protocol.ERROR_SEQUENCE, "{type} before hello", {"type": message.type}
             )
+        if self.channel == protocol.CHANNEL_REACH:
+            # The reach channel carries streams and nothing else.
+            return protocol.refuse(
+                message.id, protocol.ERROR_SEQUENCE, "{type} is not served on the reach channel",
+                {"type": message.type},
+            )
         if message.type == "local":
             return self.server.local(self.client, message)
         if message.type == "service.restart":
@@ -616,6 +740,21 @@ class Connection:
     def _event(self, event: protocol.Message) -> None:
         if self.client is None:
             return  # an event before hello: dropped, nobody to answer
+        # A reach stream's events ride the client's reach channel, in order
+        # with the stream's frames, and that channel carries no other
+        # event: one on the wrong connection is dropped.
+        if (event.type in REACH_CHANNEL_EVENTS) != (self is self.client.reach):
+            log.debug("api: %s dropped: not for the %s connection", event.type, self.channel)
+            return
+        if event.type == "reach.offer" and self is not self.client.primary:
+            # An offer is the primary's. One from another connection is
+            # not read: it grants nothing, and from the sync channel it
+            # withdraws as an offer the table refused does, since what it
+            # said may have been "no longer" (from a reach channel, one
+            # that was replaced included, it is dropped).
+            log.debug("api: reach.offer not read: not for the %s connection", self.channel)
+            self._offer_unread({"pty": event.get("pty")})
+            return
         if event.type == "ack":
             self.client.ack(int(event.get("pty")), int(event.get("offset")))
             return
@@ -633,7 +772,14 @@ class Connection:
         if refusal is not None:
             log.warning("api: %s", refusal.msgid.format_map(refusal.args))
             return
-        if header.tag == protocol.TAG_INPUT and data:
+        if (header.tag == protocol.TAG_REACH) != (self is self.client.reach):
+            # A stream's bytes come down the reach channel and nothing
+            # else does: a frame on the wrong connection is dropped.
+            log.debug("api: a frame with tag %d dropped: not for the %s connection", header.tag, self.channel)
+            return
+        if header.tag == protocol.TAG_REACH:
+            self.server.core.reach_frame(header.stream, header.flags, data, self.client)
+        elif header.tag == protocol.TAG_INPUT and data:
             self.server.core.input(header.stream, data, self.client)
         elif header.tag == protocol.TAG_BLOB:
             buffer = self._chunks.setdefault(header.stream, bytearray())
@@ -910,6 +1056,18 @@ class ApiServer:
             if client.sync is not None:
                 client.sync.close()
             client.sync = connection
+        elif channel == protocol.CHANNEL_REACH:
+            # On the sync channel's rules: after the primary, and a second
+            # replaces the first (whose streams end with it).
+            if client is None or client.primary is None:
+                return protocol.refuse(
+                    message.id, protocol.ERROR_SEQUENCE, "a reach channel needs its primary connection first"
+                )
+            old, client.reach = client.reach, connection
+            if old is not None:
+                old.close()
+                client.reach_gone()
+            client.reach_opened()
         else:
             if client is not None and client.primary is not None:
                 # The same client_id again (a reconnect whose old connection
@@ -929,6 +1087,12 @@ class ApiServer:
         connection.client = client
         connection.channel = channel
         caps = self._caps()
+        if channel == protocol.CHANNEL_PRIMARY:
+            client.reach_exec = protocol.CAP_REACH_EXEC in caps
+        elif not client.reach_exec and protocol.CAP_REACH_EXEC in caps:
+            # A client is one client: what its primary's hello did not
+            # list, a later channel's does not either.
+            caps.remove(protocol.CAP_REACH_EXEC)
         state = getattr(self.core, "state", None)
         service_id = str(getattr(state, "service_id", "") or "") or "service"
         build = {"build": self.build} if self.build else {}
@@ -947,8 +1111,16 @@ class ApiServer:
 
     def _caps(self) -> list[str]:
         """This service serves every family; `debug` only when it was started
-        with the debug API on."""
-        caps = sorted(protocol.CAPABILITIES - {protocol.CAP_DEBUG})
+        with the debug API on, and `reach-exec` (which names no family: it
+        says this server may ask a client to run a command) only while the
+        `reach_exec` setting is on, read at each hello. What a client's
+        primary hello listed is kept (`SocketClient.reach_exec`), and a
+        command is asked only of a client that was told."""
+        caps = protocol.CAPABILITIES - {protocol.CAP_DEBUG}
+        allowed = getattr(self.core, "reach_exec_allowed", None)
+        if allowed is not None and not allowed():
+            caps = caps - {protocol.CAP_REACH_EXEC}
+        caps = sorted(caps)
         if self.debug:
             caps.append(protocol.CAP_DEBUG)
         return caps

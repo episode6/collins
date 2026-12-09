@@ -185,6 +185,7 @@ from . import (
     jobs,
     prfeed,
     ptyserver,
+    reach,
     storefeed,
     termstream,
     tokenuse,
@@ -262,6 +263,21 @@ class Client(Protocol):
     def deliver(self, event: dict) -> None:
         """An event of this client's store and state subscription."""
         ...
+
+    # A transport with a reach channel also has `send_reach(event) -> bool`
+    # and `send_reach_frame(stream, flags, offset, data) -> bool`, each
+    # False when the client has no such channel now (client reach),
+    # `has_reach() -> bool` (whether that channel is open) and the
+    # attribute `reach_exec` (whether its hello listed `reach-exec`). The
+    # core asks for them by name, so a client without them is one that
+    # serves no stream.
+
+
+# What a refused `reach.restart` says. Until the launch that makes a session
+# able to route exists, no session can be restarted into it or out of it.
+REACH_UNAVAILABLE = "not supported by this version of the service"
+REACH_RESTART_UNAVAILABLE_MSGID = "Client network is not available on this service: {reason}"
+REACH_RESTART_REFUSED_MSGID = "This session cannot be restarted"
 
 
 # What a refused `close {mode: background}` says for each of the gate's
@@ -347,6 +363,31 @@ class ServiceCore:
             on_event=self._on_stream_event,
             on_exit=self._on_pty_exit,
             on_output=self._on_pty_output,
+            on_role=self._on_pty_role,
+            on_detach=self._on_pty_detach,
+        )
+        # Client reach: the streams between a session and a client that
+        # offered it its network or its machine. Every agent pty's attach,
+        # detach, exit and change of active client is told to it below, and
+        # who is attached is read off the pty table itself: `_reach_sinks`
+        # is pty id -> id(sink) -> (the sink, its client), kept while the
+        # sink may be attached (the sink held so its id is not reused).
+        self._reach_sinks: dict[int, dict[int, tuple[object, Client]]] = {}
+        self._reach_attaching: int | None = None
+        self._debug_reach: dict[int, reach.BufferEnd] = {}
+        self._debug_reach_routes: dict[int, list[list[str]]] = {}
+        self.reach = reach.ReachRelay(
+            attached_clients=self._reach_attached,
+            active_client=self._reach_active,
+            send_primary=self._reach_send_primary,
+            send_reach=self._reach_send,
+            send_frame=self._reach_send_frame,
+            exec_allowed=self.reach_exec_allowed,
+            timeout_add=GLib.timeout_add,
+            source_remove=GLib.source_remove,
+            session_id=lambda pty_id: self.agent_pty_sessions(include_finished=True).get(pty_id),
+            has_reach=self._reach_has_channel,
+            exec_told=self._reach_exec_told,
         )
         self.jobs = jobs.JobRunner()
         # Git over the API (PR-2.1): every git.* request, the blob GET and
@@ -708,6 +749,9 @@ class ServiceCore:
         self._subscribers = [c for c in self._subscribers if c is not client]
         if self.tools is not None:
             self.tools.client_gone(client)
+        # Its reach streams end and its offers go, before the detaches
+        # below pass the role on (which re-picks who serves each pty).
+        self._reach_tell("client_gone", client)
         if self.feed is not None:
             self.feed.unsubscribe(client)
         if self.notifications is not None:
@@ -716,6 +760,7 @@ class ServiceCore:
             self.prs.unsubscribe(client)
         for pty_id in list(self.ptys.ptys):
             sink = client.sink_for(pty_id)
+            self._reach_forget_sink(pty_id, sink)
             record = self.sessions.get(pty_id)
             if record is not None:
                 # A cut whose composer went with the client is called off;
@@ -983,6 +1028,12 @@ class ServiceCore:
                 session.start_new_chat_prompt_poll()
             if self.activity is not None:
                 self.activity.started(record, fresh=fresh)
+            try:
+                self._reach_launched(message, record.pty_id)
+            except Exception:
+                # Nothing of client reach can stop a launch: the session
+                # is up, and its `reach` event says `off` until told.
+                log.exception("pty %d: reading how the session was to launch failed", record.pty_id)
         except Exception:
             # The router answers `failed`; a pty already live under the
             # record would otherwise stay in `sessions` with no client ever
@@ -1013,6 +1064,26 @@ class ServiceCore:
             handle=record.handle,
             cwd=session.cwd or pty.cwd,
         )
+
+    def _reach_launched(self, message: protocol.Message, pty_id: int) -> None:
+        """Whether this agent spawn was to launch able to route to a
+        client's network, and what came of it: the request's `reach` when
+        it says, else what a resumed session was recorded with, else the
+        `reach_new_sessions` setting. This service has no such launch yet
+        (it arrives with the namespace launch and its probe), so a session
+        asked for one launches plainly and its `reach` event says
+        `ready: false, reason: "unavailable"`; one not asked says `off`."""
+        asked = message.get("reach")
+        if asked is None:
+            session_id = message.get("session")
+            if session_id and self.state is not None:
+                # (A fork launches as the session it forks did.)
+                asked = self.state.reach_session(session_id)
+            if asked is None:
+                asked = self._get_setting("reach_new_sessions") is True
+        if asked:
+            log.info("pty %d: asked to launch with a client's network; not available here", pty_id)
+            self._reach_tell("set_reason", pty_id, reach.REASON_UNAVAILABLE)
 
     @staticmethod
     def _launch_options(message: protocol.Message):
@@ -1153,6 +1224,8 @@ class ServiceCore:
         if pty is not None:
             # The row of the pty table names the session now (PR-1.12c).
             self.publish_pty(pty.id)
+            # ...and so does its `reach` event.
+            self._reach_tell("session_changed", pty.id)
         if self.background is not None:
             # Half of registering: the id is known; the row is the other half.
             self.background.sessions_changed()
@@ -1434,6 +1507,7 @@ class ServiceCore:
             fields["sandbox"] = reason[: protocol.ARG_TEXT_MAX]
         if self.sandbox_grants is not None:
             fields["live"] = (self.sandbox_grants.capable() or "")[: protocol.ARG_TEXT_MAX]
+        fields["reach"] = self.reach_status()[: protocol.ARG_TEXT_MAX]
         if self.gh_status is not None:
             fields["gh"] = self.gh_status[: protocol.SHORT_MAX]
         keeper = self.ptys.keeper
@@ -1540,17 +1614,53 @@ class ServiceCore:
     def _req_attach(self, message: protocol.Message, client: Client) -> dict:
         pty_id = message.get("pty")
         sink = client.sink_for(pty_id)
-        answer = self.ptys.attach(pty_id, sink, message.get("cols"), message.get("rows"))
+        # Whose sink this is, before the pty server takes it: the attach
+        # may hand it the role, and the role's listener asks.
+        reaches = self._reach_remember_sink(pty_id, sink, client)
+        # (The role's listener sits this attach out: `client_attached`
+        # below picks again and sends the event once, after the session's
+        # own facts.)
+        self._reach_attaching = pty_id
+        try:
+            answer = self.ptys.attach(pty_id, sink, message.get("cols"), message.get("rows"))
+        except Exception:
+            if reaches:
+                # The pty table says who is attached, and a failed attach
+                # may leave the sink in it: one attached before this call
+                # (an attach said again), or one the pty server took and
+                # then failed to redraw. Such a sink stays remembered, so
+                # that its detach still ends its client's streams; only
+                # one the table does not hold is forgotten.
+                pty = self._reach_pty(pty_id)
+                if pty is None or id(sink) not in pty.attachments:
+                    self._reach_forget_sink(pty_id, sink)
+                else:
+                    # (The role may have passed to it while its listener
+                    # sat the attach out: who serves is picked again.)
+                    self._reach_tell("role_changed", pty_id)
+            raise
+        finally:
+            self._reach_attaching = None
         record = self.sessions.get(pty_id)
         if record is not None:
             # The session's facts, whole, before any live word (§3.19).
             record.client_attached(sink)
+        if reaches:
+            # Its `reach` event, whole (and an offer the client made
+            # before it attached takes effect here, ranked by when it
+            # was made).
+            self._reach_tell("client_attached", client, pty_id)
         return protocol.reply(message.id, **answer)
 
     def _req_detach(self, message: protocol.Message, client: Client) -> dict:
         pty_id = message.get("pty")
         self.ptys.get(pty_id)
-        self.ptys.detach(pty_id, client.sink_for(pty_id))
+        sink = client.sink_for(pty_id)
+        if self._reach_forget_sink(pty_id, sink):
+            # Its streams on this pty end (`detach`) and its offer for it
+            # is forgotten, before the role passes on.
+            self._reach_tell("client_detached", client, pty_id)
+        self.ptys.detach(pty_id, sink)
         client.forget(pty_id)
         record = self.sessions.get(pty_id)
         if record is not None:
@@ -1673,6 +1783,11 @@ class ServiceCore:
         if pty.kind != "shell":
             ran = self.agent_pty_sessions(include_finished=True).get(pty.id)
             self._cli_running.pop(pty.id, None)
+            # Its reach streams end (`pty`) while their clients are still
+            # attached to be told, and everything kept for it goes.
+            self._reach_tell("pty_exited", pty.id)
+            self._reach_sinks.pop(pty.id, None)
+            self._debug_reach_routes.pop(pty.id, None)
             record = self.sessions.pop(pty.id, None)
             # The subscribers' word that the agent's row left the table
             # (PR-1.12c): its session runs no more.
@@ -1941,6 +2056,10 @@ class ServiceCore:
                 self.store.apply_cli_titles()
                 if self.background is not None:
                     self.background.settings_changed()
+                if entry == "reach_exec":
+                    # Every session's `reach` event says whether a client
+                    # serves it commands, which this switch decides.
+                    self._reach_tell("exec_switched")
         return protocol.reply(message.id)
 
     def _req_store_lookup(self, message: protocol.Message, client: Client) -> dict:
@@ -2131,6 +2250,7 @@ class ServiceCore:
         state = self.state
         state.set_session_draft(session_id, "")
         state.set_session_attachments(session_id, [])
+        state.set_reach_session(session_id, None)
         self.store.pr_store.set_records(session_id, [])
         if session_id in state.sandboxed_sessions:
             box = state.sandboxed_sessions[session_id]
@@ -2767,6 +2887,288 @@ class ServiceCore:
     _req_sandbox_drop = _req_sandbox
     _req_sandbox_forget = _req_sandbox
 
+    # -- client reach (the `reach` family)
+
+    def reach_exec_allowed(self) -> bool:
+        """The service owner's switch for commands on clients (the
+        `reach_exec` setting): read at each hello, for `reach-exec` in the
+        caps, and by the relay at each command."""
+        return self._get_setting("reach_exec") is not False
+
+    def reach_status(self) -> str:
+        """`service.status`'s `reach`: "available", or why a session cannot
+        be launched able to route to a client's network on this machine.
+        The launch and its probe are not in this service yet, so it is
+        never available: every session launches plainly, `reach.restart`
+        is refused, and the relay's streams are opened only by the debug
+        API."""
+        return REACH_UNAVAILABLE
+
+    def _reach_tell(self, edge: str, *args) -> None:
+        """One of the relay's edges, told from a road that is the pty
+        table's own (an attach, a detach, an exit, a client going, a stop)
+        or from the socket: a failure in the relay is logged and never
+        stops that road (rule 4)."""
+        try:
+            getattr(self.reach, edge)(*args)
+        except Exception:
+            log.exception("reach: %s failed", edge)
+
+    def _reach_pty(self, pty_id) -> ptyserver.Pty | None:
+        """The live agent pty *pty_id*, or None: reach is a session's, so
+        a panel shell has no offers, no streams and no `reach` event."""
+        pty = self.ptys.ptys.get(pty_id)
+        if pty is None or pty.kind == "shell":
+            return None
+        return pty
+
+    def _reach_remember_sink(self, pty_id: int, sink, client: Client) -> bool:
+        if self._reach_pty(pty_id) is None:
+            return False
+        self._reach_sinks.setdefault(pty_id, {})[id(sink)] = (sink, client)
+        return True
+
+    def _reach_forget_sink(self, pty_id: int, sink) -> bool:
+        held = self._reach_sinks.get(pty_id)
+        if held is None or held.pop(id(sink), None) is None:
+            return False
+        if not held:
+            del self._reach_sinks[pty_id]
+        return True
+
+    def _reach_attached(self, pty_id: int) -> list[Client]:
+        """The clients attached to agent pty *pty_id*, as the pty server
+        has them."""
+        pty, held = self._reach_pty(pty_id), self._reach_sinks.get(pty_id)
+        if pty is None or not held:
+            return []
+        return [held[key][1] for key in list(pty.attachments) if key in held]
+
+    def _reach_active(self, pty_id: int) -> Client | None:
+        pty, held = self._reach_pty(pty_id), self._reach_sinks.get(pty_id)
+        if pty is None or not held or pty.active not in pty.attachments:
+            return None
+        entry = held.get(pty.active)
+        return entry[1] if entry is not None else None
+
+    def _on_pty_detach(self, pty: ptyserver.Pty, sink) -> None:
+        """The pty server detached a sink. A client's own `detach` and
+        its going were told to the relay before they reached the pty
+        server (their sink is forgotten by now, so this does nothing);
+        what is left is the pty server detaching a sink by itself because
+        it failed, and that client's streams on the pty end and its offer
+        goes like any other detach's."""
+        entry = self._reach_sinks.get(pty.id, {}).get(id(sink))
+        if entry is not None and self._reach_forget_sink(pty.id, sink):
+            self._reach_tell("client_detached", entry[1], pty.id)
+
+    @staticmethod
+    def _reach_has_channel(client: Client) -> bool:
+        """Whether *client*'s reach channel is open now: one without it
+        is asked for no stream, and another client that offered serves."""
+        probe = getattr(client, "has_reach", None)
+        try:
+            return probe is not None and probe() is True
+        except Exception:
+            log.exception("reach: a client's reach channel could not be asked for")
+            return False
+
+    @staticmethod
+    def _reach_exec_told(client: Client) -> bool:
+        """Whether *client*'s hello listed `reach-exec`. The setting is
+        read at each hello and again at each command; a client whose hello
+        said this server opens no command is asked for none even after the
+        setting went on, until it says hello again."""
+        return getattr(client, "reach_exec", False) is True
+
+    def _on_pty_role(self, pty: ptyserver.Pty) -> None:
+        """The pty server set or cleared a pty's active client: who serves
+        the session's later streams is picked again. A pty that is ending
+        (its row already gone) has nothing to pick."""
+        if pty.kind != "shell" and self.ptys.ptys.get(pty.id) is pty and pty.id != self._reach_attaching:
+            self._reach_tell("role_changed", pty.id)
+
+    @staticmethod
+    def _reach_send_primary(client: Client, event: dict) -> None:
+        try:
+            client.deliver(event)
+        except Exception:
+            log.exception("reach: a client's delivery failed")
+
+    @staticmethod
+    def _reach_send(client: Client, event: dict) -> bool:
+        send = getattr(client, "send_reach", None)
+        if send is None:
+            return False
+        try:
+            return bool(send(event))
+        except Exception:
+            log.exception("reach: a client's reach channel failed")
+            return False
+
+    @staticmethod
+    def _reach_send_frame(client: Client, stream: int, flags: int, offset: int, data: bytes) -> bool:
+        send = getattr(client, "send_reach_frame", None)
+        if send is None:
+            return False
+        try:
+            return bool(send(stream, flags, offset, data))
+        except Exception:
+            log.exception("reach: a client's reach channel failed")
+            return False
+
+    def _ev_reach_offer(self, event: protocol.Message, client: Client) -> None:
+        """What a client serves for a session from now on. One naming no
+        live agent pty is dropped (nothing is kept for a pty that is not
+        there); one from a client that has not attached yet is kept and
+        counts once it has."""
+        pty_id = event.get("pty")
+        if self._reach_pty(pty_id) is None:
+            return
+        self.reach.offer(client, pty_id, event.get("net"), event.get("routes") or [], event.get("exec"))
+
+    def reach_offer_unread(self, pty_id: object, client: Client) -> None:
+        """A `reach.offer` from *client* that the table refused (the
+        transport's word: such an event never becomes a `Message`). It is
+        not dropped as other refused events are: it withdraws the client's
+        offer for the pty it names, and every offer of the client's when
+        it names none that can be read, so a withdrawal is never lost to a
+        field that did not fit."""
+        readable = isinstance(pty_id, int) and not isinstance(pty_id, bool)
+        readable = readable and 1 <= pty_id <= protocol.U32_MAX
+        self._reach_tell("offer_unread", client, pty_id if readable else None)
+
+    def _ev_reach_result(self, event: protocol.Message, client: Client) -> None:
+        self.reach.result(client, event.get("stream"), event.get("ok"), event.get("reason"))
+
+    def _ev_reach_credit(self, event: protocol.Message, client: Client) -> None:
+        self.reach.credit(client, event.get("stream"), event.get("bytes"))
+
+    def _ev_reach_close(self, event: protocol.Message, client: Client) -> None:
+        self.reach.close(client, event.get("stream"), event.get("reason"), event.get("code"))
+
+    def reach_frame(self, stream: int, flags: int, data: bytes, client: Client) -> None:
+        """A `0x05` frame from a client's reach channel: a stream's bytes."""
+        self._reach_tell("frame", client, stream, flags, data)
+
+    def _req_reach_restart(self, message: protocol.Message, client: Client) -> dict:
+        """Exit a session's CLI and resume it in the same pty, able to
+        route to a client's network or no longer, as `ready` says.
+
+        The restart itself is the namespace launch's (`Session.
+        restart_reach`, which arrives with it); until then this answers
+        only what can be answered without it. A pty that is gone is `gone`
+        (the router's KeyError). `ready: true` is `refused` because
+        `service.status`'s `reach` is not "available", which it never is
+        on this service. `ready: false` is `refused` too: no session here
+        launched able to route, and the restart that would resume one
+        plainly does not exist yet, so nothing is recorded and nothing is
+        restarted."""
+        pty_id = message.get("pty")
+        self.ptys.get(pty_id)
+        status = self.reach_status()
+        if message.get("ready") and status != "available":
+            return protocol.refuse(
+                message.id, protocol.ERROR_REFUSED, REACH_RESTART_UNAVAILABLE_MSGID, {"reason": status}
+            )
+        return protocol.refuse(message.id, protocol.ERROR_REFUSED, REACH_RESTART_REFUSED_MSGID)
+
+    # -- the e2e probe's reach streams (debug only: `debug.sandbox`, target
+    # `core`). Until the forwarder and the helper exist nothing else opens a
+    # stream: a check stands in for the session's end with a `BufferEnd`.
+
+    def _debug_reach_end(self) -> tuple[int, reach.BufferEnd]:
+        handle = max(self._debug_reach, default=0) + 1
+        end = self._debug_reach[handle] = reach.BufferEnd()
+        return handle, end
+
+    def debug_reach_open_tcp(self, pty_id: int, host: str, port: int) -> int:
+        """Ask *pty_id*'s serving client for a connection to *host*:*port*
+        (`ReachRelay.open_tcp`); the handle the other `debug_reach_*`
+        calls name the stream's session end by."""
+        handle, end = self._debug_reach_end()
+        self.reach.open_tcp(pty_id, host, port, end)
+        return handle
+
+    def debug_reach_open_exec(self, pty_id: int, argv: list) -> int:
+        """Ask *pty_id*'s serving client to run *argv* (`open_exec`)."""
+        handle, end = self._debug_reach_end()
+        self.reach.open_exec(pty_id, argv, end)
+        return handle
+
+    def debug_reach_read(self, handle: int) -> dict | None:
+        """What the session end *handle* has seen (`BufferEnd.take`: its
+        state, the refusal's reason, the exit code, and the bytes that
+        arrived since the last read, as hex)."""
+        end = self._debug_reach.get(handle)
+        return end.take() if end is not None else None
+
+    def debug_reach_write(self, handle: int, data_hex: str) -> bool:
+        """Bytes from the session end toward the client. False when the
+        stream is not open (the relay's callbacks are gone)."""
+        end = self._debug_reach.get(handle)
+        if end is None or end.on_data is None:
+            return False
+        end.on_data(bytes.fromhex(data_hex))
+        return True
+
+    def debug_reach_eof(self, handle: int) -> bool:
+        """The session end will write no more."""
+        end = self._debug_reach.get(handle)
+        if end is None or end.on_eof is None:
+            return False
+        end.on_eof()
+        return True
+
+    def debug_reach_close(self, handle: int) -> bool:
+        """The session end went away (its socket closed)."""
+        end = self._debug_reach.get(handle)
+        if end is None or end.on_closed is None:
+            return False
+        end.on_closed()
+        return True
+
+    def debug_reach_queued(self, handle: int, queued: int) -> bool:
+        """Say the session end still holds *queued* bytes it was handed
+        (nothing is credited back to the client meanwhile); 0 says it
+        drained."""
+        end = self._debug_reach.get(handle)
+        if end is None:
+            return False
+        end.queued = max(0, int(queued))
+        if end.queued == 0 and end.on_drained is not None:
+            end.on_drained()
+        return True
+
+    def debug_reach_forget(self, handle: int) -> None:
+        self._debug_reach.pop(handle, None)
+
+    def debug_reach_forwarder(self, pty_id: int, on: bool = True) -> None:
+        """Register (or take away) a forwarder for *pty_id* that only
+        records the routes it is pushed: the pty reads `ready` meanwhile."""
+        if not on:
+            self._debug_reach_routes.pop(pty_id, None)
+            self.reach.register_forwarder(pty_id, None)
+            return
+        if self._reach_pty(pty_id) is None:
+            raise KeyError(pty_id)
+        pushes = self._debug_reach_routes[pty_id] = []
+
+        class _Recorder:
+            @staticmethod
+            def set_routes(routes: list[str]) -> None:
+                pushes.append(list(routes))
+
+        self.reach.register_forwarder(pty_id, _Recorder())
+
+    def debug_reach_routes(self, pty_id: int) -> list[list[str]]:
+        """Every route list the recording forwarder was pushed, in order."""
+        return [list(routes) for routes in self._debug_reach_routes.get(pty_id, [])]
+
+    def debug_reach_snapshot(self, pty_id: int) -> dict:
+        """*pty_id*'s `reach` event as it would be sent now."""
+        return self.reach.snapshot(pty_id)
+
     def _tool_client(self, session) -> Client | None:
         """The session's active client (D20): of the subscribed clients,
         the one whose device is the active client of the session's agent
@@ -3285,6 +3687,14 @@ class ServiceCore:
 
     def _stop_services(self) -> None:
         self.cancel_restart()
+        # Every reach stream ends with the service, the stop's and the
+        # suspend's alike (the clients are disconnected by then, so there
+        # is nobody to tell): a kept session finds its client again
+        # through the next service.
+        self._reach_tell("stop_all", "gone")
+        self._reach_sinks.clear()
+        self._debug_reach.clear()
+        self._debug_reach_routes.clear()
         self.git.shutdown()
         self.files.shutdown()
         if self.background is not None:

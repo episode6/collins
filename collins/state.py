@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-09. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -195,6 +195,26 @@ DEFAULT_SETTINGS = {
     # a symlinked settings.json refuses the box. Read by
     # sandboxplan.gather_inputs.
     "sandbox_settings_editable": False,
+    # Launch new sessions able to route to a client's network (client
+    # reach): in a network namespace of their own, from which connections
+    # to the subnets an attached client offers are relayed to that client
+    # and dialled there. Decides nothing a client did not offer: with no
+    # offer the session reaches what the service's machine reaches. A
+    # `spawn` that says `reach` overrides it, and a resume follows what
+    # the session was launched with (AppState.reach_session). Read by
+    # ServiceCore at each agent spawn.
+    "reach_new_sessions": False,
+    # Whether a client may offer its machine to a session for commands
+    # (client reach's `exec` streams): the service owner's off switch.
+    # Off, the hello does not list `reach-exec` (ApiServer._caps) and the
+    # relay refuses every command (ReachRelay.open_exec, through
+    # ServiceCore's exec_allowed). On decides nothing by itself: a client
+    # runs a command only for a pty it offered its machine to. Off takes
+    # effect at once: the commands running on clients are ended too
+    # (ReachRelay.exec_switched, told by ServiceCore's state.set). On
+    # reaches a client at its next hello (one whose hello did not list
+    # `reach-exec` is asked for no command).
+    "reach_exec": True,
     # Where the Claude Code CLI lives when PATH doesn't say — desktop
     # launches don't get the folders a shell adds (see clisetup). Stored
     # exactly as picked, symlinks unexpanded, so the installer's stable
@@ -487,6 +507,8 @@ SERVICE_SETTINGS: frozenset[str] = frozenset({
     "sandbox_share_gh",
     "sandbox_share_ssh",
     "sandbox_settings_editable",
+    "reach_new_sessions",
+    "reach_exec",
     *mcptools.default_sandbox_tool_settings(),
     *mcptools.default_tool_settings(),
     "attach_prompt_prs",
@@ -879,6 +901,10 @@ SHARED_KEYS: dict[str, SharedKey] = {
         SharedKey("sandbox_grants", MAP, lambda raw: _sandbox_grants(raw)),
         SharedKey("sandbox_project_grants", MAP, lambda raw: _sandbox_project_grants(raw)),
         SharedKey("sandbox_tools", MAP, lambda raw: _sandbox_tools(raw)),
+        # Which sessions launch able to route to a client's network
+        # (client reach): the service's own, set when such a session binds
+        # its id and by `reach.restart`.
+        SharedKey("reach_sessions", MAP, _map_of(lambda v: isinstance(v, bool)), writable=False),
         SharedKey("project_order", LIST, _clean_set),
         SharedKey("virtual_projects", MAP, _map_of(_is_str)),
         # No longer written: the sidebar's fold state is this device's per
@@ -1010,6 +1036,12 @@ class AppState:
         # MainWindow.open_session). Recorded when a sandboxed launch resolves
         # its id; a forward (/bg fork) carries it to the new id.
         self.sandboxed_sessions: dict[str, str] = {}
+        # session id -> whether it launches able to route to a client's
+        # network (client reach): sticky per session like the sandbox, so
+        # a resume launches the way the session was started (or the way a
+        # `reach.restart` last left it). Absent = a new session's default,
+        # the reach_new_sessions setting. A forward carries it.
+        self.reach_sessions: dict[str, bool] = {}
         # box id -> the directories that box's session may also reach,
         # read-write, beyond its workspace. A grant is one session's: it is
         # keyed by the session's box (the one identity a session has before
@@ -1200,6 +1232,7 @@ class AppState:
             k: v for k, v in (data.get("project_sandbox") or {}).items() if isinstance(v, bool)
         }
         self.sandboxed_sessions = _sandboxed_sessions(data.get("sandboxed_sessions"))
+        self.reach_sessions = SHARED_KEYS["reach_sessions"].clean(data.get("reach_sessions"))
         self.sandbox_grants = _sandbox_grants(data.get("sandbox_grants"))
         self.sandbox_tools = _sandbox_tools(data.get("sandbox_tools"))
         self.sandbox_project_grants = _sandbox_project_grants(
@@ -1385,6 +1418,7 @@ class AppState:
             "sandbox_grants": self.sandbox_grants,  # order is the payload — never sort
             "sandbox_project_grants": self.sandbox_project_grants,  # likewise
             "sandbox_tools": self.sandbox_tools,
+            "reach_sessions": dict(sorted(self.reach_sessions.items())),
             "project_order": self.project_order,  # order is the payload — never sort
             "virtual_projects": self.virtual_projects,
             "expanded_groups": sorted(self.expanded_groups),
@@ -1454,7 +1488,7 @@ class AppState:
         if key.form == SET:
             return sorted(value)
         if key.form == MAP:
-            if name == "sandboxed_sessions":
+            if name in ("sandboxed_sessions", "reach_sessions"):
                 return dict(sorted(value.items()))
             return dict(value)
         if key.form == LIST:
@@ -1719,6 +1753,35 @@ class AppState:
             or ""
         )
 
+    # -- sessions that launch able to route to a client's network ---------------
+
+    def reach_session(self, session_id: str) -> bool | None:
+        """Whether *session_id* launches able to route to a client's
+        network, as recorded for it: True or False, or None when nothing
+        was (the caller's default applies). Follows the forward chain, so
+        a /bg fork answers as its origin did."""
+        if not session_id:
+            return None
+        value = self.reach_sessions.get(session_id)
+        if value is None:
+            value = self.reach_sessions.get(self.resolve_forward(session_id))
+        return value
+
+    def set_reach_session(self, session_id: str, ready: bool | None) -> None:
+        """Record how *session_id* launches (None forgets it: the session
+        went). One write, none when nothing changes."""
+        if not session_id:
+            return
+        if ready is None:
+            if session_id not in self.reach_sessions:
+                return
+            del self.reach_sessions[session_id]
+        else:
+            if self.reach_sessions.get(session_id) is bool(ready):
+                return
+            self.reach_sessions[session_id] = bool(ready)
+        self.save()
+
     def sandbox_boxes(self) -> set[str]:
         """Every box a session of the map names: what must not be removed.
         Read from the sweep's thread too, so off a snapshot."""
@@ -1919,6 +1982,8 @@ class AppState:
         if old_id in self.sandboxed_sessions and new_id not in self.sandboxed_sessions:
             # The same conversation, the same box.
             self.sandboxed_sessions[new_id] = self.sandboxed_sessions[old_id]
+        if old_id in self.reach_sessions and new_id not in self.reach_sessions:
+            self.reach_sessions[new_id] = self.reach_sessions[old_id]
         if old_id in self.panel_layouts and new_id not in self.panel_layouts:
             # Deep copy: a layout entry nests its whole strip tree, and the
             # two sessions' layouts must diverge independently from here.

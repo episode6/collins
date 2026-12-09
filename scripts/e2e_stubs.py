@@ -108,6 +108,11 @@ def _drop_caps(dropped: frozenset, legacy: bool = False) -> None:
     pre-family service) unless *legacy* says it is one."""
     from collins.api import protocol, server
 
+    if protocol.CAP_REACH in dropped:
+        # `reach-exec` names no family: it says something about `reach`, and a
+        # server without the family does not list it.
+        dropped = dropped | {protocol.CAP_REACH_EXEC}
+
     if legacy:
         real_hello = server.ApiServer.hello
 

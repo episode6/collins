@@ -902,3 +902,356 @@ def test_a_chunked_request_short_of_its_bytes_is_invalid(served, tmp_path):
     assert reply["ok"] is False and reply["error"] == protocol.ERROR_INVALID
     assert not (tmp_path / "x.txt").exists()
     client.close()
+
+
+# -- the reach channel (client reach) -----------------------------------------------
+
+
+def _reach_client(server, path, client_id="c", device="laptop"):
+    """A primary and a reach channel for one client."""
+    primary = Raw(path)
+    primary.hello(client_id=client_id, device=device)
+    channel = Raw(path)
+    assert channel.hello(client_id=client_id, channel="reach")["ok"]
+    return primary, channel
+
+
+def _agent_pty(server) -> int:
+    """An agent pty of the core's own (no CLI: the pty's kind is all that
+    reach reads of it)."""
+    return server.core.ptys.spawn("agent", [CAT], "/tmp", cols=80, rows=24)
+
+
+def _of(raw, kind):
+    return [t for t in raw.texts if t.get("t") == kind]
+
+
+def test_a_reach_hello_needs_its_primary_first_and_a_second_replaces_the_first(served):
+    server, path = served
+    lonely = Raw(path)
+    reply = lonely.hello(client_id="lonely", channel="reach")
+    assert reply["ok"] is False and reply["error"] == "sequence"
+    lonely.close()
+    primary, first = _reach_client(server, path)
+    client = server.clients["c"]
+    assert client.reach is not None and client.sync is None and len(server.clients) == 1
+    foreign = Raw(path)
+    assert foreign.hello(client_id="theirs", channel="reach")["error"] == "sequence"
+    foreign.close()
+    second = Raw(path)
+    assert second.hello(client_id="c", channel="reach")["ok"]
+    assert pump(2, lambda: first.closed)
+    assert client.reach is not None and "c" in server.clients
+    # The reach channel closing alone leaves the client; the primary closing takes it along.
+    second.close()
+    assert pump(2, lambda: client.reach is None)
+    assert "c" in server.clients
+    third = Raw(path)
+    assert third.hello(client_id="c", channel="reach")["ok"]
+    primary.close()
+    assert pump(2, lambda: "c" not in server.clients and third.closed)
+
+
+def test_the_reach_channel_serves_no_request_and_only_its_own_events(served):
+    server, path = served
+    primary, channel = _reach_client(server, path)
+    reply = channel.request({"t": "service.status"})
+    assert reply["ok"] is False and reply["error"] == "sequence"
+    pty = _agent_pty(server)
+    assert primary.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+    # An offer rides the primary; one sent down the reach channel is dropped.
+    offer = {"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.4.0.0/16"], "exec": False}
+    channel.send(offer)
+    pump(0.3)
+    assert server.core.reach._offers == {}
+    primary.send(offer)
+    assert pump(2, lambda: any(e["net"] for e in _of(primary, "reach")))
+    assert _of(channel, "reach") == []  # the `reach` event is the primary's
+    # An input frame down the reach channel is dropped too.
+    written = []
+    real = server.core.input
+    server.core.input = lambda *args: written.append(args)
+    try:
+        channel.send_binary(protocol.pack_frame(protocol.TAG_INPUT, 0, pty, 0, b"x"))
+        pump(0.3)
+        primary.send_binary(protocol.pack_frame(protocol.TAG_INPUT, 0, pty, 0, b"y"))
+        assert pump(2, lambda: written)
+    finally:
+        server.core.input = real
+    assert [args[1] for args in written] == [b"y"]
+    primary.close()
+    channel.close()
+
+
+def test_a_stream_runs_over_the_reach_channel_and_only_there(served):
+    server, path = served
+    primary, channel = _reach_client(server, path)
+    core = server.core
+    pty = _agent_pty(server)
+    assert primary.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+    primary.send({"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.4.0.0/16"], "exec": True})
+    assert pump(2, lambda: any(e["net"] for e in _of(primary, "reach")))
+    assert _of(primary, "reach")[-1]["device"] == "laptop"
+    handle = core.debug_reach_open_tcp(pty, "10.4.0.9", 5555)
+    end = core._debug_reach[handle]
+    assert pump(2, lambda: _of(channel, "reach.open"))
+    opened = _of(channel, "reach.open")[0]
+    assert (opened["pty"], opened["kind"], opened["host"], opened["port"]) == (pty, "tcp", "10.4.0.9", 5555)
+    assert _of(primary, "reach.open") == []
+    stream = opened["stream"]
+    # The answer counts only from the reach channel.
+    primary.send({"t": "reach.result", "stream": stream, "ok": True})
+    pump(0.3)
+    assert end.state == "asked"
+    channel.send({"t": "reach.result", "stream": stream, "ok": True})
+    assert pump(2, lambda: end.state == "open")
+    # Bytes toward the client: 0x05 frames with the sender's offset, on the reach channel.
+    assert core.debug_reach_write(handle, b"ping".hex()) and core.debug_reach_write(handle, b"!".hex())
+    assert pump(2, lambda: len(channel.frames) == 2)
+    assert [(h.tag, h.stream, h.flags, h.offset, d) for h, d in channel.frames] == [
+        (protocol.TAG_REACH, stream, 0, 0, b"ping"),
+        (protocol.TAG_REACH, stream, 0, 4, b"!"),
+    ]
+    assert not [h for h, _d in primary.frames if h.tag == protocol.TAG_REACH]
+    # Bytes toward the session: only from the reach channel, and stream 0 is no stream.
+    primary.send_binary(protocol.pack_frame(protocol.TAG_REACH, 0, stream, 0, b"wrong road"))
+    pump(0.3)
+    channel.send_binary(protocol.pack_frame(protocol.TAG_REACH, 0, 0, 0, b"no stream"))
+    channel.send_binary(protocol.pack_frame(protocol.TAG_REACH, 0, stream, 0, b"pong"))
+    channel.send_binary(protocol.pack_frame(protocol.TAG_REACH, protocol.FLAG_REACH_EOF, stream, 4, b""))
+    assert pump(2, lambda: end.eof_seen)
+    assert bytes(end.out) == b"pong"
+    # A close from the service reaches the client on the reach channel.
+    assert core.debug_reach_close(handle)
+    assert pump(2, lambda: _of(channel, "reach.close"))
+    assert _of(channel, "reach.close") == [{"t": "reach.close", "stream": stream, "reason": "reset"}]
+    assert core.reach.stream_count() == 0
+    primary.close()
+    channel.close()
+
+
+def test_the_reach_channel_closing_ends_its_streams_and_keeps_the_offer(served):
+    server, path = served
+    primary, channel = _reach_client(server, path)
+    core = server.core
+    pty = _agent_pty(server)
+    assert primary.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+    primary.send({"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.4.0.0/16"], "exec": False})
+    assert pump(2, lambda: core.reach._offers)
+
+    def opened(raw):
+        handle = core.debug_reach_open_tcp(pty, "10.4.0.9", 5555)
+        end = core._debug_reach[handle]
+        assert pump(2, lambda: _of(raw, "reach.open")), end.take()
+        raw.send({"t": "reach.result", "stream": _of(raw, "reach.open")[-1]["stream"], "ok": True})
+        assert pump(2, lambda: end.state == "open")
+        return end
+
+    end = opened(channel)
+    channel.close()
+    assert pump(2, lambda: end.state == "closed")
+    assert core.reach._offers and server.clients["c"].reach is None
+    # With no channel the client serves nothing, and is told so; the next
+    # channel serves the offer that stood.
+    assert pump(2, lambda: _of(primary, "reach")[-1]["net"] is False)
+    handle = core.debug_reach_open_tcp(pty, "10.4.0.9", 5555)
+    assert core._debug_reach[handle].take()["reason"] == "disabled"
+    again = Raw(path)
+    assert again.hello(client_id="c", channel="reach")["ok"]
+    assert pump(2, lambda: _of(primary, "reach")[-1]["net"] is True)
+    end = opened(again)
+    # A second channel replacing this one ends the stream that ran on it.
+    said = len([e for e in _of(primary, "reach") if not e["net"]])
+    replacement = Raw(path)
+    assert replacement.hello(client_id="c", channel="reach")["ok"]
+    assert end.state == "closed"
+    end = opened(replacement)
+    # (Replaced, the client never stopped serving: nobody was told it had.)
+    assert len([e for e in _of(primary, "reach") if not e["net"]]) == said
+    # The primary closing ends everything of the client's, its offers too.
+    primary.close()
+    assert pump(2, lambda: "c" not in server.clients)
+    assert end.state == "closed" and core.reach._offers == {} and core.reach.stream_count() == 0
+    replacement.close()
+
+
+def test_an_offer_is_read_only_from_the_primary(served):
+    """An offer is the primary's. From the sync channel it grants nothing
+    and withdraws (what it said may have been "no longer"); from the reach
+    channel it is dropped like everything there that is no stream's."""
+    server, path = served
+    primary, channel = _reach_client(server, path)
+    sync = Raw(path)
+    assert sync.hello(client_id="c", channel="sync")["ok"]
+    core = server.core
+    pty = _agent_pty(server)
+    assert sync.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+    offer = {"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.4.0.0/16"], "exec": False}
+    sync.send(offer)
+    pump(0.3)
+    assert core.reach._offers == {} and not any(e["net"] for e in _of(primary, "reach"))
+    primary.send(offer)
+    assert pump(2, lambda: any(e["net"] for e in _of(primary, "reach")))
+    handle = core.debug_reach_open_tcp(pty, "10.4.0.9", 5555)
+    end = core._debug_reach[handle]
+    assert pump(2, lambda: _of(channel, "reach.open")), end.take()
+    stream = _of(channel, "reach.open")[-1]["stream"]
+    channel.send({"t": "reach.result", "stream": stream, "ok": True})
+    assert pump(2, lambda: end.state == "open")
+    # The reach channel carries no offer: a withdrawal sent there is dropped.
+    channel.send({"t": "reach.offer", "pty": pty, "net": False, "routes": [], "exec": False})
+    pump(0.3)
+    assert end.state == "open" and core.reach._offers
+    # A wider one on the sync channel is not read either, and takes back
+    # what the primary's had said: the stream it served ends.
+    sync.send({"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.0.0.0/8"], "exec": True})
+    assert pump(2, lambda: end.state == "closed" and _of(channel, "reach.close"))
+    assert _of(channel, "reach.close") == [{"t": "reach.close", "stream": stream, "reason": "offer"}]
+    assert core.reach._offers == {}
+    assert pump(2, lambda: _of(primary, "reach")[-1]["net"] is False)
+    assert _of(primary, "reach")[-1]["exec"] is False and _of(sync, "reach") == []
+    # The primary's next offer counts as ever.
+    primary.send(offer)
+    assert pump(2, lambda: _of(primary, "reach")[-1]["net"] is True)
+    for raw in (primary, sync, channel):
+        raw.close()
+
+
+def test_the_hello_lists_reach_exec_only_while_the_service_allows_commands(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHELL", CAT)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    (tmp_path / "run").mkdir()
+    settings = {"reach_exec": True}
+    core = ServiceCore(state_dir=tmp_path / "pty", get_setting=lambda key: settings.get(key))
+    server = api_server.ApiServer(core, "com.example.Api")
+    path = server.listen()
+    try:
+        first = Raw(path)
+        caps = first.hello(client_id="a")["caps"]
+        assert protocol.CAP_REACH in caps and protocol.CAP_REACH_EXEC in caps
+        settings["reach_exec"] = False
+        second = Raw(path)
+        caps = second.hello(client_id="b")["caps"]
+        assert set(caps) == protocol.CAPABILITIES - {protocol.CAP_DEBUG, protocol.CAP_REACH_EXEC}
+        # A client outside the window reads the same caps in its refusal.
+        third = Raw(path)
+        beyond = protocol.PROTOCOL + 5
+        refusal = third.hello(client_id="z", protocol=beyond, min_protocol=beyond)
+        assert refusal["error"] == "protocol" and protocol.CAP_REACH_EXEC not in refusal["args"]["caps"]
+        assert protocol.CAP_REACH in refusal["args"]["caps"]
+        for raw in (first, second, third):
+            raw.close()
+    finally:
+        server.stop()
+        core.shutdown()
+        pump(0.3)
+
+
+def test_an_offer_the_table_refuses_withdraws_over_the_socket(served):
+    """An unreadable `reach.offer` is not dropped like another refused
+    event: the client's offer for that pty is taken as withdrawn."""
+    server, path = served
+    primary, channel = _reach_client(server, path)
+    core = server.core
+    pty = _agent_pty(server)
+    assert primary.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+    good = {"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.4.0.0/16"], "exec": True}
+    primary.send(good)
+    assert pump(2, lambda: _of(primary, "reach") and _of(primary, "reach")[-1]["net"])
+    handle = core.debug_reach_open_tcp(pty, "10.4.0.9", 5555)
+    end = core._debug_reach[handle]
+    assert pump(2, lambda: _of(channel, "reach.open"))
+    stream = _of(channel, "reach.open")[0]["stream"]
+    channel.send({"t": "reach.result", "stream": stream, "ok": True})
+    assert pump(2, lambda: end.state == "open")
+    # The network switched off, with a list the table cannot take.
+    unreadable = [{"cidr": "10.4.0.0/16"}]
+    primary.send({"t": "reach.offer", "pty": pty, "net": False, "routes": unreadable, "exec": False})
+    assert pump(2, lambda: end.state == "closed")
+    assert end.reason == "offer" and core.reach._offers == {}
+    assert pump(2, lambda: _of(channel, "reach.close"))
+    assert _of(channel, "reach.close") == [{"t": "reach.close", "stream": stream, "reason": "offer"}]
+    assert _of(primary, "reach")[-1]["net"] is False
+    # A long list of good routes is no refusal: the first REACH_ROUTES_MAX serve.
+    many = [f"10.{n}.0.0/16" for n in range(protocol.REACH_ROUTES_MAX + 4)]
+    primary.send({**good, "routes": many})
+    assert pump(2, lambda: _of(primary, "reach")[-1]["net"] is True)
+    assert _of(primary, "reach")[-1]["routes"] == many[: protocol.REACH_ROUTES_MAX]
+    # Down the reach channel no offer counts, read or unread.
+    channel.send({"t": "reach.offer", "pty": pty, "net": False, "exec": "?"})
+    pump(0.3)
+    assert core.reach._offers
+    # Asked as a request, it is answered and withdraws all the same.
+    reply = primary.request({**good, "net": False, "exec": False})
+    assert reply["ok"] is False and reply["error"] == protocol.ERROR_INVALID
+    assert core.reach._offers == {}
+    primary.close()
+    channel.close()
+
+
+def test_a_reach_event_that_fits_no_frame_is_not_sent(served):
+    server, path = served
+    primary, channel = _reach_client(server, path)
+    client = server.clients["c"]
+    assert client.has_reach()
+    argv = ["x" * protocol.REACH_ARG_MAX] * (protocol.MAX_FRAME // protocol.REACH_ARG_MAX + 1)
+    event = {"t": "reach.open", "stream": 1, "pty": 1, "kind": "exec", "argv": argv}
+    assert isinstance(protocol.validate(dict(event), protocol.SERVICE), protocol.Message)
+    assert client.send_reach(event) is False  # the relay ends the stream instead of waiting
+    assert client.send_reach({**event, "argv": ["true"]}) is True
+    assert pump(2, lambda: _of(channel, "reach.open"))
+    assert [e["argv"] for e in _of(channel, "reach.open")] == [["true"]]
+    # Through the relay: refused at once, with nothing left waiting on an answer.
+    pty = _agent_pty(server)
+    assert primary.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+    primary.send({"t": "reach.offer", "pty": pty, "net": False, "exec": True})
+    assert pump(2, lambda: server.core.reach._offers)
+    handle = server.core.debug_reach_open_exec(pty, argv)
+    assert server.core._debug_reach[handle].take()["reason"] == "error"
+    assert server.core.reach.stream_count() == 0
+    channel.close()
+    assert pump(2, lambda: not client.has_reach())
+    primary.close()
+
+
+def test_a_command_is_asked_only_of_a_client_whose_hello_listed_reach_exec(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHELL", CAT)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    (tmp_path / "run").mkdir()
+    settings = {"reach_exec": False}
+    core = ServiceCore(state_dir=tmp_path / "pty", get_setting=lambda key: settings.get(key))
+    server = api_server.ApiServer(core, "com.example.Api", debug=True)
+    path = server.listen()
+    try:
+        early = Raw(path)
+        assert protocol.CAP_REACH_EXEC not in early.hello(client_id="early", device="desk")["caps"]
+        settings["reach_exec"] = True  # the owner allows commands, after that hello
+        early_channel = Raw(path)
+        reply = early_channel.hello(client_id="early", channel="reach")
+        # One client, one answer: its later channel does not list what its primary did not.
+        assert reply["ok"] and protocol.CAP_REACH_EXEC not in reply["caps"]
+        assert server.clients["early"].reach_exec is False
+        pty = _agent_pty(server)
+        assert early.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+        early.send({"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.4.0.0/16"], "exec": True})
+        assert pump(2, lambda: _of(early, "reach") and _of(early, "reach")[-1]["net"])
+        assert _of(early, "reach")[-1]["exec"] is False
+        handle = core.debug_reach_open_exec(pty, ["true"])
+        assert core._debug_reach[handle].take()["reason"] == "disabled"
+        pump(0.3)
+        assert _of(early_channel, "reach.open") == []
+        # A client that says hello now is told, and is asked.
+        late, late_channel = _reach_client(server, path, client_id="late", device="laptop")
+        assert server.clients["late"].reach_exec is True
+        assert late.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+        late.send({"t": "reach.offer", "pty": pty, "net": False, "exec": True})
+        assert pump(2, lambda: _of(early, "reach")[-1]["exec"] is True)
+        core.debug_reach_open_exec(pty, ["true"])
+        assert pump(2, lambda: _of(late_channel, "reach.open"))
+        assert _of(early_channel, "reach.open") == []
+        for raw in (early, early_channel, late, late_channel):
+            raw.close()
+    finally:
+        server.stop()
+        core.shutdown()
+        pump(0.3)

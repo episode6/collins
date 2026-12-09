@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-08. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -653,6 +653,30 @@ class PreferencesDialog(Adw.Dialog):
         self._worktree_row.set_active(bool(state.get_setting("worktree_new_sessions")))
         self._worktree_row.connect("notify::active", self._on_worktree_changed)
         sessions_group.add(self._worktree_row, "worktree_new_sessions")
+        # Client reach: both are the service's (its launches, its off
+        # switch for commands), so they sit on the Service page, and only
+        # for a service that has the family (D5).
+        self._reach_new_row = Adw.SwitchRow(
+            title=_("Client network for new sessions"),
+            subtitle=_("Launch sessions able to route to a client's network"),
+        )
+        self._reach_new_row.set_active(bool(state.get_setting("reach_new_sessions")))
+        self._reach_new_row.connect("notify::active", self._on_reach_new_changed)
+        self._reach_exec_row = Adw.SwitchRow(
+            title=_("Commands on clients"),
+            subtitle=_("Let a client offer its machine to a session"),
+        )
+        self._reach_exec_row.set_active(bool(state.get_setting("reach_exec")))
+        self._reach_exec_row.connect("notify::active", self._on_reach_exec_changed)
+        if apilink.has(protocol.CAP_REACH):
+            sessions_group.add(
+                _searchable(self._reach_new_row, "reach", "lan", "subnet", "route", "remote", "namespace"),
+                "reach_new_sessions",
+            )
+            sessions_group.add(
+                _searchable(self._reach_exec_row, "reach", "exec", "run", "remote", "collins-client"),
+                "reach_exec",
+            )
         self._cli_title_row = Adw.SwitchRow(
             title=_("Follow Claude's own session names"),
             subtitle=_(
@@ -2307,6 +2331,14 @@ class PreferencesDialog(Adw.Dialog):
 
     def _on_worktree_changed(self, row: Adw.SwitchRow, _pspec) -> None:
         self._state.set_setting("worktree_new_sessions", row.get_active())
+        self._on_change()
+
+    def _on_reach_new_changed(self, row: Adw.SwitchRow, _pspec) -> None:
+        self._state.set_setting("reach_new_sessions", row.get_active())
+        self._on_change()
+
+    def _on_reach_exec_changed(self, row: Adw.SwitchRow, _pspec) -> None:
+        self._state.set_setting("reach_exec", row.get_active())
         self._on_change()
 
     def _on_restore_session_changed(self, row: Adw.SwitchRow, _pspec) -> None:

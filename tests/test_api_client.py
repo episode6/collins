@@ -278,3 +278,24 @@ def test_an_event_the_frame_cannot_carry_is_dropped_not_raised(link, caplog):
         link.send_event(too_big)  # nothing raises
     assert any("tool-reply event not sent" in r.message for r in caplog.records)
     assert link.call({"t": "service.status"})["clients"] == 1
+
+
+def test_an_event_of_a_type_unknown_here_is_dropped_quietly(caplog, monkeypatch):
+    """A service may send an event this build has never heard of (a newer
+    family's, sent to every client a session concerns): it is dropped, and
+    said at debug, since nothing is wrong and it can come many times a
+    minute. An event the table knows and refuses still warns."""
+    link = SocketLink("")
+    landed = []
+    monkeypatch.setattr(link, "_land", landed.append)
+    with caplog.at_level("DEBUG", logger="collins.api.client"):
+        link._on_text(link._primary, protocol.encode({"t": "from.the.future", "pty": 3}))
+        link._on_text(link._primary, protocol.encode({"t": "reach", "pty": "seven"}))
+    unknown = [r for r in caplog.records if "from.the.future" in r.getMessage()]
+    assert [r.levelname for r in unknown] == ["DEBUG"]
+    refused = [r for r in caplog.records if "the protocol refuses" in r.getMessage()]
+    assert [r.levelname for r in refused] == ["WARNING"]
+    assert landed == []
+    # One the table takes lands as ever.
+    link._on_text(link._primary, protocol.encode({"t": "pty-exited", "pty": 3, "status": 0}))
+    assert len(landed) == 1
