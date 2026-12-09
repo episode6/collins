@@ -95,7 +95,7 @@ may show that the two differ and must not behave differently because of it.
  "version": "0.2.0", "service_id": "a1b2…", "host": "laptop",
  "implementation": "collins-service",
  "caps": ["background", "composer", "files", "git", "internal", "jobs", "local",
-          "prs", "sandbox", "shells", "tools", "usage"],
+          "prs", "reach", "reach-exec", "sandbox", "shells", "tools", "usage"],
  "local_proof": {"path": "/run/user/1000/collins/com.episode6.Collins/local-proof", "length": 32}}
 ```
 
@@ -112,6 +112,15 @@ on the connection that asked. When the primary closes the client is gone:
 its sync channel is closed and the service forgets it, and nothing else
 changes on the service. Sessions keep running whether anyone is attached
 or not.
+
+**A third, for streams.** A client that lends a session its network or its
+machine ([client reach](./sessions#client-reach), the `reach` family) opens
+one more WebSocket with the same `client_id` and `channel: "reach"`: the
+**reach channel**. It follows the sync channel's rules (its hello before the
+primary's is refused `sequence`, and a second one replaces the first) and
+carries only the events and the `0x05` frames of reach streams, in both
+directions. A request sent on it is refused `sequence`. A client with
+nothing to lend never opens it.
 
 **Reconnects.** A hello with a `client_id` the service already holds takes
 it over; the old connections are ended. Both ends set WebSocket keepalives
@@ -132,13 +141,17 @@ their events), `prs` (pull requests), `sandbox` (sandboxed sessions), `tools`
 client and a session), `jobs` (long-running operations), `usage` (token use,
 the model catalog and project icons), `background` (background agents),
 `shells` (panel shells), `composer` (reading and editing the CLI's input box),
-`internal` (what the Collins service keeps for its own window and tests) and
+`internal` (what the Collins service keeps for its own window and tests),
+`reach` (a session reaching a client's network, or running a command on a
+client's machine, over streams), `reach-exec` (this server may ask a client
+to run a command: without it a `reach` server opens connections only) and
 `debug` (the service was started with its debug API on and serves `debug.*`,
 which no client outside Collins' own test suite should rely on). Every name
-but `local` is also a family of message types: see
+but `local` and `reach-exec` is also a family of message types: see
 [Conformance](./messages#conformance). The list is also in the
 [enumerations](./messages#enumerations). `collins-service` lists every family,
-`debug` only when its debug API is on, and `local`, which a server lists only
+`debug` only when its debug API is on, `reach-exec` unless its owner has
+turned commands on clients off, and `local`, which a server lists only
 with a proof.
 
 ## Frames
@@ -178,7 +191,7 @@ as `failed`: a newer service may add one.
 | `invalid` | The type is known and the message is not a valid one of it: a missing or ill-typed field, a bound exceeded, a request without an id. |
 | `direction` | A known type from the peer that may not send it. |
 | `protocol` | The hello's protocol window does not meet this peer's. |
-| `sequence` | A request this connection may not make yet: anything before hello, a second hello, a sync channel before its primary. |
+| `sequence` | A request this connection may not make, or not yet: anything before hello, a second hello, a sync or reach channel before its primary, any request on a reach channel. |
 | `gone` | What the request names does not exist, or not any more: a pty, a session, a tool call. |
 | `refused` | The service understood and declined: a prompt that would not land, a path a sandbox will not take, a write of a key the client may not write. `msgid` says why. |
 | `failed` | The service tried and it went wrong; `msgid` says how. |
@@ -217,11 +230,12 @@ tag:u8  flags:u8  reserved:u16  stream:u32  offset:u64
 | `0x01` | pty output, service → client. `stream` is the pty, `offset` the count of live output bytes sent to this client for this pty before this frame. Flags: `0x01` part of a redraw, `0x02` the redraw's last frame. |
 | `0x02` | pty input, client → service. `stream` is the pty; the payload is what the user typed, bytes for the pty. |
 | `0x03` | a chunk of a chunked message, either way. `stream` is the message id masked to 32 bits, `offset` the chunk's byte offset. |
+| `0x05` | the bytes of a reach stream, either way, on the reach channel only. `stream` is the stream a `reach.open` named, `offset` the count of payload bytes its sender sent on that stream before this frame. Flags: `0x01` the payload is a command's stderr (client → service only), `0x02` the sender will send no more on the stream. |
 
 `reserved` is reported and never refused. A frame with an unknown tag, or
 a tag from the wrong peer, is dropped and logged, never answered: binary
-frames have no id to answer with. An output or input frame with `stream`
-0 is invalid.
+frames have no id to answer with. An output, input or reach frame with
+`stream` 0 is invalid. (`0x04` is not assigned.)
 
 ### Chunked messages
 
@@ -356,7 +370,9 @@ The sequence the Collins window follows, which any client can:
    generation), token use (`usage.get`, `models.get`), the session tools a
    running agent calls that need a screen (`tool` events and `tool-reply`),
    the sandbox (`sandbox.*`), git (`git.*`, with `git.run` taking one of the
-   [git builders](./messages#git-builders)) and files (`fs.*`). The
+   [git builders](./messages#git-builders)), files (`fs.*`) and
+   [client reach](./sessions#client-reach) (`reach.*`, for a client that lends
+   a session its network or its machine). The
    service's own requests sit beside them: `service.status`, which every
    server answers, and `service.restart`.
 
@@ -660,8 +676,8 @@ under its summary in the reference and gathered in
 Levels 0 to 2 are the `core` family and build on each other, and Levels 1 and 2
 together are the *sessions* profile to aim for first. Everything else is a
 family behind a `caps` name, optional at any level: `git`, `files`, `prs`,
-`sandbox`, `tools`, `jobs`, `usage`, `background`, `shells`, `composer` and
-`internal`, and `debug`, Collins' own test probe, which no other server serves.
+`sandbox`, `tools`, `jobs`, `usage`, `background`, `shells`, `composer`, `reach`
+and `internal`, and `debug`, Collins' own test probe, which no other server serves.
 A family may also cover part of a core message, such as `spawn`'s
 `kind: "shell"` or `close`'s `background` mode; Conformance lists those parts.
 A `spawn` field whose value asks for nothing is accepted and ignored by every
@@ -672,7 +688,9 @@ and your product's name in `implementation`. A family you do not list is one
 you do not serve. You should send `implementation` even if you list no family:
 a hello with neither is the shape of a Collins service from before families,
 and the Collins window answers it by offering to restart that service. Leave
-`local` out and omit `local_proof` if you offer no proof.
+`local` out and omit `local_proof` if you offer no proof, and list `reach-exec`,
+which names no family either, only beside `reach` and only if you will ask a
+client to run commands.
 
 **How a client reaches you.** Over ssh a client runs a discovery command to
 learn your socket's path, so document yours.
@@ -711,6 +729,7 @@ connected, empty sidebar with no dialog. Without a family:
 | `background` | No background item or button: closing a tab exits the agent. |
 | `shells` | No terminal panel, and Ctrl+J does nothing. |
 | `composer` | Typing goes to the agent. The composer sends through `prompt`, into an empty box only, as the model and effort menus do with `/model` and `/effort`. A closed draft is kept and never typed back. |
+| `reach` | No client reach switches in Preferences, and no offer is ever sent. A session's connections all start from the server's own machine. |
 | `internal` | No *Restart service* or CLI path row. The editor follows `agent_cwd` itself, a close is timed by the window and ends in `kill`, and a protocol mismatch offers only Quit. |
 
 Three more things matter for a server. A `subscribe` you refuse, or a first one
@@ -730,7 +749,8 @@ active client, and the environment an agent starts in.
 **The session facts.** How a server reads a session's facts from Claude Code,
 and what every server must guarantee of each fact, is the
 [session facts](./sessions) page, with an appendix of the Claude Code
-behaviour the reading rides on.
+behaviour the reading rides on. Its [Client reach](./sessions#client-reach)
+section is the whole contract of the `reach` family, for both ends.
 
 **The conformance kit.** A server is tested against these pages with the
 conformance kit, `conformance/` in the Collins repository

@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-07. Full change history: git log for this file.
+fork. Last modified: 2026-12-08. Full change history: git log for this file.
 -->
 
 # Features
@@ -1673,6 +1673,7 @@ is hidden rather than greyed out:
 | `shells` | The terminal panel, its toggle and Ctrl+J |
 | `composer` | Typing into the composer: keys go to the agent, Send and the model and effort menus type into an empty box only, and a closed draft is kept rather than put back |
 | `internal` | *Restart service* and the CLI path row |
+| `reach` | The *Client network for new sessions* and *Commands on clients* switches |
 
 The one exception is a `collins-service` older than this window, which an
 upgrade leaves running and which lists none of these. Nearly everything is
@@ -1729,7 +1730,14 @@ exit / detach), **Archive on claude.ai too**, **Delete
 archived sessions after** (a number and a unit; 0 never), **Exact busy
 tracking from the agent** (on: the sidebar's working indicator reads the
 CLI's own progress announcements) with a **Poll for background sessions**
-fallback (off), **Check for updates** (the once-a-day look at GitHub's latest release, through `gh` or
+fallback (off), the service's two switches for
+[client reach](/api/sessions#client-reach) on the *Service* page —
+**Client network for new sessions** (off: whether a new session is launched
+able to route to the network of a client that offers one; the service
+cannot make such a launch yet, so for now a session asked for one starts
+plainly) and **Commands on clients** (on: whether a client may offer its
+machine to a session for commands; off, the service asks no client to run
+anything) — **Check for updates** (the once-a-day look at GitHub's latest release, through `gh` or
 anonymously), a **Pull requests** group — the PR page's **Text size**,
 whether a first prompt that links a pull request by URL **attaches it
 to the session** (on; a bare "PR 183" is not enough), whether sessions are **renamed after their pull

@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-07. Full change history: git log for this file.
+fork. Last modified: 2026-12-08. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -38,6 +38,16 @@ downloads of each version, see the
 ## Changelog
 
 ### v0.2.3 — UNRELEASED
+
+- **Client reach, on the wire.** The service API has a new family,
+  `reach`, by which a client can lend a session its own network (the
+  session's TCP connections to subnets the client names are dialled from
+  the client) or its machine (a command run there), over streams on a
+  WebSocket of their own; [Client reach](/api/sessions#client-reach) is the
+  contract. The service relays such streams and its Preferences have the
+  two switches that govern them (*Client network for new sessions*, off,
+  and *Commands on clients*, on). Nothing opens a stream yet: the window's
+  end and the launch that lets a session route arrive next.
 
 - **Switch services from the sidebar's title.** The sidebar header names
   the service the window shows (*This computer*, or a connection's name)

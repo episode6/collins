@@ -176,7 +176,19 @@ import it. It holds:
   bytes: `pack_header` / `unpack_header` / `pack_frame` / `unpack_frame`
   and `check_frame` (tag 0x01 output from the service with REDRAW 0x01 /
   REDRAW_END 0x02, 0x02 input from the client, 0x03 blob chunks either
-  way; `reserved` is reported, never refused).
+  way, 0x05 a reach stream's bytes either way with ERR 0x01 from the
+  client only and EOF 0x02, never stream 0, 0x04 left unassigned;
+  `reserved` is reported, never refused).
+- **A form either peer sends.** A type's event form names one sender,
+  except the two of a reach stream that are symmetric as its frames are:
+  `reach.credit` and `reach.close` have sender `EITHER`, which `validate`
+  takes from both peers (the generator prints "either way";
+  `tests/test_protocol.py` pins the set). The `reach` family
+  (`docs/api/sessions.md`, *Client reach*) also has a third channel name,
+  `CHANNEL_REACH`, and a second cap that names no family, `reach-exec`.
+  `reach.offer`'s `routes` are bounded by length only, on purpose: the
+  server cleans them entry by entry, where a pattern would drop the whole
+  offer for one bad entry and leave the older, wider one standing.
 - **Versioning is additive.** `PROTOCOL` and `MIN_PROTOCOL` (both 1,
   pinned) bound what a peer speaks; the window is at most two wide, so an
   upgraded client still talks to a service with running agents.

@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-08. Full change history: git log for this file.
 
 import json
 import time
@@ -1633,3 +1633,70 @@ def test_the_flat_pty_table_of_a_keeperless_service_is_dropped(app_state):
         "com.example.A": {"1": {"kind": "shell"}}
     }
     assert app_state._clean_next_id({"com.example.A": 5, "com.example.B": 0, "": 3}) == {"com.example.A": 5}
+
+
+# -- client reach: which sessions launch able to route --------------------------------
+
+
+def test_a_sessions_reach_choice_is_recorded_read_and_forgotten(app_state):
+    state = app_state.AppState()
+    assert state.reach_session("s1") is None  # nothing recorded: the caller's default
+    assert state.reach_session("") is None
+    state.set_reach_session("s1", True)
+    state.set_reach_session("s2", False)
+    state.set_reach_session("", True)  # no id: nothing
+    fresh = app_state.AppState()
+    assert fresh.reach_sessions == {"s1": True, "s2": False}
+    assert fresh.reach_session("s1") is True and fresh.reach_session("s2") is False
+    fresh.set_reach_session("s1", None)
+    fresh.set_reach_session("never", None)
+    assert app_state.AppState().reach_sessions == {"s2": False}
+
+
+def test_a_reach_choice_that_did_not_change_writes_nothing(app_state, monkeypatch):
+    state = app_state.AppState()
+    state.set_reach_session("s1", True)
+    saves = []
+    monkeypatch.setattr(state, "save", lambda: saves.append(1))
+    state.set_reach_session("s1", True)
+    state.set_reach_session("gone", None)
+    assert saves == []
+    state.set_reach_session("s1", False)
+    assert saves == [1]
+
+
+def test_forwarding_a_session_carries_its_reach_choice(app_state):
+    state = app_state.AppState()
+    state.set_reach_session("old", True)
+    state.set_reach_session("kept", False)
+    state.set_reach_session("theirs", False)
+    state.forward_session("old", "new")
+    state.forward_session("kept", "theirs")  # the fork's own stands
+    fresh = app_state.AppState()
+    assert fresh.reach_session("new") is True
+    assert fresh.reach_sessions["theirs"] is False
+    # An id with nothing of its own answers as the end of its chain does.
+    fresh.set_reach_session("old", None)
+    assert fresh.reach_session("old") is True
+
+
+def test_a_reach_record_that_is_not_a_boolean_is_dropped_on_load(app_state):
+    import json
+
+    app_state.AppState().save()
+    path = app_state._STATE_FILE
+    data = json.loads(path.read_text())
+    data["reach_sessions"] = {"good": True, "off": False, "text": "yes", "number": 1, "none": None}
+    path.write_text(json.dumps(data))
+    assert app_state.AppState().reach_sessions == {"good": True, "off": False}
+    data["reach_sessions"] = ["good"]
+    path.write_text(json.dumps(data))
+    assert app_state.AppState().reach_sessions == {}
+
+
+def test_the_reach_settings_ship_off_for_the_network_and_on_for_commands(app_state):
+    state = app_state.AppState()
+    assert state.get_setting("reach_new_sessions") is False
+    assert state.get_setting("reach_exec") is True
+    assert {"reach_new_sessions", "reach_exec"} <= set(app_state.SERVICE_SETTINGS)
+    assert not app_state.SHARED_KEYS["reach_sessions"].writable

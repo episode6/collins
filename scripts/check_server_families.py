@@ -351,6 +351,11 @@ while True:
             ("Preferences' CLI rows", lambda c: "cli" in c["prefs"]),
             ("the footer's PR refresh", lambda c: c["tab"]._pr_refresh_btn.get_visible()),
         ],
+        protocol.CAP_REACH: [
+            # The window's whole surface of client reach so far: the service's two switches.
+            ("Preferences' client network switch", lambda c: c["dialog"]._reach_new_row.get_parent() is not None),
+            ("Preferences' commands on clients switch", lambda c: c["dialog"]._reach_exec_row.get_parent() is not None),
+        ],
     }
 
     def instead(cap: str, win, tab, toasts: list) -> None:

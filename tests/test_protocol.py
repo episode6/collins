@@ -53,6 +53,8 @@ def test_capabilities_and_error_codes_are_closed():
         "shells",
         "composer",
         "internal",
+        "reach",
+        "reach-exec",
     }
     assert len(p.CAPABILITIES) <= p.CAPS_MAX
     assert p.ERRORS == {
@@ -117,6 +119,10 @@ FAMILIES = {
         "debug.session.get", "debug.session.set", "debug.session.call", "debug.screen", "debug.pty",
         "debug.local", "debug.sandbox",
     },
+    "reach": {
+        "reach.offer", "reach", "reach.restart", "reach.open", "reach.result", "reach.credit",
+        "reach.close",
+    },
 }
 
 
@@ -132,7 +138,9 @@ def test_every_type_has_the_family_and_level_the_spec_assigns():
 
 
 def test_a_family_is_a_cap_and_a_level_goes_with_its_family():
-    served = {p.FAMILY_CORE} | (p.CAPABILITIES - {p.CAP_LOCAL})
+    # `local` and `reach-exec` name no family: one is a proof, the other
+    # says what a `reach` server may ask of a client.
+    served = {p.FAMILY_CORE} | (p.CAPABILITIES - {p.CAP_LOCAL, p.CAP_REACH_EXEC})
     assert {entry.family for entry in p.TYPES.values()} == served
     assert p.LEVEL_FAMILY == 3
     for entry in p.TYPES.values():
@@ -145,6 +153,8 @@ def test_what_a_level_or_family_covers_inside_a_message_exists():
     spawn = p.TYPES["spawn"].request.fields
     assert set(p.SPAWN_CORE_FIELDS) | set(p.SPAWN_SANDBOX_FIELDS) <= set(spawn)
     assert not set(p.SPAWN_CORE_FIELDS) & set(p.SPAWN_SANDBOX_FIELDS)
+    assert p.SPAWN_REACH_FIELDS == ("reach",) and "reach" in spawn
+    assert not set(p.SPAWN_REACH_FIELDS) & (set(p.SPAWN_CORE_FIELDS) | set(p.SPAWN_SANDBOX_FIELDS))
     assert "provider" in p.SPAWN_CORE_FIELDS
     assert {"sandboxed", "box"} <= set(p.TYPES["pty"].event.fields)
     assert "plan" in p.TYPES["pty.info"].request.reply
@@ -166,12 +176,14 @@ STATE_KEY_HOMES = {
     "background": {"session_forwards", "pending_detaches"},
     "tools": {"session_attachments", "diff_notes", "pending_diffs"},
     "internal": {"process_baselines", "resume_on_start", "ptys", "pty_next_id", "inflight_copies"},
+    "reach": {"reach_sessions"},
 }
 STATUS_FIELD_HOMES = {
     0: {"version", "protocol", "ptys", "busy", "clients", "started", "pid", "cli", "home"},
     "sandbox": {"sandbox", "live"},
     "prs": {"gh"},
     "internal": {"keeper", "keeper_mismatch", "keeper_unread", "keeper_held", "unkept"},
+    "reach": {"reach"},
 }
 SESSION_FIELD_HOMES = {
     1: {
@@ -267,6 +279,13 @@ def test_the_clients_list_and_the_servers_agree():
         "baseline.cmdlines": "internal",
         "prs.restore": "prs",
         "sandbox.forget": "sandbox",
+        "reach.offer": "reach",
+        "reach": "reach",
+        "reach.restart": "reach",
+        "reach.open": "reach",
+        "reach.result": "reach",
+        "reach.credit": "reach",
+        "reach.close": "reach",
     }
     assert p.TYPES["resolver.arm"].level == 1
 
@@ -484,6 +503,15 @@ PHASE_ONE_TYPES = [
     # PR-3.2: the path picker's two, unconfined (the same `files` cap, D60).
     "fs.dirs",
     "fs.newdir",
+    # Client reach (the `reach` cap): the offer, the session's event, the
+    # restart, and a stream's four events on the reach channel.
+    "reach.offer",
+    "reach",
+    "reach.restart",
+    "reach.open",
+    "reach.result",
+    "reach.credit",
+    "reach.close",
     "service.restart",
     "service.status",
     # The claude CLI is the service's to find and judge (the welcome gate,
@@ -549,7 +577,7 @@ def test_table_shapes_are_sound():
             assert entry.request.sender == p.CLIENT  # requests only ever go client -> service
             assert entry.request.reply is not None
         if entry.event is not None:
-            assert entry.event.sender in p.PEERS
+            assert entry.event.sender in p.PEERS | {p.EITHER}
             assert entry.event.reply is None
         for _name, _kind, shape in [f for f in _forms() if f[0] == entry.name]:
             assert not set(shape.fields) & p.ENVELOPE, entry.name
@@ -666,6 +694,7 @@ SAMPLES = {
         "worktree_name": "feature-x",
         "sandbox": True,
         "sandbox_box": BOX,
+        "reach": True,
         "fork": False,
         "continue_recent": True,
         "jsonl_path": "/home/u/.claude/projects/-home-u-project/" + ID + ".jsonl",
@@ -1015,6 +1044,31 @@ SAMPLES = {
     ("fs.dirs", p.REQUEST): {"path": "~/src", "hidden": True},
     ("fs.newdir", p.REQUEST): {"path": "/home/u/new"},
     ("service.restart", p.REQUEST): {"when": "idle"},
+    ("reach.offer", p.EVENT): {"pty": 7, "net": True, "routes": ["192.168.1.0/24"], "exec": False},
+    ("reach", p.EVENT): {
+        "pty": 7,
+        "session": ID,
+        "ready": True,
+        "reason": "",
+        "net": True,
+        "exec": False,
+        "device": "laptop",
+        "routes": ["192.168.1.0/24"],
+        "streams": 2,
+        "commands": 1,
+    },
+    ("reach.restart", p.REQUEST): {"pty": 7, "ready": True},
+    ("reach.open", p.EVENT): {
+        "stream": 3,
+        "pty": 7,
+        "kind": "tcp",
+        "host": "192.168.1.50",
+        "port": 8080,
+        "argv": ["git", "status"],
+    },
+    ("reach.result", p.EVENT): {"stream": 3, "ok": False, "reason": "unreachable"},
+    ("reach.credit", p.EVENT): {"stream": 3, "bytes": 65536},
+    ("reach.close", p.EVENT): {"stream": 3, "reason": "exit", "code": 130},
     ("service.status", p.REQUEST): {},
     ("cli.check", p.REQUEST): {"path": "~/.local/bin/claude"},
 }
@@ -1273,14 +1327,22 @@ REPLIES = {
         "keeper_mismatch": 0,
         "keeper_unread": False,
         "keeper_held": 0,
+        "reach": "available",
     },
+    "reach.restart": {},
     "cli.check": {"found": "", "detected": "/home/u/.local/bin/claude", "status": "versioned"},
 }
 
+# The forms either peer sends: the two events of a reach stream that mean the
+# same from both ends. Written out, so a third is a deliberate edit.
+EITHER_WAY = {("reach.credit", p.EVENT), ("reach.close", p.EVENT)}
+
 
 def _sender(name, kind):
+    """The peer that sends the form; for one either peer sends, the client."""
     entry = p.TYPES[name]
-    return (entry.request if kind == p.REQUEST else entry.event).sender
+    sender = (entry.request if kind == p.REQUEST else entry.event).sender
+    return p.CLIENT if sender == p.EITHER else sender
 
 
 def _other(sender):
@@ -1719,7 +1781,23 @@ def test_validate_needs_a_known_sender():
 # ---- direction --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("name", "kind"), FORMS, ids=[f"{n}:{k}" for n, k in FORMS])
+def test_the_forms_either_peer_sends_are_the_two_of_a_reach_stream():
+    either = {(name, kind) for name, kind, shape in _forms() if shape.sender == p.EITHER}
+    assert either == EITHER_WAY
+    for name, kind in EITHER_WAY:
+        frame = _frame(name, kind, SAMPLES[(name, kind)])
+        for peer in (p.CLIENT, p.SERVICE):
+            message = p.validate(frame, peer)
+            assert isinstance(message, p.Message), (name, peer, message)
+            assert message.fields == SAMPLES[(name, kind)]
+    with pytest.raises(ValueError):
+        p.validate(p.event("reach.close", stream=1), p.EITHER)  # a sender is always one peer
+
+
+ONE_WAY_FORMS = [form for form in FORMS if form not in EITHER_WAY]
+
+
+@pytest.mark.parametrize(("name", "kind"), ONE_WAY_FORMS, ids=[f"{n}:{k}" for n, k in ONE_WAY_FORMS])
 def test_a_form_from_the_wrong_peer_is_refused(name, kind):
     sender = _sender(name, kind)
     wrong = _other(sender)
@@ -1980,7 +2058,10 @@ def test_unpack_frame_refuses_over_the_incoming_cap():
         (p.TAG_INPUT, p.SERVICE, "direction"),
         (p.TAG_BLOB, p.CLIENT, None),
         (p.TAG_BLOB, p.SERVICE, None),
+        (p.TAG_REACH, p.CLIENT, None),
+        (p.TAG_REACH, p.SERVICE, None),
         (0x04, p.CLIENT, "unknown"),
+        (0x06, p.CLIENT, "unknown"),
         (0x00, p.SERVICE, "unknown"),
     ],
 )
@@ -1998,6 +2079,99 @@ def test_check_frame_wants_a_pty_for_terminal_bytes():
     assert p.check_frame(p.Header(p.TAG_OUTPUT, 0, 0, 0), p.SERVICE).error == p.ERROR_INVALID
     assert p.check_frame(p.Header(p.TAG_INPUT, 0, 0, 0), p.CLIENT).error == p.ERROR_INVALID
     assert p.check_frame(p.Header(p.TAG_BLOB, 0, 0, 0), p.CLIENT) is None
+
+
+def test_check_frame_wants_a_stream_for_reach_bytes():
+    for peer in (p.CLIENT, p.SERVICE):
+        refusal = p.check_frame(p.Header(p.TAG_REACH, 0, 0, 0), peer)
+        assert refusal.error == p.ERROR_INVALID and refusal.re is None
+        refusal.msgid.format_map(refusal.args)
+        assert p.check_frame(p.Header(p.TAG_REACH, p.FLAG_REACH_EOF, 1, 0), peer) is None
+        assert p.check_frame(p.Header(p.TAG_REACH, 0, p.U32_MAX, p.U64_MAX), peer) is None
+
+
+def test_only_the_client_marks_reach_bytes_as_stderr():
+    """A command runs on the client, so its stderr only ever comes from
+    there: the flag on a frame from the service is invalid, with or without
+    the end-of-stream flag beside it."""
+    assert p.check_frame(p.Header(p.TAG_REACH, p.FLAG_REACH_ERR, 4, 0), p.CLIENT) is None
+    both = p.FLAG_REACH_ERR | p.FLAG_REACH_EOF
+    assert p.check_frame(p.Header(p.TAG_REACH, both, 4, 0), p.CLIENT) is None
+    for flags in (p.FLAG_REACH_ERR, both):
+        refusal = p.check_frame(p.Header(p.TAG_REACH, flags, 4, 0), p.SERVICE)
+        assert refusal.error == p.ERROR_INVALID
+        refusal.msgid.format_map(refusal.args)
+
+
+def test_reach_numbers_are_the_specs():
+    assert p.CAP_REACH == "reach" and p.CAP_REACH_EXEC == "reach-exec"
+    assert p.CHANNEL_REACH == "reach"
+    assert p.CHANNELS == {"primary", "sync", "reach"}
+    assert p.TAG_REACH == 0x05  # 0x04 is left free
+    assert (p.FLAG_REACH_ERR, p.FLAG_REACH_EOF) == (0x01, 0x02)
+    assert p.REACH_FRAME_MAX == 64 * 1024
+    assert p.REACH_WINDOW == 256 * 1024
+    assert p.REACH_FRAME_MAX <= p.MAX_PAYLOAD and p.REACH_FRAME_MAX <= p.REACH_WINDOW // 4
+    assert (p.REACH_STREAMS_MAX, p.REACH_EXEC_MAX, p.REACH_ROUTES_MAX) == (64, 8, 32)
+    assert p.REACH_DIAL_S == 10
+    assert (p.REACH_ARGV_MAX, p.REACH_ARG_MAX) == (256, 32 * 1024)
+    assert p.REACH_KINDS == {"tcp", "exec"}
+
+
+def test_a_reach_open_names_a_literal_address_never_a_name():
+    def opened(**fields):
+        return p.validate(p.event("reach.open", stream=1, pty=2, kind="tcp", **fields), p.SERVICE)
+
+    assert isinstance(opened(host="10.0.0.7", port=22), p.Message)
+    assert isinstance(opened(host="255.255.255.255", port=65535), p.Message)
+    for host in ("nas.local", "localhost", "10.0.0.7:22", "10.0.0", "::1", " 10.0.0.7", "10.0.0.7\n"):
+        assert opened(host=host, port=22).error == p.ERROR_INVALID, host
+    for port in (0, 65536):
+        assert opened(host="10.0.0.7", port=port).error == p.ERROR_INVALID
+    # A stream is a nonzero u32, as the binary header carries it.
+    for stream in (0, p.U32_MAX + 1):
+        refusal = p.validate(p.event("reach.open", stream=stream, pty=2, kind="tcp"), p.SERVICE)
+        assert refusal.error == p.ERROR_INVALID
+    assert p.validate(p.event("reach.open", stream=1, pty=2, kind="udp"), p.SERVICE).error == p.ERROR_INVALID
+
+
+def test_a_reach_offer_must_say_both_switches():
+    """An offer with a switch left out is dropped, never read as on."""
+    whole = {"pty": 7, "net": False, "exec": False}
+    assert p.validate(p.event("reach.offer", **whole), p.CLIENT).fields == whole
+    for missing in ("net", "exec", "pty"):
+        partial = {k: v for k, v in whole.items() if k != missing}
+        assert p.validate(p.event("reach.offer", **partial), p.CLIENT).error == p.ERROR_INVALID
+    # A route the table cannot bound is the whole offer refused; one that is
+    # only not a network is the server's to drop.
+    assert p.validate(p.event("reach.offer", **whole, routes=["not a network"]), p.CLIENT).fields["routes"]
+    long = p.validate(p.event("reach.offer", **whole, routes=["1" * 19]), p.CLIENT)
+    assert long.error == p.ERROR_INVALID
+    many = ["10.0.0.0/8"] * (p.REACH_ROUTES_MAX + 1)
+    assert p.validate(p.event("reach.offer", **whole, routes=many), p.CLIENT).error == p.ERROR_INVALID
+
+
+def test_the_stream_events_and_the_restart_come_from_their_peers():
+    assert p.validate(p.event("reach.offer", pty=1, net=True, exec=False), p.SERVICE).error == "direction"
+    assert p.validate(p.event("reach", pty=1), p.CLIENT).error == "direction"
+    assert p.validate(p.event("reach.result", stream=1, ok=True), p.SERVICE).error == "direction"
+    assert p.validate(p.event("reach.open", stream=1, pty=1, kind="exec"), p.CLIENT).error == "direction"
+    restart = p.validate(p.request("reach.restart", 4, pty=1, ready=True), p.CLIENT)
+    assert isinstance(restart, p.Message) and restart.fields == {"pty": 1, "ready": True}
+    assert p.validate(p.request("reach.restart", 4, pty=1), p.CLIENT).error == p.ERROR_INVALID
+
+
+def test_the_reach_settings_state_key_and_optional_types_are_listed():
+    assert p.SERVICE_SETTINGS["reach_new_sessions"].kind == "boolean"
+    assert p.SERVICE_SETTINGS["reach_exec"].kind == "boolean"
+    key = p.STATE_KEYS["reach_sessions"]
+    assert (key.form, key.writable) == ("map", False)
+    reach = {name for name, entry in p.TYPES.items() if entry.family == p.CAP_REACH}
+    assert reach <= set(p.OPTIONAL_TYPES)
+    assert len({p.OPTIONAL_TYPES[name] for name in reach}) == 1
+    assert p.TYPES["spawn"].request.fields["reach"].kind == p.K_BOOL
+    assert not p.TYPES["spawn"].request.fields["reach"].required
+    assert p.TYPES["service.status"].request.reply["reach"].high == p.ARG_TEXT_MAX
 
 
 # ---- GTK-free, stdlib only ------------------------------------------------------------------------

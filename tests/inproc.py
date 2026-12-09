@@ -74,6 +74,11 @@ class LoopbackClient:
         self._next_id = 1
         self._sinks: dict[int, _PtySink] = {}
         self.closed = False
+        # The reach channel (client reach): closed until a test opens it.
+        # What the service sent down it, in order: ("event", dict) and
+        # ("frame", stream, flags, offset, bytes).
+        self.reach_open = False
+        self.reach_log: list[tuple] = []
 
     # the core's Client protocol
     def sink_for(self, pty: int) -> _PtySink:
@@ -88,6 +93,43 @@ class LoopbackClient:
     def deliver(self, event: dict) -> None:
         if not self.closed:
             self._deliver_event(event)
+
+    # the reach channel, as the socket's client has it (`SocketClient.
+    # send_reach`, `send_reach_frame`): each False while it is closed
+    def send_reach(self, event: dict) -> bool:
+        if self.closed or not self.reach_open:
+            return False
+        checked = protocol.validate(dict(event), protocol.SERVICE)
+        if isinstance(checked, protocol.Refusal):
+            log.error("inproc: the service sent a reach event the protocol refuses: %s", checked.msgid)
+            return False
+        self.reach_log.append(("event", dict(event)))
+        return True
+
+    def send_reach_frame(self, stream: int, flags: int, offset: int, data: bytes) -> bool:
+        if self.closed or not self.reach_open:
+            return False
+        header = protocol.unpack_header(protocol.pack_header(protocol.TAG_REACH, flags, stream, offset))
+        if protocol.check_frame(header, protocol.SERVICE) is not None:
+            return False
+        self.reach_log.append(("frame", stream, flags, offset, bytes(data)))
+        return True
+
+    def reach_frame(self, stream: int, flags: int, data: bytes) -> None:
+        """A `0x05` frame from this client, as its reach channel would
+        carry it."""
+        if self.closed or not self.reach_open:
+            return
+        header = protocol.unpack_header(protocol.pack_header(protocol.TAG_REACH, flags, stream, 0))
+        if protocol.check_frame(header, protocol.CLIENT) is not None:
+            return
+        self._server.core.reach_frame(stream, flags, bytes(data), self)
+
+    def close_reach(self) -> None:
+        """The reach channel closing alone (the socket server's
+        `SocketClient.reach_gone`)."""
+        self.reach_open = False
+        self._server.core.reach.client_gone(self, offers=False)
 
     # what a tab calls
     def request(self, message: dict) -> dict:

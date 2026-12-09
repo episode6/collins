@@ -61,8 +61,10 @@ and `args` fills them; the client translates it with `i18n._()` and
 Binary frames carry bytes behind a 16-byte big-endian header,
 ``tag:u8 flags:u8 reserved:u16 stream:u32 offset:u64``: tag 0x01 is pty
 output (service -> client, flags REDRAW 0x01 and REDRAW_END 0x02), 0x02 pty
-input (client -> service), 0x03 a blob chunk (either way). For output and
-input `stream` is the pty's number; for a blob it names the transfer.
+input (client -> service), 0x03 a blob chunk (either way), 0x05 the bytes of
+a reach stream (either way, flags ERR 0x01 and EOF 0x02). For output and
+input `stream` is the pty's number; for a blob it names the transfer, for a
+reach frame the stream `reach.open` opened.
 
 Versioning
 ----------
@@ -445,6 +447,13 @@ CAP_BACKGROUND = "background"  # close's background mode, store.forward, the ite
 CAP_SHELLS = "shells"  # spawn's shell kind, panel.*, clear
 CAP_COMPOSER = "composer"  # cut, cut.cancel, draft.restore, send, switch, mention, composer
 CAP_INTERNAL = "internal"  # what the Collins service keeps for its own window
+# Client reach: a session routes to a network of one of its clients, or runs a
+# command on that client's machine, over streams the service opens to the
+# client (reach.*, the reach event, the reach channel and its 0x05 frames).
+CAP_REACH = "reach"
+# Names no family, as `local` does not: a server that lists it may open `exec`
+# streams, and one that does not opens only `tcp` ones.
+CAP_REACH_EXEC = "reach-exec"
 CAPABILITIES = frozenset(
     {
         CAP_LOCAL,
@@ -460,11 +469,14 @@ CAPABILITIES = frozenset(
         CAP_SHELLS,
         CAP_COMPOSER,
         CAP_INTERNAL,
+        CAP_REACH,
+        CAP_REACH_EXEC,
     }
 )
 
 # A message type's `family`: one of the caps above, or this for the types every
-# server serves at its level. `local` names no family: its request is core.
+# server serves at its level. `local` names no family (its request is core),
+# and neither does `reach-exec` (it says what a `reach` server may ask).
 FAMILY_CORE = "core"
 # A `MessageType.level` for the types of a family behind a cap. The core's are
 # 0 (the wire), 1 (sessions and terminals) and 2 (the store).
@@ -480,7 +492,12 @@ IMPLEMENTATION_MAX = 64
 # the subscription, the attaches and every event.
 CHANNEL_PRIMARY = "primary"
 CHANNEL_SYNC = "sync"
-CHANNELS = frozenset({CHANNEL_PRIMARY, CHANNEL_SYNC})
+# A third connection, for a client that offers its network or its machine:
+# it carries the stream events (`reach.open`, `reach.result`, `reach.credit`,
+# `reach.close`) and the TAG_REACH frames and nothing else, so a stream's
+# events and bytes keep their order and never queue ahead of terminal output.
+CHANNEL_REACH = "reach"
+CHANNELS = frozenset({CHANNEL_PRIMARY, CHANNEL_SYNC, CHANNEL_REACH})
 
 # The client acks live output every ACK_BYTES fed to its VTE, or ACK_MS after
 # the last unacked frame, whichever first (§3.20); the service hands a sink
@@ -511,9 +528,34 @@ MAX_PAYLOAD = MAX_FRAME - HEADER_SIZE
 TAG_OUTPUT = 0x01  # pty output, filtered, live: service -> client
 TAG_INPUT = 0x02  # what the client's VTE committed: client -> service
 TAG_BLOB = 0x03  # part of a transfer named by `stream`: either way
+# 0x04 is left for a tag of its own to another family still being designed.
+TAG_REACH = 0x05  # a reach stream's bytes, named by `stream`: either way
 
 FLAG_REDRAW = 0x01  # output: part of a redraw (§3.3 "Attach")
 FLAG_REDRAW_END = 0x02  # output: the redraw's last frame
+FLAG_REACH_ERR = 0x01  # reach, client -> service, an `exec` stream only: the payload is stderr
+FLAG_REACH_EOF = 0x02  # reach: the sender sends no more on this stream (the payload may be empty)
+
+# Client reach's numbers. A frame carries at most REACH_FRAME_MAX payload
+# bytes; a sender has at most REACH_WINDOW payload bytes of a stream
+# unacknowledged, per direction, and the receiver's `reach.credit` gives them
+# back. A pty has at most REACH_STREAMS_MAX live streams, REACH_EXEC_MAX of
+# them commands; an offer names at most REACH_ROUTES_MAX subnets; a client
+# answers `reach.open` within REACH_DIAL_S seconds; a command is at most
+# REACH_ARGV_MAX arguments of at most REACH_ARG_MAX bytes of UTF-8 each (the
+# table bounds each argument's characters, which that bound implies, and the
+# whole `reach.open` still has to fit a frame).
+REACH_FRAME_MAX = 64 * 1024
+REACH_WINDOW = 256 * 1024
+REACH_STREAMS_MAX = 64
+REACH_EXEC_MAX = 8
+REACH_ROUTES_MAX = 32
+REACH_DIAL_S = 10
+REACH_ARGV_MAX = 256
+REACH_ARG_MAX = 32 * 1024
+REACH_TCP = "tcp"
+REACH_EXEC = "exec"
+REACH_KINDS = frozenset({REACH_TCP, REACH_EXEC})
 
 U8_MAX = 0xFF
 U32_MAX = 0xFFFF_FFFF
@@ -527,6 +569,10 @@ PEERS = frozenset({CLIENT, SERVICE})
 # Every form has one sender: `focus` is the client's focus report and
 # `focus.terminal` the service asking the active client to focus a
 # terminal (PR-1.12a; an either-peer `focus` was overruled in review).
+# The two exceptions are events of a reach stream, which is symmetric as
+# its frames are: `reach.credit` and `reach.close` mean the same thing
+# from either end, and their form's sender is EITHER.
+EITHER = "either"
 
 REQUEST = "request"
 EVENT = "event"
@@ -600,6 +646,7 @@ FRAME_SENDERS: Mapping[int, frozenset[str]] = {
     TAG_OUTPUT: frozenset({SERVICE}),
     TAG_INPUT: frozenset({CLIENT}),
     TAG_BLOB: frozenset({CLIENT, SERVICE}),
+    TAG_REACH: frozenset({CLIENT, SERVICE}),
 }
 
 # ---- bounds ------------------------------------------------------------------
@@ -784,6 +831,18 @@ _TOOL_NAME = Field(K_STR, low=1, high=64, pattern=_TOOL_RE)
 _CODE = Field(K_STR, low=1, high=32, pattern=_CODE_RE)
 # A session field the service fills before the id has resolved: may be "".
 _SESSION_OR_EMPTY = Field(K_STR, high=ID_MAX, pattern=re.compile(f"(?:{_ID_RE.pattern})?"))
+
+# Client reach. A stream is named by an integer both peers put in the binary
+# header's `stream`. A route is an IPv4 network as `a.b.c.d/n`: the table
+# bounds its length only, since a server drops the entries of an offer it
+# cannot use and keeps the rest. A `reach.open` names its `tcp` destination
+# by a literal IPv4 address, never a name.
+_STREAM = _i(1, U32_MAX)
+REACH_ROUTE_MAX = 18
+REACH_HOST_MAX = 15
+_REACH_ROUTES = Field(K_LIST, high=REACH_ROUTES_MAX, item=_s(REACH_ROUTE_MAX))
+_REACH_HOST = Field(K_STR, high=REACH_HOST_MAX, pattern=re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}"))
+_REACH_ARGV = Field(K_LIST, low=1, high=REACH_ARGV_MAX, item=_s(REACH_ARG_MAX))
 
 # Git over the API (§3.23, D33). A builder is named by its Python name in
 # gitops' registry; its args are a bounded JSON object the service hands
@@ -1259,6 +1318,10 @@ _TABLE: tuple[MessageType, ...] = (
                 "worktree_name": _s(ID_MAX),
                 "sandbox": _BOOL,
                 "sandbox_box": _ID,
+                # Launch the session able to route to a client's network
+                # (the `reach` family): absent, the service decides (its
+                # setting for a new session, what it recorded for a resume).
+                "reach": _BOOL,
                 # The rest of what an agent's `Session` is built from
                 # (PR-1.12a, §3.19): the session forked, a --continue of
                 # the newest conversation in `cwd` (`continue_recent`: the
@@ -2925,6 +2988,89 @@ _TABLE: tuple[MessageType, ...] = (
             reply={"path": _req(_PATH)},
         ),
     ),
+    # -- client reach
+    MessageType(
+        "reach.offer",
+        "What this client will serve for a session: its network, its machine.",
+        family=CAP_REACH, level=3,
+        event=_event(
+            CLIENT,
+            {
+                "pty": _req(_PTY),
+                "net": _req(_BOOL),
+                "routes": _REACH_ROUTES,
+                "exec": _req(_BOOL),
+            },
+        ),
+    ),
+    MessageType(
+        "reach",
+        "A session's client access: whether it can route, who serves it, what is open.",
+        family=CAP_REACH, level=3,
+        event=_event(
+            SERVICE,
+            {
+                "pty": _req(_PTY),
+                "session": _ID,
+                # Whether the session was launched able to route, and when
+                # not, why: "" (it is), "off", "unavailable" or "failed".
+                "ready": _BOOL,
+                "reason": _SHORT,
+                # Whether a client serves each kind now, the serving
+                # client's `device` (the network's when both are served)
+                # and the subnets the network's serving client offered.
+                "net": _BOOL,
+                "exec": _BOOL,
+                "device": _HOST,
+                "routes": _REACH_ROUTES,
+                # Live streams, and how many of them are commands.
+                "streams": _COUNT,
+                "commands": _COUNT,
+            },
+        ),
+    ),
+    MessageType(
+        "reach.restart",
+        "Exit a session and resume it able (or no longer able) to route to a client's network.",
+        family=CAP_REACH, level=3,
+        request=_request({"pty": _req(_PTY), "ready": _req(_BOOL)}),
+    ),
+    MessageType(
+        "reach.open",
+        "Dial this address, or run this command, and join it to the stream.",
+        family=CAP_REACH, level=3,
+        event=_event(
+            SERVICE,
+            {
+                "stream": _req(_STREAM),
+                "pty": _req(_PTY),
+                "kind": _req(Field(K_STR, choices=REACH_KINDS, high=8)),
+                # A `tcp` stream's destination.
+                "host": _REACH_HOST,
+                "port": _i(1, 65535),
+                # An `exec` stream's command.
+                "argv": _REACH_ARGV,
+            },
+        ),
+    ),
+    MessageType(
+        "reach.result",
+        "The client's answer to a stream.",
+        family=CAP_REACH, level=3,
+        event=_event(CLIENT, {"stream": _req(_STREAM), "ok": _req(_BOOL), "reason": _SHORT}),
+    ),
+    MessageType(
+        "reach.credit",
+        "The receiver took this many bytes.",
+        family=CAP_REACH, level=3,
+        event=_event(EITHER, {"stream": _req(_STREAM), "bytes": _req(_i(1, U32_MAX))}),
+    ),
+    MessageType(
+        "reach.close",
+        "The stream is over.",
+        family=CAP_REACH, level=3,
+        event=_event(EITHER, {"stream": _req(_STREAM), "reason": _SHORT, "code": _i(0, U8_MAX)}),
+    ),
     # -- the service itself (§3.10)
     MessageType(
         "service.restart",
@@ -2983,6 +3129,10 @@ _TABLE: tuple[MessageType, ...] = (
                 # what a client abbreviates the service's paths with and
                 # where a shell row with no cwd starts (PR-3.0 item 3).
                 "home": _PATH,
+                # Whether a session can be launched able to route to a
+                # client's network on this machine (the `reach` family):
+                # "available", or the reason it is not.
+                "reach": _s(ARG_TEXT_MAX),
             }
         ),
     ),
@@ -3149,6 +3299,9 @@ STATE_KEYS: Mapping[str, StateKey] = {
     ),
     "sandbox_project_grants": StateKey("map", True, "Project to the grants its new sessions start with."),
     "sandbox_tools": StateKey("map", True, "Box id to the session tools it is offered. Use `sandbox.tools`."),
+    "reach_sessions": StateKey(
+        "map", False, "Session id to whether it launches able to route to a client's network.",
+    ),
     "project_order": StateKey(
         "list", True, "The projects in sidebar order. `store.move-project` is the way to change it.",
     ),
@@ -3227,6 +3380,10 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     "sandbox_settings_editable": ServiceSetting(
         "boolean", "Let sandboxed sessions write the CLI's settings.",
     ),
+    "reach_new_sessions": ServiceSetting(
+        "boolean", "Start new sessions able to route to a client's network.",
+    ),
+    "reach_exec": ServiceSetting("boolean", "Let a client offer its machine to a session for commands."),
     "attach_prompt_prs": ServiceSetting("boolean", "Attach pull requests a session's first prompt links to."),
     "pr_title_sessions": ServiceSetting("boolean", "Title a session after its newest pull request."),
     "cli_title_sessions": ServiceSetting("boolean", "Show the titles the CLI gives its sessions."),
@@ -3259,6 +3416,7 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
 # What another client may leave out or ignore, and why. The window sends the
 # requests for its own surfaces or its own timing; the rest of a session works
 # without them, and tests/test_api_reference.py pins the ones it never sends.
+_REACH_OPTIONAL = "Only for a client that offers its network or its machine."
 OPTIONAL_TYPES: Mapping[str, str] = {
     "composer": "Asks a client with a composer for something. Without one, ignore it.",
     "shells": "About shells beside a session. A client that opens none can ignore it.",
@@ -3288,6 +3446,13 @@ OPTIONAL_TYPES: Mapping[str, str] = {
     "baseline.absorb": "No Collins client sends this; only the test suite does.",
     "baseline.cmdlines": "No Collins client sends this; only the test suite does.",
     "sandbox.forget": "No Collins client sends this. `store.forget` already does it.",
+    "reach.offer": _REACH_OPTIONAL,
+    "reach": _REACH_OPTIONAL,
+    "reach.restart": _REACH_OPTIONAL,
+    "reach.open": _REACH_OPTIONAL,
+    "reach.result": _REACH_OPTIONAL,
+    "reach.credit": _REACH_OPTIONAL,
+    "reach.close": _REACH_OPTIONAL,
 }
 
 # What a server must serve: `OPTIONAL_TYPES` above is the client's reading of
@@ -3307,6 +3472,7 @@ SPAWN_CORE_FIELDS: tuple[str, ...] = (
     "provider",
 )
 SPAWN_SANDBOX_FIELDS: tuple[str, ...] = ("sandbox", "sandbox_box", "sandbox_plan")
+SPAWN_REACH_FIELDS: tuple[str, ...] = ("reach",)
 
 
 def _codes(names: tuple[str, ...]) -> str:
@@ -3354,7 +3520,8 @@ CONFORMANCE_LEVELS: Mapping[int, Conformance] = {
             "`worktree_name` beside it, a false `sandbox`) is accepted and ignored.",
             "`spawn`: a server refuses `refused`, with a `msgid` saying why, only a value that asks for a "
             "feature it lacks: `sandbox: true`, `sandbox_box` or `sandbox_plan` without `sandbox`; `history` "
-            "or `ordinal` without `shells`; `worktree: true`, a non-empty `add_dirs`, `fork`, "
+            "or `ordinal` without `shells`; `reach: true` without `reach`; `worktree: true`, a non-empty "
+            "`add_dirs`, `fork`, "
             "`continue_recent` or another optional field when it can't honour them.",
             "`close`: the modes `exit` and `kill`.",
             "`store.flags`: `status` and `unread`.",
@@ -3538,6 +3705,22 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "lookup_empty",
             "ledger_armed",
         ),
+    ),
+    CAP_REACH: Conformance(
+        "Client reach",
+        "A session reaching a network of one of its clients, or running a command on that client's "
+        "machine, over streams the server opens to the client. The rules are in "
+        "[Client reach](./sessions#client-reach).",
+        (
+            f"`spawn`: the field {_codes(SPAWN_REACH_FIELDS)}. A server that cannot launch the session "
+            "that way launches it plainly and says so in the `reach` event.",
+            "The `reach` channel: a hello with `channel: \"reach\"`, which carries `reach.open`, "
+            "`reach.result`, `reach.credit`, `reach.close` and the `0x05` frames, and nothing else.",
+            "`reach-exec` in `caps`: this server may open `exec` streams. It names no family; a server "
+            "that leaves it out opens only `tcp` ones.",
+        ),
+        state_keys=("reach_sessions",),
+        status_fields=("reach",),
     ),
     CAP_DEBUG: Conformance(
         "The debug probe",
@@ -3958,7 +4141,7 @@ def validate(message: object, sender: str) -> Message | Refusal:
         return Refusal(
             request_id, ERROR_INVALID, "{type} is an event and takes no id", {"type": name}
         )
-    if shape.sender != sender:
+    if shape.sender not in (sender, EITHER):
         return Refusal(
             request_id,
             ERROR_DIRECTION,
@@ -4308,4 +4491,12 @@ def check_frame(header: Header, sender: str) -> Refusal | None:
         )
     if header.stream == 0 and header.tag in (TAG_OUTPUT, TAG_INPUT):
         return Refusal(None, ERROR_INVALID, "Frame tag {tag} needs a pty", {"tag": header.tag})
+    if header.tag == TAG_REACH:
+        if header.stream == 0:
+            return Refusal(None, ERROR_INVALID, "Frame tag {tag} needs a stream", {"tag": header.tag})
+        if sender == SERVICE and header.flags & FLAG_REACH_ERR:
+            # Only a command's stderr is marked, and a command runs on the client.
+            return Refusal(
+                None, ERROR_INVALID, "Frame tag {tag} has a flag only the client sets", {"tag": header.tag}
+            )
     return None

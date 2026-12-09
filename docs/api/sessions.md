@@ -49,6 +49,12 @@ service, the GPL modules' docstrings and comments, the author's memory
 notes and the repository's skills, and the runs that were prose were
 reworded (2026-11-01); the runs that remain are field names, glyph lists
 and commonplace phrases.
+The section "Client reach" was added later (2026-12-08) from the wire
+section of the client-reach design, used as a source of facts only, by
+the author of the service's relay for that family, who had that relay and
+the service's API server and core open: the section states what crosses
+the wire and what each end owes the other, and its one informative
+paragraph labels what is Collins' own.
 -->
 
 # Session facts
@@ -66,6 +72,10 @@ measured, so that an implementer can build a reading of their own without
 reading Collins' code. The
 [appendix](#appendix-claude-code-as-observed) collects the facts about
 Claude Code itself that such a reading rides on.
+
+One section stands apart from the facts: [Client reach](#client-reach) is
+the contract of the `reach` family, by which a client lends a session its
+network or its machine.
 
 The companion page, [the terminal contract](./terminal), says what a server does to
 a pty's byte stream; this one says what it reads off the session. The split
@@ -628,6 +638,207 @@ order are the server's own state, not the transcript's; `busy` and
 `unread` are the session's; `running` is the pty's. The directory is
 watched, so a row appears when the CLI writes the file, and a client can
 ask for a rescan.
+
+## Client reach
+
+A session runs on the server's machine and reaches what that machine
+reaches. With the `reach` family a client can lend a session two things of
+its own. Its **network**: the session's TCP connections to subnets the
+client names are handed to the client and dialled from there. And its
+**machine**: the session runs a command on the client. Both travel as
+*streams* the server opens to the client, one stream per connection or
+command. Nothing is opened to a client that has not offered it, and what a
+client offers it offers per session.
+
+This section is the family's whole contract and is normative for both ends.
+The [message reference](./messages#client-reach) gives each message's fields
+and bounds, and its [numbers table](./messages#numbers) every limit named
+here (`REACH_WINDOW` and the rest). The words MUST and MAY are meant.
+
+Reach is a session's: the pty it speaks of is the agent's own. A panel
+shell has none; a server sends no `reach` event for one and ignores an
+offer that names one.
+
+### The reach channel
+
+Streams have a connection to themselves. A client that offers anything
+opens a third WebSocket beside its primary and its sync channel, with the
+same `client_id` and `channel: "reach"` in its hello. The hello is refused
+`sequence` when the client has no primary, and a second reach channel
+replaces the first, whose streams end with it.
+
+The channel carries `reach.open`, `reach.result`, `reach.credit`,
+`reach.close` and the `0x05` binary frames, each way, and nothing else.
+That keeps a stream's events and its bytes in one order, and keeps a long
+transfer from standing in front of terminal output on the primary. A
+server drops one of those events or a `0x05` frame that reaches it on
+another connection, refuses any request made on the reach channel
+(`sequence`), and drops whatever else arrives there. `reach.offer` and the
+`reach` event belong to the primary, and `reach.restart` is a request like
+any other.
+
+A client opens the channel before the first offer in which `net` or `exec`
+is true, and keeps it for as long as it keeps the primary.
+
+### The rules
+
+1. **Offers.** A `reach.offer` says what one client will serve for one pty:
+   its network (`net`, with the subnets in `routes`) and its machine
+   (`exec`). It stands for that client connection and that pty alone, and
+   it replaces the offer the client made for the pty before. Until a
+   client has said otherwise its offer is `net: false, exec: false`. An
+   offer is forgotten when the client detaches from the pty and when its
+   primary closes; a client sends its offer after it attaches, and a
+   server MAY ignore one that came earlier. `routes` lists IPv4 networks
+   written `a.b.c.d/n`. A server discards an entry it cannot parse, one
+   with a bit set beyond its prefix, and one that shares any address with
+   `0.0.0.0/8`, `127.0.0.0/8` or `224.0.0.0/3`, and goes on with the
+   others. No offer can therefore hand a session a client's loopback.
+
+2. **The serving client.** For each of the two kinds a pty has at most one
+   serving client. It is the pty's active client when that client's offer
+   includes the kind. Failing that, it is whichever attached client most
+   recently made an offer including the kind. Failing that, there is none.
+   A stream belongs for its whole life to the client it was opened to:
+   when the serving client changes, the streams already open do not move,
+   and only streams opened afterwards go to the new one.
+
+3. **What a server may ask.** A server sends `reach.open` to the kind's
+   serving client and to nobody else. For `tcp`, `host` is a literal IPv4
+   address, never a name, and it lies inside the `routes` that client
+   offered. `exec` is asked only by a server whose hello lists
+   `reach-exec`. A server keeps at most `REACH_STREAMS_MAX` streams open
+   on one pty, of which at most `REACH_EXEC_MAX` are commands.
+
+4. **The answer.** The client replies to each `reach.open` with one
+   `reach.result` carrying the same `stream`, and has `REACH_DIAL_S`
+   seconds to do it. `ok: true` opens the stream. `ok: false` refuses it,
+   with a `reason` from this list: `disabled` (the client is not offering
+   this), `policy` (the destination or the command is outside what it
+   offered), `refused` and `unreachable` (the dial failed that way),
+   `timeout`, `limit` (too many of its own) and `error`. A server reads a
+   reason it does not know as `error`. When the time runs out with no
+   answer the server takes the stream as refused and tells the client so
+   with `reach.close {reason: "timeout"}`.
+
+5. **Bytes.** Once a stream is open each side sends its bytes as `0x05`
+   frames on the reach channel. The header's `stream` names the stream,
+   and `offset` is how many payload bytes that side had sent on the stream
+   before the frame. One frame carries no more than `REACH_FRAME_MAX`
+   payload bytes. The receiver does nothing with `offset`: it is there for
+   a reader of a trace. A frame naming a stream the receiver does not
+   know, or one that has ended, is discarded without a word.
+
+6. **Flow control.** Each direction of each stream has a window. A sender
+   MUST NOT have more than `REACH_WINDOW` payload bytes outstanding, that
+   is, sent and not yet covered by a `reach.credit` from the other side.
+   The receiver credits bytes once it has passed them on (written them to
+   the socket or the pipe they were for), and MUST do so no later than the
+   moment a quarter of the window is owed. A credit never lifts a sender's
+   allowance above the window. A frame that overruns the window ends the
+   stream with `reason: "window"`.
+
+7. **Half-closing.** A frame with flag `0x02` (its payload may be empty)
+   is its sender's last on the stream: the other direction stays open. On
+   a `tcp` stream the receiver shuts down the write side of its socket.
+   On an `exec` stream the flag from the server closes the command's
+   standard input, and from the client says the command's output is at an
+   end. Flag `0x01` marks a payload as the command's standard error; only
+   a client sets it and only on an `exec` stream, and a frame carrying it
+   anywhere else is discarded. A side that receives bytes on a stream
+   after that stream's last frame MAY end the stream (`error`).
+
+8. **Closing.** `reach.close` ends a stream in both directions, whichever
+   side sends it, and sending or receiving it again for the same stream
+   changes nothing. On a `tcp` stream the side that receives it closes its
+   socket. On an `exec` stream a close from the server ends the command;
+   the client, once the command has exited, closes with `reason: "exit"`
+   and `code`, the exit status or 128 plus the number of the signal that
+   killed it. Until then a command's stream stays open, both directions'
+   last frames notwithstanding. The reasons a close may carry: `eof` (both
+   directions finished), `reset`, `exit`, `offer`, `detach`, `gone`, `pty`,
+   `limit`, `window`, `timeout` and `error`. A close that arrives before
+   the answer to `reach.open` counts as a refusal.
+
+9. **When the server ends streams itself.** A client's streams on a pty
+   end when a new offer from it leaves their kind out, or for a
+   connection leaves its address outside the new `routes` (`offer`
+   either way), when it detaches from the pty (`detach`) and when the pty
+   exits (`pty`). All of
+   a client's streams end when its primary or its reach channel closes;
+   the reason is `gone` and no event is sent, there being no connection to
+   send it on in order. A reach channel that closes while the primary
+   stays leaves the client's offers standing, for the channel it opens
+   next. An offer whose `routes` still hold a connection's address
+   leaves that connection alone.
+
+10. **The `reach` event.** A server sends every client attached to a
+    session's pty the event `reach`: complete when the client attaches,
+    and again whenever one of its fields moves. Moves of the two counts
+    alone, `streams` (the pty's open streams) and `commands` (those that
+    are commands), are batched: no more than one such event per pty every
+    500 ms. `ready` says the session was launched able to route to a
+    client's network. `reason` says why not: `off` (it was not asked to),
+    `unavailable` (it was asked to and this server could not), `failed`
+    (it was launched so and the routing broke), and the empty string
+    beside `ready: true`. `net` and `exec` say whether a serving client
+    exists for the kind, `routes` what the `net` one offered after the
+    server's discards, and `device` that client's hello `device` (the
+    `net` one's when the two kinds are served by different clients).
+    `session` names the session once it has an id.
+
+11. **Restarting into it.** A session's network is decided when its CLI
+    starts, so an existing session changes by restarting. `reach.restart`
+    exits the session's CLI and resumes the same session in the same pty,
+    able to route when `ready` is true and plainly when it is false, and
+    the server remembers the choice for the session's later resumes. It is
+    refused `refused` when the session cannot be restarted (it is a fork,
+    a restart is already under way, or it has no id yet), and when
+    `ready: true` is asked of a server whose `service.status` field `reach`
+    is anything but `available`. A pty that is gone is `gone`.
+
+12. **The client's duty.** A client is the one place its own network and
+    machine are guarded, and MUST guard them without regard to what a
+    server asks. It MUST dial only addresses inside the subnets it
+    offered, and MUST run a command only for a pty whose offer from it
+    says `exec`. It MUST check both again at every `reach.open` (against
+    what it is offering at that moment, not what it once offered) and
+    answer `policy` or `disabled` otherwise. It MUST show the person at
+    its screen that either is on, for as long as it is on. And when its
+    connection to the server drops it MUST end everything: close every
+    socket it dialled and end every command it ran.
+
+### Launching a session that can route
+
+Whether a session can route is a property of its launch. A `spawn` may say
+`reach: true` or `reach: false`; left out, the server decides (Collins: a
+setting for new sessions, and for a resume what the session was last
+launched with, which the state key `reach_sessions` records). A server
+that cannot launch a session that way does not refuse the spawn: it
+launches it plainly, and the session's `reach` event says
+`ready: false, reason: "unavailable"`.
+
+`service.status` carries `reach`: the word `available` when this server
+can launch such sessions on its machine, and otherwise a sentence saying
+why not, for a person to read. A client decides nothing else from it.
+
+Routing and offers are independent. A session launched able to route
+reaches only the server's own network until a client attaches and offers
+`net`, and goes back to that the moment the serving client is gone. A
+session not launched so can still be served commands, which need no
+routing.
+
+**What an implementation contends with** (informative). The two ends meet
+a slow reader differently. Toward the client a server stops reading the
+session's socket when the window is spent, and resumes on credit; toward
+the session it holds back its credit while the socket it writes to is
+full, so the client stops in turn. Either way the bound on what sits in
+memory per stream is a window each way, not the size of the transfer.
+Collins allows a client two seconds beyond `REACH_DIAL_S` before it calls
+an answer late, so that a dial the client timed out on its side arrives as
+the client's own `timeout` refusal. And it closes a `tcp` stream with
+`eof` itself once both directions have sent their last frame and it has
+written out what it held.
 
 ## A checklist for a server
 

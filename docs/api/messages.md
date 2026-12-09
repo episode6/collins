@@ -43,6 +43,14 @@ This document and the module it is generated from are licensed
 | `JSON_MAX_NODES` | 100,000 | The most values in a free JSON value, all depths together. |
 | `FILE_TEXT_MAX` | 5,242,880 (5 MiB) | The most bytes of a file `fs.read` answers or `fs.write` takes. |
 | `TRANSCRIPT_EXPORT_MAX` | 16,777,216 (16 MiB) | The most characters of a Markdown export. |
+| `REACH_FRAME_MAX` | 65,536 | The most payload bytes one frame of a reach stream carries. |
+| `REACH_WINDOW` | 262,144 | The most payload bytes of a reach stream a sender has unacknowledged, per direction. |
+| `REACH_STREAMS_MAX` | 64 | The most live reach streams of one pty. |
+| `REACH_EXEC_MAX` | 8 | The most of those that are commands. |
+| `REACH_ROUTES_MAX` | 32 | The most subnets one `reach.offer` names. |
+| `REACH_DIAL_S` | 10 | The seconds a client has to answer a `reach.open`. |
+| `REACH_ARGV_MAX` | 256 | The most arguments of a command a `reach.open` carries. |
+| `REACH_ARG_MAX` | 32,768 | The most bytes of UTF-8 of one of those arguments. |
 
 ## Binary frame tags and flags
 
@@ -51,17 +59,20 @@ This document and the module it is generated from are licensed
 | `TAG_OUTPUT` | `0x01` | pty output, service to client; `stream` is the pty |
 | `TAG_INPUT` | `0x02` | pty input, client to service; `stream` is the pty |
 | `TAG_BLOB` | `0x03` | a chunk of a chunked message, either way; `stream` is the message id masked to 32 bits |
+| `TAG_REACH` | `0x05` | a reach stream's bytes, either way, on the reach channel; `stream` is the stream |
 | `FLAG_REDRAW` | `0x01` | output: part of a redraw (not counted, not acked) |
 | `FLAG_REDRAW_END` | `0x02` | output: the redraw's last frame |
+| `FLAG_REACH_ERR` | `0x01` | reach, client to service, a command's stream only: the payload is its stderr |
+| `FLAG_REACH_EOF` | `0x02` | reach: the sender sends no more on this stream; the payload may be empty |
 
 ## Enumerations
 
 - `CAPABILITIES`: The names a service may list in its hello reply's `caps`.  
-  `background`, `composer`, `debug`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `sandbox`, `shells`, `tools`, `usage`
+  `background`, `composer`, `debug`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `sandbox`, `shells`, `tools`, `usage`
 - `ERRORS`: The error codes a refusal carries; a receiver accepts any code-shaped string.  
   `direction`, `failed`, `gone`, `invalid`, `protocol`, `refused`, `sequence`, `stale`, `unknown`
 - `CHANNELS`: A connection's `channel` in its hello.  
-  `primary`, `sync`
+  `primary`, `reach`, `sync`
 - `CHUNKED_FIELDS`: The fields that may travel as blob frames, in the order they are looked for.  
   `stdout`, `text`, `paths`, `entries`, `results`, `names`
 - `CHUNKED_JSON_FIELDS`: The chunked fields that are lists (their JSON is what travels).  
@@ -82,6 +93,8 @@ This document and the module it is generated from are licensed
   `latin-1`, `utf-8`
 - `WATCH_KINDS`: What `fs.watch` watches.  
   `dir`, `file`
+- `REACH_KINDS`: What a reach stream is: a TCP connection the client dials, or a command it runs.  
+  `exec`, `tcp`
 - `FS_STAT_KINDS`: What `fs.stat` finds at a path.  
   `dir`, `file`, `missing`, `other`, `symlink`
 - `FS_ENTRY_KINDS`: What an `fs.list` entry is.  
@@ -130,7 +143,7 @@ Enough to run a Claude Code session in a terminal, with its list row, whether it
 
 - `spawn`: `kind: "agent"` with `cwd`, `session`, `prompt`, `model`, `effort`, `permission_mode`, `cols`, `rows`, `provider`, which every server accepts. An unknown `provider` reads as Claude.
 - `spawn`: a field whose value asks for nothing (an empty `add_dirs`, a false `worktree` with a `worktree_name` beside it, a false `sandbox`) is accepted and ignored.
-- `spawn`: a server refuses `refused`, with a `msgid` saying why, only a value that asks for a feature it lacks: `sandbox: true`, `sandbox_box` or `sandbox_plan` without `sandbox`; `history` or `ordinal` without `shells`; `worktree: true`, a non-empty `add_dirs`, `fork`, `continue_recent` or another optional field when it can't honour them.
+- `spawn`: a server refuses `refused`, with a `msgid` saying why, only a value that asks for a feature it lacks: `sandbox: true`, `sandbox_box` or `sandbox_plan` without `sandbox`; `history` or `ordinal` without `shells`; `reach: true` without `reach`; `worktree: true`, a non-empty `add_dirs`, `fork`, `continue_recent` or another optional field when it can't honour them.
 - `close`: the modes `exit` and `kill`.
 - `store.flags`: `status` and `unread`.
 - `state.set`: as an event, the `settings` key, with the server's defaults; a setting left out reads as the client's default. As a request, a server may refuse every write `refused`.
@@ -279,6 +292,22 @@ What the Collins service does for its own window's timing and its own test suite
 
 **`session` fields:** `fork`, `forked`, `provider`, `options`, `continue_recent`, `resolver_cwd`, `initial_command`, `worktree_launch`, `new_chat_prompt`, `shells_follow_armed`, `closing`, `unstarted`, `lookup_empty`, `ledger_armed`
 
+### Family `reach`: Client reach
+
+A session reaching a network of one of its clients, or running a command on that client's machine, over streams the server opens to the client. The rules are in [Client reach](./sessions#client-reach).
+
+**Message types:** `reach.offer`, `reach`, `reach.restart`, `reach.open`, `reach.result`, `reach.credit`, `reach.close`
+
+**State keys:** `reach_sessions`
+
+**`service.status` fields:** `reach`
+
+**Also:**
+
+- `spawn`: the field `reach`. A server that cannot launch the session that way launches it plainly and says so in the `reach` event.
+- The `reach` channel: a hello with `channel: "reach"`, which carries `reach.open`, `reach.result`, `reach.credit`, `reach.close` and the `0x05` frames, and nothing else.
+- `reach-exec` in `caps`: this server may open `exec` streams. It names no family; a server that leaves it out opens only `tcp` ones.
+
 ### Family `debug`: The debug probe
 
 Collins' own test probe, served only with the service's debug API on. No other client or server should rely on it.
@@ -325,7 +354,7 @@ Family: `core` · Level 0
 | `term.bg` | string, at most 7 characters, matching `#[0-9A-Fa-f]{6}` | optional |
 | `term.scheme` | string, one of `dark`, `light` | optional |
 | `term.palette` | list of exactly 16 items of: string, at most 7 characters, matching `#[0-9A-Fa-f]{6}` | optional |
-| `channel` | string, one of `primary`, `sync` | optional |
+| `channel` | string, one of `primary`, `reach`, `sync` | optional |
 
 **Reply fields (on `ok: true`)**
 
@@ -550,6 +579,7 @@ Family: `core` · Level 1
 | `worktree_name` | string, at most 128 characters | optional |
 | `sandbox` | boolean | optional |
 | `sandbox_box` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | optional |
+| `reach` | boolean | optional |
 | `fork` | boolean | optional |
 | `continue_recent` | boolean | optional |
 | `jsonl_path` | absolute path, at most 4,096 characters, no NUL | optional |
@@ -3526,6 +3556,147 @@ Family: `files` · Level 3
 | --- | --- | --- |
 | `path` | absolute path, at most 4,096 characters, no NUL | required |
 
+## Client reach
+
+### `reach.offer`
+
+What this client will serve for a session: its network, its machine.
+
+Family: `reach` · Level 3
+
+*Optional for another client.* Only for a client that offers its network or its machine.
+
+*Event*, client → service, never answered.
+
+**Event fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `pty` | integer, 1–2^32 − 1 | required |
+| `net` | boolean | required |
+| `routes` | list of at most 32 items of: string, at most 18 characters | optional |
+| `exec` | boolean | required |
+
+### `reach`
+
+A session's client access: whether it can route, who serves it, what is open.
+
+Family: `reach` · Level 3
+
+*Optional for another client.* Only for a client that offers its network or its machine.
+
+*Event*, service → client, never answered.
+
+**Event fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `pty` | integer, 1–2^32 − 1 | required |
+| `session` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | optional |
+| `ready` | boolean | optional |
+| `reason` | string, at most 32 characters | optional |
+| `net` | boolean | optional |
+| `exec` | boolean | optional |
+| `device` | string, at most 255 characters | optional |
+| `routes` | list of at most 32 items of: string, at most 18 characters | optional |
+| `streams` | integer, 0–2^31 − 1 | optional |
+| `commands` | integer, 0–2^31 − 1 | optional |
+
+### `reach.restart`
+
+Exit a session and resume it able (or no longer able) to route to a client's network.
+
+Family: `reach` · Level 3
+
+*Optional for another client.* Only for a client that offers its network or its machine.
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `pty` | integer, 1–2^32 − 1 | required |
+| `ready` | boolean | required |
+
+**Reply fields (on `ok: true`)**
+
+No fields.
+
+### `reach.open`
+
+Dial this address, or run this command, and join it to the stream.
+
+Family: `reach` · Level 3
+
+*Optional for another client.* Only for a client that offers its network or its machine.
+
+*Event*, service → client, never answered.
+
+**Event fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `stream` | integer, 1–2^32 − 1 | required |
+| `pty` | integer, 1–2^32 − 1 | required |
+| `kind` | string, one of `exec`, `tcp` | required |
+| `host` | string, at most 15 characters, matching `(?:[0-9]{1,3}\.){3}[0-9]{1,3}` | optional |
+| `port` | integer, 1–65,535 | optional |
+| `argv` | list of 1–256 items of: string, at most 32,768 characters | optional |
+
+### `reach.result`
+
+The client's answer to a stream.
+
+Family: `reach` · Level 3
+
+*Optional for another client.* Only for a client that offers its network or its machine.
+
+*Event*, client → service, never answered.
+
+**Event fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `stream` | integer, 1–2^32 − 1 | required |
+| `ok` | boolean | required |
+| `reason` | string, at most 32 characters | optional |
+
+### `reach.credit`
+
+The receiver took this many bytes.
+
+Family: `reach` · Level 3
+
+*Optional for another client.* Only for a client that offers its network or its machine.
+
+*Event*, either way, never answered.
+
+**Event fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `stream` | integer, 1–2^32 − 1 | required |
+| `bytes` | integer, 1–2^32 − 1 | required |
+
+### `reach.close`
+
+The stream is over.
+
+Family: `reach` · Level 3
+
+*Optional for another client.* Only for a client that offers its network or its machine.
+
+*Event*, either way, never answered.
+
+**Event fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `stream` | integer, 1–2^32 − 1 | required |
+| `reason` | string, at most 32 characters | optional |
+| `code` | integer, 0–255 | optional |
+
 ## The service itself
 
 ### `service.restart`
@@ -3579,6 +3750,7 @@ No fields.
 | `keeper_held` | integer, 0–2^31 − 1 | optional |
 | `cli` | string, at most 4,096 characters | optional |
 | `home` | absolute path, at most 4,096 characters, no NUL | optional |
+| `reach` | string, at most 4,096 characters | optional |
 
 ### `cli.check`
 
@@ -3670,6 +3842,7 @@ What `state.get` and `state.set` may name. A `map` is a JSON object whose entrie
 | `sandbox_grants` | map | yes | Box id to its directory grants. Use `sandbox.allow` and `sandbox.revoke`. |
 | `sandbox_project_grants` | map | yes | Project to the grants its new sessions start with. |
 | `sandbox_tools` | map | yes | Box id to the session tools it is offered. Use `sandbox.tools`. |
+| `reach_sessions` | map | no | Session id to whether it launches able to route to a client's network. |
 | `project_order` | list | yes | The projects in sidebar order. `store.move-project` is the way to change it. |
 | `virtual_projects` | map | yes | Project name to its folder, for one kept with no sessions. |
 | `expanded_groups` | set | no | Sidebar groups once open. No longer written; a device keeps its own. |
@@ -3707,6 +3880,8 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `sandbox_share_gh` | boolean | Share the GitHub CLI login with sandboxed sessions. |
 | `sandbox_share_ssh` | boolean | Share the ssh agent with sandboxed sessions. |
 | `sandbox_settings_editable` | boolean | Let sandboxed sessions write the CLI's settings. |
+| `reach_new_sessions` | boolean | Start new sessions able to route to a client's network. |
+| `reach_exec` | boolean | Let a client offer its machine to a session for commands. |
 | `attach_prompt_prs` | boolean | Attach pull requests a session's first prompt links to. |
 | `pr_title_sessions` | boolean | Title a session after its newest pull request. |
 | `cli_title_sessions` | boolean | Show the titles the CLI gives its sessions. |

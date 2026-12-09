@@ -103,7 +103,7 @@ GROUP_SETTINGS: dict[str, tuple[str, ...]] = {
                  "archive_worktree", "archive_on_claude_ai", "auto_delete_archived_after",
                  "auto_delete_archived_unit", "cli_title_sessions",
                  "background_status_poll", "progress_termprop", "worktree_new_sessions",
-                 "dock_attachments_when_room"),
+                 "dock_attachments_when_room", "reach_new_sessions", "reach_exec"),
     "sandbox": ("sandbox_new_sessions", "sandbox_bypass_permissions", "sandbox_share_gh",
                 "sandbox_share_ssh", "sandbox_settings_editable",
                 *mcptools.default_sandbox_tool_settings()),
