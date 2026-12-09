@@ -415,15 +415,23 @@ channel's rules; it carries `reach.open`, `reach.result`, `reach.credit`,
 `api/server.py` drops them anywhere else). `service/reach.py`'s
 `ReachRelay` (GTK-free, no Gio, every effect injected, on fakes in
 `tests/test_reach_relay.py`) is the service's whole end: the offers per
-client and agent pty (cleaned: `127.0.0.0/8` and friends never pass), the
-serving client per kind (the active client if it offers, else the most
-recent offer; a live stream never moves), a stream's life with its window
-each way, and the `reach` event. `ServiceCore.reach` is told of every
+client and agent pty (cleaned: `127.0.0.0/8` and friends never pass;
+an offer the table refuses **withdraws**, `offer_unread`, never dropped),
+the serving client per kind (of the attached clients with an offer for
+the kind, an open reach channel and, for `exec`, a hello that listed
+`reach-exec`: the active client if it is one, else the most recent
+offer; a live stream never moves), a stream's life with its window
+each way, and the `reach` event. A stream's session end is a `LocalEnd`,
+whose `close(reason, code)` writes on what it holds after a clean end
+(`CLEAN_CLOSES`: `eof`, `exit`) and drops it after any other.
+`ServiceCore.reach` is told of every
 agent pty's attach, detach, client-gone and exit where the pty table's
-own clean-ups run, and of a role change by `PtyServer`'s `on_role`
-(called at every `pty.active` assignment); a stop and a suspend end
+own clean-ups run, of a role change by `PtyServer`'s `on_role`
+(called at every `pty.active` assignment) and of a sink the pty server
+dropped by itself by its `on_detach`; a stop and a suspend end
 every stream. `reach-exec` in the hello's caps follows the `reach_exec`
-setting. Only the debug API opens a stream so far
+setting, and `SocketClient.reach_exec` keeps what each client was told.
+Only the debug API opens a stream so far
 (`ServiceCore.debug_reach_*` through `debug.sandbox`, target `core`);
 the window's end, the namespace launch that makes a session `ready`, and
 `reach.restart`'s restart come in the PRs after (until then

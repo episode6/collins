@@ -47,7 +47,8 @@ This document and the module it is generated from are licensed
 | `REACH_WINDOW` | 262,144 | The most payload bytes of a reach stream a sender has unacknowledged, per direction. |
 | `REACH_STREAMS_MAX` | 64 | The most live reach streams of one pty. |
 | `REACH_EXEC_MAX` | 8 | The most of those that are commands. |
-| `REACH_ROUTES_MAX` | 32 | The most subnets one `reach.offer` names. |
+| `REACH_ROUTES_MAX` | 32 | The most subnets one `reach.offer` names: a server uses no more. |
+| `REACH_OFFER_LIST_MAX` | 256 | The most entries a `reach.offer`'s `routes` holds, usable or not, before the offer is unreadable. |
 | `REACH_DIAL_S` | 10 | The seconds a client has to answer a `reach.open`. |
 | `REACH_ARGV_MAX` | 256 | The most arguments of a command a `reach.open` carries. |
 | `REACH_ARG_MAX` | 32,768 | The most bytes of UTF-8 of one of those arguments. |
@@ -3574,7 +3575,7 @@ Family: `reach` · Level 3
 | --- | --- | --- |
 | `pty` | integer, 1–2^32 − 1 | required |
 | `net` | boolean | required |
-| `routes` | list of at most 32 items of: string, at most 18 characters | optional |
+| `routes` | list of at most 256 items of: string (at most 4,096 characters), number, boolean or null | optional |
 | `exec` | boolean | required |
 
 ### `reach`

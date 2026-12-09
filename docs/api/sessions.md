@@ -54,7 +54,10 @@ section of the client-reach design, used as a source of facts only, by
 the author of the service's relay for that family, who had that relay and
 the service's API server and core open: the section states what crosses
 the wire and what each end owes the other, and its one informative
-paragraph labels what is Collins' own.
+paragraph labels what is Collins' own. Its rules 1, 2, 3, 8 and 9 were
+amended on 2026-12-09 after a review of that relay (an offer that cannot
+be read, a serving client's reach channel, which client a command is
+asked of, what a close does to bytes still held), by the same author.
 -->
 
 # Session facts
@@ -678,7 +681,9 @@ another connection, refuses any request made on the reach channel
 any other.
 
 A client opens the channel before the first offer in which `net` or `exec`
-is true, and keeps it for as long as it keeps the primary.
+is true, and keeps it for as long as it keeps the primary. A client with
+no reach channel open serves nothing, whatever it has offered (see the
+serving client, below).
 
 ### The rules
 
@@ -690,15 +695,36 @@ is true, and keeps it for as long as it keeps the primary.
    offer is forgotten when the client detaches from the pty and when its
    primary closes; a client sends its offer after it attaches, and a
    server MAY ignore one that came earlier. `routes` lists IPv4 networks
-   written `a.b.c.d/n`. A server discards an entry it cannot parse, one
-   with a bit set beyond its prefix, and one that shares any address with
-   `0.0.0.0/8`, `127.0.0.0/8` or `224.0.0.0/3`, and goes on with the
-   others. No offer can therefore hand a session a client's loopback.
+   written `a.b.c.d/n`, at most `REACH_ROUTES_MAX` of them. A server
+   discards an entry that is not such a network (text it cannot parse, a
+   value that is no text at all), one with a bit set beyond its prefix,
+   and one that shares any address with `0.0.0.0/8`, `127.0.0.0/8` or
+   `224.0.0.0/3`; it goes on with the others, and of those it uses the
+   first `REACH_ROUTES_MAX`. No offer can therefore hand a session a
+   client's loopback. The reference bounds `routes` far more loosely than
+   this (`REACH_OFFER_LIST_MAX` entries of any plain value) for one
+   reason: so that `net` and `exec` are read whatever the list holds.
+   **An offer a server cannot read withdraws.** When a `reach.offer`
+   fails the reference's bounds all the same (a switch missing or not a
+   boolean, a list past that bound), the server MUST NOT leave the
+   client's earlier offer standing: it treats the message as
+   `net: false, exec: false` for the pty it names, and for every pty the
+   client has offered when the pty cannot be read either. A client that
+   meant to stop serving is never kept serving by a message that did not
+   parse.
 
 2. **The serving client.** For each of the two kinds a pty has at most one
-   serving client. It is the pty's active client when that client's offer
-   includes the kind. Failing that, it is whichever attached client most
-   recently made an offer including the kind. Failing that, there is none.
+   serving client. A client *can serve* a kind when it is attached to the
+   pty, its offer includes the kind, and its reach channel is open; for
+   `exec` its own hello must also have listed `reach-exec` (see what a
+   server may ask, next). The
+   serving client is the pty's active client when that client can serve
+   the kind. Failing that, it is whichever client that can serve it made
+   its offer most recently (offers are ranked by when they were made,
+   not by when their client attached). Failing that, there is none. So
+   an active client whose reach channel is down does not stand in the
+   way of another client that offered, and it serves again, for later
+   streams, when its channel is back.
    A stream belongs for its whole life to the client it was opened to:
    when the serving client changes, the streams already open do not move,
    and only streams opened afterwards go to the new one.
@@ -706,9 +732,15 @@ is true, and keeps it for as long as it keeps the primary.
 3. **What a server may ask.** A server sends `reach.open` to the kind's
    serving client and to nobody else. For `tcp`, `host` is a literal IPv4
    address, never a name, and it lies inside the `routes` that client
-   offered. `exec` is asked only by a server whose hello lists
-   `reach-exec`. A server keeps at most `REACH_STREAMS_MAX` streams open
-   on one pty, of which at most `REACH_EXEC_MAX` are commands.
+   offered. `exec` is asked only of a client whose own hello, on its
+   primary, listed `reach-exec`: a server that starts allowing commands
+   later asks nothing of the clients it had told otherwise, until they
+   say hello again, and it lists `reach-exec` in a client's later
+   channels' hellos only if that client's primary hello had it. A
+   command's `reach.open` fits one frame with its whole `argv`; a server
+   does not ask for one that would not. A server keeps at most
+   `REACH_STREAMS_MAX` streams open on one pty, of which at most
+   `REACH_EXEC_MAX` are commands.
 
 4. **The answer.** The client replies to each `reach.open` with one
    `reach.result` carrying the same `stream`, and has `REACH_DIAL_S`
@@ -750,8 +782,17 @@ is true, and keeps it for as long as it keeps the primary.
 
 8. **Closing.** `reach.close` ends a stream in both directions, whichever
    side sends it, and sending or receiving it again for the same stream
-   changes nothing. On a `tcp` stream the side that receives it closes its
-   socket. On an `exec` stream a close from the server ends the command;
+   changes nothing. What the receiver does with stream bytes it has
+   taken and not yet passed on depends on the reason. After `eof` or
+   `exit`, the two clean ends, it MUST first write out what it already
+   holds for the stream, and only then close: the sender of a clean
+   close waited for its own side to drain, not for the receiver's, and
+   up to a window of the stream's last bytes may still sit with the
+   receiver. After any other reason it abandons what it holds and closes
+   at once. Either way it sends nothing more on the stream and dials or
+   runs nothing more for it. On a `tcp` stream the side that receives a
+   close closes its socket, after that flush when the reason is `eof`.
+   On an `exec` stream a close from the server ends the command;
    the client, once the command has exited, closes with `reason: "exit"`
    and `code`, the exit status or 128 plus the number of the signal that
    killed it. Until then a command's stream stays open, both directions'
@@ -764,13 +805,15 @@ is true, and keeps it for as long as it keeps the primary.
    end when a new offer from it leaves their kind out, or for a
    connection leaves its address outside the new `routes` (`offer`
    either way), when it detaches from the pty (`detach`) and when the pty
-   exits (`pty`). All of
+   exits (`pty`). A server that detaches a client from a pty by itself
+   ends them as it would for the client's own detach. All of
    a client's streams end when its primary or its reach channel closes;
    the reason is `gone` and no event is sent, there being no connection to
    send it on in order. A reach channel that closes while the primary
    stays leaves the client's offers standing, for the channel it opens
-   next. An offer whose `routes` still hold a connection's address
-   leaves that connection alone.
+   next: until it opens one the client serves nothing, and the
+   `reach` event says so. An offer whose `routes` still hold a
+   connection's address leaves that connection alone.
 
 10. **The `reach` event.** A server sends every client attached to a
     session's pty the event `reach`: complete when the client attaches,
@@ -838,7 +881,13 @@ Collins allows a client two seconds beyond `REACH_DIAL_S` before it calls
 an answer late, so that a dial the client timed out on its side arrives as
 the client's own `timeout` refusal. And it closes a `tcp` stream with
 `eof` itself once both directions have sent their last frame and it has
-written out what it held.
+written out what it held; the client that receives that close may still
+hold bytes the server sent it, which is why the closing rule has it
+write them out before it closes its socket. On the other side Collins hands each
+close's reason to the session's end of the stream, which writes on
+what it holds after `eof` and `exit` (a command's last output reaches
+the session before its exit status does) and drops it after anything
+else.
 
 ## A checklist for a server
 

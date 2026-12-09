@@ -15,20 +15,23 @@ end is a `LocalEnd`: a connection the session's forwarder accepted, or the
 command helper's socket. `ReachRelay` joins the two and is all the policy
 the service has:
 
-- **who serves** a pty, per kind (`tcp`, `exec`): the pty's active client
-  when its offer says the kind, else the attached client whose offer
-  saying it is the most recent, else nobody. A stream stays with the
-  client it was opened to; a change of serving client moves only later
-  streams.
+- **who serves** a pty, per kind (`tcp`, `exec`): of the attached clients
+  that can serve it (an offer saying the kind, a reach channel open now,
+  and for `exec` a hello that listed `reach-exec`), the pty's active
+  client when it is one of them, else the one whose offer is the most
+  recent, else nobody. A stream stays with the client it was opened to;
+  a change of serving client moves only later streams.
 - **what may be asked**: a `tcp` stream only to an address inside the
   serving client's offered routes; an `exec` stream only while the
-  service's own switch allows commands. The client checks both again at
-  its end, and its check is the one that counts: the service can switch
-  nothing on.
+  service's own switch allows commands, and only of a client that was
+  told so in its hello. The client checks both again at its end, and its
+  check is the one that counts: the service can switch nothing on.
 - **when a stream ends**: on either end's close, when the client's offer
   stops saying the stream's kind, when the client detaches from the pty,
   when either of its connections closes, when the pty exits, and when a
-  frame breaks the window.
+  frame breaks the window. Only a clean end (`CLEAN_CLOSES`: both halves
+  finished, a command exited) lets a `LocalEnd` write on what it still
+  holds; every other end drops it.
 - **flow control**: each direction has a window of
   `protocol.REACH_WINDOW` bytes, given back by `reach.credit`. The relay
   stops reading a `LocalEnd` (`pause`) while the client's window is full,
@@ -70,6 +73,10 @@ REFUSALS = frozenset({"disabled", "policy", "refused", "unreachable", "timeout",
 CLOSE_REASONS = frozenset(
     {"eof", "reset", "exit", "offer", "detach", "gone", "pty", "limit", "window", "timeout", "error"}
 )
+# The ends after which what an end still holds is written on before it
+# closes: both directions finished (`eof`), or a command exited (`exit`).
+# Every other reason is an abort, and what is held is dropped.
+CLEAN_CLOSES = frozenset({"eof", "exit"})
 # Why a session cannot route (`reach`'s `reason` while `ready` is false).
 REASON_OFF = "off"
 REASON_UNAVAILABLE = "unavailable"
@@ -126,9 +133,19 @@ class LocalEnd(Protocol):
         """The client will send no more: shut the write side once what is
         queued has been written."""
 
-    def close(self, code: int | None = None) -> None:
-        """The stream is over; *code* is a command's exit status when the
-        client reported one."""
+    def close(self, reason: str, code: int | None = None) -> None:
+        """The stream is over, for *reason* (one of `CLOSE_REASONS`);
+        *code* is a command's exit status when the client reported one.
+
+        After a clean end (*reason* in `CLEAN_CLOSES`: `eof`, `exit`) the
+        end first writes on every byte it was handed and still holds
+        (`queued`), and only then closes (handing a command's *code* on
+        after its output): a command's last output and a connection's last
+        bytes arrive. That flush is the end's own to bound; the relay has
+        forgotten the stream and calls nothing more. After any other
+        reason the end drops what it holds and closes at once: an offer
+        taken back, a detach, a client or a pty gone are over now, not
+        when a slow reader has caught up."""
 
     def pause(self) -> None:
         """Stop reading the session's side (the client's window is full)."""
@@ -231,7 +248,11 @@ class ReachRelay:
     *exec_allowed()* is the service's switch for commands. *timeout_add(ms,
     callback)* runs *callback* once after *ms* and returns what
     *source_remove* cancels it with. *session_id(pty_id)* is the session a
-    pty runs, or None.
+    pty runs, or None. *has_reach(client)* says whether a client's reach
+    channel is open now (a client without one serves nothing), and
+    *exec_told(client)* whether its hello listed `reach-exec` (a client
+    told that this server opens no command is asked for none); left out,
+    each answers yes.
     """
 
     def __init__(
@@ -247,6 +268,8 @@ class ReachRelay:
         source_remove: Callable[[object], None],
         clock: Callable[[], float] = time.monotonic,
         session_id: Callable[[int], str | None] | None = None,
+        has_reach: Callable[[object], bool] | None = None,
+        exec_told: Callable[[object], bool] | None = None,
     ) -> None:
         self._attached_clients = attached_clients
         self._active_client = active_client
@@ -258,6 +281,8 @@ class ReachRelay:
         self._source_remove = source_remove
         self._clock = clock
         self._session_id = session_id
+        self._has_reach = has_reach
+        self._exec_told = exec_told
         # client -> {pty -> its offer}. A client is keyed by identity.
         self._offers: dict[object, dict[int, _Offer]] = {}
         self._offer_seq = 0
@@ -302,6 +327,22 @@ class ReachRelay:
                 self._end(stream, "offer")
         self._refresh(pty_id)
 
+    def offer_unread(self, client: object, pty_id: int | None = None) -> None:
+        """A `reach.offer` from *client* that could not be read (the table
+        refused it): it withdraws. What a client meant by a message nobody
+        can read is not known, and the one reading that never leaves a
+        client serving what it tried to take back is "nothing": its offer
+        for *pty_id* becomes `net: false, exec: false`, and when the pty
+        could not be read either (None), every offer it has does."""
+        mine = self._offers.get(client, {})
+        for pty in [pty_id] if pty_id is not None else list(mine):
+            if pty in mine or self._streams_of(client=client, pty_id=pty):
+                log.warning(
+                    "reach: an offer from %s that cannot be read withdraws its offer for pty %s",
+                    _device(client), pty,
+                )  # fmt: skip
+                self.offer(client, pty, False, [], False)
+
     def result(self, client: object, stream: int, ok: bool, reason: str | None = None) -> None:
         """A client's `reach.result`: its answer to a `reach.open`."""
         entry = self._streams.get(stream)
@@ -332,7 +373,10 @@ class ReachRelay:
 
     def close(self, client: object, stream: int, reason: str | None = None, code: int | None = None) -> None:
         """A client's `reach.close`: the stream is over in both directions.
-        A second one finds no stream and is dropped."""
+        A second one finds no stream and is dropped. The session's end is
+        told the reason: after `eof` or `exit` it writes on what the client
+        sent before the close (a command's last output), after any other
+        it drops it."""
         entry = self._streams.get(stream)
         if entry is None or entry.client is not client:
             return
@@ -437,7 +481,8 @@ class ReachRelay:
 
     def client_attached(self, client: object, pty_id: int) -> None:
         """*client* attached to *pty_id*: it is sent the `reach` event
-        whole, and an offer it made before attaching counts from now."""
+        whole, and an offer it made before attaching takes effect now
+        (ranked among the offers by when it was made, not by this attach)."""
         if not self._refresh(pty_id):
             self._send_primary(client, self.snapshot(pty_id))
 
@@ -461,9 +506,17 @@ class ReachRelay:
         ptys = {stream.pty for stream in self._streams_of(client=client)}
         for stream in self._streams_of(client=client):
             self._end(stream, "gone", tell_client=False)
-        if offers:
-            ptys.update(self._offers.pop(client, {}))
+        # (With its offers kept, each pty it offered is picked for again
+        # all the same: a client with no reach channel serves nothing.)
+        ptys.update(self._offers.pop(client, {}) if offers else self._offers.get(client, {}))
         for pty_id in ptys:
+            self._refresh(pty_id)
+
+    def channel_opened(self, client: object) -> None:
+        """*client* opened its reach channel: the offers it has count
+        again, so who serves each pty it offered is picked again and
+        announced."""
+        for pty_id in list(self._offers.get(client, {})):
             self._refresh(pty_id)
 
     def pty_exited(self, pty_id: int) -> None:
@@ -547,14 +600,21 @@ class ReachRelay:
     # ---- who serves --------------------------------------------------------
 
     def _serving(self, pty_id: int, kind: str) -> object | None:
-        """The client serving *kind* for *pty_id* now: the active client
-        when its offer says the kind, else the attached client whose offer
-        saying it is the most recent, else None."""
+        """The client serving *kind* for *pty_id* now. Of the attached
+        clients that can (an offer saying the kind, a reach channel open
+        now, and for a command a hello that listed `reach-exec`): the
+        active client when it is one, else the one whose offer is the most
+        recent, else None."""
         candidates = []
         for client in self._attached_clients(pty_id):
             offer = self._offers.get(client, {}).get(pty_id)
-            if offer is not None and offer.says(kind):
-                candidates.append((offer.at, client))
+            if offer is None or not offer.says(kind):
+                continue
+            if self._has_reach is not None and not self._has_reach(client):
+                continue
+            if kind == EXEC and self._exec_told is not None and not self._exec_told(client):
+                continue
+            candidates.append((offer.at, client))
         if not candidates:
             return None
         active = self._active_client(pty_id)
@@ -649,6 +709,13 @@ class ReachRelay:
         if isinstance(verdict, protocol.Refusal):
             log.error("reach: a reach.open the table refuses (%s): pty %s %s", verdict.msgid, pty_id, kind)
             return self._refuse(local, pty_id, kind, dest, client, "error")
+        try:
+            # Each argument fits and the whole may still not: a command is
+            # asked in one frame or not at all.
+            protocol.encode(event)
+        except ValueError:
+            log.error("reach: a reach.open that fits no frame: pty %s %s", pty_id, kind)
+            return self._refuse(local, pty_id, kind, dest, client, "error")
         stream.opened_at = self._clock()
         self._streams[stream.id] = stream
         local.on_data = lambda data: self._local_data(stream, data)
@@ -687,7 +754,9 @@ class ReachRelay:
     ) -> None:
         """The one way a stream ends: forgotten first (so ending twice does
         nothing), then `reach.close` to its client, its `LocalEnd` refused
-        (never opened) or closed, its timer removed, the count announced."""
+        (never opened) or closed with the reason (which says whether it
+        writes on what it holds, `CLEAN_CLOSES`), its timer removed, the
+        count announced."""
         if self._streams.get(stream.id) is not stream:
             return
         del self._streams[stream.id]
@@ -703,7 +772,7 @@ class ReachRelay:
             if stream.state == "asked":
                 self._guard(local.refuse, reason if reason in REFUSALS else "disabled")
             else:
-                self._guard(local.close, code)
+                self._guard(local.close, reason, code)
         log.info(
             "reach: stream %s ended: pty %s %s %s by %s: %s after %.1f s, %d bytes out, %d in",
             stream.id, stream.pty, stream.kind, stream.dest, _device(stream.client), reason,
@@ -862,7 +931,7 @@ class BufferEnd:
         self.on_closed = None
         self.on_drained = None
         self.state = "asked"  # -> "open" -> "closed", or "refused"
-        self.reason = ""
+        self.reason = ""  # why it was refused, or why it closed
         self.code: int | None = None
         self.out = bytearray()
         self.err = bytearray()
@@ -882,8 +951,11 @@ class BufferEnd:
     def eof(self) -> None:
         self.eof_seen = True
 
-    def close(self, code: int | None = None) -> None:
+    def close(self, reason: str, code: int | None = None) -> None:
+        # (It writes on at once and so holds nothing: a clean close and an
+        # abort end it the same way, and the reason is kept to be read.)
         self.state = "closed"
+        self.reason = reason
         self.code = code
 
     def pause(self) -> None:

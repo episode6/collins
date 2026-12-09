@@ -279,7 +279,8 @@ passes it to the service it spawns (a service the app starts never has it).
 (client reach: `debug_reach_open_tcp(pty, host, port)` and
 `debug_reach_open_exec(pty, argv)` ask the pty's serving client for a
 stream and answer a handle; `debug_reach_read(handle)` is what the
-session's end saw, `debug_reach_write` / `_eof` / `_close` / `_queued`
+session's end saw (its `reason` is a refusal's or a close's),
+`debug_reach_write` / `_eof` / `_close` / `_queued`
 act as that end, `debug_reach_forwarder(pty)` makes the pty `ready` with a
 forwarder that records the routes it is pushed, `debug_reach_routes` and
 `debug_reach_snapshot` read back; until the forwarder and the helper

@@ -564,13 +564,18 @@ class PtyServer:
         keeper: keeper_mod.KeeperClient | None = None,
         keeper_restart: Callable[[], keeper_mod.KeeperClient | None] | None = None,
         on_role: Callable[[Pty], None] | None = None,
+        on_detach: Callable[[Pty, object], None] | None = None,
     ):
         """*on_exit* hears every pty whose child exited, before its model
         is dropped and before `pty-exited` goes out; *on_output* hears
         every pty that forwarded output (after the filter, once per read:
         the service's redraw signal, §3.6); *on_role* hears a pty each
         time its active client is set or cleared (`_role_moved`: who
-        serves a session's client reach follows the role). *keeper* is the connected
+        serves a session's client reach follows the role); *on_detach*
+        hears a pty and a sink each time that sink is detached from it,
+        the detach this server makes itself of a sink that failed
+        included (a pty that ends detaches none: `on_exit` is its word).
+        *keeper* is the connected
         keeper every spawn goes through (None: the server forks itself),
         *keeper_restart* what brings a new one when it is lost (see the
         module docstring)."""
@@ -578,6 +583,7 @@ class PtyServer:
         self._on_exit = on_exit
         self._on_output = on_output
         self._on_role = on_role
+        self._on_detach = on_detach
         self._record = record
         self._record_next_id = record_next_id
         self._on_event = on_event
@@ -1351,6 +1357,12 @@ class PtyServer:
             sink_name(attachment.sink),
             " (the active client)" if pty.active == key else "",
         )
+        if self._on_detach is not None:
+            # Before the role passes on, as a client's own detach is told.
+            try:
+                self._on_detach(pty, attachment.sink)
+            except Exception:
+                log.exception("pty %d: the detach listener failed", pty.id)
         if pty.active != key:
             return
         if not pty.attachments:

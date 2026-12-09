@@ -21,9 +21,11 @@ FRAME = p.REACH_FRAME_MAX
 
 
 class Client:
-    def __init__(self, device: str, has_reach: bool = True) -> None:
+    def __init__(self, device: str, has_reach: bool = True, exec_told: bool = True) -> None:
         self.device = device
-        self.has_reach = has_reach
+        self.has_reach = has_reach  # its reach channel is open
+        self.exec_told = exec_told  # its hello listed `reach-exec`
+        self.broken = False  # a send down its reach channel fails all the same
 
     def __repr__(self) -> str:
         return f"<{self.device}>"
@@ -53,8 +55,8 @@ class End:
     def eof(self) -> None:
         self.calls.append(("eof",))
 
-    def close(self, code=None) -> None:
-        self.calls.append(("close", code))
+    def close(self, reason, code=None) -> None:
+        self.calls.append(("close", reason, code))
 
     def pause(self) -> None:
         assert not self.paused
@@ -107,6 +109,8 @@ class World:
             source_remove=self._source_remove,
             clock=lambda: self.now,
             session_id=lambda pty: self.sessions.get(pty),
+            has_reach=lambda client: client.has_reach,
+            exec_told=lambda client: client.exec_told,
         )
 
     # -- the sends, each held to the table -----------------------------------
@@ -118,7 +122,7 @@ class World:
         self.primary.append((client, event))
 
     def _send_reach(self, client, event) -> bool:
-        if not client.has_reach:
+        if not client.has_reach or client.broken:
             return False
         message = p.validate(event, p.SERVICE)
         assert isinstance(message, p.Message), message
@@ -127,7 +131,7 @@ class World:
         return True
 
     def _send_frame(self, client, stream, flags, offset, data) -> bool:
-        if not client.has_reach:
+        if not client.has_reach or client.broken:
             return False
         assert p.check_frame(p.Header(p.TAG_REACH, flags, stream, offset), p.SERVICE) is None
         assert len(data) <= FRAME
@@ -517,14 +521,101 @@ def test_commands_are_refused_while_the_service_has_them_off(world):
     assert open_exec(world)[1] is client
 
 
-def test_a_client_with_no_reach_channel_is_not_asked_twice(world):
+def test_a_client_with_no_reach_channel_serves_nothing(world):
     client = Client("laptop", has_reach=False)
     world.attach(client)
     world.relay.offer(client, PTY, True, ["192.168.1.0/24"], True)
+    snapshot = world.relay.snapshot(PTY)
+    assert not snapshot["net"] and not snapshot["exec"] and snapshot["routes"] == []
+    for ask in (
+        lambda end: world.relay.open_tcp(PTY, "192.168.1.50", 80, end),
+        lambda end: world.relay.open_exec(PTY, ["true"], end),
+    ):
+        end = End()
+        ask(end)
+        assert end.calls == [("refuse", "disabled")]
+    assert world.relay.stream_count() == 0 and world.dials() == []
+    # Its offer was kept all the while: the channel opening is all it takes.
+    client.has_reach = True
+    world.relay.channel_opened(client)
+    assert world.last_reach_event(client)["net"] is True
+    assert world.last_reach_event(client)["routes"] == ["192.168.1.0/24"]
+    assert open_tcp(world)[1] is client
+
+
+def test_another_client_serves_while_the_active_one_has_no_reach_channel(world):
+    desk, laptop = Client("desk", has_reach=False), Client("laptop")
+    forwarder = Forwarder()
+    world.relay.register_forwarder(PTY, forwarder)
+    world.attach(desk, active=True)
+    world.attach(laptop)
+    world.relay.offer(desk, PTY, True, ["10.0.0.0/8"], True)
+    world.relay.offer(laptop, PTY, True, ["192.168.1.0/24"], True)
+    assert world.last_reach_event(desk)["device"] == "laptop"
+    assert forwarder.pushes[-1] == ["192.168.1.0/24"]
+    assert open_tcp(world)[1] is laptop and open_exec(world)[1] is laptop
+    # The active client's channel opens: it serves the later streams, as the rule has it.
+    desk.has_reach = True
+    world.relay.channel_opened(desk)
+    assert world.last_reach_event(laptop)["device"] == "desk"
+    assert forwarder.pushes[-1] == ["10.0.0.0/8"]
+    assert open_tcp(world, "10.1.2.3")[1] is desk
+    assert world.relay.stream_count() == 3 and world.closes() == []  # the laptop's streams stay its own
+    # ... and closes again, alone: its streams end, and the laptop serves once more.
+    desk.has_reach = False
+    world.relay.client_gone(desk, offers=False)
+    assert world.relay.stream_count() == 2
+    assert world.last_reach_event(laptop)["device"] == "laptop"
+    assert forwarder.pushes[-1] == ["192.168.1.0/24"]
+    assert desk in world.relay._offers
+
+
+def test_a_send_that_fails_ends_the_ask_at_once(world):
+    """The channel is there by every account and the send still fails (it
+    closed this instant): the stream is refused now, not at the dial's
+    timeout."""
+    client = serving(world)
+    client.broken = True
     end = End()
     world.relay.open_tcp(PTY, "192.168.1.50", 80, end)
     assert end.calls == [("refuse", "error")]
     assert world.relay.stream_count() == 0 and world.dials() == []
+
+
+def test_a_command_that_fits_no_frame_is_refused_at_once(world):
+    """Every argument inside its bound and the whole `reach.open` past the
+    frame: it is never asked, so nothing waits twelve seconds on an event
+    that was never sent."""
+    serving(world)
+    argv = ["x" * p.REACH_ARG_MAX] * (p.MAX_FRAME // p.REACH_ARG_MAX + 1)
+    assert len(argv) <= p.REACH_ARGV_MAX and reach._argv_fits(argv)
+    end = End()
+    world.relay.open_exec(PTY, argv, end)
+    assert end.calls == [("refuse", "error")]
+    assert world.opens() == [] and world.relay.stream_count() == 0 and world.timers == {}
+    assert end.detached
+    # One that fits the frame with room to spare is asked.
+    assert open_exec(world, ["x" * p.REACH_ARG_MAX] * 8)[2].calls == [("accept",)]
+
+
+def test_a_command_is_asked_only_of_a_client_whose_hello_listed_it(world):
+    """The setting went on after this client's hello said the server opens
+    no command: it is asked for none until it says hello again."""
+    untold = Client("desk", exec_told=False)
+    world.attach(untold, active=True)
+    world.relay.offer(untold, PTY, True, ["192.168.1.0/24"], True)
+    snapshot = world.relay.snapshot(PTY)
+    assert snapshot["net"] is True and snapshot["exec"] is False
+    end = End()
+    world.relay.open_exec(PTY, ["true"], end)
+    assert end.calls == [("refuse", "disabled")] and world.opens() == []
+    assert open_tcp(world)[1] is untold  # its network is another matter
+    # A client that was told serves the commands, active or not.
+    told = Client("laptop")
+    world.attach(told)
+    world.relay.offer(told, PTY, False, [], True)
+    assert world.last_reach_event(untold)["exec"] is True
+    assert open_exec(world)[1] is told
 
 
 # ---- ask, result, open -----------------------------------------------------
@@ -695,7 +786,7 @@ def test_an_end_that_ignores_pause_is_cut_off(world):
     feed(b"x")
     assert world.relay.stream_count() == 0
     assert world.closes(stream) == [{"t": "reach.close", "stream": stream, "reason": "error"}]
-    assert end.said("close") == [("close", None)]
+    assert end.said("close") == [("close", "error", None)]
 
 
 # ---- data, toward the session ----------------------------------------------
@@ -737,7 +828,7 @@ def test_a_frame_over_the_window_ends_the_stream(world):
     assert len(end.out) == WINDOW
     world.relay.frame(client, stream, 0, b"x")
     assert world.closes(stream) == [{"t": "reach.close", "stream": stream, "reason": "window"}]
-    assert end.said("close") == [("close", None)]
+    assert end.said("close") == [("close", "window", None)]
     assert len(end.out) == WINDOW  # the byte over was never passed on
     assert world.relay.stream_count() == 0
 
@@ -805,7 +896,7 @@ def test_a_connection_is_over_when_both_halves_said_eof(world):
     end.on_eof()
     world.relay.frame(client, stream, p.FLAG_REACH_EOF, b"")
     assert world.closes(stream) == [{"t": "reach.close", "stream": stream, "reason": "eof"}]
-    assert end.calls == [("accept",), ("eof",), ("close", None)]
+    assert end.calls == [("accept",), ("eof",), ("close", "eof", None)]
     assert world.relay.stream_count() == 0
     # The other order, with the session's end still writing what it was given.
     stream, client, end = open_tcp(world)
@@ -824,7 +915,7 @@ def test_a_command_outlives_both_eofs_until_its_exit(world):
     world.relay.frame(client, stream, p.FLAG_REACH_EOF, b"out")
     assert world.relay.stream_count() == 1 and world.closes(stream) == []
     world.relay.close(client, stream, "exit", 3)
-    assert end.calls[-1] == ("close", 3)
+    assert end.calls[-1] == ("close", "exit", 3)
 
 
 def test_the_stderr_flag_marks_a_commands_stderr_only(world):
@@ -847,28 +938,28 @@ def test_the_stderr_flag_marks_a_commands_stderr_only(world):
 def test_a_close_from_the_client_ends_the_stream_and_a_second_is_dropped(world):
     stream, client, end = open_tcp(serving(world) and world)
     world.relay.close(client, stream, "reset")
-    assert end.calls == [("accept",), ("close", None)]
+    assert end.calls == [("accept",), ("close", "reset", None)]
     assert end.detached
     assert world.closes() == []  # the client closed: nothing is echoed
     assert world.relay.stream_count() == 0
     world.relay.close(client, stream, "reset")
     world.relay.close(client, stream, "eof")
-    assert end.calls == [("accept",), ("close", None)]
+    assert end.calls == [("accept",), ("close", "reset", None)]
 
 
 def test_a_commands_exit_carries_its_code(world):
     stream, client, end = open_exec(serving(world) and world)
     world.relay.frame(client, stream, 0, b"done\n")
     world.relay.close(client, stream, "exit", 137)
-    assert end.calls == [("accept",), ("close", 137)]
+    assert end.calls == [("accept",), ("close", "exit", 137)]
     # A code means nothing on a connection, and a word of its own is an error.
     tcp, client, tcp_end = open_tcp(world)
     world.relay.close(client, tcp, "something", 4)
-    assert tcp_end.calls == [("accept",), ("close", None)]
+    assert tcp_end.calls == [("accept",), ("close", "error", None)]
     for code in (True, "1", None):
         stream, client, end = open_exec(world)
         world.relay.close(client, stream, "exit", code)
-        assert end.calls[-1] == ("close", None), code
+        assert end.calls[-1] == ("close", "exit", None), code
 
 
 def test_a_close_before_the_answer_is_a_refusal(world):
@@ -924,7 +1015,7 @@ def test_withdrawing_a_kind_ends_that_kinds_streams(world):
     world.relay.open_tcp(PTY, "192.168.1.51", 80, asked)
     world.relay.offer(client, PTY, False, [], True)  # the network goes, the machine stays
     assert world.closes(tcp) == [{"t": "reach.close", "stream": tcp, "reason": "offer"}]
-    assert tcp_end.calls == [("accept",), ("close", None)]
+    assert tcp_end.calls == [("accept",), ("close", "offer", None)]
     assert asked.calls == [("refuse", "disabled")]  # one still unanswered is refused
     assert world.closes(cmd) == [] and cmd_end.calls == [("accept",)]
     assert world.dials() == []
@@ -955,7 +1046,7 @@ def test_a_connection_ends_when_its_address_leaves_the_offered_routes(world):
     world.relay.open_tcp(PTY, "192.168.1.51", 80, asked)  # not answered yet
     world.relay.offer(client, PTY, True, ["10.0.0.0/8"], True)  # one subnet taken back, the kind still said
     assert world.closes(near) == [{"t": "reach.close", "stream": near, "reason": "offer"}]
-    assert near_end.calls == [("accept",), ("close", None)]
+    assert near_end.calls == [("accept",), ("close", "offer", None)]
     assert asked.calls == [("refuse", "disabled")]
     assert world.closes(far) == [] and far_end.calls == [("accept",)]
     assert world.closes(cmd) == [] and cmd_end.calls == [("accept",)]  # a command has no address
@@ -986,7 +1077,7 @@ def test_detaching_ends_the_clients_streams_and_forgets_its_offer(world):
     other_pty_stream, _c, other_end = open_tcp(world, pty=8)
     world.detach(client)
     assert world.closes(stream) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
-    assert end.calls == [("accept",), ("close", None)]
+    assert end.calls == [("accept",), ("close", "detach", None)]
     assert world.closes(other_pty_stream) == [] and other_end.calls == [("accept",)]
     # Attached again, it serves nothing until it says so again.
     world.attach(client)
@@ -1009,7 +1100,7 @@ def test_a_client_gone_ends_its_streams_with_no_event(world):
     world.active[PTY] = other
     world.relay.client_gone(client)
     assert len(world.reach) == sent  # nothing down a connection that is gone
-    assert end.calls == [("accept",), ("close", None)]
+    assert end.calls == [("accept",), ("close", "gone", None)]
     assert asked.calls == [("refuse", "disabled")]
     assert world.relay.stream_count() == 0 and world.dials() == []
     assert client not in world.relay._offers
@@ -1020,13 +1111,34 @@ def test_a_client_gone_ends_its_streams_with_no_event(world):
 
 def test_a_reach_channel_closing_alone_ends_streams_and_keeps_the_offer(world):
     client = serving(world)
+    forwarder = Forwarder()
+    world.relay.register_forwarder(PTY, forwarder)
     stream, _c, end = open_tcp(world)
     sent = len(world.reach)
+    client.has_reach = False
     world.relay.client_gone(client, offers=False)
     assert len(world.reach) == sent
-    assert end.calls == [("accept",), ("close", None)]
-    assert world.relay.snapshot(PTY)["net"] is True
-    assert open_tcp(world)[1] is client  # its next channel serves the same offer
+    assert end.calls == [("accept",), ("close", "gone", None)]
+    # Nobody serves meanwhile, and everybody is told (the forwarder too).
+    assert world.last_reach_event(client)["net"] is False and forwarder.pushes[-1] == []
+    refused = End()
+    world.relay.open_tcp(PTY, "192.168.1.50", 80, refused)
+    assert refused.calls == [("refuse", "disabled")]
+    assert world.relay._offers[client][PTY].routes == ["192.168.1.0/24"]
+    # Its next channel serves the same offer.
+    client.has_reach = True
+    world.relay.channel_opened(client)
+    assert world.last_reach_event(client)["net"] is True
+    assert forwarder.pushes[-1] == ["192.168.1.0/24"]
+    assert open_tcp(world)[1] is client
+    # A second channel replacing a live one: the streams end, who serves does not move.
+    world.advance(1)
+    announced = len(world.primary)
+    world.relay.client_gone(client, offers=False)
+    world.relay.channel_opened(client)
+    assert world.relay.stream_count() == 0
+    moved = [(e["net"], e["streams"]) for _c, e in world.primary[announced:]]
+    assert moved == [(True, 0)]  # only the count moved
 
 
 def test_a_pty_exit_ends_its_streams_and_forgets_it(world):
@@ -1042,7 +1154,7 @@ def test_a_pty_exit_ends_its_streams_and_forgets_it(world):
     world.relay.pty_exited(PTY)
     assert world.closes(stream) == [{"t": "reach.close", "stream": stream, "reason": "pty"}]
     assert world.closes(cmd) == [{"t": "reach.close", "stream": cmd, "reason": "pty"}]
-    assert end.calls[-1] == ("close", None) and cmd_end.calls[-1] == ("close", None)
+    assert end.calls[-1] == ("close", "pty", None) and cmd_end.calls[-1] == ("close", "pty", None)
     assert world.closes(other) == [] and other_end.calls == [("accept",)]
     assert len(world.primary) == announced  # no `reach` for a pty that is gone
     assert PTY not in world.relay._offers[client] and 8 in world.relay._offers[client]
@@ -1060,7 +1172,7 @@ def test_stopping_ends_everything_with_no_event(world):
     sent, announced = len(world.reach), len(world.primary)
     world.relay.stop_all("gone")
     assert (len(world.reach), len(world.primary)) == (sent, announced)
-    assert end.calls == [("accept",), ("close", None)]
+    assert end.calls == [("accept",), ("close", "gone", None)]
     assert asked.calls == [("refuse", "disabled")]
     assert world.relay.stream_count() == 0 and world.timers == {}
     assert world.relay._offers == {}
@@ -1092,7 +1204,7 @@ def test_a_role_change_moves_only_later_streams(world):
     world.relay.frame(laptop, first, 0, b"not yours")
     assert bytes(first_end.out) == b"old"
     world.relay.close(desk, first, "eof")
-    assert first_end.calls[-1] == ("close", None)
+    assert first_end.calls[-1] == ("close", "eof", None)
 
 
 def test_a_role_change_pushes_the_new_serving_clients_routes(world):
@@ -1274,3 +1386,101 @@ def test_the_services_switch_for_commands_is_announced_and_ends_nothing(world):
     world.relay.exec_switched()
     assert world.last_reach_event(client)["exec"] is True
     assert cmd in world.relay._streams
+
+
+# ---- what a close tells the session's end ------------------------------------
+
+
+def test_the_session_end_is_told_why_it_closes(world):
+    """`LocalEnd.close` carries the reason, which is the end's rule for the
+    bytes it still holds: written on after a clean end, dropped after any
+    other."""
+    assert reach.CLEAN_CLOSES == {"eof", "exit"} and reach.CLEAN_CLOSES <= reach.CLOSE_REASONS
+    client = serving(world)
+    # A command's last output is still queued at its end when the exit arrives.
+    stream, _c, end = open_exec(world)
+    end.queued = 5
+    world.relay.frame(client, stream, 0, b"done\n")
+    world.relay.close(client, stream, "exit", 0)
+    assert end.calls[-1] == ("close", "exit", 0) and end.calls[-1][1] in reach.CLEAN_CLOSES
+    assert bytes(end.out) == b"done\n" and end.detached
+    # A connection the client closed cleanly, and one it reset.
+    stream, _c, end = open_tcp(world)
+    end.queued = 3
+    world.relay.frame(client, stream, 0, b"bye")
+    world.relay.close(client, stream, "eof")
+    assert end.calls[-1] == ("close", "eof", None)
+    stream, _c, end = open_tcp(world)
+    world.relay.close(client, stream, "reset")
+    assert end.calls[-1][1] == "reset" and "reset" not in reach.CLEAN_CLOSES
+    # Every end the service makes itself is an abort.
+    for make, reason in (
+        (lambda: world.relay.offer(client, PTY, False, [], True), "offer"),
+        (lambda: world.relay.client_gone(client, offers=False), "gone"),
+        (lambda: world.detach(client), "detach"),
+    ):
+        stream, _c, end = open_tcp(world)
+        end.queued = 7
+        make()
+        assert end.calls[-1] == ("close", reason, None) and reason not in reach.CLEAN_CLOSES
+        if reason == "offer":
+            world.relay.offer(client, PTY, True, ["192.168.1.0/24"], True)
+
+
+def test_the_buffer_end_keeps_the_reason_of_its_close():
+    end = reach.BufferEnd()
+    end.accept()
+    end.close("exit", 3)
+    assert end.take() == {
+        "state": "closed", "reason": "exit", "code": 3, "out": "", "err": "", "eof": False, "paused": False,
+    }  # fmt: skip
+
+
+# ---- an offer nobody can read ------------------------------------------------
+
+
+def test_an_offer_keeps_its_switches_whatever_its_routes_hold(world):
+    """The routes are cleaned, never judged whole: too many of them, or
+    entries that are no network, cost the entries and nothing else."""
+    client = Client("laptop")
+    world.attach(client)
+    junk = [None, 5, True, "x" * 4000, "fe80::/64", "10.0.0.0/8"]
+    world.relay.offer(client, PTY, True, junk + ["192.168.1.0/24"], True)
+    assert world.relay._offers[client][PTY].routes == ["10.0.0.0/8", "192.168.1.0/24"]
+    many = [f"10.{n}.0.0/16" for n in range(p.REACH_ROUTES_MAX + 8)]
+    world.relay.offer(client, PTY, True, many, True)
+    assert world.relay._offers[client][PTY].routes == many[: p.REACH_ROUTES_MAX]
+    stream, _c, end = open_tcp(world, "10.3.0.9")
+    # ... and a withdrawal that drags the list along is a withdrawal.
+    world.relay.offer(client, PTY, False, many + junk, False)
+    assert end.calls[-1] == ("close", "offer", None)
+    assert client not in world.relay._offers and world.relay.stream_count() == 0
+
+
+def test_an_offer_that_cannot_be_read_withdraws(world):
+    client = serving(world)
+    other = Client("other")
+    world.attach(other, active=False)
+    world.relay.offer(other, PTY, True, ["192.168.1.0/24"], True)
+    world.attach(client, pty=8)
+    world.relay.offer(client, 8, True, ["192.168.1.0/24"], False)
+    tcp, _c, tcp_end = open_tcp(world)
+    cmd, _c, cmd_end = open_exec(world)
+    far, _c, far_end = open_tcp(world, pty=8)
+    world.relay.offer_unread(client, PTY)
+    assert world.closes(tcp) == [{"t": "reach.close", "stream": tcp, "reason": "offer"}]
+    assert world.closes(cmd) == [{"t": "reach.close", "stream": cmd, "reason": "offer"}]
+    assert tcp_end.calls[-1] == ("close", "offer", None) and cmd_end.calls[-1] == ("close", "offer", None)
+    assert PTY not in world.relay._offers[client] and 8 in world.relay._offers[client]
+    assert world.closes(far) == [] and far_end.calls == [("accept",)]
+    assert world.last_reach_event(client)["device"] == "other"  # the other client's offer stands
+    # With no pty that can be read, everything that client offered goes.
+    world.relay.offer(client, PTY, True, ["192.168.1.0/24"], True)
+    world.relay.offer_unread(client, None)
+    assert client not in world.relay._offers
+    assert world.closes(far) == [{"t": "reach.close", "stream": far, "reason": "offer"}]
+    assert other in world.relay._offers
+    # A client that offered nothing loses nothing, twice.
+    world.relay.offer_unread(client, PTY)
+    world.relay.offer_unread(Client("stranger"), None)
+    assert world.relay.snapshot(PTY)["device"] == "other"

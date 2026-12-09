@@ -540,7 +540,10 @@ FLAG_REACH_EOF = 0x02  # reach: the sender sends no more on this stream (the pay
 # bytes; a sender has at most REACH_WINDOW payload bytes of a stream
 # unacknowledged, per direction, and the receiver's `reach.credit` gives them
 # back. A pty has at most REACH_STREAMS_MAX live streams, REACH_EXEC_MAX of
-# them commands; an offer names at most REACH_ROUTES_MAX subnets; a client
+# them commands; an offer names at most REACH_ROUTES_MAX subnets (a server
+# reads up to REACH_OFFER_LIST_MAX entries of its `routes`, drops the ones
+# that are no network it can use and takes the first REACH_ROUTES_MAX of the
+# rest); a client
 # answers `reach.open` within REACH_DIAL_S seconds; a command is at most
 # REACH_ARGV_MAX arguments of at most REACH_ARG_MAX bytes of UTF-8 each (the
 # table bounds each argument's characters, which that bound implies, and the
@@ -550,6 +553,7 @@ REACH_WINDOW = 256 * 1024
 REACH_STREAMS_MAX = 64
 REACH_EXEC_MAX = 8
 REACH_ROUTES_MAX = 32
+REACH_OFFER_LIST_MAX = 256
 REACH_DIAL_S = 10
 REACH_ARGV_MAX = 256
 REACH_ARG_MAX = 32 * 1024
@@ -833,14 +837,19 @@ _CODE = Field(K_STR, low=1, high=32, pattern=_CODE_RE)
 _SESSION_OR_EMPTY = Field(K_STR, high=ID_MAX, pattern=re.compile(f"(?:{_ID_RE.pattern})?"))
 
 # Client reach. A stream is named by an integer both peers put in the binary
-# header's `stream`. A route is an IPv4 network as `a.b.c.d/n`: the table
-# bounds its length only, since a server drops the entries of an offer it
-# cannot use and keeps the rest. A `reach.open` names its `tcp` destination
-# by a literal IPv4 address, never a name.
+# header's `stream`. A route is an IPv4 network as `a.b.c.d/n`. What a
+# server says (the `reach` event) is held to that length and to
+# REACH_ROUTES_MAX entries. What a client offers is held to much less: a
+# server drops the entries of an offer it cannot use and keeps the rest, and
+# an offer the table refused would be an offer (or a withdrawal) lost whole,
+# so `reach.offer` takes any list of plain values up to REACH_OFFER_LIST_MAX
+# and the server's cleaning picks the networks out of it. A `reach.open`
+# names its `tcp` destination by a literal IPv4 address, never a name.
 _STREAM = _i(1, U32_MAX)
 REACH_ROUTE_MAX = 18
 REACH_HOST_MAX = 15
 _REACH_ROUTES = Field(K_LIST, high=REACH_ROUTES_MAX, item=_s(REACH_ROUTE_MAX))
+_REACH_OFFERED = Field(K_LIST, high=REACH_OFFER_LIST_MAX, item=Field(K_SCALAR))
 _REACH_HOST = Field(K_STR, high=REACH_HOST_MAX, pattern=re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}"))
 _REACH_ARGV = Field(K_LIST, low=1, high=REACH_ARGV_MAX, item=_s(REACH_ARG_MAX))
 
@@ -2998,7 +3007,9 @@ _TABLE: tuple[MessageType, ...] = (
             {
                 "pty": _req(_PTY),
                 "net": _req(_BOOL),
-                "routes": _REACH_ROUTES,
+                # Loosely held on purpose (`_REACH_OFFERED`): the networks
+                # are picked out by the server, the rest dropped.
+                "routes": _REACH_OFFERED,
                 "exec": _req(_BOOL),
             },
         ),

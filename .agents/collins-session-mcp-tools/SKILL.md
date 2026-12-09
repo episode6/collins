@@ -186,9 +186,24 @@ import it. It holds:
   `tests/test_protocol.py` pins the set). The `reach` family
   (`docs/api/sessions.md`, *Client reach*) also has a third channel name,
   `CHANNEL_REACH`, and a second cap that names no family, `reach-exec`.
-  `reach.offer`'s `routes` are bounded by length only, on purpose: the
-  server cleans them entry by entry, where a pattern would drop the whole
-  offer for one bad entry and leave the older, wider one standing.
+  `reach.offer`'s `routes` are held loosely on purpose (any list of up to
+  `REACH_OFFER_LIST_MAX` scalars; the `reach` event's are the strict
+  ones): the server cleans them entry by entry (`reach.clean_routes`),
+  where a tight bound would drop the whole offer for one bad entry and
+  leave the older, wider one standing. And a `reach.offer` the table
+  still refuses is the one refused event that is not just dropped:
+  `Connection._offer_unread` → `ServiceCore.reach_offer_unread` →
+  `ReachRelay.offer_unread` withdraws the client's offer for the pty it
+  names (every offer of the client's when the pty is unreadable too), so
+  a withdrawal is never lost to a field that did not fit.
+  `SocketClient.send_reach` encodes before it answers, so an event that
+  fits no frame is False (not sent) and the relay ends the stream;
+  `has_reach()` is whether the reach channel is open (a client without
+  one serves nothing: `ReachRelay._serving`, re-picked by
+  `channel_opened` and by `client_gone(offers=False)`), and
+  `reach_exec` whether the client's primary hello listed `reach-exec`
+  (only such a client is asked to run a command, and its later channels'
+  hellos never list what its primary's did not).
 - **Versioning is additive.** `PROTOCOL` and `MIN_PROTOCOL` (both 1,
   pinned) bound what a peer speaks; the window is at most two wide, so an
   upgraded client still talks to a service with running agents.

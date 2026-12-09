@@ -2113,6 +2113,7 @@ def test_reach_numbers_are_the_specs():
     assert p.REACH_WINDOW == 256 * 1024
     assert p.REACH_FRAME_MAX <= p.MAX_PAYLOAD and p.REACH_FRAME_MAX <= p.REACH_WINDOW // 4
     assert (p.REACH_STREAMS_MAX, p.REACH_EXEC_MAX, p.REACH_ROUTES_MAX) == (64, 8, 32)
+    assert p.REACH_OFFER_LIST_MAX == 256 and p.REACH_OFFER_LIST_MAX > p.REACH_ROUTES_MAX
     assert p.REACH_DIAL_S == 10
     assert (p.REACH_ARGV_MAX, p.REACH_ARG_MAX) == (256, 32 * 1024)
     assert p.REACH_KINDS == {"tcp", "exec"}
@@ -2142,13 +2143,45 @@ def test_a_reach_offer_must_say_both_switches():
     for missing in ("net", "exec", "pty"):
         partial = {k: v for k, v in whole.items() if k != missing}
         assert p.validate(p.event("reach.offer", **partial), p.CLIENT).error == p.ERROR_INVALID
-    # A route the table cannot bound is the whole offer refused; one that is
-    # only not a network is the server's to drop.
-    assert p.validate(p.event("reach.offer", **whole, routes=["not a network"]), p.CLIENT).fields["routes"]
-    long = p.validate(p.event("reach.offer", **whole, routes=["1" * 19]), p.CLIENT)
-    assert long.error == p.ERROR_INVALID
+
+
+def test_a_reach_offers_routes_are_held_loosely_so_its_switches_are_read():
+    """An offer the table refuses is an offer (or a withdrawal) lost whole,
+    so `routes` passes anything a server can clean: more entries than it
+    uses, entries that are no network, entries that are no text. What the
+    server says back is held to the networks themselves."""
+    whole = {"pty": 7, "net": False, "exec": False}
+
+    def offered(routes):
+        return p.validate(p.event("reach.offer", **whole, routes=routes), p.CLIENT)
+
     many = ["10.0.0.0/8"] * (p.REACH_ROUTES_MAX + 1)
-    assert p.validate(p.event("reach.offer", **whole, routes=many), p.CLIENT).error == p.ERROR_INVALID
+    for routes in (
+        ["not a network"],
+        ["1" * 19],
+        ["2001:db8:1234:5678::/64"],
+        many,
+        [None, 7, True, 1.5, "10.0.0.0/8"],
+        ["x" * p.ARG_TEXT_MAX],
+        ["10.0.0.0/8"] * p.REACH_OFFER_LIST_MAX,
+    ):
+        assert offered(routes).fields == {**whole, "routes": routes}, routes
+    # What is still refused is refused whole, and a server reads that as a withdrawal.
+    for routes in (
+        ["10.0.0.0/8"] * (p.REACH_OFFER_LIST_MAX + 1),
+        [["10.0.0.0/8"]],
+        [{"cidr": "10.0.0.0/8"}],
+        ["x" * (p.ARG_TEXT_MAX + 1)],
+        "10.0.0.0/8",
+        {"0": "10.0.0.0/8"},
+    ):
+        assert offered(routes).error == p.ERROR_INVALID, routes
+    # The `reach` event names networks and nothing else.
+    said = p.TYPES["reach"].event.fields["routes"]
+    assert (said.high, said.item.kind, said.item.high) == (p.REACH_ROUTES_MAX, p.K_STR, p.REACH_ROUTE_MAX)
+    assert p.validate(p.event("reach", pty=1, routes=many), p.SERVICE).error == p.ERROR_INVALID
+    assert p.validate(p.event("reach", pty=1, routes=["1" * 19]), p.SERVICE).error == p.ERROR_INVALID
+    assert p.validate(p.event("reach", pty=1, routes=[7]), p.SERVICE).error == p.ERROR_INVALID
 
 
 def test_the_stream_events_and_the_restart_come_from_their_peers():

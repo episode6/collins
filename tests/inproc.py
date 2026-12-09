@@ -79,6 +79,9 @@ class LoopbackClient:
         # ("frame", stream, flags, offset, bytes).
         self.reach_open = False
         self.reach_log: list[tuple] = []
+        # Whether this client's hello listed `reach-exec` (the loopback
+        # has no hello: it did, unless a test says otherwise).
+        self.reach_exec = True
 
     # the core's Client protocol
     def sink_for(self, pty: int) -> _PtySink:
@@ -103,8 +106,21 @@ class LoopbackClient:
         if isinstance(checked, protocol.Refusal):
             log.error("inproc: the service sent a reach event the protocol refuses: %s", checked.msgid)
             return False
+        try:
+            protocol.encode(event)
+        except ValueError:
+            return False  # it fits no frame: not sent
         self.reach_log.append(("event", dict(event)))
         return True
+
+    def has_reach(self) -> bool:
+        return self.reach_open and not self.closed
+
+    def open_reach(self) -> None:
+        """The reach channel opening (the socket server's
+        `SocketClient.reach_opened`)."""
+        self.reach_open = True
+        self._server.core.reach.channel_opened(self)
 
     def send_reach_frame(self, stream: int, flags: int, offset: int, data: bytes) -> bool:
         if self.closed or not self.reach_open:
@@ -178,6 +194,10 @@ class LoopbackClient:
             return
         checked = protocol.validate(dict(message), protocol.CLIENT)
         if isinstance(checked, protocol.Refusal):
+            if message.get("t") == "reach.offer":
+                # As the socket's server does: an offer that cannot be
+                # read withdraws.
+                self._server.core.reach_offer_unread(message.get("pty"), self)
             raise ValueError(f"{message.get('t')}: {checked.msgid.format_map(checked.args)}")
         self._server.core.deliver(checked, self)
 

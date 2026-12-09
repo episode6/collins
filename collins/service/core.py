@@ -266,7 +266,9 @@ class Client(Protocol):
 
     # A transport with a reach channel also has `send_reach(event) -> bool`
     # and `send_reach_frame(stream, flags, offset, data) -> bool`, each
-    # False when the client has no such channel now (client reach). The
+    # False when the client has no such channel now (client reach),
+    # `has_reach() -> bool` (whether that channel is open) and the
+    # attribute `reach_exec` (whether its hello listed `reach-exec`). The
     # core asks for them by name, so a client without them is one that
     # serves no stream.
 
@@ -362,6 +364,7 @@ class ServiceCore:
             on_exit=self._on_pty_exit,
             on_output=self._on_pty_output,
             on_role=self._on_pty_role,
+            on_detach=self._on_pty_detach,
         )
         # Client reach: the streams between a session and a client that
         # offered it its network or its machine. Every agent pty's attach,
@@ -383,6 +386,8 @@ class ServiceCore:
             timeout_add=GLib.timeout_add,
             source_remove=GLib.source_remove,
             session_id=lambda pty_id: self.agent_pty_sessions(include_finished=True).get(pty_id),
+            has_reach=self._reach_has_channel,
+            exec_told=self._reach_exec_told,
         )
         self.jobs = jobs.JobRunner()
         # Git over the API (PR-2.1): every git.* request, the blob GET and
@@ -1625,7 +1630,8 @@ class ServiceCore:
             record.client_attached(sink)
         if reaches:
             # Its `reach` event, whole (and an offer the client made
-            # before it attached counts from here).
+            # before it attached takes effect here, ranked by when it
+            # was made).
             self._reach_tell("client_attached", client, pty_id)
         return protocol.reply(message.id, **answer)
 
@@ -2928,6 +2934,36 @@ class ServiceCore:
         entry = held.get(pty.active)
         return entry[1] if entry is not None else None
 
+    def _on_pty_detach(self, pty: ptyserver.Pty, sink) -> None:
+        """The pty server detached a sink. A client's own `detach` and
+        its going were told to the relay before they reached the pty
+        server (their sink is forgotten by now, so this does nothing);
+        what is left is the pty server detaching a sink by itself because
+        it failed, and that client's streams on the pty end and its offer
+        goes like any other detach's."""
+        entry = self._reach_sinks.get(pty.id, {}).get(id(sink))
+        if entry is not None and self._reach_forget_sink(pty.id, sink):
+            self._reach_tell("client_detached", entry[1], pty.id)
+
+    @staticmethod
+    def _reach_has_channel(client: Client) -> bool:
+        """Whether *client*'s reach channel is open now: one without it
+        is asked for no stream, and another client that offered serves."""
+        probe = getattr(client, "has_reach", None)
+        try:
+            return probe is not None and probe() is True
+        except Exception:
+            log.exception("reach: a client's reach channel could not be asked for")
+            return False
+
+    @staticmethod
+    def _reach_exec_told(client: Client) -> bool:
+        """Whether *client*'s hello listed `reach-exec`. The setting is
+        read at each hello and again at each command; a client whose hello
+        said this server opens no command is asked for none even after the
+        setting went on, until it says hello again."""
+        return getattr(client, "reach_exec", False) is True
+
     def _on_pty_role(self, pty: ptyserver.Pty) -> None:
         """The pty server set or cleared a pty's active client: who serves
         the session's later streams is picked again. A pty that is ending
@@ -2973,6 +3009,17 @@ class ServiceCore:
         if self._reach_pty(pty_id) is None:
             return
         self.reach.offer(client, pty_id, event.get("net"), event.get("routes") or [], event.get("exec"))
+
+    def reach_offer_unread(self, pty_id: object, client: Client) -> None:
+        """A `reach.offer` from *client* that the table refused (the
+        transport's word: such an event never becomes a `Message`). It is
+        not dropped as other refused events are: it withdraws the client's
+        offer for the pty it names, and every offer of the client's when
+        it names none that can be read, so a withdrawal is never lost to a
+        field that did not fit."""
+        readable = isinstance(pty_id, int) and not isinstance(pty_id, bool)
+        readable = readable and 1 <= pty_id <= protocol.U32_MAX
+        self._reach_tell("offer_unread", client, pty_id if readable else None)
 
     def _ev_reach_result(self, event: protocol.Message, client: Client) -> None:
         self.reach.result(client, event.get("stream"), event.get("ok"), event.get("reason"))

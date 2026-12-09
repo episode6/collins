@@ -1125,3 +1125,46 @@ def test_a_suspend_tells_the_role_listener_of_each_pty_it_lets_go(tmp_path):
         except OSError:
             pass
         srv.shutdown()
+
+
+# -- the detach's listener ---------------------------------------------------------
+
+
+def test_the_detach_listener_hears_every_detach_the_failed_sinks_included(tmp_path):
+    """`on_detach` is called with the pty and the sink at each detach,
+    before the role passes on: a client's own, and the one this server
+    makes by itself of a sink that raised. A pty's end detaches nobody
+    (`on_exit` is its word), and a listener that raises changes nothing."""
+    heard: list[tuple[int, str, bool, bool]] = []
+    srv = ptyserver.PtyServer(state_dir=tmp_path / "pty")
+
+    def on_detach(pty, sink):
+        # (still the active one when it was: the role has not passed yet)
+        heard.append((pty.id, sink.device, id(sink) in pty.attachments, pty.active == id(sink)))
+        raise RuntimeError("a listener's failure is its own")
+
+    srv._on_detach = on_detach
+    try:
+        pty = spawn_cat(srv)
+        a, b, c = Sink("a"), Sink("b"), Sink("c")
+        for sink in (a, b, c):
+            srv.attach(pty, sink, 80, 24)
+        srv.detach(pty, b)
+        assert heard == [(pty, "b", False, False)]
+        srv.detach(pty, b)  # not attached: nothing
+        assert len(heard) == 1
+
+        def broken(*_args):
+            raise RuntimeError("the sink is broken")
+
+        a.send_output = broken  # the active client's sink fails on the next output
+        srv.write(pty, b"hello\r")
+        wait_live(c, b"hello")
+        assert heard == [(pty, "b", False, False), (pty, "a", False, True)]
+        assert srv.get(pty).active == id(c)  # the role passed on all the same
+        srv.close(pty)
+        pump(lambda: pty not in srv.ptys, timeout=5, what="the pty to end")
+        assert len(heard) == 2
+    finally:
+        srv.shutdown()
+        pump(lambda: not srv.ptys, timeout=5, what="every pty to end")

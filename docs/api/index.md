@@ -120,7 +120,8 @@ one more WebSocket with the same `client_id` and `channel: "reach"`: the
 primary's is refused `sequence`, and a second one replaces the first) and
 carries only the events and the `0x05` frames of reach streams, in both
 directions. A request sent on it is refused `sequence`. A client with
-nothing to lend never opens it.
+nothing to lend never opens it, and a client that lends serves only while
+it is open.
 
 **Reconnects.** A hello with a `client_id` the service already holds takes
 it over; the old connections are ended. Both ends set WebSocket keepalives
@@ -151,8 +152,9 @@ but `local` and `reach-exec` is also a family of message types: see
 [Conformance](./messages#conformance). The list is also in the
 [enumerations](./messages#enumerations). `collins-service` lists every family,
 `debug` only when its debug API is on, `reach-exec` unless its owner has
-turned commands on clients off, and `local`, which a server lists only
-with a proof.
+turned commands on clients off (read at each hello: a client is asked to
+run a command only if its own primary hello listed it), and `local`, which
+a server lists only with a proof.
 
 ## Frames
 
@@ -377,7 +379,11 @@ The sequence the Collins window follows, which any client can:
    server answers, and `service.restart`.
 
 An event a client does not understand is dropped. A request the service
-refuses leaves nothing changed.
+refuses leaves nothing changed, and an event the service cannot validate
+is dropped, with one exception: a `reach.offer` it cannot read takes back
+what that client had offered (the offers' rule of
+[Client reach](./sessions#client-reach)), so that a withdrawal is never
+lost to a malformed message.
 
 ## What a client can leave out
 

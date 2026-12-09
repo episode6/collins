@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-08. Full change history: git log for this file.
+# fork. Last modified: 2026-12-09. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -209,7 +209,9 @@ DEFAULT_SETTINGS = {
     # Off, the hello does not list `reach-exec` (ApiServer._caps) and the
     # relay refuses every command (ReachRelay.open_exec, through
     # ServiceCore's exec_allowed). On decides nothing by itself: a client
-    # runs a command only for a pty it offered its machine to.
+    # runs a command only for a pty it offered its machine to. Off takes
+    # effect at once; on reaches a client at its next hello (one whose
+    # hello did not list `reach-exec` is asked for no command).
     "reach_exec": True,
     # Where the Claude Code CLI lives when PATH doesn't say — desktop
     # launches don't get the folders a shell adds (see clisetup). Stored

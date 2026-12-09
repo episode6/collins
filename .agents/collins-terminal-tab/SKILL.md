@@ -1308,7 +1308,13 @@ The `Session` is the service's (spec §3.19). The pieces:
   role's own work; the core's listener re-picks who serves the session's
   client reach (`ServiceCore._on_pty_role` → `ReachRelay.role_changed`,
   agent ptys only, sat out during `_req_attach`, which tells the relay
-  itself once the session's facts are sent).
+  itself once the session's facts are sent). `PtyServer(on_detach=)`
+  hears the pty and the sink at every `_detach`, before the role passes
+  on, the detach the server makes by itself of a sink that raised
+  included: that one never passes `ServiceCore._req_detach`, and
+  `ServiceCore._on_pty_detach` is what ends that client's reach streams
+  on the pty and forgets its offer (a client's own detach and its going
+  were told to the relay first, so the listener finds nothing left).
 - **Three queues per pty on the way in.** Every write is queued behind a
   writability watch and drained in this order: the entry a write already
   started (never split further), the filter's replies in the order their

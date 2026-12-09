@@ -109,7 +109,11 @@ NUMBERS = (
     ),
     ("REACH_STREAMS_MAX", "The most live reach streams of one pty."),
     ("REACH_EXEC_MAX", "The most of those that are commands."),
-    ("REACH_ROUTES_MAX", "The most subnets one `reach.offer` names."),
+    ("REACH_ROUTES_MAX", "The most subnets one `reach.offer` names: a server uses no more."),
+    (
+        "REACH_OFFER_LIST_MAX",
+        "The most entries a `reach.offer`'s `routes` holds, usable or not, before the offer is unreadable.",
+    ),
     ("REACH_DIAL_S", "The seconds a client has to answer a `reach.open`."),
     ("REACH_ARGV_MAX", "The most arguments of a command a `reach.open` carries."),
     ("REACH_ARG_MAX", "The most bytes of UTF-8 of one of those arguments."),
