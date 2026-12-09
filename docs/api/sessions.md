@@ -678,7 +678,10 @@ server drops one of those events or a `0x05` frame that reaches it on
 another connection, refuses any request made on the reach channel
 (`sequence`), and drops whatever else arrives there. `reach.offer` and the
 `reach` event belong to the primary, and `reach.restart` is a request like
-any other.
+any other. A server reads an offer from the primary and from nowhere else:
+one that reaches it on the sync channel grants nothing, and the server
+treats it as an offer it cannot read (the offers' rule, below), taking
+back what the client had offered for that pty.
 
 A client opens the channel before the first offer in which `net` or `exec`
 is true, and keeps it for as long as it keeps the primary. A client with
@@ -813,7 +816,13 @@ serving client, below).
    stays leaves the client's offers standing, for the channel it opens
    next: until it opens one the client serves nothing, and the
    `reach` event says so. An offer whose `routes` still hold a
-   connection's address leaves that connection alone.
+   connection's address leaves that connection alone. And a server whose
+   owner stops it asking clients for commands (it no longer lists
+   `reach-exec` in a hello) ends every `exec` stream it has open, on
+   every pty, at that moment: the reason is `offer`, the close ends each
+   command on its client as any close from a server does, and the
+   `reach` events say `exec: false` from then on. Connections are not
+   touched by it.
 
 10. **The `reach` event.** A server sends every client attached to a
     session's pty the event `reach`: complete when the client attaches,

@@ -27,7 +27,8 @@ the service has:
   told so in its hello. The client checks both again at its end, and its
   check is the one that counts: the service can switch nothing on.
 - **when a stream ends**: on either end's close, when the client's offer
-  stops saying the stream's kind, when the client detaches from the pty,
+  stops saying the stream's kind, when the service's switch for commands
+  goes off (every command stream), when the client detaches from the pty,
   when either of its connections closes, when the pty exits, and when a
   frame breaks the window. Only a clean end (`CLEAN_CLOSES`: both halves
   finished, a command exited) lets a `LocalEnd` write on what it still
@@ -547,10 +548,15 @@ class ReachRelay:
         self._announce(pty_id)
 
     def exec_switched(self) -> None:
-        """The service's switch for commands moved: every `reach` event
-        that says whether a client serves commands is sent again where it
-        changed. Live streams are left as they are; no new one is opened
-        while the switch is off."""
+        """The service's switch for commands moved. Off, every command
+        stream ends at once (`offer`: commands are no longer served, and
+        the close ends the command on its client), one still being asked
+        for included, and none is opened while it stays off. Either way
+        every `reach` event that says whether a client serves commands is
+        sent again where it changed."""
+        if not self._exec_allowed():
+            for stream in [stream for stream in self._streams.values() if stream.kind == EXEC]:
+                self._end(stream, "offer", announce=False)
         for pty_id in list(self._announced):
             self._announce(pty_id)
 

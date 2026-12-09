@@ -1737,8 +1737,9 @@ able to route to the network of a client that offers one; the service
 cannot make such a launch yet, so for now a session asked for one starts
 plainly) and **Commands on clients** (on: whether a client may offer its
 machine to a session for commands; off, the service asks no client to run
-anything, at once; switched back on, it reaches each client the next time
-that client connects) — **Check for updates** (the once-a-day look at GitHub's latest release, through `gh` or
+anything and ends the commands already running on clients, at once;
+switched back on, it reaches each client the next time that client
+connects) — **Check for updates** (the once-a-day look at GitHub's latest release, through `gh` or
 anonymously), a **Pull requests** group — the PR page's **Text size**,
 whether a first prompt that links a pull request by URL **attaches it
 to the session** (on; a bare "PR 183" is not enough), whether sessions are **renamed after their pull

@@ -1368,24 +1368,58 @@ def test_the_event_names_the_session_once_it_has_an_id(world):
     assert len(world.primary) == before
 
 
-def test_the_services_switch_for_commands_is_announced_and_ends_nothing(world):
+def test_the_services_switch_for_commands_ends_the_commands_that_run(world):
+    """Off takes effect at once: every command stream ends (`offer`, the
+    close that ends the command on its client), one still unanswered is
+    refused, connections are left alone, and one event per pty says it."""
     client = serving(world)
     cmd, _c, end = open_exec(world)
+    tcp, _c, tcp_end = open_tcp(world)
+    asked = End()
+    world.relay.open_exec(PTY, ["sleep", "9"], asked)
+    unanswered = world.opens()[-1][1]["stream"]
     other = Client("other")
     world.attach(other, pty=8)  # a pty nobody serves: its event does not move
     before = len(world.primary)
     world.exec_allowed = False
     world.relay.exec_switched()
     sent = world.primary[before:]
-    assert [(c, e["pty"], e["exec"], e["net"]) for c, e in sent] == [(client, PTY, False, True)]
-    assert world.relay.stream_count() == 1 and end.calls == [("accept",)]  # the live command runs on
+    assert [(c, e["pty"], e["exec"], e["net"], e["streams"], e["commands"]) for c, e in sent] == [
+        (client, PTY, False, True, 1, 0)
+    ]
+    assert world.closes(cmd) == [{"t": "reach.close", "stream": cmd, "reason": "offer"}]
+    assert end.calls == [("accept",), ("close", "offer", None)] and end.detached
+    assert world.closes(unanswered) == [{"t": "reach.close", "stream": unanswered, "reason": "offer"}]
+    assert asked.calls == [("refuse", "disabled")]
+    assert world.closes(tcp) == [] and tcp_end.calls == [("accept",)]  # a connection is not a command
+    assert list(world.relay._streams) == [tcp] and world.dials() == []
+    # A late answer, and a late exit, for a stream that is over: dropped.
+    world.relay.result(client, unanswered, True)
+    world.relay.close(client, cmd, "exit", 0)
+    assert world.relay.stream_count() == 1 and end.calls[-1] == ("close", "offer", None)
     refused = End()
     world.relay.open_exec(PTY, ["true"], refused)
     assert refused.calls == [("refuse", "disabled")]
+    # Said again while it is off: nothing more to end, nothing more to say.
+    before = len(world.primary)
+    world.relay.exec_switched()
+    assert len(world.primary) == before
+    # On again: commands are served again, and nothing that ended comes back.
     world.exec_allowed = True
     world.relay.exec_switched()
     assert world.last_reach_event(client)["exec"] is True
-    assert cmd in world.relay._streams
+    assert world.relay.stream_count() == 1
+    open_exec(world)
+
+
+def test_switching_commands_on_ends_nothing(world):
+    client = serving(world)
+    cmd, _c, end = open_exec(world)
+    before = len(world.primary)
+    world.relay.exec_switched()  # the switch is on: a write that moved nothing the relay reads
+    assert len(world.primary) == before
+    assert cmd in world.relay._streams and end.calls == [("accept",)]
+    assert world.closes() == [] and world.last_reach_event(client)["exec"] is True
 
 
 # ---- what a close tells the session's end ------------------------------------

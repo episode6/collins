@@ -153,7 +153,8 @@ but `local` and `reach-exec` is also a family of message types: see
 [enumerations](./messages#enumerations). `collins-service` lists every family,
 `debug` only when its debug API is on, `reach-exec` unless its owner has
 turned commands on clients off (read at each hello: a client is asked to
-run a command only if its own primary hello listed it), and `local`, which
+run a command only if its own primary hello listed it; turned off, the
+commands then running on clients are ended), and `local`, which
 a server lists only with a proof.
 
 ## Frames
@@ -378,7 +379,13 @@ The sequence the Collins window follows, which any client can:
    service's own requests sit beside them: `service.status`, which every
    server answers, and `service.restart`.
 
-An event a client does not understand is dropped. A request the service
+An event a client does not understand is dropped, one of a type it does
+not know included. A server sends an event to every client it concerns
+without asking what that client supports: the `reach` event goes to every
+client attached to a session's pty whether or not that client uses the
+`reach` family, and a newer server's events reach an older client the same
+way. A client ignores such an event and does not treat it as a fault.
+A request the service
 refuses leaves nothing changed, and an event the service cannot validate
 is dropped, with one exception: a `reach.offer` it cannot read takes back
 what that client had offered (the offers' rule of

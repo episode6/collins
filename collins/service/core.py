@@ -1028,7 +1028,12 @@ class ServiceCore:
                 session.start_new_chat_prompt_poll()
             if self.activity is not None:
                 self.activity.started(record, fresh=fresh)
-            self._reach_launched(message, record.pty_id)
+            try:
+                self._reach_launched(message, record.pty_id)
+            except Exception:
+                # Nothing of client reach can stop a launch: the session
+                # is up, and its `reach` event says `off` until told.
+                log.exception("pty %d: reading how the session was to launch failed", record.pty_id)
         except Exception:
             # The router answers `failed`; a pty already live under the
             # record would otherwise stay in `sessions` with no client ever
@@ -1620,7 +1625,19 @@ class ServiceCore:
             answer = self.ptys.attach(pty_id, sink, message.get("cols"), message.get("rows"))
         except Exception:
             if reaches:
-                self._reach_forget_sink(pty_id, sink)
+                # The pty table says who is attached, and a failed attach
+                # may leave the sink in it: one attached before this call
+                # (an attach said again), or one the pty server took and
+                # then failed to redraw. Such a sink stays remembered, so
+                # that its detach still ends its client's streams; only
+                # one the table does not hold is forgotten.
+                pty = self._reach_pty(pty_id)
+                if pty is None or id(sink) not in pty.attachments:
+                    self._reach_forget_sink(pty_id, sink)
+                else:
+                    # (The role may have passed to it while its listener
+                    # sat the attach out: who serves is picked again.)
+                    self._reach_tell("role_changed", pty_id)
             raise
         finally:
             self._reach_attaching = None

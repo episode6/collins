@@ -590,3 +590,147 @@ def test_a_relay_that_fails_never_stops_the_pty_tables_own_roads(served, monkeyp
     laptop.request({"t": "close", "pty": pty, "mode": "kill"})
     assert pump(5, lambda: laptop.ends.of("pty-exited", pty))
     assert pty not in served.core.sessions and pty not in served.core._reach_sinks
+
+
+# ---- what the review of the relay's wiring found ---------------------------------
+
+
+def _break_once(monkeypatch, owner, name):
+    """*owner*.*name* raises the next time it is called, and is itself
+    again after."""
+    real = getattr(owner, name)
+    state = {"armed": True}
+
+    def broken(*args, **kwargs):
+        if state["armed"]:
+            state["armed"] = False
+            raise RuntimeError(f"{name} failed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, broken)
+
+
+def test_an_attach_said_again_that_fails_leaves_its_detach_ending_the_streams(served, monkeypatch):
+    """A sink that was attached before an attach failed is attached after
+    it, and its client's streams still end at its detach."""
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(laptop, pty)
+    handle, stream = open_tcp(served, laptop, pty)
+    _break_once(monkeypatch, served.core.ptys, "_redraw")
+    with pytest.raises(loopback.RequestRefused) as failed:
+        laptop.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert failed.value.error == protocol.ERROR_FAILED
+    sink = laptop.sink_for(pty)
+    assert id(sink) in served.core.ptys.get(pty).attachments  # the pty table still has it
+    assert served.core._reach_sinks[pty][id(sink)] == (sink, laptop)
+    assert served.core._reach_attaching is None
+    assert served.core.debug_reach_read(handle)["state"] == "open" and closes(laptop) == []
+    assert desk.ends.of("reach", pty)[-1]["device"] == "laptop"  # and it serves as it did
+    laptop.request({"t": "detach", "pty": pty})
+    assert closes(laptop) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    assert served.core.reach.stream_count() == 0 and served.core.reach._offers == {}
+    assert desk.ends.of("reach", pty)[-1]["net"] is False
+    assert [entry[1] for entry in served.core._reach_sinks[pty].values()] == [desk]
+
+
+def test_a_first_attach_that_fails_is_remembered_only_if_the_pty_table_took_it(served, monkeypatch):
+    laptop, desk, third = served.client("laptop"), served.client("desk"), served.client("third")
+    pty = served.agent(laptop)
+    held = served.core._reach_sinks[pty]
+    # The pty server never took the sink: nothing of it is kept.
+    _break_once(monkeypatch, served.core.ptys, "attach")
+    with pytest.raises(loopback.RequestRefused):
+        desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert [entry[1] for entry in held.values()] == [laptop]
+    assert id(desk.sink_for(pty)) not in served.core.ptys.get(pty).attachments
+    # It took the sink and then failed: attached, by the pty table, so its
+    # detach is told to the relay like any other.
+    offer(third, pty)  # made before the attach: it counts once the client is attached
+    _break_once(monkeypatch, served.core.ptys, "_redraw")
+    with pytest.raises(loopback.RequestRefused):
+        third.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert id(third.sink_for(pty)) in served.core.ptys.get(pty).attachments
+    assert [entry[1] for entry in held.values()] == [laptop, third]
+    assert laptop.ends.of("reach", pty)[-1]["device"] == "third"  # picked again, and announced
+    handle, stream = open_tcp(served, third, pty)
+    third.request({"t": "detach", "pty": pty})
+    assert closes(third) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
+    assert [entry[1] for entry in held.values()] == [laptop] and served.core.reach._offers == {}
+
+
+def test_nothing_of_reach_stops_a_launch(served, monkeypatch, caplog):
+    """Reading how the session was to launch fails: the session launched
+    all the same, and its `reach` event says what a plain launch's does."""
+    real = served.core._get_setting
+
+    def broken(key):
+        if key == "reach_new_sessions":
+            raise RuntimeError("the setting could not be read")
+        return real(key)
+
+    monkeypatch.setattr(served.core, "_get_setting", broken)
+    client = served.client("laptop")
+    with caplog.at_level("ERROR", logger="collins.service.core"):
+        pty = served.agent(client)
+    assert any("how the session was to launch" in record.message for record in caplog.records)
+    assert pty in served.core.sessions and served.core.ptys.ptys.get(pty) is not None
+    event = client.ends.of("reach", pty)[-1]
+    assert (event["ready"], event["reason"]) == (False, "off")
+    # The same from the record of a resumed session.
+    monkeypatch.setattr(served.core, "_reach_launched", lambda *_args: 1 / 0)
+    again = served.agent(client)
+    assert again in served.core.sessions and client.ends.of("session", again)
+
+
+def test_the_switch_written_by_a_client_ends_the_commands_that_run(app_state, projects_dir, tmp_path):
+    """`reach_exec` written off through `state.set`, as Preferences writes
+    it: the commands running on clients end at once, a connection is left
+    alone, and switched back on nothing comes back by itself."""
+    from collins.store import SessionStore
+
+    state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    core.start_store(SessionStore(state))
+    server = loopback.LoopbackServer(core)
+    ends = Ends()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    client.reach_open = True
+
+    def switch(value):
+        client.request({"t": "state.set", "key": "settings", "entry": "reach_exec", "value": value})
+
+    try:
+        pty = core.ptys.spawn("agent", [CAT], str(tmp_path), cols=80, rows=24)
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        offer(client, pty, exec_=True)
+        command = core.debug_reach_open_exec(pty, ["sleep", "600"])
+        stream = opens(client)[-1]["stream"]
+        client.send_event({"t": "reach.result", "stream": stream, "ok": True})
+        asked = core.debug_reach_open_exec(pty, ["sleep", "601"])
+        unanswered = opens(client)[-1]["stream"]
+        connection = core.debug_reach_open_tcp(pty, "192.168.7.20", 22)
+        client.send_event({"t": "reach.result", "stream": opens(client)[-1]["stream"], "ok": True})
+        assert ends.of("reach", pty)[-1]["exec"] is True
+        switch(False)
+        assert closes(client) == [
+            {"t": "reach.close", "stream": stream, "reason": "offer"},
+            {"t": "reach.close", "stream": unanswered, "reason": "offer"},
+        ]
+        seen = core.debug_reach_read(command)
+        assert (seen["state"], seen["reason"]) == ("closed", "offer")
+        assert core.debug_reach_read(asked)["state"] == "refused"
+        assert core.debug_reach_read(connection)["state"] == "open"
+        event = ends.of("reach", pty)[-1]
+        assert (event["exec"], event["net"], event["streams"], event["commands"]) == (False, True, 1, 0)
+        refused = core.debug_reach_open_exec(pty, ["true"])
+        assert core.debug_reach_read(refused)["reason"] == "disabled"
+        switch(True)
+        assert ends.of("reach", pty)[-1]["exec"] is True
+        assert core.reach.stream_count() == 1 and len(closes(client)) == 2
+    finally:
+        server.shutdown()
+        pump(0.3)

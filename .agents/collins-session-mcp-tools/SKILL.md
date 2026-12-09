@@ -195,7 +195,13 @@ import it. It holds:
   `Connection._offer_unread` → `ServiceCore.reach_offer_unread` →
   `ReachRelay.offer_unread` withdraws the client's offer for the pty it
   names (every offer of the client's when the pty is unreadable too), so
-  a withdrawal is never lost to a field that did not fit.
+  a withdrawal is never lost to a field that did not fit. An offer is
+  read from the primary alone (`Connection._event`): one that comes on
+  the sync channel, readable or not, grants nothing and withdraws the
+  same way; one on a reach channel is dropped with everything there that
+  is no stream's. (The client's side: `SocketLink._on_text` drops an
+  event of a type the table does not know at debug level, as the index
+  page tells every client to; one the table knows and refuses warns.)
   `SocketClient.send_reach` encodes before it answers, so an event that
   fits no frame is False (not sent) and the relay ends the stream;
   `has_reach()` is whether the reach channel is open (a client without

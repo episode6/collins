@@ -665,12 +665,14 @@ class Connection:
             self._event(checked)
 
     def _offer_unread(self, message: dict) -> None:
-        """A `reach.offer` the table refused. Every other refused event is
-        dropped; this one withdraws, since what it may have meant to say
-        is "no longer" and a client must never be left serving by a
-        message that did not parse. From the reach channel, which carries
-        no offer, it is dropped as a good one would be."""
-        if self.client is None or self is self.client.reach:
+        """A `reach.offer` this server does not read: one the table
+        refused, or one that came on the sync channel (an offer is the
+        primary's, `_event`). Every other refused event is dropped; this
+        one withdraws, since what it may have meant to say is "no longer"
+        and a client must never be left serving by a message that was not
+        read. From a reach channel, which carries streams and nothing
+        else, it is dropped like everything else there."""
+        if self.client is None or self.channel == protocol.CHANNEL_REACH:
             return
         unread = getattr(self.server.core, "reach_offer_unread", None)
         if unread is not None:
@@ -743,6 +745,15 @@ class Connection:
         # event: one on the wrong connection is dropped.
         if (event.type in REACH_CHANNEL_EVENTS) != (self is self.client.reach):
             log.debug("api: %s dropped: not for the %s connection", event.type, self.channel)
+            return
+        if event.type == "reach.offer" and self is not self.client.primary:
+            # An offer is the primary's. One from another connection is
+            # not read: it grants nothing, and from the sync channel it
+            # withdraws as an offer the table refused does, since what it
+            # said may have been "no longer" (from a reach channel, one
+            # that was replaced included, it is dropped).
+            log.debug("api: reach.offer not read: not for the %s connection", self.channel)
+            self._offer_unread({"pty": event.get("pty")})
             return
         if event.type == "ack":
             self.client.ack(int(event.get("pty")), int(event.get("offset")))

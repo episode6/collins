@@ -210,8 +210,10 @@ DEFAULT_SETTINGS = {
     # relay refuses every command (ReachRelay.open_exec, through
     # ServiceCore's exec_allowed). On decides nothing by itself: a client
     # runs a command only for a pty it offered its machine to. Off takes
-    # effect at once; on reaches a client at its next hello (one whose
-    # hello did not list `reach-exec` is asked for no command).
+    # effect at once: the commands running on clients are ended too
+    # (ReachRelay.exec_switched, told by ServiceCore's state.set). On
+    # reaches a client at its next hello (one whose hello did not list
+    # `reach-exec` is asked for no command).
     "reach_exec": True,
     # Where the Claude Code CLI lives when PATH doesn't say — desktop
     # launches don't get the folders a shell adds (see clisetup). Stored

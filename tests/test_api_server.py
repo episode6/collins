@@ -1075,6 +1075,48 @@ def test_the_reach_channel_closing_ends_its_streams_and_keeps_the_offer(served):
     replacement.close()
 
 
+def test_an_offer_is_read_only_from_the_primary(served):
+    """An offer is the primary's. From the sync channel it grants nothing
+    and withdraws (what it said may have been "no longer"); from the reach
+    channel it is dropped like everything there that is no stream's."""
+    server, path = served
+    primary, channel = _reach_client(server, path)
+    sync = Raw(path)
+    assert sync.hello(client_id="c", channel="sync")["ok"]
+    core = server.core
+    pty = _agent_pty(server)
+    assert sync.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})["ok"]
+    offer = {"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.4.0.0/16"], "exec": False}
+    sync.send(offer)
+    pump(0.3)
+    assert core.reach._offers == {} and not any(e["net"] for e in _of(primary, "reach"))
+    primary.send(offer)
+    assert pump(2, lambda: any(e["net"] for e in _of(primary, "reach")))
+    handle = core.debug_reach_open_tcp(pty, "10.4.0.9", 5555)
+    end = core._debug_reach[handle]
+    assert pump(2, lambda: _of(channel, "reach.open")), end.take()
+    stream = _of(channel, "reach.open")[-1]["stream"]
+    channel.send({"t": "reach.result", "stream": stream, "ok": True})
+    assert pump(2, lambda: end.state == "open")
+    # The reach channel carries no offer: a withdrawal sent there is dropped.
+    channel.send({"t": "reach.offer", "pty": pty, "net": False, "routes": [], "exec": False})
+    pump(0.3)
+    assert end.state == "open" and core.reach._offers
+    # A wider one on the sync channel is not read either, and takes back
+    # what the primary's had said: the stream it served ends.
+    sync.send({"t": "reach.offer", "pty": pty, "net": True, "routes": ["10.0.0.0/8"], "exec": True})
+    assert pump(2, lambda: end.state == "closed" and _of(channel, "reach.close"))
+    assert _of(channel, "reach.close") == [{"t": "reach.close", "stream": stream, "reason": "offer"}]
+    assert core.reach._offers == {}
+    assert pump(2, lambda: _of(primary, "reach")[-1]["net"] is False)
+    assert _of(primary, "reach")[-1]["exec"] is False and _of(sync, "reach") == []
+    # The primary's next offer counts as ever.
+    primary.send(offer)
+    assert pump(2, lambda: _of(primary, "reach")[-1]["net"] is True)
+    for raw in (primary, sync, channel):
+        raw.close()
+
+
 def test_the_hello_lists_reach_exec_only_while_the_service_allows_commands(tmp_path, monkeypatch):
     monkeypatch.setenv("SHELL", CAT)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))

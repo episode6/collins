@@ -430,7 +430,14 @@ own clean-ups run, of a role change by `PtyServer`'s `on_role`
 (called at every `pty.active` assignment) and of a sink the pty server
 dropped by itself by its `on_detach`; a stop and a suspend end
 every stream. `reach-exec` in the hello's caps follows the `reach_exec`
-setting, and `SocketClient.reach_exec` keeps what each client was told.
+setting, and `SocketClient.reach_exec` keeps what each client was told;
+the setting written off ends every live `exec` stream at once
+(`ReachRelay.exec_switched`, reason `offer`). An offer is read from the
+primary alone: on the sync channel it grants nothing and withdraws like
+an unread one, on the reach channel it is dropped. The core remembers
+whose sink is whose by the pty table (`_reach_sinks`: a failed attach
+forgets a sink only when `pty.attachments` does not hold it), and
+nothing of reach can fail a spawn (`_reach_launched` is guarded).
 Only the debug API opens a stream so far
 (`ServiceCore.debug_reach_*` through `debug.sandbox`, target `core`);
 the window's end, the namespace launch that makes a session `ready`, and

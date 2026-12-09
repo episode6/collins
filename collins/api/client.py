@@ -755,7 +755,14 @@ class SocketLink(apilink.Link):
             return
         checked = protocol.validate(message, protocol.SERVICE)
         if isinstance(checked, protocol.Refusal):
-            log.warning("api client: an event the protocol refuses: %s", checked.msgid)
+            if checked.error == protocol.ERROR_UNKNOWN:
+                # A type this build has never heard of: a newer service's
+                # event, sent to every client it concerns. Dropped as the
+                # spec has it, and said quietly: such an event can come
+                # many times a minute and nothing is wrong.
+                log.debug("api client: an event of a type unknown here, dropped: %s", message.get("t"))
+            else:
+                log.warning("api client: an event the protocol refuses: %s", checked.msgid)
             return
         if checked.kind != protocol.EVENT:
             return
