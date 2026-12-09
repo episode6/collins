@@ -1062,3 +1062,66 @@ def test_a_re_attach_drops_what_the_sink_still_holds_before_its_redraw(server):
     other = Sink()
     server.attach(pty, other, 100, 30)
     assert other.drops == 0
+
+
+# -- the role's listener -----------------------------------------------------------
+
+
+def test_the_role_listener_hears_every_change_of_the_active_client(tmp_path):
+    """`on_role` is called at each assignment of `pty.active`, after the
+    role's own work: the first attach, a focus that takes the role, the
+    detach that passes it on, the last detach, and the pty's end. A
+    listener that raises changes nothing."""
+    heard: list[tuple[int, int | None, bool]] = []
+    srv = ptyserver.PtyServer(state_dir=tmp_path / "pty")
+
+    def on_role(pty):
+        heard.append((pty.id, pty.active, pty.id in srv.ptys))
+        raise RuntimeError("a listener's failure is its own")
+
+    srv._on_role = on_role
+    try:
+        pty = spawn_cat(srv)
+        a, b = Sink("a"), Sink("b")
+        srv.attach(pty, a, 80, 24)
+        assert heard == [(pty, id(a), True)]
+        srv.attach(pty, b, 100, 30)  # the role is held: nothing moves
+        srv.attach(pty, a, 80, 24)  # a re-attach of the holder neither
+        assert len(heard) == 1
+        srv.focus(pty, b, True)
+        assert heard[-1] == (pty, id(b), True) and len(heard) == 2
+        srv.focus(pty, b, True)  # already its: nothing
+        assert len(heard) == 2
+        srv.detach(pty, b)  # passes to a
+        assert heard[-1] == (pty, id(a), True) and len(heard) == 3
+        srv.detach(pty, a)  # nobody left
+        assert heard[-1] == (pty, None, True) and len(heard) == 4
+        assert winsize(srv.get(pty).master) == (100, 30)  # the role's own work was done first
+        srv.attach(pty, a, 80, 24)
+        assert len(heard) == 5
+        srv.close(pty)
+        pump(lambda: pty not in srv.ptys, timeout=5, what="the pty to end")
+        # The end clears the role too, with the pty already out of the table.
+        assert heard[-1] == (pty, None, False) and len(heard) == 6
+    finally:
+        srv.shutdown()
+        pump(lambda: not srv.ptys, timeout=5, what="every pty to end")
+
+
+def test_a_suspend_tells_the_role_listener_of_each_pty_it_lets_go(tmp_path):
+    heard: list[tuple[int, int | None, bool]] = []
+    srv = ptyserver.PtyServer(
+        state_dir=tmp_path / "pty", on_role=lambda pty: heard.append((pty.id, pty.active, pty.id in srv.ptys))
+    )
+    pty = spawn_cat(srv)
+    child = srv.get(pty).pid
+    try:
+        srv.attach(pty, Sink("a"), 80, 24)
+        srv.suspend()
+        assert heard[-1] == (pty, None, False) and len(heard) == 2
+    finally:
+        try:
+            os.kill(child, 9)
+        except OSError:
+            pass
+        srv.shutdown()

@@ -563,17 +563,21 @@ class PtyServer:
         on_output: Callable[[Pty], None] | None = None,
         keeper: keeper_mod.KeeperClient | None = None,
         keeper_restart: Callable[[], keeper_mod.KeeperClient | None] | None = None,
+        on_role: Callable[[Pty], None] | None = None,
     ):
         """*on_exit* hears every pty whose child exited, before its model
         is dropped and before `pty-exited` goes out; *on_output* hears
         every pty that forwarded output (after the filter, once per read:
-        the service's redraw signal, §3.6). *keeper* is the connected
+        the service's redraw signal, §3.6); *on_role* hears a pty each
+        time its active client is set or cleared (`_role_moved`: who
+        serves a session's client reach follows the role). *keeper* is the connected
         keeper every spawn goes through (None: the server forks itself),
         *keeper_restart* what brings a new one when it is lost (see the
         module docstring)."""
         self.state_dir = Path(state_dir) if state_dir is not None else default_state_dir()
         self._on_exit = on_exit
         self._on_output = on_output
+        self._on_role = on_role
         self._record = record
         self._record_next_id = record_next_id
         self._on_event = on_event
@@ -853,6 +857,7 @@ class PtyServer:
             self.ptys.pop(pty.id, None)
             pty.attachments.clear()
             pty.active = None
+            self._role_moved(pty)
 
     def kept_ptys(self) -> list[Pty]:
         return [pty for pty in self.ptys.values() if pty.kept and not pty._finished]
@@ -1308,6 +1313,7 @@ class PtyServer:
             became_active = True
             log.info("pty %d: the active client is now %s (the first to attach)", pty.id, sink_name(sink))
             self.apply_pty_term(pty)
+            self._role_moved(pty)
         if pty.active == key:
             pty.pending_sizes.pop(key, None)
             if (cols, rows) != (pty.cols, pty.rows):
@@ -1352,6 +1358,7 @@ class PtyServer:
             pty.active = None  # the next sink to attach takes it
             self.apply_pty_term(pty)
             self._announce(pty)
+            self._role_moved(pty)
             return
         # The role passes at once (§3.3): to the sink that most recently
         # typed or reported focus, else the most recently attached; its
@@ -1454,6 +1461,19 @@ class PtyServer:
                 self._apply_size(pty, *size)
             else:
                 self._announce(pty)
+            self._role_moved(pty)
+
+    def _role_moved(self, pty: Pty) -> None:
+        """The pty's active client was set or cleared: `on_role` hears it,
+        after the role's own work (the colours, the size, the `pty` event).
+        Called at every assignment of `pty.active`, the two that end a pty
+        included; a listener that fails changes nothing here."""
+        if self._on_role is None:
+            return
+        try:
+            self._on_role(pty)
+        except Exception:
+            log.exception("pty %d: the role listener failed", pty.id)
 
     def focus(self, pty_id: int, sink, focused: bool) -> None:
         pty = self.get(pty_id)
@@ -1748,6 +1768,7 @@ class PtyServer:
                 log.exception("pty %d: a sink failed on exit", pty.id)
         pty.attachments.clear()
         pty.active = None
+        self._role_moved(pty)
 
     def _close_master(self, pty: Pty) -> None:
         if pty.master >= 0:
