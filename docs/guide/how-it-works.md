@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-04. Full change history: git log for this file.
+fork. Last modified: 2026-12-13. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -439,6 +439,7 @@ collins/
 ├── mcptools.py       # the tools it offers (notify, spawn, show_image, …)
 ├── prstore.py        # single source of truth for pull request state (gh)
 ├── prview.py         # the in-app pull request page
+├── prstack.py        # the GitHub stack a pull request is in (GraphQL), carried in the page's detail
 ├── gitpage.py        # the git page: the diff view under its header, the sidebar, loads and freshness
 ├── diffview.py       # the diff view: a view per hunk, split or stacked, gaps, find, selection, buttons, notes
 ├── commitcard.py     # the card a loaded commit's message shows over its diff

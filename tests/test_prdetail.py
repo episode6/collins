@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from collins import prdetail, prstatus
+from collins import prdetail, prstack, prstatus
 from collins.prdetail import (
     PrComment,
     PrReview,
@@ -826,3 +826,145 @@ def test_fetch_runs_every_call_on_the_action_budget(monkeypatch):
     assert fetch(URL) is not None
     assert [kwargs["timeout"] for _argv, kwargs in seen][:3] \
         == [prstatus._GH_ACTION_TIMEOUT_S] * 3
+
+
+# -- the stack it is in ---------------------------------------------------------
+
+
+def _stack_reply(states):
+    """A GraphQL stack reply whose entries are 261.. in position order, 263
+    (the page's own PR) among them, each in the state given."""
+    nodes = [
+        {"position": i + 1, "pullRequest": {
+            "number": 261 + i,
+            "title": f"PR {261 + i}",
+            "url": f"https://github.com/episode6/collins/pull/{261 + i}",
+            "state": "OPEN" if state == "DRAFT" else state,
+            "isDraft": state == "DRAFT",
+        }}
+        for i, state in enumerate(states)
+    ]
+    return {"data": {"repository": {"pullRequest": {"stack": {
+        "number": 300, "baseRefName": "main", "size": len(nodes), "entries": {"nodes": nodes},
+    }}}}}
+
+
+def _stacked_detail(known=True, stack="present"):
+    value = None
+    if stack == "present":
+        _known, value = prstack.parse(URL, _stack_reply(["MERGED", "OPEN", "OPEN", "DRAFT"]),
+                                      extension=True)
+    return parse_detail(URL, _reply(), DIFF, stack=(known, value))
+
+
+def test_a_detail_with_no_stack_answer_reads_as_unknown():
+    detail = parse_detail(URL, _reply(), DIFF)
+    assert (detail.stack_known, detail.stack) == (False, None)
+
+
+def test_the_record_omits_an_unknown_stack():
+    record = prdetail.detail_record(_stacked_detail(known=False, stack=None))
+    assert "stack" not in record
+    detail = prdetail.detail_from_record(record)
+    assert (detail.stack_known, detail.stack) == (False, None)
+
+
+def test_the_record_writes_null_for_a_pr_in_no_stack():
+    record = prdetail.detail_record(_stacked_detail(stack=None))
+    assert record["stack"] is None
+    detail = prdetail.detail_from_record(json.loads(json.dumps(record)))
+    assert (detail.stack_known, detail.stack) == (True, None)
+
+
+def test_the_record_carries_a_stack_the_round_trip_whole():
+    detail = _stacked_detail()
+    assert detail.stack_known and [e.number for e in detail.stack.entries] == [261, 262, 263, 264]
+    record = json.loads(json.dumps(prdetail.detail_record(detail)))
+    assert record["stack"]["number"] == 300
+    assert prdetail.detail_from_record(record) == detail
+
+
+@pytest.mark.parametrize("raw", [{"number": 300}, [], "300", 7, {"entries": []}])
+def test_a_stack_record_that_fails_its_gates_reads_as_unknown(raw):
+    record = prdetail.detail_record(_stacked_detail())
+    record["stack"] = raw
+    detail = prdetail.detail_from_record(record)
+    assert (detail.stack_known, detail.stack) == (False, None)
+
+
+def test_a_stack_record_is_held_to_the_pages_own_url():
+    """The gate is the summary's URL: a stack that doesn't hold the page's own
+    PR, as a foreign server might send, is no answer."""
+    record = prdetail.detail_record(_stacked_detail())
+    record["stack"]["entries"] = [e for e in record["stack"]["entries"] if e["number"] != 263]
+    assert prdetail.detail_from_record(record).stack_known is False
+
+
+@pytest.fixture
+def stacked(monkeypatch):
+    """Stub gh for a whole load whose PR is in a stack; returns (set_states,
+    enriched, extension_calls)."""
+    states = {"value": ["MERGED", "OPEN", "OPEN", "DRAFT", "CLOSED", "OPEN"]}
+    enriched = []
+    extension_calls = []
+
+    def gh_json(args, cwd=None, timeout=None):
+        if args[:2] == ["api", "graphql"] and any("stack{" in a for a in args):
+            return _stack_reply(states["value"])
+        return None if args[0] == "api" else _reply()
+
+    def gh_succeeds(args):
+        extension_calls.append(args)
+        return True
+
+    monkeypatch.setattr(prstatus, "gh_json", gh_json)
+    monkeypatch.setattr(prstatus, "gh_text", lambda args, max_bytes=None: DIFF)
+    monkeypatch.setattr(prstatus, "gh_succeeds", gh_succeeds)
+    monkeypatch.setattr(prstatus, "enrich", lambda pr: enriched.append(pr) or pr)
+    monkeypatch.setattr(prstack, "_extension", None)
+    monkeypatch.setattr(prstack, "_extension_asked", float("-inf"))
+    return (lambda value: states.update(value=value)), enriched, extension_calls
+
+
+def test_fetch_carries_the_stack_and_whether_the_extension_is_there(stacked):
+    _set_states, _enriched, extension_calls = stacked
+    detail = fetch(URL)
+    assert detail.stack_known is True
+    assert detail.stack.number == 300
+    assert detail.stack.extension is True
+    assert extension_calls == [["stack", "--version"]]
+
+
+def test_fetch_enriches_only_the_live_neighbours(stacked):
+    """Entries are 261..266: 263 is the page's own (open, yet never fetched
+    here: the view reply just did), 261 merged and 265 closed cost nothing."""
+    _set_states, enriched, _calls = stacked
+    fetch(URL)
+    assert [pr.number for pr in enriched] == [262, 264, 266]
+    assert all(pr.url != URL for pr in enriched)
+    assert [pr.state for pr in enriched] == ["OPEN", "DRAFT", "OPEN"]
+    assert {pr.repository for pr in enriched} == {"episode6/collins"}
+
+
+def test_fetch_of_a_pr_in_no_stack_enriches_nothing(stacked, monkeypatch):
+    _set_states, enriched, extension_calls = stacked
+    monkeypatch.setattr(
+        prstatus, "gh_json",
+        lambda args, cwd=None, timeout=None: (
+            {"data": {"repository": {"pullRequest": {"stack": None}}}}
+            if any("stack{" in a for a in args) else None if args[0] == "api" else _reply()
+        ),
+    )
+    detail = fetch(URL)
+    assert (detail.stack_known, detail.stack) == (True, None)
+    assert enriched == [] and extension_calls == []
+
+
+def test_fetch_survives_an_unanswered_stack_question(gh):
+    """The gh fixture answers nothing to every `api` call, the stack query
+    included: the load lands whole and the stack is unknown, not absent."""
+    set_view, _set_diff, _calls = gh
+    set_view(_reply())
+    detail = fetch(URL)
+    assert detail is not None
+    assert (detail.stack_known, detail.stack) == (False, None)

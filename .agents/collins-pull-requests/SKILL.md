@@ -4,7 +4,8 @@ description: >-
   How Collins tracks and acts on pull requests through the GitHub CLI: pr-link
   transcript records and the status summary (prstatus.py), the PrStore hub that
   every surface subscribes to (prstore.py), the on-demand detail fetch and the
-  native PR page (prdetail.py, prview.py), actions and prompts (practions.py),
+  native PR page (prdetail.py, prview.py), the stack a PR is in (prstack.py),
+  actions and prompts (practions.py),
   the shared marks, chips and menus (prmenu.py), first-prompt PR attachment
   (prattach.py), the Files view (the native DiffView read-only, prdiff.py) and
   its image blobs (prblobs.py, prfileimages.py),
@@ -190,12 +191,56 @@ the page's composer. Never re-draft a PR the user marked ready.
 
 ## The page (`prdetail.py` → `prview.py`)
 
-`prdetail.fetch(url)` is three gh calls (four on a run's first load): `gh pr
+`prdetail.fetch(url)` is four gh calls (more on a run's first load): `gh pr
 view --json` with the full field list, a paginated GraphQL query for review
-threads (the only way to anchors and resolution), and `gh pr diff` (capped;
-over the cap or on failure the load degrades to stat-only files). Everything
+threads (the only way to anchors and resolution), `gh pr diff` (capped;
+over the cap or on failure the load degrades to stat-only files) and the
+stack query (below). Everything
 parsed is repository content: tolerant parsing, bounded strings, http(s)-only
-URLs, refs must be 40-hex commits (`_oid`). `PrViewPage` (`page_kind="pr"`,
+URLs, refs must be 40-hex commits (`_oid`).
+
+**The stack a PR is in** rides the detail (`prstack.py`, GTK-free,
+`tests/test_prstack.py`). After the diff, `fetch` asks `prstack.fetch(url)`:
+one plain `gh api graphql` (`PullRequest.stack`; no extension needed to
+read) answering three ways, `(True, stack)`, `(True, None)` for "in no
+stack" and `(False, None)` for "couldn't ask" (no gh, offline, a GitHub
+without the field). `PullRequestDetail.stack` / `stack_known` hold it, and
+`detail_record` writes the key three ways too: a record, null, or **absent**
+when unknown (what a service from before stacks sends as well), so a page
+keeps what it shows on an unanswered question. `parse` and `from_record`
+gate every entry as repository content: a PR page on the page's own host
+and `owner/name` (ignoring case) whose number matches its URL, a state of
+`OPEN` / `DRAFT` (GraphQL's `OPEN` with `isDraft`) / `MERGED` / `CLOSED`,
+a bounded title; sorted by position (`[0]` nearest the base), duplicates
+dropped, cut to `MAX_ENTRIES` around the page's own PR (`size` keeps
+GitHub's count); a stack without the page's PR or with fewer than two
+entries is no stack. URL numbers are compared as text against a
+`fullmatch` (never `int()` on a URL: a 4300-digit one raises), and the
+base `fullmatch`es `_BRANCH` (a `$` lets a trailing newline through).
+**Where the unshown members are**: `hidden_below` is how many sit below
+`entries[0]`, read off GitHub's positions (1 nearest the base, merged
+entries keeping theirs) as the lowest kept position less one, whoever left
+them out (the cut to the top window, GitHub's own `first:100`, a gate that
+dropped the bottom entry), capped so `size >= len(entries) +
+hidden_below`; `hidden_above(stack)` is the rest of `size`, an entry
+dropped from the middle counted there. The rail reads those two for its
+`+N` labels, never `size` against `len(entries)`. `from_record` is
+stricter than `parse`: a bad entry, a duplicate, too many entries, or a
+`size` / `hidden_below` that is not an int (absent included) rejects the
+whole record, which the detail then reads as unknown; both ints are
+clamped as `parse` clamps them. A known stack gets
+`extension` from `prstack.extension_installed()` (`gh stack --version`,
+a yes memoized for the process, a no re-asked after 60 s), and every
+**live** neighbour (open or draft, never the page's own) gets a
+`prstatus.enrich`, so its status arrives through the ordinary TTL'd fetch
+and `pr-status` event rather than from the stack query (which asks no
+mergeability on purpose: merged entries report `CONFLICTING`).
+`mergeable_through` / `merge_span` are the merge arithmetic
+(`mergeable_through` is False whenever `hidden_below` is non-zero: what
+sits below cannot be seen, so neither answer could be told true);
+`entry_pr` is the seed `prstatus.known` fills.
+
+`PrViewPage` (`page_kind="pr"`,
 docked beside the terminal) has Conversation and Files views under an
 `Adw.ViewSwitcher` (its direct children are the per-page buttons; right-click
 opens that view on github.com); loads on first show, Refresh, throttled
