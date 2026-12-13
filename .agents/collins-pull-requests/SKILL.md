@@ -188,7 +188,8 @@ buttons; `alternate_actions` is what a right-click on that button offers
 instead (close, merge-and-archive, ready+merge combos — `READY_MERGES` run
 `pr ready` first and stop on failure; a draft handed a stack, any stack and
 any place in it, gets no `READY_MERGE_ARCHIVE`: the user's decision, taken
-literally). Merges confirm unless `confirm_merges` is off; closing always
+literally; "handed" is `_header_stack()`, so before the page's first detail
+lands, and while the stack question is unanswered, the row is still there). Merges confirm unless `confirm_merges` is off; closing always
 asks, and so does a merge whose `Confirm.always` is set (one question sets
 it, below: `confirmation` is the one place that knows). `perform(key, pr)` is the `gh` call;
 `comment` / `review` / `reply_in_thread` / `set_thread_resolved` (GraphQL) back
@@ -242,7 +243,13 @@ green. Its `Confirm.always` is True, so `confirmation` puts it up **even
 with `confirm_merges` off**: that setting is consent to merging, not to
 archiving a session over the open half of its stack. At the top of the
 stack the archive variant follows the setting like any merge, and the
-plain stack merge is the same from any position. `STACK_MERGES = (STACK_MERGE,
+plain stack merge is the same from any position. Two limits, both
+known: the **plain** `MERGE_ARCHIVE` of a stacked PR whose button stayed
+the plain merge (bottom of what is left, no extension, a draft or closed
+one below) does not warn, the decision having been about the stack's row
+(open with the spec's owner); and `hidden_above` also counts an entry a
+gate dropped from the middle, so a real top of such a stack is warned
+once too often. `STACK_MERGES = (STACK_MERGE,
 STACK_MERGE_ARCHIVE)` is what `perform` runs through `gh stack merge`,
 what `remoteprs.perform` waits longer for and what `_ActionBar` holds
 the rail for. `MERGE_LIKE = (*MERGES, *STACK_MERGES)` is what confirms

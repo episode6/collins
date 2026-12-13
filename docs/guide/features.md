@@ -259,7 +259,7 @@ Enter opens, Esc closes.
   GitHub has it armed). Right-clicking a draft's
   *Ready* offers the stops past it: *Mark ready & merge* (or *…when checks
   pass*), *Ready & Auto-Merge*, and *Mark ready, merge & archive session*
-  (not on a draft that is in a stack). The caret beside them lists every
+  (not on a draft whose page shows a stack). The caret beside them lists every
   PR with its title,
   `F7` opens the newest one's page (its tab wears the PR's own mark, so a
   red build shows on the tab too), and *Open new pull requests
@@ -361,8 +361,8 @@ Enter opens, Esc closes.
   nothing). Pressed on a PR that is not the top of its stack, it warns
   first: the question names the pull requests above that stay open while
   the session is archived, and is asked even with *Confirm before
-  merging* off. A draft in a stack is not offered *Mark ready, merge &
-  archive session* at all. A stack
+  merging* off. A draft is not offered *Mark ready, merge & archive
+  session* once its page shows a stack. A stack
   merge asks first, naming the pull requests it lands (until *Confirm
   before merging* is off), and is offered only where it could run: not
   past a draft or a closed PR the rail shows. A stack with members the

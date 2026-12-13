@@ -503,7 +503,9 @@ def alternate_actions(
     merge GitHub would refuse ready or not. A draft whose page knows a stack
     (*stack* is not None, whatever else is true of it) keeps those and loses
     the archive form, "Mark ready, merge & archive session": any draft in a
-    stack, the bottom one included.
+    stack, the bottom one included. "Knows" is the word: until the page's
+    first detail has landed, and for as long as the stack question goes
+    unanswered, *stack* is None and the row is offered as for any draft.
 
     "Merge and archive" is only ever offered beside a merge that happens now.
     On auto-merge there is nothing to wait for in the app — GitHub lands the PR
@@ -531,6 +533,14 @@ def alternate_actions(
     that happens now. Every plain merge in that list says where it lands
     (`_lands_below`): beside a button reading "Merge stack", a "Merge" that
     named no destination would read as the same merge without the stack.
+
+    Only that stack's archive row warns of open pull requests above it
+    (`stack_merge_archive_action`). The plain "Merge and archive session"
+    of a stacked pull request whose button stayed the plain merge (the
+    bottom of what is left of its stack, no `gh stack` extension, a draft
+    or closed one below) is offered and asked as for a PR in no stack,
+    with the rest of its stack open or not: the warning was asked for on
+    the stack's row, and widening it is the spec owner's call.
     """
     actions: list[Action] = []
     plain = header_actions(pr)
@@ -773,6 +783,12 @@ def _above_warning(stack: prstack.PrStack, index: int) -> str:
     may be open. The shown ones are named; the hidden ones are counted and
     no number is made up for them. One string per count, there being no
     plural forms here.
+
+    `hidden_above` is everything not shown that is not below, so an entry
+    a gate dropped from the middle of the stack is counted there too
+    (nothing says where it was). A pull request that really is the top of
+    such a stack is told it is not: a reply GitHub does not send, and the
+    wrong answer in the safe direction, one question too many.
     """
     above = prstack.open_above(stack, index)
     hidden = prstack.hidden_above(stack)
