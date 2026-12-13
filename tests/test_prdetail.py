@@ -968,3 +968,159 @@ def test_fetch_survives_an_unanswered_stack_question(gh):
     detail = fetch(URL)
     assert detail is not None
     assert (detail.stack_known, detail.stack) == (False, None)
+
+
+# -- the neighbour rule, on the real status cache (fourth amendment) ------------
+
+
+def _pull(number):
+    return f"https://github.com/episode6/collins/pull/{number}"
+
+
+@pytest.fixture
+def cached_stack(monkeypatch, tmp_path):
+    """Stub gh for a stacked load as `stacked` does, but leave
+    `prstatus.enrich` real over the real status cache, its scheduling
+    collected the way tests/test_prstatus.py's autouse fixture does; returns
+    (set_states, scheduled)."""
+    states = {"value": ["MERGED", "OPEN", "OPEN", "DRAFT", "CLOSED", "OPEN"]}
+    scheduled = []
+
+    def gh_json(args, cwd=None, timeout=None):
+        if args[:2] == ["api", "graphql"] and any("stack{" in a for a in args):
+            return _stack_reply(states["value"])
+        return None if args[0] == "api" else _reply()
+
+    monkeypatch.setattr(prstatus, "gh_json", gh_json)
+    monkeypatch.setattr(prstatus, "gh_text", lambda args, max_bytes=None: DIFF)
+    monkeypatch.setattr(prstatus, "gh_succeeds", lambda args: True)
+    monkeypatch.setattr(prstatus, "_schedule", scheduled.append)
+    monkeypatch.setattr(prstatus, "_schedule_probe", lambda url: None)
+    monkeypatch.setattr(prstatus, "_gh_missing", False)
+    monkeypatch.setattr(prstatus, "PR_STATUS_CACHE", tmp_path / "none.json")
+    monkeypatch.setattr(prstack, "_extension", None)
+    monkeypatch.setattr(prstack, "_extension_asked", float("-inf"))
+    prstatus._statuses.clear()
+    prstatus._inflight.clear()
+    prstatus._bare.clear()
+    yield (lambda value: states.update(value=value)), scheduled
+    prstatus._statuses.clear()
+    prstatus._inflight.clear()
+    prstatus._bare.clear()
+
+
+_NOTHING = object()
+
+
+@pytest.mark.parametrize(
+    ("stack_state", "cached", "fetched"),
+    [
+        ("MERGED", {"state": "OPEN"}, True),  # the bug: merged, cached open
+        ("CLOSED", {"state": "DRAFT"}, True),
+        ("MERGED", {"state": "MERGED"}, False),
+        ("MERGED", _NOTHING, False),
+        ("CLOSED", {"state": None}, False),
+        ("OPEN", {"state": "CLOSED"}, True),  # the settled TTL would hold it ten minutes
+        ("OPEN", {"state": "DRAFT"}, True),
+        ("DRAFT", {"state": "OPEN"}, True),
+        ("OPEN", {"state": "OPEN"}, False),  # agreeing: the TTL is respected
+    ],
+)
+def test_a_neighbour_the_cache_disagrees_about_is_fetched_again(cached_stack, stack_state,
+                                                                cached, fetched):
+    """Entries are 261..266, the page's own 263; every other neighbour is
+    merged and unheard of, so 262 is the only one that can be scheduled."""
+    set_states, scheduled = cached_stack
+    set_states(["MERGED", stack_state, "OPEN", "MERGED", "MERGED", "MERGED"])
+    if cached is not _NOTHING:
+        prstatus.absorb_entry(_pull(262), cached)  # freshly stamped
+    fetch(URL)
+    assert scheduled == ([_pull(262)] if fetched else [])
+
+
+def test_an_agreeing_neighbour_invalidated_is_fetched(cached_stack):
+    set_states, scheduled = cached_stack
+    set_states(["MERGED", "OPEN", "OPEN", "MERGED", "MERGED", "MERGED"])
+    prstatus.absorb_entry(_pull(262), {"state": "OPEN"})
+    prstatus.invalidate(_pull(262))
+    fetch(URL)
+    assert scheduled == [_pull(262)]
+
+
+def test_the_pages_own_pr_is_never_scheduled_by_the_neighbour_rule(cached_stack):
+    _set_states, scheduled = cached_stack
+    _known, stack = prstack.parse(URL, _stack_reply(["MERGED"] * 2 + ["OPEN"] + ["MERGED"] * 3))
+    prstatus.absorb_entry(URL, {"state": "MERGED"})
+    prdetail._enrich_neighbours(URL, stack)
+    assert scheduled == []
+
+
+def test_a_neighbour_already_in_flight_is_not_scheduled_twice(cached_stack):
+    set_states, scheduled = cached_stack
+    set_states(["MERGED", "MERGED", "OPEN", "MERGED", "MERGED", "MERGED"])
+    prstatus.absorb_entry(_pull(262), {"state": "OPEN"})
+    prstatus._inflight.add(_pull(262))
+    fetch(URL)
+    assert scheduled == []
+
+
+# -- the stack's statuses in the detail (fourth amendment) ----------------------
+
+
+MIXED_URL = "https://github.com/Episode6/Collins/pull/263"
+
+
+def test_stack_statuses_keys_the_page_as_asked_and_leaves_out_disagreements():
+    """The page asked for under a mixed-case URL against lowercase entries:
+    its own entry is keyed by the URL as asked; an agreeing neighbour by its
+    entry's URL; one whose cached state is not the stack's is left out, as is
+    every entry the cache holds nothing for."""
+    _known, stack = prstack.parse(MIXED_URL, _stack_reply(["MERGED", "OPEN", "OPEN", "DRAFT"]))
+    assert prstack.index_of(stack, MIXED_URL) == 2
+    prstatus.absorb_entry(MIXED_URL, {"state": "OPEN", "title": "own"})
+    prstatus.absorb_entry(_pull(262), {"state": "OPEN", "checks": {"passed": 1}})
+    prstatus.absorb_entry(_pull(264), {"state": "OPEN"})  # the stack says DRAFT
+    statuses = prdetail.stack_statuses(MIXED_URL, stack)
+    assert statuses == {
+        MIXED_URL: prstatus.status_entry(MIXED_URL),
+        _pull(262): prstatus.status_entry(_pull(262)),
+    }
+
+
+def _four_stack():
+    _known, stack = prstack.parse(URL, _stack_reply(["MERGED", "OPEN", "OPEN", "DRAFT"]))
+    return stack
+
+
+def test_fill_stack_statuses_fills_an_empty_cache_for_the_stacks_keys_only():
+    stack = _four_stack()
+    statuses = {_pull(n): {"state": "OPEN", "title": f"PR {n}"} for n in (261, 262, 263, 264)}
+    statuses[_pull(999)] = {"state": "OPEN"}
+    prdetail.fill_stack_statuses({"stack_statuses": statuses}, URL, stack)
+    for n in (261, 262, 263, 264):
+        assert prstatus.status_entry(_pull(n)) == statuses[_pull(n)]
+    assert prstatus.status_entry(_pull(999)) is None
+
+
+def test_fill_stack_statuses_leaves_a_held_entry_as_it_was():
+    stack = _four_stack()
+    prstatus.absorb_entry(_pull(262), {"state": "MERGED"})
+    prdetail.fill_stack_statuses({"stack_statuses": {_pull(262): {"state": "OPEN"}}}, URL, stack)
+    assert prstatus.status_entry(_pull(262)) == {"state": "MERGED"}
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"stack_statuses": [{"state": "OPEN"}]},
+        {"stack_statuses": {_pull(262): "OPEN"}},
+        {},
+        [{"stack_statuses": {_pull(262): {"state": "OPEN"}}}],
+        None,
+        "stack_statuses",
+    ],
+)
+def test_fill_stack_statuses_ignores_what_is_not_its_shape(record):
+    stack = _four_stack()
+    prdetail.fill_stack_statuses(record, URL, stack)
+    assert prstatus._statuses == {}

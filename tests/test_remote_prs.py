@@ -6,7 +6,7 @@ the gh requests (with the page's data making the round trip whole)."""
 
 import pytest
 
-from collins import prdetail, prstatus, remoteprs
+from collins import prdetail, prstack, prstatus, remoteprs
 from collins.api import protocol
 from collins.api.protocol import RequestRefused
 from collins.apilink import Link
@@ -213,6 +213,65 @@ def test_the_pages_data_makes_the_round_trip_whole(wired, monkeypatch):
     assert remoteprs.fetch_detail(URL1) == detail
     monkeypatch.setattr(prdetail, "fetch", lambda url: None)
     assert remoteprs.fetch_detail(URL1) is None
+
+
+@pytest.fixture
+def status_cache():
+    """The process's status cache, empty around the test (the service's and
+    the client's halves share it here)."""
+    prstatus._statuses.clear()
+    prstatus._inflight.clear()
+    yield
+    prstatus._statuses.clear()
+    prstatus._inflight.clear()
+
+
+def _stacked_detail():
+    stack = prstack.PrStack(9, "main", (
+        prstack.StackEntry(1, URL1, "Fix", "OPEN"),
+        prstack.StackEntry(2, URL2, "Next", "OPEN"),
+    ), 2, False)
+    return prdetail.PullRequestDetail(**{**_detail().__dict__, "stack": stack, "stack_known": True})
+
+
+def _detail_reply(url):
+    checked = protocol.validate({"t": "pr.detail", "url": url, "id": 1}, protocol.CLIENT)
+    assert isinstance(checked, protocol.Message), checked
+    answer = protocol.validate_response(prfeed.handle_gh(checked), "pr.detail")
+    assert isinstance(answer, protocol.Response) and answer.ok, answer
+    return answer.fields["detail"]
+
+
+NEIGHBOUR = {"state": "OPEN", "checks": {"passed": 1, "failed": 0, "pending": 0}}
+
+
+def test_a_stacked_detail_carries_the_stacks_cached_statuses(status_cache, monkeypatch):
+    monkeypatch.setattr(prdetail, "fetch", lambda url: _stacked_detail())
+    prstatus.absorb_entry(URL2, NEIGHBOUR)
+    assert _detail_reply(URL1)["stack_statuses"] == {URL2: NEIGHBOUR}
+
+
+def test_a_detail_in_no_stack_carries_no_statuses(status_cache, monkeypatch):
+    monkeypatch.setattr(prdetail, "fetch", lambda url: _detail())
+    prstatus.absorb_entry(URL2, NEIGHBOUR)
+    assert "stack_statuses" not in _detail_reply(URL1)
+
+
+def test_the_client_fills_what_it_lacks_from_the_detail(wired, status_cache, monkeypatch):
+    detail = _stacked_detail()
+    record = {**prdetail.detail_record(detail), "stack_statuses": {URL2: NEIGHBOUR}}
+    monkeypatch.setattr(remoteprs, "_call", lambda message: {"detail": record})
+    assert remoteprs.fetch_detail(URL1) == detail
+    assert prstatus.status_entry(URL2) == NEIGHBOUR
+
+
+def test_the_client_keeps_an_entry_it_already_holds(wired, status_cache, monkeypatch):
+    detail = _stacked_detail()
+    record = {**prdetail.detail_record(detail), "stack_statuses": {URL2: NEIGHBOUR}}
+    monkeypatch.setattr(remoteprs, "_call", lambda message: {"detail": record})
+    prstatus.absorb_entry(URL2, {"state": "MERGED"})
+    assert remoteprs.fetch_detail(URL1) == detail
+    assert prstatus.status_entry(URL2) == {"state": "MERGED"}
 
 
 def test_a_patch_too_long_for_the_wire_crosses_as_none():

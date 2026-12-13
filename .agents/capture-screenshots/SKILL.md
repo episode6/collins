@@ -255,7 +255,9 @@ not the docs site's `hero.png`, which is a copy of the `new-chat` shot),
 `quick-switcher`,
 `session-details`, `mcp-servers`, `preferences`, `terminal-panel`,
 `composer`, `pr-page` (a fabricated `prdetail.fetch` reply — nothing reaches
-GitHub), `editor-panel`, `editor-picker` (a PR shot: the editor with nothing
+GitHub), `pr-stack-rail` (the same scene with `--pr-stack`: the PR in a
+five-PR stack, the neighbours' statuses staged in the window's cache, so
+the page shows its stack rail), `editor-panel`, `editor-picker` (a PR shot: the editor with nothing
 opened — with `--set editor_width=380`, below the `editor_narrow_width`
 setting, that's the narrow pane's picker column; `editor-panel` at the same
 width is its file view with the back button), `attachments-panel`,

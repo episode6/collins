@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-09. Full change history: git log for this file.
+fork. Last modified: 2026-12-13. Full change history: git log for this file.
 -->
 
 # Features
@@ -330,6 +330,18 @@ Enter opens, Esc closes.
   service, so private repositories and Enterprise hosts work, and are kept
   in `~/.cache/collins/blobs/` for a day — and *Show embedded images*
   (Preferences) turns the whole thing off.
+- **A stacked PR shows its stack.** When a pull request is part of a
+  GitHub stack (`gh stack`), its page grows a **rail** down the left edge,
+  beside both views: one node per PR of the stack, the top of the stack at
+  the top, the page's own PR highlighted, and the branch the stack merges
+  into named at the bottom. Each node wears the same mark the chips do and
+  follows their statuses; hover one for its title and checks. **Click** a
+  node to open that PR's page beside the session; **right-click** it (or
+  click the page's own node, or press the menu key or `Shift+F10`) for a popover with its title and status,
+  *Open* and *Open on GitHub*. A stack longer than 50 shows the 50 around
+  this PR, with a dim **+N** at each end that has more on GitHub. Reading
+  the stack needs only `gh`, no extension; a PR in no stack shows the page
+  as before.
 - **Right-click a chip** for what to *do* with it: mark a draft **ready for
   review**, **merge** it — or arm **auto-merge** while its checks are still
   running (merging asks first, until you turn *Confirm before merging*
@@ -348,6 +360,8 @@ Enter opens, Esc closes.
   you set it up or tick *Don't show this again*.
 
 ![A pull request page open beside its session](/img/pr-page.png)
+
+![A stacked pull request's page, its stack rail down the left edge](/img/pr-stack-rail.png)
 
 - **Rename** a session, **copy its ID**, or **fork** it (`--fork-session`)
   from the right-click menu. **Shift+Enter** inserts a newline in the

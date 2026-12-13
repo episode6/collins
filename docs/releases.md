@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-08. Full change history: git log for this file.
+fork. Last modified: 2026-12-13. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -38,6 +38,13 @@ downloads of each version, see the
 ## Changelog
 
 ### v0.2.3 — UNRELEASED
+
+- **A stacked pull request shows its stack.** A PR that is part of a
+  GitHub stack (`gh stack`) gets a rail down the left edge of its page:
+  one node per PR of the stack, top first, its own highlighted, each
+  wearing its status mark, the base branch named at the bottom. Click a
+  node to open that PR's page beside the session; right-click it for its
+  title, status and links. Reading the stack needs only `gh`.
 
 - **Client reach, on the wire.** The service API has a new family,
   `reach`, by which a client can lend a session its own network (the

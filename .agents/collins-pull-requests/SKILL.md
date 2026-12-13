@@ -4,8 +4,8 @@ description: >-
   How Collins tracks and acts on pull requests through the GitHub CLI: pr-link
   transcript records and the status summary (prstatus.py), the PrStore hub that
   every surface subscribes to (prstore.py), the on-demand detail fetch and the
-  native PR page (prdetail.py, prview.py), the stack a PR is in (prstack.py),
-  actions and prompts (practions.py),
+  native PR page (prdetail.py, prview.py), the stack a PR is in (prstack.py)
+  and its rail on the page (prstackrail.py), actions and prompts (practions.py),
   the shared marks, chips and menus (prmenu.py), first-prompt PR attachment
   (prattach.py), the Files view (the native DiffView read-only, prdiff.py) and
   its image blobs (prblobs.py, prfileimages.py),
@@ -230,15 +230,99 @@ stricter than `parse`: a bad entry, a duplicate, too many entries, or a
 whole record, which the detail then reads as unknown; both ints are
 clamped as `parse` clamps them. A known stack gets
 `extension` from `prstack.extension_installed()` (`gh stack --version`,
-a yes memoized for the process, a no re-asked after 60 s), and every
-**live** neighbour (open or draft, never the page's own) gets a
-`prstatus.enrich`, so its status arrives through the ordinary TTL'd fetch
-and `pr-status` event rather than from the stack query (which asks no
-mergeability on purpose: merged entries report `CONFLICTING`).
+a yes memoized for the process, a no re-asked after 60 s), and
+`_enrich_neighbours` asks the status cache about every neighbour (never
+the page's own): a **live** one (open or draft) gets a `prstatus.enrich`,
+so its status arrives through the ordinary TTL'd fetch and `pr-status`
+event rather than from the stack query (which asks no mergeability on
+purpose: merged entries report `CONFLICTING`); and one whose cached state
+is not the stack's (`_cache_disagrees`: a string state that differs; no
+entry, a `None` state or a failed fetch is no disagreement) is
+`prstatus.invalidate`d and enriched **now**, whatever the stack calls it
+and whatever its TTL. The stack was asked a moment ago, so where the two
+differ the cache is the stale one: a neighbour cached open that has
+since merged would otherwise keep its open mark for the service's life
+(the cache's state overrides the seed's in `prstatus._applied`), and a
+settled entry's ten-minute TTL would hold a reopened one. The fix is the
+cache, never the rail: the rail and every other surface showing that URL
+are corrected by the same `pr-status`.
+
+**The stack's statuses ride the reply.** A `pr-status` is sent only when
+a cache entry *changes*, so a window started (or reconnected) after the
+service fetched the stack's PRs would never hear of them. The service's
+`handle_gh` adds `record["stack_statuses"] = prdetail.stack_statuses(url,
+detail.stack)` to a stacked `pr.detail` reply (not in `detail_record`,
+which stays a pure function of the dataclass): each entry's
+`prstatus.status_entry`, keyed by the request's `url` for the page's own
+entry (it may differ in case from the stack's copy) and `entry.url` for
+the rest, leaving out keys with nothing cached and neighbours
+`_cache_disagrees` about (their refetch is on its way). The client's
+`remoteprs.fetch_detail` calls `prdetail.fill_stack_statuses(record, url,
+detail.stack)`, which looks up only the stack's own keys in the foreign
+dict and puts each through `prstatus.absorb_entry(…, only_missing=True)`:
+**fill, never overwrite** (a URL with any stamp, a failed fetch's `None`
+included, is left alone), since an event and a reply ride different
+sockets and the reply's copy can be older; no `status-changed` is
+emitted, the page's `_landed` → `_sync_stack` → `sync()` reads the filled
+entries on the same thread order. `detail_from_record` ignores the key;
+an older service sends none.
 `mergeable_through` / `merge_span` are the merge arithmetic
 (`mergeable_through` is False whenever `hidden_below` is non-zero: what
 sits below cannot be seen, so neither answer could be told true);
 `entry_pr` is the seed `prstatus.known` fills.
+
+**The stack rail** (`prstackrail.StackRail`, a vertical `Gtk.Box`,
+`.pr-stack-rail`) is the page's content's first child: `PrViewPage` sets
+`[rail, column]` in a horizontal box as the `Adw.ToolbarView`'s content,
+so it sits under the header and switcher, beside both views. `_landed`
+calls `_sync_stack` after `_sync_files`: `stack_known` False leaves the
+rail as it is (an unanswered question is not "no stack"), a known `None`
+hides it and `load(None, …)`s it, a stack `load`s it and shows it; a
+failed fetch touches nothing. Layout, top to bottom: a dim `+N` for
+`prstack.hidden_above` (hidden at 0), a `ScrolledWindow` (`NEVER` /
+`AUTOMATIC`, propagating its natural width **and height**, not
+`vexpand`) of nodes **top of the stack first** with a
+`.pr-stack-link` connector between each two, a connector and a `+N` for
+`hidden_below`, a connector and the base branch (6 chars, ellipsized;
+hidden when `base` is ""). Everything is **packed from the top** and
+nothing expands, so the rows under the nodes sit one connector under the
+bottom node and the rest of the rail's height is empty; a stack taller
+than the rail scrolls, and then those rows are at its foot. The rail's
+vertical minimum is the same either way (the scrolled window's own), so
+a stacked page's load moves no divider and no window. A node is a flat `Gtk.Button`
+(`.pr-stack-node`, `.pr-stack-current` on the page's own; 40 x 46) of
+`prmenu.status_icon` over the bare number. `load` patches by entry URL
+through `keyedslots.BoxSlots` with a None value per key, so a node whose
+PR is still in the stack **keeps its widget** whatever moved (focus and an
+open popover survive a refetch); an equal `PrStack` only `sync`s.
+`sync()` is a pure `prstatus.known` read per node through
+`StackRail.entry_pr` (what the page's popover and click read too), the
+mark swapped only when the `PullRequest` it draws moved, a cache entry
+without a state given the stack's own back. That is the only case the
+stack's state is drawn over the cache's: where the two name different
+states the rail draws the **cache's**, as every other surface does
+(the service's neighbour rule puts the cache right). The tooltip is the
+title over `prstack.status_line(pr)` (`describe` without the title and the
+repository: `#56 · Open pull request · 1 passed, 2 failed`); the page's own node is looked
+up under the page's URL, which may differ in case from the stack's copy
+(every comparison of a URL with the stack's goes through
+`prstack.index_of`, owner and name ignoring case, never `==`). A refetch
+that drops a node pops its open popover down first. The page's
+`_on_hub_status_changed` calls `sync` for any URL among the rail's entries (the neighbours' statuses come from the
+`enrich` the service's detail fetch schedules). A primary click on a
+neighbour is `PrViewPage._open_stack_entry`: the host's `view_pr` (the
+tab's `open_pr_page`; None does nothing) on a `GLib.timeout_add(0, …)`,
+since it is dock surgery asked from a click inside the dock. A
+right-click, the menu key (or Shift+F10) or a click on the page's own node opens
+`_stack_popover` parented to the node (`RIGHT`, unparented on close):
+the title, one dim line of `prstack.status_line(pr)` (the tooltip's
+second line, so the two cannot drift), *Open* (not on the page's own) and
+*Open on GitHub*. The current node is scrolled into view from the frame clock's
+`layout` phase after the first showing and whenever it changes. The rail
+asks for 53 px; a 320 px page with it shown measures 320 and lays out
+with no GTK warning (`check_pr_stack_rail.py` holds it to that, beside
+the patching, the labels, the hub, the popovers and the click that opens
+a page in a real `PanelDock`).
 
 `PrViewPage` (`page_kind="pr"`,
 docked beside the terminal) has Conversation and Files views under an

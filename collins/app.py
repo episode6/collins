@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-07. Full change history: git log for this file.
+# fork. Last modified: 2026-12-13. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -1298,6 +1298,26 @@ popover.menu button.open-with-row:hover {
    own side padding, and enough under the row to keep it off the content */
 .pr-view-switcher {
   padding: 0px 10px 6px 10px;
+}
+/* the stack rail down the PR page's left edge (prstackrail): one node per
+   PR of the stack, the page's own highlighted, a line between each */
+.pr-stack-rail {
+  border-right: 1px solid alpha(currentColor, 0.1);
+  padding: 8px 0px;
+}
+.pr-stack-node {
+  border-radius: 9px;
+  padding: 2px;
+}
+.pr-stack-node.pr-stack-current {
+  background-color: alpha(@accent_bg_color, 0.22);
+  box-shadow: inset 0 0 0 1.5px @accent_bg_color;
+}
+.pr-stack-node.pr-stack-current .pr-stack-number {
+  font-weight: bold;
+}
+.pr-stack-link {
+  background-color: alpha(currentColor, 0.2);
 }
 .pr-card {
   padding: 8px 10px;
