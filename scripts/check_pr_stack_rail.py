@@ -53,7 +53,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import e2e_service  # noqa: E402
-from gi.repository import Adw, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
 from collins import i18n, prdetail, prstack, prstatus, prview  # noqa: E402
 from collins.app import apply_gtk_settings  # noqa: E402
@@ -71,6 +71,9 @@ NEIGHBOUR = 56  # the one whose status moves
 CLICKED = 54  # the one whose page the click opens
 NARROW_PAGE = 320  # prview._MIN_PAGE_WIDTH, the page's one minimum
 NARROW_WINDOW = 360  # a libadwaita window's own minimum
+# The page's own URL as a pr-link or attach_pr may spell it: GitHub ignores
+# the case of the owner and name, and the stack's copy is GitHub's.
+MIXED_URL = f"https://github.com/Episode6/Collins/pull/{PR_NUMBER}"
 
 
 def entry(number: int, state: str = "OPEN") -> prstack.StackEntry:
@@ -92,8 +95,8 @@ def stack_of(numbers=NUMBERS, size=None, hidden_below=0, states=None) -> prstack
     )
 
 
-def detail(stack=None, known: bool = True) -> prdetail.PullRequestDetail:
-    pr = PullRequest(number=PR_NUMBER, url=PR_URL, repository=REPO, title="A title", state="OPEN")
+def detail(stack=None, known: bool = True, url: str = PR_URL) -> prdetail.PullRequestDetail:
+    pr = PullRequest(number=PR_NUMBER, url=url, repository=REPO, title="A title", state="OPEN")
     return prdetail.PullRequestDetail(
         summary=pr, body="First paragraph of the description.", author="me",
         created_at="2026-08-16T09:00:00Z", base_ref="stack-54", head_ref="stack-55",
@@ -341,6 +344,9 @@ def step_moved() -> bool:
     check("…the merged one's mark redrawn", nodes[-1].mark_slot.get_child() is not state["marks"][-1]
           and nodes[-1].drawn.state == "MERGED")
     check("…the others' marks kept", [n.mark_slot.get_child() for n in nodes[1:-1]] == state["marks"][:-1])
+    # A popover left open on the node the next refetch drops.
+    rail.open_popover(nodes[0])
+    state["dropped_popover"] = popover_of(nodes[0])
     # The same five, of a stack of nine: one hidden above, three below.
     return land(detail(stack_of(size=9, hidden_below=3)), step_hidden)
 
@@ -350,6 +356,9 @@ def step_hidden() -> bool:
     check("back to five, the dropped node gone", numbers(rail) == ["57", "56", "55", "54", "53"],
           numbers(rail))
     check("…the five kept", rail.nodes() == state["nodes"])
+    gone = state["dropped_popover"]
+    check("…the dropped node's open popover closed and let go",
+          gone is not None and not gone.get_visible() and gone.get_parent() is None)
     above, below = rail._above, rail._below
     check("hidden members above read +1", above.get_visible() and above.get_label() == "+1",
           above.get_label())
@@ -415,8 +424,9 @@ def step_status() -> bool:
         n.mark_slot.get_child() is m for i, (n, m) in enumerate(zip(nodes, state["marks"], strict=True))
         if i != index))
     check("…and every node", nodes == state["nodes"])
-    # The popovers. A neighbour's, as a right-click opens it.
-    rail.open_popover(node_for(rail, 57))
+    # The popovers. A neighbour's, from the keyboard's Shift+F10 (the menu
+    # key's stand-in), as a right-click opens it.
+    node_for(rail, 57)._on_key(None, Gdk.KEY_F10, 0, Gdk.ModifierType.SHIFT_MASK)
     return later(step_popover, 300)
 
 
@@ -424,7 +434,7 @@ def step_popover() -> bool:
     rail = state["page"]._rail
     node = node_for(rail, 57)
     popover = popover_of(node)
-    check("a node's secondary click opens its popover", popover is not None and popover.get_visible())
+    check("Shift+F10 on a node opens its popover", popover is not None and popover.get_visible())
     if popover is not None:
         texts = labels_in(popover)
         check("…with the title", "Stack step 57" in texts, texts)
@@ -465,7 +475,7 @@ def step_narrow() -> bool:
     own PR near the bottom of a long stack, its node is scrolled into view."""
     long = tuple(range(100, 120))  # 20 PRs; the page's is the second from the bottom
     numbers_ = (100, PR_NUMBER, *long[2:])
-    e2e_service.update_stubs(pr_detail=prdetail.detail_record(detail(stack_of(numbers_))))
+    e2e_service.update_stubs(pr_detail=prdetail.detail_record(detail(stack_of(numbers_), url=MIXED_URL)))
     state["capture"] = capture_start()
     # libadwaita's windows are 360 px at the least: a fixed 40 px strut
     # beside the page leaves it exactly its own 320.
@@ -507,6 +517,15 @@ def step_narrow_loaded() -> bool:
     check("…with the page's own node scrolled into view",
           ok and top >= 0 and top + bounds.get_height() <= adj.get_page_size() + 0.5,
           (top, adj.get_value(), adj.get_page_size()))
+    # The page's URL is written in another case than the stack's entries.
+    check("…its URL in another case than the stack's", page.pr_url == MIXED_URL, page.pr_url)
+    check("…its own node still the current one", current(rail) == [str(PR_NUMBER)], current(rail))
+    popover = page._stack_popover(node.entry, node.index)
+    check("…whose popover offers no Open", buttons_in(popover) == {"Open": False, "Open on GitHub": True},
+          buttons_in(popover))
+    prstatus.absorb_entry(MIXED_URL, {"state": "OPEN", "checks": {"passed": 0, "failed": 3, "pending": 0}})
+    HUB.emit("status-changed", MIXED_URL)
+    check("…and whose mark follows the page's own status", node.drawn.failed == 3, node.drawn)
     win.destroy()
     # The click: a neighbour's page opens beside this one, in the dock. Its
     # own fetch answers nothing (the stub answers every URL alike), so it

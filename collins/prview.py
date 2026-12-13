@@ -127,7 +127,6 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from dataclasses import replace
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -1384,7 +1383,9 @@ class PrViewPage(Adw.Bin):
 
     def _rail_shows(self, url: str) -> bool:
         stack = self._rail.stack
-        return stack is not None and any(entry.url == url for entry in stack.entries)
+        # The rail's own comparison (owner and name ignoring case), so the
+        # page's URL finds its node whatever case either was written in.
+        return stack is not None and prstack.index_of(stack, url) >= 0
 
     def _sync_stack(self) -> None:
         """Show the stack the landed detail says the PR is in.
@@ -1405,10 +1406,8 @@ class PrViewPage(Adw.Bin):
         self._rail.set_visible(True)
 
     def _stack_entry_pr(self, entry: prstack.StackEntry) -> PullRequest:
-        """*entry* as the status cache knows it, the stack's own state kept
-        where the cache has none (as the rail draws it)."""
-        pr = known(prstack.entry_pr(entry, self._pr.repository or ""))
-        return pr if pr.state is not None else replace(pr, state=entry.state)
+        """*entry* as the rail draws it (`StackRail.entry_pr`)."""
+        return self._rail.entry_pr(entry)
 
     def _open_stack_entry(self, entry: prstack.StackEntry) -> None:
         """Open a neighbour's own page beside the session — a beat later:
@@ -1427,7 +1426,7 @@ class PrViewPage(Adw.Bin):
 
         GLib.timeout_add(0, open_page)
 
-    def _stack_popover(self, entry: prstack.StackEntry, _index: int) -> Gtk.Popover:
+    def _stack_popover(self, entry: prstack.StackEntry, index: int) -> Gtk.Popover:
         """A node's popover: the PR's title and status, and the ways to
         open it (its page here, unless it is this page; GitHub)."""
         pr = self._stack_entry_pr(entry)
@@ -1453,7 +1452,8 @@ class PrViewPage(Adw.Bin):
         line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         line.set_max_width_chars(34)
         box.append(line)
-        own = entry.url == self.pr_url
+        stack = self._rail.stack
+        own = stack is not None and index == prstack.index_of(stack, self.pr_url)
         open_btn = Gtk.Button(label=_("Open"))
         open_btn.add_css_class("flat")
         open_btn.set_visible(not own)

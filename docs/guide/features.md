@@ -337,7 +337,7 @@ Enter opens, Esc closes.
   into named at the bottom. Each node wears the same mark the chips do and
   follows their statuses; hover one for its title and checks. **Click** a
   node to open that PR's page beside the session; **right-click** it (or
-  click the page's own node) for a popover with its title and status,
+  click the page's own node, or press the menu key or `Shift+F10`) for a popover with its title and status,
   *Open* and *Open on GitHub*. A stack longer than 50 shows the 50 around
   this PR, with a dim **+N** at each end that has more on GitHub. Reading
   the stack needs only `gh`, no extension; a PR in no stack shows the page

@@ -258,15 +258,20 @@ hidden when `base` is ""). A node is a flat `Gtk.Button`
 through `keyedslots.BoxSlots` with a None value per key, so a node whose
 PR is still in the stack **keeps its widget** whatever moved (focus and an
 open popover survive a refetch); an equal `PrStack` only `sync`s.
-`sync()` is a pure `prstatus.known` read per node, the mark swapped only
-when the `PullRequest` it draws moved, a cache entry without a state given
-the stack's own back. The page's `_on_hub_status_changed` calls it for any
-URL among the rail's entries (the neighbours' statuses come from the
+`sync()` is a pure `prstatus.known` read per node through
+`StackRail.entry_pr` (what the page's popover and click read too), the
+mark swapped only when the `PullRequest` it draws moved, a cache entry
+without a state given the stack's own back; the page's own node is looked
+up under the page's URL, which may differ in case from the stack's copy
+(every comparison of a URL with the stack's goes through
+`prstack.index_of`, owner and name ignoring case, never `==`). A refetch
+that drops a node pops its open popover down first. The page's
+`_on_hub_status_changed` calls `sync` for any URL among the rail's entries (the neighbours' statuses come from the
 `enrich` the service's detail fetch schedules). A primary click on a
 neighbour is `PrViewPage._open_stack_entry`: the host's `view_pr` (the
 tab's `open_pr_page`; None does nothing) on a `GLib.timeout_add(0, …)`,
 since it is dock surgery asked from a click inside the dock. A
-right-click, the menu key or a click on the page's own node opens
+right-click, the menu key (or Shift+F10) or a click on the page's own node opens
 `_stack_popover` parented to the node (`RIGHT`, unparented on close):
 title, `slug · describe`, *Open* (not on the page's own) and *Open on
 GitHub*. The current node is scrolled into view from the frame clock's

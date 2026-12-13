@@ -9,7 +9,7 @@ the page's own PR highlighted. Each node wears the mark every other PR
 surface wears (`prmenu.status_icon`), read from the status cache, so a
 neighbour's checks going red show here as they show on a chip. A click on a
 neighbour opens that PR's own page beside the session; a right-click (or a
-click on the page's own node, or the menu key) opens the node's popover,
+click on the page's own node, or the menu key or Shift+F10) opens the node's popover,
 which the page builds (`popover_factory`).
 
 The rail never fetches. It renders what the page hands it (`load`, a
@@ -157,8 +157,12 @@ class _Node(Gtk.Button):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         self._rail.open_popover(self)
 
-    def _on_key(self, _controller, keyval: int, _keycode: int, _state) -> bool:
-        if keyval == Gdk.KEY_Menu:
+    def _on_key(self, _controller, keyval: int, _keycode: int, state) -> bool:
+        # The menu key, or Shift+F10 where a keyboard has none: GTK's own
+        # context-menu keys, not one of the app's shortcuts.
+        if keyval == Gdk.KEY_Menu or (
+            keyval == Gdk.KEY_F10 and state & Gdk.ModifierType.SHIFT_MASK
+        ):
             self._rail.open_popover(self)
             return True
         return False
@@ -250,6 +254,8 @@ class StackRail(Gtk.Box):
         self._current_url = current_url
         self._repository = repository
         if stack is None:
+            for node in self.nodes():
+                _close_popover(node)
             self._slots.clear()
             self._current_node = None
             for widget in (self._above, self._below_link, self._below, self._base_link, self._base):
@@ -263,6 +269,10 @@ class StackRail(Gtk.Box):
                 items.append((("link", entry.url), None, _link))
             items.append((("node", entry.url), None, lambda: _Node(self)))
         plan = self._slots.plan(items)
+        for widget in plan.dropped:
+            # A node on its way out takes its open popover down first: one
+            # left parented to a node out of the tree would point at nothing.
+            _close_popover(widget)
         plan.commit()
         nodes = self.nodes()
         current_node = None
@@ -288,14 +298,27 @@ class StackRail(Gtk.Box):
         """Re-read every node's mark from the status cache (`prstatus.known`,
         a lookup: main-loop safe, and never a fetch)."""
         for node in self.nodes():
-            if node.entry is None:
-                continue
-            seed = prstack.entry_pr(node.entry, self._repository or "")
-            pr = prstatus.known(seed)
-            if pr.state is None:
-                # A cache entry with no state must not blank the stack's own.
-                pr = replace(pr, state=node.entry.state)
-            node.draw(pr)
+            if node.entry is not None:
+                node.draw(self.entry_pr(node.entry))
+
+    def entry_pr(self, entry: prstack.StackEntry) -> PullRequest:
+        """*entry* as the status cache knows it: what a node draws, and what
+        the page's popover and click read too, so the three agree.
+
+        The page's own PR is looked up under the page's URL (the cache's key
+        for it), which may differ in case from the stack's copy.
+        """
+        seed = prstack.entry_pr(entry, self._repository or "")
+        stack = self._stack
+        if stack is not None:
+            current = prstack.index_of(stack, self._current_url)
+            if current >= 0 and prstack.index_of(stack, entry.url) == current:
+                seed = replace(seed, url=self._current_url)
+        pr = prstatus.known(seed)
+        if pr.state is None:
+            # A cache entry with no state must not blank the stack's own.
+            pr = replace(pr, state=entry.state)
+        return pr
 
     # -- what a node asks -----------------------------------------------------
 
@@ -360,6 +383,14 @@ class StackRail(Gtk.Box):
 
         layout.append(clock.connect_after("layout", on_layout))
         clock.request_phase(Gdk.FrameClockPhase.LAYOUT)
+
+
+def _close_popover(widget: Gtk.Widget) -> None:
+    child = widget.get_first_child()
+    while child is not None:
+        if isinstance(child, Gtk.Popover):
+            child.popdown()
+        child = child.get_next_sibling()
 
 
 def _unparent_later(popover: Gtk.Popover) -> None:
