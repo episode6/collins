@@ -342,6 +342,28 @@ Enter opens, Esc closes.
   this PR, with a dim **+N** at each end that has more on GitHub. Reading
   the stack needs only `gh`, no extension; a PR in no stack shows the page
   as before.
+- **Merge or rebase a stack from its page.** With the
+  [`gh stack` extension](https://github.com/github/gh-stack) installed
+  where the service runs (`gh extension install github/gh-stack`), a
+  node's popover gains **Merge up to N**: every open PR of the stack from
+  the bottom up to that one, merged into the base branch in one
+  all-or-nothing operation, with the repository's merge method. It also
+  gains **Rebase stack**, which sends the session a prompt to rebase the
+  stack with `gh stack rebase` and push it (greyed, saying why, while the
+  session can't take a prompt). On an open PR with another open one below
+  it, the page's own button reads **Merge stack** instead of *Merge*: a
+  plain merge there would land the PR in the branch below it, not in the
+  base. The plain merge and auto-merge stay one right-click away, each
+  saying which branch it lands in. A stack
+  merge asks first, naming the pull requests it lands (until *Confirm
+  before merging* is off), and is offered only where it could run: not
+  past a draft or a closed PR, and not for a stack with members the rail
+  doesn't show below its bottom node. GitHub applies branch protection
+  when the merge runs, so a refusal (a conflict lower in the stack, a
+  required check) comes back in a dialog in GitHub's own words and
+  nothing is merged; the page re-reads the stack either way. The merge
+  needs no checkout of the repository. Without the extension the popover
+  says so and the page's button is the one every other PR gets.
 - **Right-click a chip** for what to *do* with it: mark a draft **ready for
   review**, **merge** it — or arm **auto-merge** while its checks are still
   running (merging asks first, until you turn *Confirm before merging*

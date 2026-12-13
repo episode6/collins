@@ -24,7 +24,15 @@ them too; a detail with no ``stack`` key leaving the rail as it was, one
 with ``stack`` null hiding it, and the stack back moving neither the page's
 height nor the window; a neighbour's status moving its node's mark alone;
 the cache's word drawn over a stack that calls a neighbour merged, until
-the cache's own ``pr-status`` says so; the popovers; the rail beside the Files view; a 320 px page with the
+the cache's own ``pr-status`` says so; the popovers; the rail beside the Files view;
+the stack's actions (without the extension a hint line and today's header
+button; with it "Merge up to" on the entries a stack merge could run up to,
+"Rebase stack" sending its prompt, and "Merge stack" as the header's
+button; nothing to merge under members hidden below; a merge pressed in a
+popover and one pressed on the header each asking first, reaching the
+service's stubbed ``practions.perform`` (never a real gh), holding the rail
+insensitive meanwhile and re-reading the page afterwards, a failed one
+included); a 320 px page with the
 rail shown laying out with no GTK warning (and its current node scrolled
 into view in a short window); and a click on a neighbour opening its page
 in the dock, with no GTK warning either.
@@ -58,7 +66,16 @@ gi.require_version("Adw", "1")
 import e2e_service  # noqa: E402
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from collins import i18n, prdetail, prstack, prstackrail, prstatus, prview  # noqa: E402
+from collins import (  # noqa: E402
+    i18n,
+    practions,
+    prdetail,
+    prstack,
+    prstackrail,
+    prstatus,
+    prview,
+    remoteprs,
+)
 from collins.app import apply_gtk_settings  # noqa: E402
 from collins.paneldock import PanelDock  # noqa: E402
 from collins.panelstrip import PanelStrip  # noqa: E402
@@ -86,7 +103,9 @@ def entry(number: int, state: str = "OPEN") -> prstack.StackEntry:
     )
 
 
-def stack_of(numbers=NUMBERS, size=None, hidden_below=0, states=None) -> prstack.PrStack:
+def stack_of(
+    numbers=NUMBERS, size=None, hidden_below=0, states=None, extension=False
+) -> prstack.PrStack:
     states = states or {}
     entries = tuple(entry(n, states.get(n, "OPEN")) for n in numbers)
     return prstack.PrStack(
@@ -94,7 +113,7 @@ def stack_of(numbers=NUMBERS, size=None, hidden_below=0, states=None) -> prstack
         base="main",
         entries=entries,
         size=size if size is not None else len(entries),
-        extension=False,
+        extension=extension,
         hidden_below=hidden_below,
     )
 
@@ -110,7 +129,18 @@ def detail(stack=None, known: bool = True, url: str = PR_URL) -> prdetail.PullRe
     )
 
 
-e2e_service.harness_link(stubs={"pr_detail": prdetail.detail_record(detail(stack_of()))})
+# `pr_action` stands in for practions.perform in the service: every action
+# this check presses lands there, never on a real gh.
+e2e_service.harness_link(
+    stubs={"pr_detail": prdetail.detail_record(detail(stack_of())), "pr_action": None}
+)
+
+# What GitHub says when a stack merge is refused (the extension's own lines).
+REFUSAL = (
+    "Merging #53, #54, #55 into main via squash...\n"
+    "✗ merge failed: Pull request cannot be merged because it has a merge conflict.\n"
+    "Stack merges are atomic, so nothing was merged."
+)
 
 PASSED = 0
 FAILED = 0
@@ -164,7 +194,11 @@ class Host:
 
     @staticmethod
     def prompt_block() -> str:
-        return ""
+        return state.get("block", "")
+
+    @staticmethod
+    def send_prompt(prompt: str) -> None:
+        state.setdefault("prompts", []).append(prompt)
 
     @staticmethod
     def confirm_merges() -> bool:
@@ -226,6 +260,40 @@ def buttons_in(widget: Gtk.Widget) -> dict[str, bool]:
         for w in walk(widget)
         if isinstance(w, Gtk.Button) and w.get_label()
     }
+
+
+def button_in(widget: Gtk.Widget, label: str) -> Gtk.Button | None:
+    return next(
+        (w for w in walk(widget) if isinstance(w, Gtk.Button) and w.get_label() == label), None
+    )
+
+
+def font_px(widget: Gtk.Widget) -> int:
+    """The font size *widget* resolved to, in whole pixels."""
+    return round(widget.get_pango_context().get_font_description().get_size() / 1024)
+
+
+def header_keys(page) -> list[str]:
+    """The header's action buttons that are showing, by action key."""
+    bar = page._actions
+    if not bar.get_visible():
+        return []
+    return [key for key, button in bar._buttons.items() if button.get_visible()]
+
+
+def plain_keys(page) -> list[str]:
+    """What the header offers a PR in no stack: today's button."""
+    return [action.key for action in practions.header_actions(page._pr)]
+
+
+def offers(page, number: int) -> dict[str, bool]:
+    """The buttons of the popover the page builds for the stack's *number*."""
+    node = node_for(page._rail, number)
+    return buttons_in(page._stack_popover(node.entry, node.index))
+
+
+def calls_of(stub: str) -> list[list]:
+    return [call["args"] for call in e2e_service.stub_calls() if call["stub"] == stub]
 
 
 def top_of(widget: Gtk.Widget, within: Gtk.Widget) -> float:
@@ -489,7 +557,10 @@ def step_cache_moved() -> bool:
           moved.get_tooltip_text() == "Stack step 56, renamed\n#56 · Merged pull request",
           moved.get_tooltip_text())
     # The popovers. A neighbour's, from the keyboard's Shift+F10 (the menu
-    # key's stand-in), as a right-click opens it.
+    # key's stand-in), as a right-click opens it. The page at the default
+    # reading size meanwhile, which a bare page (no settings fan-out) does
+    # not take by itself: the popover's step measures against it.
+    prview._apply_font_scale(rail.get_display(), 120)
     node_for(rail, 57)._on_key(None, Gdk.KEY_F10, 0, Gdk.ModifierType.SHIFT_MASK)
     return later(step_popover, 300)
 
@@ -505,6 +576,21 @@ def step_popover() -> bool:
         check("…and its status line", texts.count("#57 · Open pull request") == 1, texts)
         buttons = buttons_in(popover)
         check("…and both buttons", buttons == {"Open": True, "Open on GitHub": True}, buttons)
+        check("…and, with no gh stack extension, the line that says so",
+              texts.count("Stack actions need the gh stack extension.") == 1, texts)
+        # The page reads at pr_font_scale and its buttons and popovers
+        # take the inverse, once: a popover on a button, and a button in
+        # it, used to take it again each.
+        app_px = font_px(state["page"].get_root())
+        sizes = {
+            "page": font_px(state["page"]),
+            "popover": font_px(popover),
+            "button": font_px(button_in(popover, "Open on GitHub")),
+        }
+        check("…at the app's font size, its buttons too, on a page that reads larger",
+              sizes["page"] > app_px and sizes["popover"] == app_px and sizes["button"] == app_px,
+              (app_px, sizes))
+        prview._apply_font_scale(popover.get_display(), 100)
         popover.popdown()
     # The page's own node: a primary click opens its popover, without "Open".
     node_for(rail, PR_NUMBER).emit("clicked")
@@ -530,7 +616,247 @@ def step_files() -> bool:
     page = state["page"]
     check("the rail stays beside the Files view", page._rail.get_mapped())
     page._stack.set_visible_child_name("conversation")
-    return step_narrow()
+    return step_actions_off()
+
+
+# -- the stack's actions -------------------------------------------------------------
+
+
+def step_actions_off() -> bool:
+    """Without the extension: no action anywhere, and today's header."""
+    page = state["page"]
+    check("without the extension no popover offers an action",
+          all(offers(page, n) == {"Open": n != PR_NUMBER, "Open on GitHub": True} for n in NUMBERS),
+          [offers(page, n) for n in NUMBERS])
+    check("…and the header's button is today's",
+          header_keys(page) == plain_keys(page) and practions.STACK_MERGE not in header_keys(page),
+          (header_keys(page), plain_keys(page)))
+    return land(detail(stack_of(extension=True)), step_actions_on)
+
+
+def step_actions_on() -> bool:
+    page = state["page"]
+    rail = page._rail
+    bar = page._actions
+    check("with the extension the header reads Merge stack", header_keys(page) == [practions.STACK_MERGE],
+          header_keys(page))
+    button = bar._buttons[practions.STACK_MERGE]
+    check("…in those words, wearing the merge green",
+          button._word.get_label() == "Merge stack" and button.has_css_class("pr-merge-action"),
+          button._word.get_label())
+    check("…today's button one right-click away",
+          [a.key for a in bar._alternates][:1] == plain_keys(page)
+          and "Right-click" in (button.get_tooltip_text() or ""),
+          ([a.key for a in bar._alternates], button.get_tooltip_text()))
+    check("…and every popover offers the merge up to its PR, and the rebase",
+          all(offers(page, n).get(f"Merge up to {n}") for n in NUMBERS)
+          and all(offers(page, n).get("Rebase stack") for n in NUMBERS),
+          [offers(page, n) for n in NUMBERS])
+    node = node_for(rail, 57)
+    popover = page._stack_popover(node.entry, node.index)
+    check("…with no line about a missing extension",
+          "Stack actions need the gh stack extension." not in labels_in(popover), labels_in(popover))
+    rebase = button_in(popover, "Rebase stack")
+    check("Rebase stack is pressable while the session takes a prompt",
+          rebase is not None and rebase.get_sensitive())
+    if rebase is not None:
+        rebase.emit("clicked")
+    check("…and sends the stack's rebase prompt, naming the popover's PR",
+          state.get("prompts") == [practions.STACK_REBASE_PROMPT.format(number=57)], state.get("prompts"))
+    # A session that cannot take a prompt: greyed, with the reason on it.
+    state["block"] = "This session is busy."
+    popover = page._stack_popover(node.entry, node.index)
+    rebase = button_in(popover, "Rebase stack")
+    tip = (rebase.get_parent().get_tooltip_text() or "") if rebase is not None else ""
+    check("…greyed with the reason while it cannot",
+          rebase is not None and not rebase.get_sensitive() and "This session is busy." in tip, tip)
+    if rebase is not None:
+        rebase.emit("clicked")
+    check("…sending nothing", len(state.get("prompts") or []) == 1, state.get("prompts"))
+    state["block"] = ""
+    # 53 merged and 56 a draft: a merge can run up to 54 and up to 55 only.
+    mixed = stack_of(extension=True, states={53: "MERGED", 56: "DRAFT"})
+    return land(detail(mixed), step_actions_mixed)
+
+
+def step_actions_mixed() -> bool:
+    page = state["page"]
+    merges = {n: f"Merge up to {n}" in offers(page, n) for n in NUMBERS}
+    check("Merge up to is offered only where a stack merge could run",
+          merges == {53: False, 54: True, 55: True, 56: False, 57: False}, merges)
+    check("…Rebase stack on every node", all(offers(page, n).get("Rebase stack") for n in NUMBERS))
+    check("…and the header still Merge stack, an open PR sitting below",
+          header_keys(page) == [practions.STACK_MERGE], header_keys(page))
+    # The same open entries with three members hidden below the rail.
+    return land(detail(stack_of(size=9, hidden_below=3, extension=True)), step_actions_hidden)
+
+
+def step_actions_hidden() -> bool:
+    page = state["page"]
+    check("under members hidden below, no popover offers a merge",
+          not any(f"Merge up to {n}" in offers(page, n) for n in NUMBERS),
+          [offers(page, n) for n in NUMBERS])
+    check("…Rebase stack is still there", all(offers(page, n).get("Rebase stack") for n in NUMBERS))
+    check("…and the header's button is today's",
+          header_keys(page) == plain_keys(page) and practions.STACK_MERGE not in header_keys(page),
+          (header_keys(page), plain_keys(page)))
+    return land(detail(stack_of(extension=True)), step_merge_open)
+
+
+def step_merge_open() -> bool:
+    """A merge pressed in a popover: up to 56, from the page of 55."""
+    page = state["page"]
+    rail = page._rail
+    bar = page._actions
+    # What the bar tells the page while a stack merge runs, with what was
+    # true at that moment: the header button spinning, and how many reads
+    # of the page the service had answered.
+    state["busy_log"] = log = []
+    tell = bar._on_stack_busy
+
+    def on_stack_busy(busy: bool) -> None:
+        tell(busy)
+        spinning = bar._buttons[practions.STACK_MERGE]._stack.get_visible_child_name() == "busy"
+        log.append((busy, rail.get_sensitive(), spinning, len(calls_of("pr_detail"))))
+
+    bar._on_stack_busy = on_stack_busy
+    # And which PRs the page marks due afterwards: the stack's live ones,
+    # its own among them, in one request (every `invalidate` goes through
+    # `invalidate_all`, so a second request would be a second entry).
+    state["invalidated"] = invalidated = []
+    real_invalidate_all = remoteprs.invalidate_all
+
+    def invalidate_all(urls) -> None:
+        urls = list(urls)
+        invalidated.append(urls)
+        real_invalidate_all(urls)
+
+    remoteprs.invalidate_all = invalidate_all
+    rail.open_popover(node_for(rail, 56))
+    return later(step_merge_press, 300)
+
+
+def step_merge_press() -> bool:
+    rail = state["page"]._rail
+    popover = popover_of(node_for(rail, 56))
+    button = button_in(popover, "Merge up to 56") if popover is not None else None
+    check("the popover's Merge up to 56 is there to press", button is not None and popover.get_visible())
+    if button is None:
+        return done()
+    state["merge_popover"] = popover
+    # With another of the page's actions in flight the bar would drop this
+    # one: the press is not swallowed behind a closed popover.
+    bar = state["page"]._actions
+    bar._running = True
+    button.emit("clicked")
+    check("pressed while another action runs, the popover stays and nothing is asked",
+          popover.get_visible() and state["win"].get_visible_dialog() is None
+          and calls_of("pr_action") == [] and state["busy_log"] == [],
+          (popover.get_visible(), state["win"].get_visible_dialog(), state["busy_log"]))
+    bar._running = False
+    button.emit("clicked")
+    return later(step_merge_ask, 400)
+
+
+def step_merge_ask() -> bool:
+    page = state["page"]
+    dialog = state["win"].get_visible_dialog()
+    check("pressing it closes the popover and asks first",
+          isinstance(dialog, Adw.AlertDialog) and not state["merge_popover"].get_visible(), dialog)
+    if not isinstance(dialog, Adw.AlertDialog):
+        return done()
+    check("…naming the pull requests the merge lands, and where",
+          dialog.get_heading() == "Merge 4 pull requests?"
+          and "#53, #54, #55, #56 into main" in dialog.get_body(),
+          (dialog.get_heading(), dialog.get_body()))
+    check("…as a merge: its button Merge, in the merge green",
+          dialog.get_response_label("confirm") == "Merge" and dialog.has_css_class("pr-merge-confirm"))
+    check("…with nothing run yet, and the rail still live",
+          calls_of("pr_action") == [] and page._rail.get_sensitive(), calls_of("pr_action"))
+    dialog.set_close_response("confirm")
+    dialog.close()
+    return wait_for(lambda: [entry[0] for entry in state["busy_log"]] == [True, False], step_merge_done)
+
+
+def wait_for(predicate, then, tries: int = 100) -> bool:
+    """Run *then* once *predicate* holds (or after *tries* 50 ms waits: the
+    step's own checks then say what is missing)."""
+    if predicate() or tries <= 0:
+        return later(then, 100)
+    return later(lambda: wait_for(predicate, then, tries - 1), 50)
+
+
+def step_merge_done() -> bool:
+    page = state["page"]
+    log = state["busy_log"]
+    check("confirming reaches the service's perform, for the popover's PR",
+          calls_of("pr_action") == [[practions.STACK_MERGE, f"{BASE_URL}/56"]], calls_of("pr_action"))
+    check("…the rail insensitive and the header's button spinning while it ran",
+          log[:1] and log[0][:3] == (True, False, True), log)
+    check("…both held until the page had been read again",
+          len(log) == 2 and log[1][:2] == (False, True) and log[1][3] > log[0][3], log)
+    check("…every live PR of the stack marked due, the page's own with them, in one request",
+          state["invalidated"] == [[f"{BASE_URL}/{n}" for n in NUMBERS]]
+          and PR_URL in state["invalidated"][0],
+          state["invalidated"])
+    check("…and no dialog for a merge that worked", state["win"].get_visible_dialog() is None)
+    check("…the bar and the rail live again",
+          page._actions.get_sensitive() and page._rail.get_sensitive() and not page._actions._running)
+    # A refused one, pressed on the header this time.
+    e2e_service.update_stubs(pr_action=REFUSAL)
+    state["reads_before"] = len(calls_of("pr_detail"))
+    page._actions._buttons[practions.STACK_MERGE].emit("clicked")
+    return later(step_refused_ask, 400)
+
+
+def step_refused_ask() -> bool:
+    dialog = state["win"].get_visible_dialog()
+    check("the header's Merge stack asks first too",
+          isinstance(dialog, Adw.AlertDialog) and dialog.get_heading() == "Merge 3 pull requests?"
+          and "#53, #54, #55 into main" in dialog.get_body(),
+          (dialog.get_heading(), dialog.get_body()) if isinstance(dialog, Adw.AlertDialog) else dialog)
+    if not isinstance(dialog, Adw.AlertDialog):
+        return done()
+    dialog.set_close_response("confirm")
+    dialog.close()
+
+    def failed() -> bool:
+        shown = state["win"].get_visible_dialog()
+        return (
+            isinstance(shown, Adw.AlertDialog)
+            and shown is not dialog
+            and len(calls_of("pr_detail")) > state["reads_before"]
+            and not state["page"]._fetching
+        )
+
+    return wait_for(failed, step_refused)
+
+
+def step_refused() -> bool:
+    page = state["page"]
+    log = state["busy_log"]
+    dialog = state["win"].get_visible_dialog()
+    check("a refused stack merge says so in gh's own words",
+          isinstance(dialog, Adw.AlertDialog) and dialog.get_heading() == "Merge stack failed"
+          and dialog.get_body() == REFUSAL,
+          (dialog.get_heading(), dialog.get_body()) if isinstance(dialog, Adw.AlertDialog) else dialog)
+    check("…having reached perform for the page's own PR",
+          calls_of("pr_action")[1:] == [[practions.STACK_MERGE, PR_URL]], calls_of("pr_action"))
+    check("…the rail let go at the landing, before any re-read",
+          len(log) == 4 and log[2][:3] == (True, False, True) and log[3][:2] == (False, True)
+          and log[3][3] == log[2][3], log)
+    stubs = [call["stub"] for call in e2e_service.stub_calls()]
+    last_action = len(stubs) - 1 - stubs[::-1].index("pr_action") if "pr_action" in stubs else -1
+    check("…and the page read again all the same, after the failure",
+          last_action >= 0 and "pr_detail" in stubs[last_action + 1:], stubs[-6:])
+    check("…its live PRs marked due again",
+          state["invalidated"][1:] == [[f"{BASE_URL}/{n}" for n in NUMBERS]], state["invalidated"])
+    check("…the bar and the rail live under the dialog's page",
+          page._actions.get_sensitive() and page._rail.get_sensitive() and not page._actions._running)
+    if isinstance(dialog, Adw.AlertDialog):
+        dialog.close()
+    e2e_service.update_stubs(pr_action=None)
+    return later(step_narrow, 300)
 
 
 def step_narrow() -> bool:
@@ -651,7 +977,7 @@ def deadline() -> bool:
     os._exit(1)
 
 
-GLib.timeout_add_seconds(90, deadline)
+GLib.timeout_add_seconds(120, deadline)
 app.connect("activate", on_activate)
 app.run([])
 sys.exit(exit_code)

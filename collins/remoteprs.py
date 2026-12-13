@@ -21,7 +21,8 @@ carousel. Writes are optimistic: the list and its signals here first, then
 
 **The gh calls** (`perform`, `comment`, `review`, `reply_in_thread`,
 `set_thread_resolved`, `fetch_detail`, `fetch_threads`, `fetch_blob`,
-`invalidate`, `sweep`, `resync`) keep the names and return shapes of the
+`invalidate` and its several-at-once `invalidate_all`, `sweep`, `resync`)
+keep the names and return shapes of the
 `practions`, `prdetail`, `prblobs` and `prstatus` functions the page, the
 menus and the sidebar called, and are requests to the service on the
 app's link (`apilink.current`). They block on gh, so they are called from
@@ -38,7 +39,7 @@ from pathlib import Path
 
 from gi.repository import GObject
 
-from . import apilink, prdetail, prstatus
+from . import apilink, practions, prdetail, prstatus
 from .api import protocol
 from .api.protocol import RequestRefused
 from .i18n import N_, _, translate
@@ -145,16 +146,19 @@ class RemotePrStore(GObject.Object):
 # ---- the gh calls, on the service ----------------------------------------------------
 
 
-def _call(message: dict) -> dict | None:
+def _call(message: dict, timeout: float | None = None) -> dict | None:
+    """One request on the app's link. *timeout* is how long to wait for the
+    reply, the link's default when None (which is what every request but
+    the stack merge passes, see `perform`)."""
     try:
-        return apilink.call(message)
+        return apilink.call(message, timeout)
     except RequestRefused as refusal:
         log.debug("prs: %s refused: %s", message.get("t"), refusal.msgid)
         return {"error": translate(refusal.msgid, refusal.details) or "Not connected to the service"}
 
 
-def _action(message: dict) -> str | None:
-    reply = _call(message)
+def _action(message: dict, timeout: float | None = None) -> str | None:
+    reply = _call(message, timeout)
     return (reply or {}).get("error") or None
 
 
@@ -163,10 +167,16 @@ def _record(pr: PullRequest) -> dict:
 
 
 def perform(key: str, pr: PullRequest) -> str | None:
-    """`practions.perform`, on the service: None, or the failure's words."""
+    """`practions.perform`, on the service: None, or the failure's words.
+
+    A stack merge is waited for longer than the link's default: gh may run
+    it for minutes (GitHub merges asynchronously and the extension polls),
+    and a wait that ran out first would report a failure for a merge that
+    then lands. The request is the same two fields either way."""
     if not apilink.has(protocol.CAP_PRS):
         return _(NO_PRS)
-    return _action({"t": "pr.action", "pr": _record(pr), "key": key})
+    timeout = practions.STACK_MERGE_CALL_TIMEOUT_S if key == practions.STACK_MERGE else None
+    return _action({"t": "pr.action", "pr": _record(pr), "key": key}, timeout)
 
 
 def comment(pr: PullRequest, body: str) -> str | None:
@@ -245,8 +255,20 @@ BLOB_URL_PREFIX = "/api/blob?kind=pr&"
 
 def invalidate(url: str) -> None:
     """`prstatus.invalidate`, on the service (whose cache it is)."""
-    if prstatus._FETCHABLE.match(url or "") and apilink.has(protocol.CAP_PRS):
-        _call({"t": "pr.fetch", "urls": [url], "invalidate": True})
+    invalidate_all([url])
+
+
+def invalidate_all(urls) -> None:
+    """`invalidate` for several URLs in one request: what follows a stack
+    merge, which moves every live PR of the stack at once (the page asks
+    on the GTK thread, so one round trip rather than one per PR). URLs
+    that are no PR page are left out; past the request's bound the rest go
+    in further requests."""
+    wanted = [url for url in dict.fromkeys(urls) if prstatus._FETCHABLE.match(url or "")]
+    if not wanted or not apilink.has(protocol.CAP_PRS):
+        return
+    for start in range(0, len(wanted), protocol.PRS_MAX):
+        _call({"t": "pr.fetch", "urls": wanted[start : start + protocol.PRS_MAX], "invalidate": True})
 
 
 def sweep(targets) -> dict[str, list[PullRequest]]:

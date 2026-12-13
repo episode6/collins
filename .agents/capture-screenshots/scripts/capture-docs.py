@@ -67,6 +67,12 @@ landed on them through the diff's own doors. --pr-stack puts the PR in the
 middle of a five-PR stack (one merged below it, one draft on top, the
 neighbours' statuses staged in the window's cache), so the page shows the
 stack rail down its left edge (the docs' pr-stack-rail.png).
+--pr-stack-actions is that stack with the gh stack extension installed and
+the popover of the PR above the page's open, for a PR's shot of the stack's
+actions: "Merge stack" on the header, "Merge up to" and "Rebase stack" in
+the popover (pasted to the right of its node, see `_paste_popover`).
+--pr-stack-confirm presses that popover's "Merge up to" instead, so the
+shot is of the question it asks first (nothing is ever confirmed).
 """
 
 import argparse
@@ -95,7 +101,15 @@ parser.add_argument("--pr-files", action="store_true",
                     help="pr-page: the Files view, with a line selection and a note on it")
 parser.add_argument("--pr-stack", action="store_true",
                     help="pr-page: the PR in a five-PR GitHub stack, so the page shows its stack rail")
+parser.add_argument("--pr-stack-actions", action="store_true",
+                    help="pr-page: --pr-stack with the gh stack extension, a node's popover open")
+parser.add_argument("--pr-stack-confirm", action="store_true",
+                    help="pr-page: --pr-stack-actions, its Merge up to pressed: the confirmation")
 args = parser.parse_args()
+if args.pr_stack_confirm:
+    args.pr_stack_actions = True
+if args.pr_stack_actions:
+    args.pr_stack = True
 
 SCENES = (
     "main-window", "hero", "quick-switcher", "session-details", "mcp-servers",
@@ -323,7 +337,7 @@ def staged_stack() -> prstack.PrStack | None:
         for n, title, state, _checks in STACK_PRS
     )
     return prstack.PrStack(number=211, base="main", entries=entries, size=len(entries),
-                           extension=False)
+                           extension=args.pr_stack_actions)
 
 
 def stage_stack_statuses() -> None:
@@ -508,6 +522,35 @@ def stage(win) -> list[tuple[int, callable]]:
                 view.select_lines("src/dashboard/spinner.css", 0, 3, 4)
 
             steps += [(2000, files_view), (600, note)]
+        if args.pr_stack_actions:
+            def open_node_popover() -> None:
+                global popover_shot
+                page = tab._find_pr_page(PR_URL)
+                node = next(n for n in page._rail.nodes() if n.entry.number == 215)
+                # The shim draws no input box, so the session reads as one
+                # a prompt would not land in and "Rebase stack" as greyed:
+                # shown as it is beside an agent at an empty prompt.
+                tab.prompt_block = lambda: ""
+                # The rail's own open_popover, without the grab: a grabbing
+                # popup never maps under the headless shell.
+                popover = page._stack_popover(node.entry, node.index)
+                popover.set_parent(node)
+                popover.set_position(Gtk.PositionType.RIGHT)
+                popover.set_autohide(False)
+                popover.popup()
+                popover_shot = (node, popover, "right")
+
+            def press_merge() -> None:
+                global popover_shot
+                _node, popover, _side = popover_shot
+                popover_shot = None
+                button = next(w for w in walk_widgets(popover)
+                              if isinstance(w, Gtk.Button) and (w.get_label() or "").startswith("Merge up to"))
+                button.emit("clicked")
+
+            steps.append((2500, open_node_popover))
+            if args.pr_stack_confirm:
+                steps.append((800, press_merge))
         return steps
     elif scene == "editor-panel":
         tab = open_tab(win, U1)
@@ -732,9 +775,18 @@ def _walk(widget):
         child = child.get_next_sibling()
 
 
+def walk_widgets(widget):
+    child = widget.get_first_child()
+    while child is not None:
+        yield child
+        yield from walk_widgets(child)
+        child = child.get_next_sibling()
+
+
 # (anchor, popover) when the scene leaves a popover open: a popover is its
 # own Gtk.Native, which the window's render does not include, so capture()
-# renders it apart and pastes it under its anchor.
+# renders it apart and pastes it under its anchor. A third item, "right",
+# is for a popover that opens to the right of its anchor instead.
 popover_shot = None
 
 
@@ -750,7 +802,7 @@ def _render(widget, w: int, h: int):
 def _paste_popover(win, texture):
     from gi.repository import Gdk, GdkPixbuf
 
-    anchor, popover = popover_shot
+    anchor, popover, *side = popover_shot
     if not popover.get_mapped():
         raise RuntimeError("the scene's popover never mapped")
     pw, ph = popover.get_width(), popover.get_height()
@@ -760,10 +812,14 @@ def _paste_popover(win, texture):
     # The position is assumed, not read (a popover's surface position is
     # the compositor's): a bottom-pointing popover centred under its
     # anchor, its own box carrying the shadow margin and the arrow above
-    # the menu. A popover GTK flips, or one with another position, would
-    # be pasted where it is not.
-    x = int(bounds.origin.x + bounds.size.width / 2 - pw / 2)
-    y = int(bounds.origin.y + bounds.size.height)
+    # the menu, or with "right" one beside its anchor, centred on it. A
+    # popover GTK flips or slides would be pasted where it is not.
+    if side == ["right"]:
+        x = int(bounds.origin.x + bounds.size.width)
+        y = max(0, int(bounds.origin.y + bounds.size.height / 2 - ph / 2))
+    else:
+        x = int(bounds.origin.x + bounds.size.width / 2 - pw / 2)
+        y = int(bounds.origin.y + bounds.size.height)
     x = max(0, min(x, bottom.get_width() - pw))
     w = min(pw, bottom.get_width() - x)
     h = min(ph, bottom.get_height() - y)

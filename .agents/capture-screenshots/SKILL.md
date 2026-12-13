@@ -289,7 +289,11 @@ pastes it under its anchor, autohide off so it maps without a grab — the
 same `popover_shot` hook serves any scene that leaves a popover open
 *pointing down, centred under its anchor*: the paste position is assumed,
 not read, so a flipped or slid popover lands in the wrong place; an
-unmapped one fails the shot),
+unmapped one fails the shot; a third item `"right"` in `popover_shot` is
+for one that opens beside its anchor, as a stack node's does:
+`--pr-stack-actions`, a PR shot of the `pr-page` scene with the gh stack
+extension staged and a node's popover open, and `--pr-stack-confirm`,
+the question its *Merge up to* asks),
 `welcome` and `welcome-cli`
 (the first-launch dialog with the CLI found, and with it not found — the
 shot runs with `welcome_seen` set back to false, and the not-found one

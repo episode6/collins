@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-09. Full change history: git log for this file.
+# fork. Last modified: 2026-12-13. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -434,8 +434,9 @@ DEFAULT_SETTINGS = {
     # again stays closed.
     "dock_attachments_when_room": True,
     # Whether merging a pull request asks first (see practions.confirmation).
-    # On: Merge, Merge when checks pass and Merge and archive each put up
-    # their dialog, as they always have. Off: the click merges. Only the
+    # On: Merge, Merge when checks pass, Merge and archive and a stack's
+    # Merge stack / Merge up to (practions.MERGE_LIKE) each put up their
+    # dialog, as they always have. Off: the click merges. Only the
     # merges — closing a pull request unmerged still asks, since that is the
     # one PR action that throws the work away rather than landing it.
     "confirm_merges": True,

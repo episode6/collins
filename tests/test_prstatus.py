@@ -1437,6 +1437,105 @@ def test_gh_run_says_so_when_gh_is_missing(monkeypatch):
     assert ok is False and "gh" in message
 
 
+# -- one call's own environment, cwd and time (the stack merge's, see practions) --
+
+
+def _seen_runs(monkeypatch, outcome=None):
+    """Stub gh's subprocess; returns the (argv, kwargs) each run was given.
+    *outcome* is what a run answers: an exception is raised."""
+    seen = []
+
+    def run(argv, **kw):
+        seen.append((argv, kw))
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome if outcome is not None else _completed()
+
+    monkeypatch.setattr(prstatus.shutil, "which", lambda _: "/usr/bin/gh")
+    monkeypatch.setattr(prstatus.subprocess, "run", run)
+    return seen
+
+
+def test_gh_env_is_laid_over_a_copy_of_the_process_environment(monkeypatch):
+    """gh calls run on many threads at once: a variable meant for one of them
+    must never be written where the others would inherit it."""
+    monkeypatch.setenv("COLLINS_TEST_KEPT", "kept")
+    monkeypatch.delenv("A", raising=False)
+    seen = _seen_runs(monkeypatch)
+    prstatus._gh(["stack", "merge", "7"], env={"A": "b"})
+    env = seen[0][1]["env"]
+    assert env == {**os.environ, "A": "b"}
+    assert env["COLLINS_TEST_KEPT"] == "kept"
+    assert env is not os.environ
+    assert "A" not in os.environ
+
+
+def test_gh_env_wins_over_an_inherited_variable(monkeypatch):
+    monkeypatch.setenv("GH_REPO", "someone/else")
+    seen = _seen_runs(monkeypatch)
+    prstatus._gh(["stack", "merge", "7"], env={"GH_REPO": "github.com/o/r"})
+    assert seen[0][1]["env"]["GH_REPO"] == "github.com/o/r"
+    assert os.environ["GH_REPO"] == "someone/else"
+
+
+def test_gh_without_an_env_passes_none_at_all(monkeypatch):
+    """Every call but the one that asks inherits the environment exactly as
+    it did before the parameter existed."""
+    seen = _seen_runs(monkeypatch)
+    prstatus._gh(["pr", "view", URL])
+    assert "env" not in seen[0][1]
+
+
+def test_gh_run_hands_its_cwd_timeout_and_env_to_the_subprocess(monkeypatch, tmp_path):
+    seen = _seen_runs(monkeypatch)
+    assert prstatus.gh_run(
+        ["stack", "merge", "7"], stdin="", cwd=str(tmp_path), timeout=180, env={"GH_REPO": "h/o/r"}
+    ) == (True, "")
+    _argv, kwargs = seen[0]
+    assert kwargs["cwd"] == str(tmp_path)
+    assert kwargs["timeout"] == 180
+    assert kwargs["env"]["GH_REPO"] == "h/o/r"
+    assert kwargs["input"] == ""  # an empty pipe, not the service's stdin
+    assert "GH_REPO" not in os.environ
+
+
+def test_gh_run_keeps_its_action_timeout_and_no_cwd_or_env_by_default(monkeypatch):
+    seen = _seen_runs(monkeypatch)
+    prstatus.gh_run(["pr", "ready", URL])
+    _argv, kwargs = seen[0]
+    assert kwargs["timeout"] == prstatus._GH_ACTION_TIMEOUT_S
+    assert kwargs["cwd"] is None
+    assert "env" not in kwargs
+
+
+def test_a_timeout_reads_as_the_callers_sentence_when_it_gave_one(monkeypatch):
+    """A gh killed by the timeout is not a gh that couldn't be run, for the
+    one caller that can say something truer about it."""
+    _seen_runs(monkeypatch, subprocess.TimeoutExpired("gh", 180))
+    assert prstatus.gh_run(["stack", "merge", "7"], timeout_message="x") == (False, "x")
+
+
+def test_a_timeout_stays_couldnt_run_gh_without_one(monkeypatch):
+    _seen_runs(monkeypatch, subprocess.TimeoutExpired("gh", 30))
+    assert prstatus.gh_run(["pr", "merge", URL]) == (False, "Collins couldn't run gh.")
+
+
+def test_only_a_timeout_takes_the_callers_sentence(monkeypatch):
+    """A gh that couldn't be started is still that, whatever the caller would
+    have said about a slow one."""
+    _seen_runs(monkeypatch, OSError("exec format error"))
+    assert prstatus.gh_run(["stack", "merge", "7"], timeout_message="x") == (
+        False, "Collins couldn't run gh.",
+    )
+
+
+def test_gh_raises_a_timeout_only_where_asked(monkeypatch):
+    _seen_runs(monkeypatch, subprocess.TimeoutExpired("gh", 10))
+    assert prstatus._gh(["pr", "view", URL]) is None
+    with pytest.raises(subprocess.TimeoutExpired):
+        prstatus._gh(["pr", "view", URL], raise_timeout=True)
+
+
 @pytest.mark.parametrize(
     "url,repository",
     [

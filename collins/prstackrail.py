@@ -309,6 +309,13 @@ class StackRail(Gtk.Box):
             self._reveal_current(current_node)
         self._current_node = current_node
 
+    def set_busy(self, busy: bool) -> None:
+        """Hold the rail insensitive while a stack merge the page started
+        runs (and until the page has re-read itself after one that
+        landed): several seconds in which no node may open a popover that
+        offers the merge a second time."""
+        self.set_sensitive(not busy)
+
     def sync(self) -> None:
         """Re-read every node's mark from the status cache (`prstatus.known`,
         a lookup: main-loop safe, and never a fetch)."""

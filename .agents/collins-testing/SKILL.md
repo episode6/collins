@@ -326,7 +326,7 @@ check that wants the keeperless stop sets `COLLINS_KEEPER=none` before
 
 **A patch over a service-side module does not reach the service.** What a
 check used to monkeypatch in its own process (`claudemodels.*`,
-`prdetail.fetch`, `prstatus.gh_json`) it hands to
+`prdetail.fetch`, `practions.perform`, `prstatus.gh_json`) it hands to
 `start_service(stubs={...})` / `harness_link(stubs=...)` as JSON records;
 `scripts/e2e_stubs.py` applies them inside the service (only under the
 probe's flag), re-reads the data on every call (`e2e_service.

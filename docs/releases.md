@@ -46,6 +46,18 @@ downloads of each version, see the
   node to open that PR's page beside the session; right-click it for its
   title, status and links. Reading the stack needs only `gh`.
 
+- **Merge and rebase a stack from its PR page.** With the `gh stack`
+  extension installed where the service runs (`gh extension install
+  github/gh-stack`), a node's popover offers **Merge up to N** (every
+  open PR of the stack up to that one, into the base branch, all or
+  nothing, with the repository's merge method) and **Rebase stack** (a
+  prompt for the session). An open PR with another open one below it gets
+  **Merge stack** as its page's button, the plain merge one right-click
+  away. The merge asks first, naming what it lands; a refusal comes back
+  in GitHub's own words with nothing merged, and the page re-reads the
+  stack either way. It needs no checkout of the repository. Without the
+  extension the page offers what it did before.
+
 - **Client reach, on the wire.** The service API has a new family,
   `reach`, by which a client can lend a session its own network (the
   session's TCP connections to subnets the client names are dialled from
