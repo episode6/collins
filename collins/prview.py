@@ -172,7 +172,7 @@ from .formatting import (  # noqa: E402
     split_body,
 )
 from .i18n import _, ngettext  # noqa: E402
-from .prstatus import PullRequest, describe, known  # noqa: E402
+from .prstatus import PullRequest, known  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -1445,7 +1445,7 @@ class PrViewPage(Adw.Bin):
         title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         title.set_max_width_chars(34)
         box.append(title)
-        line = Gtk.Label(label=f"{pr.slug} · {describe(pr)}", xalign=0.0)
+        line = Gtk.Label(label=prstack.status_line(pr), xalign=0.0)
         line.add_css_class("dim-label")
         line.add_css_class("caption")
         line.set_wrap(True)

@@ -17,11 +17,14 @@ whatever detail record the step under way staged, the stack riding its
 emits ``status-changed`` after the client's cache absorbs an entry, as the
 real mirror (remoteprs.RemotePrStore) does for a ``pr-status`` event.
 
-The steps: the rail as staged; the two ``+N`` labels; a refetch with the
-same stack keeping every node's widget, and one whose entries moved keeping
+The steps: the rail as staged, packed from the top (the base label right
+under the bottom node); the two ``+N`` labels; a refetch with the same
+stack keeping every node's widget, and one whose entries moved keeping
 them too; a detail with no ``stack`` key leaving the rail as it was, one
-with ``stack`` null hiding it; a neighbour's status moving its node's mark
-alone; the popovers; the rail beside the Files view; a 320 px page with the
+with ``stack`` null hiding it, and the stack back moving neither the page's
+height nor the window; a neighbour's status moving its node's mark alone;
+the cache's word drawn over a stack that calls a neighbour merged, until
+the cache's own ``pr-status`` says so; the popovers; the rail beside the Files view; a 320 px page with the
 rail shown laying out with no GTK warning (and its current node scrolled
 into view in a short window); and a click on a neighbour opening its page
 in the dock, with no GTK warning either.
@@ -55,7 +58,7 @@ gi.require_version("Adw", "1")
 import e2e_service  # noqa: E402
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from collins import i18n, prdetail, prstack, prstatus, prview  # noqa: E402
+from collins import i18n, prdetail, prstack, prstackrail, prstatus, prview  # noqa: E402
 from collins.app import apply_gtk_settings  # noqa: E402
 from collins.paneldock import PanelDock  # noqa: E402
 from collins.panelstrip import PanelStrip  # noqa: E402
@@ -71,6 +74,7 @@ NEIGHBOUR = 56  # the one whose status moves
 CLICKED = 54  # the one whose page the click opens
 NARROW_PAGE = 320  # prview._MIN_PAGE_WIDTH, the page's one minimum
 NARROW_WINDOW = 360  # a libadwaita window's own minimum
+NARROW_HEIGHT = 420  # shorter than a 20-node rail's natural height
 # The page's own URL as a pr-link or attach_pr may spell it: GitHub ignores
 # the case of the owner and name, and the stack's copy is GitHub's.
 MIXED_URL = f"https://github.com/Episode6/Collins/pull/{PR_NUMBER}"
@@ -229,6 +233,11 @@ def top_of(widget: Gtk.Widget, within: Gtk.Widget) -> float:
     return bounds.get_y() if ok else -1.0
 
 
+def bottom_of(widget: Gtk.Widget, within: Gtk.Widget) -> float:
+    ok, bounds = widget.compute_bounds(within)
+    return bounds.get_y() + bounds.get_height() if ok else -1.0
+
+
 # -- stderr, for GTK's warnings ------------------------------------------------------
 
 _WARNING_MARKS = ("-WARNING", "-CRITICAL", "needs at least", "Segmentation")
@@ -316,7 +325,20 @@ def step_loaded() -> bool:
     check("…and the base named under the nodes", base.get_visible() and base.get_label() == "main",
           base.get_label())
     tip = node_for(rail, 56).get_tooltip_text() or ""
-    check("a node's tooltip is its title, then its status", tip.startswith("Stack step 56\n"), tip)
+    check("a node's tooltip is its title, then its status line",
+          tip == "Stack step 56\n#56 · Open pull request", tip)
+    # Packed from the top: the base label right under the bottom node, the
+    # scrolled window its nodes' natural height, a short stack not scrolling.
+    bottom = bottom_of(node_for(rail, 53), rail)
+    check("…the base label one connector under the bottom node",
+          top_of(base, rail) == bottom + prstackrail.LINK_HEIGHT, (top_of(base, rail), bottom))
+    natural = rail._nodes_box.measure(Gtk.Orientation.VERTICAL, -1)[1]
+    check("…the scrolled window its nodes' natural height", rail._scroller.get_height() == natural,
+          (rail._scroller.get_height(), natural))
+    adj = rail._scroller.get_vadjustment()
+    check("…and a short stack shows whole, not scrolling", adj.get_upper() <= adj.get_page_size(),
+          (adj.get_upper(), adj.get_page_size()))
+    state["rail_minimum"] = rail.measure(Gtk.Orientation.VERTICAL, -1)[0]
     # Five nodes and four links between them.
     links = [w for w in rail._slots.widgets if w.has_css_class("pr-stack-link")]
     check("…a connector between each two nodes", len(links) == 4, len(links))
@@ -371,6 +393,12 @@ def step_hidden() -> bool:
     tops = [top_of(w, rail) for w in (above, rail._scroller, below, rail._base)]
     check("…+1 above the nodes, +3 between the nodes and the base",
           tops == sorted(tops) and len(set(tops)) == 4, tops)
+    bottom = bottom_of(node_for(rail, 53), rail)
+    check("…+3 one connector under the bottom node", top_of(below, rail) == bottom + prstackrail.LINK_HEIGHT,
+          (top_of(below, rail), bottom))
+    check("…and the base one connector under +3",
+          top_of(rail._base, rail) == bottom_of(below, rail) + prstackrail.LINK_HEIGHT,
+          (top_of(rail._base, rail), bottom_of(below, rail)))
     check("…neither is a node", len(rail.nodes()) == 5)
     # A detail that could not say (no `stack` key, as an older service or a
     # failed stack query sends) leaves the rail as it is.
@@ -386,8 +414,11 @@ def step_unknown() -> bool:
 
 
 def step_none() -> bool:
-    rail = state["page"]._rail
+    page = state["page"]
+    rail = page._rail
     check("a detail with stack null hides the rail", not rail.get_visible())
+    win = state["win"]
+    state["unstacked"] = (page.get_height(), win.get_width(), win.get_height())
     return land(detail(stack_of()), step_back)
 
 
@@ -397,6 +428,10 @@ def step_back() -> bool:
     check("the stack back shows the rail again",
           rail.get_visible() and numbers(rail) == ["57", "56", "55", "54", "53"], numbers(rail))
     check("…with no +N left over", not rail._above.get_visible() and not rail._below.get_visible())
+    win = state["win"]
+    sizes = (page.get_height(), win.get_width(), win.get_height())
+    check("…the page's height and the window's size as they were without it", sizes == state["unstacked"],
+          (sizes, state["unstacked"]))
     # A neighbour's status moves (a pr-status event, absorbed by the mirror,
     # which then emits status-changed).
     nodes = rail.nodes()
@@ -418,12 +453,41 @@ def step_status() -> bool:
     index = nodes.index(moved)
     check("a neighbour's pr-status redraws its mark", moved.mark_slot.get_child() is not state["marks"][index]
           and moved.drawn.failed == 2, moved.drawn)
-    check("…and its tooltip", (moved.get_tooltip_text() or "").startswith("Stack step 56, renamed\n"),
+    check("…and its tooltip",
+          moved.get_tooltip_text() == "Stack step 56, renamed\n#56 · Open pull request · 1 passed, 2 failed",
           moved.get_tooltip_text())
     check("…leaving every other mark", all(
         n.mark_slot.get_child() is m for i, (n, m) in enumerate(zip(nodes, state["marks"], strict=True))
         if i != index))
     check("…and every node", nodes == state["nodes"])
+    # The cache is the rail's one word: the stack says 56 merged while the
+    # client's cache still says open.
+    return land(detail(stack_of(states={NEIGHBOUR: "MERGED"})), step_cache_word)
+
+
+def step_cache_word() -> bool:
+    rail = state["page"]._rail
+    moved = node_for(rail, NEIGHBOUR)
+    check("the stack's settled state is not drawn over the cache's",
+          moved.drawn.state == "OPEN" and moved.drawn.failed == 2, moved.drawn)
+    state["mark_56"] = moved.mark_slot.get_child()
+    url = f"{BASE_URL}/{NEIGHBOUR}"
+    prstatus.absorb_entry(url, {
+        "state": "MERGED", "checks": {"passed": 0, "failed": 0, "pending": 0},
+        "title": "Stack step 56, renamed",
+    })
+    HUB.emit("status-changed", url)
+    return later(step_cache_moved, 150)
+
+
+def step_cache_moved() -> bool:
+    rail = state["page"]._rail
+    moved = node_for(rail, NEIGHBOUR)
+    check("…the cache's pr-status is", moved.drawn.state == "MERGED", moved.drawn)
+    check("…its mark swapped", moved.mark_slot.get_child() is not state["mark_56"])
+    check("…and its tooltip",
+          moved.get_tooltip_text() == "Stack step 56, renamed\n#56 · Merged pull request",
+          moved.get_tooltip_text())
     # The popovers. A neighbour's, from the keyboard's Shift+F10 (the menu
     # key's stand-in), as a right-click opens it.
     node_for(rail, 57)._on_key(None, Gdk.KEY_F10, 0, Gdk.ModifierType.SHIFT_MASK)
@@ -437,8 +501,8 @@ def step_popover() -> bool:
     check("Shift+F10 on a node opens its popover", popover is not None and popover.get_visible())
     if popover is not None:
         texts = labels_in(popover)
-        check("…with the title", "Stack step 57" in texts, texts)
-        check("…and its status line", any(t.startswith(f"{REPO}#57 · ") for t in texts), texts)
+        check("…with the title, once", texts.count("Stack step 57") == 1, texts)
+        check("…and its status line", texts.count("#57 · Open pull request") == 1, texts)
         buttons = buttons_in(popover)
         check("…and both buttons", buttons == {"Open": True, "Open on GitHub": True}, buttons)
         popover.popdown()
@@ -479,7 +543,7 @@ def step_narrow() -> bool:
     state["capture"] = capture_start()
     # libadwaita's windows are 360 px at the least: a fixed 40 px strut
     # beside the page leaves it exactly its own 320.
-    win = Adw.ApplicationWindow(application=app, default_width=NARROW_WINDOW, default_height=420)
+    win = Adw.ApplicationWindow(application=app, default_width=NARROW_WINDOW, default_height=NARROW_HEIGHT)
     page = make_page(PullRequest(number=PR_NUMBER, url=PR_URL, repository=REPO))
     page.set_hexpand(True)
     strut = Gtk.Box()
@@ -508,6 +572,13 @@ def step_narrow_loaded() -> bool:
     check("…and is laid out 320 px wide", page.get_width() == NARROW_PAGE,
           (page.get_width(), win.get_width()))
     check("…with no GTK warning", warnings == [], warnings)
+    check("…the window as tall as the step made it", win.get_height() == NARROW_HEIGHT,
+          (win.get_height(), NARROW_HEIGHT))
+    base_gap = rail.get_height() - bottom_of(rail._base, rail)
+    check("…the base label at the rail's foot", 0 <= base_gap <= 8, (base_gap, rail.get_height()))
+    check("…the rail's vertical minimum the five-node rail's",
+          rail.measure(Gtk.Orientation.VERTICAL, -1)[0] == state["rail_minimum"],
+          (rail.measure(Gtk.Orientation.VERTICAL, -1)[0], state["rail_minimum"]))
     node = node_for(rail, PR_NUMBER)
     adj = rail._scroller.get_vadjustment()
     top = top_of(node, rail._scroller)

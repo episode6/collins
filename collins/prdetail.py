@@ -298,13 +298,19 @@ def fetch(url: str) -> PullRequestDetail | None:
 
 
 def _enrich_neighbours(url: str, stack: prstack.PrStack) -> None:
-    """Schedule a status fetch for every live PR of *stack* but *url*'s own.
+    """Ask the status cache about every PR of *stack* but *url*'s own.
 
-    `prstatus.enrich` respects each URL's TTL, so this costs one ``gh pr
-    view`` per open or draft neighbour at most once a minute; each change
-    reaches every client as a ``pr-status`` event through the feed that
-    carries every other status, which is what keeps the rail's marks the
-    same as every other mark. Merged and closed neighbours cost nothing: a
+    A live neighbour gets `prstatus.enrich`, which respects its TTL: at
+    most one ``gh pr view`` per open or draft neighbour a minute. A
+    neighbour whose cached state is not the stack's (`_cache_disagrees`)
+    is fetched now, whatever its TTL and whatever the stack calls it: the
+    stack query was answered a moment ago, so the cache is the old one (a
+    neighbour cached open that has since merged, one reopened, a draft
+    marked ready). Each change reaches every client as a ``pr-status``
+    event through the feed that carries every other status, which is what
+    keeps the rail's marks the same as every other mark; the rail never
+    draws the stack's state over the cache's. A merged or closed neighbour
+    the cache agrees about, or has never heard of, costs nothing: a
     settled PR wears no badge.
     """
     repository = prstatus.repository_for(url)
@@ -312,8 +318,67 @@ def _enrich_neighbours(url: str, stack: prstack.PrStack) -> None:
         return
     own = prstack.index_of(stack, url)
     for index, entry in enumerate(stack.entries):
-        if index != own and entry.state in ("OPEN", "DRAFT"):
+        if index == own:
+            continue
+        moved = _cache_disagrees(entry)
+        if moved:
+            prstatus.invalidate(entry.url)
+        if moved or entry.state in ("OPEN", "DRAFT"):
             prstatus.enrich(prstack.entry_pr(entry, repository))
+
+
+def _cache_disagrees(entry: prstack.StackEntry) -> bool:
+    """Whether the status cache holds a state for *entry* that is not
+    the stack's."""
+    cached = prstatus.status_entry(entry.url)
+    state = cached.get("state") if cached is not None else None
+    return isinstance(state, str) and state != "" and state != entry.state
+
+
+def stack_statuses(url: str, stack: prstack.PrStack) -> dict[str, dict]:
+    """The status cache's entry for each PR of *stack*, keyed by the URL the
+    rail reads it under: *url* itself for the page's own entry (the page's
+    URL may differ in case from the stack's copy, and `fetch` absorbed the
+    view reply under it), `entry.url` for every other.
+
+    What a ``pr.detail`` reply carries beside the record (service side), so
+    a window that started after the service fetched these PRs draws their
+    marks: a ``pr-status`` is sent only when an entry changes. Left out: a
+    key with no entry, and a neighbour the cache disagrees with the stack
+    about (its refetch is on its way as a ``pr-status``; the old entry
+    would show a fresh window the very mark the neighbour rule corrects).
+    """
+    own = prstack.index_of(stack, url)
+    statuses: dict[str, dict] = {}
+    for index, entry in enumerate(stack.entries):
+        if index != own and _cache_disagrees(entry):
+            continue
+        key = url if index == own else entry.url
+        status = prstatus.status_entry(key)
+        if status is not None:
+            statuses[key] = status
+    return statuses
+
+
+def fill_stack_statuses(record: object, url: str, stack: prstack.PrStack) -> None:
+    """Put a ``pr.detail`` record's `stack_statuses` into this process's
+    status cache, only where it holds nothing for the URL (client side).
+
+    Only the stack's own URLs are looked up in the foreign dict, under the
+    same key rule as `stack_statuses`; its other keys are never read, and
+    `prstatus.absorb_entry` drops a value that is not a dict. Fill, never
+    overwrite: a ``pr-status`` that landed first is newer than the reply's
+    copy, and a client that holds an entry is kept current by the events.
+    """
+    if not isinstance(record, dict):
+        return
+    statuses = record.get("stack_statuses")
+    if not isinstance(statuses, dict):
+        return
+    own = prstack.index_of(stack, url)
+    for index, entry in enumerate(stack.entries):
+        key = url if index == own else entry.url
+        prstatus.absorb_entry(key, statuses.get(key), only_missing=True)
 
 
 def fetch_threads(url: str) -> tuple[PrThread, ...]:

@@ -1754,15 +1754,23 @@ def status_entry(url: str) -> dict | None:
     return dict(entry) if isinstance(entry, dict) else None
 
 
-def absorb_entry(url: str, entry: object) -> bool:
+def absorb_entry(url: str, entry: object, *, only_missing: bool = False) -> bool:
     """A `pr-status` event's entry, put in this process's cache (a client's
     copy of the service's; an entry that is already there changes nothing
     and tells nobody). Whether it
-    changed anything."""
+    changed anything.
+
+    With *only_missing* (a ``pr.detail`` reply's `stack_statuses`, through
+    `prdetail.fill_stack_statuses`) a URL that holds any stamp at all, an
+    equal entry, a different one or a failed fetch's None, is left alone
+    and the answer is False: the events keep a held entry current, and a
+    reply's copy can be older than the event that landed first."""
     if not isinstance(url, str) or not _FETCHABLE.match(url) or not isinstance(entry, dict):
         return False
     with _lock:
         stamped = _statuses.get(url)
+        if only_missing and url in _statuses:
+            return False
         if stamped is not None and stamped[1] == entry:
             return False
         changed = _put(url, dict(entry))

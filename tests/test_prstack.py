@@ -504,6 +504,27 @@ def test_entry_pr_seeds_the_status_cache_read():
     assert prstack.entry_pr(StackEntry(701, _url(701), "Hi", "OPEN"), REPO).title == "Hi"
 
 
+# -- the status line (fourth amendment) ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("number", "state", "checks", "line"),
+    [
+        (56, "OPEN", (1, 2), "#56 · Open pull request · 1 passed, 2 failed"),
+        (53, "MERGED", (0, 0), "#53 · Merged pull request"),
+        (56, None, (0, 0), "#56"),
+    ],
+)
+def test_status_line_says_neither_the_title_nor_the_repository(number, state, checks, line):
+    pr = prstatus.PullRequest(
+        number=number, url=_url(number), repository="episode6/collins",
+        title="Stack step title", state=state, passed=checks[0], failed=checks[1],
+    )
+    said = prstack.status_line(pr)
+    assert said == line
+    assert "Stack step title" not in said and "episode6/collins" not in said
+
+
 # -- the extension --------------------------------------------------------------
 
 

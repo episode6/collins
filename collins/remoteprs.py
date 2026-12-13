@@ -201,7 +201,13 @@ def fetch_detail(url: str) -> prdetail.PullRequestDetail | None:
     if not apilink.has(protocol.CAP_PRS):
         return None
     reply = _call({"t": "pr.detail", "url": url}) or {}
-    return prdetail.detail_from_record(reply.get("detail"))
+    record = reply.get("detail")
+    detail = prdetail.detail_from_record(record)
+    if detail is not None and detail.stack is not None:
+        # Fill (never overwrite) this client's status cache with the stack's
+        # entries it has not heard of, before the page's _landed reads them.
+        prdetail.fill_stack_statuses(record, url, detail.stack)
+    return detail
 
 
 def fetch_threads(url: str) -> tuple:

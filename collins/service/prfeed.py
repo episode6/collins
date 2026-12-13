@@ -165,10 +165,17 @@ def handle_gh(message: protocol.Message) -> dict:
             results={sid: prstatus.to_records(prs)[: protocol.PRS_MAX] for sid, prs in swept.items()},
         )
     if kind == "pr.detail":
-        detail = prdetail.fetch(message.get("url"))
+        url = message.get("url")
+        detail = prdetail.fetch(url)
         if detail is None:
             return protocol.reply(message.id)
-        return protocol.reply(message.id, detail=prdetail.detail_record(detail))
+        record = prdetail.detail_record(detail)
+        if detail.stack is not None:
+            # The stack's cached statuses: a client started after this
+            # service fetched them hears of them nowhere else, since a
+            # pr-status is sent only when an entry changes.
+            record["stack_statuses"] = prdetail.stack_statuses(url, detail.stack)
+        return protocol.reply(message.id, detail=record)
     if kind == "pr.threads":
         threads = prdetail.fetch_threads(message.get("url"))
         return protocol.reply(message.id, threads=[prdetail.thread_record(t) for t in threads][:1000])

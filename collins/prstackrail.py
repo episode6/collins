@@ -22,6 +22,16 @@ Members the rail does not show (a stack cut to `prstack.MAX_ENTRIES`, or
 one GitHub listed short) are a dim ``+N`` at the end they sit at: above the
 nodes for `prstack.hidden_above`, under them for `PrStack.hidden_below`.
 
+Everything is packed from the top and nothing in the rail expands: the
+``+N`` below and the base label sit right under the bottom node, and what
+is left of the page's height under them is empty rail. A stack taller than
+the rail scrolls, and then those rows are at the rail's foot.
+
+A node's tooltip is the title over `prstack.status_line`; the rail draws
+the status cache's word for each PR (the stack's state only where the
+cache holds none), the cache being put right on the service when the two
+disagree (`prdetail._enrich_neighbours`).
+
 Widget code: not unit-tested (tests/conftest.py blocks GTK); exercised by
 scripts/check_pr_stack_rail.py.
 """
@@ -139,7 +149,7 @@ class _Node(Gtk.Button):
             self.drawn = pr
         title = pr.title or (self.entry.title if self.entry else "") or ""
         # Plain text, never markup: a title is the repository's words.
-        self.set_tooltip_text((title or _("Pull request")) + "\n" + prstatus.describe(pr))
+        self.set_tooltip_text((title or _("Pull request")) + "\n" + prstack.status_line(pr))
         self.update_property(
             [Gtk.AccessibleProperty.LABEL],
             [_("Pull request {number}: {title}").format(number=pr.number, title=title)],
@@ -198,9 +208,14 @@ class StackRail(Gtk.Box):
         self._nodes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self._nodes_box.set_halign(Gtk.Align.CENTER)
         self._slots = keyedslots.BoxSlots(self._nodes_box)
-        self._scroller = Gtk.ScrolledWindow(child=self._nodes_box, vexpand=True)
+        # Packed from the top; nothing in the rail expands. The scrolled
+        # window takes its natural height, so the rows under it sit right
+        # under the bottom node, and a stack taller than the rail scrolls
+        # with those rows at the rail's foot.
+        self._scroller = Gtk.ScrolledWindow(child=self._nodes_box)
         self._scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self._scroller.set_propagate_natural_width(True)
+        self._scroller.set_propagate_natural_height(True)
         self.append(self._scroller)
 
         # Under the nodes: the members hidden below them, then the base.

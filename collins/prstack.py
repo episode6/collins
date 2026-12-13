@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import prstatus
 from .prstatus import PullRequest
@@ -334,6 +334,15 @@ def entry_pr(entry: StackEntry, repository: str) -> PullRequest:
         title=entry.title or None,
         state=entry.state,
     )
+
+
+def status_line(pr: PullRequest) -> str:
+    """`prstatus.describe` without the title and the repository: what the
+    rail's node tooltip and popover say under the title, e.g. ``#56 · Open
+    pull request · 1 passed, 2 failed``, or a bare ``#56`` for a PR with no
+    state. The title is the popover's heading and the tooltip's first line,
+    and a stack is the page's one repository, so neither is said again."""
+    return prstatus.describe(replace(pr, title=None, repository=None))
 
 
 # -- gates ---------------------------------------------------------------------

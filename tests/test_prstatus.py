@@ -1339,6 +1339,46 @@ def test_a_removed_listener_hears_nothing_more(scheduled):
     assert heard == []
 
 
+@pytest.fixture
+def heard():
+    """A listener's log of notified URLs, removed again after the test."""
+    urls: list[str] = []
+    prstatus.add_listener(urls.append)
+    yield urls
+    prstatus.remove_listener(urls.append)
+
+
+def test_only_missing_stores_a_url_with_nothing_held(heard):
+    entry = {"state": "OPEN", "checks": {"passed": 1, "failed": 0, "pending": 0}}
+    assert prstatus.absorb_entry(URL, entry, only_missing=True) is True
+    assert prstatus.status_entry(URL) == entry
+    assert heard == [URL]
+
+
+@pytest.mark.parametrize(
+    "held",
+    [{"state": "MERGED"}, {"state": "OPEN"}, None],
+    ids=["a different entry", "an equal entry", "a failed fetch"],
+)
+def test_only_missing_leaves_a_held_url_alone_and_tells_nobody(held):
+    prstatus._statuses[URL] = (prstatus._now(), held)
+    urls: list[str] = []
+    prstatus.add_listener(urls.append)
+    try:
+        assert prstatus.absorb_entry(URL, {"state": "OPEN"}, only_missing=True) is False
+    finally:
+        prstatus.remove_listener(urls.append)
+    assert prstatus._statuses[URL][1] == held
+    assert urls == []
+
+
+def test_without_only_missing_a_different_entry_replaces_the_held_one(heard):
+    prstatus.absorb_entry(URL, {"state": "OPEN"})
+    assert prstatus.absorb_entry(URL, {"state": "MERGED"}) is True
+    assert prstatus.status_entry(URL) == {"state": "MERGED"}
+    assert heard == [URL, URL]
+
+
 def test_run_gh_passes_the_url_as_an_argument(monkeypatch):
     """No shell, and the URL trails the subcommand — `gh pr view <url>` needs no
     repository cwd, which is what lets this run from anywhere."""
