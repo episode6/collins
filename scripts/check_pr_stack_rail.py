@@ -537,9 +537,11 @@ def step_narrow() -> bool:
     """The 320 px [verify]: a page at its own minimum width with the rail
     shown lays out with no GTK warning. In a short window, with the page's
     own PR near the bottom of a long stack, its node is scrolled into view."""
-    long = tuple(range(100, 120))  # 20 PRs; the page's is the second from the bottom
-    numbers_ = (100, PR_NUMBER, *long[2:])
-    e2e_service.update_stubs(pr_detail=prdetail.detail_record(detail(stack_of(numbers_), url=MIXED_URL)))
+    # The page first loads in no stack, so the window's height is read as
+    # this display realizes the size the step asks for (Xvfb's X11 window
+    # comes out 10 px short of it, a Wayland one exactly), then the stack
+    # lands on the same page.
+    e2e_service.update_stubs(pr_detail=prdetail.detail_record(detail(None, known=True, url=MIXED_URL)))
     state["capture"] = capture_start()
     # libadwaita's windows are 360 px at the least: a fixed 40 px strut
     # beside the page leaves it exactly its own 320.
@@ -554,14 +556,23 @@ def step_narrow() -> bool:
     win.set_content(row)
     win.present()
     state["narrow"] = (win, page)
-    return later(step_narrow_loaded, 800)
+    return later(step_narrow_unstacked, 800)
+
+
+def step_narrow_unstacked() -> bool:
+    win, page = state["narrow"]
+    if page._detail is None and state.setdefault("narrow_waits", 0) < 20:
+        state["narrow_waits"] += 1
+        return later(step_narrow_unstacked, 250)
+    state["narrow_height"] = win.get_height()
+    print(f"  ..  the narrow window asked for {NARROW_HEIGHT} px tall and is {win.get_height()} px")
+    long = tuple(range(100, 120))  # 20 PRs; the page's is the second from the bottom
+    numbers_ = (100, PR_NUMBER, *long[2:])
+    return land(detail(stack_of(numbers_), url=MIXED_URL), step_narrow_loaded, page=page)
 
 
 def step_narrow_loaded() -> bool:
     win, page = state["narrow"]
-    if page._detail is None and state.setdefault("narrow_waits", 0) < 20:
-        state["narrow_waits"] += 1
-        return later(step_narrow_loaded, 250)
     warnings = capture_stop(state["capture"])
     rail = page._rail
     minimum = page.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
@@ -572,8 +583,10 @@ def step_narrow_loaded() -> bool:
     check("…and is laid out 320 px wide", page.get_width() == NARROW_PAGE,
           (page.get_width(), win.get_width()))
     check("…with no GTK warning", warnings == [], warnings)
-    check("…the window as tall as the step made it", win.get_height() == NARROW_HEIGHT,
-          (win.get_height(), NARROW_HEIGHT))
+    check("…the window as tall as the step made it, before the stack",
+          win.get_height() == state["narrow_height"], (win.get_height(), state["narrow_height"]))
+    natural = rail.measure(Gtk.Orientation.VERTICAL, -1)[1]
+    check("…shorter than the rail's natural height", natural > win.get_height(), (natural, win.get_height()))
     base_gap = rail.get_height() - bottom_of(rail._base, rail)
     check("…the base label at the rail's foot", 0 <= base_gap <= 8, (base_gap, rail.get_height()))
     check("…the rail's vertical minimum the five-node rail's",
