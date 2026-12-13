@@ -59,7 +59,8 @@ open pull request of the stack up to a chosen one in a single all-or-nothing
 `gh stack merge`: the rail's popovers offer it per node, and it takes the
 page's own button over where an open pull request sits below the page's (a
 plain merge there would land the page's PR in the branch under it, not in the
-base). Behind that button the merge-and-archive is the stack's too
+base), or where the stack reaches further down than the page was shown, since
+one may sit there. Behind that button the merge-and-archive is the stack's too
 (STACK_MERGE_ARCHIVE: the stack merge, then the session archived once it has
 landed), in place of the plain one. STACK_REBASE is a prompt like REBASE:
 rebasing rewrites local branches and can stop on a conflict, which is the
@@ -403,11 +404,12 @@ def header_actions(
 
     *stack* and *index* are the stack the page's PR is in and its place in
     it (`prstack.index_of`), when the page knows one. Where the merge would
-    be offered and an open pull request sits below this one, the one action
-    is the stack merge instead (`_stack_takes_the_button`): a plain
-    `gh pr merge` on a stacked PR lands it in the branch below it, which is
-    not what a merge button on that page should do. Everything else is as
-    without a stack; the menus never pass one.
+    be offered and an open pull request sits below this one, or members of
+    the stack are hidden below the ones the page was given and one may, the
+    one action is the stack merge instead (`_stack_takes_the_button`): a
+    plain `gh pr merge` on a stacked PR lands it in the branch below it,
+    which is not what a merge button on that page should do. Everything
+    else is as without a stack; the menus never pass one.
     """
     if pr.state == "DRAFT":
         return [ready_action(pr)]
@@ -737,7 +739,6 @@ def _stack_merge_heading(stack: prstack.PrStack, index: int, archive: bool) -> s
     how many land is GitHub's to know, and the heading names where the
     merge stops instead. A span of one gets a heading of its own, there
     being no plural form to pick here."""
-    span = prstack.merge_span(stack, index)
     if stack.hidden_below > 0:
         heading = (
             _("Merge the stack up to #{number} and archive this session?")
@@ -745,6 +746,7 @@ def _stack_merge_heading(stack: prstack.PrStack, index: int, archive: bool) -> s
             else _("Merge the stack up to #{number}?")
         )
         return heading.format(number=stack.entries[index].number)
+    span = prstack.merge_span(stack, index)
     if len(span) == 1:
         heading = (
             _("Merge #{number} into {base} and archive this session?")

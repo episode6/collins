@@ -90,7 +90,8 @@ behind its right-click (`practions.header_actions`), where the
 merge-and-archive is the stack's as well ("Merge stack and archive
 session"). A stack the page was not given the bottom of
 (`PrStack.hidden_below`) is offered the same, its question saying that
-more may land than it can name. Every one of these merges runs
+more may land than it can name; there the header reads "Merge stack"
+whatever the shown PRs below are, an open one possibly sitting under them. Every one of these merges runs
 through `_ActionBar`'s one path (`run`), the rail held insensitive until
 the answer lands, and any outcome of one, a failure included, re-reads the
 page and marks every live PR of the stack due (`_stack_acted`): a stack
@@ -1946,8 +1947,9 @@ class _ActionBar(Gtk.Box):
     merge is GitHub's half and the archive is the app's, in that order (see
     `_landed`).
 
-    On a stacked pull request with an open one below it the button is the
-    stack merge ("Merge stack", `practions.STACK_MERGE`), and what the button
+    On a stacked pull request with an open one below it, or with members of
+    its stack hidden below the rail (one of which may be open), the button is
+    the stack merge ("Merge stack", `practions.STACK_MERGE`), and what the button
     would otherwise have said leads the right-click's menu. The rail's
     popovers run the same action for any PR of the stack through `run`, so
     one stack merge runs at a time whichever place started it. A stack merge

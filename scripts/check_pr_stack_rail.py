@@ -926,18 +926,25 @@ def step_archive_host() -> bool:
     return land(detail(stack_of(size=9, hidden_below=3, extension=True)), step_archive_menu)
 
 
-def alternate_row(bar, label: str) -> Gtk.Button | None:
-    """The row reading *label* in the menu a right-click on the header's
-    button opens, opened here the way the gesture does."""
+def alternate_menu(bar) -> Gtk.Popover | None:
+    """The menu a right-click on the header's button opens, opened here the
+    way the gesture does: the popover `_open_menu` built just now. One
+    opened earlier stays a child of the button until an idle unparents it,
+    so the new one is told from it by not having been there before."""
     button = bar._buttons[practions.STACK_MERGE]
+    before = [w for w in walk(button) if isinstance(w, Gtk.Popover)]
     bar._open_menu(button)
-    popover = popover_of(button)
-    if popover is None:
-        return None
+    return next(
+        (w for w in walk(button) if isinstance(w, Gtk.Popover) and w not in before), None
+    )
+
+
+def row_in(popover: Gtk.Popover, label: str) -> Gtk.Button | None:
+    """The row of a PR menu reading *label* (prmenu.action_button: a button
+    whose child holds the label)."""
     for widget in walk(popover):
         if isinstance(widget, Gtk.Label) and widget.get_label() == label:
             return widget.get_ancestor(Gtk.Button)
-    popover.popdown()
     return None
 
 
@@ -957,12 +964,13 @@ def step_archive_menu() -> bool:
           and practions.MERGE_ARCHIVE not in [a.key for a in bar._alternates], labels)
     e2e_service.update_stubs(pr_action=REFUSAL)
     state["reads_before"] = len(calls_of("pr_detail"))
-    row = alternate_row(bar, "Merge stack and archive session")
-    check("…a row of the menu the right-click opens", row is not None)
+    menu = alternate_menu(bar)
+    row = row_in(menu, "Merge stack and archive session") if menu is not None else None
+    check("…a row of the menu the right-click opens", row is not None and menu.get_visible())
     if row is None:
         return done()
     check("…and no row there reading Merge and archive session",
-          "Merge and archive session" not in labels_in(popover_of(bar._buttons[practions.STACK_MERGE])))
+          "Merge and archive session" not in labels_in(menu), labels_in(menu))
     row.emit("clicked")
     return later(step_archive_refused_ask, 400)
 
@@ -1019,8 +1027,10 @@ def step_archive_refused() -> bool:
 
 
 def step_archive_again() -> bool:
-    row = alternate_row(state["page"]._actions, "Merge stack and archive session")
-    check("the row is there again after the refusal", row is not None)
+    menu = alternate_menu(state["page"]._actions)
+    row = row_in(menu, "Merge stack and archive session") if menu is not None else None
+    check("the row is there again after the refusal, in a menu of its own",
+          row is not None and menu.get_visible())
     if row is None:
         return done()
     row.emit("clicked")
