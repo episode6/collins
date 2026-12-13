@@ -1051,10 +1051,45 @@ def test_the_stack_merge_follows_the_checks_no_more_than_the_page_can_see():
         assert alternates[1:] == _alternates(pr)
 
 
+def test_a_plain_merge_behind_the_stack_merge_says_where_it_lands():
+    """Beside a button reading "Merge stack", every merge in the right-click
+    names the pull request below and the base it does not reach: in its
+    tooltip and, where it asks, in its question."""
+    stack = _stack("OPEN", "MERGED", "OPEN")  # 55 sits on 53: 54 is merged
+    by_key = {a.key: a for a in practions.alternate_actions(_pr(), True, stack, 2)}
+    assert list(by_key) == [MERGE, MERGE_ARCHIVE, CLOSE]
+    plain = {a.key: a for a in (*practions.header_actions(_pr()), *practions.alternate_actions(_pr(), True))}
+    for key in (MERGE, MERGE_ARCHIVE):
+        action = by_key[key]
+        assert action.label == plain[key].label
+        assert action.tooltip == plain[key].tooltip + "\nLands in the branch of #53 below it, not in main"
+        assert action.confirm.heading == plain[key].confirm.heading
+        assert action.confirm.label == plain[key].confirm.label
+        assert action.confirm.body == (
+            "This pull request is stacked on #53: this merges it into that pull "
+            "request's branch, not into main. " + plain[key].confirm.body
+        )
+    assert by_key[CLOSE] == plain[CLOSE]
+
+
+def test_auto_merge_behind_the_stack_merge_says_where_it_lands_too():
+    stack = _stack("OPEN", "OPEN", "OPEN", base="")
+    pending = _pr(passed=1, pending=2)
+    auto = practions.alternate_actions(pending, True, stack, 2)[0]
+    assert auto.key == AUTO_MERGE
+    assert auto.tooltip.endswith("\nLands in the branch of #54 below it, not in the base branch")
+    assert auto.confirm.body.startswith("This pull request is stacked on #54:")
+    # The way out of a held auto-merge lands nothing and asks nothing.
+    held = _pr(pending=2, auto_merge=True)
+    out, now, *_rest = practions.alternate_actions(held, True, stack, 2)
+    assert out.key == DISABLE_AUTO_MERGE and out == practions.header_actions(held)[0]
+    assert now.key == MERGE and "stacked on #54" in now.confirm.body
+
+
 def test_the_alternates_are_untouched_where_the_stack_merge_is_not_the_button():
     stack = _stack("OPEN", "DRAFT", "OPEN")
     for pr in (_pr(), _pr(state="DRAFT"), _pr(mergeable="CONFLICTING")):
-        assert [a.key for a in practions.alternate_actions(pr, True, stack, 2)] == _alternates(pr)
+        assert practions.alternate_actions(pr, True, stack, 2) == practions.alternate_actions(pr, True)
     assert [a.key for a in practions.alternate_actions(_pr(), True)] == _alternates(_pr())
 
 

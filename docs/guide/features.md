@@ -353,7 +353,8 @@ Enter opens, Esc closes.
   session can't take a prompt). On an open PR with another open one below
   it, the page's own button reads **Merge stack** instead of *Merge*: a
   plain merge there would land the PR in the branch below it, not in the
-  base. The plain merge and auto-merge stay one right-click away. A stack
+  base. The plain merge and auto-merge stay one right-click away, each
+  saying which branch it lands in. A stack
   merge asks first, naming the pull requests it lands (until *Confirm
   before merging* is off), and is offered only where it could run: not
   past a draft or a closed PR, and not for a stack with members the rail

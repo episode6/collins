@@ -1450,7 +1450,8 @@ class PrViewPage(Adw.Bin):
 
     def _stack_acted(self) -> None:
         """What follows a stack merge, landed or failed: every live PR of
-        the stack is due a fresh status, then the page re-reads itself.
+        the stack is due a fresh status, then the page re-reads itself
+        (`_acted`, with the stack's PRs marked due beside the page's own).
 
         Every live entry, not only the merged span: GitHub retargets the PR
         above a merged span to the base, so its status moved too. Marking
@@ -1465,11 +1466,17 @@ class PrViewPage(Adw.Bin):
         what shows why.
         """
         stack = self._rail.stack
-        if stack is not None:
-            remoteprs.invalidate_all(
-                entry.url for entry in stack.entries if entry.state in practions.LIVE
-            )
-        self._acted()
+        live = [
+            entry.url
+            for entry in (stack.entries if stack is not None else ())
+            if entry.state in practions.LIVE
+        ]
+        # `_acted` with the page's own PR in the same request: each is a
+        # blocking round trip on this thread, and the failure this follows
+        # may be a service that is slow to answer.
+        remoteprs.invalidate_all(dict.fromkeys([*live, self.pr_url]))
+        self._host_factory().refresh()
+        self.refresh()
 
     def _open_stack_entry(self, entry: prstack.StackEntry) -> None:
         """Open a neighbour's own page beside the session — a beat later:
@@ -1574,6 +1581,11 @@ class PrViewPage(Adw.Bin):
                 # stack it was built for may not be the one shown now.
                 now = self._rail.stack
                 at = prstack.index_of(now, entry.url) if now is not None else -1
+                if self._actions.running:
+                    # Another of the page's actions is in flight and the bar
+                    # would drop this one: the popover stays, so the press
+                    # is not swallowed with nothing to show for it.
+                    return
                 popover.popdown()
                 if now is None or not now.extension or not prstack.mergeable_through(now, at):
                     return
@@ -2093,6 +2105,12 @@ class _ActionBar(Gtk.Box):
             self._stack_running = False
             if self._on_stack_busy is not None:
                 self._on_stack_busy(False)
+
+    @property
+    def running(self) -> bool:
+        """Whether one of the page's actions is in flight (or its dialog's
+        answer has started one): `run` would drop another."""
+        return self._running
 
     def run(self, pr: PullRequest, action: practions.Action) -> None:
         """Run *action* on *pr* through the bar's one path, for a caller

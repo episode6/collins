@@ -211,7 +211,10 @@ merge, when the extension is there, `mergeable_through` holds and an
 else keeps today's button (a draft, the bottom unmerged PR, a draft or
 closed PR below, `hidden_below`, no extension), and `alternate_actions(pr,
 can_archive, stack, index)` then leads with what the button would have
-said without a stack. The menus pass no stack.
+said without a stack, every merge in that list saying where it lands
+(`_lands_below`: a second tooltip line and a first sentence of the
+question naming the open PR below and the base the merge does not
+reach; label, heading and key unchanged). The menus pass no stack.
 
 **How the stack merge runs** (`practions._stack_merge`, reached as
 `perform(STACK_MERGE, pr)` behind `perform`'s URL gate; no cwd crosses
@@ -382,14 +385,19 @@ the gh stack extension.*) and no disabled button. A stack with
 **Both places run the merge through `_ActionBar`'s one path**: the
 popover calls `_ActionBar.run(pr, action)` with the popover's own
 PullRequest (the stack and index sampled again at the click), the header
-its `STACK_MERGE` button; `_running` is the one gate, the header's button
+its `STACK_MERGE` button; `_running` is the one gate (a popover's merge
+pressed while another of the page's actions is in flight leaves its
+popover open and does nothing, `_ActionBar.running`: the bar would drop
+it), the header's button
 spins when it is showing, and the rail is insensitive
 (`StackRail.set_busy`, told through the bar's `on_stack_busy`) from the
 start of the run until `_release`: at the landing when it failed, at the
 page's re-read when it worked. `PrViewPage._stack_acted` follows **any**
-outcome in place of `_acted`: `remoteprs.invalidate_all` (one `pr.fetch`)
-for every live entry of the rail's stack (GitHub retargets the PR above
-a merged span, so more than the span moved), then `_acted()`. After a
+outcome in place of `_acted`, and is `_acted` with more marked due:
+`remoteprs.invalidate_all` (one `pr.fetch`, one blocking round trip on
+the GTK thread) for every live entry of the rail's stack (GitHub
+retargets the PR above a merged span, so more than the span moved) and
+the page's own URL, then the host's refresh and the page's. After a
 failure too, once the error dialog is up and with the bar already let
 go: the client cannot tell a refusal from a timeout or a lost reply, and
 the merge may have landed. The marks follow through the service's

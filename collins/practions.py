@@ -72,7 +72,7 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import prstack, prstatus
 from .i18n import _
@@ -484,12 +484,17 @@ def alternate_actions(
     `header_actions` takes them), what the button would have said without a
     stack leads the list: the plain merge, auto-merge or the way out of it,
     one right-click away. The rest is worked out from that plain button, as
-    for a PR in no stack.
+    for a PR in no stack. Every merge in that list says where it lands
+    (`_lands_below`): beside a button reading "Merge stack", a "Merge" that
+    named no destination would read as the same merge without the stack.
     """
     actions: list[Action] = []
     plain = header_actions(pr)
     keys = {action.key for action in plain}
-    if any(action.key == STACK_MERGE for action in header_actions(pr, stack, index)):
+    stacked = stack is not None and any(
+        action.key == STACK_MERGE for action in header_actions(pr, stack, index)
+    )
+    if stacked:
         actions.extend(plain)
     if DISABLE_AUTO_MERGE in keys:
         actions.append(merge_action(pr, auto=False))
@@ -505,7 +510,39 @@ def alternate_actions(
             actions.append(ready_merge_archive_action(pr))
     if pr.state in LIVE:
         actions.append(close_action(pr))
+    if stacked:
+        actions = [_lands_below(action, stack, index) for action in actions]
     return actions
+
+
+def _lands_below(action: Action, stack: prstack.PrStack, index: int) -> Action:
+    """*action* as the right-click of a "Merge stack" button offers it: a
+    plain merge of a stacked pull request, which GitHub lands in the branch
+    of the pull request below it and not in the stack's base. Its tooltip
+    and its question say so, naming the one below; anything that is not a
+    merge is returned as it is.
+
+    The pull request below is the nearest open one: `header_actions` only
+    hands the button over where everything below is open or merged, and
+    GitHub retargets a PR past the merged ones under it.
+    """
+    below = next(
+        (entry for entry in reversed(stack.entries[:index]) if entry.state == "OPEN"), None
+    )
+    if action.key not in MERGES or below is None:
+        return action
+    base = stack.base or _("the base branch")
+    tooltip = _("Lands in the branch of #{number} below it, not in {base}").format(
+        number=below.number, base=base
+    )
+    confirm = action.confirm
+    if confirm is not None:
+        note = _(
+            "This pull request is stacked on #{number}: this merges it into "
+            "that pull request's branch, not into {base}."
+        ).format(number=below.number, base=base)
+        confirm = replace(confirm, body=f"{note} {confirm.body}")
+    return replace(action, tooltip=f"{action.tooltip}\n{tooltip}", confirm=confirm)
 
 
 def repair_action(pr: PullRequest, prompt_block: str = "") -> Action | None:

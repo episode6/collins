@@ -720,8 +720,9 @@ def step_merge_open() -> bool:
         log.append((busy, rail.get_sensitive(), spinning, len(calls_of("pr_detail"))))
 
     bar._on_stack_busy = on_stack_busy
-    # And which PRs the page marks due afterwards: the stack's live ones in
-    # one request, then its own (the page's `_acted`, as after any action).
+    # And which PRs the page marks due afterwards: the stack's live ones,
+    # its own among them, in one request (every `invalidate` goes through
+    # `invalidate_all`, so a second request would be a second entry).
     state["invalidated"] = invalidated = []
     real_invalidate_all = remoteprs.invalidate_all
 
@@ -743,6 +744,16 @@ def step_merge_press() -> bool:
     if button is None:
         return done()
     state["merge_popover"] = popover
+    # With another of the page's actions in flight the bar would drop this
+    # one: the press is not swallowed behind a closed popover.
+    bar = state["page"]._actions
+    bar._running = True
+    button.emit("clicked")
+    check("pressed while another action runs, the popover stays and nothing is asked",
+          popover.get_visible() and state["win"].get_visible_dialog() is None
+          and calls_of("pr_action") == [] and state["busy_log"] == [],
+          (popover.get_visible(), state["win"].get_visible_dialog(), state["busy_log"]))
+    bar._running = False
     button.emit("clicked")
     return later(step_merge_ask, 400)
 
@@ -784,8 +795,10 @@ def step_merge_done() -> bool:
           log[:1] and log[0][:3] == (True, False, True), log)
     check("…both held until the page had been read again",
           len(log) == 2 and log[1][:2] == (False, True) and log[1][3] > log[0][3], log)
-    check("…every live PR of the stack marked due, in one request",
-          state["invalidated"] == [[f"{BASE_URL}/{n}" for n in NUMBERS], [PR_URL]], state["invalidated"])
+    check("…every live PR of the stack marked due, the page's own with them, in one request",
+          state["invalidated"] == [[f"{BASE_URL}/{n}" for n in NUMBERS]]
+          and PR_URL in state["invalidated"][0],
+          state["invalidated"])
     check("…and no dialog for a merge that worked", state["win"].get_visible_dialog() is None)
     check("…the bar and the rail live again",
           page._actions.get_sensitive() and page._rail.get_sensitive() and not page._actions._running)
@@ -837,7 +850,7 @@ def step_refused() -> bool:
     check("…and the page read again all the same, after the failure",
           last_action >= 0 and "pr_detail" in stubs[last_action + 1:], stubs[-6:])
     check("…its live PRs marked due again",
-          state["invalidated"][2:] == [[f"{BASE_URL}/{n}" for n in NUMBERS], [PR_URL]], state["invalidated"])
+          state["invalidated"][1:] == [[f"{BASE_URL}/{n}" for n in NUMBERS]], state["invalidated"])
     check("…the bar and the rail live under the dialog's page",
           page._actions.get_sensitive() and page._rail.get_sensitive() and not page._actions._running)
     if isinstance(dialog, Adw.AlertDialog):
