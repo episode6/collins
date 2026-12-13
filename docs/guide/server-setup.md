@@ -140,7 +140,11 @@ gh auth login
 gh auth setup-git   # git over https uses gh's login
 ```
 
-PR status, the PR page and its actions are `gh` calls on the box. For
+PR status, the PR page and its actions are `gh` calls on the box. Merging
+a stack of pull requests from the PR page also needs the `gh stack`
+extension there (`gh extension install github/gh-stack`), and nothing
+else: no checkout of the repository, and showing the stack needs no
+extension at all. For
 `git push` over ssh, the sessions use the ssh agent of your logged-in
 session on the box when there is one (the systemd user manager's, or a
 socket under `$XDG_RUNTIME_DIR` such as `openssh_agent`); on a headless box

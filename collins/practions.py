@@ -53,6 +53,15 @@ GitHub" row ahead of these actions, built beside the widgets (prmenu) because
 opening a browser is Gtk's business and this module stays importable without
 one — and a right-click on the chip or the list row goes straight there too.
 
+Two more belong to the stack a pull request is in (see prstack), and both
+need the `gh stack` extension on the service's machine. STACK_MERGE lands every
+open pull request of the stack up to a chosen one in a single all-or-nothing
+`gh stack merge`: the rail's popovers offer it per node, and it takes the
+page's own button over where an open pull request sits below the page's (a
+plain merge there would land the page's PR in the branch under it, not in the
+base). STACK_REBASE is a prompt like REBASE: rebasing rewrites local branches
+and can stop on a conflict, which is the session's work.
+
 Every call out is `gh`, off the main thread, and reports back as "worked" or a
 sentence explaining why not (see prstatus.gh_run) — nothing here raises at the
 UI.
@@ -60,9 +69,12 @@ UI.
 
 from __future__ import annotations
 
+import os
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import prstack, prstatus
 from .i18n import _
 from .prdetail import THREAD_ID
 from .prstatus import PullRequest, gh_json, gh_run, repository_for
@@ -107,6 +119,12 @@ NEW_PR = "new-pr"
 # offering the two separately, since a menu has room for both rows — only on
 # the page's Checks list, where one button is the whole offer (`repair_action`).
 FIX_ALL = "fix-all"
+# The stack's two (see prstack). STACK_MERGE is `gh stack merge <n>`: every
+# open pull request of the stack up to and including that one, into the
+# stack's base, all or nothing. STACK_REBASE never reaches `perform`: it is a
+# prompt, like REBASE.
+STACK_MERGE = "stack-merge"
+STACK_REBASE = "stack-rebase"
 
 # What the prompt-sending actions type into the session. Read by the agent
 # CLI, not by a person, so they stay in English (and untranslated) whatever the
@@ -121,6 +139,10 @@ FIX_ALL_PROMPT = (
 )
 COMMENTS_PROMPT = "Address unresolved comments on PR #{number}"
 NEW_PR_PROMPT = "Open a pull request for your changes"
+STACK_REBASE_PROMPT = (
+    "Rebase the stack that PR #{number} is in with `gh stack rebase`, "
+    "resolve any conflicts, and push it with `gh stack push`"
+)
 # What asking for a review looks like on the PR: the mention the
 # `anthropics/claude-code-action` workflow triggers on. A repository without
 # that workflow gets a comment and nothing else, which is why the item says
@@ -136,6 +158,15 @@ _MERGE_METHODS = (
     ("rebaseMergeAllowed", "--rebase"),
 )
 _DEFAULT_MERGE_METHOD = "--squash"  # GitHub's own default for a new repository
+
+# How long `gh stack merge` may run. GitHub does the merge asynchronously and
+# the extension polls it about once a second: one measured 7 to 8 s, and a
+# merge queue or a long span is slower.
+_STACK_MERGE_TIMEOUT_S = 180
+# What a client waits for pr.action's reply to a stack merge: gh's own bound,
+# the two short gh calls in front of it, and a margin. The link's default
+# (10 s) would report a failure for a merge that then lands.
+STACK_MERGE_CALL_TIMEOUT_S = _STACK_MERGE_TIMEOUT_S + 30
 
 # The states in which a PR is still something you can act on. Public because
 # the composer (prview) asks it too: review verdicts are only offered while a
@@ -211,6 +242,9 @@ READY_MERGES = (READY_MERGE, READY_AUTO_MERGE, READY_MERGE_ARCHIVE)
 # The subset the app archives a session after, once the merge has landed
 # (see prview._ActionBar._landed).
 MERGE_ARCHIVES = (MERGE_ARCHIVE, READY_MERGE_ARCHIVE)
+# Everything that confirms as a merge and wears the merge green: the above
+# and the stack's. MERGES stays what `perform` runs through `gh pr merge`.
+MERGE_LIKE = (*MERGES, STACK_MERGE)
 # The CSS class a merge's confirmation dialog wears, which paints its
 # confirming button in the same GitHub green the button that opened it is drawn
 # in (see app.py's _SCHEME_CSS). Named here, beside the keys that ask for it, so
@@ -231,7 +265,7 @@ def confirmation(action: Action, confirm_merges: bool = True) -> Confirm | None:
     one action here that ends it by throwing the work away rather than landing
     it, and a preference about merging isn't consent to that.
     """
-    if action.key in MERGES and not confirm_merges:
+    if action.key in MERGE_LIKE and not confirm_merges:
         return None
     return action.confirm
 
@@ -336,7 +370,9 @@ def actions_for(
     return actions
 
 
-def header_actions(pr: PullRequest) -> list[Action]:
+def header_actions(
+    pr: PullRequest, stack: prstack.PrStack | None = None, index: int = -1
+) -> list[Action]:
     """The state-changing actions the PR page puts beside its view switcher.
 
     `actions_for`'s first item, and only that: the action that moves the pull
@@ -351,14 +387,43 @@ def header_actions(pr: PullRequest) -> list[Action]:
     the PR. The same answer the menu gives, drawn as a button, so the page and
     the menu can't recommend different things about the same PR; and since it
     is the one Collins recommends, it is the one that wears the accent.
+
+    *stack* and *index* are the stack the page's PR is in and its place in
+    it (`prstack.index_of`), when the page knows one. Where the merge would
+    be offered and an open pull request sits below this one, the one action
+    is the stack merge instead (`_stack_takes_the_button`): a plain
+    `gh pr merge` on a stacked PR lands it in the branch below it, which is
+    not what a merge button on that page should do. Everything else is as
+    without a stack; the menus never pass one.
     """
     if pr.state == "DRAFT":
         return [ready_action(pr)]
     if pr.state == "OPEN" and not pr.conflicting:
         # Same gate as the menu's: GitHub refuses a merge on a branch it can't
         # merge, and a draft can't be auto-merged either.
+        if stack is not None and _stack_takes_the_button(stack, index):
+            return [stack_merge_action(stack, index, pr.repository or "")]
         return [_landing_action(pr)]
     return []
+
+
+def _stack_takes_the_button(stack: prstack.PrStack, index: int) -> bool:
+    """Whether the page's merge button is the stack merge, for a PR at
+    *index* of *stack* that is otherwise offered a merge.
+
+    The extension is there to run it, the merge up to here could run
+    (`prstack.mergeable_through`: this entry open, no draft or closed one
+    below it, nothing hidden below the rail), and at least one pull request
+    below is still open. With only merged ones below, this PR is the bottom
+    of what is left and the plain merge is the right one: GitHub has
+    retargeted it to the base.
+    """
+    return (
+        stack.extension
+        and index >= 0
+        and prstack.mergeable_through(stack, index)
+        and any(entry.state == "OPEN" for entry in stack.entries[:index])
+    )
 
 
 def _landing_action(pr: PullRequest) -> Action:
@@ -375,7 +440,12 @@ def _landing_action(pr: PullRequest) -> Action:
     return merge_action(pr, auto=not checks_green(pr))
 
 
-def alternate_actions(pr: PullRequest, can_archive: bool = False) -> list[Action]:
+def alternate_actions(
+    pr: PullRequest,
+    can_archive: bool = False,
+    stack: prstack.PrStack | None = None,
+    index: int = -1,
+) -> list[Action]:
     """The other courses `header_actions`' button deliberately doesn't take.
 
     What the PR page hangs off a right-click on that button: the actions worth
@@ -409,9 +479,18 @@ def alternate_actions(pr: PullRequest, can_archive: bool = False) -> list[Action
     but merged and closed, which is exactly `LIVE`. An unfetched PR offers
     nothing, as everywhere else here: a Close that was never going to work is
     worse than a menu with one row in it.
+
+    Where the stack merge has taken the button (*stack* and *index* as
+    `header_actions` takes them), what the button would have said without a
+    stack leads the list: the plain merge, auto-merge or the way out of it,
+    one right-click away. The rest is worked out from that plain button, as
+    for a PR in no stack.
     """
     actions: list[Action] = []
-    keys = {action.key for action in header_actions(pr)}
+    plain = header_actions(pr)
+    keys = {action.key for action in plain}
+    if any(action.key == STACK_MERGE for action in header_actions(pr, stack, index)):
+        actions.extend(plain)
     if DISABLE_AUTO_MERGE in keys:
         actions.append(merge_action(pr, auto=False))
     # Beside either merge-now: the button's own when the checks are green, or
@@ -493,6 +572,60 @@ def rebase_action(pr: PullRequest, prompt_block: str = "") -> Action:
         prompt=prompt,
         blocked=prompt_block,
         short=_("Resolve conflicts"),
+    )
+
+
+def stack_merge_action(stack: prstack.PrStack, index: int, repository: str) -> Action:
+    """Merge *stack* up to and including its entry *index*, all or nothing.
+
+    Build it only where `prstack.mergeable_through(stack, index)` is True:
+    that is what makes `prstack.merge_span` the whole of what the merge
+    lands, and the question below names exactly those pull requests. It asks
+    like the merges do, and stops asking with them (`confirmation` reads
+    MERGE_LIKE). A span of one gets a heading of its own, there being no
+    plural form to pick here.
+
+    The pull request the merge is asked *for* is not carried: whoever runs
+    the action hands `perform` the entry's PullRequest, as for every other
+    action. *repository* is ``owner/name``, for the tooltip's slug.
+    """
+    entry = stack.entries[index]
+    span = prstack.merge_span(stack, index)
+    base = stack.base or _("the base branch")
+    slug = f"{repository}#{entry.number}" if repository else f"#{entry.number}"
+    if len(span) == 1:
+        heading = _("Merge #{number} into {base}?").format(number=span[0].number, base=base)
+    else:
+        heading = _("Merge {n} pull requests?").format(n=len(span))
+    return Action(
+        STACK_MERGE,
+        _("Merge stack"),
+        _("Merge the stack up to {slug} into {base}").format(slug=slug, base=base),
+        Confirm(
+            heading,
+            _(
+                "Merges {numbers} into {base} in one all-or-nothing operation, "
+                "using the repository's merge method. GitHub applies branch "
+                "protection when the merge runs."
+            ).format(numbers=", ".join(f"#{e.number}" for e in span), base=base),
+            _("Merge"),
+        ),
+    )
+
+
+def stack_rebase_action(pr: PullRequest, prompt_block: str = "") -> Action:
+    """Ask the session to rebase the stack *pr* is in, and push it.
+
+    A prompt, like `rebase_action`: `gh stack rebase` rewrites local branches
+    and can stop on a conflict, which is work for the session that has the
+    checkout. Any PR of the stack names it."""
+    prompt = STACK_REBASE_PROMPT.format(number=pr.number)
+    return Action(
+        STACK_REBASE,
+        _("Rebase stack"),
+        _("Send “{prompt}” to this session").format(prompt=prompt),
+        prompt=prompt,
+        blocked=prompt_block,
     )
 
 
@@ -754,7 +887,75 @@ def perform(key: str, pr: PullRequest) -> str | None:
         return _run(["pr", "close", pr.url])
     if key == REVIEW:
         return _run(["pr", "comment", pr.url, "--body", REVIEW_COMMENT])
+    if key == STACK_MERGE:
+        return _stack_merge(pr.url, repository)
     return _("Collins doesn't know how to do that.")  # unreachable; never a crash
+
+
+def _stack_merge(url: str, repository: str) -> str | None:
+    """`gh stack merge` up to the pull request at *url*, which `perform` has
+    already held to `_FETCHABLE`. None when it worked, else why it didn't.
+
+    Everything gh is told comes off the URL: the number (never a record's
+    `number` field, which nothing checks against its URL), the repository
+    and the host. The command names its pull request by number, not by URL,
+    so which repository that number is in has to be said some other way,
+    and gh's own way of working it out (a ``GH_REPO``, a remote marked by
+    `gh repo set-default`, ``upstream`` before ``origin``) is not Collins'.
+    So:
+
+    - ``GH_REPO``, host-qualified, is the one thing that decides it. It
+      beats every remote and an inherited ``GH_REPO`` or ``GH_HOST``.
+    - The cwd is an empty temporary directory, never the service's own
+      (a checkout, when the service runs out of one). Inside a checkout the
+      extension writes lock files into its `.git` and gives up after five
+      seconds when a session's `gh stack rebase` holds them; outside one it
+      writes nothing, takes no lock, and needs none (the merge changes
+      nothing local).
+    - ``GIT_CEILING_DIRECTORIES`` keeps that true wherever the temporary
+      directory is, a ``TMPDIR`` inside a checkout included.
+    - An empty pipe on stdin: with stdout and stderr captured, gh has no
+      terminal on any stream whatever started the service, and `--yes`
+      answers its one question.
+
+    gh's complaint comes back as it is (`gh_run` strips and caps it): the
+    extension's own lines, its mark and progress line included. Nobody
+    promised to keep that output, so it is not parsed.
+    """
+    if not prstack.extension_installed():
+        return _(
+            "Merging a stack needs the gh stack extension: "
+            "gh extension install github/gh-stack"
+        )
+    try:
+        pr = prstatus.parse_pr_url(url)
+    except ValueError:  # a number too long for int(): no pull request's
+        pr = None
+    host = prstatus._HOST.match(url)
+    if pr is None or host is None:  # perform's gate already said otherwise
+        return _("{url} doesn't look like a pull request.").format(url=url)
+    method = merge_method(repository)
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="collins-gh-", ignore_cleanup_errors=True
+        ) as scratch:
+            ok, message = gh_run(
+                ["stack", "merge", str(pr.number), "--yes", method],
+                stdin="",
+                cwd=scratch,
+                timeout=_STACK_MERGE_TIMEOUT_S,
+                env={
+                    "GH_REPO": f"{host.group(1)}/{repository}",
+                    "GIT_CEILING_DIRECTORIES": os.path.dirname(os.path.realpath(scratch)),
+                },
+                timeout_message=_(
+                    "The stack merge did not finish within {minutes} minutes. "
+                    "GitHub may still complete it."
+                ).format(minutes=_STACK_MERGE_TIMEOUT_S // 60),
+            )
+    except OSError:  # no temporary directory to run it in
+        return _("Collins couldn't run gh.")
+    return None if ok else message
 
 
 # The composer's two review verdicts (see prview): named rather than gh flags

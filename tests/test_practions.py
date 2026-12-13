@@ -1,9 +1,13 @@
 """Tests for practions — which actions a pull request offers in the state it
 is in, and the `gh` commands the ones that talk to GitHub turn into."""
 
+import json
+import os
+import subprocess
+
 import pytest
 
-from collins import practions
+from collins import practions, prstack, prstatus
 from collins.practions import (
     AUTO_MERGE,
     CI_PROMPT,
@@ -25,11 +29,15 @@ from collins.practions import (
     REBASE_PROMPT,
     REVIEW,
     REVIEW_COMMENT,
+    STACK_MERGE,
+    STACK_REBASE,
+    STACK_REBASE_PROMPT,
     actions_for,
     checks_green,
     merge_method,
     perform,
 )
+from collins.prstack import PrStack, StackEntry
 from collins.prstatus import PullRequest
 
 URL = "https://github.com/episode6/collins/pull/55"
@@ -964,3 +972,283 @@ def test_an_unanswered_repository_falls_back_to_squash(monkeypatch):
     default for a new repository is the best guess left."""
     _repo_reply(monkeypatch, None)
     assert merge_method("episode6/collins") == "--squash"
+
+
+# -- the stack's actions (see prstack) -----------------------------------------
+
+
+def _entry(number: int, state: str = "OPEN") -> StackEntry:
+    return StackEntry(
+        number, f"https://github.com/episode6/collins/pull/{number}", f"PR {number}", state
+    )
+
+
+def _stack(*states, first=53, extension=True, base="main", hidden_below=0) -> PrStack:
+    """A stack whose entries, bottom first, are in *states*; the page's PR
+    (55) is the third."""
+    entries = tuple(_entry(first + i, state) for i, state in enumerate(states))
+    return PrStack(
+        number=650,
+        base=base,
+        entries=entries,
+        size=len(entries) + hidden_below,
+        extension=extension,
+        hidden_below=hidden_below,
+    )
+
+
+def _stack_header(pr, stack, index=2) -> list[str]:
+    return [action.key for action in practions.header_actions(pr, stack, index)]
+
+
+def test_a_stacked_pr_over_an_open_one_is_offered_the_stack_merge():
+    """A plain merge there would land the PR in the branch below it."""
+    stack = _stack("OPEN", "OPEN", "OPEN", "OPEN")
+    (action,) = practions.header_actions(_pr(), stack, 2)
+    assert action.key == STACK_MERGE
+    assert action.label == "Merge stack"
+    assert "episode6/collins#55" in action.tooltip and "main" in action.tooltip
+
+
+@pytest.mark.parametrize(
+    "case,pr,stack,index,keys",
+    [
+        ("no stack", _pr(), None, -1, [MERGE]),
+        ("the extension is missing", _pr(), _stack("OPEN", "OPEN", "OPEN", extension=False), 2, [MERGE]),
+        ("the page's PR is a draft", _pr(state="DRAFT"), _stack("OPEN", "OPEN", "DRAFT"), 2, [READY]),
+        ("the page's PR conflicts", _pr(mergeable="CONFLICTING"), _stack("OPEN", "OPEN", "OPEN"), 2, []),
+        ("the bottom unmerged entry", _pr(number=53), _stack("OPEN", "OPEN", "OPEN"), 0, [MERGE]),
+        ("an open PR below", _pr(), _stack("MERGED", "OPEN", "OPEN"), 2, [STACK_MERGE]),
+        ("a draft below", _pr(), _stack("OPEN", "DRAFT", "OPEN"), 2, [MERGE]),
+        ("a closed PR below", _pr(), _stack("CLOSED", "OPEN", "OPEN"), 2, [MERGE]),
+        ("only merged PRs below", _pr(), _stack("MERGED", "MERGED", "OPEN"), 2, [MERGE]),
+        ("no place in the stack", _pr(), _stack("OPEN", "OPEN", "OPEN"), -1, [MERGE]),
+        ("a place past its end", _pr(), _stack("OPEN", "OPEN", "OPEN"), 3, [MERGE]),
+        ("members hidden below", _pr(), _stack("OPEN", "OPEN", "OPEN", hidden_below=1), 2, [MERGE]),
+        ("the stack calls it merged", _pr(), _stack("OPEN", "OPEN", "MERGED"), 2, [MERGE]),
+    ],
+)
+def test_the_stack_merge_takes_the_button_only_where_it_could_run(case, pr, stack, index, keys):
+    """Everywhere else the button is the one a PR in no stack gets."""
+    assert _stack_header(pr, stack, index) == keys, case
+    if STACK_MERGE not in keys:
+        assert keys == _header(pr), case
+
+
+def test_the_stack_merge_follows_the_checks_no_more_than_the_page_can_see():
+    """Pending checks and a held auto-merge are the page's own PR's; the
+    stack merge is offered over them, and what the button said without a
+    stack is one right-click away."""
+    stack = _stack("OPEN", "OPEN", "OPEN")
+    for pr, plain in (
+        (_pr(), MERGE),
+        (_pr(passed=1, pending=2), AUTO_MERGE),
+        (_pr(pending=2, auto_merge=True), DISABLE_AUTO_MERGE),
+    ):
+        assert _stack_header(pr, stack) == [STACK_MERGE]
+        alternates = [a.key for a in practions.alternate_actions(pr, True, stack, 2)]
+        assert alternates[0] == plain
+        assert alternates[1:] == _alternates(pr)
+
+
+def test_the_alternates_are_untouched_where_the_stack_merge_is_not_the_button():
+    stack = _stack("OPEN", "DRAFT", "OPEN")
+    for pr in (_pr(), _pr(state="DRAFT"), _pr(mergeable="CONFLICTING")):
+        assert [a.key for a in practions.alternate_actions(pr, True, stack, 2)] == _alternates(pr)
+    assert [a.key for a in practions.alternate_actions(_pr(), True)] == _alternates(_pr())
+
+
+def test_the_stack_merge_names_what_it_lands_when_it_asks():
+    """Its open pull requests up to the chosen one, and where they go: the
+    merged ones below are not merged again."""
+    action = practions.stack_merge_action(_stack("MERGED", "OPEN", "OPEN", "OPEN"), 2, "episode6/collins")
+    assert action.key == STACK_MERGE
+    assert action.prompt == "" and action.blocked == ""
+    confirm = action.confirm
+    assert confirm.heading == "Merge 2 pull requests?"
+    assert "#54, #55 into main" in confirm.body
+    assert "#53" not in confirm.body and "#56" not in confirm.body
+    assert "all-or-nothing" in confirm.body and "branch protection" in confirm.body
+    assert confirm.destructive is False
+
+
+def test_a_span_of_one_gets_a_heading_of_its_own():
+    """No plural form to pick: the one pull request is named instead."""
+    action = practions.stack_merge_action(_stack("MERGED", "MERGED", "OPEN"), 2, "episode6/collins")
+    assert action.confirm.heading == "Merge #55 into main?"
+    assert "Merges #55 into main" in action.confirm.body
+
+
+def test_a_stack_with_no_base_name_still_asks_a_whole_question():
+    action = practions.stack_merge_action(_stack("OPEN", "OPEN", base=""), 1, "episode6/collins")
+    assert "into the base branch" in action.confirm.body
+
+
+def test_the_stack_merge_asks_until_the_setting_says_not_to():
+    """It confirms as a merge: the confirm_merges setting covers it."""
+    action = practions.stack_merge_action(_stack("OPEN", "OPEN"), 1, "episode6/collins")
+    assert practions.confirmation(action, confirm_merges=True) is action.confirm
+    assert practions.confirmation(action) is action.confirm
+    assert practions.confirmation(action, confirm_merges=False) is None
+    assert STACK_MERGE in practions.MERGE_LIKE and STACK_MERGE not in practions.MERGES
+    assert set(practions.MERGES) < set(practions.MERGE_LIKE)
+
+
+def test_rebasing_a_stack_is_a_prompt_for_the_session():
+    action = practions.stack_rebase_action(_pr())
+    assert action.key == STACK_REBASE
+    assert action.label == "Rebase stack"
+    assert action.prompt == STACK_REBASE_PROMPT.format(number=55)
+    assert "PR #55" in action.prompt and "gh stack rebase" in action.prompt
+    assert action.confirm is None and action.blocked == ""
+    assert practions.stack_rebase_action(_pr(), BLOCKED).blocked == BLOCKED
+
+
+def test_rebasing_a_stack_never_reaches_gh(gh):
+    calls, _serve = gh
+    assert perform(STACK_REBASE, _pr()) is not None
+    assert calls == []
+
+
+CONFLICT = (
+    "Merging #11, #12 into main via squash...\n"
+    "✗ merge failed: Pull request cannot be merged because it has a merge conflict.\n"
+    "Stack merges are atomic, so nothing was merged."
+)
+
+
+class _Gh:
+    """A stubbed gh under `prstatus.subprocess.run`: every run recorded with
+    its keywords and what its cwd held, the stack merge answered as staged."""
+
+    def __init__(self) -> None:
+        self.runs: list[tuple[list[str], dict]] = []
+        self.cwds: list[tuple[bool, list[str]]] = []
+        self.repo = {"squashMergeAllowed": True}
+        self.merge: object = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+    def run(self, argv, **kw):
+        self.runs.append((argv, kw))
+        if argv[1:3] == ["repo", "view"]:
+            return subprocess.CompletedProcess([], 0, stdout=json.dumps(self.repo), stderr="")
+        cwd = kw.get("cwd")
+        self.cwds.append((os.path.isdir(cwd), os.listdir(cwd)) if cwd else (False, []))
+        if isinstance(self.merge, BaseException):
+            raise self.merge
+        return self.merge
+
+    @property
+    def merges(self) -> list[tuple[list[str], dict]]:
+        return [(argv, kw) for argv, kw in self.runs if argv[1:3] == ["stack", "merge"]]
+
+
+@pytest.fixture
+def stack_gh(monkeypatch):
+    """Never a real gh: the subprocess, the PATH lookup and the extension
+    check are all stubbed."""
+    gh = _Gh()
+    monkeypatch.setattr(prstatus.shutil, "which", lambda _: "/usr/bin/gh")
+    monkeypatch.setattr(prstatus.subprocess, "run", gh.run)
+    monkeypatch.setattr(prstack, "extension_installed", lambda: True)
+    monkeypatch.delenv("GH_REPO", raising=False)
+    return gh
+
+
+def test_a_stack_merge_runs_pinned_to_the_urls_repository(stack_gh):
+    """The number, the repository and the host all come off the URL, never
+    off the record's fields, which nothing checked against it."""
+    stack_gh.repo = {"squashMergeAllowed": False, "mergeCommitAllowed": True}
+    pr = _pr(number=999, repository="someone/else")
+    assert perform(STACK_MERGE, pr) is None
+    ((argv, kwargs),) = stack_gh.merges
+    assert argv == ["/usr/bin/gh", "stack", "merge", "55", "--yes", "--merge"]
+    assert kwargs["env"]["GH_REPO"] == "github.com/episode6/collins"
+    assert kwargs["input"] == ""
+    assert kwargs["timeout"] == 180
+    assert "shell" not in kwargs
+    assert "GH_REPO" not in os.environ
+
+
+def test_a_stack_merge_names_the_urls_own_host(stack_gh):
+    pr = _pr(url="https://ghe.example.com/owner/name/pull/7")
+    assert perform(STACK_MERGE, pr) is None
+    ((argv, kwargs),) = stack_gh.merges
+    assert argv[3] == "7"
+    assert kwargs["env"]["GH_REPO"] == "ghe.example.com/owner/name"
+
+
+def test_a_stack_merge_overrules_an_inherited_gh_repo(stack_gh, monkeypatch):
+    monkeypatch.setenv("GH_REPO", "someone/else")
+    monkeypatch.setenv("GH_HOST", "other.example.com")
+    assert perform(STACK_MERGE, _pr()) is None
+    ((_argv, kwargs),) = stack_gh.merges
+    assert kwargs["env"]["GH_REPO"] == "github.com/episode6/collins"
+    assert os.environ["GH_REPO"] == "someone/else"
+
+
+def test_a_stack_merge_runs_in_an_empty_directory_of_its_own(stack_gh):
+    """Not the service's cwd, which may be a checkout: there the extension
+    writes lock files into its .git and waits on a session's rebase."""
+    assert perform(STACK_MERGE, _pr()) is None
+    ((_argv, kwargs),) = stack_gh.merges
+    cwd = kwargs["cwd"]
+    assert stack_gh.cwds == [(True, [])]  # there, and empty, while gh ran
+    assert not os.path.exists(cwd)  # and gone afterwards
+    assert os.path.basename(cwd).startswith("collins-gh-")
+    ceiling = kwargs["env"]["GIT_CEILING_DIRECTORIES"]
+    assert ceiling == os.path.realpath(os.path.dirname(cwd))
+    assert os.path.realpath(cwd) != os.path.realpath(os.getcwd())
+
+
+def test_a_stack_merge_that_cant_make_its_directory_says_so(stack_gh, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(practions.tempfile, "TemporaryDirectory", refuse)
+    assert perform(STACK_MERGE, _pr()) == "Collins couldn't run gh."
+    assert stack_gh.merges == []
+
+
+def test_a_refused_stack_merge_comes_back_in_ghs_own_words(stack_gh):
+    """The extension's lines as they are, its mark and progress line
+    included: nobody promised to keep that output, so nothing parses it."""
+    stack_gh.merge = subprocess.CompletedProcess([], 3, stdout="", stderr=CONFLICT + "\n")
+    assert perform(STACK_MERGE, _pr()) == CONFLICT
+
+
+def test_a_stack_merge_that_runs_out_of_time_says_it_may_still_land(stack_gh):
+    stack_gh.merge = subprocess.TimeoutExpired("gh", 180)
+    message = perform(STACK_MERGE, _pr())
+    assert message == (
+        "The stack merge did not finish within 3 minutes. GitHub may still complete it."
+    )
+
+
+def test_a_stack_merge_without_the_extension_says_how_to_get_it(stack_gh, monkeypatch):
+    monkeypatch.setattr(prstack, "extension_installed", lambda: False)
+    message = perform(STACK_MERGE, _pr())
+    assert message == (
+        "Merging a stack needs the gh stack extension: gh extension install github/gh-stack"
+    )
+    assert stack_gh.runs == []
+
+
+def test_a_stack_merge_on_a_url_that_isnt_a_pr_runs_nothing(stack_gh, monkeypatch):
+    asked = []
+    monkeypatch.setattr(prstack, "extension_installed", lambda: asked.append(1) or True)
+    assert perform(STACK_MERGE, _pr(url="--version")) is not None
+    assert perform(STACK_MERGE, _pr(url="https://github.com/o/r/issues/9")) is not None
+    assert stack_gh.runs == [] and asked == []
+
+
+def test_a_stack_merge_on_a_number_no_pr_has_runs_nothing(stack_gh):
+    """`int()` raises on a number thousands of digits long; `perform` never
+    does."""
+    url = "https://github.com/o/r/pull/" + "9" * 5000
+    assert "doesn't look like a pull request" in perform(STACK_MERGE, _pr(url=url))
+    assert stack_gh.runs == []
+
+
+def test_the_client_waits_longer_than_gh_may_run():
+    assert practions.STACK_MERGE_CALL_TIMEOUT_S > practions._STACK_MERGE_TIMEOUT_S
+    assert practions.STACK_MERGE_CALL_TIMEOUT_S == 210

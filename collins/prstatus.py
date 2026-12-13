@@ -746,6 +746,8 @@ def _gh(
     timeout: float = _GH_TIMEOUT_S,
     stdin: str | None = None,
     binary: bool = False,
+    env: dict[str, str] | None = None,
+    raise_timeout: bool = False,
 ) -> subprocess.CompletedProcess | None:
     """One `gh` call, run to completion. None when it couldn't be run at all.
 
@@ -758,6 +760,17 @@ def _gh(
     that decoding off altogether and hands the reply back as bytes, which is
     the only way a reply that isn't text at all — a PNG blob (see prblobs) —
     survives the trip: replacement decoding would quietly corrupt it.
+
+    *env* is extra environment for this one call, laid over the process's
+    own in a copy built here. `os.environ` itself is never written: gh calls
+    run on many threads at once, and a ``GH_REPO`` put there would repoint
+    every one of them that names no repository. With none given the child
+    inherits the environment as it always did (no ``env`` is passed at all).
+
+    *raise_timeout* lets the one failure a caller may want to tell apart
+    through: a gh that ran past *timeout* raises `subprocess.TimeoutExpired`
+    (gh has been killed and reaped by then) instead of answering None. Every
+    other failure still answers None.
     """
     global _gh_missing
     gh = shutil.which("gh")
@@ -765,7 +778,9 @@ def _gh(
         _gh_missing = True
         log.info("prstatus: gh not on PATH; PR chips will show the number only")
         return None
-    text_args = {} if binary else {"text": True, "errors": "replace"}
+    extra: dict = {} if binary else {"text": True, "errors": "replace"}
+    if env is not None:
+        extra["env"] = {**os.environ, **env}
     try:
         return subprocess.run(
             [gh, *args],
@@ -773,8 +788,13 @@ def _gh(
             timeout=timeout,
             cwd=cwd,
             input=stdin,
-            **text_args,
+            **extra,
         )
+    except subprocess.TimeoutExpired as err:
+        log.debug("prstatus: gh %s failed: %s", " ".join(args), err)
+        if raise_timeout:
+            raise
+        return None
     except (OSError, subprocess.SubprocessError) as err:
         log.debug("prstatus: gh %s failed: %s", " ".join(args), err)
         return None
@@ -822,7 +842,15 @@ def gh_succeeds(args: list[str]) -> bool:
     return result is not None and result.returncode == 0
 
 
-def gh_run(args: list[str], stdin: str | None = None) -> tuple[bool, str]:
+def gh_run(
+    args: list[str],
+    stdin: str | None = None,
+    *,
+    cwd: str | None = None,
+    timeout: float | None = None,
+    env: dict[str, str] | None = None,
+    timeout_message: str | None = None,
+) -> tuple[bool, str]:
     """One `gh` call run for what it *does*: ``(it worked, what to say if not)``.
 
     The reading half of this module can shrug a failure off — a chip without a
@@ -836,11 +864,29 @@ def gh_run(args: list[str], stdin: str | None = None) -> tuple[bool, str]:
     app reaches gh without ever being an argv entry.
 
     Given longer than a status fetch gets: a merge waits on GitHub doing the
-    merge. Never call on the main thread.
+    merge. *timeout* is for the one call known to take longer still (a stack
+    merge, see practions); None is the action timeout. *cwd* and *env* go to
+    `_gh` as they are, for the call that must not run where the service
+    happens to, or that names its repository in ``GH_REPO``.
+
+    A gh killed by the timeout reads as "Collins couldn't run gh." like any
+    other gh that could not be run, unless the caller has something truer to
+    say: with a *timeout_message*, that is the answer for a timeout (and for
+    a timeout alone). Never call on the main thread.
     """
     if shutil.which("gh") is None:
         return False, _("The GitHub CLI (gh) isn't installed, or isn't on PATH.")
-    result = _gh(args, timeout=_GH_ACTION_TIMEOUT_S, stdin=stdin)
+    try:
+        result = _gh(
+            args,
+            cwd,
+            timeout=_GH_ACTION_TIMEOUT_S if timeout is None else timeout,
+            stdin=stdin,
+            env=env,
+            raise_timeout=timeout_message is not None,
+        )
+    except subprocess.TimeoutExpired:
+        return False, timeout_message or _("Collins couldn't run gh.")
     if result is None:
         return False, _("Collins couldn't run gh.")
     if result.returncode == 0:

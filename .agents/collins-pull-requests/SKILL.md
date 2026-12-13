@@ -67,9 +67,11 @@ is `413`, not `404`: gh has no cap of its own, so `gh_bytes` reads the
 reply whole, measures it and raises `prstatus.TooLarge`, which
 `fetch_bytes` turns into `BlobTooLarge` and the route into the status
 whose stand-in says "too large"),
-`invalidate` and `sweep` / `resync` (`pr.fetch`, `pr.sweep`) — called from
+`invalidate` (and `invalidate_all`, several URLs in one `pr.fetch`) and
+`sweep` / `resync` (`pr.fetch`, `pr.sweep`) — called from
 worker threads as before, except `invalidate`, which a tab's selection
-calls on the GTK thread; a refusal reads as the function's own failure.
+calls on the GTK thread (as the page does after a stack merge, with
+`invalidate_all`); a refusal reads as the function's own failure.
 On the service every one of them runs on a thread of its own
 (`ServiceCore._gh` → `prfeed.handle_gh_later`, a `protocol.Deferred`),
 **never on the main loop**: there a `pr.detail`'s seconds of gh stalled
@@ -188,6 +190,59 @@ instead (close, merge-and-archive, ready+merge combos — `READY_MERGES` run
 is off; closing always asks. `perform(key, pr)` is the `gh` call;
 `comment` / `review` / `reply_in_thread` / `set_thread_resolved` (GraphQL) back
 the page's composer. Never re-draft a PR the user marked ready.
+
+**The stack's two** (`STACK_MERGE`, `STACK_REBASE`; both need the
+`gh stack` extension, `PrStack.extension`). `stack_rebase_action(pr,
+prompt_block)` is a prompt like `REBASE` (`STACK_REBASE_PROMPT`, the
+popover's PR named in it) and never reaches `perform`.
+`stack_merge_action(stack, index, repository)` is built only where
+`prstack.mergeable_through(stack, index)` is True, which is what makes
+`prstack.merge_span` (the open entries up to `index`) the whole of what
+the merge lands: its `Confirm` names them (`Merge 3 pull requests?`, or
+`Merge #55 into main?` for a span of one, there being no `ngettext`).
+`MERGE_LIKE = (*MERGES, STACK_MERGE)` is what confirms as a merge and
+wears the merge green (`confirmation`, the bar's button class and the
+dialog's `MERGE_CONFIRM_CSS`); `MERGES` stays what `perform` runs through
+`gh pr merge`. `header_actions(pr, stack, index)` swaps the page's one
+button to the stack merge (`Merge stack`) inside the branch that offers a
+merge, when the extension is there, `mergeable_through` holds and an
+**open** entry sits below (`_stack_takes_the_button`): a plain
+`gh pr merge` on a stacked PR lands it in the branch below it. Everything
+else keeps today's button (a draft, the bottom unmerged PR, a draft or
+closed PR below, `hidden_below`, no extension), and `alternate_actions(pr,
+can_archive, stack, index)` then leads with what the button would have
+said without a stack. The menus pass no stack.
+
+**How the stack merge runs** (`practions._stack_merge`, reached as
+`perform(STACK_MERGE, pr)` behind `perform`'s URL gate; no cwd crosses
+the wire and `pr.action` is unchanged, `key` being a free short string):
+`gh stack merge <number> --yes <method>`, the number, repository and host
+all read off the **URL** (never the record's `number`, which nothing
+checks against it), the method `merge_method`'s. The command names its PR
+by number, and gh picks the repository for a number by its own rules
+(`GH_REPO`, then a `gh repo set-default` mark, then `upstream` before
+`origin`), which are not Collins': so the run is **pinned with
+`GH_REPO=<host>/<owner>/<name>`** (host-qualified: it wins over an
+inherited `GH_HOST` too) and runs in **an empty temporary directory**
+with `GIT_CEILING_DIRECTORIES` set to its parent. Outside a checkout the
+extension writes nothing and takes no lock; inside one it writes
+`gh-stack.lock` files into `.git` and gives up after 5 s when a session's
+`gh stack rebase` holds them, and the service's own cwd is a checkout
+under `./start-debug`. `stdin=""` is an empty pipe, so no stream is a
+terminal. It runs for `_STACK_MERGE_TIMEOUT_S` (180 s; GitHub merges
+asynchronously and the extension polls, 7 to 8 s measured), a timeout
+answering "did not finish … GitHub may still complete it" rather than
+"couldn't run gh" (`gh_run(timeout_message=)`). A refusal is gh's stderr
+**as it is** (the extension's `✗` and `Merging …` lines; never parsed).
+`prstatus._gh(env=, raise_timeout=)` and `gh_run(cwd=, timeout=, env=,
+timeout_message=)` exist for this call: `env` is laid over a **copy** of
+`os.environ` built at the call (never written there: gh calls run on many
+threads, and a `GH_REPO` in the process would repoint every one that
+names no repository), and with no `env` none is passed. **The client
+waits longer for this one action**: `remoteprs.perform` passes
+`timeout=practions.STACK_MERGE_CALL_TIMEOUT_S` (210 s) to the link for
+`STACK_MERGE` and nothing for every other key; the link's 10 s default
+would report a failure for a merge that then lands.
 
 ## The page (`prdetail.py` → `prview.py`)
 
@@ -317,12 +372,39 @@ right-click, the menu key (or Shift+F10) or a click on the page's own node opens
 `_stack_popover` parented to the node (`RIGHT`, unparented on close):
 the title, one dim line of `prstack.status_line(pr)` (the tooltip's
 second line, so the two cannot drift), *Open* (not on the page's own) and
-*Open on GitHub*. The current node is scrolled into view from the frame clock's
+*Open on GitHub*. Under them (`_stack_popover_actions`), with
+`stack.extension`: *Merge up to N* (`suggested-action`) where
+`mergeable_through(stack, index)`, and *Rebase stack* while any entry is
+live, greyed with `prompt_block()` on a sensitive wrapper's tooltip;
+without it, while any entry is live, one dim line (*Stack actions need
+the gh stack extension.*) and no disabled button. A stack with
+`hidden_below` offers no merge anywhere (and keeps *Rebase stack*).
+**Both places run the merge through `_ActionBar`'s one path**: the
+popover calls `_ActionBar.run(pr, action)` with the popover's own
+PullRequest (the stack and index sampled again at the click), the header
+its `STACK_MERGE` button; `_running` is the one gate, the header's button
+spins when it is showing, and the rail is insensitive
+(`StackRail.set_busy`, told through the bar's `on_stack_busy`) from the
+start of the run until `_release`: at the landing when it failed, at the
+page's re-read when it worked. `PrViewPage._stack_acted` follows **any**
+outcome in place of `_acted`: `remoteprs.invalidate_all` (one `pr.fetch`)
+for every live entry of the rail's stack (GitHub retargets the PR above
+a merged span, so more than the span moved), then `_acted()`. After a
+failure too, once the error dialog is up and with the bar already let
+go: the client cannot tell a refusal from a timeout or a lost reply, and
+the merge may have landed. The marks follow through the service's
+neighbour rule: after a merge every merged entry is one the stack and
+the cache disagree about. The header reads the stack through
+`_header_stack` (the landed detail's when `stack_known`, else the one the
+rail still shows, so an unanswered stack question does not put the plain
+merge back beside a rail that offers the stack's). The current node is scrolled into view from the frame clock's
 `layout` phase after the first showing and whenever it changes. The rail
 asks for 53 px; a 320 px page with it shown measures 320 and lays out
 with no GTK warning (`check_pr_stack_rail.py` holds it to that, beside
-the patching, the labels, the hub, the popovers and the click that opens
-a page in a real `PanelDock`).
+the patching, the labels, the hub, the popovers, the stack's actions
+(pressed against the `pr_action` stub of `scripts/e2e_stubs.py`, which
+stands in for `practions.perform` in the service: never a real gh) and
+the click that opens a page in a real `PanelDock`).
 
 `PrViewPage` (`page_kind="pr"`,
 docked beside the terminal) has Conversation and Files views under an
@@ -332,7 +414,11 @@ re-map, and the hub's news; **patches in place** (`_Slots`, keyed rows) so
 folds, expansion and scroll survive, re-pinning scroll from the frame clock's
 `layout` phase (an idle reads stale bounds). Failures keep the last content
 under a banner. Font scale is a display-level provider keyed on
-`.pr-view-page` (`pr_font_scale`). Busy buttons swap to a spinner in a
+`.pr-view-page` (`pr_font_scale`); buttons and popovers take the inverse
+to stay at the app's size, **once**: a popover parented to a button (a
+stack node's) and a button inside a popover are held at what they inherit,
+or each would shrink again (at 120% a button in a node's popover came out
+at 9 px; `check_pr_stack_rail.py` measures it). Busy buttons swap to a spinner in a
 `Gtk.Stack` and stay held until the re-read lands on **both** branches
 (`_landed`); a forced fetch colliding with one in flight is re-issued. Before
 `_rebuild` clears a box, focus inside it is parked on the scroller
@@ -538,6 +624,12 @@ alphabet.
   the normal close flow — can be declined), never the toggling row action.
 - The e2e env has no gh: stage `session_prs` records in `state.json` to render
   marks and badges.
+- `gh stack merge` is tried by hand only against a private scratch
+  repository made for it (one stack there conflicts on purpose: the
+  refusal fixture), never against `episode6/collins` and never from a
+  test. Unit tests stub `prstatus.subprocess.run`, `shutil.which` and
+  `prstack.extension_installed`; the e2e check stubs `practions.perform`
+  whole (`pr_action`).
 - `scripts/check_pr_page_focus.py` finds the description as a `Gtk.Label`
   whose text starts with "First" and `check_pr_page_patch.py` counts column
   children: paragraphs must stay individually selectable labels, and no

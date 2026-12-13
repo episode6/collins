@@ -81,6 +81,17 @@ on a neighbour opening that PR's own page beside the session, a
 right-click a popover with its title and links. A PR in no stack shows no
 rail, and a fetch that could not say keeps whatever the rail showed.
 
+With the `gh stack` extension on the service's machine the stack can be
+acted on from here. A node's popover offers "Merge up to N" where a stack
+merge up to that PR could run (`prstack.mergeable_through`) and "Rebase
+stack", a prompt for the session; and the header's own button reads "Merge
+stack" on an open PR with an open one below it, the plain merge moving
+behind its right-click (`practions.header_actions`). Both merges run
+through `_ActionBar`'s one path (`run`), the rail held insensitive until
+the answer lands, and any outcome of one, a failure included, re-reads the
+page and marks every live PR of the stack due (`_stack_acted`): a stack
+merge that timed out may have landed all the same.
+
 Bylines lead with the author's picture (see avatars), the description folds
 past a few lines behind "Show more", and the page's reading text renders at
 the ``pr_font_scale`` setting's size — buttons and menus excepted — via one
@@ -498,7 +509,9 @@ class PrViewPage(Adw.Bin):
         # draft ready and merging are what a PR page is *for*, and both were
         # two clicks and a submenu away. This is the page's only copy of them
         # now — the chip's menu still holds the full practions list.
-        self._actions = _ActionBar(host_factory, self._acted)
+        self._actions = _ActionBar(
+            host_factory, self._acted, self._stack_acted, self._set_stack_busy
+        )
         self._actions.set_valign(Gtk.Align.CENTER)
         # The gap the switcher keeps between Conversation and Files, kept on
         # this side of Files too: on a narrow page the centered switcher slides
@@ -800,7 +813,7 @@ class PrViewPage(Adw.Bin):
         # Before the first fetch this is the summary the chip already held —
         # enough of a state for the buttons, so a draft opened from the footer
         # offers "Mark ready for review" while the fetch is still in flight.
-        self._actions.sync(pr)
+        self._actions.sync(pr, *self._header_stack())
         if pr != self._marked:
             # A widget swapped whole, so only for news: the labels below are
             # set in place and a same-text set is nothing, but a new mark is
@@ -1409,6 +1422,55 @@ class PrViewPage(Adw.Bin):
         """*entry* as the rail draws it (`StackRail.entry_pr`)."""
         return self._rail.entry_pr(entry)
 
+    def _header_stack(self) -> tuple[prstack.PrStack | None, int]:
+        """The stack the header's button reads, and this page's place in it
+        (`practions.header_actions`): ``(None, -1)`` for a PR in none.
+
+        The landed detail's when it could say (`stack_known`), else the one
+        the rail still shows: an unanswered stack question leaves the rail
+        as it was (`_sync_stack`), and the button must not fall back to the
+        plain merge beside it. That merge would land a stacked PR in the
+        branch below it, and the rail's popover would still be offering the
+        stack's.
+        """
+        detail = self._detail
+        if detail is not None and detail.stack_known:
+            stack = detail.stack
+        else:
+            stack = self._rail.stack
+        if stack is None:
+            return None, -1
+        return stack, prstack.index_of(stack, self.pr_url)
+
+    def _set_stack_busy(self, busy: bool) -> None:
+        """A stack merge started from this page is running, or no longer
+        is: the rail is held insensitive meanwhile, whichever of the header
+        button and a popover started it (`_ActionBar`'s one gate)."""
+        self._rail.set_busy(busy)
+
+    def _stack_acted(self) -> None:
+        """What follows a stack merge, landed or failed: every live PR of
+        the stack is due a fresh status, then the page re-reads itself.
+
+        Every live entry, not only the merged span: GitHub retargets the PR
+        above a merged span to the base, so its status moved too. Marking
+        them due is all this does; the fetches are the re-read's, on the
+        service (`prdetail._enrich_neighbours`: the ones left open are
+        enriched as on any load, and the merged ones are exactly the
+        neighbours the stack and the cache now disagree about).
+
+        After a failure as well: the client cannot tell a refusal (nothing
+        merged) from a timeout, a wait that ran out or a link that dropped
+        (the merge may have landed), and after a refusal the fresh read is
+        what shows why.
+        """
+        stack = self._rail.stack
+        if stack is not None:
+            remoteprs.invalidate_all(
+                entry.url for entry in stack.entries if entry.state in practions.LIVE
+            )
+        self._acted()
+
     def _open_stack_entry(self, entry: prstack.StackEntry) -> None:
         """Open a neighbour's own page beside the session — a beat later:
         the click that asks is a page's in the same dock, and dock surgery
@@ -1427,8 +1489,12 @@ class PrViewPage(Adw.Bin):
         GLib.timeout_add(0, open_page)
 
     def _stack_popover(self, entry: prstack.StackEntry, index: int) -> Gtk.Popover:
-        """A node's popover: the PR's title and status, and the ways to
-        open it (its page here, unless it is this page; GitHub)."""
+        """A node's popover: the PR's title and status, the ways to open it
+        (its page here, unless it is this page; GitHub), and what the
+        `gh stack` extension can do from here: merge the stack up to this
+        PR, and ask the session to rebase it. Without the extension a
+        stack that still has something live says so in one line; nothing
+        is shown greyed for it."""
         pr = self._stack_entry_pr(entry)
         popover = Gtk.Popover()
         popover.set_has_arrow(False)
@@ -1473,8 +1539,74 @@ class PrViewPage(Adw.Bin):
 
         github_btn.connect("clicked", on_github)
         box.append(github_btn)
+        if stack is not None:
+            self._stack_popover_actions(popover, box, stack, entry, index, pr)
         popover.set_child(box)
         return popover
+
+    def _stack_popover_actions(
+        self,
+        popover: Gtk.Popover,
+        box: Gtk.Box,
+        stack: prstack.PrStack,
+        entry: prstack.StackEntry,
+        index: int,
+        pr: PullRequest,
+    ) -> None:
+        """The stack's actions under a node popover's two buttons."""
+        live = any(each.state in practions.LIVE for each in stack.entries)
+        if not stack.extension:
+            if live:
+                hint = Gtk.Label(label=_("Stack actions need the gh stack extension."), xalign=0.0)
+                hint.add_css_class("dim-label")
+                hint.add_css_class("caption")
+                hint.set_wrap(True)
+                hint.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                hint.set_max_width_chars(34)
+                box.append(hint)
+            return
+        if prstack.mergeable_through(stack, index):
+            merge_btn = Gtk.Button(label=_("Merge up to {number}").format(number=entry.number))
+            merge_btn.add_css_class("suggested-action")
+
+            def on_merge(_button: Gtk.Button) -> None:
+                # Sampled again: the popover outlives a refetch, and the
+                # stack it was built for may not be the one shown now.
+                now = self._rail.stack
+                at = prstack.index_of(now, entry.url) if now is not None else -1
+                popover.popdown()
+                if now is None or not now.extension or not prstack.mergeable_through(now, at):
+                    return
+                self._actions.run(
+                    self._stack_entry_pr(now.entries[at]),
+                    practions.stack_merge_action(now, at, self._pr.repository or ""),
+                )
+
+            merge_btn.connect("clicked", on_merge)
+            box.append(merge_btn)
+        if live:
+            action = practions.stack_rebase_action(pr, self._host_factory().prompt_block())
+            rebase_btn = Gtk.Button(label=action.label, hexpand=True)
+            rebase_btn.add_css_class("flat")
+            rebase_btn.set_sensitive(not action.blocked)
+
+            def on_rebase(_button: Gtk.Button) -> None:
+                host = self._host_factory()
+                if host.prompt_block():  # sampled again: built a while ago
+                    return
+                popover.popdown()
+                host.send_prompt(action.prompt)
+
+            rebase_btn.connect("clicked", on_rebase)
+            # The tooltip on a sensitive wrapper: GTK skips insensitive
+            # widgets when it picks what the pointer is over, and a greyed
+            # button is the one that has to say why.
+            wrap = Gtk.Box()
+            wrap.append(rebase_btn)
+            wrap.set_tooltip_text(
+                "\n".join(part for part in (action.tooltip, action.blocked) if part)
+            )
+            box.append(wrap)
 
 
 # The keyed-children patching (`_Slots.plan` / `_Plan.commit`) grew up here and
@@ -1798,6 +1930,15 @@ class _ActionBar(Gtk.Box):
     merge is GitHub's half and the archive is the app's, in that order (see
     `_landed`).
 
+    On a stacked pull request with an open one below it the button is the
+    stack merge ("Merge stack", `practions.STACK_MERGE`), and what the button
+    would otherwise have said leads the right-click's menu. The rail's
+    popovers run the same action for any PR of the stack through `run`, so
+    one stack merge runs at a time whichever place started it. A stack merge
+    takes several seconds; the rail is told while one runs (*on_stack_busy*),
+    and whatever comes of it, a failure included, *on_stack_done* re-reads the
+    page in place of *on_done*.
+
     A state can offer alternates and no button to hang them off: an open pull
     request whose branch conflicts is offered no merge at all, and it is the
     likeliest one of all to be closed. There the bar draws a flat ellipsis in
@@ -1810,10 +1951,22 @@ class _ActionBar(Gtk.Box):
     become a width the whole panel page can't go under (_MIN_PAGE_WIDTH).
     """
 
-    def __init__(self, host_factory, on_done: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        host_factory,
+        on_done: Callable[[], None],
+        on_stack_done: Callable[[], None] | None = None,
+        on_stack_busy: Callable[[bool], None] | None = None,
+    ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self._host_factory = host_factory
         self._on_done = on_done
+        # A stack merge's two: what re-reads the page after one, landed or
+        # failed (the stack's other PRs moved with it), and who to tell
+        # while one runs (the rail goes insensitive).
+        self._on_stack_done = on_stack_done or on_done
+        self._on_stack_busy = on_stack_busy
+        self._stack_running = False
         self._pr: PullRequest | None = None
         self._actions: dict[str, practions.Action] = {}
         # What a right-click offers instead, as the last sync worked it out.
@@ -1830,7 +1983,7 @@ class _ActionBar(Gtk.Box):
         # expanding on it is laid out flush to that same edge (_WrapLayout).
         row = _WrapRow()
         # Built once and shown by key, rather than rebuilt per sync: the set is
-        # closed (four actions, at most one of them showing at a time), and a
+        # closed (five actions, at most one of them showing at a time), and a
         # button that only ever changes its visibility can't lose a click to a
         # rebuild landing under the pointer.
         self._buttons: dict[str, _BusyButton] = {}
@@ -1839,6 +1992,7 @@ class _ActionBar(Gtk.Box):
             practions.AUTO_MERGE,
             practions.MERGE,
             practions.DISABLE_AUTO_MERGE,
+            practions.STACK_MERGE,
         ):
             button = _BusyButton()
             # Either merge is green rather than accent-colored (app.py's
@@ -1849,7 +2003,7 @@ class _ActionBar(Gtk.Box):
             # Turning auto-merge back off wears neither: it takes a decision
             # back rather than moving the pull request anywhere, and a plain
             # button is what an undo looks like.
-            if key in practions.MERGES:
+            if key in practions.MERGE_LIKE:
                 button.add_css_class("pr-merge-action")
             elif key != practions.DISABLE_AUTO_MERGE:
                 button.add_css_class("suggested-action")
@@ -1881,12 +2035,22 @@ class _ActionBar(Gtk.Box):
         secondary.connect("pressed", self._on_secondary)
         button.add_controller(secondary)
 
-    def sync(self, pr: PullRequest) -> None:
-        """Show what *pr*'s state offers now, as freshly fetched."""
+    def sync(
+        self, pr: PullRequest, stack: prstack.PrStack | None = None, index: int = -1
+    ) -> None:
+        """Show what *pr*'s state offers now, as freshly fetched. *stack*
+        and *index* are the stack the page knows it to be in and its place
+        there: with them the one button may be the stack merge, the plain
+        one moving behind the right-click (see practions.header_actions)."""
         self._pr = pr
-        self._actions = {action.key: action for action in practions.header_actions(pr)}
+        self._actions = {
+            action.key: action for action in practions.header_actions(pr, stack, index)
+        }
         self._alternates = practions.alternate_actions(
-            pr, can_archive=self._host_factory().archive is not None
+            pr,
+            can_archive=self._host_factory().archive is not None,
+            stack=stack,
+            index=index,
         )
         for key, button in self._buttons.items():
             action = self._actions.get(key)
@@ -1925,6 +2089,28 @@ class _ActionBar(Gtk.Box):
         self.set_sensitive(True)
         for button in (*self._buttons.values(), self._more):
             button.set_busy(False)
+        if self._stack_running:
+            self._stack_running = False
+            if self._on_stack_busy is not None:
+                self._on_stack_busy(False)
+
+    def run(self, pr: PullRequest, action: practions.Action) -> None:
+        """Run *action* on *pr* through the bar's one path, for a caller
+        that is none of its buttons: the stack rail's popover, whose merge
+        targets the popover's own PR rather than the page's.
+
+        The same ask, the same hold, the same worker and the same landing
+        as a press of the button, so `_running` is the one gate: one action
+        at a time per page, whichever place started it. What spins is the
+        bar's button for that action when it is showing, otherwise nothing
+        (the rail going insensitive is what says a stack merge is running).
+        """
+        if self._running:
+            return
+        button = self._buttons.get(action.key)
+        if button is not None and not (self.get_visible() and button.get_visible()):
+            button = None
+        self._pick(button, pr, action)
 
     def _on_clicked(self, button: Gtk.Button, key: str) -> None:
         pr = self._pr
@@ -1975,9 +2161,12 @@ class _ActionBar(Gtk.Box):
         popover.popdown()
         self._pick(button, pr, action)
 
-    def _pick(self, button: _BusyButton, pr: PullRequest, action: practions.Action) -> None:
+    def _pick(
+        self, button: _BusyButton | None, pr: PullRequest, action: practions.Action
+    ) -> None:
         """Ask, if *action* asks, and then run it — spinning in *button*,
-        which is the one that was pressed however the action was reached.
+        which is the one that was pressed however the action was reached
+        (None when no button of the bar's stands for it, see `run`).
 
         Whether it asks is `practions.confirmation`'s answer, the same one the
         menus take: the merges' dialog can be turned off in Preferences, and
@@ -1989,25 +2178,35 @@ class _ActionBar(Gtk.Box):
             self._start(pr, action, button)
             return
         dialogs.confirm_dialog(
-            button.get_root(),
+            (button or self).get_root(),
             confirm.heading,
             confirm.body,
             confirm.label,
             lambda: self._start(pr, action, button),
             destructive=confirm.destructive,
             confirm_class=(
-                practions.MERGE_CONFIRM_CSS if action.key in practions.MERGES else None
+                practions.MERGE_CONFIRM_CSS if action.key in practions.MERGE_LIKE else None
             ),
         )
 
-    def _start(self, pr: PullRequest, action: practions.Action, button: _BusyButton) -> None:
+    def _start(
+        self, pr: PullRequest, action: practions.Action, button: _BusyButton | None
+    ) -> None:
         """Run *action* off the main loop — gh takes a second or two over a
-        merge, and the bar says so meanwhile rather than looking ignored."""
+        merge (several over a stack's), and the bar says so meanwhile rather
+        than looking ignored."""
         if self._running:  # the dialog's answer could be the second one
             return
         self._running = True
         self.set_sensitive(False)
-        button.set_busy(True)
+        if button is not None:
+            button.set_busy(True)
+        if action.key == practions.STACK_MERGE:
+            # Held until `_release`: at the landing when it failed, at the
+            # page's re-read when it worked.
+            self._stack_running = True
+            if self._on_stack_busy is not None:
+                self._on_stack_busy(True)
 
         def work() -> None:
             try:
@@ -2020,18 +2219,28 @@ class _ActionBar(Gtk.Box):
         threading.Thread(target=work, name="pr-view-action", daemon=True).start()
 
     def _landed(self, action: practions.Action, error: str | None) -> bool:
+        stack_merge = action.key == practions.STACK_MERGE
         if error:
-            self._release()  # nothing is re-reading the page: let go here
+            self._release()  # the bar is not waiting on a re-read: let go here
             root = self.get_root()
             if root is not None:
                 dialogs.error_dialog(
                     root, _("{action} failed").format(action=action.label), error
                 )
+            if stack_merge:
+                # The one failure that still re-reads the page, with the bar
+                # already let go: a stack merge that timed out, or whose
+                # reply was lost, may have landed all the same, and after a
+                # refusal the fresh read is what shows why.
+                self._on_stack_done()
             return GLib.SOURCE_REMOVE
         # Still spinning, still held: _on_done re-reads the PR, and what this
         # bar offers next is that read's answer (see `settled`).
         self._holding = True
-        self._on_done()
+        if stack_merge:
+            self._on_stack_done()
+        else:
+            self._on_done()
         if action.key in practions.MERGE_ARCHIVES:
             # The merge landed, so the session behind it can go — this and no
             # sooner (see practions.merge_archive_action). Last, after the
@@ -3089,6 +3298,10 @@ def _apply_font_scale(display: Gdk.Display, percent: object) -> None:
     keep their relative smallness; buttons and menus get the inverse scale,
     canceling back to the app size — verdicts and menu rows shouldn't grow
     with reading text (and are how the page is asked to *stop* being big).
+    The inverse is taken once on the way down: a popover hung on a button
+    (a stack node's) and a button inside a popover would each take it
+    again, and a button in a popover on a button came out at a little
+    over half the app's size, so those two stay at what they inherit.
     """
     global _font_provider, _font_scale
     try:
@@ -3112,6 +3325,9 @@ def _apply_font_scale(display: Gdk.Display, percent: object) -> None:
         f".pr-view-page {{ font-size: {percent}%; }}\n"
         f".pr-view-page button:not(.pr-check-row), .pr-view-page popover"
         f" {{ font-size: {inverse:.2f}%; }}\n"
+        ".pr-view-page button:not(.pr-check-row) popover,"
+        " .pr-view-page popover button:not(.pr-check-row)"
+        " { font-size: 100%; }\n"
     )
 
 

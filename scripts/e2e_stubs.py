@@ -19,6 +19,10 @@ The data (every key optional)::
     pr_detail   a prdetail.detail_record, or null: what prdetail.fetch
                 answers for every url (null: the page's banner)
     pr_threads  a list of prdetail.thread_record: prdetail.fetch_threads
+    pr_action   a string, or null: what practions.perform answers for every
+                action (null: it worked), recording each ask as
+                ``[key, url]``. Never a real gh: a check that presses a
+                merge stages this
     gh_json     a map of "<first two argv words>" -> the JSON prstatus.gh_json
                 answers (a missing key answers null)
     trash_aside a directory: the git page's trash (service.files.trash_paths)
@@ -210,6 +214,17 @@ def apply() -> None:
                 return [t for t in (prdetail.thread_from_record(r) for r in threads) if t is not None]
 
             prdetail.fetch_threads = fetch_threads
+    if "pr_action" in data:
+        # What `pr.action` runs (service.prfeed.handle_gh): a merge a check
+        # presses must never reach a real gh.
+        from collins import practions
+
+        def perform(key, pr, *args, **kwargs):
+            _record("pr_action", [key, pr.url])
+            answer = _data().get("pr_action")
+            return answer if isinstance(answer, str) else None
+
+        practions.perform = perform
     if data.get("caps_drop"):
         _drop_caps(frozenset(data["caps_drop"]), bool(data.get("legacy_hello")))
     if data.get("refuse_subscribe"):

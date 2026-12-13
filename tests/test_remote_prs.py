@@ -41,13 +41,17 @@ class Wire(Link):
         self.feed = feed
         self.refuse = False
         self.calls = []
+        # Every request as it was made: (the message, the wait Link.call
+        # was asked for, None being the link's default).
+        self.requests = []
 
     def deliver(self, event):
         assert isinstance(protocol.validate(dict(event), protocol.SERVICE), protocol.Message)
         self.dispatch(event)
 
-    def _request(self, message):
+    def _request(self, message, timeout=None):
         self.calls.append(message["t"])
+        self.requests.append((dict(message), timeout))
         checked = protocol.validate({**message, "id": 1}, protocol.CLIENT)
         assert isinstance(checked, protocol.Message), checked
         if self.refuse:
@@ -176,6 +180,65 @@ def test_an_action_runs_on_the_service_and_brings_its_words_back(wired, monkeypa
 def test_a_refused_action_reads_as_its_failure(wired):
     wired.refuse = True
     assert remoteprs.perform("merge", prstatus.PullRequest(number=1, url=URL1)) == "no"
+
+
+def test_a_stack_merge_is_waited_for_longer_than_any_other_action(wired, monkeypatch):
+    """gh may run a stack merge for minutes, and the link's default wait
+    would report a failure for a merge that then lands. Everything else
+    keeps the default, and the request is the same two fields either way."""
+    from collins import practions
+
+    seen = []
+    monkeypatch.setattr(practions, "perform", lambda key, pr: seen.append((key, pr.url)))
+    pr = prstatus.PullRequest(number=1, url=URL1, repository="o/r")
+    assert remoteprs.perform(practions.STACK_MERGE, pr) is None
+    message, timeout = wired.requests[-1]
+    assert timeout == practions.STACK_MERGE_CALL_TIMEOUT_S == 210
+    assert message == {"t": "pr.action", "pr": prstatus.to_record(pr), "key": "stack-merge"}
+    for key in (practions.MERGE, practions.AUTO_MERGE, practions.READY, practions.CLOSE,
+                practions.REVIEW, practions.STACK_REBASE, "anything"):
+        remoteprs.perform(key, pr)
+        message, timeout = wired.requests[-1]
+        assert timeout is None, key
+        assert set(message) == {"t", "pr", "key"} and message["key"] == key
+    assert seen[0] == ("stack-merge", URL1)
+    # The others never ask for a longer wait either.
+    remoteprs.comment(pr, "hi")
+    remoteprs.invalidate(URL1)
+    assert all(timeout is None for _message, timeout in wired.requests[-2:])
+
+
+def test_a_stack_merge_the_service_does_not_know_reads_as_its_refusal(wired):
+    """A service from before the key answers in `perform`'s own words."""
+    pr = prstatus.PullRequest(number=1, url=URL1, repository="o/r")
+    assert remoteprs.perform("no-such-action", pr) == "Collins doesn't know how to do that."
+
+
+def test_invalidating_several_urls_is_one_request(wired, monkeypatch):
+    """What follows a stack merge: every live PR of the stack due at once,
+    asked on the GTK thread, so in one round trip."""
+    dropped = []
+    monkeypatch.setattr(prstatus, "invalidate", dropped.append)
+    before = len(wired.requests)
+    remoteprs.invalidate_all([URL1, URL2, URL1, "--version", "", None])
+    assert len(wired.requests) == before + 1
+    message, timeout = wired.requests[-1]
+    assert message == {"t": "pr.fetch", "urls": [URL1, URL2], "invalidate": True}
+    assert timeout is None
+    assert dropped == [URL1, URL2]
+    remoteprs.invalidate_all(["--version"])
+    remoteprs.invalidate_all([])
+    assert len(wired.requests) == before + 1
+
+
+def test_invalidating_more_urls_than_a_request_holds_sends_the_rest_after(wired, monkeypatch):
+    monkeypatch.setattr(prstatus, "invalidate", lambda url: None)
+    urls = [f"https://github.com/o/r/pull/{n}" for n in range(1, protocol.PRS_MAX + 4)]
+    before = len(wired.requests)
+    remoteprs.invalidate_all(urls)
+    sent = [message["urls"] for message, _timeout in wired.requests[before:]]
+    assert [len(batch) for batch in sent] == [protocol.PRS_MAX, 3]
+    assert [url for batch in sent for url in batch] == urls
 
 
 def _detail():
