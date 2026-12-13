@@ -1157,8 +1157,13 @@ def test_auto_merge_behind_the_stack_merge_says_where_it_lands_too():
 
 def test_the_alternates_are_untouched_where_the_stack_merge_is_not_the_button():
     stack = _stack("OPEN", "DRAFT", "OPEN")
-    for pr in (_pr(), _pr(state="DRAFT"), _pr(mergeable="CONFLICTING")):
+    for pr in (_pr(), _pr(mergeable="CONFLICTING")):
         assert practions.alternate_actions(pr, True, stack, 2) == practions.alternate_actions(pr, True)
+    # A draft's are too, but for the one row a draft in a stack never gets.
+    draft = _pr(state="DRAFT")
+    assert practions.alternate_actions(draft, True, stack, 2) == [
+        a for a in practions.alternate_actions(draft, True) if a.key != READY_MERGE_ARCHIVE
+    ]
     assert [a.key for a in practions.alternate_actions(_pr(), True)] == _alternates(_pr())
 
 
@@ -1235,8 +1240,13 @@ def test_over_hidden_members_a_shown_span_of_one_is_not_called_the_whole_merge()
 
 def test_the_stack_merge_and_archive_asks_the_stack_merges_question_and_says_the_archive():
     cases = (
-        (_stack("MERGED", "OPEN", "OPEN", "OPEN"), "Merge 2 pull requests and archive this session?"),
+        (_stack("MERGED", "OPEN", "OPEN"), "Merge 2 pull requests and archive this session?"),
         (_stack("MERGED", "MERGED", "OPEN"), "Merge #55 into main and archive this session?"),
+        # Merged and closed ones above are nothing left open: still the top.
+        (
+            _stack("MERGED", "OPEN", "OPEN", "MERGED", "CLOSED"),
+            "Merge 2 pull requests and archive this session?",
+        ),
         (
             _stack("MERGED", "OPEN", "OPEN", hidden_below=3),
             "Merge the stack up to #55 and archive this session?",
@@ -1256,6 +1266,8 @@ def test_the_stack_merge_and_archive_asks_the_stack_merges_question_and_says_the
         assert action.confirm.body == merge.confirm.body + " " + archive
         assert action.confirm.label == "Merge & archive"
         assert action.confirm.destructive is False
+        assert action.confirm.always is False
+        assert practions.confirmation(action, confirm_merges=False) is None
 
 
 def test_the_stack_merge_and_archive_confirms_as_a_merge_and_archives_after():
@@ -1268,6 +1280,179 @@ def test_the_stack_merge_and_archive_confirms_as_a_merge_and_archives_after():
     # Not a `gh pr merge`, and not one whose landing place needs saying.
     assert STACK_MERGE_ARCHIVE not in practions.MERGES
     assert STACK_MERGE not in practions.MERGE_ARCHIVES
+
+
+# -- archiving from the middle of a stack ------------------------------------
+
+ARCHIVED_UNMERGED = "The session is archived with the rest of the stack unmerged."
+
+
+def _above(*states, size=None, hidden_below=0) -> PrStack:
+    """`_stack`, with *size* saying how many members GitHub counts: what is
+    over the entries and the ones hidden below is hidden above."""
+    stack = _stack(*states, hidden_below=hidden_below)
+    return stack if size is None else prstack.PrStack(
+        stack.number, stack.base, stack.entries, size, stack.extension, stack.hidden_below
+    )
+
+
+@pytest.mark.parametrize(
+    "case,stack,warning",
+    [
+        (
+            "one open above",
+            _above("MERGED", "OPEN", "OPEN", "OPEN"),
+            "#56 above it stays open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "two open above",
+            _above("MERGED", "OPEN", "OPEN", "OPEN", "OPEN"),
+            "#56, #57 above it stay open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "a draft above is open work too",
+            _above("MERGED", "OPEN", "OPEN", "DRAFT"),
+            "#56 above it stays open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "merged and closed ones above are not named",
+            _above("MERGED", "OPEN", "OPEN", "CLOSED", "OPEN", "MERGED", "DRAFT"),
+            "#57, #59 above it stay open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "one hidden above, nothing shown",
+            _above("MERGED", "OPEN", "OPEN", size=4),
+            "1 more pull request sits above the ones this page shows; it cannot name it. "
+            + ARCHIVED_UNMERGED,
+        ),
+        (
+            "three hidden above, nothing open shown",
+            _above("MERGED", "OPEN", "OPEN", "MERGED", size=7),
+            "3 more pull requests sit above the ones this page shows; it cannot name them. "
+            + ARCHIVED_UNMERGED,
+        ),
+        (
+            "shown and hidden above",
+            _above("MERGED", "OPEN", "OPEN", "OPEN", "DRAFT", size=6),
+            "#56, #57 above it stay open after this merge. 1 more pull request sits "
+            "above the ones this page shows; it cannot name it. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "hidden at both ends",
+            _above("MERGED", "OPEN", "OPEN", "OPEN", size=9, hidden_below=3),
+            "#56 above it stays open after this merge. 2 more pull requests sit above "
+            "the ones this page shows; it cannot name them. " + ARCHIVED_UNMERGED,
+        ),
+    ],
+)
+def test_archiving_from_the_middle_of_a_stack_warns_of_what_stays_open(case, stack, warning):
+    """Not the top: an open or draft pull request above, or members above
+    the ones the page shows. The question is another one, led by what the
+    merge leaves open, and ends in the question the top of the stack asks."""
+    action = practions.stack_merge_archive_action(stack, 2, "episode6/collins")
+    merge = practions.stack_merge_action(stack, 2, "episode6/collins")
+    archive = practions.merge_archive_action(_pr()).confirm.body.split(". ")[-1]
+    confirm = action.confirm
+    assert confirm.heading == "#55 is not the top of its stack", case
+    assert confirm.body == f"{warning} {merge.confirm.body} {archive}", case
+    assert confirm.label == "Merge & archive anyway", case
+    assert confirm.destructive is False and confirm.always is True, case
+    # Only shown pull requests are named: the ones above that stay open,
+    # then the merge's own span. No number is made up for a hidden one.
+    named = [f"#{e.number}" for e in prstack.open_above(stack, 2)]
+    assert re.findall(r"#\d+", confirm.body) == [*named, "#54", "#55"], case
+    # Everything else about the action is the top's.
+    top = practions.stack_merge_archive_action(_stack("MERGED", "OPEN", "OPEN"), 2, "episode6/collins")
+    assert (action.key, action.label, action.tooltip, action.short) == (
+        top.key, top.label, top.tooltip, top.short,
+    ), case
+
+
+def test_the_warning_is_asked_whatever_the_merges_setting_says():
+    """Turning the merges' dialog off is consent to merging with one click,
+    not to archiving a session over the open half of its stack."""
+    middle = practions.stack_merge_archive_action(
+        _stack("OPEN", "OPEN", "OPEN", "OPEN"), 2, "episode6/collins"
+    )
+    assert practions.confirmation(middle, confirm_merges=True) is middle.confirm
+    assert practions.confirmation(middle, confirm_merges=False) is middle.confirm
+    assert practions.confirmation(middle) is middle.confirm
+    # At the top it follows the setting, as every merge does.
+    top = practions.stack_merge_archive_action(_stack("OPEN", "OPEN", "OPEN"), 2, "episode6/collins")
+    assert practions.confirmation(top, confirm_merges=False) is None
+    # And the flag alone never makes a merge ask that carries no question.
+    bare = practions.Action(STACK_MERGE_ARCHIVE, "x")
+    assert practions.confirmation(bare, confirm_merges=False) is None
+
+
+def test_the_plain_stack_merge_from_the_middle_is_what_it_was():
+    """Merging the lower part of a stack archives nothing and warns of
+    nothing: the same question, silenced by the setting like any merge."""
+    stack = _above("MERGED", "OPEN", "OPEN", "OPEN", "DRAFT", size=6)
+    action = practions.stack_merge_action(stack, 2, "episode6/collins")
+    assert action.confirm.heading == "Merge 2 pull requests?"
+    assert action.confirm.body == NO_HIDDEN_BODY
+    assert action.confirm.label == "Merge" and action.confirm.always is False
+    assert practions.confirmation(action, confirm_merges=False) is None
+
+
+def test_the_right_clicks_archive_row_carries_the_warning_from_the_middle():
+    stack = _stack("OPEN", "OPEN", "OPEN", "OPEN")
+    (row,) = [
+        a for a in practions.alternate_actions(_pr(), True, stack, 2) if a.key == STACK_MERGE_ARCHIVE
+    ]
+    assert row.confirm.heading == "#55 is not the top of its stack"
+    assert row.confirm.always is True
+    # No other row of that right-click asks past the setting.
+    others = [a for a in practions.alternate_actions(_pr(), True, stack, 2) if a.key != row.key]
+    assert len(others) == 2 and all(a.confirm is None or a.confirm.always is False for a in others)
+
+
+# -- a draft in a stack --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "case,stack,index",
+    [
+        ("the bottom of its stack", _stack("DRAFT", "OPEN", "OPEN", first=55), 0),
+        ("the middle of its stack", _stack("OPEN", "OPEN", "DRAFT", "OPEN"), 2),
+        ("the top of its stack", _stack("OPEN", "OPEN", "DRAFT"), 2),
+        ("everything below merged", _stack("MERGED", "MERGED", "DRAFT"), 2),
+        ("no extension", _stack("OPEN", "OPEN", "DRAFT", extension=False), 2),
+        ("members hidden below", _stack("OPEN", "OPEN", "DRAFT", hidden_below=2), 2),
+        ("an index the page could not find", _stack("OPEN", "OPEN", "DRAFT"), -1),
+    ],
+)
+def test_a_draft_in_a_stack_is_not_offered_ready_merge_and_archive(case, stack, index):
+    """Any draft whose page knows a stack, wherever it sits in it. The
+    other shortcuts past "Ready" stay, in their order."""
+    draft = _pr(state="DRAFT")
+    offered = [a.key for a in practions.alternate_actions(draft, True, stack, index)]
+    assert offered == [READY_MERGE, CLOSE], case
+    pending = _pr(state="DRAFT", passed=1, pending=2)
+    assert [a.key for a in practions.alternate_actions(pending, True, stack, index)] == [
+        READY_AUTO_MERGE,
+        CLOSE,
+    ], case
+    # What is left is exactly what a draft in no stack is offered there.
+    plain = [a for a in practions.alternate_actions(draft, True) if a.key != READY_MERGE_ARCHIVE]
+    assert practions.alternate_actions(draft, True, stack, index) == plain, case
+    # The button itself is Ready either way.
+    assert _stack_header(draft, stack, index) == [READY], case
+
+
+def test_a_draft_in_no_stack_keeps_ready_merge_and_archive():
+    draft = _pr(state="DRAFT")
+    assert [a.key for a in practions.alternate_actions(draft, True)] == [
+        READY_MERGE,
+        READY_MERGE_ARCHIVE,
+        CLOSE,
+    ]
+    assert [a.key for a in practions.alternate_actions(draft, True, None, -1)] == [
+        READY_MERGE,
+        READY_MERGE_ARCHIVE,
+        CLOSE,
+    ]
 
 
 def test_a_stack_with_no_base_name_still_asks_a_whole_question():

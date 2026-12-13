@@ -1958,7 +1958,10 @@ class _ActionBar(Gtk.Box):
     page in place of *on_done*. The right-click's merge-and-archive there is
     the stack's too (`practions.STACK_MERGE_ARCHIVE`): the same run in every
     respect (`practions.STACK_MERGES`), with the archive behind it once it
-    has landed, as for the plain one.
+    has landed, as for the plain one. Pressed on a pull request that is not
+    the top of its stack, its question is a warning that is asked whatever
+    the merges' setting says (`practions.Confirm.always`); that is
+    `practions.confirmation`'s to know, not this bar's.
 
     A state can offer alternates and no button to hang them off: an open pull
     request whose branch conflicts is offered no merge at all, and it is the
