@@ -28,11 +28,15 @@ the cache's own ``pr-status`` says so; the popovers; the rail beside the Files v
 the stack's actions (without the extension a hint line and today's header
 button; with it "Merge up to" on the entries a stack merge could run up to,
 "Rebase stack" sending its prompt, and "Merge stack" as the header's
-button; nothing to merge under members hidden below; a merge pressed in a
+button; the same over members hidden below, the question then saying that
+more may land than it can name; a merge pressed in a
 popover and one pressed on the header each asking first, reaching the
 service's stubbed ``practions.perform`` (never a real gh), holding the rail
 insensitive meanwhile and re-reading the page afterwards, a failed one
-included); a 320 px page with the
+included; and, for a host with a session to archive, "Merge stack and archive
+session" in the header's right-click where "Merge and archive session" was,
+archiving once the stack merge has landed and never after a refused one);
+a 320 px page with the
 rail shown laying out with no GTK warning (and its current node scrolled
 into view in a short window); and a click on a neighbour opening its page
 in the dock, with no GTK warning either.
@@ -41,6 +45,7 @@ Run it behind the headless wrapper, or a window opens on the user's screen.
 """
 
 import os
+import re
 import sys
 import tempfile
 
@@ -692,14 +697,58 @@ def step_actions_mixed() -> bool:
 
 
 def step_actions_hidden() -> bool:
+    """Members hidden below do not stand in the way of a stack merge."""
     page = state["page"]
-    check("under members hidden below, no popover offers a merge",
-          not any(f"Merge up to {n}" in offers(page, n) for n in NUMBERS),
+    rail = page._rail
+    bar = page._actions
+    check("under members hidden below, every popover still offers the merge up to its PR",
+          all(offers(page, n).get(f"Merge up to {n}") for n in NUMBERS),
           [offers(page, n) for n in NUMBERS])
-    check("…Rebase stack is still there", all(offers(page, n).get("Rebase stack") for n in NUMBERS))
-    check("…and the header's button is today's",
-          header_keys(page) == plain_keys(page) and practions.STACK_MERGE not in header_keys(page),
-          (header_keys(page), plain_keys(page)))
+    check("…and Rebase stack", all(offers(page, n).get("Rebase stack") for n in NUMBERS))
+    check("…the header reads Merge stack", header_keys(page) == [practions.STACK_MERGE],
+          header_keys(page))
+    check("…today's button, and no archive without a session to archive, behind its right-click",
+          [a.key for a in bar._alternates] == [*plain_keys(page), practions.CLOSE],
+          [a.key for a in bar._alternates])
+    rail.open_popover(node_for(rail, 54))
+    return later(step_hidden_press, 300)
+
+
+def step_hidden_press() -> bool:
+    rail = state["page"]._rail
+    popover = popover_of(node_for(rail, 54))
+    button = button_in(popover, "Merge up to 54") if popover is not None else None
+    check("…Merge up to 54 there to press", button is not None and popover.get_visible())
+    if button is None:
+        return done()
+    button.emit("clicked")
+    return later(step_hidden_ask, 400)
+
+
+def step_hidden_ask() -> bool:
+    dialog = state["win"].get_visible_dialog()
+    check("a merge over hidden members asks first", isinstance(dialog, Adw.AlertDialog), dialog)
+    if not isinstance(dialog, Adw.AlertDialog):
+        return done()
+    body = dialog.get_body()
+    check("…under a heading that counts nothing", dialog.get_heading() == "Merge the stack up to #54?",
+          dialog.get_heading())
+    check("…naming the shown span, and that more may land than it can name",
+          body.startswith("Merges #53, #54 and every open pull request lower in the stack into main ")
+          and "3 more pull requests sit below the ones this page shows; it cannot name them." in body,
+          body)
+    check("…with no number it was not given", sorted(set(re.findall(r"#\d+", body))) == ["#53", "#54"],
+          body)
+    dialog.set_close_response("cancel")
+    dialog.close()
+    return later(step_hidden_cancelled, 300)
+
+
+def step_hidden_cancelled() -> bool:
+    page = state["page"]
+    check("…and, cancelled, runs nothing",
+          calls_of("pr_action") == [] and not page._actions.running and page._rail.get_sensitive(),
+          calls_of("pr_action"))
     return land(detail(stack_of(extension=True)), step_merge_open)
 
 
@@ -856,6 +905,168 @@ def step_refused() -> bool:
     if isinstance(dialog, Adw.AlertDialog):
         dialog.close()
     e2e_service.update_stubs(pr_action=None)
+    return later(step_archive_host, 300)
+
+
+# -- merge the stack, and archive the session --------------------------------------
+
+
+def step_archive_host() -> bool:
+    """The same page beside a session it can archive, its stack seen from
+    the upper window: the right-click's merge and archive is the stack's."""
+    state["archived"] = archived = []
+
+    def archive() -> None:
+        # What was true when the host was asked: the bar still holding for
+        # the page's re-read (the merge landed), the rail still held.
+        bar = state["page"]._actions
+        archived.append((bar._holding, state["page"]._rail.get_sensitive()))
+
+    HOST.archive = archive
+    return land(detail(stack_of(size=9, hidden_below=3, extension=True)), step_archive_menu)
+
+
+def alternate_menu(bar) -> Gtk.Popover | None:
+    """The menu a right-click on the header's button opens, opened here the
+    way the gesture does: the popover `_open_menu` built just now. One
+    opened earlier stays a child of the button until an idle unparents it,
+    so the new one is told from it by not having been there before."""
+    button = bar._buttons[practions.STACK_MERGE]
+    before = [w for w in walk(button) if isinstance(w, Gtk.Popover)]
+    bar._open_menu(button)
+    return next(
+        (w for w in walk(button) if isinstance(w, Gtk.Popover) and w not in before), None
+    )
+
+
+def row_in(popover: Gtk.Popover, label: str) -> Gtk.Button | None:
+    """The row of a PR menu reading *label* (prmenu.action_button: a button
+    whose child holds the label)."""
+    for widget in walk(popover):
+        if isinstance(widget, Gtk.Label) and widget.get_label() == label:
+            return widget.get_ancestor(Gtk.Button)
+    return None
+
+
+def step_archive_menu() -> bool:
+    page = state["page"]
+    bar = page._actions
+    check("with a session to archive the header is still Merge stack",
+          header_keys(page) == [practions.STACK_MERGE], header_keys(page))
+    labels = [a.label for a in bar._alternates]
+    check("…its right-click offering Merge stack and archive session",
+          [a.key for a in bar._alternates]
+          == [*plain_keys(page), practions.STACK_MERGE_ARCHIVE, practions.CLOSE]
+          and "Merge stack and archive session" in labels,
+          labels)
+    check("…and the plain Merge and archive session gone from it",
+          "Merge and archive session" not in labels
+          and practions.MERGE_ARCHIVE not in [a.key for a in bar._alternates], labels)
+    e2e_service.update_stubs(pr_action=REFUSAL)
+    state["reads_before"] = len(calls_of("pr_detail"))
+    menu = alternate_menu(bar)
+    row = row_in(menu, "Merge stack and archive session") if menu is not None else None
+    check("…a row of the menu the right-click opens", row is not None and menu.get_visible())
+    if row is None:
+        return done()
+    check("…and no row there reading Merge and archive session",
+          "Merge and archive session" not in labels_in(menu), labels_in(menu))
+    row.emit("clicked")
+    return later(step_archive_refused_ask, 400)
+
+
+def step_archive_refused_ask() -> bool:
+    dialog = state["win"].get_visible_dialog()
+    check("Merge stack and archive session asks first", isinstance(dialog, Adw.AlertDialog), dialog)
+    if not isinstance(dialog, Adw.AlertDialog):
+        return done()
+    body = dialog.get_body()
+    check("…the stack merge's question, with the archive in it",
+          dialog.get_heading() == "Merge the stack up to #55 and archive this session?"
+          and body.startswith("Merges #53, #54, #55 and every open pull request lower in the stack ")
+          and "3 more pull requests sit below" in body
+          and "The session is archived once the merge lands" in body,
+          (dialog.get_heading(), body))
+    check("…as a merge: its button Merge & archive, in the merge green",
+          dialog.get_response_label("confirm") == "Merge & archive"
+          and dialog.has_css_class("pr-merge-confirm"))
+    dialog.set_close_response("confirm")
+    dialog.close()
+
+    def failed() -> bool:
+        shown = state["win"].get_visible_dialog()
+        return (
+            isinstance(shown, Adw.AlertDialog)
+            and shown is not dialog
+            and len(calls_of("pr_detail")) > state["reads_before"]
+            and not state["page"]._fetching
+        )
+
+    return wait_for(failed, step_archive_refused)
+
+
+def step_archive_refused() -> bool:
+    log = state["busy_log"]
+    dialog = state["win"].get_visible_dialog()
+    check("a refused one says so in gh's own words",
+          isinstance(dialog, Adw.AlertDialog)
+          and dialog.get_heading() == "Merge stack and archive session failed"
+          and dialog.get_body() == REFUSAL,
+          (dialog.get_heading(), dialog.get_body()) if isinstance(dialog, Adw.AlertDialog) else dialog)
+    check("…having reached perform as the archive merge, for the page's own PR",
+          calls_of("pr_action")[2:] == [[practions.STACK_MERGE_ARCHIVE, PR_URL]], calls_of("pr_action"))
+    check("…the rail held while it ran, as for any stack merge, and let go at the landing",
+          len(log) == 6 and log[4][:3] == (True, False, True) and log[5][:2] == (False, True), log)
+    check("…the page read again, as after any failed stack merge",
+          len(calls_of("pr_detail")) > state["reads_before"])
+    check("…and the session not archived", state["archived"] == [], state["archived"])
+    if isinstance(dialog, Adw.AlertDialog):
+        dialog.close()
+    e2e_service.update_stubs(pr_action=None)
+    return later(step_archive_again, 300)
+
+
+def step_archive_again() -> bool:
+    menu = alternate_menu(state["page"]._actions)
+    row = row_in(menu, "Merge stack and archive session") if menu is not None else None
+    check("the row is there again after the refusal, in a menu of its own",
+          row is not None and menu.get_visible())
+    if row is None:
+        return done()
+    row.emit("clicked")
+    return later(step_archive_ask, 400)
+
+
+def step_archive_ask() -> bool:
+    dialog = state["win"].get_visible_dialog()
+    check("…and asks again", isinstance(dialog, Adw.AlertDialog), dialog)
+    if not isinstance(dialog, Adw.AlertDialog):
+        return done()
+    check("…nothing archived on the asking", state["archived"] == [], state["archived"])
+    dialog.set_close_response("confirm")
+    dialog.close()
+    log = state["busy_log"]
+    return wait_for(lambda: len(log) >= 8 and log[-1][0] is False, step_archive_done)
+
+
+def step_archive_done() -> bool:
+    page = state["page"]
+    log = state["busy_log"]
+    check("a stack merge that lands reaches perform as the archive merge",
+          calls_of("pr_action")[3:] == [[practions.STACK_MERGE_ARCHIVE, PR_URL]], calls_of("pr_action"))
+    check("…and then archives the session, once",
+          len(state["archived"]) == 1, state["archived"])
+    check("…after the landing, the bar and the rail still held for the page's re-read",
+          state["archived"] == [(True, False)], state["archived"])
+    check("…the rail held from the press until that re-read",
+          len(log) == 8 and log[6][:3] == (True, False, True) and log[7][:2] == (False, True)
+          and log[7][3] > log[6][3], log)
+    check("…every live PR of the stack marked due again",
+          state["invalidated"][-1] == [f"{BASE_URL}/{n}" for n in NUMBERS], state["invalidated"])
+    check("…and no dialog for a merge that worked", state["win"].get_visible_dialog() is None)
+    check("…the bar and the rail live again",
+          page._actions.get_sensitive() and page._rail.get_sensitive() and not page._actions._running)
+    del HOST.archive  # the class's None again
     return later(step_narrow, 300)
 
 

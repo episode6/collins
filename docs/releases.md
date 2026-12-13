@@ -53,10 +53,15 @@ downloads of each version, see the
   nothing, with the repository's merge method) and **Rebase stack** (a
   prompt for the session). An open PR with another open one below it gets
   **Merge stack** as its page's button, the plain merge one right-click
-  away. The merge asks first, naming what it lands; a refusal comes back
-  in GitHub's own words with nothing merged, and the page re-reads the
-  stack either way. It needs no checkout of the repository. Without the
-  extension the page offers what it did before.
+  away, and that right-click's *Merge and archive session* becomes
+  **Merge stack and archive session**: the stack merge, then the session
+  archived once it has landed. The merge asks first, naming what it
+  lands; over a stack longer than the rail shows, the question says how
+  many more pull requests sit below the ones it names. A refusal comes
+  back in GitHub's own words with nothing merged (and nothing archived),
+  and the page re-reads the stack either way. It needs no checkout of
+  the repository. Without the extension the page offers what it did
+  before.
 
 - **Client reach, on the wire.** The service API has a new family,
   `reach`, by which a client can lend a session its own network (the

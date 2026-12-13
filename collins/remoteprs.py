@@ -172,10 +172,11 @@ def perform(key: str, pr: PullRequest) -> str | None:
     A stack merge is waited for longer than the link's default: gh may run
     it for minutes (GitHub merges asynchronously and the extension polls),
     and a wait that ran out first would report a failure for a merge that
-    then lands. The request is the same two fields either way."""
+    then lands. So is the one with the archive behind it, the same run on
+    the service. The request is the same two fields either way."""
     if not apilink.has(protocol.CAP_PRS):
         return _(NO_PRS)
-    timeout = practions.STACK_MERGE_CALL_TIMEOUT_S if key == practions.STACK_MERGE else None
+    timeout = practions.STACK_MERGE_CALL_TIMEOUT_S if key in practions.STACK_MERGES else None
     return _action({"t": "pr.action", "pr": _record(pr), "key": key}, timeout)
 
 

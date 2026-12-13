@@ -86,7 +86,12 @@ acted on from here. A node's popover offers "Merge up to N" where a stack
 merge up to that PR could run (`prstack.mergeable_through`) and "Rebase
 stack", a prompt for the session; and the header's own button reads "Merge
 stack" on an open PR with an open one below it, the plain merge moving
-behind its right-click (`practions.header_actions`). Both merges run
+behind its right-click (`practions.header_actions`), where the
+merge-and-archive is the stack's as well ("Merge stack and archive
+session"). A stack the page was not given the bottom of
+(`PrStack.hidden_below`) is offered the same, its question saying that
+more may land than it can name; there the header reads "Merge stack"
+whatever the shown PRs below are, an open one possibly sitting under them. Every one of these merges runs
 through `_ActionBar`'s one path (`run`), the rail held insensitive until
 the answer lands, and any outcome of one, a failure included, re-reads the
 page and marks every live PR of the stack due (`_stack_acted`): a stack
@@ -1942,14 +1947,18 @@ class _ActionBar(Gtk.Box):
     merge is GitHub's half and the archive is the app's, in that order (see
     `_landed`).
 
-    On a stacked pull request with an open one below it the button is the
-    stack merge ("Merge stack", `practions.STACK_MERGE`), and what the button
+    On a stacked pull request with an open one below it, or with members of
+    its stack hidden below the rail (one of which may be open), the button is
+    the stack merge ("Merge stack", `practions.STACK_MERGE`), and what the button
     would otherwise have said leads the right-click's menu. The rail's
     popovers run the same action for any PR of the stack through `run`, so
     one stack merge runs at a time whichever place started it. A stack merge
     takes several seconds; the rail is told while one runs (*on_stack_busy*),
     and whatever comes of it, a failure included, *on_stack_done* re-reads the
-    page in place of *on_done*.
+    page in place of *on_done*. The right-click's merge-and-archive there is
+    the stack's too (`practions.STACK_MERGE_ARCHIVE`): the same run in every
+    respect (`practions.STACK_MERGES`), with the archive behind it once it
+    has landed, as for the plain one.
 
     A state can offer alternates and no button to hang them off: an open pull
     request whose branch conflicts is offered no merge at all, and it is the
@@ -2219,7 +2228,7 @@ class _ActionBar(Gtk.Box):
         self.set_sensitive(False)
         if button is not None:
             button.set_busy(True)
-        if action.key == practions.STACK_MERGE:
+        if action.key in practions.STACK_MERGES:
             # Held until `_release`: at the landing when it failed, at the
             # page's re-read when it worked.
             self._stack_running = True
@@ -2237,7 +2246,7 @@ class _ActionBar(Gtk.Box):
         threading.Thread(target=work, name="pr-view-action", daemon=True).start()
 
     def _landed(self, action: practions.Action, error: str | None) -> bool:
-        stack_merge = action.key == practions.STACK_MERGE
+        stack_merge = action.key in practions.STACK_MERGES
         if error:
             self._release()  # the bar is not waiting on a re-read: let go here
             root = self.get_root()
@@ -2261,7 +2270,8 @@ class _ActionBar(Gtk.Box):
             self._on_done()
         if action.key in practions.MERGE_ARCHIVES:
             # The merge landed, so the session behind it can go — this and no
-            # sooner (see practions.merge_archive_action). Last, after the
+            # sooner (see practions.merge_archive_action; a stack's is the
+            # same, and a refused one never gets here). Last, after the
             # re-read has been asked for: archiving closes the session's tab,
             # and this page goes down with it.
             archive = self._host_factory().archive

@@ -191,34 +191,72 @@ is off; closing always asks. `perform(key, pr)` is the `gh` call;
 `comment` / `review` / `reply_in_thread` / `set_thread_resolved` (GraphQL) back
 the page's composer. Never re-draft a PR the user marked ready.
 
-**The stack's two** (`STACK_MERGE`, `STACK_REBASE`; both need the
-`gh stack` extension, `PrStack.extension`). `stack_rebase_action(pr,
-prompt_block)` is a prompt like `REBASE` (`STACK_REBASE_PROMPT`, the
-popover's PR named in it) and never reaches `perform`.
-`stack_merge_action(stack, index, repository)` is built only where
-`prstack.mergeable_through(stack, index)` is True, which is what makes
-`prstack.merge_span` (the open entries up to `index`) the whole of what
-the merge lands: its `Confirm` names them (`Merge 3 pull requests?`, or
+**The stack's three** (`STACK_MERGE`, `STACK_MERGE_ARCHIVE`,
+`STACK_REBASE`; all need the `gh stack` extension, `PrStack.extension`).
+`stack_rebase_action(pr, prompt_block)` is a prompt like `REBASE`
+(`STACK_REBASE_PROMPT`, the popover's PR named in it) and never reaches
+`perform`. `stack_merge_action(stack, index, repository)` is built only
+where `prstack.mergeable_through(stack, index)` is True, and its
+`Confirm` says what the merge lands: `prstack.merge_span` (the open
+entries up to `index`) by number (`Merge 3 pull requests?`, or
 `Merge #55 into main?` for a span of one, there being no `ngettext`).
-`MERGE_LIKE = (*MERGES, STACK_MERGE)` is what confirms as a merge and
-wears the merge green (`confirmation`, the bar's button class and the
-dialog's `MERGE_CONFIRM_CSS`); `MERGES` stays what `perform` runs through
-`gh pr merge`. `header_actions(pr, stack, index)` swaps the page's one
-button to the stack merge (`Merge stack`) inside the branch that offers a
-merge, when the extension is there, `mergeable_through` holds and an
-**open** entry sits below (`_stack_takes_the_button`): a plain
-`gh pr merge` on a stacked PR lands it in the branch below it. Everything
-else keeps today's button (a draft, the bottom unmerged PR, a draft or
-closed PR below, `hidden_below`, no extension), and `alternate_actions(pr,
+**Over members hidden below the rail** (`stack.hidden_below > 0`) that
+span is only the shown part: `gh stack merge N` also lands whichever of
+the members below `entries[0]` are still open, and the page has neither
+their numbers nor their states. They do not block the merge (the user's
+decision; they did until PR-4 of the stack-rail work), so the question
+must not undercount and must not invent (`_stack_merge_heading`,
+`_stack_merge_body`): the heading counts nothing (`Merge the stack up to
+#55?`, also for a shown span of one), the body reads `Merges #54, #55
+and every open pull request lower in the stack into main …`, then `3
+more pull requests sit below the ones this page shows; it cannot name
+them.` (its own string for 1), then the branch-protection sentence. A
+hidden member that is a draft or closed is the extension's refusal (exit
+5, its words naming the PR), shown and followed by the re-read like any
+other; the button is offered again afterwards, the page still not seeing
+that member. Whoever states a stack merge's reach reads `hidden_below`
+beside `merge_span`.
+`STACK_MERGE_ARCHIVE` (`stack_merge_archive_action`, *Merge stack and
+archive session*) is `MERGE_ARCHIVE`'s twin: the same question with the
+archive said (`… and archive this session?`, the plain variant's archive
+sentence and `Merge & archive` button), the same `gh stack merge` as far
+as `perform` is concerned, and the archive the app's, after it
+(`MERGE_ARCHIVES` holds it, so `_ActionBar._landed`'s last step runs the
+host's `archive` on success only). `STACK_MERGES = (STACK_MERGE,
+STACK_MERGE_ARCHIVE)` is what `perform` runs through `gh stack merge`,
+what `remoteprs.perform` waits longer for and what `_ActionBar` holds
+the rail for. `MERGE_LIKE = (*MERGES, *STACK_MERGES)` is what confirms
+as a merge and wears the merge green (`confirmation`, the bar's button
+class and the dialog's `MERGE_CONFIRM_CSS`); `MERGES` stays what
+`perform` runs through `gh pr merge`, and what `_lands_below` annotates.
+`header_actions(pr, stack, index)` swaps the page's one button to the
+stack merge (`Merge stack`) inside the branch that offers a merge, when
+the extension is there, `mergeable_through` holds and an **open** entry
+sits below **or members are hidden below** (`_stack_takes_the_button`):
+a plain `gh pr merge` on a stacked PR lands it in the branch below it,
+a hidden member may be open, and the stack merge is right whether or not
+one is (with none it lands the shown span in the base, as the plain
+merge of the bottom unmerged PR would). Everything else keeps today's
+button (a draft, the bottom unmerged PR of a stack shown to its bottom,
+a draft or closed PR below, no extension), and `alternate_actions(pr,
 can_archive, stack, index)` then leads with what the button would have
-said without a stack, every merge in that list saying where it lands
-(`_lands_below`: a second tooltip line and a first sentence of the
+said without a stack, every plain merge in that list saying where it
+lands (`_lands_below`: a second tooltip line and a first sentence of the
 question naming the open PR below and the base the merge does not
-reach; label, heading and key unchanged). The menus pass no stack.
+reach; label, heading and key unchanged; where no shown entry below is
+open and the button was handed over for hidden members, the words are
+"May land in the branch of a pull request below it" and name no
+number). **The archive row in that list is the stack's**, in the plain
+one's place and never beside it (a plain merge-and-archive there
+archived the session on a merge into the branch below): offered whenever
+`can_archive`, whatever the page's own checks say, the stack merge being
+itself a merge that happens now. Only the header's right-click has it;
+the rail's popovers do not. The menus pass no stack.
 
 **How the stack merge runs** (`practions._stack_merge`, reached as
-`perform(STACK_MERGE, pr)` behind `perform`'s URL gate; no cwd crosses
-the wire and `pr.action` is unchanged, `key` being a free short string):
+`perform(key, pr)` for a `key in STACK_MERGES` behind `perform`'s URL
+gate; no cwd crosses the wire and `pr.action` is unchanged, `key` being
+a free short string):
 `gh stack merge <number> --yes <method>`, the number, repository and host
 all read off the **URL** (never the record's `number`, which nothing
 checks against it), the method `merge_method`'s. The command names its PR
@@ -244,8 +282,8 @@ threads, and a `GH_REPO` in the process would repoint every one that
 names no repository), and with no `env` none is passed. **The client
 waits longer for this one action**: `remoteprs.perform` passes
 `timeout=practions.STACK_MERGE_CALL_TIMEOUT_S` (210 s) to the link for
-`STACK_MERGE` and nothing for every other key; the link's 10 s default
-would report a failure for a merge that then lands.
+the `STACK_MERGES` and nothing for every other key; the link's 10 s
+default would report a failure for a merge that then lands.
 
 ## The page (`prdetail.py` → `prview.py`)
 
@@ -324,9 +362,12 @@ sockets and the reply's copy can be older; no `status-changed` is
 emitted, the page's `_landed` → `_sync_stack` → `sync()` reads the filled
 entries on the same thread order. `detail_from_record` ignores the key;
 an older service sends none.
-`mergeable_through` / `merge_span` are the merge arithmetic
-(`mergeable_through` is False whenever `hidden_below` is non-zero: what
-sits below cannot be seen, so neither answer could be told true);
+`mergeable_through` / `merge_span` are the merge arithmetic, over the
+kept entries alone: `hidden_below` enters neither (what sits below
+cannot be seen, so it is not judged; a draft there is gh's refusal when
+the merge runs), and `merge_span` is the whole of what a merge lands
+only when `hidden_below` is 0 (the question says so when it is not, see
+the stack's actions above);
 `entry_pr` is the seed `prstatus.known` fills.
 
 **The stack rail** (`prstackrail.StackRail`, a vertical `Gtk.Box`,
@@ -381,11 +422,15 @@ second line, so the two cannot drift), *Open* (not on the page's own) and
 live, greyed with `prompt_block()` on a sensitive wrapper's tooltip;
 without it, while any entry is live, one dim line (*Stack actions need
 the gh stack extension.*) and no disabled button. A stack with
-`hidden_below` offers no merge anywhere (and keeps *Rebase stack*).
-**Both places run the merge through `_ActionBar`'s one path**: the
+`hidden_below` offers the same as any other (its question differs, see
+the stack's actions).
+**Every place runs the merge through `_ActionBar`'s one path**: the
 popover calls `_ActionBar.run(pr, action)` with the popover's own
 PullRequest (the stack and index sampled again at the click), the header
-its `STACK_MERGE` button; `_running` is the one gate (a popover's merge
+its `STACK_MERGE` button, and the header's right-click its
+`STACK_MERGE_ARCHIVE` row with that button as the one that spins
+(everything here that says "stack merge" is `key in
+practions.STACK_MERGES`); `_running` is the one gate (a popover's merge
 pressed while another of the page's actions is in flight leaves its
 popover open and does nothing, `_ActionBar.running`: the bar would drop
 it), the header's button
@@ -411,8 +456,10 @@ asks for 53 px; a 320 px page with it shown measures 320 and lays out
 with no GTK warning (`check_pr_stack_rail.py` holds it to that, beside
 the patching, the labels, the hub, the popovers, the stack's actions
 (pressed against the `pr_action` stub of `scripts/e2e_stubs.py`, which
-stands in for `practions.perform` in the service: never a real gh) and
-the click that opens a page in a real `PanelDock`).
+stands in for `practions.perform` in the service: never a real gh; the
+question over hidden members; the archive variant on a host whose
+`archive` records the call, archived after a landing and never after a
+refusal) and the click that opens a page in a real `PanelDock`).
 
 `PrViewPage` (`page_kind="pr"`,
 docked beside the terminal) has Conversation and Files views under an

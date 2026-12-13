@@ -3,6 +3,7 @@ is in, and the `gh` commands the ones that talk to GitHub turn into."""
 
 import json
 import os
+import re
 import subprocess
 
 import pytest
@@ -30,6 +31,7 @@ from collins.practions import (
     REVIEW,
     REVIEW_COMMENT,
     STACK_MERGE,
+    STACK_MERGE_ARCHIVE,
     STACK_REBASE,
     STACK_REBASE_PROMPT,
     actions_for,
@@ -997,6 +999,11 @@ def _stack(*states, first=53, extension=True, base="main", hidden_below=0) -> Pr
     )
 
 
+def _hidden(*states, **kwargs) -> PrStack:
+    """`_stack` with three members below the ones it was given."""
+    return _stack(*states, hidden_below=3, **kwargs)
+
+
 def _stack_header(pr, stack, index=2) -> list[str]:
     return [action.key for action in practions.header_actions(pr, stack, index)]
 
@@ -1024,7 +1031,16 @@ def test_a_stacked_pr_over_an_open_one_is_offered_the_stack_merge():
         ("only merged PRs below", _pr(), _stack("MERGED", "MERGED", "OPEN"), 2, [MERGE]),
         ("no place in the stack", _pr(), _stack("OPEN", "OPEN", "OPEN"), -1, [MERGE]),
         ("a place past its end", _pr(), _stack("OPEN", "OPEN", "OPEN"), 3, [MERGE]),
-        ("members hidden below", _pr(), _stack("OPEN", "OPEN", "OPEN", hidden_below=1), 2, [MERGE]),
+        # Members hidden below the rail do not stand in the way, and count
+        # as "one may be open" where no shown entry below is.
+        ("members hidden below", _pr(), _hidden("OPEN", "OPEN", "OPEN"), 2, [STACK_MERGE]),
+        ("hidden below, the lowest shown", _pr(number=53), _hidden("OPEN", "OPEN", "OPEN"), 0, [STACK_MERGE]),
+        ("hidden below, merged ones below", _pr(), _hidden("MERGED", "MERGED", "OPEN"), 2, [STACK_MERGE]),
+        ("hidden below, a draft shown below", _pr(), _hidden("OPEN", "DRAFT", "OPEN"), 2, [MERGE]),
+        ("hidden below, a closed PR shown below", _pr(), _hidden("CLOSED", "OPEN", "OPEN"), 2, [MERGE]),
+        ("hidden below, no extension", _pr(), _hidden("OPEN", "OPEN", "OPEN", extension=False), 2, [MERGE]),
+        ("hidden below, a draft page", _pr(state="DRAFT"), _hidden("OPEN", "OPEN", "DRAFT"), 2, [READY]),
+        ("hidden below, conflicting", _pr(mergeable="CONFLICTING"), _hidden("OPEN", "OPEN", "OPEN"), 2, []),
         ("the stack calls it merged", _pr(), _stack("OPEN", "OPEN", "MERGED"), 2, [MERGE]),
     ],
 )
@@ -1046,30 +1062,83 @@ def test_the_stack_merge_follows_the_checks_no_more_than_the_page_can_see():
         (_pr(pending=2, auto_merge=True), DISABLE_AUTO_MERGE),
     ):
         assert _stack_header(pr, stack) == [STACK_MERGE]
-        alternates = [a.key for a in practions.alternate_actions(pr, True, stack, 2)]
+        alternates = [a.key for a in practions.alternate_actions(pr, False, stack, 2)]
         assert alternates[0] == plain
-        assert alternates[1:] == _alternates(pr)
+        assert alternates[1:] == [a.key for a in practions.alternate_actions(pr, False)]
+
+
+def test_behind_the_stack_merge_the_archive_is_the_stacks():
+    """"Merge and archive session" turns into "Merge stack and archive
+    session" there: in the plain one's place, never beside it, and whatever
+    the page's own checks say, the stack merge being a merge that happens
+    now."""
+    stack = _stack("OPEN", "OPEN", "OPEN")
+    for pr, keys in (
+        (_pr(), [MERGE, STACK_MERGE_ARCHIVE, CLOSE]),
+        (_pr(passed=1, pending=2), [AUTO_MERGE, STACK_MERGE_ARCHIVE, CLOSE]),
+        (_pr(passed=1, failed=1), [AUTO_MERGE, STACK_MERGE_ARCHIVE, CLOSE]),
+        (_pr(pending=2, auto_merge=True), [DISABLE_AUTO_MERGE, MERGE, STACK_MERGE_ARCHIVE, CLOSE]),
+    ):
+        offered = [a.key for a in practions.alternate_actions(pr, True, stack, 2)]
+        assert offered == keys
+        # With no session to archive there is no archive row of either kind.
+        bare = [a.key for a in practions.alternate_actions(pr, False, stack, 2)]
+        assert bare == [key for key in keys if key != STACK_MERGE_ARCHIVE]
+        assert MERGE_ARCHIVE not in offered and MERGE_ARCHIVE not in bare
+
+
+def test_the_archive_row_behind_the_stack_merge_is_the_stack_merges_own_question():
+    stack = _stack("OPEN", "OPEN", "OPEN")
+    (row,) = [
+        a for a in practions.alternate_actions(_pr(), True, stack, 2) if a.key == STACK_MERGE_ARCHIVE
+    ]
+    assert row == practions.stack_merge_archive_action(stack, 2, "episode6/collins")
+    # It is the stack's merge: nothing about landing in the branch below.
+    assert "Lands in" not in row.tooltip and "stacked on" not in row.confirm.body
 
 
 def test_a_plain_merge_behind_the_stack_merge_says_where_it_lands():
-    """Beside a button reading "Merge stack", every merge in the right-click
-    names the pull request below and the base it does not reach: in its
-    tooltip and, where it asks, in its question."""
+    """Beside a button reading "Merge stack", every plain merge in the
+    right-click names the pull request below and the base it does not
+    reach: in its tooltip and, where it asks, in its question."""
     stack = _stack("OPEN", "MERGED", "OPEN")  # 55 sits on 53: 54 is merged
     by_key = {a.key: a for a in practions.alternate_actions(_pr(), True, stack, 2)}
-    assert list(by_key) == [MERGE, MERGE_ARCHIVE, CLOSE]
+    assert list(by_key) == [MERGE, STACK_MERGE_ARCHIVE, CLOSE]
     plain = {a.key: a for a in (*practions.header_actions(_pr()), *practions.alternate_actions(_pr(), True))}
-    for key in (MERGE, MERGE_ARCHIVE):
-        action = by_key[key]
-        assert action.label == plain[key].label
-        assert action.tooltip == plain[key].tooltip + "\nLands in the branch of #53 below it, not in main"
-        assert action.confirm.heading == plain[key].confirm.heading
-        assert action.confirm.label == plain[key].confirm.label
-        assert action.confirm.body == (
-            "This pull request is stacked on #53: this merges it into that pull "
-            "request's branch, not into main. " + plain[key].confirm.body
-        )
+    action = by_key[MERGE]
+    assert action.label == plain[MERGE].label
+    assert action.tooltip == plain[MERGE].tooltip + "\nLands in the branch of #53 below it, not in main"
+    assert action.confirm.heading == plain[MERGE].confirm.heading
+    assert action.confirm.label == plain[MERGE].confirm.label
+    assert action.confirm.body == (
+        "This pull request is stacked on #53: this merges it into that pull "
+        "request's branch, not into main. " + plain[MERGE].confirm.body
+    )
     assert by_key[CLOSE] == plain[CLOSE]
+
+
+def test_a_plain_merge_over_hidden_members_says_where_it_may_land():
+    """No shown entry below is open, so there is no number to name: the
+    button was handed over for the members the page cannot see."""
+    plain = practions.header_actions(_pr())[0]
+    for stack, index in (
+        (_stack("MERGED", "MERGED", "OPEN", hidden_below=2), 2),
+        (_stack("OPEN", "OPEN", "OPEN", first=55, hidden_below=1), 0),
+    ):
+        merge = practions.alternate_actions(_pr(), True, stack, index)[0]
+        assert merge.key == MERGE
+        assert merge.tooltip == (
+            plain.tooltip + "\nMay land in the branch of a pull request below it, not in main"
+        )
+        assert merge.confirm.body == (
+            "This stack reaches further down than this page shows: if a pull request "
+            "below this one is still open, this merges into that pull request's "
+            "branch, not into main. " + plain.confirm.body
+        )
+        assert "#" not in merge.confirm.body.split(plain.confirm.body)[0]
+    # A shown open one below is named as ever, hidden members or not.
+    named = practions.alternate_actions(_pr(), True, _stack("OPEN", "OPEN", "OPEN", hidden_below=2), 2)[0]
+    assert named.tooltip.endswith("\nLands in the branch of #54 below it, not in main")
 
 
 def test_auto_merge_behind_the_stack_merge_says_where_it_lands_too():
@@ -1112,6 +1181,93 @@ def test_a_span_of_one_gets_a_heading_of_its_own():
     action = practions.stack_merge_action(_stack("MERGED", "MERGED", "OPEN"), 2, "episode6/collins")
     assert action.confirm.heading == "Merge #55 into main?"
     assert "Merges #55 into main" in action.confirm.body
+
+
+NO_HIDDEN_BODY = (
+    "Merges #54, #55 into main in one all-or-nothing operation, using the "
+    "repository's merge method. GitHub applies branch protection when the "
+    "merge runs."
+)
+
+
+def test_a_whole_stacks_question_is_what_it_was():
+    action = practions.stack_merge_action(_stack("MERGED", "OPEN", "OPEN", "OPEN"), 2, "episode6/collins")
+    assert action.confirm.body == NO_HIDDEN_BODY
+    assert action.confirm.label == "Merge"
+
+
+@pytest.mark.parametrize(
+    "hidden,more",
+    [
+        (1, "1 more pull request sits below the ones this page shows; it cannot name it."),
+        (3, "3 more pull requests sit below the ones this page shows; it cannot name them."),
+    ],
+)
+def test_over_hidden_members_the_question_says_more_may_land(hidden, more):
+    """The merge lands whichever of the members below the shown ones are
+    still open, and the page has neither their numbers nor their states:
+    the question names what it can, says how many more there are, and
+    counts nothing in its heading."""
+    stack = _stack("MERGED", "OPEN", "OPEN", "OPEN", hidden_below=hidden)
+    confirm = practions.stack_merge_action(stack, 2, "episode6/collins").confirm
+    assert confirm.heading == "Merge the stack up to #55?"
+    assert confirm.body == (
+        "Merges #54, #55 and every open pull request lower in the stack into main "
+        "in one all-or-nothing operation, using the repository's merge method. "
+        + more
+        + " GitHub applies branch protection when the merge runs."
+    )
+    # Only the shown span is named: no number is made up for the rest.
+    assert re.findall(r"#\d+", confirm.body) == ["#54", "#55"]
+    assert confirm.label == "Merge" and confirm.destructive is False
+
+
+def test_over_hidden_members_a_shown_span_of_one_is_not_called_the_whole_merge():
+    """"Merge #55 into main?" would be false there: more may land."""
+    stack = _stack("MERGED", "MERGED", "OPEN", hidden_below=2, base="")
+    confirm = practions.stack_merge_action(stack, 2, "episode6/collins").confirm
+    assert confirm.heading == "Merge the stack up to #55?"
+    assert confirm.body.startswith(
+        "Merges #55 and every open pull request lower in the stack into the base branch "
+    )
+    assert "2 more pull requests sit below" in confirm.body
+
+
+def test_the_stack_merge_and_archive_asks_the_stack_merges_question_and_says_the_archive():
+    cases = (
+        (_stack("MERGED", "OPEN", "OPEN", "OPEN"), "Merge 2 pull requests and archive this session?"),
+        (_stack("MERGED", "MERGED", "OPEN"), "Merge #55 into main and archive this session?"),
+        (
+            _stack("MERGED", "OPEN", "OPEN", hidden_below=3),
+            "Merge the stack up to #55 and archive this session?",
+        ),
+    )
+    archive = practions.merge_archive_action(_pr()).confirm.body.split(". ")[-1]
+    assert archive.startswith("The session is archived once the merge lands")
+    for stack, heading in cases:
+        merge = practions.stack_merge_action(stack, 2, "episode6/collins")
+        action = practions.stack_merge_archive_action(stack, 2, "episode6/collins")
+        assert action.key == STACK_MERGE_ARCHIVE
+        assert action.label == "Merge stack and archive session"
+        assert action.short == "Merge & archive"
+        assert action.tooltip == merge.tooltip + ", then archive this session"
+        assert action.prompt == "" and action.blocked == ""
+        assert action.confirm.heading == heading
+        assert action.confirm.body == merge.confirm.body + " " + archive
+        assert action.confirm.label == "Merge & archive"
+        assert action.confirm.destructive is False
+
+
+def test_the_stack_merge_and_archive_confirms_as_a_merge_and_archives_after():
+    action = practions.stack_merge_archive_action(_stack("OPEN", "OPEN"), 1, "episode6/collins")
+    assert practions.confirmation(action, confirm_merges=True) is action.confirm
+    assert practions.confirmation(action, confirm_merges=False) is None
+    assert STACK_MERGE_ARCHIVE in practions.MERGE_LIKE
+    assert STACK_MERGE_ARCHIVE in practions.MERGE_ARCHIVES
+    assert practions.STACK_MERGES == (STACK_MERGE, STACK_MERGE_ARCHIVE)
+    # Not a `gh pr merge`, and not one whose landing place needs saying.
+    assert STACK_MERGE_ARCHIVE not in practions.MERGES
+    assert STACK_MERGE not in practions.MERGE_ARCHIVES
 
 
 def test_a_stack_with_no_base_name_still_asks_a_whole_question():
@@ -1202,6 +1358,26 @@ def test_a_stack_merge_runs_pinned_to_the_urls_repository(stack_gh):
     assert kwargs["timeout"] == 180
     assert "shell" not in kwargs
     assert "GH_REPO" not in os.environ
+
+
+def test_the_archive_merge_is_the_stack_merge_as_far_as_gh_is_concerned(stack_gh):
+    """The archive is the app's, after this came back None: gh is run the
+    very same way, pin, directory, stdin and bound included."""
+    assert perform(STACK_MERGE, _pr()) is None
+    assert perform(STACK_MERGE_ARCHIVE, _pr()) is None
+    (plain_argv, plain), (argv, kwargs) = stack_gh.merges
+    assert argv == plain_argv == ["/usr/bin/gh", "stack", "merge", "55", "--yes", "--squash"]
+    assert kwargs["env"]["GH_REPO"] == plain["env"]["GH_REPO"] == "github.com/episode6/collins"
+    assert kwargs["input"] == "" and kwargs["timeout"] == 180
+    assert stack_gh.cwds == [(True, []), (True, [])]
+    assert not os.path.exists(kwargs["cwd"]) and kwargs["cwd"] != plain["cwd"]
+    assert kwargs["env"]["GIT_CEILING_DIRECTORIES"] == os.path.realpath(os.path.dirname(kwargs["cwd"]))
+    assert "GH_REPO" not in os.environ
+
+
+def test_a_refused_archive_merge_comes_back_as_the_refusal(stack_gh):
+    stack_gh.merge = subprocess.CompletedProcess([], 3, stdout="", stderr=CONFLICT + "\n")
+    assert perform(STACK_MERGE_ARCHIVE, _pr()) == CONFLICT
 
 
 def test_a_stack_merge_names_the_urls_own_host(stack_gh):

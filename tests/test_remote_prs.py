@@ -195,13 +195,19 @@ def test_a_stack_merge_is_waited_for_longer_than_any_other_action(wired, monkeyp
     message, timeout = wired.requests[-1]
     assert timeout == practions.STACK_MERGE_CALL_TIMEOUT_S == 210
     assert message == {"t": "pr.action", "pr": prstatus.to_record(pr), "key": "stack-merge"}
-    for key in (practions.MERGE, practions.AUTO_MERGE, practions.READY, practions.CLOSE,
-                practions.REVIEW, practions.STACK_REBASE, "anything"):
+    # The same merge with the archive behind it is the same run on the
+    # service, and waited for as long.
+    assert remoteprs.perform(practions.STACK_MERGE_ARCHIVE, pr) is None
+    message, timeout = wired.requests[-1]
+    assert timeout == practions.STACK_MERGE_CALL_TIMEOUT_S
+    assert message == {"t": "pr.action", "pr": prstatus.to_record(pr), "key": "stack-merge-archive"}
+    for key in (practions.MERGE, practions.AUTO_MERGE, practions.MERGE_ARCHIVE, practions.READY,
+                practions.CLOSE, practions.REVIEW, practions.STACK_REBASE, "anything"):
         remoteprs.perform(key, pr)
         message, timeout = wired.requests[-1]
         assert timeout is None, key
         assert set(message) == {"t", "pr", "key"} and message["key"] == key
-    assert seen[0] == ("stack-merge", URL1)
+    assert seen[:2] == [("stack-merge", URL1), ("stack-merge-archive", URL1)]
     # The others never ask for a longer wait either.
     remoteprs.comment(pr, "hi")
     remoteprs.invalidate(URL1)

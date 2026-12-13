@@ -73,6 +73,11 @@ actions: "Merge stack" on the header, "Merge up to" and "Rebase stack" in
 the popover (pasted to the right of its node, see `_paste_popover`).
 --pr-stack-confirm presses that popover's "Merge up to" instead, so the
 shot is of the question it asks first (nothing is ever confirmed).
+--pr-stack-hidden is the same stack seen from its upper window, three
+members hidden below the rail (its "+3"), whose question says so.
+--pr-stack-menu opens the header button's right-click instead of a node's
+popover ("Merge stack and archive session" among its rows), and with
+--pr-stack-confirm presses that row for its question.
 """
 
 import argparse
@@ -105,9 +110,16 @@ parser.add_argument("--pr-stack-actions", action="store_true",
                     help="pr-page: --pr-stack with the gh stack extension, a node's popover open")
 parser.add_argument("--pr-stack-confirm", action="store_true",
                     help="pr-page: --pr-stack-actions, its Merge up to pressed: the confirmation")
+parser.add_argument("--pr-stack-hidden", action="store_true",
+                    help="pr-page: --pr-stack with three members hidden below the rail")
+parser.add_argument("--pr-stack-menu", action="store_true",
+                    help="pr-page: --pr-stack-actions, the header button's right-click open in the "
+                         "popover's place (with --pr-stack-confirm, its archive row pressed)")
 args = parser.parse_args()
-if args.pr_stack_confirm:
+if args.pr_stack_confirm or args.pr_stack_menu:
     args.pr_stack_actions = True
+if args.pr_stack_hidden:
+    args.pr_stack = True
 if args.pr_stack_actions:
     args.pr_stack = True
 
@@ -336,8 +348,9 @@ def staged_stack() -> prstack.PrStack | None:
                            title=title, state=state)
         for n, title, state, _checks in STACK_PRS
     )
-    return prstack.PrStack(number=211, base="main", entries=entries, size=len(entries),
-                           extension=args.pr_stack_actions)
+    hidden = 3 if args.pr_stack_hidden else 0
+    return prstack.PrStack(number=211, base="main", entries=entries, size=len(entries) + hidden,
+                           extension=args.pr_stack_actions, hidden_below=hidden)
 
 
 def stage_stack_statuses() -> None:
@@ -548,9 +561,42 @@ def stage(win) -> list[tuple[int, callable]]:
                               if isinstance(w, Gtk.Button) and (w.get_label() or "").startswith("Merge up to"))
                 button.emit("clicked")
 
-            steps.append((2500, open_node_popover))
-            if args.pr_stack_confirm:
-                steps.append((800, press_merge))
+            def open_header_menu() -> None:
+                global popover_shot
+                from collins import practions, prmenu
+
+                # The bar's own _open_menu (rows from its alternates, as a
+                # right-click builds them), without the grab.
+                bar = tab._find_pr_page(PR_URL)._actions
+                button = bar._buttons[practions.STACK_MERGE]
+                popover = prmenu.new_popover(Gtk.PositionType.BOTTOM)
+                popover.set_parent(button)
+                popover.set_autohide(False)
+                rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                for action in bar._alternates:
+                    row = prmenu.action_button(action)
+                    row.connect("clicked", bar._on_alternate, popover, bar._pr, action, button)
+                    rows.append(row)
+                popover.set_child(rows)
+                popover.popup()
+                popover_shot = (button, popover)
+
+            def press_archive() -> None:
+                global popover_shot
+                _button, popover = popover_shot
+                popover_shot = None
+                label = next(w for w in walk_widgets(popover)
+                             if isinstance(w, Gtk.Label) and w.get_label() == "Merge stack and archive session")
+                label.get_ancestor(Gtk.Button).emit("clicked")
+
+            if args.pr_stack_menu:
+                steps.append((2500, open_header_menu))
+                if args.pr_stack_confirm:
+                    steps.append((800, press_archive))
+            else:
+                steps.append((2500, open_node_popover))
+                if args.pr_stack_confirm:
+                    steps.append((800, press_merge))
         return steps
     elif scene == "editor-panel":
         tab = open_tab(win, U1)
