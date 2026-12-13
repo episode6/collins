@@ -475,12 +475,34 @@ def test_mergeable_through_and_merge_span(states, index, mergeable, span):
     assert tuple(e.number for e in prstack.merge_span(stack, index)) == span
 
 
-def test_nothing_merges_through_hidden_members_below():
+@pytest.mark.parametrize("states", [
+    ("OPEN", "OPEN", "OPEN"),
+    ("MERGED", "OPEN", "OPEN"),
+    ("MERGED", "MERGED", "OPEN"),
+    ("OPEN", "DRAFT", "OPEN"),
+    ("CLOSED", "OPEN", "OPEN"),
+    ("OPEN", "OPEN", "DRAFT"),
+    ("MERGED", "MERGED", "MERGED"),
+])
+def test_members_hidden_below_change_neither_answer(states):
+    """What sits below the kept entries cannot be seen, so it is not judged:
+    the kept ones answer as they would with nothing hidden, and the span
+    lists the kept open ones and no more (`hidden_below` is what says the
+    merge reaches further)."""
+    stack = _stack(*states)
+    hidden = PrStack(stack.number, stack.base, stack.entries, stack.size + 3, True, hidden_below=3)
+    for index in range(len(states)):
+        assert prstack.mergeable_through(hidden, index) is prstack.mergeable_through(stack, index)
+        assert prstack.merge_span(hidden, index) == prstack.merge_span(stack, index)
+    assert all(e.state == "OPEN" for e in prstack.merge_span(hidden, 2))
+
+
+def test_a_stack_seen_from_its_upper_window_merges_through():
     stack = _stack("OPEN", "OPEN", "OPEN")
-    assert prstack.mergeable_through(stack, 2) is True
     hidden = PrStack(stack.number, stack.base, stack.entries, stack.size + 1, True, hidden_below=1)
-    assert prstack.mergeable_through(hidden, 2) is False
-    assert prstack.mergeable_through(hidden, 0) is False
+    assert prstack.mergeable_through(hidden, 2) is True
+    assert prstack.mergeable_through(hidden, 0) is True
+    assert len(prstack.merge_span(hidden, 2)) == 3  # the kept ones: one more may land
 
 
 @pytest.mark.parametrize("index", [-1, 3, 99])

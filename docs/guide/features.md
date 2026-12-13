@@ -354,13 +354,20 @@ Enter opens, Esc closes.
   it, the page's own button reads **Merge stack** instead of *Merge*: a
   plain merge there would land the PR in the branch below it, not in the
   base. The plain merge and auto-merge stay one right-click away, each
-  saying which branch it lands in. A stack
+  saying which branch it lands in, and *Merge and archive session* there
+  becomes **Merge stack and archive session**: the stack merge, then the
+  session archived once it has landed (a refused merge archives
+  nothing). A stack
   merge asks first, naming the pull requests it lands (until *Confirm
   before merging* is off), and is offered only where it could run: not
-  past a draft or a closed PR, and not for a stack with members the rail
-  doesn't show below its bottom node. GitHub applies branch protection
+  past a draft or a closed PR the rail shows. A stack with members the
+  rail doesn't show below its bottom node (the lower **+N**) merges the
+  same way; the question then names the PRs it can, and says how many
+  more sit below them, whichever of those are still open landing too.
+  GitHub applies branch protection
   when the merge runs, so a refusal (a conflict lower in the stack, a
-  required check) comes back in a dialog in GitHub's own words and
+  required check, a draft among the PRs the rail doesn't show) comes
+  back in a dialog in GitHub's own words and
   nothing is merged; the page re-reads the stack either way. The merge
   needs no checkout of the repository. Without the extension the popover
   says so and the page's button is the one every other PR gets.

@@ -177,6 +177,7 @@ _ACTION_ICONS = {
     practions.READY_MERGE: ("git-merge-symbolic", "pr-merged"),
     practions.READY_AUTO_MERGE: ("git-merge-symbolic", "pr-merged"),
     practions.READY_MERGE_ARCHIVE: ("archive-symbolic", None),
+    practions.STACK_MERGE_ARCHIVE: ("archive-symbolic", None),
     practions.CLOSE: ("git-pull-request-closed-symbolic", "pr-closed"),
     practions.REBASE: ("agent-claude-symbolic", None),
     practions.REVIEW: ("agent-claude-symbolic", None),

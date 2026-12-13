@@ -435,10 +435,11 @@ DEFAULT_SETTINGS = {
     "dock_attachments_when_room": True,
     # Whether merging a pull request asks first (see practions.confirmation).
     # On: Merge, Merge when checks pass, Merge and archive and a stack's
-    # Merge stack / Merge up to (practions.MERGE_LIKE) each put up their
-    # dialog, as they always have. Off: the click merges. Only the
-    # merges — closing a pull request unmerged still asks, since that is the
-    # one PR action that throws the work away rather than landing it.
+    # Merge stack / Merge up to / Merge stack and archive
+    # (practions.MERGE_LIKE) each put up their dialog, as they always
+    # have. Off: the click merges. Only the merges — closing a pull
+    # request unmerged still asks, since that is the one PR action that
+    # throws the work away rather than landing it.
     "confirm_merges": True,
     # The git page (gitpage.py), Preferences → Git, read through
     # gitloads.Options.from_settings: the diff view's layout (the header

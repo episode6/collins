@@ -110,7 +110,10 @@ CHECK_SECONDS = {
     "check_auto_delete.py": 5.2,
     "check_clone_repo.py": 5.2,
     "check_composer_draft.py": 4.5,
-    "check_pr_stack_rail.py": 4.0,
+    # Not yet timed on CI since the stack's actions were added to it: 23 s
+    # on a dev box under the headless shell (one app, some forty landings,
+    # six merges asked and answered by the service's stub).
+    "check_pr_stack_rail.py": 23.0,
     "check_icon_dialog_none.py": 3.8,
     "check_panel_resize_save.py": 3.8,
     "check_pr_page_focus.py": 3.2,

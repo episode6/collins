@@ -303,15 +303,17 @@ def index_of(stack: PrStack, url: str) -> int:
 
 
 def mergeable_through(stack: PrStack, index: int) -> bool:
-    """Whether a stack merge up to and including entry *index* could run.
+    """Whether a stack merge up to and including entry *index* could run,
+    as far as the kept entries say.
 
-    The entry itself is open and nothing below it is a draft or closed (the
-    extension merges all or nothing, and only open, non-draft PRs). Never
-    when members below the kept entries are hidden (`PrStack.hidden_below`):
-    what they are cannot be seen, so neither the answer nor `merge_span`
-    could be told true.
+    The entry itself is open and nothing below it among the kept entries is
+    a draft or closed (the extension merges all or nothing, and only open,
+    non-draft PRs). Members hidden below the kept entries
+    (`PrStack.hidden_below`) are not this function's to judge: what they are
+    cannot be seen, so a draft or a closed one there is the extension's
+    refusal when the merge runs, as a conflict lower in the span is.
     """
-    if not 0 <= index < len(stack.entries) or stack.hidden_below > 0:
+    if not 0 <= index < len(stack.entries):
         return False
     if stack.entries[index].state != "OPEN":
         return False
@@ -319,7 +321,15 @@ def mergeable_through(stack: PrStack, index: int) -> bool:
 
 
 def merge_span(stack: PrStack, index: int) -> tuple[StackEntry, ...]:
-    """The PRs a stack merge up to entry *index* would merge: its open ones."""
+    """The PRs among the kept entries that a stack merge up to entry *index*
+    would merge: its open ones.
+
+    The whole of what the merge lands only when `stack.hidden_below` is 0.
+    With members hidden below, the merge also lands whichever of those are
+    still open, and nothing here can name or count them: whoever states the
+    merge's reach reads `hidden_below` beside this (see
+    practions.stack_merge_action).
+    """
     if not 0 <= index < len(stack.entries):
         return ()
     return tuple(e for e in stack.entries[: index + 1] if e.state == "OPEN")

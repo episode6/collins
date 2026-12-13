@@ -59,8 +59,11 @@ open pull request of the stack up to a chosen one in a single all-or-nothing
 `gh stack merge`: the rail's popovers offer it per node, and it takes the
 page's own button over where an open pull request sits below the page's (a
 plain merge there would land the page's PR in the branch under it, not in the
-base). STACK_REBASE is a prompt like REBASE: rebasing rewrites local branches
-and can stop on a conflict, which is the session's work.
+base). Behind that button the merge-and-archive is the stack's too
+(STACK_MERGE_ARCHIVE: the stack merge, then the session archived once it has
+landed), in place of the plain one. STACK_REBASE is a prompt like REBASE:
+rebasing rewrites local branches and can stop on a conflict, which is the
+session's work.
 
 Every call out is `gh`, off the main thread, and reports back as "worked" or a
 sentence explaining why not (see prstatus.gh_run) — nothing here raises at the
@@ -125,6 +128,11 @@ FIX_ALL = "fix-all"
 # prompt, like REBASE.
 STACK_MERGE = "stack-merge"
 STACK_REBASE = "stack-rebase"
+# The stack merge with the session that opened the PR archived behind it:
+# MERGE_ARCHIVE's twin for a stacked pull request, and like it alternates
+# only (the right-click of a "Merge stack" button), the same `gh stack merge`
+# as far as GitHub is concerned, the archive the app's and after it.
+STACK_MERGE_ARCHIVE = "stack-merge-archive"
 
 # What the prompt-sending actions type into the session. Read by the agent
 # CLI, not by a person, so they stay in English (and untranslated) whatever the
@@ -239,12 +247,17 @@ MERGES = (
 )
 # The subset that starts with `gh pr ready` — what `perform` dispatches on.
 READY_MERGES = (READY_MERGE, READY_AUTO_MERGE, READY_MERGE_ARCHIVE)
-# The subset the app archives a session after, once the merge has landed
-# (see prview._ActionBar._landed).
-MERGE_ARCHIVES = (MERGE_ARCHIVE, READY_MERGE_ARCHIVE)
-# Everything that confirms as a merge and wears the merge green: the above
-# and the stack's. MERGES stays what `perform` runs through `gh pr merge`.
-MERGE_LIKE = (*MERGES, STACK_MERGE)
+# What `perform` runs through `gh stack merge` instead: the stack's merge,
+# and the same with the archive behind it.
+STACK_MERGES = (STACK_MERGE, STACK_MERGE_ARCHIVE)
+# What the app archives a session after, once the merge has landed (see
+# prview._ActionBar._landed): of either kind.
+MERGE_ARCHIVES = (MERGE_ARCHIVE, READY_MERGE_ARCHIVE, STACK_MERGE_ARCHIVE)
+# Everything that confirms as a merge and wears the merge green: the plain
+# ones and the stack's. MERGES stays what `perform` runs through
+# `gh pr merge`, and what a stacked page says the landing place of
+# (`_lands_below`).
+MERGE_LIKE = (*MERGES, *STACK_MERGES)
 # The CSS class a merge's confirmation dialog wears, which paints its
 # confirming button in the same GitHub green the button that opened it is drawn
 # in (see app.py's _SCHEME_CSS). Named here, beside the keys that ask for it, so
@@ -413,16 +426,25 @@ def _stack_takes_the_button(stack: prstack.PrStack, index: int) -> bool:
 
     The extension is there to run it, the merge up to here could run
     (`prstack.mergeable_through`: this entry open, no draft or closed one
-    below it, nothing hidden below the rail), and at least one pull request
-    below is still open. With only merged ones below, this PR is the bottom
-    of what is left and the plain merge is the right one: GitHub has
-    retargeted it to the base.
+    among the entries below it), and at least one pull request below is
+    still open. With only merged ones below, this PR is the bottom of what
+    is left and the plain merge is the right one: GitHub has retargeted it
+    to the base.
+
+    Members hidden below the rail (`PrStack.hidden_below`) count as "may be
+    open", whatever the shown entries below say: the page cannot see them,
+    the stack merge is right whether or not one is open (with none, it
+    lands this PR's span in the base, as the plain merge would), and the
+    plain merge is right only if none is.
     """
     return (
         stack.extension
         and index >= 0
         and prstack.mergeable_through(stack, index)
-        and any(entry.state == "OPEN" for entry in stack.entries[:index])
+        and (
+            stack.hidden_below > 0
+            or any(entry.state == "OPEN" for entry in stack.entries[:index])
+        )
     )
 
 
@@ -484,7 +506,12 @@ def alternate_actions(
     `header_actions` takes them), what the button would have said without a
     stack leads the list: the plain merge, auto-merge or the way out of it,
     one right-click away. The rest is worked out from that plain button, as
-    for a PR in no stack. Every merge in that list says where it lands
+    for a PR in no stack, but for the archive: there "Merge and archive
+    session" is the stack's (`stack_merge_archive_action`), in the plain
+    one's place and never beside it, since the plain one would archive the
+    session on a merge into the branch below. It is offered whatever the
+    page's own checks say: the stack merge on the button is itself a merge
+    that happens now. Every plain merge in that list says where it lands
     (`_lands_below`): beside a button reading "Merge stack", a "Merge" that
     named no destination would read as the same merge without the stack.
     """
@@ -498,9 +525,15 @@ def alternate_actions(
         actions.extend(plain)
     if DISABLE_AUTO_MERGE in keys:
         actions.append(merge_action(pr, auto=False))
-    # Beside either merge-now: the button's own when the checks are green, or
-    # the alternate just added when GitHub is holding the PR instead.
-    if can_archive and (keys & {MERGE, DISABLE_AUTO_MERGE}):
+    if stacked:
+        # The archive behind a "Merge stack" button follows that button's
+        # merge, not the plain one's.
+        if can_archive:
+            actions.append(stack_merge_archive_action(stack, index, pr.repository or ""))
+    elif can_archive and (keys & {MERGE, DISABLE_AUTO_MERGE}):
+        # Beside either merge-now: the button's own when the checks are
+        # green, or the alternate just added when GitHub is holding the PR
+        # instead.
         actions.append(merge_archive_action(pr))
     if READY in keys and not pr.conflicting:
         green = checks_green(pr)
@@ -522,25 +555,40 @@ def _lands_below(action: Action, stack: prstack.PrStack, index: int) -> Action:
     and its question say so, naming the one below; anything that is not a
     merge is returned as it is.
 
-    The pull request below is the nearest open one: `header_actions` only
-    hands the button over where everything below is open or merged, and
-    GitHub retargets a PR past the merged ones under it.
+    The pull request below is the nearest open one among the stack's
+    entries: `header_actions` only hands the button over where everything
+    shown below is open or merged, and GitHub retargets a PR past the
+    merged ones under it. Where none of them is open, the button was handed
+    over for the members hidden below the rail (`PrStack.hidden_below`),
+    one of which may be: the words then say "may", and name no number.
     """
+    if action.key not in MERGES:
+        return action
     below = next(
         (entry for entry in reversed(stack.entries[:index]) if entry.state == "OPEN"), None
     )
-    if action.key not in MERGES or below is None:
-        return action
     base = stack.base or _("the base branch")
-    tooltip = _("Lands in the branch of #{number} below it, not in {base}").format(
-        number=below.number, base=base
-    )
-    confirm = action.confirm
-    if confirm is not None:
+    if below is not None:
+        tooltip = _("Lands in the branch of #{number} below it, not in {base}").format(
+            number=below.number, base=base
+        )
         note = _(
             "This pull request is stacked on #{number}: this merges it into "
             "that pull request's branch, not into {base}."
         ).format(number=below.number, base=base)
+    elif stack.hidden_below > 0:
+        tooltip = _(
+            "May land in the branch of a pull request below it, not in {base}"
+        ).format(base=base)
+        note = _(
+            "This stack reaches further down than this page shows: if a pull "
+            "request below this one is still open, this merges into that pull "
+            "request's branch, not into {base}."
+        ).format(base=base)
+    else:
+        return action
+    confirm = action.confirm
+    if confirm is not None:
         confirm = replace(confirm, body=f"{note} {confirm.body}")
     return replace(action, tooltip=f"{action.tooltip}\n{tooltip}", confirm=confirm)
 
@@ -615,38 +663,139 @@ def rebase_action(pr: PullRequest, prompt_block: str = "") -> Action:
 def stack_merge_action(stack: prstack.PrStack, index: int, repository: str) -> Action:
     """Merge *stack* up to and including its entry *index*, all or nothing.
 
-    Build it only where `prstack.mergeable_through(stack, index)` is True:
-    that is what makes `prstack.merge_span` the whole of what the merge
-    lands, and the question below names exactly those pull requests. It asks
-    like the merges do, and stops asking with them (`confirmation` reads
-    MERGE_LIKE). A span of one gets a heading of its own, there being no
-    plural form to pick here.
+    Build it only where `prstack.mergeable_through(stack, index)` is True.
+    It asks like the merges do, and stops asking with them (`confirmation`
+    reads MERGE_LIKE), and the question says what the merge lands
+    (`_stack_merge_heading`, `_stack_merge_body`): the pull requests of
+    `prstack.merge_span` by number, and, where members of the stack sit
+    below the ones the page was given, that more may land and how many
+    there are.
 
     The pull request the merge is asked *for* is not carried: whoever runs
     the action hands `perform` the entry's PullRequest, as for every other
     action. *repository* is ``owner/name``, for the tooltip's slug.
     """
-    entry = stack.entries[index]
-    span = prstack.merge_span(stack, index)
-    base = stack.base or _("the base branch")
-    slug = f"{repository}#{entry.number}" if repository else f"#{entry.number}"
-    if len(span) == 1:
-        heading = _("Merge #{number} into {base}?").format(number=span[0].number, base=base)
-    else:
-        heading = _("Merge {n} pull requests?").format(n=len(span))
     return Action(
         STACK_MERGE,
         _("Merge stack"),
-        _("Merge the stack up to {slug} into {base}").format(slug=slug, base=base),
+        _("Merge the stack up to {slug} into {base}").format(
+            slug=_stack_slug(stack, index, repository), base=_stack_base(stack)
+        ),
         Confirm(
-            heading,
-            _(
-                "Merges {numbers} into {base} in one all-or-nothing operation, "
-                "using the repository's merge method. GitHub applies branch "
-                "protection when the merge runs."
-            ).format(numbers=", ".join(f"#{e.number}" for e in span), base=base),
+            _stack_merge_heading(stack, index, archive=False),
+            _stack_merge_body(stack, index),
             _("Merge"),
         ),
+    )
+
+
+def stack_merge_archive_action(
+    stack: prstack.PrStack, index: int, repository: str
+) -> Action:
+    """`stack_merge_action`, then archive the session that opened the PR.
+
+    What "Merge and archive session" is behind a "Merge stack" button (see
+    `alternate_actions`): the same `gh stack merge` and the same question,
+    with the archive said in it. The halves keep `merge_archive_action`'s
+    order and its rule: `perform` only merges, and the archive is the app's,
+    run once that has come back without an error. A stack merge GitHub
+    refused (a conflict, a draft below, branch protection) merged nothing
+    and archives nothing.
+    """
+    return Action(
+        STACK_MERGE_ARCHIVE,
+        _("Merge stack and archive session"),
+        _("Merge the stack up to {slug} into {base}, then archive this session").format(
+            slug=_stack_slug(stack, index, repository), base=_stack_base(stack)
+        ),
+        Confirm(
+            _stack_merge_heading(stack, index, archive=True),
+            _stack_merge_body(stack, index)
+            + " "
+            + _(
+                "The session is archived once the merge lands — you can bring it "
+                "back with Undo, or from “Show archived”."
+            ),
+            _("Merge & archive"),
+        ),
+        short=_("Merge & archive"),
+    )
+
+
+def _stack_base(stack: prstack.PrStack) -> str:
+    return stack.base or _("the base branch")
+
+
+def _stack_slug(stack: prstack.PrStack, index: int, repository: str) -> str:
+    number = stack.entries[index].number
+    return f"{repository}#{number}" if repository else f"#{number}"
+
+
+def _stack_merge_heading(stack: prstack.PrStack, index: int, archive: bool) -> str:
+    """A stack merge's question, in a line. It counts the pull requests only
+    where the page can: with members hidden below the ones it was given,
+    how many land is GitHub's to know, and the heading names where the
+    merge stops instead. A span of one gets a heading of its own, there
+    being no plural form to pick here."""
+    span = prstack.merge_span(stack, index)
+    if stack.hidden_below > 0:
+        heading = (
+            _("Merge the stack up to #{number} and archive this session?")
+            if archive
+            else _("Merge the stack up to #{number}?")
+        )
+        return heading.format(number=stack.entries[index].number)
+    if len(span) == 1:
+        heading = (
+            _("Merge #{number} into {base} and archive this session?")
+            if archive
+            else _("Merge #{number} into {base}?")
+        )
+        return heading.format(number=span[0].number, base=_stack_base(stack))
+    heading = (
+        _("Merge {n} pull requests and archive this session?")
+        if archive
+        else _("Merge {n} pull requests?")
+    )
+    return heading.format(n=len(span))
+
+
+def _stack_merge_body(stack: prstack.PrStack, index: int) -> str:
+    """What a stack merge up to entry *index* lands, for its question.
+
+    `prstack.merge_span` by number: the whole of it when the page was given
+    the stack down to its bottom. When it was not (`hidden_below`), the
+    merge also lands whichever of the members below are still open, and
+    the page knows neither their numbers nor their states: the sentence
+    widens to "every open pull request lower in the stack", and a second
+    one says how many sit there, claiming nothing else about them (they
+    may all be merged already). One string per count, there being no
+    plural forms here.
+    """
+    numbers = ", ".join(f"#{entry.number}" for entry in prstack.merge_span(stack, index))
+    base = _stack_base(stack)
+    if stack.hidden_below <= 0:
+        return _(
+            "Merges {numbers} into {base} in one all-or-nothing operation, "
+            "using the repository's merge method. GitHub applies branch "
+            "protection when the merge runs."
+        ).format(numbers=numbers, base=base)
+    if stack.hidden_below == 1:
+        more = _("1 more pull request sits below the ones this page shows; it cannot name it.")
+    else:
+        more = _(
+            "{n} more pull requests sit below the ones this page shows; it cannot name them."
+        ).format(n=stack.hidden_below)
+    return " ".join(
+        (
+            _(
+                "Merges {numbers} and every open pull request lower in the stack "
+                "into {base} in one all-or-nothing operation, using the "
+                "repository's merge method."
+            ).format(numbers=numbers, base=base),
+            more,
+            _("GitHub applies branch protection when the merge runs."),
+        )
     )
 
 
@@ -924,7 +1073,10 @@ def perform(key: str, pr: PullRequest) -> str | None:
         return _run(["pr", "close", pr.url])
     if key == REVIEW:
         return _run(["pr", "comment", pr.url, "--body", REVIEW_COMMENT])
-    if key == STACK_MERGE:
+    if key in STACK_MERGES:
+        # The archive-merge is the stack merge as far as GitHub is
+        # concerned, as above: the archive is the app's, and only happens
+        # if this returns None.
         return _stack_merge(pr.url, repository)
     return _("Collins doesn't know how to do that.")  # unreachable; never a crash
 
