@@ -110,6 +110,7 @@ CHECK_SECONDS = {
     "check_auto_delete.py": 5.2,
     "check_clone_repo.py": 5.2,
     "check_composer_draft.py": 4.5,
+    "check_pr_stack_rail.py": 4.0,
     "check_icon_dialog_none.py": 3.8,
     "check_panel_resize_save.py": 3.8,
     "check_pr_page_focus.py": 3.2,

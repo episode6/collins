@@ -83,6 +83,9 @@ run_scene() {
     composer)       shoot composer "$IMG/composer.png" --size 1280x860 ;;
     pr-page)        shoot pr-page "$IMG/pr-page.png" --size 1700x950 \
                       --set page_panel_size_right=700 --settle-ms 6000 ;;
+    # The same page with the PR in a GitHub stack: the rail down its edge.
+    pr-stack-rail)  shoot pr-page "$IMG/pr-stack-rail.png" --size 1700x950 \
+                      --set page_panel_size_right=700 --settle-ms 6000 --pr-stack ;;
     editor-panel)   shoot editor-panel "$IMG/editor-panel.png" --size 1600x950 \
                       --set editor_width=620 ;;
     notifications)  shoot notifications "$IMG/notifications.png" --size 1280x860 --settle-ms 4000 ;;
@@ -116,7 +119,7 @@ run_scene() {
 # a Draft row in every scene shot after it.
 SCENES=("$@")
 for s in main-window hero quick-switcher session-details mcp-servers preferences \
-         terminal-panel composer pr-page editor-panel attachments-panel git-page \
+         terminal-panel composer pr-page pr-stack-rail editor-panel attachments-panel git-page \
          git-page-notes notifications notification-card connect-dialog sized-for path-picker server-switcher welcome welcome-cli new-chat; do
   run_scene "$s"
 done

@@ -74,6 +74,13 @@ lesson, thread-sized. `reveal_unresolved` is the unresolved badge's deep
 link: the Conversation view fronted and scrolled to the first unresolved
 thread, deferred until the first fetch when the page is fresh.
 
+A pull request that is in a GitHub stack shows the stack down the page's
+left edge, beside both views (`prstackrail.StackRail`, fed from the
+detail's `stack` by `_sync_stack`): a node per PR wearing its mark, a click
+on a neighbour opening that PR's own page beside the session, a
+right-click a popover with its title and links. A PR in no stack shows no
+rail, and a fetch that could not say keeps whatever the rail showed.
+
 Bylines lead with the author's picture (see avatars), the description folds
 past a few lines behind "Show more", and the page's reading text renders at
 the ``pr_font_scale`` setting's size — buttons and menus excepted — via one
@@ -120,6 +127,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -146,6 +154,8 @@ from . import (  # noqa: E402
     prdiff,
     prfileimages,
     prmenu,
+    prstack,
+    prstackrail,
     remoteprs,
 )
 from .copylabel import (  # noqa: E402
@@ -163,7 +173,7 @@ from .formatting import (  # noqa: E402
     split_body,
 )
 from .i18n import _, ngettext  # noqa: E402
-from .prstatus import PullRequest, known  # noqa: E402
+from .prstatus import PullRequest, describe, known  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -514,14 +524,23 @@ class PrViewPage(Adw.Bin):
         switcher_row.set_center_widget(switcher)
         switcher_row.set_end_widget(self._actions)
 
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         column.append(self._banner)  # above the stack: it speaks for both views
         column.append(self._stack)
+
+        # -- the stack the PR is in -------------------------------------------
+        # Down the left edge, beside both views and under the header: shown
+        # only once a fetch says the PR is in a stack (see _sync_stack).
+        self._rail = prstackrail.StackRail(self._open_stack_entry, self._stack_popover)
+        self._rail.set_visible(False)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        row.append(self._rail)
+        row.append(column)
 
         view = Adw.ToolbarView()
         view.add_top_bar(header)
         view.add_top_bar(switcher_row)
-        view.set_content(column)
+        view.set_content(row)
         self.set_child(view)
 
         self._show_loading()
@@ -767,6 +786,7 @@ class PrViewPage(Adw.Bin):
         self._sync_header()
         self._sync_conversation()
         self._sync_files()
+        self._sync_stack()
         self.emit("title-changed")
         if self._pending_reveal:
             # The deep link arrived before the page had anything to land on.
@@ -1352,9 +1372,109 @@ class PrViewPage(Adw.Bin):
         account would be asking the same question twice. The page must be on
         screen to bother; an unmapped one re-reads when it is next shown.
         """
+        if self._rail.get_visible() and self._rail_shows(url):
+            # A neighbour's status moved: its node's mark follows, from the
+            # cache alone (the fetch → absorb → hub loop rule).
+            self._rail.sync()
         if url != self.pr_url or self._fetching or not self.get_mapped():
             return
         self._fetch(force=True)
+
+    # -- the stack rail -------------------------------------------------------
+
+    def _rail_shows(self, url: str) -> bool:
+        stack = self._rail.stack
+        return stack is not None and any(entry.url == url for entry in stack.entries)
+
+    def _sync_stack(self) -> None:
+        """Show the stack the landed detail says the PR is in.
+
+        An unanswered question (`stack_known` False: no gh, a GitHub without
+        stacks, an older service) leaves the rail as it is: stale beats
+        blank, and "couldn't ask" is not "in no stack". A known absence
+        hides it.
+        """
+        detail = self._detail
+        if detail is None or not detail.stack_known:
+            return
+        if detail.stack is None:
+            self._rail.set_visible(False)
+            self._rail.load(None, self.pr_url, self._pr.repository)
+            return
+        self._rail.load(detail.stack, self.pr_url, self._pr.repository)
+        self._rail.set_visible(True)
+
+    def _stack_entry_pr(self, entry: prstack.StackEntry) -> PullRequest:
+        """*entry* as the status cache knows it, the stack's own state kept
+        where the cache has none (as the rail draws it)."""
+        pr = known(prstack.entry_pr(entry, self._pr.repository or ""))
+        return pr if pr.state is not None else replace(pr, state=entry.state)
+
+    def _open_stack_entry(self, entry: prstack.StackEntry) -> None:
+        """Open a neighbour's own page beside the session — a beat later:
+        the click that asks is a page's in the same dock, and dock surgery
+        from inside a handler there is what the dock's rule defers.
+        `view_pr` is None where the host shows no page; the click does
+        nothing then."""
+        view = self._host_factory().view_pr
+        if view is None:
+            return
+        pr = self._stack_entry_pr(entry)
+
+        def open_page() -> bool:
+            view(pr)
+            return GLib.SOURCE_REMOVE
+
+        GLib.timeout_add(0, open_page)
+
+    def _stack_popover(self, entry: prstack.StackEntry, _index: int) -> Gtk.Popover:
+        """A node's popover: the PR's title and status, and the ways to
+        open it (its page here, unless it is this page; GitHub)."""
+        pr = self._stack_entry_pr(entry)
+        popover = Gtk.Popover()
+        popover.set_has_arrow(False)
+        popover.add_css_class("pr-stack-popover")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        box.set_margin_start(6)
+        box.set_margin_end(6)
+        # Plain text throughout: a title is the repository's words.
+        title = Gtk.Label(label=pr.title or entry.title or _("Pull request"), xalign=0.0)
+        title.add_css_class("heading")
+        title.set_wrap(True)
+        title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        title.set_max_width_chars(34)
+        box.append(title)
+        line = Gtk.Label(label=f"{pr.slug} · {describe(pr)}", xalign=0.0)
+        line.add_css_class("dim-label")
+        line.add_css_class("caption")
+        line.set_wrap(True)
+        line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        line.set_max_width_chars(34)
+        box.append(line)
+        own = entry.url == self.pr_url
+        open_btn = Gtk.Button(label=_("Open"))
+        open_btn.add_css_class("flat")
+        open_btn.set_visible(not own)
+
+        def on_open(_button: Gtk.Button) -> None:
+            popover.popdown()
+            self._open_stack_entry(entry)
+
+        open_btn.connect("clicked", on_open)
+        box.append(open_btn)
+        github_btn = Gtk.Button(label=_("Open on GitHub"))
+        github_btn.add_css_class("flat")
+
+        def on_github(button: Gtk.Button) -> None:
+            open_uri(button, entry.url)
+            popover.popdown()
+
+        github_btn.connect("clicked", on_github)
+        box.append(github_btn)
+        popover.set_child(box)
+        return popover
 
 
 # The keyed-children patching (`_Slots.plan` / `_Plan.commit`) grew up here and

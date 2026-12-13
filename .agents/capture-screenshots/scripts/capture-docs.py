@@ -63,7 +63,10 @@ pr-page scene's description, for a PR's before/after shots of body rendering,
 --pr-expand presses its Show more first, --pr-copy right-click-copies its
 first code block just before the shot, so the "Copied" pill is in it, and
 --pr-files shows the Files view instead, two lines selected and a note
-landed on them through the diff's own doors.
+landed on them through the diff's own doors. --pr-stack puts the PR in the
+middle of a five-PR stack (one merged below it, one draft on top, the
+neighbours' statuses staged in the window's cache), so the page shows the
+stack rail down its left edge (the docs' pr-stack-rail.png).
 """
 
 import argparse
@@ -90,6 +93,8 @@ parser.add_argument("--pr-copy", action="store_true",
                     help="pr-page: right-click-copy the description's first code block before the shot")
 parser.add_argument("--pr-files", action="store_true",
                     help="pr-page: the Files view, with a line selection and a note on it")
+parser.add_argument("--pr-stack", action="store_true",
+                    help="pr-page: the PR in a five-PR GitHub stack, so the page shows its stack rail")
 args = parser.parse_args()
 
 SCENES = (
@@ -205,7 +210,7 @@ shutil.which = lambda cmd, *a, **k: (
     "claude" if cmd == "claude" else _orig_which(cmd, *a, **k)
 )
 
-from collins import dialogs, i18n, notifycenter, prdetail, remotecli, trust  # noqa: E402
+from collins import dialogs, i18n, notifycenter, prdetail, prstack, prstatus, remotecli, trust  # noqa: E402
 from collins.prstatus import PullRequest  # noqa: E402
 
 U1 = "11111111-1111-4111-8111-111111111111"
@@ -294,8 +299,39 @@ def staged_detail(_url: str) -> prdetail.PullRequestDetail:
         base_ref="main", head_ref="fix/spinner-flake", base_oid="a" * 40, head_oid="b" * 40,
         head_repository="episode6/alpha-widgets", additions=48, deletions=17, changed_files=2,
         labels=("bug",), checks=checks, timeline=(review,), files=files, threads=(),
-        viewer_is_author=True,
+        viewer_is_author=True, stack=staged_stack(), stack_known=args.pr_stack,
     )
+
+
+# --pr-stack: PR 214 in the middle of a stack, bottom first, and what the
+# window's status cache says of each neighbour (the rail's marks).
+STACK_PRS = (
+    (212, "Extract the dashboard's animation tokens", "MERGED", None),
+    (213, "Move the spinner onto the tokens", "OPEN", {"passed": 3, "failed": 0, "pending": 0}),
+    (214, "Fix the flaky spinner animation on the dashboard", "OPEN", None),
+    (215, "Add a reduced-motion variant of the spinner", "OPEN", {"passed": 1, "failed": 0, "pending": 2}),
+    (216, "Document the dashboard's motion settings", "DRAFT", None),
+)
+
+
+def staged_stack() -> prstack.PrStack | None:
+    if not args.pr_stack:
+        return None
+    entries = tuple(
+        prstack.StackEntry(number=n, url=f"https://github.com/episode6/alpha-widgets/pull/{n}",
+                           title=title, state=state)
+        for n, title, state, _checks in STACK_PRS
+    )
+    return prstack.PrStack(number=211, base="main", entries=entries, size=len(entries),
+                           extension=False)
+
+
+def stage_stack_statuses() -> None:
+    for n, title, state, checks in STACK_PRS:
+        if checks is not None and n != 214:
+            prstatus.absorb_entry(f"https://github.com/episode6/alpha-widgets/pull/{n}", {
+                "state": state, "checks": checks, "title": title, "mergeable": "MERGEABLE",
+            })
 
 
 if args.scene == "pr-page":
@@ -425,6 +461,8 @@ def stage(win) -> list[tuple[int, callable]]:
         return [(1500, tab.open_composer), (700, lambda: tab._composer.set_text(COMPOSER_TEXT))]
     elif scene == "pr-page":
         tab = open_tab(win, U1)
+        if args.pr_stack:
+            stage_stack_statuses()
         steps = [(1500, lambda: tab.open_pr_page_url(PR_URL))]
         if args.pr_expand:
             steps.append((2000, lambda: tab._find_pr_page(PR_URL)._description_fold.set_expanded(True)))
