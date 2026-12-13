@@ -1,0 +1,401 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""The GitHub stack a pull request is in, read over plain GraphQL.
+
+A stack (``gh stack``, GitHub's stacked pull requests) is a chain of PRs, each
+based on the branch of the one below it, the bottom one on a base branch such
+as ``main``. GitHub's GraphQL schema answers which stack a PR is in
+(``PullRequest.stack``) with no extension installed, so reading one costs a
+single ``gh api graphql`` call; only acting on one (merging, rebasing) needs
+the ``gh stack`` extension, which is why a stack also carries whether that is
+installed on the service's machine.
+
+`fetch` is the service's read (one call, worker threads only) and answers a
+three-way question: ``(True, stack)``, ``(True, None)`` when GitHub said the PR
+is in no stack, and ``(False, None)`` when the question could not be answered
+at all (no gh, offline, a GitHub that has no such field). The page keeps what
+it shows on the last of these: an unanswered question is not "no stack".
+
+Everything in a reply is repository content, i.e. untrusted: an entry is kept
+only when it is a PR of the page's own repository on the page's own host, its
+title is bounded, its state is one of four words, and the list is capped
+(`MAX_ENTRIES`) around the page's own PR. `from_record` holds a record that
+crossed the wire to the same gates, being the client's only defence against a
+server it did not write.
+
+GTK-free on purpose, like prstatus and prdetail: the rail (a widget) reads
+these records and never fetches.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+
+from . import prstatus
+from .prstatus import PullRequest
+
+log = logging.getLogger(__name__)
+
+# Entries kept per stack. GitHub's own cap on a stack's size is unknown; the
+# query asks for 100, and the rail shows the rest as a "+N".
+MAX_ENTRIES = 50
+
+# What a stack's `size` may claim at most, so a hostile reply can't put an
+# absurd count in a label.
+_MAX_SIZE = 10_000
+
+# A PR number GitHub could plausibly have minted.
+_MAX_NUMBER = 10**9
+
+# A base branch name worth showing: git's own limit is longer, a label's isn't.
+_MAX_BASE = 255
+
+_STATES = frozenset({"OPEN", "DRAFT", "MERGED", "CLOSED"})
+_GRAPHQL_STATES = frozenset({"OPEN", "MERGED", "CLOSED"})
+
+# How long a "gh stack isn't installed" answer stands before it is asked again.
+_EXTENSION_RETRY_S = 60.0
+
+# Deliberately no mergeability: a merged entry reports CONFLICTING, and the
+# rail's marks come from the status cache instead. Variables rather than
+# string-building, as for prdetail's thread query.
+_QUERY = """\
+query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      stack{
+        number baseRefName size
+        entries(first:100){
+          nodes{ position pullRequest{ number title url state isDraft } }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+@dataclass(frozen=True)
+class StackEntry:
+    """One pull request of a stack."""
+
+    number: int
+    url: str
+    title: str  # "" when GitHub named none
+    state: str  # OPEN / DRAFT / MERGED / CLOSED
+
+
+@dataclass(frozen=True)
+class PrStack:
+    """The stack a page's PR is in, as far as the page needs it."""
+
+    number: int  # the stack's number in its repository
+    base: str  # the branch the stack merges into; "" when it isn't one
+    entries: tuple[StackEntry, ...]  # position ascending: [0] is nearest the base
+    size: int  # GitHub's size; > len(entries) when truncated
+    extension: bool  # gh stack is installed on the service's machine
+
+
+def fetch(url: str) -> tuple[bool, PrStack | None]:
+    """The stack *url* is in, asked of GitHub right now.
+
+    ``(known, stack)``: see the module docstring for the three answers.
+    `extension` is left False here; the caller that wants it asks
+    `extension_installed`. Never call on the main thread.
+    """
+    pr = prstatus.parse_pr_url(url)
+    if pr is None:
+        return False, None
+    owner, _slash, name = pr.repository.partition("/")
+    # owner/name as -f (raw strings), the number as -F so gh types it as the
+    # Int the query declares: prdetail.fetch_threads' argv shape exactly.
+    data = prstatus.gh_json(
+        [
+            "api", "graphql",
+            "-f", f"query={_QUERY}",
+            "-f", f"owner={owner}",
+            "-f", f"name={name}",
+            "-F", f"number={pr.number}",
+        ],
+        timeout=prstatus._GH_ACTION_TIMEOUT_S,
+    )
+    known, stack = parse(url, data)
+    if not known:
+        log.info("prstack: no stack answer for %s", url)
+    return known, stack
+
+
+def parse(url: str, data: object, extension: bool = False) -> tuple[bool, PrStack | None]:
+    """One GraphQL reply to `_QUERY` for the page at *url*, as `fetch` answers.
+
+    Pure, so recorded replies drive it in tests.
+    """
+    if prstatus.repository_for(url) is None:
+        return False, None
+    node: object = data
+    for key in ("data", "repository", "pullRequest"):
+        if not isinstance(node, dict):
+            return False, None
+        node = node.get(key)
+    if not isinstance(node, dict):
+        return False, None
+    if "stack" not in node:
+        return False, None
+    raw = node.get("stack")
+    if raw is None:
+        return True, None
+    if not isinstance(raw, dict):
+        return False, None
+    number = _positive(raw.get("number"))
+    if number is None:
+        return False, None
+    connection = raw.get("entries")
+    nodes = connection.get("nodes") if isinstance(connection, dict) else None
+    if not isinstance(nodes, list):
+        return False, None
+    placed: list[tuple[int, StackEntry]] = []
+    for item in nodes:
+        if not isinstance(item, dict):
+            continue
+        position = _positive(item.get("position"))
+        entry = _graphql_entry(url, item.get("pullRequest"))
+        if position is None or entry is None:
+            continue
+        placed.append((position, entry))
+    placed.sort(key=lambda pair: pair[0])
+    entries: list[StackEntry] = []
+    seen: set[str] = set()
+    for _position, entry in placed:
+        key = entry.url.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append(entry)
+    entries = _window(entries, url)
+    if entries is None:
+        return True, None
+    return True, PrStack(
+        number=number,
+        base=_base(raw.get("baseRefName")),
+        entries=tuple(entries),
+        size=_size(raw.get("size"), len(entries)),
+        extension=extension,
+    )
+
+
+def to_record(stack: PrStack) -> dict:
+    """*stack* as `pr.detail`'s reply carries it."""
+    return {
+        "number": stack.number,
+        "base": stack.base,
+        "size": stack.size,
+        "extension": stack.extension,
+        "entries": [
+            {"number": e.number, "url": e.url, "title": e.title, "state": e.state}
+            for e in stack.entries
+        ],
+    }
+
+
+def from_record(url: str, record: object) -> PrStack | None:
+    """The stack a record from the wire describes for the page at *url*, or
+    None for anything that fails the gates `parse` holds a reply to.
+
+    Stricter than `parse` in one way: a record is what a server already
+    parsed, so a malformed entry, a duplicate or a list over `MAX_ENTRIES`
+    rejects the whole record rather than being dropped from it.
+    """
+    if prstatus.repository_for(url) is None or not isinstance(record, dict):
+        return None
+    number = _positive(record.get("number"))
+    raw_entries = record.get("entries")
+    if number is None or not isinstance(raw_entries, list):
+        return None
+    if not 2 <= len(raw_entries) <= MAX_ENTRIES:
+        return None
+    size = record.get("size")
+    if not isinstance(size, int) or isinstance(size, bool):
+        return None
+    base = record.get("base")
+    if not isinstance(base, str):
+        return None
+    entries: list[StackEntry] = []
+    seen: set[str] = set()
+    for raw in raw_entries:
+        entry = _record_entry(url, raw)
+        if entry is None or entry.url.casefold() in seen:
+            return None
+        seen.add(entry.url.casefold())
+        entries.append(entry)
+    if not any(_same_pr(entry.url, url) for entry in entries):
+        return None
+    return PrStack(
+        number=number,
+        base=_base(base),
+        entries=tuple(entries),
+        size=_size(size, len(entries)),
+        extension=record.get("extension") is True,
+    )
+
+
+_extension: bool | None = None
+_extension_asked = float("-inf")
+
+
+def extension_installed() -> bool:
+    """Whether ``gh stack`` is installed on this machine.
+
+    A yes is kept for the process's life (an extension is seldom removed
+    under a running service); a no is asked again at most once a minute, so
+    installing it takes effect on a later page load without a restart. Runs
+    gh: worker threads only. Two workers may both ask at once, which costs a
+    second ``gh stack --version`` and nothing else.
+    """
+    global _extension, _extension_asked
+    if _extension is True:
+        return True
+    now = time.monotonic()
+    if _extension is False and now - _extension_asked < _EXTENSION_RETRY_S:
+        return False
+    answer = prstatus.gh_succeeds(["stack", "--version"])
+    _extension, _extension_asked = answer, now
+    return answer
+
+
+def index_of(stack: PrStack, url: str) -> int:
+    """Where the PR at *url* sits in *stack*'s entries, -1 when it isn't there."""
+    for index, entry in enumerate(stack.entries):
+        if _same_pr(entry.url, url):
+            return index
+    return -1
+
+
+def mergeable_through(stack: PrStack, index: int) -> bool:
+    """Whether a stack merge up to and including entry *index* could run.
+
+    The entry itself is open, nothing below it is a draft or closed (the
+    extension merges all or nothing, and only open, non-draft PRs), and at
+    least one PR in the span is still open.
+    """
+    if not 0 <= index < len(stack.entries):
+        return False
+    span = stack.entries[: index + 1]
+    if stack.entries[index].state != "OPEN":
+        return False
+    if any(entry.state in ("DRAFT", "CLOSED") for entry in span[:-1]):
+        return False
+    return any(entry.state == "OPEN" for entry in span)
+
+
+def merge_span(stack: PrStack, index: int) -> tuple[StackEntry, ...]:
+    """The PRs a stack merge up to entry *index* would merge: its open ones."""
+    if not 0 <= index < len(stack.entries):
+        return ()
+    return tuple(e for e in stack.entries[: index + 1] if e.state == "OPEN")
+
+
+def entry_pr(entry: StackEntry, repository: str) -> PullRequest:
+    """*entry* as the seed `prstatus.known` fills from the status cache."""
+    return PullRequest(
+        number=entry.number,
+        url=entry.url,
+        repository=repository,
+        title=entry.title or None,
+        state=entry.state,
+    )
+
+
+# -- gates ---------------------------------------------------------------------
+
+
+def _positive(value: object, limit: int = _MAX_NUMBER) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= limit:
+        return value
+    return None
+
+
+def _host(url: str) -> str:
+    match = prstatus._HOST.match(url)
+    return match.group(1).casefold() if match else ""
+
+
+def _same_repository(url: str, page_url: str) -> bool:
+    """Whether *url* is a PR page on *page_url*'s host and repository, the
+    way GitHub compares them (ignoring case)."""
+    repository = prstatus.repository_for(url)
+    page_repository = prstatus.repository_for(page_url)
+    return (
+        repository is not None
+        and page_repository is not None
+        and repository.casefold() == page_repository.casefold()
+        and _host(url) == _host(page_url)
+    )
+
+
+def _same_pr(url: str, page_url: str) -> bool:
+    return url.casefold() == page_url.casefold()
+
+
+def _url_number(url: str) -> int | None:
+    match = prstatus._FETCHABLE.match(url)
+    return int(match.group(2)) if match else None
+
+
+def _entry(page_url: str, number: object, url: object, title: object, state: str) -> StackEntry | None:
+    """An entry that passed every gate, or None."""
+    number = _positive(number)
+    if number is None or not isinstance(url, str) or not _same_repository(url, page_url):
+        return None
+    # The number the URL names and the one GitHub sent must agree: the rail
+    # labels a node with one and opens the other.
+    if _url_number(url) != number or state not in _STATES:
+        return None
+    return StackEntry(number=number, url=url, title=prstatus._title(title) or "", state=state)
+
+
+def _graphql_entry(page_url: str, pr: object) -> StackEntry | None:
+    if not isinstance(pr, dict):
+        return None
+    state = pr.get("state")
+    if state not in _GRAPHQL_STATES:
+        return None
+    if state == "OPEN" and pr.get("isDraft") is True:
+        state = "DRAFT"
+    return _entry(page_url, pr.get("number"), pr.get("url"), pr.get("title"), state)
+
+
+def _record_entry(page_url: str, raw: object) -> StackEntry | None:
+    if not isinstance(raw, dict):
+        return None
+    title = raw.get("title")
+    if not isinstance(title, str):
+        return None
+    state = raw.get("state")
+    return _entry(page_url, raw.get("number"), raw.get("url"), title,
+                  state if isinstance(state, str) else "")
+
+
+def _window(entries: list[StackEntry], page_url: str) -> list[StackEntry] | None:
+    """*entries* cut to `MAX_ENTRIES` around the page's own PR, or None when
+    the page's PR isn't among them or fewer than two survive."""
+    index = next((i for i, e in enumerate(entries) if _same_pr(e.url, page_url)), -1)
+    if index < 0:
+        return None
+    if len(entries) > MAX_ENTRIES:
+        entries = entries[:MAX_ENTRIES] if index < MAX_ENTRIES else entries[-MAX_ENTRIES:]
+        if not any(_same_pr(e.url, page_url) for e in entries):
+            return None
+    return entries if len(entries) >= 2 else None
+
+
+def _base(value: object) -> str:
+    if isinstance(value, str) and len(value) <= _MAX_BASE and prstatus._BRANCH.match(value):
+        return value
+    return ""
+
+
+def _size(value: object, kept: int) -> int:
+    size = value if isinstance(value, int) and not isinstance(value, bool) else kept
+    return max(kept, min(size, _MAX_SIZE))

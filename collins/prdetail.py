@@ -8,17 +8,19 @@ module is the other altitude: everything the PR *page* shows — description,
 timeline, checks, per-file diffs — fetched only when a view asks for it, never
 polled, and never persisted (a diff must not end up in state.json).
 
-A load is three `gh` calls (four on the first load of a run, which also asks
-who the signed-in user is), all through prstatus's transport so the URL gate,
-timeouts, argv-only policy and missing-gh latch stay in one place: one
-``gh pr view --json`` with the full field list, one paginated ``gh api
-graphql`` for the review threads (the CLI's --json surface has no thread
-anchors or resolution state — GraphQL is the only way to them), and one
-``gh pr diff`` for the patch. Only the view reply is load-bearing: the diff is
-the unbounded half, so it is the capped one, and over the cap — or on any
-diff-only failure — the load degrades to stat-only files rather than failing,
-while a failed thread fetch degrades to a threadless conversation the same
-way. The view reply is also folded back into the summary layer
+A load is four `gh` calls (more on the first load of a run, which also asks
+who the signed-in user is and, for a stacked PR, whether ``gh stack`` is
+installed), all through prstatus's transport so the URL gate, timeouts,
+argv-only policy and missing-gh latch stay in one place: one ``gh pr view
+--json`` with the full field list, one paginated ``gh api graphql`` for the
+review threads (the CLI's --json surface has no thread anchors or resolution
+state — GraphQL is the only way to them), one ``gh pr diff`` for the patch,
+and one more GraphQL query for the stack the PR is in (prstack). Only the
+view reply is load-bearing: the diff is the unbounded half, so it is the
+capped one, and over the cap — or on any diff-only failure — the load
+degrades to stat-only files rather than failing, while a failed thread fetch
+degrades to a threadless conversation the same way, and an unanswered stack
+question to a stack that is unknown (not absent). The view reply is also folded back into the summary layer
 (`prstatus.absorb`), so opening a PR updates its chip and mark for free.
 
 Everything parsed here is repository content — bodies, titles, branch names,
@@ -36,9 +38,9 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from . import prstatus
+from . import prstack, prstatus
 from .i18n import _
 from .prstatus import PullRequest
 
@@ -247,6 +249,13 @@ class PullRequestDetail:
     # question can't be answered — no gh, offline, an author gh didn't name —
     # which leaves the page exactly as it was before anyone asked.
     viewer_is_author: bool = False
+    # The GitHub stack this PR is in (prstack), and whether that was answered
+    # at all: ``stack_known`` False is "couldn't ask" (no gh, offline, a
+    # GitHub without stacks), which a page reads as "keep what you show",
+    # never as "in no stack"; True with ``stack`` None is GitHub saying it is
+    # in none.
+    stack: prstack.PrStack | None = None
+    stack_known: bool = False
 
 
 def fetch(url: str) -> PullRequestDetail | None:
@@ -260,7 +269,7 @@ def fetch(url: str) -> PullRequestDetail | None:
     reads as somebody else's, which is what the page already assumed). The
     reply is folded into the summary cache on the way through
     (`prstatus.absorb`), so the chip and mark update with the view. Never call
-    on the main thread — this waits on gh three times.
+    on the main thread — this waits on gh four times.
     """
     if prstatus.repository_for(url) is None:
         return None
@@ -275,11 +284,36 @@ def fetch(url: str) -> PullRequestDetail | None:
     prstatus.absorb(url, data)
     threads = fetch_threads(url)
     diff = prstatus.gh_text(["pr", "diff", url], max_bytes=MAX_DIFF_BYTES)
+    stack_known, stack = prstack.fetch(url)
+    if stack is not None:
+        stack = replace(stack, extension=prstack.extension_installed())
+        _enrich_neighbours(url, stack)
     # Who "you" are, so the page knows whether this PR is the user's own. Asked
     # once for the whole run (prstatus.viewer_login caches it), so only the
     # first load of a session pays for it, and "" — the unanswerable case —
     # simply means no PR reads as authored here.
-    return parse_detail(url, data, diff, threads, viewer=prstatus.viewer_login())
+    return parse_detail(
+        url, data, diff, threads, viewer=prstatus.viewer_login(), stack=(stack_known, stack)
+    )
+
+
+def _enrich_neighbours(url: str, stack: prstack.PrStack) -> None:
+    """Schedule a status fetch for every live PR of *stack* but *url*'s own.
+
+    `prstatus.enrich` respects each URL's TTL, so this costs one ``gh pr
+    view`` per open or draft neighbour at most once a minute; each change
+    reaches every client as a ``pr-status`` event through the feed that
+    carries every other status, which is what keeps the rail's marks the
+    same as every other mark. Merged and closed neighbours cost nothing: a
+    settled PR wears no badge.
+    """
+    repository = prstatus.repository_for(url)
+    if repository is None:
+        return
+    own = prstack.index_of(stack, url)
+    for index, entry in enumerate(stack.entries):
+        if index != own and entry.state in ("OPEN", "DRAFT"):
+            prstatus.enrich(prstack.entry_pr(entry, repository))
 
 
 def fetch_threads(url: str) -> tuple[PrThread, ...]:
@@ -336,6 +370,7 @@ def parse_detail(
     diff: str | None,
     threads: tuple[PrThread, ...] = (),
     viewer: str = "",
+    stack: tuple[bool, prstack.PrStack | None] = (False, None),
 ) -> PullRequestDetail | None:
     """One gh view reply (with its diff and threads, if any) as the record the
     view renders.
@@ -343,12 +378,14 @@ def parse_detail(
     Pure — module state is never touched — so recorded gh output drives it
     straight in tests; *viewer* is the signed-in login the caller looked up
     (`prstatus.viewer_login`), passed in rather than asked for here so this
-    stays a function of its arguments. None only when *url*/*data* can't even
-    identify a PR (`prstatus.summarize`'s answer).
+    stays a function of its arguments. *stack* is `prstack.fetch`'s answer,
+    ``(known, stack)``, likewise looked up by the caller. None only when
+    *url*/*data* can't even identify a PR (`prstatus.summarize`'s answer).
     """
     summary = prstatus.summarize(url, data)
     if summary is None:
         return None
+    stack_known, stack_value = stack
     patches = dict(split_unified_diff(diff)) if diff else {}
     author = _author(data.get("author"))
     return PullRequestDetail(
@@ -372,6 +409,8 @@ def parse_detail(
         # Logins are case-insensitive on GitHub, and gh spells one back the
         # way the account was registered rather than the way it was asked for.
         viewer_is_author=bool(author) and author.casefold() == viewer.casefold(),
+        stack=stack_value if stack_known else None,
+        stack_known=bool(stack_known),
     )
 
 
@@ -832,8 +871,14 @@ def _entry_record(entry) -> dict:
 
 
 def detail_record(detail: PullRequestDetail) -> dict:
-    """*detail* as `pr.detail`'s reply carries it."""
-    return {
+    """*detail* as `pr.detail`'s reply carries it.
+
+    ``stack`` is three-way like the field pair it carries: a record when the
+    PR is in a stack, null when GitHub said it is in none, and absent when
+    the question went unanswered, which is also what a service from before
+    stacks sends.
+    """
+    record = {
         "summary": prstatus.to_record(detail.summary)
         or {"number": detail.summary.number, "url": detail.summary.url},
         "body": detail.body,
@@ -863,6 +908,9 @@ def detail_record(detail: PullRequestDetail) -> dict:
         "threads": [thread_record(t) for t in detail.threads],
         "viewer_is_author": detail.viewer_is_author,
     }
+    if detail.stack_known:
+        record["stack"] = prstack.to_record(detail.stack) if detail.stack is not None else None
+    return record
 
 
 def _str(value: object, limit: int = _MAX_BODY) -> str:
@@ -946,6 +994,7 @@ def detail_from_record(record: object) -> PullRequestDetail | None:
         if isinstance(c, dict)
     )
     timeline = tuple(e for e in map(_entry_from, record.get("timeline") or []) if e is not None)
+    stack_known, stack = _stack_from(summary.url, record)
     return PullRequestDetail(
         summary=summary,
         body=_str(record.get("body")),
@@ -965,4 +1014,22 @@ def detail_from_record(record: object) -> PullRequestDetail | None:
         files=tuple(files),
         threads=threads_from_records(record.get("threads")),
         viewer_is_author=record.get("viewer_is_author") is True,
+        stack=stack,
+        stack_known=stack_known,
     )
+
+
+def _stack_from(url: str, record: dict) -> tuple[bool, prstack.PrStack | None]:
+    """The ``stack`` key of a `pr.detail` record as ``(known, stack)``.
+
+    Absent is unknown; null is "in no stack"; a record that fails
+    `prstack.from_record`'s gates reads as unknown too, so a page keeps
+    what it shows rather than dropping a stack on a foreign server's say.
+    """
+    if "stack" not in record:
+        return False, None
+    raw = record["stack"]
+    if raw is None:
+        return True, None
+    stack = prstack.from_record(url, raw)
+    return (True, stack) if stack is not None else (False, None)
