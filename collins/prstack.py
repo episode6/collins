@@ -94,8 +94,20 @@ class PrStack:
     number: int  # the stack's number in its repository
     base: str  # the branch the stack merges into; "" when it isn't one
     entries: tuple[StackEntry, ...]  # position ascending: [0] is nearest the base
-    size: int  # GitHub's size; > len(entries) when truncated
+    size: int  # GitHub's size; >= len(entries) + hidden_below
     extension: bool  # gh stack is installed on the service's machine
+    # Stack members below entries[0] that are not in entries: GitHub's
+    # position of the lowest one kept, less one, whoever left the rest out
+    # (this module's cut to the top window, GitHub's own first:100, a gate
+    # that dropped the bottom entry). What the rail's lower "+N" counts.
+    hidden_below: int = 0
+
+
+def hidden_above(stack: PrStack) -> int:
+    """The members of *stack* not shown that are not below: what the rail's
+    upper "+N" counts. An entry a gate dropped from the middle is counted
+    here too, since nothing says where it was. Never negative."""
+    return max(0, stack.size - len(stack.entries) - stack.hidden_below)
 
 
 def fetch(url: str) -> tuple[bool, PrStack | None]:
@@ -155,33 +167,41 @@ def parse(url: str, data: object, extension: bool = False) -> tuple[bool, PrStac
     nodes = connection.get("nodes") if isinstance(connection, dict) else None
     if not isinstance(nodes, list):
         return False, None
+    # Each entry keeps its position beside it through the sort, the dedupe
+    # and the cut: the lowest one kept is what hidden_below is counted from.
     placed: list[tuple[int, StackEntry]] = []
     for item in nodes:
         if not isinstance(item, dict):
             continue
-        position = _positive(item.get("position"))
+        position = _positive(item.get("position"), limit=None)
         entry = _graphql_entry(url, item.get("pullRequest"))
         if position is None or entry is None:
             continue
         placed.append((position, entry))
     placed.sort(key=lambda pair: pair[0])
-    entries: list[StackEntry] = []
+    deduped: list[tuple[int, StackEntry]] = []
     seen: set[str] = set()
-    for _position, entry in placed:
+    for position, entry in placed:
         key = entry.url.casefold()
         if key in seen:
             continue
         seen.add(key)
-        entries.append(entry)
-    entries = _window(entries, url)
-    if entries is None:
+        deduped.append((position, entry))
+    kept = _window(deduped, url)
+    if kept is None:
         return True, None
+    entries = tuple(entry for _position, entry in kept)
+    size = _size(raw.get("size"), len(entries))
     return True, PrStack(
         number=number,
         base=_base(raw.get("baseRefName")),
-        entries=tuple(entries),
-        size=_size(raw.get("size"), len(entries)),
+        entries=entries,
+        size=size,
         extension=extension,
+        # Positions run 1..size from the base, merged entries keeping theirs,
+        # so p - 1 members sit below the lowest kept one; the min keeps
+        # size >= len(entries) + hidden_below whatever a reply claims.
+        hidden_below=min(kept[0][0] - 1, size - len(entries)),
     )
 
 
@@ -192,6 +212,7 @@ def to_record(stack: PrStack) -> dict:
         "base": stack.base,
         "size": stack.size,
         "extension": stack.extension,
+        "hidden_below": stack.hidden_below,
         "entries": [
             {"number": e.number, "url": e.url, "title": e.title, "state": e.state}
             for e in stack.entries
@@ -204,8 +225,12 @@ def from_record(url: str, record: object) -> PrStack | None:
     None for anything that fails the gates `parse` holds a reply to.
 
     Stricter than `parse` in one way: a record is what a server already
-    parsed, so a malformed entry, a duplicate or a list over `MAX_ENTRIES`
-    rejects the whole record rather than being dropped from it.
+    parsed, and its order is all the client has (a merge span and
+    `hidden_below` are counted from an index into it), so a malformed entry,
+    a duplicate, a list over `MAX_ENTRIES`, or a ``size`` or
+    ``hidden_below`` that is not an int (an absent one included) rejects
+    the whole record rather than being dropped or defaulted. Both ints are
+    clamped as `parse` clamps them.
     """
     if prstatus.repository_for(url) is None or not isinstance(record, dict):
         return None
@@ -216,7 +241,8 @@ def from_record(url: str, record: object) -> PrStack | None:
     if not 2 <= len(raw_entries) <= MAX_ENTRIES:
         return None
     size = record.get("size")
-    if not isinstance(size, int) or isinstance(size, bool):
+    hidden_below = record.get("hidden_below")
+    if not _is_int(size) or not _is_int(hidden_below):
         return None
     base = record.get("base")
     if not isinstance(base, str):
@@ -231,12 +257,14 @@ def from_record(url: str, record: object) -> PrStack | None:
         entries.append(entry)
     if not any(_same_pr(entry.url, url) for entry in entries):
         return None
+    size = _size(size, len(entries))
     return PrStack(
         number=number,
         base=_base(base),
         entries=tuple(entries),
-        size=_size(size, len(entries)),
+        size=size,
         extension=record.get("extension") is True,
+        hidden_below=min(max(hidden_below, 0), size - len(entries)),
     )
 
 
@@ -250,8 +278,10 @@ def extension_installed() -> bool:
     A yes is kept for the process's life (an extension is seldom removed
     under a running service); a no is asked again at most once a minute, so
     installing it takes effect on a later page load without a restart. Runs
-    gh: worker threads only. Two workers may both ask at once, which costs a
-    second ``gh stack --version`` and nothing else.
+    gh on its short poll budget, and a gh that times out counts as "not
+    installed" for that minute like any other failure. Worker threads only.
+    Two workers may both ask at once, which costs a second ``gh stack
+    --version`` and nothing else.
     """
     global _extension, _extension_asked
     if _extension is True:
@@ -275,18 +305,17 @@ def index_of(stack: PrStack, url: str) -> int:
 def mergeable_through(stack: PrStack, index: int) -> bool:
     """Whether a stack merge up to and including entry *index* could run.
 
-    The entry itself is open, nothing below it is a draft or closed (the
-    extension merges all or nothing, and only open, non-draft PRs), and at
-    least one PR in the span is still open.
+    The entry itself is open and nothing below it is a draft or closed (the
+    extension merges all or nothing, and only open, non-draft PRs). Never
+    when members below the kept entries are hidden (`PrStack.hidden_below`):
+    what they are cannot be seen, so neither the answer nor `merge_span`
+    could be told true.
     """
-    if not 0 <= index < len(stack.entries):
+    if not 0 <= index < len(stack.entries) or stack.hidden_below > 0:
         return False
-    span = stack.entries[: index + 1]
     if stack.entries[index].state != "OPEN":
         return False
-    if any(entry.state in ("DRAFT", "CLOSED") for entry in span[:-1]):
-        return False
-    return any(entry.state == "OPEN" for entry in span)
+    return not any(entry.state in ("DRAFT", "CLOSED") for entry in stack.entries[:index])
 
 
 def merge_span(stack: PrStack, index: int) -> tuple[StackEntry, ...]:
@@ -310,8 +339,12 @@ def entry_pr(entry: StackEntry, repository: str) -> PullRequest:
 # -- gates ---------------------------------------------------------------------
 
 
-def _positive(value: object, limit: int = _MAX_NUMBER) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= limit:
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _positive(value: object, limit: int | None = _MAX_NUMBER) -> int | None:
+    if _is_int(value) and value >= 1 and (limit is None or value <= limit):
         return value
     return None
 
@@ -338,9 +371,13 @@ def _same_pr(url: str, page_url: str) -> bool:
     return url.casefold() == page_url.casefold()
 
 
-def _url_number(url: str) -> int | None:
-    match = prstatus._FETCHABLE.match(url)
-    return int(match.group(2)) if match else None
+def _names_number(url: str, number: int) -> bool:
+    """Whether *url* is wholly a PR page whose number is *number*, spelled
+    the one way: compared as text, so a number too long for ``int()``, a
+    leading zero, digits from another script and a trailing newline (which
+    `_FETCHABLE`'s ``$`` lets ``match`` through) all fail it."""
+    match = prstatus._FETCHABLE.fullmatch(url)
+    return match is not None and match.group(2) == str(number)
 
 
 def _entry(page_url: str, number: object, url: object, title: object, state: str) -> StackEntry | None:
@@ -350,7 +387,7 @@ def _entry(page_url: str, number: object, url: object, title: object, state: str
         return None
     # The number the URL names and the one GitHub sent must agree: the rail
     # labels a node with one and opens the other.
-    if _url_number(url) != number or state not in _STATES:
+    if not _names_number(url, number) or state not in _STATES:
         return None
     return StackEntry(number=number, url=url, title=prstatus._title(title) or "", state=state)
 
@@ -377,25 +414,27 @@ def _record_entry(page_url: str, raw: object) -> StackEntry | None:
                   state if isinstance(state, str) else "")
 
 
-def _window(entries: list[StackEntry], page_url: str) -> list[StackEntry] | None:
-    """*entries* cut to `MAX_ENTRIES` around the page's own PR, or None when
-    the page's PR isn't among them or fewer than two survive."""
-    index = next((i for i, e in enumerate(entries) if _same_pr(e.url, page_url)), -1)
+def _window(
+    placed: list[tuple[int, StackEntry]], page_url: str
+) -> list[tuple[int, StackEntry]] | None:
+    """*placed* cut to `MAX_ENTRIES` around the page's own PR, or None when
+    the page's PR isn't among them or fewer than two survive. Either window
+    holds the page's PR: the query asks for at most 100 entries, so an index
+    past the bottom window is inside the top one."""
+    index = next((i for i, (_p, e) in enumerate(placed) if _same_pr(e.url, page_url)), -1)
     if index < 0:
         return None
-    if len(entries) > MAX_ENTRIES:
-        entries = entries[:MAX_ENTRIES] if index < MAX_ENTRIES else entries[-MAX_ENTRIES:]
-        if not any(_same_pr(e.url, page_url) for e in entries):
-            return None
-    return entries if len(entries) >= 2 else None
+    if len(placed) > MAX_ENTRIES:
+        placed = placed[:MAX_ENTRIES] if index < MAX_ENTRIES else placed[-MAX_ENTRIES:]
+    return placed if len(placed) >= 2 else None
 
 
 def _base(value: object) -> str:
-    if isinstance(value, str) and len(value) <= _MAX_BASE and prstatus._BRANCH.match(value):
+    if isinstance(value, str) and len(value) <= _MAX_BASE and prstatus._BRANCH.fullmatch(value):
         return value
     return ""
 
 
 def _size(value: object, kept: int) -> int:
-    size = value if isinstance(value, int) and not isinstance(value, bool) else kept
+    size = value if _is_int(value) else kept
     return max(kept, min(size, _MAX_SIZE))

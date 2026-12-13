@@ -91,6 +91,7 @@ def test_the_recorded_reply_parses_in_position_order():
     assert stack.entries[2].title == "The window gates on families and hardens its assumptions (PR-S2)"
     assert stack.extension is False
     assert prstack.index_of(stack, PAGE) == 2
+    assert (stack.hidden_below, prstack.hidden_above(stack)) == (0, 0)
 
 
 def test_parse_carries_the_extension_flag_it_is_given():
@@ -162,6 +163,11 @@ def test_open_and_draft_read_as_two_states():
     _node(647, 3, state=None),
     _node(647, 0),  # a position that isn't positive
     _node(647, "3"),
+    _node(647, True),
+    _node(647, 3, url="https://github.com/episode6/collins/pull/" + "6" * 5000),  # too long for int()
+    _node(647, 3, url="https://github.com/episode6/collins/pull/0647"),  # a leading zero
+    _node(647, 3, url="https://github.com/episode6/collins/pull/\u0666\u0664\u0667"),  # Arabic-Indic digits
+    _node(647, 3, url="https://github.com/episode6/collins/pull/647\n"),  # a trailing newline
     {"position": 3, "pullRequest": None},
     "647",
 ])
@@ -225,6 +231,7 @@ def test_one_surviving_entry_is_no_stack():
     (None, ""),
     ("a b", ""),
     ("x" * 300, ""),
+    ("main\n", ""),  # _BRANCH's $ lets match through; fullmatch doesn't
 ])
 def test_the_base_is_kept_only_when_it_is_a_branch_name(base, expected):
     _known, stack = prstack.parse(PAGE, _reply([_node(645, 1), _node(646, 2)], base=base))
@@ -245,11 +252,19 @@ def _long(count, page_index):
     return page, _reply([_node(n, i + 1) for i, n in enumerate(numbers)], size=count + 20), numbers
 
 
+def _holds(stack):
+    """The invariant every stack keeps, whatever a reply claimed."""
+    assert stack.size >= len(stack.entries) + stack.hidden_below
+    assert stack.hidden_below >= 0 and prstack.hidden_above(stack) >= 0
+    return stack
+
+
 def test_truncation_keeps_the_bottom_window_when_the_page_is_in_it():
     page, reply, numbers = _long(80, 10)
     _known, stack = prstack.parse(page, reply)
     assert [e.number for e in stack.entries] == numbers[: prstack.MAX_ENTRIES]
     assert stack.size == 100  # the whole stack, as GitHub counts it
+    assert (_holds(stack).hidden_below, prstack.hidden_above(stack)) == (0, 50)
 
 
 def test_truncation_keeps_the_top_window_when_the_page_is_above_the_bottom_one():
@@ -257,6 +272,34 @@ def test_truncation_keeps_the_top_window_when_the_page_is_above_the_bottom_one()
     _known, stack = prstack.parse(page, reply)
     assert [e.number for e in stack.entries] == numbers[-prstack.MAX_ENTRIES:]
     assert stack.size == 100
+    assert (_holds(stack).hidden_below, prstack.hidden_above(stack)) == (30, 20)
+
+
+def test_a_bottom_entry_a_gate_dropped_is_hidden_below():
+    reply = _reply([
+        _node(644, 1, state="UNKNOWN"),
+        *(_node(644 + i, i + 1) for i in range(1, 6)),
+    ], size=6)
+    _known, stack = prstack.parse(PAGE, reply)
+    assert [e.number for e in stack.entries] == [645, 646, 647, 648, 649]
+    assert (_holds(stack).hidden_below, prstack.hidden_above(stack)) == (1, 0)
+
+
+def test_a_middle_entry_a_gate_dropped_is_counted_above():
+    reply = _reply([
+        *(_node(644 + i, i + 1) for i in range(0, 6) if i != 3),
+        _node(647, 4, state="UNKNOWN"),
+    ], size=6)
+    _known, stack = prstack.parse(PAGE, reply)
+    assert [e.number for e in stack.entries] == [644, 645, 646, 648, 649]
+    assert (_holds(stack).hidden_below, prstack.hidden_above(stack)) == (0, 1)
+
+
+def test_a_lowest_position_past_the_size_is_clamped():
+    reply = _reply([_node(646, 10**9), _node(647, 10**9 + 1)], size=9)
+    _known, stack = prstack.parse(PAGE, reply)
+    assert stack.hidden_below == 9 - 2
+    assert prstack.hidden_above(_holds(stack)) == 0
 
 
 def test_truncation_at_the_edge_of_the_bottom_window():
@@ -274,6 +317,11 @@ def test_a_short_size_never_undercounts_what_was_kept():
     reply["data"]["repository"]["pullRequest"]["stack"]["size"] = 3
     _known, stack = prstack.parse(page, reply)
     assert stack.size == prstack.MAX_ENTRIES
+    page, reply, _numbers = _long(80, 70)  # the top window, positions 31..80
+    reply["data"]["repository"]["pullRequest"]["stack"]["size"] = 3
+    _known, stack = prstack.parse(page, reply)
+    assert stack.size == prstack.MAX_ENTRIES
+    assert (_holds(stack).hidden_below, prstack.hidden_above(stack)) == (0, 0)
 
 
 # -- fetch ----------------------------------------------------------------------
@@ -314,9 +362,30 @@ def test_fetch_refuses_a_non_pr_url(monkeypatch):
 def test_a_record_makes_the_round_trip_whole():
     _known, stack = prstack.parse(PAGE, RECORDED, extension=True)
     record = prstack.to_record(stack)
-    assert set(record) == {"number", "base", "size", "extension", "entries"}
+    assert set(record) == {"number", "base", "size", "extension", "hidden_below", "entries"}
     assert set(record["entries"][0]) == {"number", "url", "title", "state"}
     assert prstack.from_record(PAGE, json.loads(json.dumps(record))) == stack
+
+
+def test_hidden_below_makes_the_round_trip():
+    page, reply, _numbers = _long(80, 70)
+    _known, stack = prstack.parse(page, reply)
+    assert stack.hidden_below == 30
+    record = json.loads(json.dumps(prstack.to_record(stack)))
+    assert record["hidden_below"] == 30
+    assert prstack.from_record(page, record) == stack
+
+
+@pytest.mark.parametrize("value, expected", [(-1, 0), (10**9, 6 - 6), (0, 0)])
+def test_from_record_clamps_hidden_below(value, expected):
+    stack = prstack.from_record(PAGE, _record(hidden_below=value))
+    assert stack.hidden_below == expected
+
+
+def test_from_record_clamps_hidden_below_to_what_size_leaves():
+    stack = prstack.from_record(PAGE, _record(size=9, hidden_below=10**9))
+    assert stack.hidden_below == 9 - 6
+    assert prstack.hidden_above(stack) == 0
 
 
 def _record(**overrides):
@@ -345,6 +414,10 @@ def _with_entry(index, **overrides):
     _record(size="6"),
     _record(size=None),
     _record(base=None),
+    {k: v for k, v in _record().items() if k != "hidden_below"},
+    _record(hidden_below="1"),
+    _record(hidden_below=True),
+    _record(hidden_below=None),
     _with_entry(0, url=_url(644, host="evil.example.com")),
     _with_entry(0, url=_url(644, repo="episode6/other")),
     _with_entry(0, url="https://github.com/episode6/collins/issues/644"),
@@ -355,6 +428,10 @@ def _with_entry(index, **overrides):
     _with_entry(0, state=None),
     _with_entry(0, title=None),
     _with_entry(1, url=_url(644)),  # a duplicate
+    _with_entry(0, url="https://github.com/episode6/collins/pull/" + "6" * 5000),
+    _with_entry(0, url="https://github.com/episode6/collins/pull/0644"),
+    _with_entry(0, url="https://github.com/episode6/collins/pull/\u0666\u0664\u0664"),
+    _with_entry(0, url=_url(644) + "\n"),
     {**_record(), "entries": [*_record()["entries"][:5], "x"]},
 ])
 def test_from_record_rejects_each_malformed_shape(record):
@@ -367,7 +444,7 @@ def test_from_record_needs_a_pr_page_url():
 
 def test_from_record_bounds_what_it_keeps():
     record = _with_entry(0, title="a\nb " + "x" * 500)
-    record.update(base="-x", size=10**9, extension="yes")
+    record.update(base="main\n", size=10**9, extension="yes")
     stack = prstack.from_record(PAGE, record)
     assert "\n" not in stack.entries[0].title
     assert len(stack.entries[0].title) <= prstatus._MAX_TITLE
@@ -396,6 +473,14 @@ def test_mergeable_through_and_merge_span(states, index, mergeable, span):
     stack = _stack(*states)
     assert prstack.mergeable_through(stack, index) is mergeable
     assert tuple(e.number for e in prstack.merge_span(stack, index)) == span
+
+
+def test_nothing_merges_through_hidden_members_below():
+    stack = _stack("OPEN", "OPEN", "OPEN")
+    assert prstack.mergeable_through(stack, 2) is True
+    hidden = PrStack(stack.number, stack.base, stack.entries, stack.size + 1, True, hidden_below=1)
+    assert prstack.mergeable_through(hidden, 2) is False
+    assert prstack.mergeable_through(hidden, 0) is False
 
 
 @pytest.mark.parametrize("index", [-1, 3, 99])

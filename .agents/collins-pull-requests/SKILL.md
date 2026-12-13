@@ -214,16 +214,31 @@ and `owner/name` (ignoring case) whose number matches its URL, a state of
 a bounded title; sorted by position (`[0]` nearest the base), duplicates
 dropped, cut to `MAX_ENTRIES` around the page's own PR (`size` keeps
 GitHub's count); a stack without the page's PR or with fewer than two
-entries is no stack. `from_record` is stricter: a bad entry rejects the
-whole record, which the detail then reads as unknown. A known stack gets
+entries is no stack. URL numbers are compared as text against a
+`fullmatch` (never `int()` on a URL: a 4300-digit one raises), and the
+base `fullmatch`es `_BRANCH` (a `$` lets a trailing newline through).
+**Where the unshown members are**: `hidden_below` is how many sit below
+`entries[0]`, read off GitHub's positions (1 nearest the base, merged
+entries keeping theirs) as the lowest kept position less one, whoever left
+them out (the cut to the top window, GitHub's own `first:100`, a gate that
+dropped the bottom entry), capped so `size >= len(entries) +
+hidden_below`; `hidden_above(stack)` is the rest of `size`, an entry
+dropped from the middle counted there. The rail reads those two for its
+`+N` labels, never `size` against `len(entries)`. `from_record` is
+stricter than `parse`: a bad entry, a duplicate, too many entries, or a
+`size` / `hidden_below` that is not an int (absent included) rejects the
+whole record, which the detail then reads as unknown; both ints are
+clamped as `parse` clamps them. A known stack gets
 `extension` from `prstack.extension_installed()` (`gh stack --version`,
 a yes memoized for the process, a no re-asked after 60 s), and every
 **live** neighbour (open or draft, never the page's own) gets a
 `prstatus.enrich`, so its status arrives through the ordinary TTL'd fetch
 and `pr-status` event rather than from the stack query (which asks no
 mergeability on purpose: merged entries report `CONFLICTING`).
-`mergeable_through` / `merge_span` are the merge arithmetic; `entry_pr`
-is the seed `prstatus.known` fills.
+`mergeable_through` / `merge_span` are the merge arithmetic
+(`mergeable_through` is False whenever `hidden_below` is non-zero: what
+sits below cannot be seen, so neither answer could be told true);
+`entry_pr` is the seed `prstatus.known` fills.
 
 `PrViewPage` (`page_kind="pr"`,
 docked beside the terminal) has Conversation and Files views under an
