@@ -296,7 +296,8 @@ extension staged and a node's popover open, and `--pr-stack-confirm`,
 the question its *Merge up to* asks; `--pr-stack-hidden` stages three
 members hidden below the rail, and `--pr-stack-menu` opens the header
 button's right-click in the node popover's place, its *Merge stack and
-archive session* row pressed with `--pr-stack-confirm`),
+archive session* row pressed with `--pr-stack-confirm`: the staged PR is
+in the middle of its stack, so that question is the not-the-top warning),
 `welcome` and `welcome-cli`
 (the first-launch dialog with the CLI found, and with it not found — the
 shot runs with `welcome_seen` set back to false, and the not-found one

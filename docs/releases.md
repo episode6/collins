@@ -55,7 +55,12 @@ downloads of each version, see the
   **Merge stack** as its page's button, the plain merge one right-click
   away, and that right-click's *Merge and archive session* becomes
   **Merge stack and archive session**: the stack merge, then the session
-  archived once it has landed. The merge asks first, naming what it
+  archived once it has landed. From a PR that is not the top of its
+  stack that row warns first, naming the pull requests above that stay
+  open (asked even with *Confirm before merging* off), as does the plain
+  *Merge and archive session* of a stacked PR, and a draft in a
+  stack is not offered *Mark ready, merge & archive session*. The merge
+  asks first, naming what it
   lands; over a stack longer than the rail shows, the question says how
   many more pull requests sit below the ones it names. A refusal comes
   back in GitHub's own words with nothing merged (and nothing archived),

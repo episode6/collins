@@ -77,7 +77,8 @@ shot is of the question it asks first (nothing is ever confirmed).
 members hidden below the rail (its "+3"), whose question says so.
 --pr-stack-menu opens the header button's right-click instead of a node's
 popover ("Merge stack and archive session" among its rows), and with
---pr-stack-confirm presses that row for its question.
+--pr-stack-confirm presses that row for its question: the page's PR has
+open ones above it, so that is the "not the top of its stack" warning.
 """
 
 import argparse

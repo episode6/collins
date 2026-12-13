@@ -35,7 +35,14 @@ service's stubbed ``practions.perform`` (never a real gh), holding the rail
 insensitive meanwhile and re-reading the page afterwards, a failed one
 included; and, for a host with a session to archive, "Merge stack and archive
 session" in the header's right-click where "Merge and archive session" was,
-archiving once the stack merge has landed and never after a refused one);
+archiving once the stack merge has landed and never after a refused one;
+the same row pressed on a page that is not the top of its stack warning of
+the pull requests that stay open above, whatever the merges' setting says,
+running nothing when cancelled and merging and archiving when accepted; the
+plain "Merge and archive session" of a PR at the bottom of its stack, whose
+header keeps the plain merge, warning the same way; and
+a draft in a stack offered no "Mark ready, merge & archive session", which
+a draft in no stack keeps);
 a 320 px page with the
 rail shown laying out with no GTK warning (and its current node scrolled
 into view in a short window); and a click on a neighbour opening its page
@@ -92,6 +99,10 @@ PR_NUMBER = 55
 PR_URL = f"{BASE_URL}/{PR_NUMBER}"
 # The stack, bottom first: 53 sits on main, 57 at the top; the page's is 55.
 NUMBERS = (53, 54, 55, 56, 57)
+# The same stack with the page's PR at its top: nothing above it.
+TIP = (53, 54, 55)
+# And with it at the bottom: nothing below, two open above.
+BOTTOM = (55, 56, 57)
 NEIGHBOUR = 56  # the one whose status moves
 CLICKED = 54  # the one whose page the click opens
 NARROW_PAGE = 320  # prview._MIN_PAGE_WIDTH, the page's one minimum
@@ -123,8 +134,13 @@ def stack_of(
     )
 
 
-def detail(stack=None, known: bool = True, url: str = PR_URL) -> prdetail.PullRequestDetail:
-    pr = PullRequest(number=PR_NUMBER, url=url, repository=REPO, title="A title", state="OPEN")
+def detail(
+    stack=None, known: bool = True, url: str = PR_URL, state: str = "OPEN", passed: int | None = None
+) -> prdetail.PullRequestDetail:
+    pr = PullRequest(
+        number=PR_NUMBER, url=url, repository=REPO, title="A title", state=state,
+        passed=passed, failed=None if passed is None else 0, pending=None if passed is None else 0,
+    )
     return prdetail.PullRequestDetail(
         summary=pr, body="First paragraph of the description.", author="me",
         created_at="2026-08-16T09:00:00Z", base_ref="stack-54", head_ref="stack-55",
@@ -207,7 +223,7 @@ class Host:
 
     @staticmethod
     def confirm_merges() -> bool:
-        return True
+        return state.get("confirm_merges", True)
 
 
 HOST = Host()
@@ -912,8 +928,9 @@ def step_refused() -> bool:
 
 
 def step_archive_host() -> bool:
-    """The same page beside a session it can archive, its stack seen from
-    the upper window: the right-click's merge and archive is the stack's."""
+    """The same page beside a session it can archive, its PR the top of a
+    stack seen from the upper window: the right-click's merge and archive
+    is the stack's."""
     state["archived"] = archived = []
 
     def archive() -> None:
@@ -923,15 +940,17 @@ def step_archive_host() -> bool:
         archived.append((bar._holding, state["page"]._rail.get_sensitive()))
 
     HOST.archive = archive
-    return land(detail(stack_of(size=9, hidden_below=3, extension=True)), step_archive_menu)
+    return land(
+        detail(stack_of(TIP, size=6, hidden_below=3, extension=True)), step_archive_menu
+    )
 
 
-def alternate_menu(bar) -> Gtk.Popover | None:
+def alternate_menu(bar, key: str = practions.STACK_MERGE) -> Gtk.Popover | None:
     """The menu a right-click on the header's button opens, opened here the
     way the gesture does: the popover `_open_menu` built just now. One
     opened earlier stays a child of the button until an idle unparents it,
     so the new one is told from it by not having been there before."""
-    button = bar._buttons[practions.STACK_MERGE]
+    button = bar._buttons[key]
     before = [w for w in walk(button) if isinstance(w, Gtk.Popover)]
     bar._open_menu(button)
     return next(
@@ -1062,12 +1081,247 @@ def step_archive_done() -> bool:
           len(log) == 8 and log[6][:3] == (True, False, True) and log[7][:2] == (False, True)
           and log[7][3] > log[6][3], log)
     check("…every live PR of the stack marked due again",
-          state["invalidated"][-1] == [f"{BASE_URL}/{n}" for n in NUMBERS], state["invalidated"])
+          state["invalidated"][-1] == [f"{BASE_URL}/{n}" for n in TIP], state["invalidated"])
     check("…and no dialog for a merge that worked", state["win"].get_visible_dialog() is None)
     check("…the bar and the rail live again",
           page._actions.get_sensitive() and page._rail.get_sensitive() and not page._actions._running)
+    return land(detail(stack_of(extension=True)), step_middle_menu)
+
+
+# -- the same, from a pull request that is not the top of its stack -----------------
+
+WARNING_BODY = (
+    "#56, #57 above it stay open after this merge. The session is archived with "
+    "the rest of the stack unmerged. Merges #53, #54, #55 into main in one "
+    "all-or-nothing operation, using the repository's merge method. GitHub applies "
+    "branch protection when the merge runs. The session is archived once the merge "
+    "lands — you can bring it back with Undo, or from “Show archived”."
+)
+
+
+def press_archive_row(then) -> bool:
+    menu = alternate_menu(state["page"]._actions)
+    row = row_in(menu, "Merge stack and archive session") if menu is not None else None
+    check("Merge stack and archive session is a row of the right-click from the middle too",
+          row is not None and menu.get_visible())
+    if row is None:
+        return done()
+    row.emit("clicked")
+    return later(then, 400)
+
+
+def middle_warning(label: str) -> Adw.AlertDialog | None:
+    """The dialog showing, held to the from-the-middle warning."""
+    dialog = state["win"].get_visible_dialog()
+    check(label, isinstance(dialog, Adw.AlertDialog), dialog)
+    if not isinstance(dialog, Adw.AlertDialog):
+        return None
+    check("…a warning that the PR is not the top of its stack",
+          dialog.get_heading() == "#55 is not the top of its stack", dialog.get_heading())
+    check("…naming the pull requests that stay open above, then the merge and the archive",
+          dialog.get_body() == WARNING_BODY, dialog.get_body())
+    check("…its button Merge & archive anyway, in the merge green",
+          dialog.get_response_label("confirm") == "Merge & archive anyway"
+          and dialog.has_css_class("pr-merge-confirm"),
+          dialog.get_response_label("confirm"))
+    return dialog
+
+
+def step_middle_menu() -> bool:
+    """55 of 53..57, with 56 and 57 open above it."""
+    page = state["page"]
+    check("in the middle of its stack the header is Merge stack, the archive behind it",
+          header_keys(page) == [practions.STACK_MERGE]
+          and practions.STACK_MERGE_ARCHIVE in [a.key for a in page._actions._alternates],
+          [a.key for a in page._actions._alternates])
+    state["actions_before"] = len(calls_of("pr_action"))
+    state["archived_before"] = len(state["archived"])
+    return press_archive_row(step_middle_ask)
+
+
+def step_middle_ask() -> bool:
+    dialog = middle_warning("pressed on a middle PR, Merge stack and archive session asks")
+    if dialog is None:
+        return done()
+    dialog.set_close_response("cancel")
+    dialog.close()
+    return later(step_middle_cancelled, 300)
+
+
+def step_middle_cancelled() -> bool:
+    page = state["page"]
+    check("…and, cancelled, merges nothing and archives nothing",
+          len(calls_of("pr_action")) == state["actions_before"]
+          and len(state["archived"]) == state["archived_before"]
+          and not page._actions.running and page._rail.get_sensitive()
+          and len(state["busy_log"]) == 8,
+          (calls_of("pr_action"), state["archived"], state["busy_log"]))
+    # With the merges' dialog turned off the warning is still asked.
+    state["confirm_merges"] = False
+    return press_archive_row(step_middle_ask_unasked)
+
+
+def step_middle_ask_unasked() -> bool:
+    dialog = middle_warning("with merge confirmations off it asks all the same")
+    if dialog is None:
+        return done()
+    check("…nothing run on the asking",
+          len(calls_of("pr_action")) == state["actions_before"]
+          and len(state["archived"]) == state["archived_before"],
+          (calls_of("pr_action"), state["archived"]))
+    dialog.set_close_response("confirm")
+    dialog.close()
+    log = state["busy_log"]
+    return wait_for(lambda: len(log) >= 10 and log[-1][0] is False, step_middle_done)
+
+
+def step_middle_done() -> bool:
+    page = state["page"]
+    log = state["busy_log"]
+    state["confirm_merges"] = True
+    check("accepted, it reaches perform as the archive merge",
+          calls_of("pr_action")[state["actions_before"]:] == [[practions.STACK_MERGE_ARCHIVE, PR_URL]],
+          calls_of("pr_action"))
+    check("…and then archives the session, once, after the landing",
+          state["archived"][state["archived_before"]:] == [(True, False)], state["archived"])
+    check("…the rail held from the press until the page's re-read",
+          len(log) == 10 and log[8][:3] == (True, False, True) and log[9][:2] == (False, True)
+          and log[9][3] > log[8][3], log)
+    check("…and no dialog for a merge that worked", state["win"].get_visible_dialog() is None)
+    check("…the bar and the rail live again",
+          page._actions.get_sensitive() and page._rail.get_sensitive() and not page._actions._running)
+    # The bottom of a stack: the header keeps the plain merge there.
+    return land(detail(stack_of(BOTTOM, extension=True), passed=3), step_bottom_menu)
+
+
+# -- the plain merge and archive, from the bottom of a stack ------------------------
+
+PLAIN_WARNING_BODY = (
+    "#56, #57 above it stay open after this merge. The session is archived with "
+    "the rest of the stack unmerged. Its checks have passed. This merges the pull "
+    "request on GitHub now. The session is archived once the merge lands — you can "
+    "bring it back with Undo, or from “Show archived”."
+)
+
+
+def press_plain_archive(then) -> bool:
+    menu = alternate_menu(state["page"]._actions, practions.MERGE)
+    row = row_in(menu, "Merge and archive session") if menu is not None else None
+    check("Merge and archive session is a row of the bottom PR's right-click",
+          row is not None and menu.get_visible())
+    if row is None:
+        return done()
+    row.emit("clicked")
+    return later(then, 400)
+
+
+def plain_warning(label: str) -> Adw.AlertDialog | None:
+    dialog = state["win"].get_visible_dialog()
+    check(label, isinstance(dialog, Adw.AlertDialog), dialog)
+    if not isinstance(dialog, Adw.AlertDialog):
+        return None
+    check("…the same warning, then the plain merge's own question",
+          dialog.get_heading() == "#55 is not the top of its stack"
+          and dialog.get_body() == PLAIN_WARNING_BODY
+          and dialog.get_response_label("confirm") == "Merge & archive anyway"
+          and dialog.has_css_class("pr-merge-confirm"),
+          (dialog.get_heading(), dialog.get_body(), dialog.get_response_label("confirm")))
+    return dialog
+
+
+def step_bottom_menu() -> bool:
+    """55 at the bottom of 55..57: nothing open below, two open above."""
+    page = state["page"]
+    check("at the bottom of its stack the header is the plain Merge",
+          header_keys(page) == [practions.MERGE], header_keys(page))
+    check("…with the plain Merge and archive session behind it",
+          [a.key for a in page._actions._alternates] == [practions.MERGE_ARCHIVE, practions.CLOSE],
+          [a.key for a in page._actions._alternates])
+    state["actions_before"] = len(calls_of("pr_action"))
+    state["archived_before"] = len(state["archived"])
+    return press_plain_archive(step_bottom_ask)
+
+
+def step_bottom_ask() -> bool:
+    dialog = plain_warning("pressed on the bottom PR of a stack, it asks")
+    if dialog is None:
+        return done()
+    dialog.set_close_response("cancel")
+    dialog.close()
+    return later(step_bottom_cancelled, 300)
+
+
+def step_bottom_cancelled() -> bool:
+    check("…and, cancelled, merges nothing and archives nothing",
+          len(calls_of("pr_action")) == state["actions_before"]
+          and len(state["archived"]) == state["archived_before"]
+          and not state["page"]._actions.running,
+          (calls_of("pr_action"), state["archived"]))
+    state["confirm_merges"] = False
+    return press_plain_archive(step_bottom_ask_unasked)
+
+
+def step_bottom_ask_unasked() -> bool:
+    dialog = plain_warning("with merge confirmations off it asks all the same")
+    if dialog is None:
+        return done()
+    dialog.set_close_response("confirm")
+    dialog.close()
+    return wait_for(lambda: len(state["archived"]) > state["archived_before"], step_bottom_done)
+
+
+def step_bottom_done() -> bool:
+    page = state["page"]
+    state["confirm_merges"] = True
+    check("accepted, it reaches perform as the plain merge and archive",
+          calls_of("pr_action")[state["actions_before"]:] == [[practions.MERGE_ARCHIVE, PR_URL]],
+          calls_of("pr_action"))
+    check("…and then archives the session, once",
+          len(state["archived"]) == state["archived_before"] + 1, state["archived"])
+    check("…no stack merge having held the rail", len(state["busy_log"]) == 10, state["busy_log"])
+    check("…and no dialog for a merge that worked", state["win"].get_visible_dialog() is None)
+    # A draft in the stack, beside the same session to archive.
+    return wait_for(
+        lambda: not page._fetching and not page._actions.running,
+        lambda: land(
+            detail(stack_of(states={PR_NUMBER: "DRAFT"}, extension=True), state="DRAFT", passed=3),
+            step_stacked_draft,
+        ),
+    )
+
+
+# -- a draft in a stack ------------------------------------------------------------
+
+READY_ARCHIVE_LABEL = "Mark ready, merge & archive session"
+
+
+def step_stacked_draft() -> bool:
+    page = state["page"]
+    bar = page._actions
+    check("a draft in a stack reads Ready", header_keys(page) == [practions.READY], header_keys(page))
+    check("…with Mark ready & merge behind it, and no ready, merge & archive",
+          [a.key for a in bar._alternates] == [practions.READY_MERGE, practions.CLOSE],
+          [a.key for a in bar._alternates])
+    menu = alternate_menu(bar, practions.READY)
+    labels = labels_in(menu) if menu is not None else []
+    check("…its right-click's menu with no such row",
+          menu is not None and menu.get_visible()
+          and "Mark ready & merge" in labels and READY_ARCHIVE_LABEL not in labels, labels)
+    if menu is not None:
+        menu.popdown()
+    return land(detail(None, known=True, state="DRAFT", passed=3), step_plain_draft)
+
+
+def step_plain_draft() -> bool:
+    page = state["page"]
+    bar = page._actions
+    check("a draft in no stack keeps Mark ready, merge & archive session",
+          [a.key for a in bar._alternates]
+          == [practions.READY_MERGE, practions.READY_MERGE_ARCHIVE, practions.CLOSE]
+          and READY_ARCHIVE_LABEL in [a.label for a in bar._alternates],
+          [a.key for a in bar._alternates])
     del HOST.archive  # the class's None again
-    return later(step_narrow, 300)
+    return land(detail(stack_of(size=9, hidden_below=3, extension=True)), step_narrow)
 
 
 def step_narrow() -> bool:

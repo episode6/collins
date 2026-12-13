@@ -186,8 +186,12 @@ comments become **prompts sent to the session** (`CI_PROMPT` etc.,
 `inject_prompt`; only while `takes_prompt`). `header_actions` are the page's
 buttons; `alternate_actions` is what a right-click on that button offers
 instead (close, merge-and-archive, ready+merge combos — `READY_MERGES` run
-`pr ready` first and stop on failure). Merges confirm unless `confirm_merges`
-is off; closing always asks. `perform(key, pr)` is the `gh` call;
+`pr ready` first and stop on failure; a draft handed a stack, any stack and
+any place in it, gets no `READY_MERGE_ARCHIVE`: the user's decision, taken
+literally; "handed" is `_header_stack()`, so before the page's first detail
+lands, and while the stack question is unanswered, the row is still there). Merges confirm unless `confirm_merges` is off; closing always
+asks, and so does a merge whose `Confirm.always` is set (one question sets
+it, below: `confirmation` is the one place that knows). `perform(key, pr)` is the `gh` call;
 `comment` / `review` / `reply_in_thread` / `set_thread_resolved` (GraphQL) back
 the page's composer. Never re-draft a PR the user marked ready.
 
@@ -222,7 +226,37 @@ archive said (`… and archive this session?`, the plain variant's archive
 sentence and `Merge & archive` button), the same `gh stack merge` as far
 as `perform` is concerned, and the archive the app's, after it
 (`MERGE_ARCHIVES` holds it, so `_ActionBar._landed`'s last step runs the
-host's `archive` on success only). `STACK_MERGES = (STACK_MERGE,
+host's `archive` on success only). **From a PR that is not the top of
+its stack it asks another question** (`_above_warning`; the user's
+decision): the merge stops at the page's entry and the session is
+archived with the rest open. Not the top is `prstack.open_above(stack,
+index)` not empty (a shown `OPEN` or `DRAFT` entry above; merged and
+closed ones are nothing left open) or `prstack.hidden_above(stack) > 0`
+(unseen, so maybe open). The heading is `#55 is not the top of its
+stack`, the body leads with `#56, #57 above it stay open after this
+merge.` (its own string for one), then `N more pull requests sit above
+the ones this page shows; it cannot name them.` when some are hidden
+above (its own string for 1, no number invented), then `The session is
+archived with the rest of the stack unmerged.`, then the top's body
+unchanged; the button reads `Merge & archive anyway`, still the merge
+green. Its `Confirm.always` is True, so `confirmation` puts it up **even
+with `confirm_merges` off**: that setting is consent to merging, not to
+archiving a session over the open half of its stack. At the top of the
+stack the archive variant follows the setting like any merge, and the
+plain stack merge is the same from any position. **The plain
+`MERGE_ARCHIVE` warns the same way** (the user's second decision):
+`alternate_actions` passes `merge_archive_action(pr)` through the same
+`_not_the_top(action, stack, index)` whenever it is handed a stack and
+an index inside it, so a stacked PR whose button stayed the plain merge
+(bottom of what is left, no extension, a draft or closed one below, the
+merge behind a held auto-merge) gets the heading, the warning sentences,
+then its own body, `Merge & archive anyway` and `always`. There is no
+auto-merge-and-archive and no ready-merge-archive on a stacked draft, so
+every merge-and-archive a stacked page offers goes through
+`_not_the_top`; a new one must too. The merges without an archive never
+warn. One known limit: `hidden_above` also counts an entry a gate
+dropped from the middle, so a real top of such a stack is warned once
+too often. `STACK_MERGES = (STACK_MERGE,
 STACK_MERGE_ARCHIVE)` is what `perform` runs through `gh stack merge`,
 what `remoteprs.perform` waits longer for and what `_ActionBar` holds
 the rail for. `MERGE_LIKE = (*MERGES, *STACK_MERGES)` is what confirms

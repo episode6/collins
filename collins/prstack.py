@@ -335,6 +335,16 @@ def merge_span(stack: PrStack, index: int) -> tuple[StackEntry, ...]:
     return tuple(e for e in stack.entries[: index + 1] if e.state == "OPEN")
 
 
+def open_above(stack: PrStack, index: int) -> tuple[StackEntry, ...]:
+    """The shown entries above *index* that are still open or a draft,
+    bottom first: what a merge up to *index* leaves unmerged, as far as the
+    page can see. Merged and closed ones are not work left open. It says
+    nothing of the members above the shown ones (`hidden_above`)."""
+    return tuple(
+        entry for entry in stack.entries[index + 1 :] if entry.state in ("OPEN", "DRAFT")
+    )
+
+
 def entry_pr(entry: StackEntry, repository: str) -> PullRequest:
     """*entry* as the seed `prstatus.known` fills from the status cache."""
     return PullRequest(

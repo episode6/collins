@@ -596,3 +596,24 @@ def test_the_extension_check_asks_a_no_again_after_a_minute(extension):
     clock["now"] += 1
     assert prstack.extension_installed() is True
     assert len(calls) == 3
+
+
+def test_open_above_lists_the_open_and_draft_entries_over_an_index():
+    """What a merge up to an index leaves unmerged among the shown entries,
+    bottom first: merged and closed ones are nothing left open."""
+    def entry(number, state):
+        return prstack.StackEntry(
+            number, f"https://github.com/episode6/collins/pull/{number}", f"PR {number}", state
+        )
+
+    states = ("MERGED", "OPEN", "OPEN", "CLOSED", "DRAFT", "MERGED", "OPEN")
+    entries = tuple(entry(53 + i, state) for i, state in enumerate(states))
+    stack = prstack.PrStack(650, "main", entries, len(entries) + 4, True, 1)
+    assert [e.number for e in prstack.open_above(stack, 0)] == [54, 55, 57, 59]
+    assert [e.number for e in prstack.open_above(stack, 2)] == [57, 59]
+    assert [e.number for e in prstack.open_above(stack, 4)] == [59]
+    # The top entry has nothing above it, whatever is hidden above the rail.
+    assert prstack.open_above(stack, 6) == ()
+    assert prstack.hidden_above(stack) == 3
+    settled = prstack.PrStack(650, "main", (entries[1], entries[0], entries[3]), 3, True)
+    assert prstack.open_above(settled, 0) == ()

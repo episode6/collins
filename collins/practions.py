@@ -62,7 +62,11 @@ plain merge there would land the page's PR in the branch under it, not in the
 base), or where the stack reaches further down than the page was shown, since
 one may sit there. Behind that button the merge-and-archive is the stack's too
 (STACK_MERGE_ARCHIVE: the stack merge, then the session archived once it has
-landed), in place of the plain one. STACK_REBASE is a prompt like REBASE:
+landed), in place of the plain one; from a pull request that is not the top
+of its stack that one warns of what stays open above, and asks even with the
+merges' dialog turned off; the plain merge-and-archive of a stacked pull
+request does the same. A draft in a stack is offered no
+ready-merge-and-archive at all. STACK_REBASE is a prompt like REBASE:
 rebasing rewrites local branches and can stop on a conflict, which is the
 session's work.
 
@@ -194,12 +198,18 @@ class Confirm:
 
     Carried on the action either way — whether it is actually put up is
     `confirmation`'s answer, since the merges' dialog can be turned off.
+
+    *always* is a merge's question that is asked even then: one that warns
+    of something the merge itself is not, which a preference about merging
+    never covered (see `stack_merge_archive_action`, from the middle of a
+    stack).
     """
 
     heading: str
     body: str
     label: str
     destructive: bool = False
+    always: bool = False
 
 
 @dataclass(frozen=True)
@@ -277,11 +287,14 @@ def confirmation(action: Action, confirm_merges: bool = True) -> Confirm | None:
 
     Only the merges follow the setting. Closing a pull request unmerged is the
     one action here that ends it by throwing the work away rather than landing
-    it, and a preference about merging isn't consent to that.
+    it, and a preference about merging isn't consent to that. Nor is it
+    consent to what a `Confirm.always` question warns of: that one is put up
+    whatever the setting says.
     """
+    confirm = action.confirm
     if action.key in MERGE_LIKE and not confirm_merges:
-        return None
-    return action.confirm
+        return confirm if confirm is not None and confirm.always else None
+    return confirm
 
 
 def checks_green(pr: PullRequest) -> bool:
@@ -488,7 +501,12 @@ def alternate_actions(
     one step that is a draft's to take, and behind it lives ready-and-landed
     as one pick (READY_MERGES) — the merge when the checks are green,
     auto-merge while they aren't, and neither on a conflicting branch, whose
-    merge GitHub would refuse ready or not.
+    merge GitHub would refuse ready or not. A draft whose page knows a stack
+    (*stack* is not None, whatever else is true of it) keeps those and loses
+    the archive form, "Mark ready, merge & archive session": any draft in a
+    stack, the bottom one included. "Knows" is the word: until the page's
+    first detail has landed, and for as long as the stack question goes
+    unanswered, *stack* is None and the row is offered as for any draft.
 
     "Merge and archive" is only ever offered beside a merge that happens now.
     On auto-merge there is nothing to wait for in the app — GitHub lands the PR
@@ -516,6 +534,16 @@ def alternate_actions(
     that happens now. Every plain merge in that list says where it lands
     (`_lands_below`): beside a button reading "Merge stack", a "Merge" that
     named no destination would read as the same merge without the stack.
+
+    Either archive row warns of open pull requests above the page's
+    (`_not_the_top`): the stack's, and the plain "Merge and archive
+    session" of a stacked pull request whose button stayed the plain merge
+    (the bottom of what is left of its stack, no `gh stack` extension, a
+    draft or closed one below), whenever *stack* and a real *index* are
+    handed in. Every merge-and-archive a stacked page offers is one of
+    the two (there is none on auto-merge, and none on a stacked draft), so
+    none archives a session over the open part of its stack unasked. The
+    merges without an archive never warn.
     """
     actions: list[Action] = []
     plain = header_actions(pr)
@@ -535,13 +563,19 @@ def alternate_actions(
     elif can_archive and (keys & {MERGE, DISABLE_AUTO_MERGE}):
         # Beside either merge-now: the button's own when the checks are
         # green, or the alternate just added when GitHub is holding the PR
-        # instead.
-        actions.append(merge_archive_action(pr))
+        # instead. On a page that knows its place in a stack, it warns of
+        # what the merge leaves open above, as the stack's own does.
+        archive = merge_archive_action(pr)
+        if stack is not None and 0 <= index < len(stack.entries):
+            archive = _not_the_top(archive, stack, index)
+        actions.append(archive)
     if READY in keys and not pr.conflicting:
         green = checks_green(pr)
         actions.append(ready_merge_action(pr, auto=not green))
-        # Same rule as above: only beside the landing that happens now.
-        if can_archive and green:
+        # Same rule as above: only beside the landing that happens now. And
+        # never for a draft in a stack, wherever it sits in it: the merge
+        # behind it is a plain one, and the session is the stack's.
+        if can_archive and green and stack is None:
             actions.append(ready_merge_archive_action(pr))
     if pr.state in LIVE:
         actions.append(close_action(pr))
@@ -703,25 +737,113 @@ def stack_merge_archive_action(
     run once that has come back without an error. A stack merge GitHub
     refused (a conflict, a draft below, branch protection) merged nothing
     and archives nothing.
+
+    From a pull request that is not the top of its stack the question is
+    another one (`_not_the_top`, `_above_warning`): the merge stops at this entry, the ones
+    above it stay open, and the session that as a rule opened them too is
+    put away. It says so, names the ones it can, and is asked even with
+    the merges' dialog turned off (`Confirm.always`): that setting is about
+    merging, and this is about archiving over open work. The plain stack
+    merge from the same place archives nothing and asks as ever.
     """
-    return Action(
-        STACK_MERGE_ARCHIVE,
-        _("Merge stack and archive session"),
-        _("Merge the stack up to {slug} into {base}, then archive this session").format(
-            slug=_stack_slug(stack, index, repository), base=_stack_base(stack)
-        ),
-        Confirm(
-            _stack_merge_heading(stack, index, archive=True),
-            _stack_merge_body(stack, index)
-            + " "
-            + _(
-                "The session is archived once the merge lands — you can bring it "
-                "back with Undo, or from “Show archived”."
-            ),
-            _("Merge & archive"),
-        ),
-        short=_("Merge & archive"),
+    body = (
+        _stack_merge_body(stack, index)
+        + " "
+        + _(
+            "The session is archived once the merge lands — you can bring it "
+            "back with Undo, or from “Show archived”."
+        )
     )
+    return _not_the_top(
+        Action(
+            STACK_MERGE_ARCHIVE,
+            _("Merge stack and archive session"),
+            _("Merge the stack up to {slug} into {base}, then archive this session").format(
+                slug=_stack_slug(stack, index, repository), base=_stack_base(stack)
+            ),
+            Confirm(
+                _stack_merge_heading(stack, index, archive=True), body, _("Merge & archive")
+            ),
+            short=_("Merge & archive"),
+        ),
+        stack,
+        index,
+    )
+
+
+def _not_the_top(action: Action, stack: prstack.PrStack, index: int) -> Action:
+    """A merge-and-archive *action* as a page at *index* of *stack* asks it:
+    itself at the top of the stack, and from anywhere else with its
+    question turned into the warning (`_above_warning`): a heading that
+    says the pull request is not the top, what stays open above, then the
+    action's own body, a button that says "anyway", and `Confirm.always`.
+
+    One place for both archives a stacked page offers, the stack's and the
+    plain one (`alternate_actions`), so the two ask in the same words.
+    """
+    confirm = action.confirm
+    warning = _above_warning(stack, index)
+    if confirm is None or not warning:
+        return action
+    return replace(
+        action,
+        confirm=replace(
+            confirm,
+            heading=_("#{number} is not the top of its stack").format(
+                number=stack.entries[index].number
+            ),
+            body=f"{warning} {confirm.body}",
+            label=_("Merge & archive anyway"),
+            always=True,
+        ),
+    )
+
+
+def _above_warning(stack: prstack.PrStack, index: int) -> str:
+    """What a merge up to entry *index* leaves open above it, for the
+    archive's question; "" at the top of the stack.
+
+    Not the top is an open or draft pull request among the shown entries
+    above (`prstack.open_above`: merged and closed ones are nothing left
+    open), or members above the ones the page was given
+    (`prstack.hidden_above`), whose states it cannot see and one of which
+    may be open. The shown ones are named; the hidden ones are counted and
+    no number is made up for them. One string per count, there being no
+    plural forms here.
+
+    `hidden_above` is everything not shown that is not below, so an entry
+    a gate dropped from the middle of the stack is counted there too
+    (nothing says where it was). A pull request that really is the top of
+    such a stack is told it is not: a reply GitHub does not send, and the
+    wrong answer in the safe direction, one question too many.
+    """
+    above = prstack.open_above(stack, index)
+    hidden = prstack.hidden_above(stack)
+    if not above and hidden <= 0:
+        return ""
+    sentences: list[str] = []
+    if len(above) == 1:
+        sentences.append(
+            _("#{number} above it stays open after this merge.").format(number=above[0].number)
+        )
+    elif above:
+        sentences.append(
+            _("{numbers} above it stay open after this merge.").format(
+                numbers=", ".join(f"#{entry.number}" for entry in above)
+            )
+        )
+    if hidden == 1:
+        sentences.append(
+            _("1 more pull request sits above the ones this page shows; it cannot name it.")
+        )
+    elif hidden > 1:
+        sentences.append(
+            _(
+                "{n} more pull requests sit above the ones this page shows; it cannot name them."
+            ).format(n=hidden)
+        )
+    sentences.append(_("The session is archived with the rest of the stack unmerged."))
+    return " ".join(sentences)
 
 
 def _stack_base(stack: prstack.PrStack) -> str:
