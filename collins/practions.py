@@ -64,7 +64,8 @@ one may sit there. Behind that button the merge-and-archive is the stack's too
 (STACK_MERGE_ARCHIVE: the stack merge, then the session archived once it has
 landed), in place of the plain one; from a pull request that is not the top
 of its stack that one warns of what stays open above, and asks even with the
-merges' dialog turned off. A draft in a stack is offered no
+merges' dialog turned off; the plain merge-and-archive of a stacked pull
+request does the same. A draft in a stack is offered no
 ready-merge-and-archive at all. STACK_REBASE is a prompt like REBASE:
 rebasing rewrites local branches and can stop on a conflict, which is the
 session's work.
@@ -534,13 +535,15 @@ def alternate_actions(
     (`_lands_below`): beside a button reading "Merge stack", a "Merge" that
     named no destination would read as the same merge without the stack.
 
-    Only that stack's archive row warns of open pull requests above it
-    (`stack_merge_archive_action`). The plain "Merge and archive session"
-    of a stacked pull request whose button stayed the plain merge (the
-    bottom of what is left of its stack, no `gh stack` extension, a draft
-    or closed one below) is offered and asked as for a PR in no stack,
-    with the rest of its stack open or not: the warning was asked for on
-    the stack's row, and widening it is the spec owner's call.
+    Either archive row warns of open pull requests above the page's
+    (`_not_the_top`): the stack's, and the plain "Merge and archive
+    session" of a stacked pull request whose button stayed the plain merge
+    (the bottom of what is left of its stack, no `gh stack` extension, a
+    draft or closed one below), whenever *stack* and a real *index* are
+    handed in. Every merge-and-archive a stacked page offers is one of
+    the two (there is none on auto-merge, and none on a stacked draft), so
+    none archives a session over the open part of its stack unasked. The
+    merges without an archive never warn.
     """
     actions: list[Action] = []
     plain = header_actions(pr)
@@ -560,8 +563,12 @@ def alternate_actions(
     elif can_archive and (keys & {MERGE, DISABLE_AUTO_MERGE}):
         # Beside either merge-now: the button's own when the checks are
         # green, or the alternate just added when GitHub is holding the PR
-        # instead.
-        actions.append(merge_archive_action(pr))
+        # instead. On a page that knows its place in a stack, it warns of
+        # what the merge leaves open above, as the stack's own does.
+        archive = merge_archive_action(pr)
+        if stack is not None and 0 <= index < len(stack.entries):
+            archive = _not_the_top(archive, stack, index)
+        actions.append(archive)
     if READY in keys and not pr.conflicting:
         green = checks_green(pr)
         actions.append(ready_merge_action(pr, auto=not green))
@@ -732,7 +739,7 @@ def stack_merge_archive_action(
     and archives nothing.
 
     From a pull request that is not the top of its stack the question is
-    another one (`_above_warning`): the merge stops at this entry, the ones
+    another one (`_not_the_top`, `_above_warning`): the merge stops at this entry, the ones
     above it stay open, and the session that as a rule opened them too is
     put away. It says so, names the ones it can, and is asked even with
     the merges' dialog turned off (`Confirm.always`): that setting is about
@@ -747,28 +754,48 @@ def stack_merge_archive_action(
             "back with Undo, or from “Show archived”."
         )
     )
+    return _not_the_top(
+        Action(
+            STACK_MERGE_ARCHIVE,
+            _("Merge stack and archive session"),
+            _("Merge the stack up to {slug} into {base}, then archive this session").format(
+                slug=_stack_slug(stack, index, repository), base=_stack_base(stack)
+            ),
+            Confirm(
+                _stack_merge_heading(stack, index, archive=True), body, _("Merge & archive")
+            ),
+            short=_("Merge & archive"),
+        ),
+        stack,
+        index,
+    )
+
+
+def _not_the_top(action: Action, stack: prstack.PrStack, index: int) -> Action:
+    """A merge-and-archive *action* as a page at *index* of *stack* asks it:
+    itself at the top of the stack, and from anywhere else with its
+    question turned into the warning (`_above_warning`): a heading that
+    says the pull request is not the top, what stays open above, then the
+    action's own body, a button that says "anyway", and `Confirm.always`.
+
+    One place for both archives a stacked page offers, the stack's and the
+    plain one (`alternate_actions`), so the two ask in the same words.
+    """
+    confirm = action.confirm
     warning = _above_warning(stack, index)
-    if warning:
-        confirm = Confirm(
-            _("#{number} is not the top of its stack").format(
+    if confirm is None or not warning:
+        return action
+    return replace(
+        action,
+        confirm=replace(
+            confirm,
+            heading=_("#{number} is not the top of its stack").format(
                 number=stack.entries[index].number
             ),
-            f"{warning} {body}",
-            _("Merge & archive anyway"),
+            body=f"{warning} {confirm.body}",
+            label=_("Merge & archive anyway"),
             always=True,
-        )
-    else:
-        confirm = Confirm(
-            _stack_merge_heading(stack, index, archive=True), body, _("Merge & archive")
-        )
-    return Action(
-        STACK_MERGE_ARCHIVE,
-        _("Merge stack and archive session"),
-        _("Merge the stack up to {slug} into {base}, then archive this session").format(
-            slug=_stack_slug(stack, index, repository), base=_stack_base(stack)
         ),
-        confirm,
-        short=_("Merge & archive"),
     )
 
 

@@ -1408,6 +1408,98 @@ def test_the_right_clicks_archive_row_carries_the_warning_from_the_middle():
     assert len(others) == 2 and all(a.confirm is None or a.confirm.always is False for a in others)
 
 
+def _plain_archive(pr, stack, index):
+    (row,) = [a for a in practions.alternate_actions(pr, True, stack, index) if a.key == MERGE_ARCHIVE]
+    return row
+
+
+@pytest.mark.parametrize(
+    "case,pr,stack,index,warning",
+    [
+        (
+            "the bottom of its stack, two open above",
+            _pr(),
+            _stack("OPEN", "OPEN", "OPEN", first=55),
+            0,
+            "#56, #57 above it stay open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "everything below merged, one draft above",
+            _pr(),
+            _stack("MERGED", "MERGED", "OPEN", "DRAFT"),
+            2,
+            "#56 above it stays open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "no extension, in the middle",
+            _pr(),
+            _stack("OPEN", "OPEN", "OPEN", "OPEN", extension=False),
+            2,
+            "#56 above it stays open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "a draft below, open above",
+            _pr(),
+            _stack("OPEN", "DRAFT", "OPEN", "OPEN"),
+            2,
+            "#56 above it stays open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+        (
+            "members hidden above only",
+            _pr(),
+            _above("MERGED", "MERGED", "OPEN", size=5),
+            2,
+            "2 more pull requests sit above the ones this page shows; it cannot name them. "
+            + ARCHIVED_UNMERGED,
+        ),
+        (
+            "behind a held auto-merge",
+            _pr(pending=2, auto_merge=True),
+            _stack("OPEN", "OPEN", "OPEN", first=55),
+            0,
+            "#56, #57 above it stay open after this merge. " + ARCHIVED_UNMERGED,
+        ),
+    ],
+)
+def test_the_plain_merge_and_archive_warns_off_the_top_of_a_stack_too(case, pr, stack, index, warning):
+    """Where the header kept the plain merge, its merge-and-archive lands
+    one pull request and archives the session over the rest: the same
+    warning as the stack's, then the plain question's own body."""
+    assert STACK_MERGE not in _stack_header(pr, stack, index), case
+    plain = practions.merge_archive_action(pr)
+    row = _plain_archive(pr, stack, index)
+    assert row.confirm.heading == "#55 is not the top of its stack", case
+    assert row.confirm.body == f"{warning} {plain.confirm.body}", case
+    assert row.confirm.label == "Merge & archive anyway", case
+    assert row.confirm.always is True and row.confirm.destructive is False, case
+    assert (row.label, row.tooltip, row.short) == (plain.label, plain.tooltip, plain.short), case
+    # Asked whatever the merges' setting says.
+    assert practions.confirmation(row, confirm_merges=False) is row.confirm, case
+    assert practions.confirmation(row, confirm_merges=True) is row.confirm, case
+    # The merge without the archive beside it warns of nothing.
+    others = [a for a in practions.alternate_actions(pr, True, stack, index) if a.key != MERGE_ARCHIVE]
+    assert all(a.confirm is None or a.confirm.always is False for a in others), case
+
+
+@pytest.mark.parametrize(
+    "case,stack,index",
+    [
+        ("in no stack", None, -1),
+        ("the top of its stack", _stack("MERGED", "MERGED", "OPEN"), 2),
+        ("the top, no extension", _stack("OPEN", "OPEN", "OPEN", extension=False), 2),
+        ("only merged and closed above", _stack("MERGED", "MERGED", "OPEN", "CLOSED", "MERGED"), 2),
+        ("an index the page could not find", _stack("OPEN", "OPEN", "OPEN", first=55), -1),
+        ("an index past the stack", _stack("MERGED", "MERGED", "OPEN"), 7),
+    ],
+)
+def test_the_plain_merge_and_archive_is_what_it_was_at_the_top_and_unstacked(case, stack, index):
+    plain = practions.merge_archive_action(_pr())
+    row = _plain_archive(_pr(), stack, index)
+    assert row == plain, case
+    assert practions.confirmation(row, confirm_merges=True) is row.confirm, case
+    assert practions.confirmation(row, confirm_merges=False) is None, case
+
+
 # -- a draft in a stack --------------------------------------------------------
 
 

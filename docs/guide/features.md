@@ -361,7 +361,9 @@ Enter opens, Esc closes.
   nothing). Pressed on a PR that is not the top of its stack, it warns
   first: the question names the pull requests above that stay open while
   the session is archived, and is asked even with *Confirm before
-  merging* off. A draft is not offered *Mark ready, merge & archive
+  merging* off. The plain *Merge and archive session* of a stacked PR
+  (the bottom one, or any without the extension) warns the same way. A
+  draft is not offered *Mark ready, merge & archive
   session* once its page shows a stack. A stack
   merge asks first, naming the pull requests it lands (until *Confirm
   before merging* is off), and is offered only where it could run: not

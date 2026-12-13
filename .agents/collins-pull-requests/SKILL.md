@@ -243,13 +243,20 @@ green. Its `Confirm.always` is True, so `confirmation` puts it up **even
 with `confirm_merges` off**: that setting is consent to merging, not to
 archiving a session over the open half of its stack. At the top of the
 stack the archive variant follows the setting like any merge, and the
-plain stack merge is the same from any position. Two limits, both
-known: the **plain** `MERGE_ARCHIVE` of a stacked PR whose button stayed
-the plain merge (bottom of what is left, no extension, a draft or closed
-one below) does not warn, the decision having been about the stack's row
-(open with the spec's owner); and `hidden_above` also counts an entry a
-gate dropped from the middle, so a real top of such a stack is warned
-once too often. `STACK_MERGES = (STACK_MERGE,
+plain stack merge is the same from any position. **The plain
+`MERGE_ARCHIVE` warns the same way** (the user's second decision):
+`alternate_actions` passes `merge_archive_action(pr)` through the same
+`_not_the_top(action, stack, index)` whenever it is handed a stack and
+an index inside it, so a stacked PR whose button stayed the plain merge
+(bottom of what is left, no extension, a draft or closed one below, the
+merge behind a held auto-merge) gets the heading, the warning sentences,
+then its own body, `Merge & archive anyway` and `always`. There is no
+auto-merge-and-archive and no ready-merge-archive on a stacked draft, so
+every merge-and-archive a stacked page offers goes through
+`_not_the_top`; a new one must too. The merges without an archive never
+warn. One known limit: `hidden_above` also counts an entry a gate
+dropped from the middle, so a real top of such a stack is warned once
+too often. `STACK_MERGES = (STACK_MERGE,
 STACK_MERGE_ARCHIVE)` is what `perform` runs through `gh stack merge`,
 what `remoteprs.perform` waits longer for and what `_ActionBar` holds
 the rail for. `MERGE_LIKE = (*MERGES, *STACK_MERGES)` is what confirms
