@@ -16,9 +16,9 @@ on the source tree. The sdist matters as much as the wheel: `python -m build`
 builds the sdist first and the wheel out of it, so anything missing there is
 missing from what PyPI serves.
 
-The wheel's console scripts are checked too: `collins`, `collins-service`
-and `collins-keeper`, the three commands the systemd user units and the
-system packages name. And the conformance kit (conformance/, MIT, spec D12)
+The wheel's console scripts are checked too: `collins`, `collins-service`,
+`collins-keeper` and `collins-client`, the commands the systemd user units
+and the system packages name. And the conformance kit (conformance/, MIT, spec D12)
 is in the sdist and not in the wheel: a server author gets it with the
 source, an installed app does not carry it.
 
@@ -84,12 +84,14 @@ def check(label: str, names: set[str], wanted: set[str]) -> list[str]:
 
 
 # The commands a wheel install puts on PATH, and what each unit's ExecStart
-# names: the window, the service and the keeper (PR-3.6). Every system
-# package writes or installs the same three.
+# names: the window, the service and the keeper (PR-3.6); and what a session
+# runs a command on its window's machine with. The system packages write or
+# install the same four.
 SCRIPTS = {
     "collins": "collins.app:main",
     "collins-service": "collins.service.main:main",
     "collins-keeper": "collins.service.keeper:main",
+    "collins-client": "collins.reachexec:main",
 }
 
 

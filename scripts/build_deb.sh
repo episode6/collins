@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 # Build the two Debian packages (split-service spec §3.24, PR-3.7), the same
 # split as debian/control:
 #   dist/collins-service_<version>_all.deb  the headless half: the Python
-#       package, the collins-service and collins-keeper commands, both
+#       package, the collins-service, collins-keeper and collins-client
+#       commands, both
 #       systemd user units (never enabled); installs on a box with no display
 #   dist/collins_<version>_all.deb          the window: the collins launcher,
 #       desktop entry, icons and metainfo; depends on the collins-service of
@@ -43,8 +44,8 @@ tar -C "$ROOT" --exclude='__pycache__' --exclude='*.pyc' -cf - collins \
 find "$SITE" -type l -delete
 
 # -- commands -----------------------------------------------------------------
-# The session service and the pty keeper (the wheel's console scripts,
-# written by hand here like the launcher).
+# The session service, the pty keeper and the client command (the wheel's
+# console scripts, written by hand here like the launcher).
 mkdir -p "$SERVICE/usr/bin"
 cat > "$SERVICE/usr/bin/$SVC" <<'EOF'
 #!/usr/bin/python3
@@ -62,7 +63,15 @@ from collins.service.keeper import main
 
 sys.exit(main())
 EOF
-chmod 755 "$SERVICE/usr/bin/$SVC" "$SERVICE/usr/bin/$PKG-keeper"
+cat > "$SERVICE/usr/bin/$PKG-client" <<'EOF'
+#!/usr/bin/python3
+import sys
+
+from collins.reachexec import main
+
+sys.exit(main())
+EOF
+chmod 755 "$SERVICE/usr/bin/$SVC" "$SERVICE/usr/bin/$PKG-keeper" "$SERVICE/usr/bin/$PKG-client"
 
 # -- systemd user units, not enabled -------------------------------------------
 mkdir -p "$SERVICE/usr/lib/systemd/user" "$SERVICE/usr/share/doc/$SVC"

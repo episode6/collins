@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-29. Full change history: git log for this file.
+fork. Last modified: 2026-12-22. Full change history: git log for this file.
 -->
 # Packaging
 
@@ -24,14 +24,15 @@ exist once set up for it.)
 Collins is two programs: `collins` (the window) and `collins-service` (the
 sessions, their ptys, the shared state, the `gh` and `git` calls; see the
 guide's *The service* page), with a third, `collins-keeper`, that holds the
-sessions' terminals across a service restart. **The wheel is one**
-(`pyproject.toml` declares no dependencies; it carries all three console
-scripts). Every system channel cuts it into **two binary packages**
+sessions' terminals across a service restart, and a command for the
+sessions themselves, `collins-client` (it runs a program on the machine of
+the window showing the session). **The wheel is one** (`pyproject.toml`
+declares no dependencies; it carries all four console scripts). Every system channel cuts it into **two binary packages**
 (split-service spec §3.24, PR-3.7):
 
 | Package | Holds | Depends |
 | --- | --- | --- |
-| `collins-service` | the whole Python package (one tree: the window's modules ride along as files the service never imports), `collins-service`, `collins-keeper`, both user units in `/usr/lib/systemd/user/` | PyGObject, GLib's typelibs, libsoup 3; recommends `bubblewrap`, `bindfs`, `fuse3` |
+| `collins-service` | the whole Python package (one tree: the window's modules ride along as files the service never imports), `collins-service`, `collins-keeper`, `collins-client`, both user units in `/usr/lib/systemd/user/` | PyGObject, GLib's typelibs, libsoup 3; recommends `bubblewrap`, `bindfs`, `fuse3` |
 | `collins` | the `collins` launcher, the desktop entry, the app and action icons, the metainfo | `collins-service` of the same build, the GTK stack, the markdown parser; recommends libspelling, GStreamer |
 
 `collins-service` installs on its own on a headless box (the guide's
@@ -85,13 +86,15 @@ keeper, and a user who wants the service from login runs `systemctl
 --user enable collins-service.service` themselves.
 
 - **The commands.** `pyproject.toml` declares `collins-service =
-  "collins.service.main:main"` and `collins-keeper =
-  "collins.service.keeper:main"` under `[project.scripts]`, so the wheel,
-  the PPA package (pybuild), the RPM (`%{_bindir}/collins-service` and
-  `collins-keeper` in `%files service`) and the AUR package
-  (python-installer) all get them from there; `scripts/verify_wheel_data.py`
-  checks the wheel's console scripts. `scripts/build_deb.sh` installs no
-  wheel and writes both by hand, like its `collins` launcher. A source
+  "collins.service.main:main"`, `collins-keeper =
+  "collins.service.keeper:main"` and `collins-client =
+  "collins.reachexec:main"` under `[project.scripts]`, so the wheel, the
+  PPA package (pybuild), the RPM (`%{_bindir}/collins-service`,
+  `collins-keeper` and `collins-client` in `%files service`) and the AUR
+  package (python-installer) all get them from there;
+  `scripts/verify_wheel_data.py` checks the wheel's console scripts.
+  `scripts/build_deb.sh` installs no
+  wheel and writes them by hand, like its `collins` launcher. A source
   checkout has none on `PATH`: the window falls back to `python3 -m
   collins.service.main` from its own tree (`connection.service_argv`), the
   service to `python3 -m collins.service.keeper`, and `data/install.sh`

@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-02. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 
 name: CI
 
@@ -134,9 +134,11 @@ jobs:
           test "$(dpkg-deb -f dist/collins-service_*_all.deb Breaks Replaces | grep -c 'collins (<< 0.1.5~)')" = 2
           cd /tmp
           PYTHONPATH=/tmp/deb-root/usr/lib/python3/dist-packages python3 -c "import collins.app, collins.service.main, collins.service.keeper; print(collins.app.__file__)"
-          # The service's and the keeper's commands and their (never enabled) user units.
+          # The service's and the keeper's commands and their (never enabled) user
+          # units, and the command a session runs on its window's machine with.
           test -x /tmp/deb-root/usr/bin/collins-service
           test -x /tmp/deb-root/usr/bin/collins-keeper
+          test -x /tmp/deb-root/usr/bin/collins-client
           test -f /tmp/deb-root/usr/lib/systemd/user/collins-service.service
           test -f /tmp/deb-root/usr/lib/systemd/user/collins-keeper.service
 
@@ -213,6 +215,7 @@ jobs:
           # enabled) user units, all collins-service's.
           test -x /usr/bin/collins-service
           test -x /usr/bin/collins-keeper
+          test -x /usr/bin/collins-client
           test -f /usr/lib/systemd/user/collins-service.service
           test -f /usr/lib/systemd/user/collins-keeper.service
           test "$(rpm -qf --qf '%{NAME}' /usr/lib/systemd/user/collins-keeper.service)" = collins-service
