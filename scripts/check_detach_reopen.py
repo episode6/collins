@@ -10,7 +10,10 @@ to the same pty (D31) — the screen still holds what was typed — and the
 quit dialog's *Quit* closes the window while the session keeps running.
 `open_tabs` names the session. A second Collins, in this process, on the
 same service and scratch dirs, reopens the tab on launch, attached to the
-same pty, the typing still on its screen.
+same pty, the typing still on its screen. The tab had a panel shell in its
+dock: the shell is back, a fresh pty that the service's table files under
+the session's agent pty (`owner`), though the tab learnt its session's
+handle only from the first `session` event.
 
 Between the two, a middle Collins in a child process reopens the tab with
 *When quitting with running sessions* on Ask, its agent busy, and quits
@@ -210,6 +213,14 @@ def steps():
     say("reattached-ptys", app._service_link.call({"t": "service.status"}).get("ptys"))
     yield 600
     say("reattached-screen-typed", %(typed)r in screen(again, pty) if again else False)
+    # A panel shell, for the relaunches to bring back with the tab.
+    shell = again.open_panel_shell() if again else None
+    for _ in range(50):
+        if shell is not None and shell._view.pty is not None:
+            break
+        yield 100
+    say("panel-shell", shell is not None and shell._view.pty is not None)
+    yield 300
     # Quit, through the dialog's Quit, with a tray token pending and the
     # window on screen: the token is spent on it right before its close.
     _set_startup_id = type(win).set_startup_id
@@ -285,6 +296,8 @@ check("no second pty was spawned", said.get("reattached-ptys") == said.get("deta
       (said.get("detached-service-ptys"), said.get("reattached-ptys")))
 check("the reattached screen holds the typing", said.get("reattached-screen-typed") == ["True"],
       said.get("reattached-screen-typed"))
+check("a panel shell opened in the reattached tab", said.get("panel-shell") == ["True"],
+      said.get("panel-shell"))
 check("the quit dialog says the sessions keep running", (said.get("quit-dialog") or [""])[0] == "True",
       said.get("quit-dialog"))
 check("the first quit dialog carries the status-icon notice", said.get("quit-dialog-notice") == ["True"],
@@ -295,7 +308,15 @@ check("the first Quit consumed the token", said.get("token-left") == ["''"], sai
 check("Quit quit the first Collins", "quit" in said and first.returncode == 0, first.returncode)
 check("the service is alive", service.poll() is None)
 # The pty table is keyed by app id since PR-3.6 (the ruling on the review of PR 629).
-rows = (read_json(STATE_FILE).get("ptys") or {}).get(os.environ["COLLINS_APP_ID"]) or {}
+# The agents' rows: the panel shell ended with the window, its row a moment later.
+
+
+def pty_rows(kind: str) -> dict:
+    table = (read_json(STATE_FILE).get("ptys") or {}).get(os.environ["COLLINS_APP_ID"]) or {}
+    return {key: row for key, row in table.items() if row.get("kind") == kind}
+
+
+rows = pty_rows("agent")
 check("the pty outlived the quit", str(pty_id) in rows, sorted(rows))
 blocks = read_json(UI_FILE).get("services") or {}
 open_tabs = [tab for block in blocks.values() for tab in block.get("open_tabs") or []]
@@ -465,8 +486,18 @@ def steps():
     tab = page.get_child() if page is not None else None
     check("the reopened tab is the session's", tab is not None and tab.session_id == session_id,
           tab.session_id if tab else None)
+    # Its panel shell came back with it, and the service knows whose it is.
+    for _ in range(50):
+        if any(row.get("owner") for row in pty_rows("shell").values()):
+            break
+        yield 200
+    owners = [row.get("owner") for row in pty_rows("shell").values()]
+    check("the reopened tab's shell is owned by the session's agent pty", owners == [pty_id],
+          (owners, pty_id))
     status = app._service_link.call({"t": "service.status"})
-    check("the relaunch spawned nothing", status.get("ptys") == len(rows), (status.get("ptys"), rows))
+    check("the relaunch spawned nothing but that shell",
+          status.get("ptys") == len(rows) + 1 and sorted(pty_rows("agent")) == sorted(rows),
+          (status.get("ptys"), rows))
     yield 800
     if tab is not None:
         capture = tab._client.request({"t": "debug.screen", "pty": pty_id}).get("capture") or ""

@@ -467,9 +467,12 @@ streams and keeps the offers and the link.
 `ServiceCore.start_reach`, stopped right after the relay's streams), on
 which a program of a session asks for a command (`op: "exec"`, the one op
 served) and then carries its three streams and its exit status as
-records. Who asks is the kernel's pid (`mcpserver.peer_pid`), looked up
-once by `ServiceCore._reach_caller` and never read off the request; a
-program no live session owns is refused before the relay hears of it. Its
+records. Who asks is the kernel's pid, held to the process that connected
+by a pidfd taken at accept (`peer_of`), looked up once by
+`ServiceCore._reach_caller` (the agent's own tree, else a panel shell's
+`Pty.owner`) and never read off the request; a program no live session
+owns, or one gone by the end of the lookup, is refused before the relay
+hears of it. Its
 `ExecEnd` is the `LocalEnd` that writes on over a socket: after a clean
 end the output held, then the exit record, bounded by a deadline the
 reader has to stop for; after any other nothing more, and no exit record.
@@ -661,7 +664,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | A sandboxed session's box: its `$HOME` (`home/`), the carrier its live grants mount in (`grants/`), its anchors | `~/.local/share/collins/sandbox/<box id>/` |
 | Per-launch sandbox plan | `$XDG_RUNTIME_DIR/collins/<app id>/sandbox/<uuid>.json` (mode 0600, unlinked when the tab's shell exits; with no runtime dir, `~/.local/state/collins/sandbox/<app id>/` — never the temp dir, which every box shares) |
 | Sandbox grants per session, keyed by box id; per-project defaults for new sessions; the session tools each sandboxed session is offered, by box id, over the defaults in the settings; the session → box map; the sandbox switches | `state.json` |
-| The pty table, by app id (a row per live pty: kind, session, cwd, pid, size, box, plan, options; a shell's history key and ordinal) and the next pty id per app id: `state.json` is shared by every app id and each has a keeper of its own, so a service reads, adopts, drops and prunes only its own app id's rows (PR-3.6's ruling on the review of PR 629) | `state.json` (`ptys: {<app id>: {<pty id>: row}}`, `pty_next_id: {<app id>: n}`; `AppState.set_pty(app_id, …)` / `remove_pty` / `set_pty_next_id`, written by the service's `PtyServer`: an agent's pty and a panel shell's) |
+| The pty table, by app id (a row per live pty: kind, session, cwd, pid, size, box, plan, options; a shell's history key and ordinal, and its `owner`: the agent pty it is a panel of, which is who a program in it acts for) and the next pty id per app id: `state.json` is shared by every app id and each has a keeper of its own, so a service reads, adopts, drops and prunes only its own app id's rows (PR-3.6's ruling on the review of PR 629) | `state.json` (`ptys: {<app id>: {<pty id>: row}}`, `pty_next_id: {<app id>: n}`; `AppState.set_pty(app_id, …)` / `remove_pty` / `set_pty_next_id`, written by the service's `PtyServer`: an agent's pty and a panel shell's) |
 | A live pty's saved screen model (`termscreen.Screen.dump()` as JSON plus the mode tracker's `modes`, what a restarted service adopts the pty with and repaints from), by app id; removed with the pty's row, kept at a suspend, pruned at service start (a file right under `pty/`, the pre-3.6 layout, with them) | `~/.local/state/collins/pty/<app id>/<pty id>.model` |
 | Model catalog, update-check stamp | `~/.cache/collins/` |
 | Images the service fetched for `show_image` and PR bodies (`kind=remote`, a day; `service.blobs.RemoteBlobs`) | `~/.cache/collins/remote-images/<sha1 of the url><suffix>` (the service's machine) |

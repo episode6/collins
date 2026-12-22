@@ -558,10 +558,14 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   `collins-open-url` leaves `PATH`, a Collins opener is never restored
   as `BROWSER`, `COLLINS_BROWSER_REDIRECTED` ends any loop); with no
   opener it prints the URL. A program under the agent is
-  found as the shim is; one in a panel shell by its shell's pty
-  (`SessionTools.find_shell_owner`: a kind-shell pty filed under the
-  session's id whose child is in the caller's ancestry), for
-  `tools.SHELL_TOOLS` (`open_in_browser`) only. A sandboxed session's
+  found as the shim is; one in a panel shell by its shell's **owner**
+  (`SessionTools.find_shell_owner`: the kind-shell ptys whose child is in
+  the caller's ancestry, and the session on the one agent pty their
+  `Pty.owner` names), for `tools.SHELL_TOOLS` (`open_in_browser`) only;
+  the client reach socket asks the same function. Never go from a shell
+  to its session by the history key: that is a session id, and a fork
+  runs under its origin's. A shell with no owner (a client that sent no
+  `handle`) is nobody's. A sandboxed session's
   Ctrl+J shell gets the opener but is held to the session's box policy
   (off by default), so it falls back.
 - Every client half is `ToolClient.<name>(found, args, sandboxed)`: the

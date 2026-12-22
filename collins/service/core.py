@@ -906,6 +906,7 @@ class ServiceCore:
                 progress=False,
                 history=message.get("history"),
                 ordinal=int(message.get("ordinal") or 0),
+                owner=self._owner_of(message.get("handle")),
             )
         except ptyserver.SpawnError as exc:
             return _spawn_refusal(message, exc)
@@ -920,6 +921,28 @@ class ServiceCore:
         return protocol.reply(message.id, pty=pty_id, cols=pty.cols, rows=pty.rows, cwd=pty.cwd)
 
     # -- the sessions (§3.19)
+
+    def _owner_of(self, handle: str | None) -> int | None:
+        """The live agent pty of the session a client names by *handle*
+        (`Pty.owner`); None for no handle and for one that names nobody."""
+        if not handle:
+            return None
+        for pty_id, record in self.sessions.items():
+            if record.handle == handle and record.pty() is not None:
+                return pty_id
+        return None
+
+    def _pty_of_session(self, session) -> int | None:
+        """The live agent pty *session* (a `service.session.Session`) sits on."""
+        for pty_id, record in self.sessions.items():
+            if record.session is session and record.pty() is not None:
+                return pty_id
+        return None
+
+    def _session_of_pty(self, pty_id: int):
+        """The `Session` on the live agent pty *pty_id*, else None."""
+        record = self.sessions.get(pty_id)
+        return record.session if record is not None and record.pty() is not None else None
 
     def _records(self) -> list[hosting.SessionRecord]:
         return list(self.sessions.values())
@@ -1773,8 +1796,10 @@ class ServiceCore:
         if message.get("handle"):
             # A shell opened before its session was spawned (the new-chat
             # screen's) learns the session it belongs to: `rekey_shells`
-            # re-files it when the session resolves.
+            # re-files it when the session resolves, and the programs in it
+            # act for that session (`_owner_of`).
             pty.handle = message.get("handle")
+            self.ptys.set_owner(pty, self._owner_of(pty.handle))
         return protocol.reply(message.id)
 
     def _on_pty_exit(self, pty: ptyserver.Pty) -> None:
@@ -2296,6 +2321,7 @@ class ServiceCore:
         self.tools = tools_mod.SessionTools(
             get_setting=self._get_setting,
             sessions=sessions or self._sessions_list,
+            session_of_pty=self._session_of_pty,
             sandbox_host=sandbox_host or (lambda: self.sandbox_host),
             send_tool=self._send_tool,
             store=self.store,
@@ -2381,13 +2407,12 @@ class ServiceCore:
 
     def _reach_caller(self, pid: int) -> int | None:
         """The agent pty of the session the process *pid* acts for: the one
-        whose agent it descends from. A program anywhere else, a panel shell
-        included, is no session's here."""
-        session = self.tools.find(pid) if self.tools is not None else None
-        for pty_id, record in self.sessions.items():
-            if record.session is session and self._reach_pty(pty_id) is not None:
-                return pty_id
-        return None
+        whose agent it descends from, else the one whose panel shell it does
+        (`SessionTools.find_shell_owner`). None for any other program."""
+        if self.tools is None:
+            return None
+        session = self.tools.find(pid) or self.tools.find_shell_owner(pid)
+        return self._pty_of_session(session) if session is not None else None
 
     def start_sandbox(self, host=None, grants=None, sessions=None) -> None:
         """The Sandboxed chip's requests (service.sandbox) over the core's
@@ -3279,10 +3304,12 @@ class ServiceCore:
                 plan=plan,
                 progress=False,
                 history=session.session_id,
+                owner=self._pty_of_session(session),
             )
         except (OSError, ValueError):
             log.exception("tools: a shell for run_in_terminal failed to start")
             return None
+        self.ptys.get(pty_id).handle = session.handle
         if plan:
             self._enter_cwd_in_box(pty_id, plan, cwd)
         return pty_id

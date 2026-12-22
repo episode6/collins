@@ -13,6 +13,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import signal
 import struct
 import subprocess
 import sys
@@ -25,7 +26,7 @@ import pytest
 from gi.repository import GLib
 
 from collins.api.protocol import FLAG_REDRAW, FLAG_REDRAW_END, QUEUE_BYTES
-from collins.service import ptyserver, termscreen, termstream
+from collins.service import keeper, ptyserver, termscreen, termstream
 
 CAT = ["cat"]
 
@@ -1168,3 +1169,36 @@ def test_the_detach_listener_hears_every_detach_the_failed_sinks_included(tmp_pa
     finally:
         srv.shutdown()
         pump(lambda: not srv.ptys, timeout=5, what="every pty to end")
+
+
+# ---- a shell's owner (client-reach §3.5.4, "The caller") --------------------------
+
+
+def test_an_owner_is_in_a_shells_row_when_set_and_never_in_an_agents(server):
+    owned = server.spawn("shell", CAT, "/tmp", None, 80, 24, owner=3)
+    plain = server.spawn("shell", CAT, "/tmp", None, 80, 24)
+    agent = server.spawn("agent", CAT, "/tmp", None, 80, 24, owner=3)
+    # The first row written carries it: a crash right after loses nothing.
+    assert next(row for pty_id, row in server.recorder.calls if pty_id == owned)["owner"] == 3
+    assert "owner" not in server.recorder.rows[plain] and "owner" not in server.recorder.rows[agent]
+    assert server.get(agent).owner is None
+    written = len(server.recorder.calls)
+    server.set_owner(server.get(owned), 3)
+    assert len(server.recorder.calls) == written  # nothing moved
+    server.set_owner(server.get(owned), None)
+    server.set_owner(server.get(plain), 4)
+    assert "owner" not in server.recorder.rows[owned] and server.recorder.rows[plain]["owner"] == 4
+
+
+def test_a_new_pty_never_takes_an_id_an_exited_or_an_adopted_one_had(server):
+    """What an owner rests on: one whose pty is gone names nobody."""
+    first = server.spawn("agent", ["true"], "/tmp", None, 80, 24)
+    pump(lambda: first not in server.ptys, what="the exit")
+    assert server.spawn("shell", CAT, "/tmp", None, 80, 24) > first
+    child, master = keeper.spawn_on_pty(CAT, "/tmp", dict(os.environ), 80, 24)
+    try:
+        server.adopt(40, master, child, {"kind": "agent", "cwd": "/tmp"})
+        assert server.spawn("shell", CAT, "/tmp", None, 80, 24) == 41
+    finally:
+        os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)

@@ -5,8 +5,10 @@ line and its bounds, who is refused and how, the records both ways, and the
 rule for what a command's end still holds when it closes. The relay's own
 logic is tests/test_reach_relay.py's, the wiring tests/test_reach_core.py's."""
 
+import errno
 import json
 import os
+import select
 import socket
 import stat
 import struct
@@ -266,6 +268,142 @@ def test_a_peer_the_kernel_will_not_name_is_refused(world, monkeypatch):
         monkeypatch.setattr(reachserver.mcpserver, "peer_pid", lambda _connection, pid=pid: pid)
         assert world.ask({"v": 1, "op": "exec", "argv": ["true"]}).rest() == SESSION
     assert world.relay.asked == [] and world.asked_for == []
+
+
+class Pin:
+    """A pidfd of the test's: a pipe's read end, which polls ready once
+    `exits` is called, and is known closed by the write end's POLLERR."""
+
+    def __init__(self):
+        self.fd, self._write = os.pipe()
+
+    def exits(self):
+        os.write(self._write, b"x")
+
+    @property
+    def closed(self):
+        poll = select.poll()
+        poll.register(self._write, 0)
+        return bool(poll.poll(0))  # POLLERR: nobody holds the read end
+
+    def done(self):
+        os.close(self._write)
+
+
+@pytest.fixture
+def pin(world):
+    pin = Pin()
+    world.server._peer_of = lambda _connection: (os.getpid(), pin.fd)
+    assert not pin.closed
+    yield pin
+    pin.done()
+
+
+ASK = {"v": 1, "op": "exec", "argv": ["true"]}
+
+
+def test_a_caller_that_exited_by_the_end_of_the_lookup_is_refused(world, pin):
+    """Its pid may have been another program's while it was looked up: the
+    pidfd is asked after the lookup, not before."""
+    found = world.find
+
+    def find(pid):
+        pin.exits()
+        return found(pid)
+
+    world.server._find_pty = find
+    assert world.ask(ASK).rest() == SESSION
+    assert world.asked_for == [os.getpid()] and world.relay.asked == []
+    assert pin.closed
+
+
+def test_a_caller_that_no_pidfd_could_be_had_for_is_refused(world):
+    world.server._peer_of = lambda _connection: (os.getpid(), None)
+    assert world.ask(ASK).rest() == SESSION
+    assert world.relay.asked == [] and world.asked_for == []
+
+
+def test_the_pidfd_is_closed_once_its_caller_is_accepted(world, pin):
+    world.command("true")
+    assert pin.closed
+
+
+def test_the_pidfd_is_closed_after_a_refusal(world, pin):
+    world.owners.clear()
+    assert world.ask(ASK).rest() == SESSION
+    assert pin.closed
+
+
+def test_the_pidfd_is_closed_after_a_bad_first_line(world, pin):
+    assert world.ask(b"nonsense\n").rest() == ERROR
+    assert pin.closed
+
+
+def test_the_pidfd_is_closed_after_a_late_first_line(world, pin, monkeypatch):
+    monkeypatch.setattr(reachserver, "FIRST_LINE_S", 0.05)
+    peer = world.connect()
+    assert not pin.closed
+    assert peer.rest() == ERROR
+    assert pin.closed
+
+
+def test_the_pidfd_is_closed_when_the_caller_goes_first(world, pin):
+    world.connect().sock.close()
+    pump(lambda: not world.server._wires)
+    assert pin.closed
+
+
+def test_the_pidfd_is_closed_at_the_stop(world, pin):
+    world.connect()
+    pump(seconds=0.02)
+    assert not pin.closed
+    world.server.stop()
+    assert pin.closed
+
+
+def _connection(sock):
+    return Gio.Socket.new_from_fd(sock.detach()).connection_factory_create_connection()
+
+
+def test_peer_of_names_and_pins_the_process_that_connected():
+    ours, theirs = socket.socketpair()
+    connection = _connection(theirs)
+    pid, pidfd = reachserver.peer_of(connection)
+    try:
+        assert pid == os.getpid()
+        assert not os.get_inheritable(pidfd)
+        with open(f"/proc/self/fdinfo/{pidfd}") as fh:
+            assert f"Pid:\t{pid}\n" in fh.read()
+    finally:
+        os.close(pidfd)
+        connection.close(None)
+        ours.close()
+
+
+def test_peer_of_opens_the_pidfd_itself_only_where_the_kernel_has_no_option(monkeypatch):
+    """Without the option the pid is opened at once; any other failure says
+    the process is gone, and its pid may be somebody else's by now."""
+    opened = []
+    monkeypatch.setattr(os, "pidfd_open", lambda pid: opened.append(pid) or os.open("/dev/null", os.O_RDONLY))
+    failure = {}
+
+    class Sock(socket.socket):
+        def getsockopt(self, level, option, *size):
+            if option == reachserver.SO_PEERPIDFD:
+                raise OSError(failure["errno"], "no")
+            return super().getsockopt(level, option, *size)
+
+    monkeypatch.setattr(reachserver.socket, "socket", Sock)
+    cases = ((errno.ESRCH, []), (errno.EINVAL, []), (errno.ENOPROTOOPT, [os.getpid()]))
+    for failure["errno"], wanted in cases:
+        ours, theirs = socket.socketpair()
+        connection = _connection(theirs)
+        pid, pidfd = reachserver.peer_of(connection)
+        assert pid == os.getpid() and opened == wanted and (pidfd is None) == (not wanted)
+        if pidfd is not None:
+            os.close(pidfd)
+        connection.close(None)
+        ours.close()
 
 
 @pytest.mark.parametrize(

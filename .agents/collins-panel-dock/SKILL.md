@@ -185,7 +185,16 @@ the glue, as the tab's.
   inner shell, `Pty.process_cwd` from `/proc`), all through the `pty.info`
   request (PR-1.12a). A shell's
   `spawn` names its tab's session by `handle`, so the service re-files
-  its history when that session resolves. Typing (`run_command`, the
+  its history when that session resolves, and the shell gets its
+  **owner**: `Pty.owner`, the agent pty of the session the handle names
+  (`ServiceCore._owner_of`; none for a handle that names nobody), in its
+  row and read back by an adoption, which is who a program in the shell
+  acts for (`find_shell_owner`). A `panel.key` with a `handle` moves it.
+  A handle is unique across service lives, so the tab names its shells
+  again whenever its session's handle changes
+  (`TerminalTab._on_session_event` → `_rekey_panel_shells`): a tab opened
+  on a running session learns the handle after its restored shells were
+  spawned (`check_detach_reopen.py`). Typing (`run_command`, the
   `cd`, Ctrl+L) is input frames (`_write`); `note()` is a `paint`.
 - **The history.** `TerminalTab.save_panel_history`
   hands the service the key and `{ordinal: shell.history_source()}` (the

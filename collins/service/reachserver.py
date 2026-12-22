@@ -18,8 +18,13 @@ and closed.
 line's: the socket is open to every process of the user's and is bound
 into every sandboxed session's box. The injected *find_pty* says which
 agent pty the pid acts for, and a pid that is no live session's is answered
-`{"ok":false,"reason":"session"}`, the relay never asked. That is all in
-`ReachServer._peer_of` and `ReachServer._pty_of`.
+`{"ok":false,"reason":"session"}`, the relay never asked. The pid is held to
+the process that connected by a pidfd taken at accept (`peer_of`): the
+caller chooses when its first line comes and may be gone by then, its pid
+another program's in another session's tree. So the pid is looked up first
+and the pidfd asked after it: a process still alive then held its pid all
+through the lookup. One that has exited, or that no pidfd could be had for,
+is refused as no session's.
 
 **After the answer** `{"ok":true}` the connection carries records both
 ways: a type byte, the payload's length as a big-endian u32, the payload
@@ -50,9 +55,11 @@ the pty, a command's `argv[0]` and the verdict.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
+import select
 import socket
 import struct
 from collections import deque
@@ -84,6 +91,10 @@ NO_STATUS = 255
 REFUSED_ERROR = "error"
 REFUSED_SESSION = "session"
 
+# Linux 6.5's option for a pidfd of the process that connected (Python's
+# `socket` has no name for it).
+SO_PEERPIDFD = 77
+
 _READ = 64 * 1024
 _BROKEN = GLib.IOCondition.HUP | GLib.IOCondition.ERR | GLib.IOCondition.NVAL
 
@@ -94,6 +105,53 @@ class Relay(Protocol):
 
 def _line(record: dict) -> bytes:
     return json.dumps(record, separators=(",", ":")).encode("utf-8") + b"\n"
+
+
+def peer_of(connection: Gio.SocketConnection) -> tuple[int | None, int | None]:
+    """The process at the other end of *connection*, just accepted: its pid
+    by the kernel's word, and a pidfd that is that process's and nobody
+    else's, the caller's to close. Either is None when it can't be had."""
+    pid = mcpserver.peer_pid(connection)
+    if pid is None or pid <= 0:
+        return None, None
+    try:
+        with socket.socket(fileno=os.dup(connection.get_socket().get_fd())) as sock:
+            pidfd = sock.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD)
+    except OSError as exc:
+        if exc.errno != errno.ENOPROTOOPT:
+            return pid, None  # the kernel's word is that it is gone
+        try:
+            pidfd = os.pidfd_open(pid)
+        except (OSError, AttributeError):
+            return pid, None
+    os.set_inheritable(pidfd, False)
+    return pid, pidfd
+
+
+class _Peer:
+    """`peer_of`'s answer, kept until its caller has been looked up."""
+
+    def __init__(self, pid: int | None, pidfd: int | None) -> None:
+        self.pid = pid
+        self._pidfd = pidfd
+
+    @property
+    def pinned(self) -> bool:
+        return self.pid is not None and self._pidfd is not None
+
+    def alive(self) -> bool:
+        """Whether the process has not exited (its pidfd reads ready once
+        it has)."""
+        if self._pidfd is None:
+            return False
+        poll = select.poll()
+        poll.register(self._pidfd, select.POLLIN)
+        return not poll.poll(0)
+
+    def close(self) -> None:
+        pidfd, self._pidfd = self._pidfd, None
+        if pidfd is not None:
+            os.close(pidfd)
 
 
 class _Wire:
@@ -451,12 +509,20 @@ class ReachServer:
     """Owns the listening socket and every connection to it. *relay* is
     asked for the streams (`open_exec`); *find_pty(pid)* is the agent pty of
     the session the process *pid* acts for, None when it is no live
-    session's. Both are called on the main loop."""
+    session's. Both are called on the main loop. *peer* is `peer_of` (a
+    test's own answer)."""
 
-    def __init__(self, socket_path: str, relay: Relay, find_pty: Callable[[int], int | None]) -> None:
+    def __init__(
+        self,
+        socket_path: str,
+        relay: Relay,
+        find_pty: Callable[[int], int | None],
+        peer: Callable[[Gio.SocketConnection], tuple[int | None, int | None]] = peer_of,
+    ) -> None:
         self._path = socket_path
         self._relay = relay
         self._find_pty = find_pty
+        self._peer_of = peer
         self._service: Gio.SocketService | None = None
         self._wires: set[_Wire] = set()
 
@@ -496,57 +562,65 @@ class ReachServer:
         return True
 
     def _welcome(self, connection: Gio.SocketConnection) -> None:
-        peer = self._peer_of(connection)
-        # Its own descriptor, so that when it closes is decided here alone.
-        sock = socket.socket(fileno=os.dup(connection.get_socket().get_fd()))
-        connection.close(None)
-        wire = _Wire(sock, self._wires.discard)
+        peer = _Peer(*self._peer_of(connection))
+        try:
+            # Its own descriptor, so that when it closes is decided here alone.
+            sock = socket.socket(fileno=os.dup(connection.get_socket().get_fd()))
+        except OSError:
+            peer.close()
+            raise
+        finally:
+            connection.close(None)
+
+        def closed(wire: _Wire) -> None:
+            self._wires.discard(wire)
+            peer.close()
+
+        wire = _Wire(sock, closed)
         self._wires.add(wire)
         _Greeting(wire, lambda line, rest: self._heard(wire, peer, line, rest))
 
-    @staticmethod
-    def _peer_of(connection: Gio.SocketConnection) -> int | None:
-        """What identifies the process at the other end, taken as it is
-        accepted: its pid, by the kernel's word."""
-        return mcpserver.peer_pid(connection)
-
-    def _pty_of(self, peer: int | None) -> int | None:
-        """The agent pty *peer* (`_peer_of`'s answer) acts for, asked once,
-        when its first line is in; None for one no live session owns."""
-        if peer is None or peer <= 0:
+    def _pty_of(self, peer: _Peer) -> int | None:
+        """The agent pty *peer* acts for, asked once, when its first line is
+        in; None for one no live session owns, one that has exited and one
+        that could not be pinned."""
+        if not peer.pinned:
             return None
-        return self._find_pty(peer)
+        pty_id = self._find_pty(peer.pid)
+        return pty_id if peer.alive() else None
 
-    def _heard(self, wire: _Wire, peer: int | None, line: bytes | None, rest: bytes) -> None:
+    def _heard(self, wire: _Wire, peer: _Peer, line: bytes | None, rest: bytes) -> None:
         try:
             self._serve(wire, peer, line, rest)
         except Exception:  # noqa: BLE001 - the lookup failed: this caller's answer, no more
-            log.exception("reach socket: a request from pid %s failed", peer)
+            log.exception("reach socket: a request from pid %s failed", peer.pid)
             self._refuse(wire, REFUSED_ERROR)
+        finally:
+            peer.close()
 
-    def _serve(self, wire: _Wire, peer: int | None, line: bytes | None, rest: bytes) -> None:
+    def _serve(self, wire: _Wire, peer: _Peer, line: bytes | None, rest: bytes) -> None:
         request = _request(line)
         op = request.get("op") if request is not None else None
         argv = request.get("argv") if request is not None else None
         if op != "exec" or not isinstance(argv, list) or not reach.argv_fits(argv):
-            log.info("reach socket: %s from pid %s: %s", _shown_op(op), peer, REFUSED_ERROR)
+            log.info("reach socket: %s from pid %s: %s", _shown_op(op), peer.pid, REFUSED_ERROR)
             self._refuse(wire, REFUSED_ERROR)
             return
         what = reach.shown_arg(argv[0])
         pty_id = self._pty_of(peer)
         if pty_id is None:
-            log.info("reach socket: exec %s from pid %s: no session's: %s", what, peer, REFUSED_SESSION)
+            log.info("reach socket: exec %s from pid %s: no session's: %s", what, peer.pid, REFUSED_SESSION)
             self._refuse(wire, REFUSED_SESSION)
             return
 
         def said(verdict: str) -> None:
-            log.info("reach socket: exec %s from pid %s, pty %s: %s", what, peer, pty_id, verdict)
+            log.info("reach socket: exec %s from pid %s, pty %s: %s", what, peer.pid, pty_id, verdict)
 
         end = ExecEnd(wire, rest, said)
         try:
             self._relay.open_exec(pty_id, argv, end)
         except Exception:  # noqa: BLE001 - whatever the relay kept of it hears its end is gone
-            log.exception("reach socket: the relay failed on a request from pid %s", peer)
+            log.exception("reach socket: the relay failed on a request from pid %s", peer.pid)
             wire.lose()
 
     def _refuse(self, wire: _Wire, reason: str) -> None:

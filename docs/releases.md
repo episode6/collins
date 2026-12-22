@@ -86,6 +86,10 @@ downloads of each version, see the
   and *Commands on clients*, on). Nothing opens a stream yet: the window's
   end and the launch that lets a session route arrive next.
 
+- **A link opened from a forked session's terminal opens at that
+  session's window.** It could open at the window of the session it was
+  forked from, or the other way round, or not be redirected at all.
+
 - **Switch services from the sidebar's title.** The sidebar header names
   the service the window shows (*This computer*, or a connection's name)
   instead of *Sessions*, and clicking it drops down every known

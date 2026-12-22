@@ -927,8 +927,8 @@ def argv_fits(argv: object) -> bool:
 class BufferEnd:
     """A `LocalEnd` that keeps what it is handed in memory: the debug
     API's, which is how a check opens a stream with no forwarder and no
-    program of a session to supply a real one (`reachserver`'s). Never built outside the debug API
-    (a real end writes on and keeps nothing)."""
+    program of a session to supply a real one (`reachserver`'s). Never built
+    outside the debug API (a real end writes on and keeps nothing)."""
 
     def __init__(self) -> None:
         self.queued = 0
