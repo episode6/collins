@@ -66,7 +66,13 @@ one whole `notify_finish_delay` (a service setting, 10 s, clamped 0-600 in
 `ServiceCore._finish_push_delay`, read at every arm). "Working" is
 `ServiceActivity._working`: a tracker key of the session busy, or a
 background descendant read at that moment (the /proc poll lags 2 s; a
-/bg is not looked at, `_land_finish` owes nothing under one). The keys and
+/bg is not looked at, `_land_finish` owes nothing under one). A background
+agent (the `Agent` tool async, one a `SendMessage` woke) has no process of
+its own, but it is a busy key: the CLI keeps its progress hint busy, and
+repaints the agent's row every second, until the last agent has reported and
+the turn after it has ended (measured 2026-12-22 on CLI 2.1.352 through
+2.1.355), so the hold reads no transcript for one. Should a push ever go out
+under a running agent, re-measure that first. The keys and
 the session are `_held_as`'s: every id of the forward chain, and the live
 session found through the chain (`_attached_session`) with its id and
 handle, so a conversation running on under a later id is still read. A

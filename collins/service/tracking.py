@@ -451,7 +451,12 @@ class ServiceActivity:
         """Why *session_id* is not idle, for the finish push's hold (``""``:
         it is). ``"busy"``: what a window shows as the pole, a key of the
         session marked busy or a background shell under its agent, read
-        now, since the poll that marks one runs every 2 s."""
+        now, since the poll that marks one runs every 2 s. A background
+        agent has no process of its own, but the CLI keeps its progress
+        hint busy, and repaints the agent's row every second, until the
+        last agent has reported and the turn after it has ended (measured
+        2026-12-22, CLI 2.1.352 through 2.1.355): it is a busy key too, and
+        no transcript is read for it."""
         keys, session = self._held_as(session_id)
         if keys & self.tracker.busy():
             return "busy"
