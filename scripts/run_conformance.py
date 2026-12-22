@@ -151,6 +151,7 @@ def main(argv: list[str]) -> int:
             FAKE,
             "--scratch",
             kit_scratch,
+            "--collins-client",  # Collins puts it on every session's PATH: none there is a fail
             *kit_args,
         ]
         print(" ".join(command), flush=True)

@@ -154,8 +154,9 @@ but `local` and `reach-exec` is also a family of message types: see
 `debug` only when its debug API is on, `reach-exec` unless its owner has
 turned commands on clients off (read at each hello: a client is asked to
 run a command only if its own primary hello listed it; turned off, the
-commands then running on clients are ended), and `local`, which
-a server lists only with a proof.
+commands then running on clients are ended) or its machine's Linux is older
+than 6.5, on which it cannot tell for certain which program asked for one,
+and `local`, which a server lists only with a proof.
 
 ## Frames
 

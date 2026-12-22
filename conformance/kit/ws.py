@@ -120,7 +120,8 @@ class WebSocket:
     # -- sending --------------------------------------------------------------
 
     def _send_frame(self, opcode: int, payload: bytes) -> None:
-        if self._sock is None:
+        sock = self._sock  # bound once: `abort` on another thread may clear it mid-send
+        if sock is None:
             raise Closed(self.close_code, self.close_reason)
         key = os.urandom(4)
         length = len(payload)
@@ -134,7 +135,7 @@ class WebSocket:
         frame = head + key + _mask(payload, key)
         with self._send_lock:
             try:
-                self._sock.sendall(frame)
+                sock.sendall(frame)
             except OSError as error:
                 raise Closed(self.close_code, self.close_reason) from error
 

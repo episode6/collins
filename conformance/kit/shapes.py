@@ -129,7 +129,10 @@ def request_types(family: str | None = None, level: int | None = None) -> list[s
 
 
 def event_types_from_service() -> list[str]:
+    """Every event a server may send, the ones either peer may send with them."""
     p = proto.load()
     return [
-        name for name, entry in p.TYPES.items() if entry.event is not None and entry.event.sender == p.SERVICE
+        name
+        for name, entry in p.TYPES.items()
+        if entry.event is not None and entry.event.sender in (p.SERVICE, p.EITHER)
     ]

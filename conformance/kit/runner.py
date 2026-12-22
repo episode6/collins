@@ -48,6 +48,7 @@ class Options:
     only: list[str] = field(default_factory=list)
     keep_scratch: bool = False
     vte_bytes: bool = False  # a query answered in another terminal's voice fails, not notes
+    collins_client: bool = False  # a session with no `collins-client` fails, not skips
     spawn_budget: float = 5.0  # seconds from the spawn to the fake's box taking a prompt
 
 

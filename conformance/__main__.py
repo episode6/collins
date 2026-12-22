@@ -23,7 +23,7 @@ if sys.version_info < (3, 12):
     sys.exit("the conformance kit needs Python 3.12 or newer")
 
 from .kit import proto  # noqa: E402
-from .kit.checks import families, level0, level2, sessions, terminal  # noqa: E402
+from .kit.checks import families, level0, level2, reach, sessions, terminal  # noqa: E402
 from .kit.reporter import FAIL, CheckFailed, Reporter, Result  # noqa: E402
 from .kit.runner import Options, Run  # noqa: E402
 
@@ -38,6 +38,7 @@ FAMILIES = (
     "background",
     "shells",
     "composer",
+    "reach",
     "internal",
 )
 
@@ -100,6 +101,11 @@ def parse(argv: list[str]) -> Options:
         help="fail a query answered in another terminal's voice (the page's SHOULD; a note otherwise)",
     )
     parser.add_argument(
+        "--collins-client",
+        action="store_true",
+        help="fail when a session has no `collins-client` to ask for a command with (skipped otherwise)",
+    )
+    parser.add_argument(
         "--spawn-budget",
         type=float,
         default=5.0,
@@ -120,6 +126,7 @@ def parse(argv: list[str]) -> Options:
         only=args.only,
         keep_scratch=args.keep_scratch,
         vte_bytes=args.vte_bytes,
+        collins_client=args.collins_client,
         spawn_budget=args.spawn_budget,
     )
     if args.fake_claude:
@@ -158,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
                 _group(reporter, "level 2", level2.run_level2, run)
             if _wanted(options, "families"):
                 _group(reporter, "families", families.run_families, run)
+            if _wanted(options, "client reach"):
+                _group(reporter, "client reach", reach.run_reach, run)
         reporter.group("the wire")
         reporter.run("every frame the server sent validated", check_violations, run)
     finally:

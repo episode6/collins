@@ -31,7 +31,8 @@ own. **Run it against a server that holds nothing of value**: the kit spawns
 sessions and shells of its own, writes files in its scratch directory and
 under its sessions' directories, posts and removes a notification, uploads
 one file, and reads and writes state (`names`, `favorites`, `archived` for
-its own session; a `settings` entry written back to its own value). It names
+its own session; a `settings` entry written back to its own value, and
+`reach_exec` off and on again). It names
 no pty but its own and sends a server that lists `internal` or `debug`
 nothing of theirs; still, a person's sessions on the same server see its
 rows come and go, so a scratch service is the place for it
@@ -50,9 +51,10 @@ on the server's machine and copy the fake there first.
 | `--scratch DIR` | A directory the kit may write in (default: a temporary one, removed at the end). |
 | `--replay` | Also write every recorded Claude Code stream under `data/streams/` into a fake session, mark by mark, and compare the server's capture and `takes_prompt` with VTE's reading. |
 | `--vte-bytes` | Fail a query the server answers in another terminal's voice. Without it such an answer is a note: the terminal contract says a server should answer with VTE 0.84.0's bytes and is conformant at the wire otherwise; Collins' own CI passes it, since Collins promises those bytes. |
+| `--collins-client` | Fail the client reach group when a session has no `collins-client` on its `PATH`. Without it the checks that need a program to ask with are skipped there: the page leaves the way of asking to the server. Collins' own runs pass it, since Collins puts the program there. |
 | `--spawn-budget SECONDS` | How long the fake's box may take to take a prompt after the spawn (default 5). The fake's own budget, not a property of the pages. |
 | `--with-gh` | Run the `prs` checks that call `gh`: a fetch and a detail of a real pull request of the Collins repository, over the network, holding only that they are answered. |
-| `--only TEXT` | Run only the groups whose name holds TEXT: `level 0`, `terminal`, `sessions`, `level 2`, `families`. |
+| `--only TEXT` | Run only the groups whose name holds TEXT: `level 0`, `terminal`, `sessions`, `level 2`, `families`, `client reach`. |
 | `--json FILE` | Write the results as JSON too. |
 | `-v` | Group headings and a traceback on a crash. |
 
@@ -135,6 +137,31 @@ and watched by a client that has not proved local, its write refused), `prs` (wi
 (`models.defaults`), `background` (answered), `shells` (a shell pty, `clear`,
 `panel.key`), `composer` (a cut, a draft restored, a send). `internal` and
 `debug` are Collins' own and are skipped.
+
+**Client reach.** The `reach` family has a group of its own, against the
+Client reach section of the sessions page, with two clients of the kit's on
+one fake session. For every server that lists `reach`: the reach channel's
+hello, what it refuses and what it drops; the `reach` event, complete at the
+attach; an offer granting, replaced, withdrawn, unreadable, sent on another
+connection, forgotten with the attach and the primary; the subnets
+discarded; the serving client of each kind; a panel shell without reach;
+`reach.restart`'s refusals; a `spawn {reach: true}` the server cannot do.
+
+Where it lists `reach-exec`, a command's stream too. A program inside the
+session runs `collins-client`, the way of asking the page describes for
+Collins, and the kit is the client that serves: it reads the ask, sends
+output and an exit status of its own choosing and **runs nothing**. Held so:
+the ask and whom it goes to, the bytes each way with their offsets and last
+frames, both windows and the credit, the exit status and the output before
+it, refusals and a late answer, every end of rule 9, the bound on commands,
+the batched counts, the session a shell belongs to, and `reach_exec`
+switched off. A server without `reach-exec` (Collins on a kernel older than
+Linux 6.5, or with commands switched off) gets these skipped.
+
+What it does not prove: `tcp` streams and `ready: true`, which need a
+session launched able to route; a `reach.restart` that goes through; and
+rule 12, the client's duty, which binds the kit here and which no server can
+be tested for.
 
 ## The data
 

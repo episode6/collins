@@ -353,8 +353,8 @@ downloads of each version, see the
   contract and every published screen scenario against VTE's reading, the
   session facts against a fake Claude Code it points the server at (busy's
   two roads, one finished per turn, the bind, the box), the store and each
-  claimed family, then prints pass, fail or skip per check and exits 1 on a
-  fail. Collins runs it against its own service in CI (the `conformance`
+  claimed family, a command run on a client over a stream of client reach
+  included, then prints pass, fail or skip per check and exits 1 on a fail. Collins runs it against its own service in CI (the `conformance`
   job), so what the pages say stays what the service does. Its README says
   what each level proves and does not.
 - **A server that doesn't answer no longer stops the window.** A refused first
