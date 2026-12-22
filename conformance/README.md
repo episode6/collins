@@ -52,6 +52,7 @@ on the server's machine and copy the fake there first.
 | `--replay` | Also write every recorded Claude Code stream under `data/streams/` into a fake session, mark by mark, and compare the server's capture and `takes_prompt` with VTE's reading. |
 | `--vte-bytes` | Fail a query the server answers in another terminal's voice. Without it such an answer is a note: the terminal contract says a server should answer with VTE 0.84.0's bytes and is conformant at the wire otherwise; Collins' own CI passes it, since Collins promises those bytes. |
 | `--collins-client` | Fail the client reach group when a session has no `collins-client` on its `PATH`. Without it the checks that need a program to ask with are skipped there: the page leaves the way of asking to the server. Collins' own runs pass it, since Collins puts the program there. |
+| `--require-cap CAP` | Fail when the server's hello does not list CAP (repeatable). What a server leaves out of `caps` is otherwise skipped, which is right for a server that chose to and hides one that stopped by mistake. Collins' own runs require `reach`, and `reach-exec` on Linux 6.5 and newer. |
 | `--spawn-budget SECONDS` | How long the fake's box may take to take a prompt after the spawn (default 5). The fake's own budget, not a property of the pages. |
 | `--with-gh` | Run the `prs` checks that call `gh`: a fetch and a detail of a real pull request of the Collins repository, over the network, holding only that they are answered. |
 | `--only TEXT` | Run only the groups whose name holds TEXT: `level 0`, `terminal`, `sessions`, `level 2`, `families`, `client reach`. |
@@ -156,7 +157,10 @@ frames, both windows and the credit, the exit status and the output before
 it, refusals and a late answer, every end of rule 9, the bound on commands,
 the batched counts, the session a shell belongs to, and `reach_exec`
 switched off. A server without `reach-exec` (Collins on a kernel older than
-Linux 6.5, or with commands switched off) gets these skipped.
+Linux 6.5, or with commands switched off) gets these skipped, unless
+`--require-cap reach-exec` says it should have listed it. The command longer
+than a frame is skipped where the server's machine starts no program with that
+many bytes of arguments (a small `ulimit -s`): the server was never asked.
 
 What it does not prove: `tcp` streams and `ready: true`, which need a
 session launched able to route; a `reach.restart` that goes through; and

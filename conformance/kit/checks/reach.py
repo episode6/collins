@@ -17,7 +17,9 @@ Collins offers (a program named `collins-client` on every session's
 `PATH`), so the checks run that program inside the session and play the
 client: the kit answers the ask, sends output and an exit status of its own
 choosing and **runs nothing**. A server whose sessions have no such program
-gets those checks skipped, or failed under `--collins-client`.
+gets those checks skipped, or failed under `--collins-client`; one that
+lists no `reach-exec` has them skipped, and fails the run only where
+`--require-cap reach-exec` was given.
 
 Not checked, there being nothing to see from here: `tcp` streams and what
 `ready: true` means (they need a session launched able to route), a
@@ -32,7 +34,7 @@ import os
 import time
 
 from .. import client as apiclient
-from .. import shapes
+from .. import shapes, ws
 from ..probe import Probe, Program, pattern
 from ..reach import ReachEnd, Stream
 from ..reporter import CheckFailed, CheckSkipped
@@ -62,6 +64,7 @@ class Reach:
         # moves the active role (terminal.md, The active client).
         self.typist = run.client("kit-reach-typist")
         self.ends = {self.a: ReachEnd(self.a), self.b: ReachEnd(self.b)}
+        self.retired: list[ReachEnd] = []  # of clients that left: `check_faults` reads them too
         self.s: Session | None = None
         self.probe: Probe | None = None
         self.program = ""  # where `collins-client` is on the session's PATH
@@ -122,6 +125,28 @@ class Reach:
         self.expect(what, clients, **fields)
         self.pump(STILL_S)
         self.expect(what, clients, **fields)
+
+    # -- a third client, for a while ----------------------------------------------
+
+    def join(self, device: str) -> apiclient.Client:
+        client = self._client(device)
+        self.ends[client] = ReachEnd(client)
+        return client
+
+    def leave(self, client: apiclient.Client, crash: bool = False) -> None:
+        """Gone, its end kept for what it saw; *crash*: with no word."""
+        self.retired.append(self.ends.pop(client))
+        with contextlib.suppress(ws.Closed):
+            client.pump(0.1)  # what had arrived by now
+        (client.abort if crash else client.close)()
+
+    @contextlib.contextmanager
+    def guest(self, device: str, crash: bool = False):
+        client = self.join(device)
+        try:
+            yield client
+        finally:
+            self.leave(client, crash)
 
     # -- the two clients ----------------------------------------------------------
 
@@ -209,6 +234,29 @@ def _matches(facts: dict, fields: dict) -> bool:
         elif seen != value:
             return False
     return True
+
+
+@contextlib.contextmanager
+def cleaned_up(notes: list[str], *steps):
+    """Every one of *steps* after the body, however it and the others ended.
+    What goes wrong in one fails the check, unless the body failed first:
+    that is the failure to read, and the clean-up's is a note under it."""
+    first: BaseException | None = None
+    try:
+        yield
+    except BaseException as error:  # noqa: BLE001 - raised again below
+        first = error
+    wrong = []
+    for step in steps:
+        try:
+            step()
+        except Exception as error:  # noqa: BLE001 - the steps after it run all the same
+            wrong.append(str(error) or type(error).__name__)
+    if wrong and (first is None or isinstance(first, CheckSkipped)):
+        raise CheckFailed("cleaning up: " + "; ".join(wrong)) from first
+    notes.extend(f"cleaning up failed too: {what}" for what in wrong)
+    if first is not None:
+        raise first
 
 
 # -- the channel ----------------------------------------------------------------------
@@ -407,16 +455,11 @@ def check_forgotten(r: Reach, notes: list[str]) -> None:
     r.attach(r.a)
     r.a.wait_for(lambda e: e.type == "reach" and e.get("pty") == r.pty, EVENT_S, since)
     r.expect_still("attached again with no new offer", net=False, exec=False)
-    third = r._client("kit-reach-c")
-    r.ends[third] = ReachEnd(third)
-    try:
+    with r.guest("kit-reach-c") as third:
         r.ends[third].open()
         r.attach(third)
         r.ends[third].offer(r.pty, net=True, routes=NET_B, exec_=True)
         r.expect("a third client's offer", net=True, exec=r.exec, device=third.device)
-    finally:
-        third.close()
-        del r.ends[third]
     r.expect("its primary closed", net=False, exec=False, routes=[])
 
 
@@ -442,18 +485,13 @@ def check_serving(r: Reach, notes: list[str]) -> None:
         b.offer(r.pty)
         r.expect(f"{kind}: the active client withdrew", **{kind: True}, device=r.a.device)
         # Neither active: the latest offer, not the latest attach.
-        idle = r._client("kit-reach-idle")
-        r.ends[idle] = ReachEnd(idle)
-        try:
+        with r.guest("kit-reach-idle") as idle:
             r.attach(idle)
             r.activate(idle)
             b.offer(r.pty, **offer)
             r.expect(f"{kind}: neither active, the latest offer", device=r.b.device)
             a.offer(r.pty, **offer)
             r.expect(f"{kind}: neither active, the first offers again", device=r.a.device)
-        finally:
-            idle.close()
-            del r.ends[idle]
     if r.exec:
         r.reset()
         a.offer(r.pty, exec_=True)
@@ -552,8 +590,9 @@ def check_command(r: Reach, notes: list[str]) -> None:
     end.offer(r.pty, exec_=True)
     r.expect("commands offered", exec=True)
     argv = ["kit-command", "-n", "--", "two words", "", "a'quote\"", "$HOME *", "\u00e9\u4e2d", "two\nlines"]
+    before, beside = len(end.streams), len(r.ends[r.b].streams)
     program = r.ask(*argv)
-    stream = r.opened(r.a, 0, program)
+    stream = r.opened(r.a, before, program)
     if stream.kind != "exec" or stream.pty != r.pty or stream.argv != argv:
         raise CheckFailed(f"the `reach.open` says {stream.opened.fields}, asked for {argv}")
     end.answer(stream)
@@ -584,7 +623,7 @@ def check_command(r: Reach, notes: list[str]) -> None:
     if bytes(program.stderr) != b"err one\n":
         raise CheckFailed(f"the program's standard error held {bytes(program.stderr)!r}")
     r.expect("once it is over", streams=0, commands=0)
-    if r.ends[r.b].streams:
+    if len(r.ends[r.b].streams) != beside:
         raise CheckFailed("the other client was sent a `reach.open` (rule 3)")
 
 
@@ -783,17 +822,14 @@ def check_server_ends(r: Reach, notes: list[str]) -> None:
             if stream.closed is not None:
                 raise CheckFailed(f"{what}: the new channel carried a `reach.close` for the old one's stream")
         r.reset()
-        third = r._client("kit-reach-leaves")
-        r.ends[third] = ReachEnd(third)
-        try:
+        with r.guest("kit-reach-leaves", crash=True) as third:
             r.ends[third].open()
             r.attach(third)
             r.ends[third].offer(r.pty, exec_=True)
             r.expect("a third client offers", (r.b,), exec=True, device=third.device)
-            program, stream = r.command(client=third)
-        finally:
-            third.abort()  # as a client that crashed
-            del r.ends[third]
+            program, stream = r.command(client=third, feed=1000)
+            if not r.until(lambda: stream.eof, EVENT_S) or bytes(stream.received) != pattern(1000):
+                raise CheckFailed(f"{len(stream.received)} of 1000 bytes reached the third client")
         r.refused(program, "the client's own end")
         r.expect("after the client's own end", (r.b,), exec=False, streams=0, commands=0)
 
@@ -850,7 +886,7 @@ def check_ended_stream(r: Reach, notes: list[str]) -> None:
 
 
 def check_limits(r: Reach, notes: list[str]) -> None:
-    """Rule 3: at most `REACH_EXEC_MAX` commands, and none that would not fit a frame."""
+    """Rule 3: at most `REACH_EXEC_MAX` commands on one pty."""
     r.reset()
     end = r.ends[r.a]
     end.offer(r.pty, exec_=True)
@@ -864,16 +900,34 @@ def check_limits(r: Reach, notes: list[str]) -> None:
         end.close(stream, code=index)
         if program.wait() != index:
             raise CheckFailed(f"command {index} exited {program.status}")
+    program, stream = r.command("after")
+    end.close(stream, code=0)
+    if program.wait() != 0:
+        raise CheckFailed(f"the command after the refused one exited {program.status}")
+
+
+def check_too_long(r: Reach, notes: list[str]) -> None:
+    """Rule 3: a command whose event would not fit a frame is refused, never cut."""
+    r.reset()
+    end = r.ends[r.a]
+    end.offer(r.pty, exec_=True)
+    before = len(end.streams)
     count = r.p.MAX_FRAME // r.p.REACH_ARG_MAX + 2
-    r.refused(
-        r.ask("too-long", fill=[count, r.p.REACH_ARG_MAX]), "a command whose event would not fit a frame"
-    )
+    program = r.ask("too-long", fill=[count, r.p.REACH_ARG_MAX])
+    program.wait()
+    if program.no_start == "E2BIG":
+        # The server was never asked: its machine would not start the program.
+        raise CheckSkipped(
+            f"the server's machine starts no program with {count * r.p.REACH_ARG_MAX} bytes of arguments "
+            f"(ARG_MAX {program.arg_max} there; Linux takes a quarter of `ulimit -s`)"
+        )
+    r.refused(program, "a command whose event would not fit a frame")
     if len(end.streams) != before:
         raise CheckFailed("a command longer than a frame was asked, whole or cut")
     program, stream = r.command("after")
     end.close(stream, code=0)
     if program.wait() != 0:
-        raise CheckFailed(f"the command after the refused ones exited {program.status}")
+        raise CheckFailed(f"the command after the refused one exited {program.status}")
 
 
 def check_batched(r: Reach, notes: list[str]) -> None:
@@ -1031,29 +1085,52 @@ def check_switched_off(r: Reach, notes: list[str]) -> None:
     def switch(value: bool) -> apiclient.Reply:
         return r.a.call("state.set", key="settings", entry="reach_exec", value=value)
 
-    r.reset()
     end = r.ends[r.a]
-    end.offer(r.pty, exec_=True)
-    r.expect("commands offered", exec=True, device=r.a.device)
-    program, stream = r.command()
-    reply = switch(False)
-    if not reply.ok:
-        raise CheckSkipped(f"the server does not let a client write `reach_exec`: {reply.describe()}")
-    late = None
-    try:
+    late = program = None
+    written = False  # `reach_exec` is off by this check's hand
+
+    def put_back() -> None:
+        nonlocal written
+        if written:
+            reply = switch(True)
+            if not reply.ok:
+                raise CheckFailed(f"`reach_exec` could not be put back on: {reply.describe()}")
+            written = False
+
+    def end_commands() -> None:
+        for each in r.ends.values():
+            for stream in each.streams:
+                if not stream.ended:
+                    each.close(stream, code=0)
+        if program is not None and program.running():
+            try:
+                program.wait(5.0)
+            except CheckFailed:
+                program.kill()
+                raise
+
+    def let_go() -> None:
+        if late is not None:
+            r.leave(late)
+
+    r.reset()
+    with cleaned_up(notes, put_back, end_commands, let_go):
+        end.offer(r.pty, exec_=True)
+        r.expect("commands offered", exec=True, device=r.a.device)
+        program, stream = r.command()
+        written = True  # until the server says it was not
+        reply = switch(False)
+        if not reply.ok:
+            written = False
+            raise CheckSkipped(f"the server does not let a client write `reach_exec`: {reply.describe()}")
         r.ends_with(stream, r.a, "offer", "commands switched off")
         r.refused(program, "a command running as commands were switched off")
         r.expect("commands switched off, the offer standing", exec=False, commands=0)
-        late = r._client("kit-reach-late")
-        r.ends[late] = ReachEnd(late)
+        late = r.join("kit-reach-late")
         if r.p.CAP_REACH_EXEC in late.caps:
             raise CheckFailed("a hello after the switch still lists `reach-exec`")
         r.refused(r.ask("kit-command"), "a command asked while they are off")
-    finally:
-        reply = switch(True)
-        if not reply.ok:
-            raise CheckFailed(f"`reach_exec` could not be put back on: {reply.describe()}")
-    try:
+        put_back()
         r.expect("switched back on", exec=True, device=r.a.device)
         r.ends[late].open()
         if r.p.CAP_REACH_EXEC in (late.reach.hello_reply.get("caps") or []):
@@ -1062,26 +1139,24 @@ def check_switched_off(r: Reach, notes: list[str]) -> None:
             )
         r.attach(late)
         r.activate(late)
-        r.ends[r.a].offer(r.pty)
+        end.offer(r.pty)
         r.ends[late].offer(r.pty, exec_=True)
         r.expect_still("only a client whose own hello listed none offers", exec=False)
         r.refused(r.ask("kit-command"), "a command only that client offered to run")
         if r.ends[late].streams:
             raise CheckFailed("a client whose primary hello listed no `reach-exec` was asked for a command")
-    finally:
-        late.close()
-        del r.ends[late]
 
 
 def check_faults(r: Reach, notes: list[str]) -> None:
     """What `ReachEnd` holds on every stream (rules 5, 6 and 8)."""
-    streams = [s for end in r.ends.values() for s in end.streams]
-    faults = [fault for end in r.ends.values() for fault in end.faults]
+    ends = [*r.ends.values(), *r.retired]
+    streams = [s for end in ends for s in end.streams]
+    faults = [fault for end in ends for fault in end.faults]
     if faults:
         raise CheckFailed("; ".join(dict.fromkeys(faults)))
     if any(s.kind != "exec" for s in streams):
         raise CheckFailed("a connection was asked of a client for a session that cannot route")
-    notes.append(f"{len(streams)} streams")
+    notes.append(f"{len(streams)} streams of {len(ends)} clients")
 
 
 OFFER_CHECKS = (
@@ -1110,7 +1185,8 @@ COMMAND_CHECKS = (
     ("an offer withdrawn, a detach, a channel's end", check_server_ends),
     ("a stream stays with its client", check_streams_stay),
     ("what names an ended stream is dropped", check_ended_stream),
-    ("the bound on commands, and a command longer than a frame", check_limits),
+    ("the bound on commands", check_limits),
+    ("a command longer than a frame", check_too_long),
     ("the counts' events are batched", check_batched),
     ("the pty's exit", check_pty_exit),
     ("a shell asks for the session it belongs to, or is refused", check_shell_owner),

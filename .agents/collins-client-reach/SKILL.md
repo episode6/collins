@@ -39,8 +39,9 @@ service can switch nothing on; what the person ticked is read again at each
 `reach.open`), everything is **off by default**, every stream **ends** with
 its offer, its attach, its connections and its pty, a **local** client offers
 nothing and shows nothing, nothing here can **stop a session launching**, and
-the service keeps **no bytes** of a stream (a log line has a command's
-`argv[0]` and nothing after it).
+the service keeps **no bytes** of a stream (its log has a command's `argv[0]`
+and nothing after it, and at the stream's end the time it took and the bytes
+each way as counts).
 
 ## What exists, and what does not (the interval)
 
@@ -199,7 +200,10 @@ starting found nothing to hang up). It is a process group, and its leader is
 left a zombie until the group has had its last signal, so `killpg` cannot reach
 a stranger. A clean end is the leader exited **and** both outputs at their end.
 What it left in the background then, or moved out of its group with `setsid`,
-is not ended (D24), as with ssh.
+is not ended (D24), as with ssh. That the leader exited is a pidfd's word in the
+selector (`_watch_exit`; where there is none, a look every `TICK_S`, 50 ms), and
+its status is read with `waitid(WNOWAIT)` (`_leader_exit`), which leaves the
+zombie.
 
 **A new way to end a command** goes through `_hang_up_locked` (the `SIGHUP`, and
 the `SIGKILL` behind it, always) and is reaped by `_reap_locked`. That is the
@@ -261,6 +265,11 @@ The footer's **Client access** chip decides nothing.
   the box, so `reachstatus.serving` says nothing against it until `SETTLE_S`
   after the offer **went out** (`offered_at`), not after the tick: the offer can
   wait behind a channel that takes 10 s to fail.
+- **When the link goes**, `App._on_connection_lost` empties the records
+  (`link_lost`) and then has every chip say so: `MainWindow.reach_link_lost` →
+  `TerminalTab.reach_link_lost` → `ReachChip.forget`, which drops the last
+  `reach` event and draws again. `_reach_forget` ends in the same `forget`, so
+  no chip names who served a pty that is gone.
 - An offer that changes nothing on the service gets no event, so an open
   popover re-reads each second. That clock runs from `map` to `unmap`, never on
   `visible`: a tab closed with its popover open leaves it visible for good.

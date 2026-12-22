@@ -2,16 +2,21 @@
 # Copyright (c) 2026 episode6, Inc.
 """The kit's client end of a reach stream, and the programs its probe runs."""
 
+import errno
 import hashlib
 import json
 import sys
 import threading
+import types
 import unittest
 from unittest import mock
 
+from conformance import __main__ as main
 from conformance import fake_claude
 from conformance.kit import client as apiclient
 from conformance.kit import probe, proto, reach, shapes, ws
+from conformance.kit.checks import reach as checks
+from conformance.kit.reporter import CheckFailed, CheckSkipped
 
 P = proto.load()
 
@@ -143,6 +148,13 @@ class ProgramTests(unittest.TestCase):
         program = self.run_child({"argv": ["kit-no-such-program"]})
         self.assertEqual(program.status, 127)
 
+    def test_a_program_the_machine_will_not_start_says_so(self):
+        """`E2BIG` is the machine's limit and no server's answer."""
+        with mock.patch.object(fake_claude.subprocess, "Popen", side_effect=OSError(errno.E2BIG, "too long")):
+            program = self.run_child(self.python("pass"))
+        self.assertEqual((program.status, program.no_start), (127, "E2BIG"))
+        self.assertGreater(program.arg_max, 0)
+
     def test_fill_adds_arguments(self):
         program = self.run_child(
             self.python("import sys; print(len(sys.argv), len(sys.argv[2]))", fill=[3, 50])
@@ -150,7 +162,93 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(bytes(program.stdout), b"4 50\n")
 
 
+class CheckTests(unittest.TestCase):
+    """What the checks themselves do when a server gives them trouble."""
+
+    def clean_up(self, failure, *steps):
+        notes = []
+        with checks.cleaned_up(notes, *steps):
+            if failure is not None:
+                raise failure
+        return notes
+
+    def test_every_clean_up_step_runs_and_the_first_failure_is_the_one_read(self):
+        ran = []
+
+        def broken():
+            ran.append("broken")
+            raise CheckFailed("no way back")
+
+        def whole():
+            ran.append("whole")
+
+        notes = []
+        with self.assertRaisesRegex(CheckFailed, "the first"):
+            with checks.cleaned_up(notes, broken, whole):
+                raise CheckFailed("the first")
+        self.assertEqual(ran, ["broken", "whole"])
+        self.assertIn("no way back", notes[0])
+        # With nothing before it, or a skip, the clean-up's failure is the check's.
+        for before in (None, CheckSkipped("not here")):
+            with self.assertRaisesRegex(CheckFailed, "no way back"):
+                self.clean_up(before, broken, whole)
+        with self.assertRaises(CheckSkipped):
+            self.clean_up(CheckSkipped("not here"), whole)
+        self.assertEqual(self.clean_up(None, whole), [])
+
+    def reach(self, **options):
+        r = checks.Reach.__new__(checks.Reach)
+        r.run = types.SimpleNamespace(options=types.SimpleNamespace(**options))
+        r.ends, r.retired = {}, []
+        return r
+
+    def test_a_client_that_left_is_still_read_for_faults(self):
+        r = self.reach()
+        client = mock.Mock(events=[])
+        end = r.ends[client] = reach.ReachEnd(client)
+        end.faults.append("stream 1: offset 5 after 0 payload bytes")
+        r.leave(client, crash=True)
+        client.abort.assert_called_once()
+        self.assertEqual(r.ends, {})
+        with self.assertRaisesRegex(CheckFailed, "offset 5"):
+            checks.check_faults(r, [])
+
+    def test_no_program_to_ask_with_is_a_skip_unless_it_was_promised(self):
+        for promised, outcome in ((False, CheckSkipped), (True, CheckFailed)):
+            r = self.reach(collins_client=promised)
+            r.a = r.typist = None
+            r.s = mock.Mock(pty=1)
+            with mock.patch.object(checks, "Probe") as made:
+                made.return_value.which.return_value = ""
+                with self.assertRaisesRegex(outcome, "collins-client"):
+                    checks.start_probe(r, [])
+
+    def test_a_required_cap_that_is_not_listed_fails(self):
+        options = main.parse(["/nowhere", "--require-cap", "reach", "--require-cap", "reach-exec"])
+        listed = {"reach"}
+        run = types.SimpleNamespace(options=options, claims=lambda cap: cap in listed)
+        with self.assertRaisesRegex(CheckFailed, "no `reach-exec`"):
+            main.check_required(run, [])
+        listed.add("reach-exec")
+        main.check_required(run, [])
+        self.assertEqual(main.parse(["/nowhere"]).require_caps, [])
+
+
 class WireTests(unittest.TestCase):
+    def test_a_replaced_reach_channel_is_closed_with_the_client_and_not_before(self):
+        client = apiclient.Client("/nowhere")
+        with (
+            mock.patch.object(apiclient, "Connection") as made,
+            mock.patch.object(client, "call_on", return_value=apiclient.Reply(ok=True)),
+        ):
+            made.side_effect = lambda *_: mock.Mock()
+            client.open_reach()
+            first = client.reach
+            client.open_reach()
+        first.close.assert_not_called()
+        client.close()
+        first.close.assert_called_once()
+
     def test_an_abort_while_a_frame_is_being_sent_is_a_closed_connection(self):
         """The reader answers a ping or a close as the kit's own thread
         aborts: `Closed`, which the reader expects, not an AttributeError."""

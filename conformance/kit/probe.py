@@ -197,6 +197,8 @@ class Program:
         self.stderr = bytearray()
         self.digests: dict[str, tuple[int, str]] = {}
         self.status: int | None = None  # as a shell says it: 128 plus the signal for a killed one
+        self.no_start = ""  # why the system would not start it (`E2BIG`), which is no server's answer
+        self.arg_max = 0  # then, that machine's bound on a program's arguments
 
     def _read(self) -> None:
         for report in self.probe.take(f"p {self.seq} "):
@@ -206,6 +208,9 @@ class Program:
             elif what in ("sum-out", "sum-err"):
                 count, _, digest = rest.partition(" ")
                 self.digests[what[4:]] = (int(count), digest)
+            elif what == "no-start":
+                self.no_start, _, limit = rest.partition(" ")
+                self.arg_max = int(limit)
             elif what == "end":
                 self.status = int(rest)
 

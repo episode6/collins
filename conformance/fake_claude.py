@@ -58,6 +58,7 @@ Other invocations the CLI's users make and a server may too: ``--version``,
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -970,7 +971,9 @@ class Child:
     SHA-256 at its end, not as it comes); ``hold`` (its output left unread
     until ``release``); ``detached`` (a session of its own). Reports: ``p
     <seq> out|err <hex>``, ``p <seq> sum-out|sum-err <count> <hash>`` and,
-    once it is over and both outputs are in, ``p <seq> end <status>``."""
+    once it is over and both outputs are in, ``p <seq> end <status>``. One
+    the system would not start says why and the machine's ``ARG_MAX``, ``p
+    <seq> no-start <errno's name> <bytes>``, and ends 127."""
 
     PIECE = 4096
 
@@ -989,6 +992,7 @@ class Child:
             )  # fmt: skip
         except OSError as error:
             self.say(f"err {str(error).encode().hex()}")
+            self.say(f"no-start {errno.errorcode.get(error.errno, '?')} {os.sysconf('SC_ARG_MAX')}")
             self.say("end 127")
             return
         digest = bool(spec.get("digest"))

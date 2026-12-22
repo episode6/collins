@@ -673,7 +673,13 @@ page describes that way of asking; the words are informative, so a server
 without the program is skipped, unless `--collins-client` is given, as
 `run_conformance.py` always does: there a missing program is a fail. Without
 `reach-exec` in the hello the command checks are skipped (a kernel before
-6.5, `reach_exec` off). An offer has no answer and nothing orders one
+6.5, `reach_exec` off), and `--require-cap reach-exec` makes that a fail:
+`run_conformance.py` passes it by the kernel's own version (`required_caps`),
+never by `reachserver.pins_callers`, whose wrong False is what it is there to
+catch. So a run with that stub fails on a new kernel, as it should. A client a
+check needs for a while is `Reach.guest` (or `join` / `leave`), which keeps its
+`ReachEnd` for `check_faults`; a check that changes the server puts it back
+through `cleaned_up`. An offer has no answer and nothing orders one
 client's connections against each other or against another client's, so
 `ReachEnd.offer` waits for a request sent behind it on the primary. The
 `reach` event's counts move at most every 500 ms (rule 10): wait for the event

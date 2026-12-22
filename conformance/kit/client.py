@@ -211,6 +211,7 @@ class Client:
         self.primary = Connection(self, "primary", None)
         self.sync: Connection | None = None
         self.reach: Connection | None = None
+        self.replaced: list[Connection] = []  # reach channels another was opened over
         self.on_reach_frame = None  # called (connection, header, payload) for a 0x05 frame
         self.events: list[Event] = []
         self.output: dict[int, bytearray] = {}
@@ -266,12 +267,16 @@ class Client:
 
     def open_reach(self) -> Reply:
         """Open the reach channel and say hello on it. One already open is left
-        to the server, which replaces it."""
+        to the server, which replaces it: closing it here would end its
+        streams in the server's place. What the server leaves is closed with
+        the client."""
         connection = Connection(self, "reach", "reach")
         connection.connect()
         reply = self.call_on(connection, self.hello_message(channel="reach"))
         connection.hello_reply = reply
         if reply.ok:
+            if self.reach is not None:
+                self.replaced.append(self.reach)
             self.reach = connection
         else:
             connection.close()
@@ -285,6 +290,8 @@ class Client:
 
     def close(self) -> None:
         self.close_reach()
+        for connection in self.replaced:
+            connection.close()
         if self.sync is not None:
             self.sync.close()
         self.primary.close()
@@ -292,6 +299,8 @@ class Client:
     def abort(self) -> None:
         if self.reach is not None:
             self.reach.ws.abort()
+        for connection in self.replaced:
+            connection.ws.abort()
         if self.sync is not None:
             self.sync.ws.abort()
         self.primary.ws.abort()
