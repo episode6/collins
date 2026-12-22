@@ -429,7 +429,7 @@ def step_sandbox_tools() -> bool:
     every, boxed = dialog._mcp_tool_rows, dialog._sandbox_tool_rows
     check("Sandbox has a row per tool", list(boxed) == [t["name"] for t in mcptools.TOOLS], list(boxed))
     on = sorted(name for name, row in boxed.items() if row.get_active())
-    check("six of them on", on == sorted(mcptools.SANDBOX_DEFAULT_TOOLS), on)
+    check("seven of them on", on == sorted(mcptools.SANDBOX_DEFAULT_TOOLS), on)
     check("each of them live while its tool is on", all(row.get_sensitive() for row in boxed.values()))
     row = boxed["show_diff"]
     line = row.get_subtitle()
