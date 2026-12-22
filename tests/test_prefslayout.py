@@ -135,8 +135,8 @@ def test_every_sandbox_setting_has_its_default():
         if key.startswith("sandbox_tool_") and on is True
     )
     assert offered == [
-        "attach_pr", "notify_user", "open_in_editor", "set_session_title", "show_diff",
-        "show_image",
+        "attach_pr", "client_access", "notify_user", "open_in_editor", "set_session_title",
+        "show_diff", "show_image",
     ]
     assert DEFAULT_SETTINGS["sandbox_new_sessions"] is False
     # Off until asked for: with no prompt the box is the only barrier.

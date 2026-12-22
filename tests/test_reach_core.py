@@ -837,6 +837,28 @@ def test_a_program_of_the_session_runs_a_command_on_its_client(served, asking):
     assert said.read_bytes() == b'{"ok":true}\n\x01\0\0\0\x05Linux\x02\0\0\0\x02hm\x04\0\0\0\x01\x05'
 
 
+def test_the_session_is_told_what_is_lent_to_it(served, reach_socket):
+    """The client_access tool, asked by a program under the session's pty:
+    the relay's word for that pty, and nobody else's."""
+    served.settings["mcp_tool_client_access"] = True
+    client = served.client("laptop")
+    pty, other = served.agent(client), served.agent(client)
+    pids = {name: served.core.ptys.get(one).child_pid() for name, one in (("mine", pty), ("other", other))}
+
+    def access(name="mine"):
+        ok, text = served.core.tools.dispatch(pids[name], "client_access", {})
+        assert ok, text
+        return json.loads(text)
+
+    nothing = {"network": False, "ready": False, "routes": [], "commands": False, "device": ""}
+    assert access() == access("other") == nothing
+    offer(client, pty, routes=[], exec_=True)
+    assert access() == {**nothing, "commands": True, "device": "laptop"}
+    assert access("other") == nothing
+    served.settings["reach_exec"] = False
+    assert access() == nothing
+
+
 def test_a_program_of_no_session_is_refused(served, reach_socket):
     """This process: not under any pty of the service's, though a session
     of its own user has a client serving commands."""

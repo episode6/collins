@@ -62,6 +62,8 @@ open_in_editor        the editor                            "no client attached"
 open_in_browser       the client's default browser (the     "no client attached": there is no machine
                       URL checked here first, and again     of the user's to open it on
                       there)
+client_access         what the relay (`service.reach`)      the same: nothing is on
+                      says of the session's agent pty
 show_diff             the git page                          recorded as the session's pending load
                                                             (``pending_diffs``), applied when a client
                                                             subscribes; the reply waits up to
@@ -129,7 +131,7 @@ TOOL_BOUND_S = 14.0
 PENDING_DIFF_WAIT_S = 10.0
 
 # The tools a session's own data serves, whoever is attached.
-SERVICE_TOOLS = frozenset({"set_session_title", "attach_pr", "start_session"})
+SERVICE_TOOLS = frozenset({"set_session_title", "attach_pr", "start_session", "client_access"})
 # The tools a program in one of a session's panel shells may call as that
 # session (`SessionTools.find_shell_owner`): the browser opener's, which a
 # shell's BROWSER and xdg-open send to (collins/browser_shim.py). Every
@@ -184,6 +186,7 @@ class SessionTools:
     a tool that needs a missing one answers as it would with no client).
     *session_of_pty(pty_id)* is the session on a live agent pty, or None
     (`ServiceCore._session_of_pty`; unset, no shell is any session's).
+    *reach_of(session)* is its agent pty's `reach` event, {} for none.
     *timeout_add* / *source_remove* are GLib's (a test's fake clock)."""
 
     def __init__(
@@ -205,6 +208,7 @@ class SessionTools:
         source_remove: Callable[[int], Any] | None = None,
         registry=None,
         fetch_remote: Callable[[str, Callable[[str | None], None]], None] | None = None,
+        reach_of: Callable[[Any], dict] = lambda session: {},
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._get_setting = get_setting
@@ -225,6 +229,7 @@ class SessionTools:
         # D38) and the service's download of a URL (PR-2.7).
         self.registry = registry
         self._fetch_remote = fetch_remote
+        self._reach_of = reach_of
         self._clock = clock
         if timeout_add is None or source_remove is None:
             from gi.repository import GLib
@@ -541,6 +546,9 @@ class SessionTools:
         if self._start_session is None:
             return False, START_UNAVAILABLE
         return self._start_session(session, args, sandboxed)
+
+    def _tool_client_access(self, session, args: dict, sandboxed: bool = False):
+        return True, mcptools.client_access_reply(self._reach_of(session))
 
     # -- with no client attached (§3.7's last column) ----------------------------
 

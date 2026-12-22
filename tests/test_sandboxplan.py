@@ -145,6 +145,21 @@ def test_the_reach_sockets_directory_is_bound_whole_and_read_only(home):
     assert (mcp, mcp) in _binds(without, "--bind")
 
 
+def test_the_client_commands_directory_is_bound_read_only_on_the_runtime_dir(home):
+    """For a generated app id it is under the runtime directory, whose tmpfs
+    would hide a bind made before it."""
+    own = "/run/user/1000/collins/app/reach-bin"
+    plan = build_plan(_inputs(home, reach_bin=own))
+    assert _index(plan, "--tmpfs", "/run/user/1000") < _index(plan, "--ro-bind-try", own, own)
+    for option in ("--bind", "--bind-try", "--ro-bind"):
+        assert (own, own) not in _binds(plan, option)
+    for option in ("--bind", "--bind-try", "--ro-bind", "--ro-bind-try"):
+        assert os.path.dirname(own) not in [src for src, _dest in _binds(plan, option)]
+    assert plan["inputs"]["reach_bin"] == own
+    without = build_plan(_inputs(home))
+    assert own not in without["bwrap_args"] and without["inputs"]["reach_bin"] is None
+
+
 def test_workspace_chdir_proc_and_dev_close_the_plan(home):
     plan = build_plan(_inputs(home))
     args = plan["bwrap_args"]
@@ -1092,6 +1107,10 @@ def test_a_generated_app_id_builds_a_plan(monkeypatch, tmp_path, no_shared_tmp):
     inputs = sandboxplan.gather_inputs(str(ws), app_id, _State(), BOX)
     assert inputs.config_file == config
     assert inputs.reach_socket_dir is None  # no service has made it
+    assert inputs.reach_bin is None
+    written = mcptools.write_reach_bin(app_id)
+    assert written == mcptools.reach_bin_dir(app_id)
+    assert sandboxplan.gather_inputs(str(ws), app_id, _State(), BOX).reach_bin == written
     own = mcptools.reach_socket_dir(app_id)
     os.makedirs(own)
     for up in (False, True):  # the directory is enough, a socket in it or not

@@ -59,8 +59,10 @@ MCP_DESCRIPTION = N_(
     "read_terminal sends the panel's text into the conversation, and a "
     "session start_session starts is titled like any other. Each session "
     "is also told in a few lines that it runs inside Collins, that a new "
-    "session means start_session and that its pull requests go to "
-    "attach_pr, each only while that tool is on. Turning "
+    "session means start_session, that its pull requests go to attach_pr "
+    "and that collins-client runs commands on your machine once you allow "
+    "it (client_access says whether you did), each only while that tool "
+    "is on. Turning "
     "one off takes effect immediately; sessions already running are only "
     "offered the tool again once they restart"
 )
@@ -143,6 +145,10 @@ _MCP_TOOL_LABELS = {
         # "on this device" is the disclosure: the page opens where the
         # window is, whichever machine the session runs on.
         N_("open_in_browser — an http(s) page the agent names, in this device's default browser"),
+    ),
+    "client_access": (
+        N_("See what it may use of your machine"),
+        N_("client_access — whether you allowed the session commands on this device; it only reads"),
     ),
 }
 

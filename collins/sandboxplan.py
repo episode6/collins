@@ -754,6 +754,7 @@ class Inputs:
     prefix: str | None = None  # sys.prefix, when not under /usr
     package_parent: str | None = None  # where the shim imports collins from
     config_file: str | None = None  # the --mcp-config file itself, read-only
+    reach_bin: str | None = None  # the directory `collins-client` is in, read-only
     socket_file: str | None = None  # the MCP socket, read-write
     reach_socket_dir: str | None = None  # the client reach socket's own directory, read-only
     grants: tuple[str, ...] = ()
@@ -947,7 +948,15 @@ def build_plan(inputs: Inputs) -> dict:
     # under ./start-debug) has to land on top and stay read-write.
     # Only the mcp.json file, never its directory: for a generated app id
     # the directory is the runtime dir, which holds the plan files.
-    for path in (inputs.claude_dir, inputs.prefix, inputs.package_parent, inputs.config_file):
+    # `collins-client`'s directory holds that one file, and is on every
+    # shell's PATH (ServiceCore._spawn_env).
+    for path in (
+        inputs.claude_dir,
+        inputs.prefix,
+        inputs.package_parent,
+        inputs.config_file,
+        inputs.reach_bin,
+    ):
         if path and valid_path(path) and not _under_usr(path):
             plan.ro(path)
     if inputs.socket_file and valid_path(inputs.socket_file):
@@ -1158,6 +1167,7 @@ def build_plan(inputs: Inputs) -> dict:
             "socket_file": inputs.socket_file,
             "reach_socket_dir": inputs.reach_socket_dir,
             "config_file": inputs.config_file,
+            "reach_bin": inputs.reach_bin,
             "grants": granted,
             "share_gh": bool(inputs.share_gh),
             "share_ssh": bool(inputs.share_ssh and ssh_sock),
@@ -1191,6 +1201,7 @@ def _kept_anchors(
         inputs.prefix,
         inputs.package_parent,
         inputs.config_file,
+        inputs.reach_bin,
         inputs.socket_file,
         inputs.reach_socket_dir,
         inputs.ssh_auth_sock,
@@ -1367,6 +1378,9 @@ def gather_inputs(
     config_file = mcptools.config_path(app_id)
     if not os.path.isfile(config_file):
         config_file = None
+    reach_bin = mcptools.reach_bin_dir(app_id)
+    if not os.path.isdir(reach_bin):
+        reach_bin = None
     socket_file = mcptools.socket_path(app_id)
     if not os.path.exists(socket_file):
         socket_file = None
@@ -1400,6 +1414,7 @@ def gather_inputs(
         prefix=prefix,
         package_parent=None if _under_usr(package_parent) else package_parent,
         config_file=config_file,
+        reach_bin=reach_bin,
         socket_file=socket_file,
         reach_socket_dir=reach_socket_dir,
         grants=grants,

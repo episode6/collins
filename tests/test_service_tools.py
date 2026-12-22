@@ -6,6 +6,8 @@ with a client attached (a `tool` event to the active client and a reply
 that settles it, at once or at the bound) and with none (§3.7's last
 column)."""
 
+import json
+
 import pytest
 
 from collins import mcptools, notifycenter, proctree
@@ -145,7 +147,7 @@ def world(monkeypatch):
     monkeypatch.setattr(proctree, "ancestor_pids", lambda pid: {pid, 1})
     state, store, timers = FakeState(), FakeStore(), Timers()
     sessions = [FakeSession()]
-    holder = {"client": None, "host": None}
+    holder = {"client": None, "host": None, "reach": {}}
 
     def send_tool(session, event):
         client = holder["client"]
@@ -164,6 +166,7 @@ def world(monkeypatch):
         notifications=ServiceNotifications(state),
         timeout_add=timers.add,
         source_remove=timers.remove,
+        reach_of=lambda session: holder["reach"].get(session.session_id, {}),
     )
     return {
         "tools": tools,
@@ -251,19 +254,21 @@ def test_a_switched_off_tool_takes_its_part_of_the_instructions_with_it(world):
     assert "start_session" not in text
     assert "mcp__collins__attach_pr" in text
     world["state"].settings["mcp_tool_attach_pr"] = False
+    world["state"].settings["mcp_tool_client_access"] = False
     assert world["tools"].instructions(4242) == ""  # nothing left to point at
 
 
 def test_a_sandboxed_session_is_told_only_about_what_its_box_offers(world):
     world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
     world["holder"]["host"] = FakeHost()
-    # The defaults inside a box offer attach_pr and not start_session.
+    # The defaults inside a box offer these two and not start_session.
     text = world["tools"].instructions(4242)
     assert "mcp__collins__attach_pr" in text
+    assert "mcp__collins__client_access" in text
     assert "start_session" not in text
     world["holder"]["host"] = FakeHost(overrides={"box-1": {"start_session": True}})
     assert "mcp__collins__start_session" in world["tools"].instructions(4242)
-    world["holder"]["host"] = FakeHost(overrides={"box-1": {"attach_pr": False}})
+    world["holder"]["host"] = FakeHost(overrides={"box-1": {"attach_pr": False, "client_access": False}})
     assert world["tools"].instructions(4242) == ""
     # The switch for every session wins inside a box too.
     world["holder"]["host"] = FakeHost(overrides={"box-1": {"start_session": True}})
@@ -273,6 +278,41 @@ def test_a_sandboxed_session_is_told_only_about_what_its_box_offers(world):
 
 def test_a_caller_no_session_owns_is_told_nothing(world):
     assert world["tools"].instructions(99) == ""
+
+
+# -- client_access: the relay's word, whoever is attached (the real relay's:
+# tests/test_reach_core.py) ---------------------------------------------------------
+
+NOTHING_LENT = {"network": False, "ready": False, "routes": [], "commands": False, "device": ""}
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+@pytest.mark.parametrize("client", [False, True])
+def test_client_access_is_what_the_relay_says_of_the_caller(world, client, sandboxed):
+    if sandboxed:  # it reads, so a box is offered it by default
+        world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
+        world["holder"]["host"] = FakeHost()
+    attached = attach(world) if client else None
+    assert "client_access" in [tool["name"] for tool in world["tools"].list_tools(4242)]
+    ok, text = world["tools"].dispatch(4242, "client_access", {})
+    assert ok and json.loads(text) == NOTHING_LENT
+    world["holder"]["reach"] = {
+        "sid-1": {"net": False, "ready": False, "exec": True, "device": "laptop", "routes": []},
+        "sid-2": {"net": True, "ready": True, "exec": False, "device": "other", "routes": ["10.0.0.0/8"]},
+    }
+    ok, text = world["tools"].dispatch(4242, "client_access", {})
+    assert ok and json.loads(text) == {**NOTHING_LENT, "commands": True, "device": "laptop"}
+    assert attached is None or attached.events == []  # nobody's screen is asked
+
+
+def test_client_access_has_a_switch_like_any_tool(world):
+    world["state"].settings["mcp_tool_client_access"] = False
+    assert "client_access" not in [tool["name"] for tool in world["tools"].list_tools(4242)]
+    assert world["tools"].dispatch(4242, "client_access", {}) == (
+        False,
+        mcptools.disabled_error("client_access"),
+    )
+    assert world["tools"].dispatch(99, "client_access", {})[0] is False
 
 
 # -- the session's own data, with or without a client -----------------------------
