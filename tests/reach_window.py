@@ -19,7 +19,9 @@ input says and answers with a line of JSON:
     guard       the pid of the guard there is
     die         `os._exit`, this instant
 
-With its input at the end it quits as a window does.
+With its input at the end it quits as a window does. Its own kill of an
+ended command is put off for good, so what a test sees ended after a hangup
+that was ignored was the guard's doing.
 """
 
 import json
@@ -34,6 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from collins import reachclient  # noqa: E402
 
+reachclient.REACH_KILL_S = 600.0
+reachclient.GUARD_START_S = 10.0  # (a loaded machine)
 PTY = 1
 BOUND_S = 10.0
 
@@ -132,7 +136,8 @@ def main() -> None:
             client._queue(fill)
             say(filled=True)
         elif word == "guard":
-            guard = client._guard_held
+            with client._commands_lock:  # (it is told of what runs before this is let go)
+                guard = client._guard_held
             say(guard=guard.pid if guard is not None else None)
         elif word == "die":
             os._exit(1)

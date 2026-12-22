@@ -28,7 +28,10 @@ end of a command asked for from outside the reactor (a switch turned off, a
 tab closed, the channel or the link down, the quit): its `SIGHUP` goes out
 on the caller's own thread before the call returns, and the `SIGKILL` behind
 it has a timer of its own, so neither ever waits for a reactor that is
-inside a connect.
+inside a connect. Nor for one that waits for a new guard's answer, which
+takes milliseconds. On a device too slow for that the reactor stands still
+for `GUARD_START_S`, on each try (`GUARD_RETRY_S`): no other command's bytes
+move, and a `reach.close` from the service waits.
 
 **The channel is opened again** when it closes alone while an offer needs
 it: at once if it had been open for `REACH_STEADY_S`, else on the same
@@ -52,6 +55,8 @@ The reactor starts it, starts it again when it is lost, and says every
 command's start; the quit's thread says only the ends of what it reaps, and
 closes the pipe. A guard that is given up on is killed before its pipe is
 closed: one that was merely stopped would read the end of a living window.
+While a command runs with none to be had, another is tried for on
+`GUARD_RETRY_S`, whatever the link does.
 
 **Locks.** `_lock` guards the records, the logs, the epochs and the schedule;
 `_commands_lock` the table of processes and the guard's pipes, which are
@@ -105,6 +110,9 @@ SHUTDOWN_JOIN_S = 1.0
 # waits for it to go.
 GUARD_START_S = 2.0
 GUARD_EXIT_S = 1.0
+# When a guard that could not be started is tried for again, while a command
+# runs without one: after the first of these, then every one of the last.
+GUARD_RETRY_S = (2.0, 10.0)
 _LOG_ARG_MAX = 200
 # How much of an argv its row of the log keeps, in characters: an open may
 # carry megabytes, and a row stays until the link goes.
@@ -248,6 +256,9 @@ class ReachClient:
         self._selector: selectors.BaseSelector | None = None
         self._streams: dict[int, _Stream] = {}
         self._guard_pipe = None  # the guard's output, as the selector watches it
+        # The next try for a guard; None unless a command runs without one.
+        self._guard_retry_at: float | None = None
+        self._guard_retry_step = 0
         link.on_reach_event = self.on_event
         link.on_reach_frame = self.on_frame
         link.on_reach_closed = self.reach_closed
@@ -433,10 +444,12 @@ class ReachClient:
                 guard = None
         return guard is not None or self._start_guard()
 
-    def _start_guard(self) -> bool:
+    def _start_guard(self, again: bool = False) -> bool:
         """Start the guard and tell it of every command that runs. False,
         with nothing left of it, when there is none to be had. The one place
-        a guard starts, on the reactor alone and with none held."""
+        a guard starts, on the reactor alone and with none held. *again* is
+        the schedule's try, whose failure was said in the log already."""
+        failed = logging.DEBUG if again else logging.WARNING
         self._log_loss()
         with self._commands_lock:
             if self._guard_closed:
@@ -453,7 +466,7 @@ class ReachClient:
                 close_fds=True,
             )
         except Exception as exc:
-            log.warning("reach client: the guard did not start: %s", type(exc).__name__)
+            log.log(failed, "reach client: the guard did not start: %s", type(exc).__name__)
             return False
         ready = _says_ok(guard.stdout.fileno())
         os.set_blocking(guard.stdin.fileno(), False)
@@ -472,7 +485,7 @@ class ReachClient:
                 why, self._guard_lost = self._guard_lost, None
         self._watch_guard()
         if why is not None:
-            log.warning("reach client: the guard did not start: %s", why)
+            log.log(failed, "reach client: the guard did not start: %s", why)
             return False
         log.info("reach client: the guard runs (pid %s), told of %s running", guard.pid, told)
         return True
@@ -541,15 +554,31 @@ class ReachClient:
                 self._lose_guard_locked("it ended")
 
     def _see_to_guard(self) -> None:
-        """After a loss: another guard at once while a command runs, else
-        when the next one starts."""
+        """While a command runs without a guard, however that came about:
+        another, at once after a loss, then on the schedule until one starts
+        or nothing runs. With nothing running the next command starts it."""
         self._watch_guard()
-        if not self._log_loss():
-            return
+        lost = self._log_loss()
         with self._commands_lock:
             running = sum(not (c.finished or c.killed) for c in self._commands.values())
             needed = running and self._guard_held is None and not self._guard_closed
-        if needed and not self._start_guard():
+        with self._lock:
+            quitting = self._stopped
+        if not needed or (quitting and not lost):
+            self._guard_retry_at = None
+            self._guard_retry_step = 0
+            return
+        first = self._guard_retry_at is None
+        if not first and time.monotonic() < self._guard_retry_at:
+            return
+        if (lost or not first) and self._start_guard(again=not lost):
+            self._guard_retry_at = None
+            self._guard_retry_step = 0
+            return
+        wait = GUARD_RETRY_S[min(self._guard_retry_step, len(GUARD_RETRY_S) - 1)]
+        self._guard_retry_step += 1
+        self._guard_retry_at = time.monotonic() + wait
+        if first:
             log.warning("reach client: %s running without a guard until one starts", running)
 
     def _log_loss(self) -> bool:
@@ -756,14 +785,16 @@ class ReachClient:
 
     def _patience(self) -> float | None:
         """How long the loop may sleep: a tick while there is a process that
-        has to be looked at, until the channel's next try, or until it is
-        woken."""
+        has to be looked at, until the channel's next try or the guard's, or
+        until it is woken."""
         waits = []
         with self._commands_lock:
             if self._guards_to_reap or any(c.killed or c.finished for c in self._commands.values()):
                 waits.append(TICK_S)
         if any(s.exit_code is None and s.exit_watch is None for s in self._streams.values()):
             waits.append(TICK_S)
+        if self._guard_retry_at is not None:
+            waits.append(max(0.0, self._guard_retry_at - time.monotonic()))
         with self._lock:
             if self._retry_at is not None:
                 waits.append(max(0.0, self._retry_at - time.monotonic()))

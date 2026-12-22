@@ -34,6 +34,9 @@ import time
 
 # From the hangup to the kill (`reachclient.REACH_KILL_S`).
 KILL_S = 2.0
+# The largest pid there can be, and the digits of the largest start time.
+PID_MAX = 2**31 - 1
+DIGITS_MAX = 20
 
 
 def start_time(pid):
@@ -47,12 +50,13 @@ def start_time(pid):
 
 
 def _take(groups, line):
-    """Read one line into *groups* (pid -> start time)."""
+    """Read one line into *groups* (pid -> start time). No line may end the
+    guard: what `int` or `killpg` would raise on is dropped here."""
     word, *numbers = line.split() or [b""]
-    if not line.endswith(b"\n") or not all(number.isdigit() for number in numbers):
+    if not line.endswith(b"\n") or not all(n.isdigit() and len(n) <= DIGITS_MAX for n in numbers):
         return
     numbers = [int(number) for number in numbers]
-    if not numbers or numbers[0] <= 1:
+    if not numbers or not 1 < numbers[0] <= PID_MAX:
         return  # to killpg, 0 is this process's own group
     if word == b"+" and len(numbers) == 2:
         groups[numbers[0]] = numbers[1]

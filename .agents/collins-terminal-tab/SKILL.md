@@ -960,6 +960,9 @@ the last event with the pty or the link. Rules to keep when changing the client'
   `SIGKILL`: always before the reap. `_lose_guard_locked` is the one way to
   give one up while the window lives: kill, then close. Never hand its pipe to
   a child (no `pass_fds`): whoever holds it keeps the guard from noticing.
+  While a command runs and none can be started, `_see_to_guard` tries on
+  `GUARD_RETRY_S`, a clock of its own: `_retry_at` is the channel's, and the
+  link resets it.
 - Everything off the channel is stamped with an epoch as it arrives, moved
   by a channel that closed and a link that went: a queued `reach.open` from
   before either starts nothing.

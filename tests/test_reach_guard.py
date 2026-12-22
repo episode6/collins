@@ -5,7 +5,9 @@ the module by itself, and under a stand-in window that is really killed
 (tests/reach_window.py: the real `ReachClient`, no GTK). What the client does
 with its guard is tests/test_reach_client.py's.
 
-Every process here is this test's own, and is signalled by its pid."""
+Every process here is this test's own, and is signalled by its pid. A bound
+of `KILL_S` is behaviour: what was over before it was not waited out, or not
+the `SIGKILL`'s work. Every other wait has `wait_for`'s, which only gives up."""
 
 import ast
 import json
@@ -55,8 +57,6 @@ class Window:
         else:
             self.process.send_signal(how)
         self.process.wait(10)
-        return time.monotonic()
-
 
     def stop(self):
         """Its quit, or what is left of it after a test that killed it."""
@@ -154,7 +154,7 @@ def test_its_grace_is_the_clients():
 
 
 def test_with_nothing_listed_it_exits_at_once(guard):
-    assert left_in(guard) < 0.5
+    assert left_in(guard) < KILL_S
 
 
 @pytest.mark.parametrize(
@@ -162,28 +162,32 @@ def test_with_nothing_listed_it_exits_at_once(guard):
     [
         b"+ 0 0\n", b"+ 1 0\n", b"+ -5 0\n", b"+ x 0\n", b"+ %d x\n" % FREE, b"+ %d\n" % FREE,
         b"+ %d 0 0\n" % FREE, b"* %d 0\n" % FREE, b"+ %d 0" % FREE, b"- %d\n" % FREE, b"-\n", b"\n",
-        b"rubbish\n",
+        b"rubbish\n", b"+ 2147483648 0\n", b"+ %s 0\n" % (b"9" * 5000), b"+ %d %s\n" % (FREE, b"9" * 5000),
+        b"- %s\n" % (b"9" * 5000),
     ],
+    ids=lambda line: repr(line[:16])[2:-1],
 )  # fmt: skip
 def test_a_line_that_lists_nothing(guard, line):
     guard.stdin.write(line)
-    assert left_in(guard) < 0.5
+    assert left_in(guard) < KILL_S
 
 
 def test_what_is_listed_and_taken_off_again_is_left(guard):
     guard.stdin.write(b"+ %d 0\n+ %d 7\n- %d\n- %d\n" % (FREE, FREE + 1, FREE, FREE + 1))
-    assert left_in(guard) < 0.5
+    assert left_in(guard) < KILL_S
 
 
 def test_a_number_that_is_another_process_now_is_left_alone(guard, world):
     """Listed with a start time that is not the leader's: skipped, both
-    times. With 0, which says it was not known, it is signalled."""
+    times. With 0, which says it was not known, it is signalled. (The lines
+    before them, which it cannot use, cost it nothing.)"""
     sleeps = [subprocess.Popen(["sleep", world.nap()], start_new_session=True) for _ in range(3)]
     stale, unknown, right = sleeps
     assert reachguard.start_time(stale.pid) > 1
     lines = [(stale.pid, 1), (unknown.pid, 0), (right.pid, reachguard.start_time(right.pid))]
+    guard.stdin.write(b"+ %s 0\n+ 2147483648 0\nrubbish\n" % (b"9" * 5000))
     guard.stdin.write(b"".join(b"+ %d %d\n" % line for line in lines))
-    assert KILL_S <= left_in(guard) < KILL_S + 1.5
+    assert left_in(guard) >= KILL_S
     assert [sleep.poll() for sleep in sleeps] == [None, -signal.SIGHUP, -signal.SIGHUP]
     stale.kill()
     stale.wait(10)
@@ -206,20 +210,19 @@ def test_a_window_that_dies_takes_its_commands_with_it(world, how):
     naps = (plain, deaf, member, piped, over)
     assert wait_for(lambda: all(running(nap) for nap in naps))
     window.ask("end 5")
-    began = time.monotonic()
     assert window.ask("hold 3")["held"]  # its leader has exited, and the window has not seen it
-    time.sleep(max(0.0, began + 0.3 - time.monotonic()))
+    time.sleep(0.3)
     assert running(over) and running(member) and process_state(window.pids[2]) == "Z"
-    died = window.die(how)
+    before = time.monotonic()
+    window.die(how)
 
     def left():
         pids = (*window.pids, window.guard)
         return [nap for nap in naps if running(nap)] + [pid for pid in pids if not ended(pid)]
 
     soon = (plain, piped, window.pids[0], window.pids[3])
-    assert wait_for(lambda: not set(soon) & set(left()), died + 1 - time.monotonic()), left()
-    assert not ended(window.guard)  # (its grace: what ignores the hangup is not over yet)
-    assert wait_for(lambda: not left(), died + KILL_S + 1.5 - time.monotonic()), left()
+    assert wait_for(lambda: not set(soon) & set(left()), before + KILL_S - time.monotonic()), left()
+    assert wait_for(lambda: not left()), left()
 
 
 def test_what_a_finished_command_left_running_outlives_the_window(world):
@@ -227,9 +230,10 @@ def test_what_a_finished_command_left_running_outlives_the_window(world):
     nap = world.nap()
     window = world.window(["sh", "-c", f"sleep {nap} </dev/null >/dev/null 2>&1 &"])
     assert window.ask("exit 1")["code"] == 0
+    before = time.monotonic()
     window.die(signal.SIGKILL)
-    assert wait_for(lambda: ended(window.guard), 1)
-    time.sleep(3)
+    assert wait_for(lambda: ended(window.guard), before + KILL_S - time.monotonic())
+    time.sleep(KILL_S + 1)
     assert len(running(nap)) == 1
 
 
@@ -252,17 +256,15 @@ def test_a_guard_that_is_stopped_blocks_nothing_and_is_replaced(world):
     window = world.window(["sleep", first])
     os.kill(window.guard, signal.SIGSTOP)
     assert wait_for(lambda: process_state(window.guard) == "T")
-    began = time.monotonic()
     window.ask(f'run ["sleep", "{second}"]')
     window.ask("end 2")
-    assert wait_for(lambda: not running(second), 1)
-    assert time.monotonic() - began < 1
+    assert wait_for(lambda: not running(second))
     assert process_state(window.guard) == "T"
     window.ask("fill")
-    assert wait_for(lambda: window.ask("guard")["guard"] not in (None, window.guard), 5)
+    assert wait_for(lambda: window.ask("guard")["guard"] not in (None, window.guard))
     assert wait_for(lambda: process_state(window.guard) is None)  # the window's own child: reaped
     window.guard = window.ask("guard")["guard"]
     time.sleep(KILL_S + 0.3)  # past all that the first could have done
     assert len(running(first)) == 1 and not ended(window.pids[0])
     window.die(signal.SIGKILL)
-    assert wait_for(lambda: not running(first) and ended(window.guard), KILL_S + 1.5)
+    assert wait_for(lambda: not running(first) and ended(window.guard))

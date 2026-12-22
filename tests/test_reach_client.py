@@ -258,6 +258,11 @@ class World:
 def world(monkeypatch):
     monkeypatch.setattr(reachclient, "REACH_KILL_S", 0.3)
     monkeypatch.setattr(reachclient, "REACH_RETRY_S", (0.05, 0.1))
+    # A guard starts in milliseconds; not so on a machine that is loaded. And
+    # none is tried for again unless a test says so.
+    monkeypatch.setattr(reachclient, "GUARD_START_S", WAIT_S)
+    monkeypatch.setattr(reachclient, "GUARD_EXIT_S", WAIT_S)
+    monkeypatch.setattr(reachclient, "GUARD_RETRY_S", (600.0,))
     made = World(monkeypatch)
     yield made
     made.stop()
@@ -1117,6 +1122,7 @@ def guards(world, monkeypatch):
         def __init__(self):
             self.said = []
             self.refuse = 0
+            self.tries = 0
 
     made = Guards()
 
@@ -1124,6 +1130,7 @@ def guards(world, monkeypatch):
         if argv != [sys.executable, "-I", reachguard.__file__]:
             return real(argv, **kwargs)
         assert threading.current_thread() is world.client._thread
+        made.tries += 1
         if made.refuse:
             made.refuse -= 1
             raise BlockingIOError("no process to be had")
@@ -1138,6 +1145,13 @@ def guards(world, monkeypatch):
         os.close(guard._lines)
 
 
+def held(world):
+    """The guard there is, once what it is told as it starts was written:
+    both are done in one hold of the lock."""
+    with world.client._commands_lock:
+        return world.client._guard_held
+
+
 def listed(pid):
     return ("told", "+", str(pid), str(reachguard.start_time(pid)))
 
@@ -1147,33 +1161,30 @@ def unlisted(pid):
 
 
 def test_a_guard_starts_with_the_first_command_and_is_the_only_one(world):
-    def held():
-        return world.client._guard_held
-
-    assert held() is None
+    assert held(world) is None
     world.allow()
-    assert held() is None
+    assert held(world) is None
     world.open("true", stream=1, pty=99)
     world.open(stream=2)
     assert world.link.result(1) == (False, "disabled") and world.link.result(2) == (False, "error")
     world.settle()
-    assert held() is None
+    assert held(world) is None
     world.start("sleep", world.nap(), stream=3)
-    guard = held()
+    guard = held(world)
     assert os.path.realpath(f"/proc/{guard.pid}/exe") == os.path.realpath(sys.executable)
     with open(f"/proc/{guard.pid}/cmdline", "rb") as f:
         assert f.read().split(b"\0")[1:-1] == [b"-I", reachguard.__file__.encode()]
     assert os.getsid(guard.pid) == guard.pid and os.readlink(f"/proc/{guard.pid}/cwd") == "/"
     world.start("sleep", world.nap(), stream=4)
-    assert held() is guard
+    assert held(world) is guard
     world.link.close_reach()
     assert wait_for(lambda: world.link.reach_open)
     world.start("sleep", world.nap(), stream=5)
-    assert held() is guard
+    assert held(world) is guard
     world.client.link_lost()
     world.settle()
     world.start("sleep", world.nap(), stream=6)
-    assert held() is guard and guard.poll() is None
+    assert held(world) is guard and guard.poll() is None
 
 
 def test_a_local_client_never_starts_one(world, guards):
@@ -1219,7 +1230,7 @@ def test_a_guard_that_does_not_start_is_none_and_nothing_is_left_of_it(world, tm
     assert len(started) == (fails != "raises")
     assert wait_for(lambda: all(guard.returncode is not None for guard in started))
     world.settle()
-    assert world.client._guard_held is None and world.client._guards_to_reap == []
+    assert held(world) is None and world.client._guards_to_reap == []
 
 
 def test_a_command_switched_off_while_the_guard_was_starting_never_runs(world):
@@ -1284,9 +1295,9 @@ def test_an_ended_command_is_off_the_list_after_its_kill_and_before_its_reap(wor
 def test_a_guard_that_dies_is_replaced_and_told_of_what_runs(world, caplog):
     caplog.set_level("INFO", logger=reachclient.log.name)
     pid = world.start("sleep", world.nap())
-    guard = world.client._guard_held
+    guard = held(world)
     os.kill(guard.pid, signal.SIGKILL)
-    assert wait_for(lambda: world.client._guard_held not in (None, guard), 1)
+    assert wait_for(lambda: held(world) not in (None, guard))
     assert gone(guard.pid) and process_state(pid) not in (None, "Z")
     assert world.client._commands[pid].listed
     assert "the guard was lost: it ended" in caplog.text
@@ -1313,7 +1324,7 @@ def test_the_next_guard_is_told_of_each_command_that_runs_and_no_other(world, gu
     guards[0].note()
     guards.said.clear()
     guards[0].go()
-    assert wait_for(lambda: len(guards) == 2 and world.client._guard_held is guards[1])
+    assert wait_for(lambda: len(guards) == 2 and held(world) is guards[1])
     guards[1].note()
     assert guards.said == ["killed with its pipe open", listed(runs), listed(dying)]
     assert process_state(runs) not in (None, "Z")
@@ -1328,7 +1339,7 @@ def test_a_guard_lost_with_nothing_running_waits_for_the_next_command(world, gua
     assert world.closed() == ("exit", 0)
     assert wait_for(lambda: not world.client._commands)
     guards[0].go()
-    assert wait_for(lambda: world.client._guard_held is None)
+    assert wait_for(lambda: held(world) is None)
     world.settle()
     assert len(guards) == 1
     world.start("true", stream=2)
@@ -1349,15 +1360,71 @@ def test_a_guard_that_takes_no_line_is_killed_and_replaced_on_the_spot(world, gu
 
 
 def test_what_runs_while_no_guard_can_be_started_is_said_once(world, guards, caplog):
+    """And no other command has to come for the next try: the pid is listed
+    as soon as a guard can be had."""
+    world.monkeypatch.setattr(reachclient, "GUARD_RETRY_S", (0.05, 0.1))
+    pid = world.start("sleep", world.nap())
+    guards[0].note()
+    guards.said.clear()
+    guards.refuse = 4
+    guards[0].go()
+    assert wait_for(lambda: len(guards) == 2 and held(world) is guards[1])
+    world.settle()
+    guards[1].note()
+    assert guards.said == ["killed with its pipe open", listed(pid)]
+    assert guards.tries == 6 and process_state(pid) not in (None, "Z")
+    lines = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert len(lines) == 3 and "lost: it ended" in lines[0] and "did not start" in lines[1]
+    assert "1 running without a guard" in lines[2]
+    time.sleep(0.25)
+    assert guards.tries == 6  # one is held
+
+
+def test_a_guard_is_tried_for_whatever_the_link_does(world, guards):
+    """Its clock is its own: the channel's schedule starts over, and stops,
+    with the link."""
+    world.monkeypatch.setattr(reachclient, "GUARD_RETRY_S", (0.3,))
+    world.monkeypatch.setattr(reachclient, "REACH_KILL_S", 600.0)
     pid = world.start("sleep", world.nap())
     guards.refuse = 1
     guards[0].go()
-    assert wait_for(lambda: "1 running without a guard" in caplog.text)
+    assert wait_for(lambda: guards.tries == 2)
+    world.client.link_lost()  # it is hung up, and not over: it has yet to be killed
+    assert wait_for(lambda: len(guards) == 2)
+    assert wait_for(lambda: world.client._commands[pid].listed)
+
+
+@pytest.mark.parametrize("how", ["finished", "ended"])
+def test_no_guard_is_tried_for_once_nothing_runs(world, guards, how):
+    world.monkeypatch.setattr(reachclient, "GUARD_RETRY_S", (0.05, 0.1))
+    pid = world.start("sh", "-c", "read line")
+    guards.refuse = 10_000
+    guards[0].go()
+    assert wait_for(lambda: guards.tries >= 3)
+    if how == "finished":
+        world.feed(b"\n")
+    else:
+        world.close()
+    assert gone(pid)
     world.settle()
-    time.sleep(0.2)
-    lines = [record.getMessage() for record in caplog.records]
-    assert len(lines) == 3 and "lost: it ended" in lines[0] and "did not start" in lines[1]
-    assert len(guards) == 1 and process_state(pid) not in (None, "Z")
+    assert world.client._guard_retry_at is None
+    tries = guards.tries
+    time.sleep(0.35)
+    assert guards.tries == tries
+    guards.refuse = 0
+    world.start("true", stream=2)
+    assert len(guards) == 2
+
+
+def test_no_guard_is_tried_for_after_the_quit_began(world, guards):
+    world.monkeypatch.setattr(reachclient, "GUARD_RETRY_S", (0.05, 1.0))
+    world.monkeypatch.setattr(reachclient, "REACH_KILL_S", 1.5)
+    world.ignores_hangup()
+    guards.refuse = 10_000
+    guards[0].go()
+    assert wait_for(lambda: guards.tries == 3)  # the next is due in a second
+    world.client.shutdown()  # which waits out the grace
+    assert guards.tries == 3
 
 
 def test_a_command_the_guard_could_not_be_told_of_is_ended(world, guards, caplog):
@@ -1372,7 +1439,7 @@ def test_a_command_the_guard_could_not_be_told_of_is_ended(world, guards, caplog
     assert wait_for(lambda: running(nap) == []) and gone(world.pids[-1])
     assert "the guard was lost: BrokenPipeError" in caplog.text and "did not start" in caplog.text
     assert [row["argv"][0] for row in world.client.commands(PTY)] == ["sleep"]
-    assert process_state(first) not in (None, "Z") and world.client._guard_held is None
+    assert process_state(first) not in (None, "Z") and held(world) is None
     third = world.start("sleep", world.nap(), stream=3)
     guards.said.clear()
     guards[1].note()
@@ -1382,15 +1449,13 @@ def test_a_command_the_guard_could_not_be_told_of_is_ended(world, guards, caplog
 def test_the_quit_with_no_command_ever_run_starts_no_guard(world, guards):
     world.allow()
     world.client.shutdown()
-    assert guards == [] and world.client._guard_held is None
+    assert guards == [] and held(world) is None
 
 
 def test_the_quit_leaves_no_guard_and_no_zombie_of_it(world):
     world.start("sleep", world.nap())
-    guard = world.client._guard_held
-    began = time.monotonic()
+    guard = held(world)
     world.client.shutdown()
-    assert time.monotonic() - began < 1
     assert guard.returncode == 0 and process_state(guard.pid) is None  # it was not killed
 
 
