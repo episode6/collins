@@ -2003,10 +2003,17 @@ def socket_path(app_id: str) -> str:
     return os.path.join(runtime_dir(app_id), "mcp.sock")
 
 
+def reach_socket_dir(app_id: str) -> str:
+    """The client reach socket's own directory. Every sandboxed session's box
+    is given it whole, read-only (sandboxplan), so nothing else is ever put
+    in it: no plan, no proof, no config."""
+    return os.path.join(runtime_dir(app_id), "sock")
+
+
 def reach_socket_path(app_id: str) -> str:
     """The socket a program of a session asks for a client's help on
-    (service.reachserver), beside the MCP one."""
-    return os.path.join(runtime_dir(app_id), "reach.sock")
+    (service.reachserver)."""
+    return os.path.join(reach_socket_dir(app_id), "reach.sock")
 
 
 def config_path(app_id: str) -> str:

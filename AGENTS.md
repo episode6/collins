@@ -462,10 +462,12 @@ the quit (`shutdown`, in `App.do_shutdown`, which waits for the kills) end
 every command and empty every record, so nothing is switched on across a
 disconnect; the reach channel closing alone (`on_reach_closed`) ends the
 streams and keeps the offers and the link.
-**The session's end** is a socket, `reach.sock` beside the MCP one
-(`service/reachserver.py`'s `ReachServer`, Gio;
-`ServiceCore.start_reach`, stopped right after the relay's streams), on
-which a program of a session asks for a command (`op: "exec"`, the one op
+**The session's end** is a socket (`service/reachserver.py`'s
+`ReachServer`, Gio; `ServiceCore.start_reach`, stopped right after the
+relay's streams), `reach.sock` in a directory of its own that every box is
+given whole and read-only, so that a kept box finds the next service's
+socket (never the file alone, as `mcp.sock` is bound, and nothing else is
+ever put in there), on which a program of a session asks for a command (`op: "exec"`, the one op
 served) and then carries its three streams and its exit status as
 records. Who asks is the kernel's pid, held to the process that connected
 by a pidfd taken at accept (`peer_of`), looked up once by
@@ -476,7 +478,11 @@ hears of it. Its
 `ExecEnd` is the `LocalEnd` that writes on over a socket: after a clean
 end the output held, then the exit record, bounded by a deadline the
 reader has to stop for; after any other nothing more, and no exit record.
-A socket that cannot be bound costs no session anything. No surface
+A socket that cannot be bound costs no session anything. The connections
+held are bounded (`CONNECTIONS_MAX`; a full house drops the longest-silent
+one, never a stream), and a kernel that cannot pin a caller (before Linux
+6.5, `reachserver.pins_callers`) serves no commands at all: no socket, no
+`reach-exec` in the hello, whatever the setting says. No surface
 offers anything yet (the footer chip does, later) and no program of a
 session asks yet (the helper does, later): until then a check opens a
 stream through the debug API (`ServiceCore.debug_reach_*` through
@@ -653,6 +659,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | Chats virtual project | `~/.local/share/collins/chats/` |
 | MCP config file, and the browser opener's two scripts (`browser-bin/xdg-open`, `browser-bin/collins-open-url`, rewritten at every service start; an unsandboxed shell's `PATH` and `BROWSER` name them while `redirect_browser_opens` is on: `collins/browser_shim.py`) | `~/.local/share/collins/<app id>/` |
 | MCP socket | `$XDG_RUNTIME_DIR/collins/<app id>/mcp.sock` |
+| The client reach socket, alone in its directory (0700; every sandboxed box is given it read-only) | `$XDG_RUNTIME_DIR/collins/<app id>/sock/reach.sock` |
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |

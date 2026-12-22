@@ -755,7 +755,7 @@ class Inputs:
     package_parent: str | None = None  # where the shim imports collins from
     config_file: str | None = None  # the --mcp-config file itself, read-only
     socket_file: str | None = None  # the MCP socket, read-write
-    reach_socket_file: str | None = None  # the client reach socket, read-write
+    reach_socket_dir: str | None = None  # the client reach socket's own directory, read-only
     grants: tuple[str, ...] = ()
     share_gh: bool = False
     share_ssh: bool = False
@@ -955,11 +955,16 @@ def build_plan(inputs: Inputs) -> dict:
         # connect(2) needs write permission on the socket inode. Only the
         # socket, not its directory — the plan files live beside it.
         plan.rw(inputs.socket_file, required=True)
-    if inputs.reach_socket_file and valid_path(inputs.reach_socket_file):
-        # The client reach socket (service.reachserver), on the same terms:
-        # the file alone, on top of the tmpfs. Not required: a box launched
-        # while the socket is down starts without it.
-        plan.rw(inputs.reach_socket_file)
+    if inputs.reach_socket_dir and valid_path(inputs.reach_socket_dir):
+        # The client reach socket (service.reachserver), not on the MCP
+        # one's terms: its directory, which holds nothing else, whole. A
+        # file's bind is that inode for good, so a box the keeper carries
+        # over a service restart would be left with a dead socket; through
+        # the directory it sees the next service's, and one launched while
+        # the socket is down gets it when it is back. Read-only: connect(2)
+        # asks write permission of the socket's inode, which this leaves
+        # alone, and a box can't unlink or chmod what every session uses.
+        plan.ro(inputs.reach_socket_dir)
 
     # The workspace, and the enclosing repository's two shared directories
     # (only those two, so a nested workspace never exposes the parent's
@@ -1151,7 +1156,7 @@ def build_plan(inputs: Inputs) -> dict:
             "sandbox_home": sandbox_home,
             "claude_dir": inputs.claude_dir,
             "socket_file": inputs.socket_file,
-            "reach_socket_file": inputs.reach_socket_file,
+            "reach_socket_dir": inputs.reach_socket_dir,
             "config_file": inputs.config_file,
             "grants": granted,
             "share_gh": bool(inputs.share_gh),
@@ -1187,7 +1192,7 @@ def _kept_anchors(
         inputs.package_parent,
         inputs.config_file,
         inputs.socket_file,
-        inputs.reach_socket_file,
+        inputs.reach_socket_dir,
         inputs.ssh_auth_sock,
         common,
         inputs.worktree,
@@ -1365,9 +1370,10 @@ def gather_inputs(
     socket_file = mcptools.socket_path(app_id)
     if not os.path.exists(socket_file):
         socket_file = None
-    reach_socket_file = mcptools.reach_socket_path(app_id)
-    if not os.path.exists(reach_socket_file):
-        reach_socket_file = None
+    # Whether or not the socket is up: the directory is what is bound.
+    reach_socket_dir = mcptools.reach_socket_dir(app_id)
+    if not os.path.isdir(reach_socket_dir):
+        reach_socket_dir = None
     # The box's own grants: a directory is allowed to one session, never
     # to a workspace or a project. As written, not resolved: the guard
     # checks both spellings itself, and a normalised path is what the mask
@@ -1395,7 +1401,7 @@ def gather_inputs(
         package_parent=None if _under_usr(package_parent) else package_parent,
         config_file=config_file,
         socket_file=socket_file,
-        reach_socket_file=reach_socket_file,
+        reach_socket_dir=reach_socket_dir,
         grants=grants,
         share_gh=bool(state.get_setting("sandbox_share_gh")),
         share_ssh=share_ssh,

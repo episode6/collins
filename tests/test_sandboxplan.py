@@ -127,18 +127,21 @@ def test_the_runtime_dir_is_a_private_tmpfs_with_the_socket_on_top(home):
     assert (os.path.dirname(sock), os.path.dirname(sock)) not in _binds(plan, "--bind-try")
 
 
-def test_the_reach_socket_is_bound_beside_it_and_only_when_there(home):
-    mcp, sock = ("/run/user/1000/collins/app/" + name for name in ("mcp.sock", "reach.sock"))
-    plan = build_plan(_inputs(home, socket_file=mcp, reach_socket_file=sock))
-    # Read-write, on top of the runtime dir's tmpfs, and not required: the
-    # service may have none by the time bubblewrap runs.
-    assert _index(plan, "--tmpfs", "/run/user/1000") < _index(plan, "--bind-try", sock, sock)
-    assert (sock, sock) not in _binds(plan, "--bind")
+def test_the_reach_sockets_directory_is_bound_whole_and_read_only(home):
+    mcp, own = ("/run/user/1000/collins/app/" + name for name in ("mcp.sock", "sock"))
+    plan = build_plan(_inputs(home, socket_file=mcp, reach_socket_dir=own))
+    # On top of the runtime dir's tmpfs, and not required.
+    assert _index(plan, "--tmpfs", "/run/user/1000") < _index(plan, "--ro-bind-try", own, own)
+    for option in ("--bind", "--bind-try", "--ro-bind"):
+        assert (own, own) not in _binds(plan, option)
+    # Never the file by itself (its inode dies with the service), nor the
+    # directory above, where the plan files are.
+    assert own + "/reach.sock" not in plan["bwrap_args"]
     for option in ("--bind", "--bind-try", "--ro-bind", "--ro-bind-try"):
-        assert os.path.dirname(sock) not in [src for src, _dest in _binds(plan, option)]
-    assert plan["inputs"]["reach_socket_file"] == sock
+        assert os.path.dirname(own) not in [src for src, _dest in _binds(plan, option)]
+    assert plan["inputs"]["reach_socket_dir"] == own
     without = build_plan(_inputs(home, socket_file=mcp))
-    assert sock not in without["bwrap_args"] and without["inputs"]["reach_socket_file"] is None
+    assert own not in without["bwrap_args"] and without["inputs"]["reach_socket_dir"] is None
     assert (mcp, mcp) in _binds(without, "--bind")
 
 
@@ -1088,12 +1091,16 @@ def test_a_generated_app_id_builds_a_plan(monkeypatch, tmp_path, no_shared_tmp):
     open(config, "w").write("{}")
     inputs = sandboxplan.gather_inputs(str(ws), app_id, _State(), BOX)
     assert inputs.config_file == config
-    assert inputs.reach_socket_file is None  # the service has none
-    open(mcptools.reach_socket_path(app_id), "w").close()
-    inputs = sandboxplan.gather_inputs(str(ws), app_id, _State(), BOX)
-    assert inputs.reach_socket_file == mcptools.reach_socket_path(app_id)
-    plan = build_plan(inputs)
-    assert (inputs.reach_socket_file, inputs.reach_socket_file) in _binds(plan, "--bind-try")
+    assert inputs.reach_socket_dir is None  # no service has made it
+    own = mcptools.reach_socket_dir(app_id)
+    os.makedirs(own)
+    for up in (False, True):  # the directory is enough, a socket in it or not
+        if up:
+            open(mcptools.reach_socket_path(app_id), "w").close()
+        inputs = sandboxplan.gather_inputs(str(ws), app_id, _State(), BOX)
+        assert inputs.reach_socket_dir == own
+        plan = build_plan(inputs)
+        assert (own, own) in _binds(plan, "--ro-bind-try")
     assert (config, config) in _binds(plan, "--ro-bind-try")
     assert not any(src == os.path.dirname(config) for src, _d in _binds(plan, "--ro-bind-try"))
 
