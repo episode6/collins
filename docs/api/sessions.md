@@ -57,7 +57,11 @@ the wire and what each end owes the other, and its one informative
 paragraph labels what is Collins' own. Its rules 1, 2, 3, 8 and 9 were
 amended on 2026-12-09 after a review of that relay (an offer that cannot
 be read, a serving client's reach channel, which client a command is
-asked of, what a close does to bytes still held), by the same author.
+asked of, what a close does to bytes still held), by the same author. Its
+second informative paragraph, on how a program asks for a command, was
+added on 2026-12-22 by the author of the program it names, who had that
+program and the service's side of it open; it says what can be seen of
+the program from a shell and nothing of how it asks.
 -->
 
 # Session facts
@@ -581,7 +585,8 @@ with no `handle` changes nothing. When a program in the shell asks for
 something that is a session's, the server acts for the session the shell
 belongs to, and for a shell that belongs to nobody it does not (in Collins
 today: a web page the program opens goes to the browser of that session's
-client, while `redirect_browser_opens` is on). So a client names its shells
+client, while `redirect_browser_opens` is on, and a command it asks for on
+the client, [below](#client-reach), is asked of that session's). So a client names its shells
 again whenever their session's handle changes.
 
 ## The `item`
@@ -910,6 +915,22 @@ close's reason to the session's end of the stream, which writes on
 what it holds after `eof` and `exit` (a command's last output reaches
 the session before its exit status does) and drops it after anything
 else.
+
+**How a program asks for a command** (informative). The wire leaves open how
+something running in a session gets the server to open an `exec` stream, and
+a server is free to choose. Collins puts a program named `collins-client` on
+the `PATH` of every session and terminal it starts. `collins-client COMMAND
+ARG...` runs that command on the serving client with exactly those
+arguments; `collins-client --ssh HOST COMMAND...` takes the arguments a
+program would give to `ssh`, drops the options and the host, and leaves the
+rest to a shell on the client, for tools that can be told which remote shell
+to use. Either way the program stands in for the command: its standard
+input, output and error are the command's, and it exits with the command's
+status. It exits 255, with the reason on its standard error, when the server
+could not be reached, when the command was refused, and when the client
+ended it before it was done. It serves the terminals that belong to a
+session, and refuses in one that belongs to nobody;
+[the `handle` paragraph](#cwd-handle-pty) says which is which.
 
 ## A checklist for a server
 

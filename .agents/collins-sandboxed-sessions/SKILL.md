@@ -57,7 +57,10 @@ Collins additions: the resolved `claude` binary's directory
 `sys.prefix` when not under `/usr`, the shim's package parent
 (`mcptools.package_parent()`), the `mcp.json` *file* read-only (never its
 directory: for a generated app id that is the runtime dir, where the plan
-files live — every e2e instance runs on such an id), the socket *file*
+files live — every e2e instance runs on such an id), the directory that
+holds `collins-client` read-only when there is one (`Inputs.reach_bin`,
+bound after the runtime directory's tmpfs, which would hide it for a
+generated app id), the socket *file*
 read-write (connect needs write on the inode; only the file, never its
 directory), the client reach socket's own *directory* whole and
 **read-only** (`Inputs.reach_socket_dir`, `mcptools.reach_socket_dir`,
@@ -768,7 +771,9 @@ same `cd`; busy is read against the inner shell by the pty server.
 runs in Collins, on the host, outside the box, so a sandboxed session has
 a list of its own, and a short one: `mcptools.SANDBOX_DEFAULT_TOOLS`
 (`set_session_title`, `open_in_editor`, `show_diff`, `show_image`,
-`notify_user`, `attach_pr` — what puts something in front of the user).
+`notify_user`, `attach_pr` — what puts something in front of the user —
+and `client_access`, which only says what the user switched on for the
+session).
 What reads the host back to the agent, writes to it or starts another
 agent is off inside a box until the user switches it on. **The user
 asked for this in these words: "I don't trust agents to pass a sandbox
@@ -826,7 +831,7 @@ flag"** — so nothing about it is the caller's to say:
   only_off=True)` in `derive` — the defaults, less what its parent was
   denied, so a session can't come by a tool through a sibling it
   spawned, and what its parent was *given* stays its parent's.
-- **The chip**: *Session tools: N of 13 on*, a `Gtk.Expander` over a
+- **The chip**: *Session tools: N of 15 on*, a `Gtk.Expander` over a
   `Gtk.CheckButton` per tool (`tokensettings.mcp_tool_label`; greyed
   when the tool is off for every session), *Use the defaults* when the
   box has switches of its own (`chip.set_tool` / `reset_tools`). An
@@ -1113,12 +1118,12 @@ a launch reaches the fake bwrap when its own shell gets to it. Its
 **tools stage** goes through the dispatcher by pid
 (`app.session_tools.dispatch(tab._child_pid, …)`,
 `app.session_tools.list_tools(pid)`),
-not through a handler: six tools listed, the others refused with
+not through a handler: seven tools listed, the others refused with
 nothing opened, an argument claiming otherwise a schema error, a switch
 in the chip reaching one box, the global switch winning, a default
 moving the boxes without a switch of their own, the sibling denied what
 its parent was, the fork copying its origin's, and a session of a
-project pinned unsandboxed offered all fourteen. The rules themselves
+project pinned unsandboxed offered all fifteen. The rules themselves
 are in `tests/test_mcptools.py`, the state in `tests/test_state.py`, the
 host in `tests/test_sandboxplan.py`. Any
 probe or e2e run needs a fresh `COLLINS_APP_ID` and

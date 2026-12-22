@@ -1318,6 +1318,10 @@ is running in:
   Preferences, turns it off for shells opened after the change. A shell
   rc that rewrites `PATH` from scratch or sets its own `$BROWSER` wins
   over it.
+- **`client_access()`** — read what the window lends the session of the
+  machine it runs on, when that isn't the service's: whether commands may
+  run there, and the machine's name. It changes nothing: what a session may
+  use is yours to switch on, never the agent's.
 
 Each tool asks for permission the first time a session calls it, like any
 other MCP tool, and **each has its own switch** in Preferences → *Built-in
@@ -1468,9 +1472,10 @@ flipped the switch is refused if it calls it anyway.
   or `commands` can be created) or is a symlink (the link can be
   replaced; the Sandboxed chip names each one it couldn't pin). Read what
   a sandboxed session changed before you run it. **A sandboxed session is
-  offered six of the fourteen session tools**: `set_session_title`,
+  offered seven of the fifteen session tools**: `set_session_title`,
   `open_in_editor`, `show_diff`, `show_image`, `notify_user` and
-  `attach_pr`, the ones that put something in front of you. Every session
+  `attach_pr`, the ones that put something in front of you, and
+  `client_access`, which only says what you switched on for it. Every session
   tool runs in Collins, on the host, outside the box — so the ones that
   read the host back to the agent (`read_terminal`, `diff_context`), write
   to it (`run_in_terminal`, `annotate_diff`, `highlight_diff`,
@@ -1554,7 +1559,7 @@ flipped the switch is refused if it calls it anyway.
   resumes in the same tab, in the same home, with the new plan. (A session with nothing to
   resume yet, a fork, and a session running inside another session's box
   can't restart themselves; the chip says so instead.) Under the lists,
-  **Session tools: 6 of 13 on** unfolds into a check per session tool:
+  **Session tools: 7 of 15 on** unfolds into a check per session tool:
   what *this* session may ask Collins to do. A check you change is this
   session's own switch — it holds whatever the defaults in Preferences
   come to say, reaches no other session, and goes when the session's

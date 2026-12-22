@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-29. Full change history: git log for this file.
+fork. Last modified: 2026-12-22. Full change history: git log for this file.
 -->
 
 # Getting Started
@@ -66,8 +66,8 @@ runs fine without any of them, and the .deb and RPM only recommend them.
 
 Every system package below comes as two: **`collins`**, the window (its
 launcher, app icon and the GTK stack), and **`collins-service`**, the
-headless half — the `collins-service` and `collins-keeper` commands, their
-systemd user units, and the Python package itself. Installing `collins`
+headless half — the `collins-service`, `collins-keeper` and `collins-client`
+commands, the first two's systemd user units, and the Python package itself. Installing `collins`
 brings `collins-service` with it. `collins-service` alone needs only
 PyGObject, GLib and libsoup 3, and is what goes on a headless box that a
 Collins window elsewhere reaches over ssh ([Remote service](./remote#install-the-service)).
@@ -164,8 +164,8 @@ dependencies on purpose, because PyGObject, GTK, VTE, GtkSourceView and the
 markdown parser come from your distro's packages (above). An environment
 that cannot see them exits on `import gi` the first time you run the app.
 
-The wheel is one package: it installs the `collins`, `collins-service` and
-`collins-keeper` commands together. `collins --install-desktop` writes the
+The wheel is one package: it installs the `collins`, `collins-service`,
+`collins-keeper` and `collins-client` commands together. `collins --install-desktop` writes the
 launcher, app icon and metainfo under `~/.local/share` for your user — the
 same files the `.deb`s install system-wide — and the service's and the
 keeper's systemd user units under `~/.local/share/systemd/user/`, pointed at

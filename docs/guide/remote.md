@@ -153,8 +153,8 @@ the service's screen when the link is back.
 ## Install the service
 
 The box needs the **`collins-service`** package, not the window: the
-`collins-service` and `collins-keeper` commands, their systemd user units
-and the Python package, with PyGObject, GLib and libsoup 3 as its only
+`collins-service`, `collins-keeper` and `collins-client` commands, the
+first two's systemd user units and the Python package, with PyGObject, GLib and libsoup 3 as its only
 dependencies (`bubblewrap`, `bindfs` and `fuse3` are recommended, for
 sandboxed sessions). No GTK comes with it.
 
@@ -187,7 +187,7 @@ collins-service --install-server-units   # the systemd user units
 
 The `.deb` and `.rpm` are on the
 [releases page](https://github.com/episode6/collins/releases/latest) beside
-the window's. PyPI's wheel is one package with all three commands; on a
+the window's. PyPI's wheel is one package with all four commands; on a
 headless box it needs only the distro's PyGObject and libsoup 3 typelib
 (`python3-gi gir1.2-glib-2.0 gir1.2-soup-3.0` on Debian and Ubuntu,
 `python3-gobject-base libsoup3` on Fedora). No package enables or starts

@@ -20,10 +20,10 @@ description: >-
 
 Every session Collins starts gets `--mcp-config <file>` naming one stdio
 server, `python3 -m collins.mcp_shim`, so the agent sees a `collins` server in
-`/mcp` with the tools the user left on. Fourteen tools today; each has an
+`/mcp` with the tools the user left on. Fifteen tools today; each has an
 on/off switch in Preferences → Built-in MCP tools (`mcp_tool_<name>`, derived
 from the tool table by `mcptools.default_tool_settings()` so a new tool can't
-ship without a switch). **A sandboxed session is offered six of them by
+ship without a switch). **A sandboxed session is offered seven of them by
 default** (`mcptools.SANDBOX_DEFAULT_TOOLS`), by a second set of switches
 (`sandbox_tool_<name>`, Preferences → Sandbox) and its own box's
 (`state.sandbox_tools`, the Sandboxed chip): a new tool is **off** inside
@@ -91,10 +91,12 @@ cmdline for the process-baseline that keeps it from reading as work),
 the prefix of every tool name the CLI shows (`mcp__collins__<tool>`).
 `session_instructions(is_offered)` is the server's MCP `instructions` for
 one session: `INSTRUCTIONS_PREAMBLE`, then the `INSTRUCTION_PARTS` entry of
-every tool the session is offered (today two: a new session means
+every tool the session is offered (today three: a new session means
 `start_session`; a pull request that becomes part of the session is
-registered with `attach_pr`, which a sandboxed session is offered by
-default, so it is told that part and not the first). **No part, no text**, not even the preamble, and the
+registered with `attach_pr`; `collins-client` runs a command on the user's
+machine once they allowed it, `client_access`. A sandboxed session is
+offered the last two by default, so it is told those parts and not the
+first). **No part, no text**, not even the preamble, and the
 reason is the CLI (below): an announcement about nothing would be the one a
 conversation gets. A part points a request at its tool and forbids nothing
 (`test_session_instructions_forbid_nothing`): "a new session means
@@ -292,7 +294,8 @@ settings.
 **Where a tool runs** (the split spec's §3.7 table, in the module
 docstring): `set_session_title` (the service store renames; the tab's
 title follows the name through the state mirror), `attach_pr`
-(`Session.attach_pr`) and `start_session` (below) run on the service
+(`Session.attach_pr`), `client_access` (the relay's snapshot) and
+`start_session` (below) run on the service
 whoever is attached (`service.tools.SERVICE_TOOLS`). Every other
 tool is **UI-bound**: a `tool` event (`call`, `session`, `handle`, `name`,
 `arguments`, and `sandboxed`: the service's reading of the caller) to the
@@ -570,6 +573,21 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   `handle`) is nobody's. A sandboxed session's
   Ctrl+J shell gets the opener but is held to the session's box policy
   (off by default), so it falls back.
+- `client_access` — what a client lends the calling session, off
+  `ReachRelay.snapshot` of its agent pty (`ServiceCore._reach_of_session`,
+  `mcptools.client_access_reply`: `network`, `ready`, `routes`,
+  `commands`, `device`). It reads and changes nothing, so a box is offered
+  it. **It is not how a command is run**: that is `collins-client`
+  (`reachexec.py`), a program, so that pipes, scripts and
+  `rsync -e 'collins-client --ssh'` can use it. The program is on every
+  pty's `PATH` and asks on the client reach socket, whose caller is found
+  as `open_in_browser`'s is. So a program that leaves its shell's process
+  tree before it connects is no session's: `sshfs` forks twice before it
+  runs its ssh command and is refused (measured with 3.7.3). It reads the
+  socket whatever its own output does (a writer thread; slowly past
+  `HOLD_MAX`), since the service drops a reader that takes nothing for
+  10 s after a clean end, and it never half-closes: the end of its input
+  is a record.
 - Every client half is `ToolClient.<name>(found, args, sandboxed)`: the
   third argument is the service's reading of the calling session
   (`run_tool_call`'s `is_sandboxed=lambda session: session.sandboxed`,
