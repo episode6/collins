@@ -33,6 +33,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -65,6 +66,7 @@ TRICKLE_S = 2.0
 
 USAGE = "usage: collins-client [--] COMMAND [ARG...] | collins-client --ssh [ssh options] HOST COMMAND..."
 NOT_A_SESSION = "not in a Collins session"
+UNREACHABLE = "the Collins service can't be reached (it is stopped or restarting)"
 DISABLED = (
     "the Collins window has not allowed commands on its machine "
     "(tick Commands on the session's Client access chip)"
@@ -72,10 +74,23 @@ DISABLED = (
 HUNG_UP = "the Collins service closed the connection"
 CUT_OFF = "the Collins window ended the command"
 GARBLED = "the Collins service sent something this program can't read"
-_REFUSALS = {"session": NOT_A_SESSION, "disabled": DISABLED}
+# What the service or the window can refuse a command with. "error" is their
+# catch-all, so its words claim neither cause.
+_REFUSALS = {
+    "session": NOT_A_SESSION,
+    "disabled": DISABLED,
+    "error": (
+        "the command could not be started on the user's machine "
+        "(the program may not be installed there, or its arguments are too long)"
+    ),
+    "limit": "too many commands are running already (wait for one to end)",
+    "timeout": "the Collins window did not answer in time (try again)",
+}
+# Any other reason (a later service's) is named, when it looks like one.
+_REASON = re.compile(r"[a-z0-9_-]{1,32}")
 
 # ssh's options that take a value, as the rest of their word or as the next.
-_SSH_VALUED = frozenset("bcDEeFIiJLlmOoPpQRSWw")
+_SSH_VALUED = frozenset("BbcDEeFIiJLlmOoPpQRSWw")
 
 
 class Failed(Exception):
@@ -178,14 +193,20 @@ class _Writer(threading.Thread):
 
 
 def _write_all(fd: int, data: bytes) -> None:
+    """All of *data*, waiting for a reader however the stream is set: an
+    earlier program may have left it non-blocking. That is never changed
+    here, being the open file's and so the shell's too."""
     view = memoryview(data)
     while view:
-        view = view[os.write(fd, view) :]
+        try:
+            view = view[os.write(fd, view) :]
+        except BlockingIOError:
+            select.select([], [fd], [])
 
 
 def _refusal(line: bytes) -> str | None:
-    """The answer line's reason, "" when the command was taken; None for a
-    line that is no answer."""
+    """What the answer line refuses the command with, as a sentence; "" when
+    the command was taken, None for a line that is no answer."""
     try:
         answer = json.loads(line)
     except ValueError:
@@ -195,7 +216,11 @@ def _refusal(line: bytes) -> str | None:
     if answer.get("ok") is True:
         return ""
     reason = answer.get("reason")
-    return reason if isinstance(reason, str) and reason else None
+    if not isinstance(reason, str):
+        return None
+    if reason in _REFUSALS:
+        return _REFUSALS[reason]
+    return f"the command was refused ({reason})" if _REASON.fullmatch(reason) else None
 
 
 class Exchange:
@@ -285,6 +310,8 @@ class Exchange:
     def _take_stdin(self) -> None:
         try:
             data = os.read(self._stdin, FRAME_MAX)
+        except (BlockingIOError, InterruptedError):
+            return  # left non-blocking, and somebody else took what was there
         except OSError:
             data = b""  # a terminal that is gone, or none to begin with
         if data:
@@ -314,11 +341,11 @@ class Exchange:
             if len(self._in) > _ANSWER_MAX:
                 raise Failed(GARBLED)
             return False
-        reason = _refusal(bytes(self._in[:end]))
-        if reason is None:
+        refused = _refusal(bytes(self._in[:end]))
+        if refused is None:
             raise Failed(GARBLED)
-        if reason:
-            raise Failed(_REFUSALS.get(reason, reason))
+        if refused:
+            raise Failed(refused)
         del self._in[: end + 1]
         self._answered = self._reads_stdin = True
         return True
@@ -350,7 +377,7 @@ def connect() -> socket.socket:
         sock.connect(path)
     except OSError:
         sock.close()
-        raise Failed(NOT_A_SESSION) from None
+        raise Failed(UNREACHABLE) from None
     return sock
 
 

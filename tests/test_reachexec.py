@@ -18,10 +18,16 @@ import pytest
 
 from collins import reachexec
 from collins.api import protocol
-from collins.service import reachserver
+from collins.service import reach, reachserver
 
 OK = b'{"ok":true}\n'
 PROGRAM = os.path.abspath(reachexec.__file__)
+
+ERROR = (
+    "the command could not be started on the user's machine "
+    "(the program may not be installed there, or its arguments are too long)"
+)
+LIMIT = "too many commands are running already (wait for one to end)"
 
 
 def record(kind, payload=b""):
@@ -93,6 +99,8 @@ def test_the_plain_form(args, argv):
         (["-xoA=b", "host", "ls"], "ls"),
         (["-oClearAllForwardings=yes", "-2", "-o", "B=c", "me@host", "/x/sftp-server"], "/x/sftp-server"),
         (["-x", "--", "host", "ls"], "ls"),
+        (["-Beth0", "host", "ls"], "ls"),
+        (["-B", "eth0", "host", "ls"], "ls"),
         (["host"], None),
         (["-l", "user"], None),
         (["-l"], None),
@@ -104,7 +112,7 @@ def test_the_ssh_form(args, line):
 
 
 def test_every_option_of_sshs_that_takes_a_value_is_known():
-    for letter in "bcDEeFIiJLlmOoPpQRSWw":
+    for letter in "BbcDEeFIiJLlmOoPpQRSWw":
         args = ["--ssh", f"-{letter}", "value", "host", "ls"]
         assert reachexec.parse_args(args) == ["sh", "-c", "ls"], letter
 
@@ -258,7 +266,7 @@ def test_an_answer_that_was_there_is_read_after_the_sending_failed(answer):
     theirs.close()
     with pytest.raises(reachexec.Failed) as caught:
         reachexec.Exchange(ours, 0, 1, 2).run(["true"])
-    said = {OK: reachexec.CUT_OFF, b"": reachexec.HUNG_UP}.get(answer, "limit")
+    said = {OK: reachexec.CUT_OFF, b"": reachexec.HUNG_UP}.get(answer, LIMIT)
     assert str(caught.value) == said
 
 
@@ -268,6 +276,7 @@ def test_an_answer_that_was_there_is_read_after_the_sending_failed(answer):
         b"hello\n",
         b"[]\n",
         b'{"ok":false}\n',
+        b'{"ok":false,"reason":7}\n',
         b"x" * 70_000,
         OK + record(0, b"x"),
         OK + record(9),
@@ -335,6 +344,35 @@ def test_an_error_output_nobody_reads_does_not(rig):
     r.sock.sendall(OK + record(2, b"noise") + record(1, b"out") + record(4, b"\0"))
     assert r.wait() == 0
     assert r.all_of(r.stdout) == b"out"
+
+
+def test_a_stream_that_would_block_is_waited_for(rig):
+    """An earlier program left the terminal non-blocking: "nothing now" is
+    neither a failed write nor the end of the input. And the flag is the open
+    file's, the shell's too, so it stays as it was."""
+    r = rig()
+    stdin, stdout = r._theirs[0], r._theirs[1]
+    for fd in (stdin, stdout):
+        os.set_blocking(fd, False)
+    r.request()
+    body = os.urandom(65536)
+    r.sock.sendall(OK)
+    r.exchange._take_stdin()  # as when somebody else took what select saw
+    for _ in range(4):
+        r.sock.sendall(record(1, body))  # the pipe holds one of them
+    r.sock.settimeout(0.3)
+    with pytest.raises(TimeoutError):
+        r.sock.recv(1)  # no record 3: its end has not come
+    r.sock.settimeout(10)
+    os.write(r.stdin, b"typed")
+    assert r.record() == (0, b"typed")
+    r.close(r.stdin)
+    assert r.record() == (3, b"")
+    r.sock.sendall(record(4, b"\x05"))
+    assert r.thread.is_alive()
+    assert [os.get_blocking(fd) for fd in (stdin, stdout)] == [False, False]
+    assert r.all_of(r.stdout) == body * 4
+    assert r.wait() == 5
 
 
 # ---- the program ------------------------------------------------------------------------------
@@ -414,23 +452,73 @@ def test_no_command_is_the_usage(service):
     assert served.requests == []
 
 
-@pytest.mark.parametrize("where", [None, "", "gone.sock"])
-def test_with_no_socket_it_is_no_session(tmp_path, where):
-    path = str(tmp_path / where) if where else where
-    assert finished(client("true", path=path)) == (255, "", NOT_A_SESSION)
+def test_a_socket_that_cannot_be_reached_is_the_services(tmp_path):
+    """A kept shell while the service is stopped or restarting is in a
+    session still; a shell that names no socket is in none."""
+    said = "collins-client: the Collins service can't be reached (it is stopped or restarting)\n"
+    assert finished(client("true", path=str(tmp_path / "gone.sock"))) == (255, "", said)
+    left = socket.socket(socket.AF_UNIX)
+    left.bind(str(tmp_path / "left.sock"))
+    left.close()  # the file stays, and nobody listens on it
+    assert finished(client("true", path=str(tmp_path / "left.sock"))) == (255, "", said)
+    for unnamed in (None, ""):
+        assert finished(client("true", path=unnamed)) == (255, "", NOT_A_SESSION)
+
+
+def refusal(reason):
+    return json.dumps({"ok": False, "reason": reason}).encode() + b"\n"
+
+
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        (
+            "disabled",
+            "the Collins window has not allowed commands on its machine "
+            "(tick Commands on the session's Client access chip)",
+        ),
+        ("session", "not in a Collins session"),
+        ("error", ERROR),
+        ("limit", LIMIT),
+        ("timeout", "the Collins window did not answer in time (try again)"),
+    ],
+)
+def test_every_refusal_has_its_sentence(service, reason, said):
+    path = service(refusal(reason)).path
+    assert finished(client("true", path=path)) == (255, "", f"collins-client: {said}\n")
+
+
+def test_the_sentences_are_held_to_the_services_reasons():
+    """A reason added on the service has a sentence here, or a place in
+    *others* with why it needs none."""
+    # A TCP connection's: no command is refused with one by this service,
+    # and one a client answers all the same is named.
+    others = {"policy", "refused", "unreachable"}
+    servers = {reachserver.REFUSED_ERROR, reachserver.REFUSED_SESSION, reachserver.REFUSED_LIMIT}
+    assert set(reachexec._REFUSALS) == (reach.REFUSALS | servers) - others
+
+
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        ("policy", "the command was refused (policy)"),
+        ("spawn", "the command was refused (spawn)"),
+        ("a_reason-of-32-characters-0123456", None),  # 33
+        ("a_reason-of-32-characters-012345", "the command was refused (a_reason-of-32-characters-012345)"),
+        ("two words", None),
+        ("\x1b[31m", None),
+        ("line\n", None),
+        ("", None),
+    ],
+)
+def test_a_reason_with_no_sentence_is_named_and_never_bare(service, reason, said):
+    path = service(refusal(reason)).path
+    assert finished(client("true", path=path)) == (255, "", f"collins-client: {said or reachexec.GARBLED}\n")
 
 
 @pytest.mark.parametrize(
     ("answer", "said"),
     [
-        (
-            b'{"ok":false,"reason":"disabled"}\n',
-            "collins-client: the Collins window has not allowed commands on its machine "
-            "(tick Commands on the session's Client access chip)\n",
-        ),
-        (b'{"ok":false,"reason":"session"}\n', NOT_A_SESSION),
-        (b'{"ok":false,"reason":"limit"}\n', "collins-client: limit\n"),
-        (b'{"ok":false,"reason":"spawn"}\n', "collins-client: spawn\n"),
         (b"", "collins-client: the Collins service closed the connection\n"),
         (OK, "collins-client: the Collins window ended the command\n"),
     ],
@@ -456,7 +544,7 @@ def test_the_program_stands_in_for_the_command(service):
 
 def test_an_argument_that_is_no_text_is_the_services_to_refuse(service):
     served = service(b'{"ok":false,"reason":"error"}\n')
-    assert finished(client(b"\xff\xfe", path=served.path))[::2] == (255, "collins-client: error\n")
+    assert finished(client(b"\xff\xfe", path=served.path))[::2] == (255, f"collins-client: {ERROR}\n")
 
 
 def test_a_standard_stream_that_is_closed_is_not_the_socket(service):
