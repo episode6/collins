@@ -453,6 +453,13 @@ blocks = read_json(UI_FILE).get("services") or {}
 open_tabs = [tab for block in blocks.values() for tab in block.get("open_tabs") or []]
 check("open_tabs still names the session", open_tabs == [session_id], open_tabs)
 
+# The middle Collins' panel shell ends with it, once it has taken its hang-up:
+# only then is a shell in the table the relaunch's own.
+deadline = time.monotonic() + 15
+while pty_rows("shell") and time.monotonic() < deadline:
+    time.sleep(0.1)
+check("the panel shell ended with its window", pty_rows("shell") == {}, pty_rows("shell"))
+
 # -- the second Collins, here: the tab is back on the same pty -------------------------
 
 import gi  # noqa: E402
