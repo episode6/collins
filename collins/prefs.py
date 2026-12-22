@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-08. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -46,7 +46,7 @@ from .api.protocol import RequestRefused
 from .caffeine import DURATION_KEYS, INDEFINITE, duration_label, grace_seconds
 from .formatting import display_path
 from .i18n import LANGUAGES, N_, _, ngettext
-from .state import SERVICE_SETTINGS, AppState
+from .state import DEFAULT_SETTINGS, SERVICE_SETTINGS, AppState
 from .themes import DEFAULT_THEME, THEME_NAMES, get_theme
 
 
@@ -1111,7 +1111,8 @@ class PreferencesDialog(Adw.Dialog):
         wears the error style and leaves the setting alone; empty saves
         "", off). *Send test* commits the box through that same path and
         sends the box's text, not the saved setting, so a save the service
-        refuses cannot test an older command without a word."""
+        refuses cannot test an older command without a word. Under them, how
+        long a finished run waits before the command runs for it."""
         terms = ("command", "script", "push", "ntfy", "webhook", "phone", "away", "headless")
         self._notify_command_row = Adw.EntryRow(title=_("Notification command"))
         self._notify_command_row.set_text(state.get_setting("notify_command") or "")
@@ -1140,6 +1141,26 @@ class PreferencesDialog(Adw.Dialog):
         self.connect("closed", lambda *_a: self._flush_notify_command())
         group.add(_searchable(self._notify_command_row, *terms), "notify_command")
         group.add(_searchable(self._notify_command_caption, *terms), "notify_command")
+        self._notify_delay_row = Adw.SpinRow.new_with_range(0, 600, 5)
+        self._notify_delay_row.set_title(_("Finished-run delay"))
+        self._notify_delay_row.set_subtitle(
+            _(
+                "Seconds a session must stay idle, with no background work, before "
+                "the command runs for a finished run"
+            )
+        )
+        delay = state.get_setting("notify_finish_delay")
+        if not isinstance(delay, int) or isinstance(delay, bool):
+            delay = DEFAULT_SETTINGS["notify_finish_delay"]
+        self._notify_delay_row.set_value(delay)
+        self._notify_delay_row.connect("notify::value", self._on_notify_delay_changed)
+        group.add(
+            _searchable(self._notify_delay_row, *terms, "delay", "debounce"), "notify_finish_delay"
+        )
+
+    def _on_notify_delay_changed(self, row: Adw.SpinRow, _pspec) -> None:
+        self._state.set_setting("notify_finish_delay", int(row.get_value()))
+        self._on_change()
 
     def _refresh_notify_test_button(self) -> None:
         text = self._notify_command_row.get_text()

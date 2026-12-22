@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-13. Full change history: git log for this file.
+fork. Last modified: 2026-12-22. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -67,6 +67,14 @@ downloads of each version, see the
   and the page re-reads the stack either way. It needs no checkout of
   the repository. Without the extension the page offers what it did
   before.
+
+- **A finished run's notification command waits for the session to
+  settle.** With no window attached, the **Notification command** no longer
+  runs at every pause of a session that is still at work: a finished run
+  runs it once the session has stood idle for the new **Finished-run
+  delay** (`notify_finish_delay`, Preferences → *Service*, 10 s) with
+  nothing still running in the background. A `notify_user` message still
+  runs it at once.
 
 - **Client reach, on the wire.** The service API has a new family,
   `reach`, by which a client can lend a session its own network (the

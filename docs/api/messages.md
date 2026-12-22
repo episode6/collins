@@ -3871,6 +3871,7 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | --- | --- | --- |
 | `claude_cli_path` | string | Where the CLI is when the service's `PATH` doesn't say. |
 | `notify_command` | string | A command run for a notification when no client is attached. |
+| `notify_finish_delay` | integer | Seconds a finished session stands idle before its notification command runs. |
 | `title_model` | string | The `--model` for generated session titles; empty is automatic. |
 | `icon_model` | string | The `--model` for generated project icons; empty is automatic. |
 | `auto_renew_login` | boolean | Repair an expired CLI login with one headless run. |

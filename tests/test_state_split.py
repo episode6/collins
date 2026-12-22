@@ -30,7 +30,9 @@ SPEC_SERVICE_SETTINGS = {
     "auto_delete_archived_unit", "background_status_poll", "progress_termprop",
     "git_parent_branch", "git_untracked", "git_log_page", "welcome_seen",
     "gh_welcome_dismissed",
-    # Added after the spec: the shells' browser redirect (browser_shim.py).
+    # Added after the spec: how long a finish waits for its notify_command.
+    "notify_finish_delay",
+    # The shells' browser redirect (browser_shim.py).
     "redirect_browser_opens",
     # Client reach: the default for new sessions, and the owner's off switch
     # for commands on clients.
@@ -63,9 +65,11 @@ NEW_SERVICE_RECORDS = {
 NEW_DEVICE_SETTINGS = {"quit_detach_migrated", "quit_notice_shown"}
 
 # Service settings added since v0.1.4: the command a notification with no
-# client attached runs (PR-3.4), the shells' browser redirect, and client
-# reach's two.
-NEW_SERVICE_SETTINGS = {"notify_command", "redirect_browser_opens", "reach_new_sessions", "reach_exec"}
+# client attached runs (PR-3.4) and how long a finish waits for it, the shells'
+# browser redirect, and client reach's two.
+NEW_SERVICE_SETTINGS = {
+    "notify_command", "notify_finish_delay", "redirect_browser_opens", "reach_new_sessions", "reach_exec",
+}
 
 # Every settings key v0.1.4 wrote, frozen as a literal: the migration
 # fixture is built from this list, not from DEFAULT_SETTINGS, so a key the

@@ -5,7 +5,8 @@
 The Notifications group is mixed (D62): the in-app card, sound and bell
 rows are this device's, and the Service page holds the *Notification
 command* row (the program the service runs for a message or a finished run
-when no window is attached), a caption under it and a *Send test* button.
+when no window is attached), a caption under it, a *Send test* button and
+the *Finished-run delay* (how long a finished run stands idle first).
 The box saves like the Git group's entry (a text `shlex` cannot split wears
 the error style and leaves the setting alone; empty saves ""), and *Send
 test* commits the box and sends its text to the service, which runs it
@@ -209,11 +210,15 @@ def step_layout() -> bool:
     service = dialog._group("notifications", "service")
     check("This device keeps the five rows it had", titles(device) == DEVICE_TITLES, titles(device))
     check(
-        "the Service half is the command and its caption",
-        titles(service) == ["Notification command", ""],
+        "the Service half is the command, its caption and the delay",
+        titles(service) == ["Notification command", "", "Finished-run delay"],
         titles(service),
     )
-    entry, caption = service.rows
+    entry, caption, delay = service.rows
+    check("the delay opens on the default", delay.get_value() == 10, delay.get_value())
+    delay.set_value(45)
+    settle()
+    check("and saves what it is set to", setting("notify_finish_delay") == 45, setting("notify_finish_delay"))
     state.update(entry=entry, caption=caption, service=service)
     # The Send test button is the entry row's suffix.
     found = []
@@ -312,8 +317,9 @@ def step_search() -> bool:
     dialog = state["dialog"]
     entry = dialog._search_entry
     for query, expected in (
-        ("ntfy", ["Notification command", ""]),
-        ("webhook", ["Notification command", ""]),
+        ("ntfy", ["Notification command", "", "Finished-run delay"]),
+        ("webhook", ["Notification command", "", "Finished-run delay"]),
+        ("debounce", ["Finished-run delay"]),
     ):
         entry.set_text(query)
         dialog._apply_filter()

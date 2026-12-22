@@ -23,7 +23,11 @@ for, and on a counted finish (`finish.FinishJudge`) `set_unread(True)` and
 a `finished` word to the session's clients, which refresh the pull requests
 and announce the run the way they always did. A session with no row yet
 (a tab's placeholder) hears the verdicts as `busy` and `finished` fields
-of its `session` event, keyed by its handle.
+of its `session` event, keyed by its handle. With no client subscribed
+that counted finish is also owed a push (`finishpush.FinishPush`, the
+`notify_command`), which goes out once `_working` has said for a while
+that the session is not, with no key of it gone busy in between
+(`_touch_owed`).
 
 What stays a client's (D29): "the person typed here" (`unread: false`)
 and "attention" (the row's status), which arrive as `store.flags`. The /bg
@@ -52,7 +56,7 @@ from ..activity import (
     BackgroundBusyWatch,
 )
 from . import finish as finish_mod
-from . import termstream
+from . import finishpush, termstream
 
 log = logging.getLogger(__name__)
 
@@ -86,7 +90,10 @@ class ServiceActivity:
     `refresh_facts()`); *store* and *state* are the service's (None in a
     core with no store: the verdicts then reach the clients as `session`
     fields alone); *get_setting* reads the service's settings; the timers
-    are GLib's unless a test hands in its own."""
+    are GLib's unless a test hands in its own. *push_finished(session_id)*
+    is the push for a finish nobody is there to see, *has_clients* and
+    *push_delay* (seconds) what its hold asks (finishpush); without it no
+    push is owed."""
 
     def __init__(
         self,
@@ -100,6 +107,9 @@ class ServiceActivity:
         land: Callable[..., None] | None = None,
         clock: Callable[[], float] | None = None,
         announce: Callable[[str], None] | None = None,
+        push_finished: Callable[[str], None] | None = None,
+        has_clients: Callable[[], bool] = lambda: False,
+        push_delay: Callable[[], float] = lambda: 0.0,
     ) -> None:
         self._records = records
         self.store = store
@@ -120,6 +130,16 @@ class ServiceActivity:
         self.judge = finish_mod.FinishJudge(
             self._session_for, self._land_finish, self._timeout_add, self._source_remove
         )
+        self.push: finishpush.FinishPush | None = None
+        if push_finished is not None:
+            self.push = finishpush.FinishPush(
+                working=self._working,
+                send=push_finished,
+                has_clients=has_clients,
+                delay_s=push_delay,
+                timeout_add=self._timeout_add,
+                source_remove=self._source_remove,
+            )
         self.bg_busy = BackgroundBusyWatch()
         self._process_poll: int | None = None
         # Told whenever the live sessions move (a spawn, a resolve, an
@@ -323,6 +343,7 @@ class ServiceActivity:
         if busy:
             # A real new turn: a finish held for the transcript's word is moot.
             self.judge.drop(key)
+            self._touch_owed(key)
         record = self._record_by_handle(key)
         if record is not None:
             # Through the record's facts, not a bare send: the attach
@@ -400,6 +421,8 @@ class ServiceActivity:
                 record.send({"finished": True})
             if self._announce is not None:
                 self._announce(session_id)
+            if self.push is not None:
+                self.push.owe(session_id)
         for row_id in self._rows(session_id):
             # A row whose conversation still runs under another of its ids
             # hasn't finished; a detaching session's parting progress-clear
@@ -410,6 +433,56 @@ class ServiceActivity:
             if self._detaching(row_id) or self._detached_without_tab(row_id):
                 continue
             self.store.set_unread(row_id, True)
+
+    def _held_as(self, session_id: str) -> tuple[set[str], Any]:
+        """What the finish push's hold reads *session_id* by: its tracker
+        keys (every id of its forward chain, and the id and handle of the
+        live session the conversation runs in) and that session, or None.
+        The session is found through the chain (`_attached_session`), not
+        by the finished id alone: a conversation that runs on under a
+        later id still has its processes, and its transcript, looked at."""
+        session = self._attached_session(session_id)
+        keys = self._chain(session_id)
+        if session is not None:
+            keys |= set(self._keys(session))
+        return keys, session
+
+    def _working(self, session_id: str) -> str:
+        """Why *session_id* is not idle, for the finish push's hold (``""``:
+        it is). ``"busy"``: what a window shows as the pole, a key of the
+        session marked busy or a background shell under its agent, read
+        now, since the poll that marks one runs every 2 s. A background
+        agent has no process of its own, but the CLI keeps its progress
+        hint busy, and repaints the agent's row every second, until the
+        last agent has reported and the turn after it has ended (measured
+        2026-12-22, CLI 2.1.352 through 2.1.355): it is a busy key too, and
+        no transcript is read for it."""
+        keys, session = self._held_as(session_id)
+        if keys & self.tracker.busy():
+            return "busy"
+        if session is not None:
+            try:
+                if session.has_background_descendant(self._ignores(session)):
+                    return "busy"
+            except Exception:
+                log.exception("finish push: the processes under %s could not be read", session_id)
+        return ""
+
+    def _touch_owed(self, key: str) -> None:
+        """A tracker key went busy: every session owed a push that is
+        tracked under it has been seen working (`FinishPush.touched`), so a
+        burst that starts and ends between two of the hold's looks still
+        costs the push its quiet. Every rise counts, an idle repaint's
+        too: it is what a window would show as the pole, and it costs one
+        more delay, never the push."""
+        if self.push is None:
+            return
+        try:
+            for session_id in self.push.owed():
+                if key in self._held_as(session_id)[0]:
+                    self.push.touched(session_id)
+        except Exception:
+            log.exception("finish push: the rise of %s could not be placed", key)
 
     def transcript_landed(self, record) -> None:
         """A transcript read landed: a held finish is judged again."""
@@ -504,6 +577,8 @@ class ServiceActivity:
     def stop(self) -> None:
         self.tracker.stop()
         self.judge.stop()
+        if self.push is not None:
+            self.push.stop()
         if self._process_poll is not None:
             self._source_remove(self._process_poll)
         self._process_poll = None
