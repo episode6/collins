@@ -149,6 +149,20 @@ def test_session_instructions_say_how_a_command_runs_on_the_users_machine():
     assert "collins-client" not in others and "client_access" not in others
 
 
+def test_session_instructions_leave_out_a_part_there_is_no_use_in():
+    """Offered the tool on a service that hands out no `collins-client`:
+    the part goes, the others stay."""
+
+    def is_told(name):
+        return name != "client_access"
+
+    text = mcptools.session_instructions(lambda _name: True, is_told)
+    assert text == mcptools.session_instructions(is_told)
+    assert "mcp__collins__start_session" in text and "mcp__collins__attach_pr" in text
+    assert mcptools.session_instructions(lambda name: name == "client_access", is_told) == ""
+    assert mcptools.session_instructions(lambda _name: False, lambda _name: True) == ""
+
+
 def test_session_instructions_fit_what_the_cli_keeps():
     text = mcptools.session_instructions(lambda _name: True)
     assert 0 < len(text) <= mcptools.INSTRUCTIONS_MAX_CHARS < 4096
@@ -1793,6 +1807,8 @@ def test_client_access_says_five_things_of_the_event():
     assert json.loads(mcptools.client_access_reply({})) == off
     lent = json.loads(mcptools.client_access_reply({"net": True, "ready": True, "routes": ["10.0.0.0/24"]}))
     assert (lent["network"], lent["ready"], lent["routes"]) == (True, True, ["10.0.0.0/24"])
+    without = json.loads(mcptools.client_access_reply(event, serves_commands=False))
+    assert without == {**json.loads(text), "commands": False}
 
 
 # ---- collins-client on a session's PATH (reachexec) --------------------------------------

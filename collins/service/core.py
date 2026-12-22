@@ -2348,6 +2348,7 @@ class ServiceCore:
             registry=self.image_registry,
             fetch_remote=self.remote_blobs.download_then,
             reach_of=self._reach_of_session,
+            serves_commands=lambda: self.reach_bin is not None,
         )
         return self.tools
 

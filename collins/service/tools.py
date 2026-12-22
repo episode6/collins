@@ -186,7 +186,8 @@ class SessionTools:
     a tool that needs a missing one answers as it would with no client).
     *session_of_pty(pty_id)* is the session on a live agent pty, or None
     (`ServiceCore._session_of_pty`; unset, no shell is any session's).
-    *reach_of(session)* is its agent pty's `reach` event, {} for none.
+    *reach_of(session)* is its agent pty's `reach` event, {} for none, and
+    *serves_commands()* whether sessions are handed `collins-client`.
     *timeout_add* / *source_remove* are GLib's (a test's fake clock)."""
 
     def __init__(
@@ -209,6 +210,7 @@ class SessionTools:
         registry=None,
         fetch_remote: Callable[[str, Callable[[str | None], None]], None] | None = None,
         reach_of: Callable[[Any], dict] = lambda session: {},
+        serves_commands: Callable[[], bool] = lambda: True,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._get_setting = get_setting
@@ -230,6 +232,7 @@ class SessionTools:
         self.registry = registry
         self._fetch_remote = fetch_remote
         self._reach_of = reach_of
+        self._serves_commands = serves_commands
         self._clock = clock
         if timeout_add is None or source_remove is None:
             from gi.repository import GLib
@@ -327,12 +330,16 @@ class SessionTools:
     def instructions(self, pid: int) -> str:
         """The MCP instructions for the session whose shim is *pid*:
         guidance for the tools it is offered (mcptools.session_instructions),
-        "" for a caller no session owns (it can call none of them)."""
+        "" for a caller no session owns (it can call none of them). Where no
+        session is handed `collins-client`, none is told to run it; the
+        `reach_exec` setting is not asked, since it can be switched on under
+        a conversation that is told once."""
         found = self.find(pid)
         if found is None:
             return ""
         return mcptools.session_instructions(
-            lambda name: self.tool_enabled(name) and self.tool_offered(found, name)
+            lambda name: self.tool_enabled(name) and self.tool_offered(found, name),
+            lambda name: name != "client_access" or self._serves_commands(),
         )
 
     def dispatch(self, pid: int, tool: str, args: object) -> mcptools.ToolResult:
@@ -548,7 +555,7 @@ class SessionTools:
         return self._start_session(session, args, sandboxed)
 
     def _tool_client_access(self, session, args: dict, sandboxed: bool = False):
-        return True, mcptools.client_access_reply(self._reach_of(session))
+        return True, mcptools.client_access_reply(self._reach_of(session), self._serves_commands())
 
     # -- with no client attached (§3.7's last column) ----------------------------
 

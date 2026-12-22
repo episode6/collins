@@ -851,15 +851,17 @@ TOOLS: list[dict] = [
 # -- client_access ---------------------------------------------------------------
 
 
-def client_access_reply(reach: dict) -> str:
+def client_access_reply(reach: dict, serves_commands: bool = True) -> str:
     """client_access's answer: the session's `reach` event (`ReachRelay.
-    snapshot`; {} when it has no terminal running) in the tool's words."""
+    snapshot`; {} when it has no terminal running) in the tool's words.
+    With *serves_commands* False this service hands its sessions no
+    `collins-client`, so none can run whatever a window offers."""
     return json.dumps(
         {
             "network": bool(reach.get("net")),
             "ready": bool(reach.get("ready")),
             "routes": list(reach.get("routes") or []),
-            "commands": bool(reach.get("exec")),
+            "commands": bool(reach.get("exec")) and serves_commands,
             "device": str(reach.get("device") or ""),
         },
         ensure_ascii=False,
@@ -998,7 +1000,8 @@ INSTRUCTIONS_PREAMBLE = (
     "Code sessions. The user reads it in a Collins tab."
 )
 
-# Guidance per tool, sent only to a session that is offered the tool.
+# Guidance per tool, sent to no session that is not offered the tool; a part
+# may have one more condition of the service's (`session_instructions`).
 # Agent-facing English, untranslated, like the tool descriptions. A part
 # only ever points a request at its tool: it forbids nothing (a test holds
 # the text to that), so a session is never made reluctant to do what it
@@ -1038,18 +1041,23 @@ INSTRUCTION_PARTS: tuple[tuple[str, str], ...] = (
 )
 
 
-def session_instructions(is_offered: Callable[[str], bool]) -> str:
+def session_instructions(
+    is_offered: Callable[[str], bool], is_told: Callable[[str], bool] | None = None
+) -> str:
     """The MCP `instructions` for one session, or "" for none.
 
     The preamble, then the part of every tool *is_offered* says the session
-    may call. **No part, no text**: the CLI announces a server's
+    may call and *is_told*, when given, says there is a use in telling it
+    of. **No part, no text**: the CLI announces a server's
     instructions once per conversation, the first time it sees any, and
     records them (a server never announced is announced at a later launch;
     one already announced never again, whatever it says then). A preamble
     sent alone would spend that one announcement on nothing, and a session
     whose tool is switched on later would never be told.
     """
-    parts = [text for name, text in INSTRUCTION_PARTS if is_offered(name)]
+    parts = [
+        text for name, text in INSTRUCTION_PARTS if is_offered(name) and (is_told is None or is_told(name))
+    ]
     if not parts:
         return ""
     return "\n\n".join([INSTRUCTIONS_PREAMBLE, *parts])

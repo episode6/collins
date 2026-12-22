@@ -199,6 +199,7 @@ def test_every_pty_finds_collins_client_once_its_socket_is_up(reach_core, sandbo
     shell's are spawned with this same environment.)"""
     core = reach_core
     core.start_tools()
+    assert core.tools._serves_commands() is False
     before = core._spawn_env(sandboxed=sandboxed)
     assert before == {"PATH": "/usr/bin"}, "the outer instance's is nobody's here"
     assert core.start_reach(REACH_APP) is True
@@ -211,6 +212,7 @@ def test_every_pty_finds_collins_client_once_its_socket_is_up(reach_core, sandbo
     assert env["COLLINS_REACH_BIN"] == bin_dir
     assert env["COLLINS_REACH_SOCKET"] == mcptools.reach_socket_path(REACH_APP)
     assert os.path.exists(env["COLLINS_REACH_SOCKET"])
+    assert core.tools._serves_commands() is True
 
 
 @pytest.mark.parametrize("why", ["unbound", "a kernel that can't pin", "unwritable"])
@@ -227,6 +229,7 @@ def test_without_the_socket_or_the_command_no_pty_is_told_of_either(reach_core, 
     assert core.start_reach(REACH_APP) is (why == "unwritable")
     for sandboxed in (False, True):
         assert core._spawn_env(sandboxed=sandboxed) == {"PATH": "/usr/bin"}
+    assert core.tools._serves_commands() is False, "and no session is told to run it"
 
 
 def test_an_agent_and_a_panel_shell_are_started_with_collins_client(reach_core, monkeypatch):

@@ -147,7 +147,7 @@ def world(monkeypatch):
     monkeypatch.setattr(proctree, "ancestor_pids", lambda pid: {pid, 1})
     state, store, timers = FakeState(), FakeStore(), Timers()
     sessions = [FakeSession()]
-    holder = {"client": None, "host": None, "reach": {}}
+    holder = {"client": None, "host": None, "reach": {}, "serves": True}
 
     def send_tool(session, event):
         client = holder["client"]
@@ -167,6 +167,7 @@ def world(monkeypatch):
         timeout_add=timers.add,
         source_remove=timers.remove,
         reach_of=lambda session: holder["reach"].get(session.session_id, {}),
+        serves_commands=lambda: holder["serves"],
     )
     return {
         "tools": tools,
@@ -313,6 +314,23 @@ def test_client_access_has_a_switch_like_any_tool(world):
         mcptools.disabled_error("client_access"),
     )
     assert world["tools"].dispatch(99, "client_access", {})[0] is False
+
+
+def test_where_no_session_has_collins_client_none_is_told_to_run_it(world):
+    """An old kernel, or a socket that was not bound. The tool stays, and
+    says no command can run whatever a window offers."""
+    world["holder"]["reach"] = {"sid-1": {"exec": True, "device": "laptop"}}
+    world["holder"]["serves"] = False
+    text = world["tools"].instructions(4242)
+    assert "collins-client" not in text and "mcp__collins__start_session" in text
+    assert "client_access" in [tool["name"] for tool in world["tools"].list_tools(4242)]
+    ok, text = world["tools"].dispatch(4242, "client_access", {})
+    assert ok and json.loads(text) == {**NOTHING_LENT, "device": "laptop"}
+    # Served, a session is told with commands switched off too: that can
+    # change under a conversation, which is told once.
+    world["holder"]["serves"] = True
+    world["state"].settings["reach_exec"] = False
+    assert "collins-client" in world["tools"].instructions(4242)
 
 
 # -- the session's own data, with or without a client -----------------------------

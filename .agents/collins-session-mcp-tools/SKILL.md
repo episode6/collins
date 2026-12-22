@@ -89,14 +89,19 @@ cmdline for the process-baseline that keeps it from reading as work),
 `read_terminal` output to fit one frame), and `DeferredResult`.
 `SERVER_NAME` (`"collins"`) is the server's key in the config file and so
 the prefix of every tool name the CLI shows (`mcp__collins__<tool>`).
-`session_instructions(is_offered)` is the server's MCP `instructions` for
+`session_instructions(is_offered, is_told=None)` is the server's MCP `instructions` for
 one session: `INSTRUCTIONS_PREAMBLE`, then the `INSTRUCTION_PARTS` entry of
 every tool the session is offered (today three: a new session means
 `start_session`; a pull request that becomes part of the session is
 registered with `attach_pr`; `collins-client` runs a command on the user's
 machine once they allowed it, `client_access`. A sandboxed session is
 offered the last two by default, so it is told those parts and not the
-first). **No part, no text**, not even the preamble, and the
+first). `is_told` is a condition of the service's on top of the offer:
+`SessionTools` leaves the `client_access` part out where `serves_commands`
+is False (`ServiceCore.reach_bin` is None: an old kernel, a socket that was
+not bound), since no `PATH` there holds a `collins-client`; the tool stays
+offered and answers `commands: false`. `reach_exec` is not part of it: it
+can be switched on under a conversation that is told once. **No part, no text**, not even the preamble, and the
 reason is the CLI (below): an announcement about nothing would be the one a
 conversation gets. A part points a request at its tool and forbids nothing
 (`test_session_instructions_forbid_nothing`): "a new session means
@@ -587,7 +592,10 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   socket whatever its own output does (a writer thread; slowly past
   `HOLD_MAX`), since the service drops a reader that takes nothing for
   10 s after a clean end, and it never half-closes: the end of its input
-  is a record.
+  is a record. Every refusal is a sentence (`_REFUSALS`, any other reason
+  named in one), a socket it cannot connect to is a service that is stopped
+  or restarting, and a standard stream found non-blocking is waited on and
+  **never set blocking**: the flag is the open file's, so the shell's too.
 - Every client half is `ToolClient.<name>(found, args, sandboxed)`: the
   third argument is the service's reading of the calling session
   (`run_tool_call`'s `is_sandboxed=lambda session: session.sandboxed`,

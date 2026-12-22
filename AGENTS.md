@@ -395,7 +395,8 @@ no-client behaviour), and the client halves of the UI-bound ones in
 per session too (`mcptools.session_instructions`, asked of the service by the
 shim during the handshake): a session offered `start_session` is told that a
 new session means that tool, one offered `attach_pr` to register its pull
-requests with it, one offered `client_access` what `collins-client` is, and
+requests with it, one offered `client_access` what `collins-client` is (only
+where the service hands its sessions one: `ServiceCore.reach_bin`), and
 one offered nothing with a part is told nothing at all.
 
 **The debug API.** With `COLLINS_DEBUG_API=1` in the service's environment the
@@ -485,7 +486,9 @@ one, never a stream), and a kernel that cannot pin a caller (before Linux
 `reach-exec` in the hello, whatever the setting says.
 **The program that asks** is `collins-client` (`collins/reachexec.py`,
 standard library only, nothing of `collins` imported): the command's three
-streams and exit status relayed, 255 for everything that went wrong. Once
+streams and exit status relayed, 255 and a sentence for everything that
+went wrong (a new refusal reason needs one: `_REFUSALS`, held to
+`reach.REFUSALS` by a test). Once
 the socket is up `start_reach` writes it as `reach-bin/collins-client`
 (`mcptools.write_reach_bin`), and `_spawn_env` puts that directory first
 on the `PATH` of **every** pty, a box's included, with
