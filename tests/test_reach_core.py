@@ -1033,6 +1033,11 @@ def test_panel_key_names_and_renames_the_owner(served, monkeypatch):
     assert key(handle=handle_of(served, two)) == two and rows[shell]["owner"] == two
     assert key() == two  # no handle: it stays
     assert key(handle="s-00000000-1") is None and "owner" not in rows[shell]
+    # A page of the first's dragged into the dock of a tab whose session is
+    # not known here: nobody's, and not still the first's, which is live.
+    assert key(handle=handle_of(served, one)) == one
+    assert key(handle="s-ffffffff-9") is None
+    assert core._session_of_pty(one) is not None
 
 
 def test_a_shell_whose_agent_pty_is_gone_is_nobodys(served):

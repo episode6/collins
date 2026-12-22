@@ -1797,7 +1797,13 @@ class ServiceCore:
             # A shell opened before its session was spawned (the new-chat
             # screen's) learns the session it belongs to: `rekey_shells`
             # re-files it when the session resolves, and the programs in it
-            # act for that session (`_owner_of`).
+            # act for that session (`_owner_of`). A handle that names nobody
+            # clears the owner, it does not leave the last one: that one may
+            # be a live session, and the client has just said the shell is
+            # another's (a page dragged into the dock of a tab whose session
+            # is not known here yet), so what runs in it would go on acting
+            # for a session the person no longer sees it under. Nobody's
+            # until it is named again is the refusing side.
             pty.handle = message.get("handle")
             self.ptys.set_owner(pty, self._owner_of(pty.handle))
         return protocol.reply(message.id)

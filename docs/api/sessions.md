@@ -571,6 +571,19 @@ its id. `cwd` is the directory the pty started in, as the spawn reply
 reported it, which may differ from the one the client asked for when that
 one does not exist on the server's machine.
 
+A handle names one session for one run of the server and is not given out
+again: one a client kept from before the server restarted names nothing,
+and the `session` event after the reconnect carries the new one. It also
+says whose a shell is. A shell belongs to the session whose `handle` its
+`spawn` named, or the last `panel.key` that carried one. A `panel.key` with
+a handle the server does not know leaves the shell belonging to nobody; one
+with no `handle` changes nothing. When a program in the shell asks for
+something that is a session's, the server acts for the session the shell
+belongs to, and for a shell that belongs to nobody it does not (in Collins
+today: a web page the program opens goes to the browser of that session's
+client, while `redirect_browser_opens` is on). So a client names its shells
+again whenever their session's handle changes.
+
 ## The `item`
 
 An `item` is one row of the session list: a session the server found on

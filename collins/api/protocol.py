@@ -1343,7 +1343,11 @@ _TABLE: tuple[MessageType, ...] = (
                 "jsonl_path": _PATH,
                 "sandbox_plan": _PATH,
                 "fork_resolve": _BOOL,
-                # A shell's: the agent session (its handle) it is a panel of.
+                # A shell's: the session it belongs to, by its handle. What
+                # a server acts for when a program in the shell asks
+                # something of it, and how a shell opened ahead of its
+                # session is filed once the session has its id. A handle
+                # the server does not know names nobody.
                 "handle": _ID,
                 "cols": _COLS,
                 "rows": _ROWS,
@@ -1352,7 +1356,9 @@ _TABLE: tuple[MessageType, ...] = (
                 "history": _ID,
                 "ordinal": _i(0, 65535),
             },
-            # `handle` is the service's name for an agent's session (`s-N`).
+            # `handle` is the service's name for an agent's session: opaque,
+            # minted for that one session, unique for the service's life and
+            # never one an earlier run of the service gave out.
             # `cwd` is where the pty was started (D39): the request's, or,
             # when that is no directory on the service's machine, what the
             # service fell back to (its `$HOME`; for an agent whose worktree
@@ -1371,9 +1377,12 @@ _TABLE: tuple[MessageType, ...] = (
         "panel.key",
         "File a shell's panel history under a new key, or under none; name the session it belongs to.",
         family=CAP_SHELLS, level=3,
-        # `handle`: the session the shell is a panel of, for one opened
-        # before that session was spawned (a new-chat screen's shell), so
-        # its history is re-filed when the session resolves.
+        # `handle`: the session the shell belongs to from now on, as in
+        # `spawn`: what a server acts for when a program in the shell asks
+        # something of it, and how a shell opened before its session was
+        # spawned (a new-chat screen's) has its history filed when the
+        # session resolves. One the server does not know names nobody; with
+        # none, the shell stays whose it was.
         request=_request({"pty": _req(_PTY), "history": _req(_null(_ID)), "handle": _ID}),
     ),
     MessageType(
