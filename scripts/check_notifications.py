@@ -1014,7 +1014,13 @@ def steps(app: App):
             e2e_service.settle()
             check("a chosen file shows the folder button", dialog._sound_browse.get_visible())
             e2e_service.settle()
-            check("and the combo sits on Custom…", dialog._sound_row.get_selected() == 2)
+            # By its label, and as the last row: how many named sounds stand
+            # before it is notifycenter.sound_choices' business.
+            combo = dialog._sound_row
+            sits_on = combo.get_selected_item().get_string()
+            check("and the combo sits on Custom…",
+                  sits_on == "Custom…" and combo.get_selected() == combo.get_model().get_n_items() - 1,
+                  f"{sits_on}, row {combo.get_selected()} of {combo.get_model().get_n_items()}")
             dialog._sound_row.set_selected(1)  # None again, for the footer check below
             e2e_service.settle()
             check("leaving the file hides the folder button again",

@@ -334,6 +334,9 @@ re-arming when work resumes.
   squeezes it to "Follo…".
 - `GLib.idle_add` landings in the usage panel and notification flows must be
   `PRIORITY_DEFAULT` (CI Xvfb starvation).
+- CI's image has no GStreamer, so what `check_notifications.py` asserts
+  behind `if notifysound.available():` (the Sound row's choices) never runs
+  there: run the check on a machine that has it after touching the picker.
 - Tray e2e needs an in-process `StatusIcon` fed `_item_call` directly
   (`check_status_icon.py`, which grows the session list mid-check to catch the
   merge-by-id trap).
