@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Client access: the footer chip that lends this device to a session
+     (collins/reachchip.py). Drawn for this fork (GPL-3.0).
+
+     A laptop with a prompt on its screen. Filled paths only, as GTK's
+     symbolic recoloring requires (its minimal SVG parser drops strokes and
+     ignores transforms): the screen's frame is an outer contour minus an
+     inner one (even-odd), the chevron and the base are plain shapes.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M3.5 2A1.5 1.5 0 0 0 2 3.5V11H14V3.5A1.5 1.5 0 0 0 12.5 2ZM3.5 3.5H12.5V9.5H3.5Z"/><path d="M5.2 4.95 6.1 4.05 8.55 6.5 6.1 8.95 5.2 8.05 6.75 6.5Z"/><path d="M0.5 12H15.5V12.5A1.5 1.5 0 0 1 14 14H2A1.5 1.5 0 0 1 0.5 12.5Z"/></svg>

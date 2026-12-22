@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-06. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -1130,6 +1130,14 @@ class MainWindow(Adw.ApplicationWindow):
             tab = self.tab_view.get_nth_page(index).get_child()
             if isinstance(tab, TerminalTab):
                 tab.apply_families()
+
+    def reach_link_lost(self) -> None:
+        """The link went, and with it what this device lent each tab's
+        session: every Client access chip says so."""
+        for index in range(self.tab_view.get_n_pages()):
+            tab = self.tab_view.get_nth_page(index).get_child()
+            if isinstance(tab, TerminalTab):
+                tab.reach_link_lost()
 
     def sync_legacy_banner(self) -> None:
         """Say so when the last hello is a pre-family Collins service's, which

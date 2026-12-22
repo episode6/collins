@@ -31,6 +31,7 @@ from . import (  # noqa: E402
     notifysound,
     prefslayout,
     prefssearch,
+    reachstatus,
     remotecli,
     remotenotify,
     sandboxgrants,
@@ -101,6 +102,8 @@ _CARD_SCHEMES = [
     (notifycenter.CARD_SCHEME_LIGHT, N_("Light")),
     (notifycenter.CARD_SCHEME_DARK, N_("Dark")),
 ]
+
+_REACH_NEW_SUBTITLE = N_("Launch sessions able to route to a client's network")
 
 # What closing a running session's tab does when a setting stands in for the
 # confirmation dialog. The labels match the dialog buttons they replace.
@@ -658,7 +661,7 @@ class PreferencesDialog(Adw.Dialog):
         # for a service that has the family (D5).
         self._reach_new_row = Adw.SwitchRow(
             title=_("Client network for new sessions"),
-            subtitle=_("Launch sessions able to route to a client's network"),
+            subtitle=_(_REACH_NEW_SUBTITLE),
         )
         self._reach_new_row.set_active(bool(state.get_setting("reach_new_sessions")))
         self._reach_new_row.connect("notify::active", self._on_reach_new_changed)
@@ -669,6 +672,9 @@ class PreferencesDialog(Adw.Dialog):
         self._reach_exec_row.set_active(bool(state.get_setting("reach_exec")))
         self._reach_exec_row.connect("notify::active", self._on_reach_exec_changed)
         if apilink.has(protocol.CAP_REACH):
+            self._sync_reach_new_row()
+            stop = reachstatus.listen(lambda _word: self._sync_reach_new_row())
+            self.connect("closed", lambda *_a: stop())
             sessions_group.add(
                 _searchable(self._reach_new_row, "reach", "lan", "subnet", "route", "remote", "namespace"),
                 "reach_new_sessions",
@@ -934,6 +940,16 @@ class PreferencesDialog(Adw.Dialog):
         stop = sandboxstatus.listen(lambda _reason: self._refresh_sandbox_status())
         self.connect("closed", lambda *_a: stop())
         return group
+
+    def _sync_reach_new_row(self) -> None:
+        """*Client network for new sessions* takes a choice only on a service
+        that can make such a launch, and says in the service's own words why
+        this one cannot (D17). The switch shows the stored value either way
+        and is not set here: its handler would write it back."""
+        word = reachstatus.service_reach()
+        self._reach_new_row.set_sensitive(word == reachstatus.AVAILABLE)
+        why_not = None if word in (None, reachstatus.AVAILABLE) else GLib.markup_escape_text(_(word))
+        self._reach_new_row.set_subtitle(why_not or _(_REACH_NEW_SUBTITLE))
 
     def _refresh_sandbox_status(self) -> bool:
         reason = sandboxstatus.probe_reason()
