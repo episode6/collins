@@ -36,8 +36,9 @@ ICON = "collins-client-access-symbolic"
 _CHIP_ICON_PX = 12
 _CAPTION_CHARS = 44
 
-# How often an open popover reads the log again: a command that is being ended
-# has its status only once it is gone, which no event of the service's says.
+# How often an open popover reads its facts again: a command that is being
+# ended has its status only once it is gone, and an offer that changes nothing
+# on the service gets no event to answer it.
 _TICK_MS = 1000
 
 
@@ -62,10 +63,8 @@ class ReachChip(Gtk.MenuButton):
         self._session = session
         self._client = client
         self._event: dict | None = None
-        self._toggled_at: float | None = None
         self._rows: list | None = None
-        self._timers: set[int] = set()
-        self._ticking = False
+        self._ticker = 0
         self.add_css_class("flat")
 
         icon = Gtk.Image.new_from_icon_name(ICON)
@@ -100,11 +99,14 @@ class ReachChip(Gtk.MenuButton):
         self._content.append(self._log)
         popover = Gtk.Popover()
         popover.set_child(self._content)
-        popover.connect("show", lambda *_a: self._opened())
+        popover.connect("show", lambda *_a: self.sync())  # before it is measured
+        # Not for as long as it is "visible": a tab that goes with its popover
+        # open leaves it so for good, and only takes it off the screen.
+        popover.connect("map", lambda *_a: self._start_ticking())
+        popover.connect("unmap", lambda *_a: self._stop_ticking())
         self.set_popover(popover)
         # After it is the button's: taking it, a menu button points it down.
         popover.set_position(Gtk.PositionType.TOP)
-        self.connect("destroy", lambda *_a: self._drop_timers())
         self.sync()
 
     # -- what the tab tells it --------------------------------------------------
@@ -114,11 +116,11 @@ class ReachChip(Gtk.MenuButton):
         self._event = event
         self.sync()
 
-    def link_lost(self) -> None:
-        """The connection went: nothing is lent and nobody is known to
-        serve. (`ReachClient.link_lost` has emptied its records already.)"""
+    def forget(self) -> None:
+        """The pty is this tab's no more, or the connection is gone: nothing
+        is lent and nobody is known to serve. (`ReachClient` has dropped its
+        records already.)"""
         self._event = None
-        self._toggled_at = None
         self.sync()
 
     # -- the drawing ------------------------------------------------------------
@@ -151,7 +153,9 @@ class ReachChip(Gtk.MenuButton):
         self._sync_log()
 
     def _sync_note(self, lends: bool) -> None:
-        since = None if self._toggled_at is None else time.monotonic() - self._toggled_at
+        pty, client = self._pty(), self._client()
+        offered = client.offered_at(pty) if pty is not None and client is not None else None
+        since = None if offered is None else time.monotonic() - offered
         device = str(getattr(apilink.current(), "device", "") or "")
         who, name = reachstatus.serving(self._event, lends, device, since)
         text = ""
@@ -183,43 +187,23 @@ class ReachChip(Gtk.MenuButton):
         pty, client = self._pty(), self._client()
         if pty is not None and client is not None:
             client.set_session(pty, self._session(), exec_=box.get_active())
-        self._toggled_at = time.monotonic()
-        self._later(int(reachstatus.SETTLE_S * 1000) + 50, self._settled)
         self.sync()
 
-    def _settled(self) -> bool:
-        self.sync()
-        return GLib.SOURCE_REMOVE
+    # -- the clock of an open popover -------------------------------------------
 
-    def _opened(self) -> None:
+    def _start_ticking(self) -> None:
         self.sync()
-        if not self._ticking:
-            self._ticking = True
-            self._later(_TICK_MS, self._tick)
+        if not self._ticker:
+            self._ticker = GLib.timeout_add(_TICK_MS, self._tick)
+
+    def _stop_ticking(self) -> None:
+        if self._ticker:
+            GLib.source_remove(self._ticker)
+            self._ticker = 0
 
     def _tick(self) -> bool:
-        if not self.get_popover().get_visible():
-            self._ticking = False
-            return GLib.SOURCE_REMOVE
         self.sync()
         return GLib.SOURCE_CONTINUE
-
-    def _later(self, wait_ms: int, step: Callable[[], bool]) -> None:
-        """*step* on a timer of this chip's, gone with it."""
-
-        def run() -> bool:
-            again = step()
-            if not again:
-                self._timers.discard(source)
-            return again
-
-        source = GLib.timeout_add(wait_ms, run)
-        self._timers.add(source)
-
-    def _drop_timers(self) -> None:
-        for source in self._timers:
-            GLib.source_remove(source)
-        self._timers.clear()
 
 
 def _caption(text: str) -> Gtk.Label:

@@ -61,6 +61,7 @@ UNSERVED = {"exec": False, "device": ""}
         ({"exec": True, "device": "desk"}, True, 60.0, (NOBODY, "")),
         # Another does, whether or not this one lends too.
         (SERVED, False, None, (OTHER, "laptop")),
+        (SERVED, True, None, (OTHER, "laptop")),
         (SERVED, True, 60.0, (OTHER, "laptop")),
         # A client with no name still serves.
         ({"exec": True, "device": ""}, False, None, (OTHER, "")),
@@ -71,11 +72,13 @@ UNSERVED = {"exec": False, "device": ""}
         (UNSERVED, True, SETTLE_S, (WAITING, "")),
         # ...which is not said while the answer to the tick is on its way.
         (UNSERVED, True, SETTLE_S / 2, (NOBODY, "")),
+        # ...nor, for however long, while the offer waits for its channel.
+        (UNSERVED, True, None, (NOBODY, "")),
         (UNSERVED, False, 60.0, (NOBODY, "")),
         # Another window on a device of this name; not this one's own offer,
         # just taken back.
         ({"exec": True, "device": "desk"}, False, 60.0, (OTHER, "desk")),
-        ({"exec": True, "device": "desk"}, False, None, (OTHER, "desk")),
+        ({"exec": True, "device": "desk"}, False, None, (NOBODY, "")),
         ({"exec": True, "device": "desk"}, False, SETTLE_S / 2, (NOBODY, "")),
         # A word that is no yes is a no.
         ({"exec": 1, "device": "laptop"}, False, None, (NOBODY, "")),
@@ -109,18 +112,48 @@ def test_the_rows_are_the_last_ten_cut() -> None:
     assert reachstatus.command_rows([]) == []
 
 
+def _set_session_calls(node: ast.AST, module: str, inside: str = "") -> list[tuple]:
+    """Every place under *node* that names `set_session`, by the innermost
+    function, class or module it stands in: a call with its `exec_` (its whole
+    text when that is not spelled out), and one handed on without being
+    called."""
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        inside = node.name
+    found, below = [], list(ast.iter_child_nodes(node))
+    if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "set_session":
+        given = {word.arg: ast.unparse(word.value) for word in node.keywords}
+        found.append((module, inside, given.get("exec_", ast.unparse(node))))
+        below.remove(node.func)
+    elif isinstance(node, ast.Attribute) and node.attr == "set_session":
+        found.append((module, inside, ast.unparse(node)))
+    for child in below:
+        found += _set_session_calls(child, module, inside)
+    return found
+
+
+def test_the_walk_misses_no_place_a_grant_can_stand() -> None:
+    source = """
+c.set_session(1, None, exec_=A)
+class K:
+    c.set_session(1, None, exec_=B)
+    async def f(self):
+        c.set_session(1, None, **C)
+        later(c.set_session, 1)
+"""
+    assert _set_session_calls(ast.parse(source), "m") == [
+        ("m", "", "A"),
+        ("m", "K", "B"),
+        ("m", "f", "c.set_session(1, None, **C)"),
+        ("m", "f", "c.set_session"),
+    ]
+
+
 def test_only_the_boxs_own_handler_turns_commands_on() -> None:
     """The window grants a session this device in one place, the handler of
     the box the person ticks; every other call says off (D3, I-client)."""
     calls = []
     for path in sorted(Path(reachstatus.__file__).parent.rglob("*.py")):
-        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(function, ast.FunctionDef):
-                continue
-            for node in ast.walk(function):
-                if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "set_session":
-                    given = {word.arg: ast.unparse(word.value) for word in node.keywords}
-                    calls.append((path.stem, function.name, given.get("exec_")))
+        calls += _set_session_calls(ast.parse(path.read_text(encoding="utf-8")), path.stem)
     assert sorted(calls) == [
         ("reachchip", "_on_toggled", "box.get_active()"),
         ("terminal", "_reach_start", "False"),

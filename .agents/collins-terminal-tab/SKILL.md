@@ -933,10 +933,15 @@ pty's exit, since a grant left behind outlives its tab; `_sync_reach_chip`
 (the visibility rule) from the footer's build and `apply_families`; and
 `App._on_connection_lost` → `MainWindow.reach_link_lost` for the chips after
 the records went. The event names a client by its device alone, and lags the
-box by a round trip: `reachstatus.serving` says nothing against a toggle for
-`SETTLE_S`. An open popover also re-reads the log each second, because the
-status of a command being ended is known here only after the service's last
-event about it. Rules to keep when changing the client's end:
+box: `reachstatus.serving` says nothing against it until `SETTLE_S` after the
+offer **went out** (`ReachClient.offered_at`, None while it waits behind a
+reach channel that opens or fails to, 10 s at most), never after the tick. An
+offer that changes nothing on the service gets no event, so an open popover
+re-reads its facts each second, the log with them (the status of a command
+being ended is known here only after the service's last event about it). That
+clock runs from the popover's `map` to its `unmap`, not while it is `visible`:
+a tab closed with its popover open leaves it visible for good. `forget()` drops
+the last event with the pty or the link. Rules to keep when changing the client's end:
 
 - A command starts in `_spawn` and nowhere else, and only `_run_command`
   calls it: after `_opened` read the pty's grant, and with the grant looked

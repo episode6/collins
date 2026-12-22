@@ -359,7 +359,6 @@ def steps():
     theirs.request({"t": "detach", "pty": pty})
     yield from wait(lambda: not chip._note.get_visible())
     check("…until it is gone", not chip._note.get_visible(), said(chip))
-    other.shutdown()
 
     # -- a tab that goes takes its grant with it --------------------------------------------
     chip.popdown()
@@ -389,6 +388,9 @@ def steps():
 
     closing = yield from started(win)
     doomed = closing.pty_id
+    closing._reach_chip.popup()  # left open as its tab goes
+    yield from wait(lambda: closing._reach_chip.get_popover().get_mapped())
+    check("an open popover keeps its facts fresh", closing._reach_chip._ticker != 0)
     tick(closing._reach_chip, True)
     yield from wait(lambda: event_says(closing._reach_chip, True, device))
     asleep = nap()
@@ -399,9 +401,34 @@ def steps():
     win._confirmed_closes.add(page)  # the dialog's yes
     win.tab_view.close_page(page)
     yield from wait(lambda: closing not in tabs_of(win))
+    check("a tab closed with its popover open leaves no clock running", closing._reach_chip._ticker == 0)
     check("a closed tab leaves nothing lent", not lent(doomed) and doomed not in app.reach_client._records)
     ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
     check("…and its command ended", ended)
+
+    # -- a session that ends in its tab -----------------------------------------------------
+    ending = yield from started(win)
+    ended_chip, ended_pty = ending._reach_chip, ending.pty_id
+    ended_chip.popup()
+    theirs = other.pty_client(lambda *_a: None, lambda *_a: None)
+    theirs.request({"t": "attach", "pty": ended_pty, "cols": 80, "rows": 24})
+    theirs.send_event({"t": "reach.offer", "pty": ended_pty, "net": False, "routes": [], "exec": True})
+    yield from wait(lambda: f"Served by {OTHER_DEVICE}" in said(ended_chip))
+    check("another client serves a session about to end", f"Served by {OTHER_DEVICE}" in said(ended_chip), said(ended_chip))
+    ending.panel_has_running_command = lambda: True  # what keeps the tab: the close asks first
+    theirs.request({"t": "close", "pty": ended_pty, "mode": "kill"})
+    yield from wait(lambda: ending.pty_id is None)
+    check("its pty is gone, its tab is not", ending.pty_id is None and ending in tabs_of(win))
+    check("…and nobody is said to serve it", ended_chip._event is None and not ended_chip._note.get_visible(), said(ended_chip))
+    check("…with nothing left to tick", not ended_chip._box.get_sensitive() and not ended_chip._box.get_active())
+    ended_chip.popdown()
+    yield from wait(lambda: win.get_visible_dialog() is not None)
+    win.get_visible_dialog().force_close()
+    page = page_of(win, ending)
+    win._confirmed_closes.add(page)
+    win.tab_view.close_page(page)
+    yield from wait(lambda: ending not in tabs_of(win))
+    other.shutdown()
 
     # -- Preferences -------------------------------------------------------------------------
     word = link.call({"t": "service.status"})["reach"]
@@ -431,15 +458,33 @@ def steps():
     check("…and can be ticked", chip._box.get_sensitive())
     check("…the one offer sent saying no exec", offers[sent:] == [off], offers[sent:])
     check("…and the service serving nobody", event_says(chip, False, ""), chip._event)
+
+    # -- ticked again, over a reach channel that is slow to open and does not ------------------------
+    chip.popup()
+    asked, failed = threading.Event(), threading.Event()
+
+    def slow_to_fail(*_a) -> bool:
+        asked.set()
+        failed.wait(30)
+        return False
+
+    link.open_reach = slow_to_fail
     tick(chip, True)
+    yield from wait(asked.is_set)
+    yield int(reachstatus.SETTLE_S * 1000) * 2 + 500
+    check("a tick whose channel is still opening is not called into question", not chip._note.get_visible(), said(chip))
+    failed.set()
+    yield from wait(lambda: chip._note.get_visible())
+    check("…one whose channel did not open is", "Not in effect" in chip._note.get_text(), said(chip))
+    check("…and the box stays ticked (D23)", chip._box.get_active() and lent(pty))
+    del link.open_reach
     yield from wait(lambda: event_says(chip, True, device))
-    check("ticked again it is in effect", event_says(chip, True, device), chip._event)
+    check("…until the next try opens it", event_says(chip, True, device) and not chip._note.get_visible(), said(chip))
 
     # -- a service without commands, and one without the family --------------------------------------
     win.state.set_setting("reach_exec", False)
     yield from wait(lambda: AppState().get_setting("reach_exec") is False)
-    yield from wait(lambda: event_says(chip, False))
-    yield int(reachstatus.SETTLE_S * 1000) + 200
+    yield from wait(lambda: event_says(chip, False) and chip._note.get_visible())
     check("the service's switch off is said beside the tick", "Not in effect" in chip._note.get_text(), chip._note.get_text())
     yield from restarted(win, tab, STUBS)
     check("the hello has no reach-exec", apilink.has("reach") and not apilink.has("reach-exec"), link.families)

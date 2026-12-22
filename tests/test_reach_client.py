@@ -290,6 +290,24 @@ def test_an_offer_opens_the_channel_first_and_says_both_switches(world):
     assert world.client.state(99) == {"net": False, "exec": False, "routes": []}
 
 
+def test_an_offer_is_dated_when_it_goes_out_not_when_it_is_asked(world):
+    assert world.client.offered_at(PTY) is None
+    world.link.gate.clear()
+    world.link.fail_opens = 1
+    world.client.set_session(PTY, "s", exec_=True)
+    assert wait_for(lambda: world.link.opens)
+    assert world.client.offered_at(PTY) is None  # still behind the open
+    world.link.gate.set()
+    world.settle()
+    first = world.client.offered_at(PTY)
+    assert world.link.primary and first is not None  # the open failed; it went all the same
+    world.client.set_session(PTY, "s", exec_=False)
+    world.settle()
+    assert world.client.offered_at(PTY) > first
+    world.client.forget(PTY)
+    assert world.client.offered_at(PTY) is None
+
+
 def test_an_offer_of_nothing_opens_nothing(world):
     world.client.set_session(PTY, "s", net=False, exec_=False)
     world.settle()

@@ -2839,7 +2839,6 @@ class TerminalTab(Gtk.Box):
         # is shown as a signal exit nothing names.
         self._reach_forget()
         self.session.exit()
-        self._reach_chip.sync()
         self._cuts.clear()
         self.emit("process-exited", -1 if status is None else int(status))
 
@@ -3586,14 +3585,16 @@ class TerminalTab(Gtk.Box):
 
     def _reach_forget(self) -> None:
         """This tab is done with its pty (closed, detached, exited): what it
-        was lent goes with it, and the commands it runs here end."""
+        was lent goes with it, the commands it runs here end, and the chip
+        knows of nobody serving it."""
         client, pty = _reach_client(), self._view.pty
         if client is not None and pty is not None:
             client.forget(pty)
+        self._reach_chip.forget()
 
     def reach_link_lost(self) -> None:
         """The connection went, and what was lent over it."""
-        self._reach_chip.link_lost()
+        self._reach_chip.forget()
 
     def _can_switch_model(self) -> bool:
         """Whether this provider can switch a running session's model — the
