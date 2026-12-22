@@ -57,6 +57,64 @@ def _result_frame(rid, ok: bool, text: str) -> dict:
     return {"id": rid, "ok": False, "error": text}
 
 
+def listen_on(path: str) -> Gio.SocketService:
+    """A socket service bound to the Unix socket *path*, its directory made
+    (0700) when it is missing. Raises when it can't be bound.
+
+    A leftover socket file is unlinked first when nobody answers on it
+    (the residue of a SIGKILL); one that answers is another service's
+    for this app id, and starting over it would take its sessions'
+    connections away, so that raises instead (the service is a plain
+    process since PR-1.12b: nothing keeps two of one id apart but this).
+    The reach socket is bound here too (service.reachserver).
+    """
+    # sun_path is 108 bytes including the NUL. Gio doesn't check: it
+    # silently truncates, "listening" on a path no shim will ever dial —
+    # the one failure shape the caller couldn't see. Raise instead so
+    # startup logs it and skips the feature. Real paths live under
+    # $XDG_RUNTIME_DIR and sit far below the limit.
+    if len(os.fsencode(path)) > 107:
+        raise OSError(f"socket path too long for AF_UNIX: {path}")
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    if os.path.exists(path):
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.settimeout(1.0)
+        try:
+            probe.connect(path)
+        except OSError as exc:
+            if exc.errno not in (errno.ECONNREFUSED, errno.ENOENT):
+                raise OSError(f"another listener may hold {path}: {exc}") from exc
+        else:
+            raise OSError(f"another Collins service is listening on {path}")
+        finally:
+            probe.close()
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    service = Gio.SocketService.new()
+    service.add_address(
+        Gio.UnixSocketAddress.new(path),
+        Gio.SocketType.STREAM,
+        Gio.SocketProtocol.DEFAULT,
+        None,
+    )
+    return service
+
+
+def peer_pid(connection: Gio.SocketConnection) -> int | None:
+    """The kernel's answer (SO_PEERCRED) for who holds the other end of
+    *connection*, or None when it won't say. A caller drops such a peer:
+    this is Linux-only code already (whoever is called with the pid reads
+    /proc), so credentials being unavailable means something is wrong, not
+    that the peer's own claim should be trusted instead. The pid is in
+    this process's PID namespace whatever the peer's (`_greet`)."""
+    try:
+        return connection.get_socket().get_credentials().get_unix_pid()
+    except GLib.Error:
+        return None
+
+
 class _Client:
     """One connected shim: its streams, and the pid its hello declared."""
 
@@ -96,45 +154,9 @@ class SessionToolService:
         self._clients: set[_Client] = set()
 
     def start(self) -> None:
-        """Bind the socket and start accepting. Raises on failure.
-
-        A leftover socket file is unlinked first when nobody answers on it
-        (the residue of a SIGKILL); one that answers is another service's
-        for this app id, and starting over it would take its sessions'
-        tool calls away, so that raises instead (the service is a plain
-        process since PR-1.12b: nothing keeps two of one id apart but this).
-        """
-        # sun_path is 108 bytes including the NUL. Gio doesn't check: it
-        # silently truncates, "listening" on a path no shim will ever dial —
-        # the one failure shape the caller couldn't see. Raise instead so
-        # startup logs it and skips the feature. Real paths live under
-        # $XDG_RUNTIME_DIR and sit far below the limit.
-        if len(os.fsencode(self._path)) > 107:
-            raise OSError(f"socket path too long for AF_UNIX: {self._path}")
-        os.makedirs(os.path.dirname(self._path), mode=0o700, exist_ok=True)
-        if os.path.exists(self._path):
-            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            probe.settimeout(1.0)
-            try:
-                probe.connect(self._path)
-            except OSError as exc:
-                if exc.errno not in (errno.ECONNREFUSED, errno.ENOENT):
-                    raise OSError(f"another listener may hold {self._path}: {exc}") from exc
-            else:
-                raise OSError(f"another Collins service is listening on {self._path}")
-            finally:
-                probe.close()
-            try:
-                os.unlink(self._path)
-            except OSError:
-                pass
-        service = Gio.SocketService.new()
-        service.add_address(
-            Gio.UnixSocketAddress.new(self._path),
-            Gio.SocketType.STREAM,
-            Gio.SocketProtocol.DEFAULT,
-            None,
-        )
+        """Bind the socket (`listen_on`) and start accepting. Raises on
+        failure."""
+        service = listen_on(self._path)
         service.connect("incoming", self._on_incoming)
         self._service = service
 
@@ -213,24 +235,12 @@ class SessionToolService:
         ):
             self._close(client)
             return
-        peer = self._peer_pid(client.connection)
+        peer = peer_pid(client.connection)
         if peer is None or peer <= 0:
             self._close(client)
             return
         client.pid = peer
         self._read_next(client)
-
-    @staticmethod
-    def _peer_pid(connection: Gio.SocketConnection) -> int | None:
-        """The kernel's answer for who holds the other end of *connection*,
-        or None when it won't say (which fails the hello: this is Linux-only
-        code already — the dispatcher reads /proc — so credentials being
-        unavailable means something is wrong, not that we should trust the
-        peer's own claim instead)."""
-        try:
-            return connection.get_socket().get_credentials().get_unix_pid()
-        except GLib.Error:
-            return None
 
     def _reply_for(self, client: _Client, message: dict) -> dict | object | None:
         """The reply frame for one request, `_PENDING` when the answer comes

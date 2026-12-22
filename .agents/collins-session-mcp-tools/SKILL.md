@@ -108,7 +108,10 @@ is none, it raises or it returns something that is no string;
 `SessionTools.instructions` is the service's: the session's own offer,
 `""` for a caller no session owns). Everything runs on the GLib main loop with Gio async
 sockets (no threads); per connection strictly read → reply → read, so a peer
-that stops reading stalls only itself. Every frame is untrusted: a malformed
+that stops reading stalls only itself. (`listen_on(path)`, the bind with
+its stale-file and path-length rules, and `peer_pid(connection)` are the
+module's functions, shared with the client reach socket,
+`service/reachserver.py`.) Every frame is untrusted: a malformed
 hello or broken framing disconnects the peer, and the pid that authorizes
 the connection is **`SO_PEERCRED`, never the declared one** — the declared
 pid only has to be shaped like a pid. It used to have to match; a shim
