@@ -67,6 +67,7 @@ CHECK_SECONDS = {
     "check_server_families.py": 74.4,  # run 41350346194 (PR 646)
     "check_remote_connecting.py": 4.5,  # measured locally (PR 696)
     "check_reach_exec.py": 20.0,  # measured locally
+    "check_reach_chip.py": 25.0,  # measured locally (three service restarts)
     "check_archive_worktree.py": 28.3,
     "check_pr_refresh_on_finish.py": 18.5,
     "check_composer_paste_back.py": 18.1,

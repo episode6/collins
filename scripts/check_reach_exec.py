@@ -5,7 +5,8 @@ session's shells, run by this check's own window.
 
 The window is made what a window over ssh is (`e2e_service.drop_local`), a
 session of a stand-in `claude` is started, and its Commands is switched on
-through `app.reach_client`, as the chip will. Then, on the service's side:
+through `app.reach_client`, as the chip does (`check_reach_chip.py` is the
+chip's own check). Then, on the service's side:
 
 - `collins-client` typed into a panel shell, and run by the agent itself:
   the three streams and the exit status;
@@ -201,7 +202,6 @@ CUT_OFF = f"collins-client: {reachexec.CUT_OFF}"
 
 _marks = iter(range(1, 1000))
 _naps = iter(range(1, 1000))
-said: dict[int, list[dict]] = {}  # the `reach` events each tab was sent
 
 
 def packed(text: str) -> str:
@@ -209,22 +209,9 @@ def packed(text: str) -> str:
     return "".join(text.split())
 
 
-def watch_reach(tab) -> None:
-    """Keep the `reach` events of *tab*'s pty, whose reader (the chip) is not
-    built yet."""
-    real = tab._view.on_event
-
-    def on_event(event):
-        if event.get("t") == "reach":
-            said.setdefault(event["pty"], []).append(event)
-        real(event)
-
-    tab._view.on_event = on_event
-
-
 def commands_on(tab) -> bool | None:
-    events = said.get(tab.pty_id) or [{}]
-    return events[-1].get("exec")
+    """What the last `reach` event for *tab*'s pty said, as its chip keeps it."""
+    return (tab._reach_chip._event or {}).get("exec")
 
 
 def offer(tab, on: bool) -> None:
@@ -328,7 +315,6 @@ def steps():
     origin = win.start_background_session(PLAIN)
     yield from wait(lambda: ready(origin) and origin.session_id)
     check("a session started", ready(origin) and bool(origin.session_id))
-    watch_reach(origin)
     shell = origin.open_panel_shell()
     run = in_shell(shell, "command -v collins-client")
     yield from wait(run.over)
@@ -342,7 +328,7 @@ def steps():
     # -- the switch on ---------------------------------------------------------------
     offer(origin, True)
     yield from wait(lambda: commands_on(origin))
-    check("the session is told commands are on", commands_on(origin) is True, said)
+    check("the session is told commands are on", commands_on(origin) is True, origin._reach_chip._event)
     run = in_shell(shell, "printf hello | collins-client sh -c 'cat; exit 4'")
     yield from wait(run.over)
     check("standard input goes over and comes back", run.output() == "hello", run.said())
@@ -396,7 +382,6 @@ def steps():
         app.quit()
         return
     yield from wait(lambda: ready(fork))
-    watch_reach(fork)
     fork_shell = fork.open_panel_shell()
     shells = {"origin": (origin, shell), "fork": (fork, fork_shell)}
     for lent, other in (("fork", "origin"), ("origin", "fork")):
@@ -435,7 +420,6 @@ def steps():
         boxed = win.start_background_session(BOXED)
         yield from wait(lambda: ready(boxed) and boxed.session_id)
         check("a sandboxed session started", ready(boxed) and boxed.sandboxed, boxed.sandboxed)
-        watch_reach(boxed)
         offer(boxed, True)
         yield from wait(lambda: commands_on(boxed))
         text = yield from in_agent(boxed, "command -v collins-client && collins-client true")
@@ -490,7 +474,6 @@ def restarted(boxed):
     e2e_service.drop_local(app._service_link)
     now = boxed._client.request({"t": "pty.info", "pty": boxed.pty_id})["child_pid"]
     check("…the box the one it was", now == pid, (pid, now))
-    said.clear()
     offer(boxed, True)
     yield from wait(lambda: commands_on(boxed))
     text = yield from in_agent(boxed, "collins-client true")
