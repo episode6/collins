@@ -177,7 +177,7 @@ from .. import uploads as uploads_mod
 from ..api import protocol
 from ..i18n import N_, english
 from ..shellinput import shell_command
-from ..state import MAP, SCALAR, SHARED_KEYS
+from ..state import DEFAULT_SETTINGS, MAP, SCALAR, SHARED_KEYS
 from . import (
     bgagents,
     gitfeed,
@@ -2881,7 +2881,7 @@ class ServiceCore:
         value = self._get_setting("notify_finish_delay")
         if isinstance(value, int) and not isinstance(value, bool):
             return float(max(0, min(600, value)))
-        return 10.0
+        return float(DEFAULT_SETTINGS["notify_finish_delay"])
 
     def _broadcast(self, event: dict) -> None:
         """An event for every subscribed client."""

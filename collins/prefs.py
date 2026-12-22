@@ -46,7 +46,7 @@ from .api.protocol import RequestRefused
 from .caffeine import DURATION_KEYS, INDEFINITE, duration_label, grace_seconds
 from .formatting import display_path
 from .i18n import LANGUAGES, N_, _, ngettext
-from .state import SERVICE_SETTINGS, AppState
+from .state import DEFAULT_SETTINGS, SERVICE_SETTINGS, AppState
 from .themes import DEFAULT_THEME, THEME_NAMES, get_theme
 
 
@@ -1151,7 +1151,7 @@ class PreferencesDialog(Adw.Dialog):
         )
         delay = state.get_setting("notify_finish_delay")
         if not isinstance(delay, int) or isinstance(delay, bool):
-            delay = 10
+            delay = DEFAULT_SETTINGS["notify_finish_delay"]
         self._notify_delay_row.set_value(delay)
         self._notify_delay_row.connect("notify::value", self._on_notify_delay_changed)
         group.add(

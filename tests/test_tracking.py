@@ -6,7 +6,8 @@ counted finish flags the rows, tells the session's clients and announces,
 with the window's three exemptions; a bound session's finish is the
 judge's alone, its handle edge silent (§5 ruling 35); the background-busy
 poll's answer marks and finishes the attached session; and a finish is owed
-a push (finishpush) exactly when it is announced."""
+a push (finishpush) exactly when it is announced, which a key of the
+session going busy holds for another delay."""
 
 from collins.activity import FALL_HOLD_S, PROGRESS_FINISH_GRACE_S, EchoGate, FinishLedger, ProgressWatch
 from collins.service import termstream
@@ -615,3 +616,83 @@ def test_a_session_works_while_a_background_shell_runs_under_its_agent():
 def test_a_session_with_no_live_record_is_not_working():
     activity, _timers, _announced = make(store=FakeStore(SID))
     assert activity._working(SID) == ""
+
+
+def test_the_hold_finds_the_live_session_through_the_forward_chain():
+    """A finish counted under an earlier id of a conversation that runs on
+    under a later one: the live session's handle and its processes are
+    still what the hold reads."""
+    store, state = FakeStore(SID), FakeState()
+    state.chains[SID] = [SID, FORK]
+    session = FakeSession("s-1", FORK)
+    activity, _timers, _announced = make(FakeRecord(session), store=store, state=state)
+    assert activity._working(SID) == ""
+    session.descendants = True
+    assert activity._working(SID) == "busy"
+    session.descendants = False
+    activity.tracker.mark("s-1")
+    assert activity._working(SID) == "busy"
+    activity.tracker.clear("s-1")
+    assert activity._working(SID) == ""
+
+
+def test_a_key_going_busy_between_two_looks_costs_the_owed_push_its_quiet():
+    """The hold samples on a timer; a turn that starts and ends between
+    two looks with no counted finish (an interim wake-up) is told to it by
+    the tracker's rising edge, under any key the session is tracked as."""
+    for key in (SID, FORK, "s-1"):
+        store, state = FakeStore(SID), FakeState()
+        state.chains[SID] = [SID, FORK]
+        pushed = []
+        activity, timers, _announced = make(
+            FakeRecord(FakeSession("s-1", SID)), store=store, state=state,
+            push_finished=pushed.append, push_delay=lambda: 10.0,
+        )
+
+        def look(activity=activity, timers=timers):
+            ((source, (_ms, check, args)),) = [
+                (source, due) for source, due in timers.due.items() if due[1] == activity.push._check
+            ]
+            del timers.due[source]
+            check(*args)
+
+        activity._land_finish(SID)
+        activity.tracker.mark(key)
+        activity.tracker.clear(key)  # over before the look
+        look()
+        assert pushed == [] and activity.push.owed() == {SID}, key
+        look()
+        assert pushed == [SID], key
+
+
+def test_a_key_of_another_session_going_busy_leaves_the_owed_push_alone():
+    OTHER = "2f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    store = FakeStore(SID, OTHER)
+    pushed = []
+    activity, timers, _announced = make(
+        FakeRecord(FakeSession("s-1", SID)), FakeRecord(FakeSession("s-2", OTHER)),
+        store=store, push_finished=pushed.append, push_delay=lambda: 10.0,
+    )
+    activity._land_finish(SID)
+    for key in (OTHER, "s-2"):
+        activity.tracker.mark(key)
+        activity.tracker.clear(key)
+    ((_ms, check, args),) = [due for due in timers.due.values() if due[1] == activity.push._check]
+    check(*args)
+    assert pushed == [SID]
+
+
+def test_a_rise_that_cannot_be_placed_is_contained():
+    state = FakeState()
+    activity, _timers, _announced = make(
+        FakeRecord(FakeSession("s-1", SID)), store=FakeStore(SID), state=state,
+        push_finished=lambda sid: None,
+    )
+    activity._land_finish(SID)
+
+    def broken(session_id):
+        raise RuntimeError("no chain")
+
+    state.forward_chain = broken
+    activity.tracker.mark("s-1")  # the verdict still lands
+    assert activity.tracker.is_busy("s-1")

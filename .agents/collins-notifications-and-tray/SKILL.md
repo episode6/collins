@@ -64,11 +64,22 @@ goes at once; a counted finish is **held** (`service/finishpush.py`,
 announces, and a timer sends it once the session has stood not working for
 one whole `notify_finish_delay` (a service setting, 10 s, clamped 0-600 in
 `ServiceCore._finish_push_delay`, read at every arm). "Working" is
-`ServiceActivity._working`: a tracker key of its chain or record busy, or
-a background descendant read at that moment (the /proc poll lags 2 s; a
-/bg is not looked at, `_land_finish` owes nothing under one); such a
-session is looked at again every `max(delay, RECHECK_S)` with no limit, so a dev server left under the agent holds the
-push as it holds a window's pole. A second finish restarts the wait and
+`ServiceActivity._working`: a tracker key of the session busy, or a
+background descendant read at that moment (the /proc poll lags 2 s; a
+/bg is not looked at, `_land_finish` owes nothing under one). The keys and
+the session are `_held_as`'s: every id of the forward chain, and the live
+session found through the chain (`_attached_session`) with its id and
+handle, so a conversation running on under a later id is still read. A
+working session is looked at again every `max(delay, RECHECK_S)` with no
+limit, so a dev server left under the agent holds the push as it holds a
+window's pole. The looks only sample, so the tracker's rising edge is told
+to the hold too (`_on_change` → `_touch_owed` → `FinishPush.touched`): a
+key of an owed session going busy between two looks counts as work seen,
+and the next quiet look starts one more delay (a turn that starts and
+ends inside the delay with no counted finish, an interim wake-up, would
+otherwise slip through). `touched` moves no timer, so a look is always
+armed and the push is late, never lost; every rise counts, an idle
+repaint's too. A second finish restarts the wait and
 still sends once; a `subscribe` drops everything owed, and nothing is sent
 late after it; what is owed is in memory only. The hold is the service's
 own "not working", not the green edge a window announces on: with no

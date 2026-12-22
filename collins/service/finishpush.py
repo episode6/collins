@@ -20,6 +20,12 @@ until it has stood not working for one whole delay (the
   quiet has stood that long since work was last seen;
 - quiet with no work seen since the last check: sent, once, however many
   finishes were counted meanwhile;
+- gone busy between two checks (`touched`, the tracker's rising edge): work
+  was seen, whatever the next check finds. A check only samples, and a turn
+  that starts and ends inside one delay with no counted finish (a
+  background task's interim wake-up) would otherwise be missed. It moves no
+  timer: the next check still comes, so a push is late by a delay per
+  burst and never lost;
 - a client subscribed: dropped. It sees the unread row, and a push is not
   sent late once it leaves.
 
@@ -47,7 +53,7 @@ class _Owed:
     """One session's owed push."""
 
     source: int | None = None  # the timer of its next check
-    dirty: bool = False  # the last check found it working
+    dirty: bool = False  # work was seen since the last check, or at it
     logged: set[str] = field(default_factory=set)  # the reasons a hold was logged for
 
 
@@ -89,6 +95,14 @@ class FinishPush:
         self._disarm(entry)
         entry.dirty = False
         self._arm(session_id, entry, self._delay_s())
+
+    def touched(self, session_id: str) -> None:
+        """*session_id* went busy: the quiet since the last check did not
+        stand, so the next quiet check starts one more delay. Nothing for
+        a session that is owed nothing."""
+        entry = self._owed.get(session_id)
+        if entry is not None:
+            entry.dirty = True
 
     def drop(self, session_id: str) -> None:
         """Forget what *session_id* is owed; nothing is sent."""

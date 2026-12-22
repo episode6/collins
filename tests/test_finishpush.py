@@ -125,6 +125,44 @@ def test_work_seen_during_the_last_quiet_delay_starts_the_wait_over():
     assert w.sent == [(SID, 50.0)]
 
 
+def test_a_burst_of_work_between_two_looks_costs_a_whole_quiet_delay():
+    """A look only samples: work that began and ended since the last one
+    (the tracker's rising edge, `touched`) was still work."""
+    w = World()
+    w.push.owe(SID)
+    w.run(3)
+    w.push.touched(SID)  # busy from 3 s to 8 s, say: quiet again at the look
+    assert w.due() == [7.0]  # no timer moved
+    w.run(7)
+    assert w.sent == [] and w.due() == [10.0]
+    w.run(10)
+    assert w.sent == [(SID, 20.0)]
+
+
+def test_a_burst_in_every_delay_holds_the_push_and_the_first_quiet_one_sends_it():
+    w = World()
+    w.push.owe(SID)
+    for _ in range(5):
+        w.run(4)
+        w.push.touched(SID)
+        w.run(6)
+    assert w.sent == [] and w.due() == [10.0]  # a look is always armed
+    w.run(10)
+    assert w.sent == [(SID, 60.0)]
+
+
+def test_a_finish_after_a_burst_starts_clean_and_a_burst_with_nothing_owed_is_nothing():
+    w = World()
+    w.push.touched(SID)
+    assert w.push.owed() == set() and w.timers == {}
+    w.push.owe(SID)
+    w.push.touched(OTHER)
+    w.push.touched(SID)
+    w.push.owe(SID)  # the turn that burst ended in a counted finish
+    w.run(10)
+    assert w.sent == [(SID, 10.0)]
+
+
 def test_a_second_finish_restarts_the_wait_and_sends_once():
     w = World()
     w.push.owe(SID)
