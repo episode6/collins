@@ -1,0 +1,927 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+"""`reachclient.ReachClient` on a fake link and real processes (client-reach
+spec §3.4.3): what may start a command, what comes and goes on its stream,
+and every way it ends ("A command's life and its ends").
+
+A `sleep` a test starts lasts a number of seconds no other test uses
+(`world.nap()`), so a test finds its own in `/proc` and the fixture ends
+whatever one left behind, by pid. No test waits out `REACH_KILL_S` or the
+channel's retry as shipped: both are patched short."""
+
+import itertools
+import os
+import shutil
+import signal
+import threading
+import time
+
+import pytest
+from gi.repository import GLib
+from liveservice import LiveService
+
+from collins import reachclient
+from collins.api import protocol
+from collins.api.client import SocketLink
+from collins.reachclient import ReachClient
+
+PTY = 7
+WAIT_S = 10.0  # what a condition is given: a bound, not a pace
+ERR = protocol.FLAG_REACH_ERR
+EOF = protocol.FLAG_REACH_EOF
+WINDOW = protocol.REACH_WINDOW
+FRAME = protocol.REACH_FRAME_MAX
+_naps = itertools.count(70_000_000 + os.getpid() * 100)
+
+
+def wait_for(condition, seconds=WAIT_S):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.005)
+    return bool(condition())
+
+
+def running(needle):
+    """The pids of the live processes with *needle* as an argument."""
+    found = []
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as f:
+                    if needle.encode() in f.read().split(b"\0"):
+                        found.append(int(entry))
+            except OSError:
+                pass  # it is gone
+    return found
+
+
+def process_state(pid):
+    """`R`, `S`, `Z`, ...; None once there is no such process."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rpartition(")")[2].split()[0]
+    except OSError:
+        return None
+
+
+def shell_scripts(needle):
+    """The pids of the `sh -c` whose script contains *needle*."""
+    found = []
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as f:
+                    args = f.read().split(b"\0")
+                if args[0] == b"sh" and any(needle.encode() in a for a in args[1:]):
+                    found.append(int(entry))
+            except OSError:
+                pass
+    return found
+
+
+class FakeLink:
+    """The parts of `SocketLink` a `ReachClient` uses."""
+
+    def __init__(self):
+        self.connected = True
+        self.reach_open = False
+        self.opens = []  # when each open_reach that was no no-op began
+        self.fail_opens = 0  # how many more of them fail
+        self.gate = threading.Event()  # open_reach waits for it
+        self.gate.set()
+        self.primary = []  # the events sent on the primary
+        self.sent = []  # what went on the reach channel: ("event", {...}) or ("frame", ...)
+        self.on_reach_event = self.on_reach_frame = self.on_reach_closed = self.on_down = None
+
+    def open_reach(self):
+        if not self.connected:
+            return False
+        if self.reach_open:
+            return True
+        self.opens.append(time.monotonic())
+        self.gate.wait(WAIT_S)
+        if self.fail_opens:
+            self.fail_opens -= 1
+            return False
+        self.reach_open = self.connected
+        return self.reach_open
+
+    def send_event(self, message):
+        assert isinstance(protocol.validate(dict(message), protocol.CLIENT), protocol.Message), message
+        self.primary.append(message)
+
+    def send_reach_event(self, message):
+        assert isinstance(protocol.validate(dict(message), protocol.CLIENT), protocol.Message), message
+        if self.reach_open:
+            self.sent.append(("event", message))
+        return self.reach_open
+
+    def send_reach_frame(self, stream, flags, offset, data):
+        assert 0 < len(data) <= FRAME
+        if self.reach_open:
+            self.sent.append(("frame", stream, flags, offset, data))
+        return self.reach_open
+
+    def close_reach(self):
+        """The service closes the reach channel, alone."""
+        self.reach_open = False
+        self.on_reach_closed()
+
+    # what a test asks of it
+    def events(self, kind, stream=None):
+        return [
+            m for tag, m, *_ in self.sent
+            if tag == "event" and m["t"] == kind and stream in (None, m["stream"])
+        ]  # fmt: skip
+
+    def frames(self, stream=1):
+        return [f for f in list(self.sent) if f[0] == "frame" and f[1] == stream]
+
+    def output(self, stream=1, flags=0):
+        return b"".join(f[4] for f in self.frames(stream) if f[2] == flags)
+
+    def result(self, stream=1):
+        assert wait_for(lambda: self.events("reach.result", stream)), f"stream {stream} was not answered"
+        (event,) = self.events("reach.result", stream)
+        return event["ok"], event["reason"]
+
+
+class World:
+    def __init__(self, monkeypatch):
+        self.monkeypatch = monkeypatch
+        self.link = FakeLink()
+        self.pids = []  # every command started, in order
+        self.naps = []
+        self.client = self.build()
+
+    def build(self, local=False, family=True, **kwargs):
+        client = ReachClient(self.link, is_local=lambda: local, has_family=lambda _cap: family, **kwargs)
+        spawn = client._spawn
+
+        def recorded(argv):
+            popen = spawn(argv)
+            self.pids.append(popen.pid)
+            return popen
+
+        client._spawn = recorded
+        self.client = client
+        return client
+
+    def nap(self):
+        nap = str(next(_naps))
+        self.naps.append(nap)
+        return nap
+
+    def allow(self, pty=PTY):
+        self.client.set_session(pty, f"session-{pty}", exec_=True)
+        self.settle()
+
+    def settle(self):
+        """The reactor has done everything queued before this."""
+        done = threading.Event()
+        self.client._queue(done.set)
+        assert done.wait(WAIT_S)
+
+    def open(self, *argv, stream=1, pty=PTY):
+        self.link.on_reach_event(
+            {"t": "reach.open", "stream": stream, "pty": pty, "kind": "exec", "argv": list(argv)}
+        )
+
+    def start(self, *argv, stream=1, pty=PTY):
+        """Run *argv*, allowed; the pid of its leader."""
+        if not self.client.state(pty)["exec"]:
+            self.allow(pty)
+        self.open(*argv, stream=stream, pty=pty)
+        assert self.link.result(stream) == (True, "")
+        return self.pids[-1]
+
+    def feed(self, data, stream=1, flags=0):
+        self.link.on_reach_frame(stream, flags, data)
+
+    def credit(self, n, stream=1):
+        self.link.on_reach_event({"t": "reach.credit", "stream": stream, "bytes": n})
+
+    def close(self, stream=1, reason="closed"):
+        self.link.on_reach_event({"t": "reach.close", "stream": stream, "reason": reason})
+
+    def closed(self, stream=1):
+        assert wait_for(lambda: self.link.events("reach.close", stream)), f"stream {stream} was not closed"
+        (event,) = self.link.events("reach.close", stream)
+        return event["reason"], event.get("code")
+
+    def ignores_hangup(self):
+        """A command whose leader ignores SIGHUP, running and past its trap:
+        (its pid, the nap it is in)."""
+        nap = self.nap()
+        pid = self.start("sh", "-c", f"trap '' HUP; echo ready; while :; do sleep {nap}; done")
+        assert wait_for(lambda: self.link.output() == b"ready\n")
+        assert wait_for(lambda: running(nap))
+        return pid, nap
+
+    def record_signals(self):
+        """Every killpg from now on, still sent: (pid, signal, thread)."""
+        sent = []
+        real = os.killpg
+
+        def killpg(pid, number):
+            sent.append((pid, number, threading.current_thread()))
+            real(pid, number)
+
+        self.monkeypatch.setattr(reachclient.os, "killpg", killpg)
+        return sent
+
+    def stop(self):
+        self.link.gate.set()
+        self.client.shutdown()
+        for nap in self.naps:
+            for pid in running(nap) + shell_scripts(nap):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+@pytest.fixture
+def world(monkeypatch):
+    monkeypatch.setattr(reachclient, "REACH_KILL_S", 0.3)
+    monkeypatch.setattr(reachclient, "REACH_RETRY_S", (0.05, 0.1))
+    made = World(monkeypatch)
+    yield made
+    made.stop()
+
+
+def gone(*pids):
+    return wait_for(lambda: all(process_state(pid) is None for pid in pids))
+
+
+# ---- offers ------------------------------------------------------------------
+
+
+def test_an_offer_opens_the_channel_first_and_says_both_switches(world):
+    order = []
+    real_open, real_send = world.link.open_reach, world.link.send_event
+    world.link.open_reach = lambda: (order.append("open"), real_open())[1]
+    world.link.send_event = lambda m: (order.append("offer"), real_send(m))[1]
+    world.allow()
+    assert order == ["open", "offer"]
+    assert world.link.primary == [
+        {"t": "reach.offer", "pty": PTY, "net": False, "routes": [], "exec": True}
+    ]
+    assert world.client.state(PTY) == {"net": False, "exec": True, "routes": []}
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert world.link.primary[-1] == {"t": "reach.offer", "pty": PTY, "net": True, "routes": [], "exec": True}
+    assert world.client.state(99) == {"net": False, "exec": False, "routes": []}
+
+
+def test_an_offer_of_nothing_opens_nothing(world):
+    world.client.set_session(PTY, "s", net=False, exec_=False)
+    world.settle()
+    assert world.link.opens == []
+    assert world.link.primary == [
+        {"t": "reach.offer", "pty": PTY, "net": False, "routes": [], "exec": False}
+    ]
+
+
+@pytest.mark.parametrize("facts", [{"local": True}, {"family": False}])
+def test_nothing_is_offered_when_local_or_without_the_family(world, facts):
+    world.build(**facts)
+    world.client.set_session(PTY, "s", net=True, exec_=True)
+    world.settle()
+    assert world.client.state(PTY) == {"net": False, "exec": False, "routes": []}
+    assert world.link.opens == [] and world.link.primary == [] and world.link.sent == []
+
+
+def test_set_session_never_waits_and_offers_keep_their_order(world):
+    world.link.gate.clear()
+    began = time.monotonic()
+    world.client.set_session(1, "a", exec_=True)
+    world.client.set_session(2, "b", exec_=True)
+    world.client.set_session(1, "a", exec_=False)
+    world.client.set_session(3, "c", net=True)
+    assert time.monotonic() - began < 1
+    assert wait_for(lambda: world.link.opens)
+    assert world.link.primary == []  # the first is still behind the open
+    world.link.gate.set()
+    world.settle()
+    assert [(m["pty"], m["net"], m["exec"]) for m in world.link.primary] == [
+        (1, False, True), (2, False, True), (1, False, False), (3, True, False),
+    ]  # fmt: skip
+
+
+def test_an_offer_whose_open_failed_is_sent_and_the_open_tried_again(world):
+    world.link.fail_opens = 3
+    world.allow()
+    assert [m["exec"] for m in world.link.primary] == [True]
+    assert wait_for(lambda: world.link.reach_open)
+    assert len(world.link.opens) == 4
+    first, *rest = [b - a for a, b in itertools.pairwise(world.link.opens)]
+    assert first >= 0.05 and all(gap >= 0.1 for gap in rest)
+    time.sleep(0.25)
+    assert len(world.link.opens) == 4  # it opened: no more tries
+    assert len(world.link.primary) == 1  # and no offer again
+
+
+@pytest.mark.parametrize("stop", ["off", "forget", "link_lost"])
+def test_the_retry_stops_when_nothing_needs_it(world, stop):
+    world.link.fail_opens = 10_000
+    world.allow()
+    assert wait_for(lambda: len(world.link.opens) >= 2)
+    if stop == "off":
+        world.client.set_session(PTY, "s", exec_=False)
+    elif stop == "forget":
+        world.client.forget(PTY)
+    else:
+        world.client.link_lost()
+    world.settle()
+    tries = len(world.link.opens)
+    time.sleep(0.35)
+    assert len(world.link.opens) == tries
+
+
+def test_nothing_is_switched_on_while_the_link_is_down(world):
+    world.link.connected = False
+    world.client.set_session(PTY, "s", net=True, exec_=True)
+    world.settle()
+    assert world.client.state(PTY) == {"net": False, "exec": False, "routes": []}
+    world.link.connected = True
+    world.settle()
+    assert world.link.primary == [] and world.link.opens == []
+
+
+# ---- what may start ----------------------------------------------------------
+
+
+def test_a_command_nobody_allowed_is_refused(world):
+    nap = world.nap()
+    world.client.set_session(PTY, "s", exec_=False)
+    world.client.set_session(8, "other", exec_=True)
+    world.settle()
+    world.open("sleep", nap)
+    assert world.link.result() == (False, "disabled")
+    world.open("sleep", nap, stream=2, pty=99)  # a pty this window never heard of
+    assert world.link.result(2) == (False, "disabled")
+    assert running(nap) == [] and world.client.commands(PTY) == []
+
+
+def test_every_tcp_open_is_refused(world):
+    world.allow()  # commands are on, which says nothing of the network
+    open_ = {"t": "reach.open", "pty": PTY, "kind": "tcp", "host": "192.168.1.5", "port": 22}
+    world.link.on_reach_event({**open_, "stream": 1})
+    assert world.link.result(1) == (False, "disabled")
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    world.link.on_reach_event({**open_, "stream": 2})
+    assert world.link.result(2) == (False, "policy")
+
+
+def test_a_program_that_does_not_exist_is_an_error(world, caplog):
+    world.allow()
+    with caplog.at_level("WARNING", logger="collins.reachclient"):
+        world.open("/nonexistent/program", "a-private-argument")
+        assert world.link.result() == (False, "error")
+    assert "/nonexistent/program" in caplog.text and "a-private-argument" not in caplog.text
+    assert world.client.commands(PTY) == []
+
+
+@pytest.mark.parametrize("argv", [[], [""], ["echo", "a\0b"], ["echo", "\ud800"], "echo", ["echo", 3]])
+def test_an_argv_that_cannot_run_is_an_error_and_the_next_one_runs(world, argv):
+    world.allow()
+    world.link.on_reach_event({"t": "reach.open", "stream": 1, "pty": PTY, "kind": "exec", "argv": argv})
+    assert world.link.result() == (False, "error")
+    world.open("echo", "still here", stream=2)
+    assert world.link.result(2) == (True, "")
+    assert world.closed(2) == ("exit", 0)
+    assert world.link.output(2) == b"still here\n"
+
+
+def test_any_exception_of_the_spawn_is_an_error(world):
+    def fails(_argv):
+        raise RuntimeError("no")
+
+    world.allow()
+    real = world.client._spawn
+    world.client._spawn = fails
+    world.open("echo")
+    assert world.link.result() == (False, "error")
+    world.client._spawn = real
+    world.open("echo", stream=2)
+    assert world.closed(2) == ("exit", 0)
+
+
+def test_a_command_runs_at_home_in_a_session_of_its_own(world, tmp_path):
+    world.monkeypatch.setenv("HOME", str(tmp_path))
+    pid = world.start("sh", "-c", "pwd; read line")
+    assert wait_for(lambda: world.link.output() == f"{tmp_path}\n".encode())
+    assert os.getpgid(pid) == os.getsid(pid) == pid != os.getpgid(0)
+
+
+# ---- a stream's bytes --------------------------------------------------------
+
+
+def test_stdin_both_outputs_and_the_exit_code(world):
+    world.start("sh", "-c", "cat; echo err >&2; exit 3")
+    world.feed(b"hello ")
+    world.feed(b"there", flags=EOF)
+    assert world.closed() == ("exit", 3)
+    assert world.link.output() == b"hello there"
+    assert world.link.output(flags=ERR) == b"err\n"
+    sent = 0
+    for _tag, _stream, _flags, offset, data in world.link.frames():
+        assert offset == sent  # one count for both outputs
+        sent += len(data)
+    assert world.link.sent[-1][0] == "event"  # every byte went before the close
+
+
+def test_a_command_a_signal_ended_exits_128_and_its_number(world):
+    world.start("sh", "-c", "kill -TERM $$")
+    assert world.closed() == ("exit", 128 + signal.SIGTERM)
+    assert world.client.commands(PTY)[0]["code"] == 128 + signal.SIGTERM
+
+
+def test_a_half_close_ends_the_commands_input(world):
+    world.start("cat")
+    world.feed(b"bytes")
+    assert wait_for(lambda: world.link.output() == b"bytes")
+    assert world.link.events("reach.close") == []
+    world.feed(b"", flags=EOF)
+    assert world.closed() == ("exit", 0)
+
+
+def test_bytes_both_ways_under_the_window(world):
+    """`cat` fed more than a window: its output stops at the window and goes
+    on with credit; its input is credited as it is written, by the quarter."""
+    data = os.urandom(WINDOW // 4) * 6
+    world.start("cat")
+    fed = credited = answered = 0
+    deadline = time.monotonic() + WAIT_S
+    while fed < len(data) and time.monotonic() < deadline:
+        credited = sum(e["bytes"] for e in world.link.events("reach.credit"))
+        chunk = data[fed : fed + min(FRAME, WINDOW - (fed - credited))]
+        if chunk:
+            world.feed(chunk)
+            fed += len(chunk)
+        else:
+            time.sleep(0.005)
+    assert fed == len(data)
+    world.feed(b"", flags=EOF)
+    assert wait_for(lambda: len(world.link.output()) == WINDOW)
+    time.sleep(0.1)
+    assert len(world.link.output()) == WINDOW and world.link.events("reach.close") == []
+    # Part of a window is all that comes for part of a window.
+    world.credit(1000)
+    assert wait_for(lambda: len(world.link.output()) == WINDOW + 1000)
+    answered = 1000
+    while len(world.link.output()) < len(data) and time.monotonic() < deadline:
+        got = len(world.link.output())
+        assert got - answered <= WINDOW
+        if got > answered:
+            world.credit(got - answered)
+            answered = got
+        time.sleep(0.002)
+    assert world.closed() == ("exit", 0)
+    assert world.link.output() == data
+    assert all(e["bytes"] >= WINDOW // 4 for e in world.link.events("reach.credit"))
+
+
+def test_input_the_command_does_not_read_is_not_credited(world):
+    world.start("sleep", world.nap())
+    for _ in range(WINDOW // FRAME):
+        world.feed(b"x" * FRAME)
+    world.settle()
+    # A pipe took its 64 KiB; the rest is held, and the window stands closed.
+    assert sum(e["bytes"] for e in world.link.events("reach.credit")) <= WINDOW // 2
+    assert world.link.events("reach.close") == []
+
+
+def test_input_for_a_command_that_closed_it_is_dropped_and_credited(world):
+    world.start("sh", "-c", f"exec <&-; echo ready; exec sleep {world.nap()}")
+    assert wait_for(lambda: world.link.output() == b"ready\n")
+    for _ in range(WINDOW // FRAME):
+        world.feed(b"x" * FRAME)
+    assert wait_for(lambda: sum(e["bytes"] for e in world.link.events("reach.credit")) == WINDOW)
+    assert world.link.events("reach.close") == []
+
+
+def test_a_frame_over_the_window_ends_the_stream_and_the_command(world):
+    pid = world.start("sleep", world.nap())
+    for _ in range(WINDOW // FRAME):
+        world.feed(b"x" * FRAME)
+    world.settle()
+    assert world.link.events("reach.close") == []
+    credited = sum(e["bytes"] for e in world.link.events("reach.credit"))
+    for _ in range(credited // FRAME):
+        world.feed(b"x" * FRAME)
+    world.feed(b"x")
+    assert world.closed() == ("window", None)
+    assert gone(pid)
+
+
+# ---- how a command ends --------------------------------------------------------
+
+
+def end_by(world, how):
+    if how == "close":
+        world.close()
+    elif how == "off":
+        world.client.set_session(PTY, "s", exec_=False)
+    elif how == "forget":
+        world.client.forget(PTY)
+    elif how == "channel":
+        world.link.close_reach()
+    elif how == "link_lost":
+        world.client.link_lost()
+
+
+ENDS = ["close", "off", "forget", "channel", "link_lost"]
+
+
+@pytest.mark.parametrize("how", ENDS)
+def test_every_end_hangs_up_a_running_command(world, how):
+    nap = world.nap()
+    pid = world.start("sleep", nap)
+    signals = world.record_signals()
+    if how == "close":
+        end_by(world, how)
+    else:
+        # From outside the reactor, which is held up here: the hangup goes
+        # on the asking thread, before the call returns.
+        held = threading.Event()
+        world.client._queue(lambda: held.wait(WAIT_S))
+        end_by(world, how)
+        assert signals == [(pid, signal.SIGHUP, threading.current_thread())]
+        held.set()
+    assert wait_for(lambda: running(nap) == [])
+    assert gone(pid)
+    assert [n for _p, n, _t in signals] == [signal.SIGHUP, signal.SIGKILL]
+    world.settle()
+    assert world.link.events("reach.close") == []  # nobody is told of an end it asked for or cannot hear
+
+
+@pytest.mark.parametrize("how", ENDS)
+def test_every_end_kills_a_command_that_ignores_the_hangup(world, how):
+    pid, nap = world.ignores_hangup()
+    end_by(world, how)
+    began = time.monotonic()
+    assert process_state(pid) not in (None, "Z")
+    assert wait_for(lambda: running(nap) == [])
+    assert gone(pid)
+    assert time.monotonic() - began >= 0.2
+
+
+def test_a_failed_send_ends_the_command(world):
+    nap = world.nap()
+    pid = world.start("sh", "-c", f"read line; echo out; sleep {nap}")
+    world.link.reach_open = False  # closed, and the word of it not here yet
+    world.feed(b"go\n")
+    assert gone(pid)
+    assert wait_for(lambda: running(nap) == [])
+
+
+def test_a_child_that_ignores_the_hangup_goes_with_its_dead_leader(world):
+    nap = world.nap()
+    pid = world.start("sh", "-c", f"(trap '' HUP; echo ready; exec sleep {nap}) & wait")
+    assert wait_for(lambda: running(nap))
+    (child,) = running(nap)
+    world.close()
+    # The leader died of the hangup and is kept a zombie, so that the
+    # group's number is nobody else's, until the kill.
+    assert wait_for(lambda: process_state(pid) == "Z")
+    assert process_state(child) not in (None, "Z")
+    assert gone(child, pid)
+
+
+def test_the_kill_does_not_wait_for_a_reactor_inside_an_open(world):
+    pid, nap = world.ignores_hangup()
+    world.link.gate.clear()
+    world.link.close_reach()
+    assert wait_for(lambda: len(world.link.opens) == 2)  # the reactor is in it, and stays
+    assert wait_for(lambda: running(nap) == [] and process_state(pid) in (None, "Z"), 2)
+    assert not world.link.gate.is_set() and len(world.link.opens) == 2
+    world.link.gate.set()
+    assert gone(pid)
+
+
+def test_a_second_end_does_nothing(world):
+    pid, _nap = world.ignores_hangup()
+    signals = world.record_signals()
+    world.client.set_session(PTY, "s", exec_=False)
+    world.client.forget(PTY)
+    world.close()
+    world.client.link_lost()
+    assert gone(pid)
+    assert [n for _p, n, _t in signals] == [signal.SIGHUP, signal.SIGKILL]
+
+
+def test_switching_one_session_off_leaves_the_others(world):
+    mine, other = world.nap(), world.nap()
+    world.start("sleep", mine)
+    pid = world.start("sleep", other, stream=2, pty=8)
+    world.client.set_session(PTY, "s", exec_=False)
+    assert wait_for(lambda: running(mine) == [])
+    assert process_state(pid) == "S" and world.client.state(8)["exec"]
+
+
+def test_a_channel_that_closes_alone_keeps_the_offers_and_opens_again(world):
+    pid = world.start("sleep", world.nap())
+    sent, offers = len(world.link.sent), len(world.link.primary)
+    world.link.close_reach()
+    assert wait_for(lambda: world.link.reach_open)
+    assert gone(pid)
+    assert world.client.state(PTY)["exec"] is True
+    assert len(world.link.sent) == sent and len(world.link.primary) == offers
+    world.open("echo", "again", stream=2)
+    assert world.closed(2) == ("exit", 0)
+
+
+def test_link_lost_from_any_thread_empties_everything(world):
+    pid = world.start("sleep", world.nap())
+    world.client.set_session(8, "other", net=True)
+    world.settle()
+    signals = world.record_signals()
+    seen = {}
+
+    def lose():
+        world.client.link_lost()
+        seen["signals"] = list(signals)
+        seen["states"] = [world.client.state(p) for p in (PTY, 8)]
+        seen["logs"] = [world.client.commands(p) for p in (PTY, 8)]
+
+    thread = threading.Thread(target=lose)
+    thread.start()
+    thread.join(WAIT_S)
+    assert seen["signals"] == [(pid, signal.SIGHUP, thread)]
+    assert seen["states"] == [{"net": False, "exec": False, "routes": []}] * 2
+    assert seen["logs"] == [[], []]
+    world.client.link_lost()
+    assert gone(pid)
+    assert [n for _p, n, _t in signals] == [signal.SIGHUP, signal.SIGKILL]
+
+
+@pytest.mark.parametrize("how", ["link_lost", "channel"])
+def test_an_open_from_before_a_close_starts_nothing_after_it(world, how):
+    """The reactor is held up while the open is queued, its channel closes
+    and commands are allowed for the same number again."""
+    nap = world.nap()
+    world.allow()
+    held = threading.Event()
+    world.client._queue(lambda: held.wait(WAIT_S))
+    world.open("sleep", nap)
+    if how == "channel":
+        world.link.close_reach()
+    else:
+        world.client.link_lost()
+    world.client.set_session(PTY, "s", exec_=True)
+    held.set()
+    world.settle()
+    assert world.client.state(PTY)["exec"] is True
+    assert running(nap) == [] and world.link.sent == []
+
+
+def test_commands_switched_off_while_one_was_starting_ends_it(world):
+    """Between the check and the process: the end finds no command yet, so
+    the start has to look again (and an on again since is not that yes)."""
+    nap = world.nap()
+    world.allow()
+    real = world.client._spawn
+
+    def slow(argv):
+        world.client.set_session(PTY, "s", exec_=False)
+        world.client.set_session(PTY, "s", exec_=True)
+        return real(argv)
+
+    world.client._spawn = slow
+    world.open("sleep", nap)
+    world.settle()
+    assert wait_for(lambda: running(nap) == [] and not world.client._commands)
+    assert world.link.sent == [] and world.client.commands(PTY) == []
+
+
+# ---- what a command leaves behind (D24) ------------------------------------------
+
+
+def test_a_background_child_that_let_go_of_the_pipes_is_left(world):
+    nap = world.nap()
+    signals = world.record_signals()
+    world.start("sh", "-c", f"sleep {nap} </dev/null >/dev/null 2>&1 &")
+    assert world.closed() == ("exit", 0)
+    assert wait_for(lambda: not world.client._commands)  # the leader reaped
+    time.sleep(0.4)  # past where a kill would have come
+    assert len(running(nap)) == 1 and signals == []
+
+
+def test_a_background_child_that_holds_an_output_holds_the_stream(world):
+    nap = world.nap()
+    pid = world.start("sh", "-c", f"sleep {nap} </dev/null 2>/dev/null &")
+    assert wait_for(lambda: process_state(pid) == "Z")
+    time.sleep(0.2)
+    assert world.link.events("reach.close") == [] and running(nap)
+    world.close()
+    assert wait_for(lambda: running(nap) == [])
+    assert gone(pid)
+
+
+# ---- the log ---------------------------------------------------------------------
+
+
+def test_the_log_has_a_row_from_the_start_and_its_code_at_the_end(world):
+    before = time.time()
+    world.start("sh", "-c", "read line; exit 4")
+    (row,) = world.client.commands(PTY)
+    assert row["argv"] == ["sh", "-c", "read line; exit 4"] and row["code"] is None
+    assert before <= row["at"] <= time.time()
+    world.feed(b"\n")
+    assert world.closed() == ("exit", 4)
+    assert wait_for(lambda: world.client.commands(PTY)[0]["code"] == 4)
+    world.start("sleep", world.nap(), stream=2)
+    world.close(2)
+    assert wait_for(lambda: world.client.commands(PTY)[1]["code"] == 128 + signal.SIGHUP)
+
+
+def test_the_log_keeps_fifty(world):
+    world.allow()
+    for n in range(52):
+        world.open("true", str(n), stream=n + 1)
+        assert world.closed(n + 1) == ("exit", 0)
+    assert [row["argv"][1] for row in world.client.commands(PTY)] == [str(n) for n in range(2, 52)]
+
+
+# ---- the quit --------------------------------------------------------------------
+
+
+def test_shutdown_ends_a_command_and_the_reactor(world):
+    world.monkeypatch.setattr(reachclient, "REACH_KILL_S", 8.0)
+    nap = world.nap()
+    pid = world.start("sleep", nap)
+    reactor = world.client._thread
+    began = time.monotonic()
+    world.client.shutdown()
+    assert time.monotonic() - began < 4
+    assert running(nap) == [] and process_state(pid) is None
+    assert not reactor.is_alive()
+    sent = len(world.link.primary), len(world.link.sent)
+    world.client.shutdown()
+    world.client.set_session(PTY, "s", exec_=True)
+    world.open("sleep", nap)
+    time.sleep(0.1)
+    assert world.client.state(PTY)["exec"] is False
+    assert (len(world.link.primary), len(world.link.sent)) == sent and running(nap) == []
+
+
+def test_shutdown_waits_for_the_kill_of_one_that_ignores_the_hangup(world):
+    pid, nap = world.ignores_hangup()
+    began = time.monotonic()
+    world.client.shutdown()
+    took = time.monotonic() - began
+    assert 0.2 <= took < 3
+    assert wait_for(lambda: running(nap) == [], 1) and process_state(pid) is None
+
+
+def test_shutdown_kills_a_group_whose_leader_is_gone_already(world):
+    world.monkeypatch.setattr(reachclient, "REACH_KILL_S", 8.0)
+    nap = world.nap()
+    world.start("sh", "-c", f"(trap '' HUP; exec sleep {nap}) & wait")
+    assert wait_for(lambda: running(nap))
+    began = time.monotonic()
+    world.client.shutdown()
+    assert time.monotonic() - began < 4
+    assert wait_for(lambda: running(nap) == [], 1)
+
+
+def test_shutdown_with_nothing_run_is_at_once(world):
+    began = time.monotonic()
+    world.client.shutdown()
+    assert time.monotonic() - began < 0.5
+
+
+# ---- the real link and a real service ----------------------------------------------
+
+
+class Live:
+    """A service, a link to it and an agent pty of its own that this window
+    is attached to. The `claude` it finds is a stand-in, and its shell is
+    `cat` (`LiveService`), so nothing of the CLI's runs."""
+
+    def __init__(self, tmp_path):
+        self.service = LiveService(tmp_path, app_id="com.example.Reach")
+        programs = tmp_path / "bin"
+        programs.mkdir()
+        (programs / "claude").write_text("#!/bin/sh\nexec cat\n")
+        (programs / "claude").chmod(0o755)
+        self.service.env["PATH"] = f"{programs}:{self.service.env['PATH']}"
+        self.service.start()
+        self.lost = []
+        self.link = SocketLink(
+            self.service.socket, app_id=self.service.app_id, device="laptop", on_lost=self.lost.append
+        )
+        self.reach = ReachClient(self.link, is_local=lambda: False, has_family=lambda _cap: True)
+        self.link.connect()
+        self.events = []
+        self.pty_client = self.link.pty_client(lambda *a: None, self.events.append)
+        spawn = {"t": "spawn", "kind": "agent", "cwd": str(tmp_path), "cols": 80, "rows": 24}
+        self.pty = self.pty_client.request(spawn)["pty"]
+        self.pty_client.request({"t": "attach", "pty": self.pty, "cols": 80, "rows": 24})
+
+    def pump(self, condition, seconds=WAIT_S):
+        def turn():
+            while GLib.MainContext.default().iteration(False):
+                pass
+            return condition()
+
+        return wait_for(turn, seconds)
+
+    def core(self, name, *args):
+        ask = {"t": "debug.sandbox", "target": "core", "name": name, "args": list(args)}
+        return self.link.call(ask)["value"]
+
+    def said(self):
+        """The last `reach` event of the pty."""
+        said = [e for e in self.events if e["t"] == "reach"]
+        return said[-1] if said else {}
+
+    def allow(self):
+        self.reach.set_session(self.pty, "s", exec_=True)
+        assert self.pump(lambda: self.said().get("exec") is True), self.events
+
+    def run(self, *argv):
+        return Run(self, self.core("debug_reach_open_exec", self.pty, list(argv)))
+
+    def stop(self):
+        self.reach.shutdown()
+        self.link.shutdown()
+        self.service.stop()
+        shutil.rmtree(self.service.runtime, ignore_errors=True)
+
+
+class Run:
+    """The session's end of one command (`service.reach.BufferEnd`)."""
+
+    def __init__(self, live, handle):
+        self.live, self.handle = live, handle
+        self.out, self.err, self.last = b"", b"", {}
+
+    def read(self):
+        self.last = self.live.core("debug_reach_read", self.handle)
+        self.out += bytes.fromhex(self.last["out"])
+        self.err += bytes.fromhex(self.last["err"])
+        return self.last
+
+    def until(self, condition):
+        assert self.live.pump(lambda: condition(self.read())), self.last
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    monkeypatch.setattr(reachclient, "REACH_KILL_S", 0.3)
+    made = Live(tmp_path)
+    yield made
+    made.stop()
+
+
+def test_a_real_service_runs_a_command_here_once_it_is_allowed(live):
+    refused = live.run("echo", "no")  # nothing was offered
+    assert refused.read()["state"] == "refused"
+    live.allow()
+    assert live.said()["device"] == "laptop"
+    run = live.run("sh", "-c", "cat; echo err >&2; exit 3")
+    run.until(lambda end: end["state"] == "open")
+    assert live.core("debug_reach_write", run.handle, b"hello".hex())
+    assert live.core("debug_reach_eof", run.handle)
+    run.until(lambda end: end["state"] == "closed")
+    assert (run.last["reason"], run.last["code"]) == ("exit", 3)
+    assert (run.out, run.err) == (b"hello", b"err\n")
+    assert [row["code"] for row in live.reach.commands(live.pty)] == [3]
+
+
+def test_more_than_a_window_both_ways_through_a_real_service(live):
+    live.allow()
+    run = live.run("cat")
+    run.until(lambda end: end["state"] == "open")
+    data = os.urandom(16384) * 40  # two windows and a half
+    for at in range(0, len(data), 16384):
+        run.until(lambda end: not end["paused"])
+        assert live.core("debug_reach_write", run.handle, data[at : at + 16384].hex())
+    assert live.core("debug_reach_eof", run.handle)
+    run.until(lambda end: end["state"] == "closed")
+    assert (run.last["reason"], run.last["code"]) == ("exit", 0)
+    assert run.out == data
+
+
+@pytest.mark.parametrize("how", ["session", "off", "service"])
+def test_a_real_command_ends_with_its_stream_its_switch_or_its_service(live, how):
+    nap = str(next(_naps))
+    live.allow()
+    run = live.run("sleep", nap)
+    run.until(lambda end: end["state"] == "open")
+    assert running(nap)
+    if how == "session":
+        assert live.core("debug_reach_close", run.handle)
+    elif how == "off":
+        live.reach.set_session(live.pty, "s", exec_=False)
+        run.until(lambda end: end["state"] == "closed")
+        assert live.pump(lambda: live.said()["exec"] is False)
+    else:
+        live.service.stop()  # and the main loop never runs
+    assert wait_for(lambda: running(nap) == [])
+    assert live.reach.state(live.pty)["exec"] is (how == "session")

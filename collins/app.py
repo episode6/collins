@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-13. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -61,6 +61,7 @@ from .connection import ConnectionManager, StartCancelled
 from .copylabel import open_uri
 from .i18n import _
 from .prefs import apply_color_scheme
+from .reachclient import ReachClient
 from .remotenotify import RemoteNotifications
 from .remoteprs import RemotePrStore
 from .remotestate import RemoteState
@@ -2356,6 +2357,7 @@ class App(Adw.Application):
         self.connections = connections.Connections(self._ui)
         self.current_connection = connections.LOCAL
         self._switched = False  # a switch_connection awaiting its connect
+        self.reach_client: ReachClient | None = None  # built with the mirrors (_start_service_client)
         # A forward a crashed client of this device left behind (its pid
         # file names a client that no longer lives) is ended now; another
         # client's, still living, is left alone (§3.24, ruled 2026-10-29).
@@ -2627,6 +2629,10 @@ class App(Adw.Application):
             return
         self._flush_open_tabs()
         self._open_tabs_frozen = True
+        # The commands running here for the old service's sessions end, and
+        # nothing it was offered is offered to the next.
+        if self.reach_client is not None:
+            self.reach_client.link_lost()
         for window in self.get_windows():
             if isinstance(window, MainWindow):
                 window.detach_all_tabs()
@@ -2683,6 +2689,9 @@ class App(Adw.Application):
         # Every other ask of the service (PRs, jobs, tools, token use)
         # goes over the same connection (apilink.current).
         apilink.set_current(link)
+        # What this device lends a session (client reach): one for the app's
+        # life, as the link is, emptied whenever the link goes down.
+        self.reach_client = ReachClient(link, is_local=apilink.is_local, has_family=apilink.has)
         self.state = RemoteState(link, ui=self._ui, on_refused=self._show_refused_write)
         # The PR hub too is mirrored (remoteprs): the service keeps it, gh runs
         # there, and the same subscribe fills the copy.
@@ -2804,6 +2813,10 @@ class App(Adw.Application):
         in flight (a clone, an icon, the login repair) will never report
         again, so its watcher hears `failed` now (spec §3.20)."""
         log.warning("the service connection was lost: %s", reason)
+        if self.reach_client is not None:
+            # The link's own `on_down` ended the commands already; this
+            # empties what a tab said between that and this landing.
+            self.reach_client.link_lost()
         jobclient.reset(self._service_link)
         # The tabs whose ptys went with the service close as their reattach
         # fails; the record of what was open must not shrink with them.
@@ -3193,6 +3206,14 @@ class App(Adw.Application):
             # A draft still waiting on the debounce reaches the service
             # before it goes (remotestate).
             state.flush_drafts()
+        reach_client = getattr(self, "reach_client", None)
+        if reach_client is not None:
+            # The commands running here for a session end with the window,
+            # waited for while there is still somebody to end them.
+            try:
+                reach_client.shutdown()
+            except Exception:
+                log.exception("ending the commands of client reach failed")
         connection = getattr(self, "_connection", None)
         if connection is not None:
             # The panel shells this client spawned end with it (a shell is

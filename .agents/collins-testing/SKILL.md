@@ -39,7 +39,9 @@ fails the suite until it is filed, and each group is pinned by its size
 reviewer sees; only this device's own files and gated local extras
 belong. Ask the service instead (`remotefiles.stat_path` and
 friends, off the main loop). The four groups have a rule each: `DEVICE`
-is this device's own files and programs; a `LOCAL_EXTRAS` site must be
+is this device's own files and programs (and the one site that runs a
+command for a session the person allowed it to, `reachclient`: a second
+one is a decision about client reach, not a line to add); a `LOCAL_EXTRAS` site must be
 **behind** `apilink.is_local()` in its own function
 (`pathless.function_asks_local` reads the AST: every call of the site
 after an earlier `if not apilink.is_local(): return` in the function's
@@ -284,7 +286,12 @@ session's end saw (its `reason` is a refusal's or a close's),
 act as that end, `debug_reach_forwarder(pty)` makes the pty `ready` with a
 forwarder that records the routes it is pushed, `debug_reach_routes` and
 `debug_reach_snapshot` read back; until the forwarder and the helper
-exist these are the only way a stream opens) and `debug_tools_*`
+exist these are the only way a stream opens; the window's end,
+`reachclient`, is tested on a fake link with real processes and, `Live` in
+`tests/test_reach_client.py`, against a real service through them. A
+`sleep` a test there starts lasts a number of seconds nothing else uses,
+`world.nap()`, so it can be found in `/proc` and ended by the fixture)
+and `debug_tools_*`
 are the core's methods behind `debug.sandbox`. A probe answers None with no pty
 (before a new chat's Send, after the exit) and raises on a refusal. Keep a
 check's assertions as they were: only the call path moves.

@@ -18,7 +18,19 @@ service, with **two WebSockets** on a `Soup.Session` over
   main-thread `call` never has to run the main loop to see its reply, and
   the eighteen synchronous sites of F18 keep their shape.
 
-Both connections are driven by one **daemon thread** running its own
+A third, the **reach channel** (``channel: "reach"``; client-reach spec
+§3.4.4), is opened by `open_reach` once this client offers a session its
+machine (or its network), and carries the streams the service then opens:
+their events and their ``TAG_REACH`` frames, both ways. Nothing of it lands
+on the main loop: `on_reach_event` and `on_reach_frame` hear it on the I/O
+thread and hand it to `reachclient.ReachClient`'s own thread, which answers
+with `send_reach_event` and `send_reach_frame`. It is the one channel that
+can fail alone: an open that fails, or a close by the service, leaves the
+primary and the sync channel as they are (`on_reach_closed`, D23). An open
+belongs to the connection it was started for: one that finishes after the
+link closed or reconnected closes its own socket.
+
+The connections are driven by one **daemon thread** running its own
 `GLib.MainContext` (libsoup's objects live there and are only touched
 there: every send is posted to it). What arrives is handed to the main
 loop through one ordered landing queue, drained at `PRIORITY_DEFAULT`
@@ -39,8 +51,12 @@ them (`api.server`). A redraw's frames are not acked.
 
 **Lost** (§3.2, F15): both connections set the keepalives; the
 connection's `error` signal, or any `closed` the link did not ask for,
-makes the link lost: every pending call fails ``gone``, the other channel
-is closed, and `on_lost` is called once on the main loop. The link keeps
+makes the link lost: every pending call fails ``gone``, the other channels
+are closed, and `on_lost` is called once on the main loop. `on_down` is
+called by every `close`, a loss's included, on the thread that closes and
+before anything is closed: what must end with the connection (a command
+running for a session, `ReachClient.link_lost`) does not wait for a busy
+main loop. The link keeps
 its handlers and its `PtyClient`s and can `connect` again
 (`connection.ConnectionManager` does, with its backoff); a `PtyClient`
 is what a tab or a panel shell holds:
@@ -76,6 +92,9 @@ log = logging.getLogger(__name__)
 WS_URL = "ws://collins" + "/api/ws"
 CALL_TIMEOUT_S = 10.0
 CONNECT_TIMEOUT_S = 10.0
+
+# The events the service sends on the reach channel (and nowhere else).
+REACH_CHANNEL_EVENTS = frozenset({"reach.open", "reach.credit", "reach.close"})
 
 OutputCallback = Callable[[int, bytes, int], None]
 EventCallback = Callable[[dict], None]
@@ -143,6 +162,9 @@ class _Channel:
         # TAG_BLOB frames ahead of a chunked reply, by stream (the request
         # id masked to 32 bits): joined back by `protocol.join_reply`.
         self.blobs: dict[int, bytearray] = {}
+        # A reach channel's: the link generation it was opened for. None on
+        # the two channels `connect` opens, which are the link's own life.
+        self.generation: int | None = None
 
     @property
     def open(self) -> bool:
@@ -187,6 +209,21 @@ class SocketLink(apilink.Link):
         self._next_id = 1
         self._primary = _Channel(protocol.CHANNEL_PRIMARY)
         self._sync = _Channel(protocol.CHANNEL_SYNC)
+        # The reach channel, a new `_Channel` per open, and the one being
+        # opened (not the link's until its hello is answered). `close`
+        # moves the generation, which an open is held to.
+        self._reach = _Channel(protocol.CHANNEL_REACH)
+        self._reach_opening: _Channel | None = None
+        self._reach_lock = threading.Lock()  # one open at a time
+        self._generation = 0
+        # Client reach's callables (`reachclient.ReachClient` sets them).
+        # The first three are called on the I/O thread and only queue;
+        # `on_down` on whatever thread closes the link, ahead of the close:
+        # it must not block or call back into the link.
+        self.on_reach_event: Callable[[dict], None] | None = None
+        self.on_reach_frame: Callable[[int, int, bytes], None] | None = None
+        self.on_reach_closed: Callable[[], None] | None = None
+        self.on_down: Callable[[], None] | None = None
         self._session: Soup.Session | None = None
         self._pty_clients: list[PtyClient] = []
         # Flow control: live bytes fed per pty, and what of them is acked.
@@ -288,22 +325,27 @@ class SocketLink(apilink.Link):
         self._lost_reported = False
         deadline = time.monotonic() + timeout
         self._session_reset()
-        self._open(self._primary, deadline)
-        hello = self._hello(self._primary, deadline)
-        agreed = protocol.negotiate(
-            protocol.PROTOCOL, protocol.MIN_PROTOCOL, int(hello["protocol"]), int(hello["min_protocol"])
-        )
-        if agreed is None:
-            self.close()
-            raise ProtocolMismatch(
-                f"the service speaks protocol {hello['protocol']} "
-                f"and this Collins speaks {protocol.PROTOCOL}",
-                int(hello["protocol"]),
-                protocol.PROTOCOL,
-                None if apilink.hello_predates_families(hello) else hello.get("caps") or (),
+        try:
+            self._open(self._primary, deadline)
+            hello = self._hello(self._primary, deadline)
+            agreed = protocol.negotiate(
+                protocol.PROTOCOL, protocol.MIN_PROTOCOL, int(hello["protocol"]), int(hello["min_protocol"])
             )
-        self._open(self._sync, deadline)
-        self._hello(self._sync, deadline)
+            if agreed is None:
+                raise ProtocolMismatch(
+                    f"the service speaks protocol {hello['protocol']} "
+                    f"and this Collins speaks {protocol.PROTOCOL}",
+                    int(hello["protocol"]),
+                    protocol.PROTOCOL,
+                    None if apilink.hello_predates_families(hello) else hello.get("caps") or (),
+                )
+            self._open(self._sync, deadline)
+            self._hello(self._sync, deadline)
+        except ConnectionLost:
+            # Either of the two failing fails the link (`open_reach` is
+            # where a channel fails alone).
+            self.close()
+            raise
         self.hello = hello
         self.families = frozenset(str(cap) for cap in hello.get("caps") or ())
         self.connected = True
@@ -320,6 +362,8 @@ class SocketLink(apilink.Link):
         done.wait(CONNECT_TIMEOUT_S)
 
     def _open(self, channel: _Channel, deadline: float) -> None:
+        """Open *channel*'s WebSocket and wire its signals. Raises
+        `ConnectionLost`; what that costs is the caller's to say."""
         done = threading.Event()
         box: dict = {}
 
@@ -328,7 +372,14 @@ class SocketLink(apilink.Link):
                 box["ws"] = session.websocket_connect_finish(result)
             except GLib.Error as err:
                 box["error"] = err.message
+            if "abandoned" in box and "ws" in box:
+                self._close_socket(box["ws"])  # it came after the wait for it ended
             done.set()
+
+        def abandon():
+            box["abandoned"] = True
+            if "ws" in box:
+                self._close_socket(box["ws"])
 
         def start():
             message = Soup.Message.new("GET", WS_URL)
@@ -336,11 +387,17 @@ class SocketLink(apilink.Link):
 
         self._post(start)
         if not done.wait(max(0.0, deadline - time.monotonic())) or "ws" not in box:
-            self.close()
+            self._post(abandon)
             raise ConnectionLost(box.get("error") or f"no answer from {self.path}")
         ws = box["ws"]
-        channel.ws = ws
-        channel.closing = False
+        with self._lock:
+            outlived = channel.generation is not None and channel.generation != self._generation
+            if not outlived:
+                channel.ws = ws
+                channel.closing = False
+        if outlived:
+            self._post(lambda: self._close_socket(ws))
+            raise ConnectionLost("the link was closed meanwhile")
 
         def wire():
             ws.set_max_incoming_payload_size(protocol.MAX_INCOMING)
@@ -357,10 +414,10 @@ class SocketLink(apilink.Link):
         done2 = threading.Event()
         self._post(wire)
         if not done2.wait(max(0.0, deadline - time.monotonic())):
-            self.close()
             raise ConnectionLost(f"the {channel.name} channel could not be wired in time")
 
     def _hello(self, channel: _Channel, deadline: float) -> dict:
+        """Say hello on *channel*. Raises `ConnectionLost` as `_open` does."""
         message = {
             "t": "hello",
             "protocol": protocol.PROTOCOL,
@@ -373,12 +430,11 @@ class SocketLink(apilink.Link):
             message["locale"] = self.locale[:64]
         if self.term:
             message["term"] = dict(self.term)
-        if channel is self._sync:
-            message["channel"] = protocol.CHANNEL_SYNC
+        if channel.name != protocol.CHANNEL_PRIMARY:
+            message["channel"] = channel.name
         try:
             return self._blocking(channel, message, max(0.1, deadline - time.monotonic()))
         except RequestRefused as refusal:
-            self.close()
             if refusal.error == protocol.ERROR_PROTOCOL:
                 details = refusal.details or {}
                 service = details.get("service")
@@ -415,27 +471,112 @@ class SocketLink(apilink.Link):
         self.local = True
         return True
 
-    def close(self) -> None:
-        """Close both channels: asked for, so not a loss."""
-        self.connected = False
-        for channel in (self._primary, self._sync):
+    # -- the reach channel -------------------------------------------------------------
+
+    def open_reach(self, timeout: float = CONNECT_TIMEOUT_S) -> bool:
+        """Open the reach channel, unless it is open. True when it is open
+        on return. Blocking, from any thread but the I/O thread (in the
+        window, `ReachClient`'s own); a second caller waits for the first.
+
+        A failure (no answer, a hello refused, the link gone meanwhile) is
+        this channel's alone: it is logged, False is the answer, and the
+        primary and the sync channel are as they were."""
+        if self._on_io_thread():
+            raise RuntimeError("open_reach() cannot run on the link's own thread")
+        with self._reach_lock:
             with self._lock:
-                ws = channel.ws
-                channel.closing = True
-                channel.ws = None
-            if ws is None:
-                continue
+                if not self.connected:
+                    return False
+                if self._reach.ws is not None:
+                    return True
+                channel = _Channel(protocol.CHANNEL_REACH)
+                channel.generation = self._generation
+                self._reach_opening = channel
+            deadline = time.monotonic() + timeout
+            why = "the channel closed"
+            try:
+                self._open(channel, deadline)
+                self._hello(channel, deadline)
+            except Exception as exc:  # ConnectionLost, or whatever a strange answer raises
+                why = str(exc) or type(exc).__name__
+            else:
+                with self._lock:
+                    # Installed as the hello was answered (`_on_reach`), and
+                    # neither it nor its link closed since.
+                    if self.connected and channel is self._reach and channel.ws is not None:
+                        self._reach_opening = None
+                        return True
+            with self._lock:
+                self._reach_opening = None
+            self._close_channel(channel)
+            log.warning("api client: the reach channel did not open: %s", why)
+            return False
 
-            def do_close(ws=ws):
-                try:
-                    if ws.get_state() == Soup.WebsocketState.OPEN:
-                        ws.close(Soup.WebsocketCloseCode.NORMAL, None)
-                except GLib.Error:
-                    pass
+    def send_reach_event(self, message: dict) -> bool:
+        """A stream's event on the reach channel. False when it was not
+        sent: the channel is not open, or the message does not fit."""
+        channel = self._reach
+        if not self.connected or not channel.open:
+            return False
+        try:
+            self._check(message)
+            text = protocol.encode(dict(message))
+        except RequestRefused:
+            return False
+        except ValueError as exc:
+            log.error("api client: %s event not sent: %s", message.get("t"), exc)
+            return False
+        self._send_text(channel, None, text)
+        return True
 
-            self._post(do_close)
-        self._fail_pending(self._primary, "the connection was closed")
-        self._fail_pending(self._sync, "the connection was closed")
+    def send_reach_frame(self, stream: int, flags: int, offset: int, data: bytes) -> bool:
+        """A `TAG_REACH` frame on the reach channel. False as above."""
+        channel = self._reach
+        if not self.connected or not channel.open:
+            return False
+        try:
+            frame = protocol.pack_frame(protocol.TAG_REACH, flags, stream, offset, data)
+        except ValueError as exc:
+            log.error("api client: a reach frame the protocol refuses: %s", exc)
+            return False
+        self._send_binary(channel, frame)
+        return True
+
+    @staticmethod
+    def _close_socket(ws: Soup.WebsocketConnection) -> None:
+        """Close *ws* if it is open (the I/O thread)."""
+        try:
+            if ws.get_state() == Soup.WebsocketState.OPEN:
+                ws.close(Soup.WebsocketCloseCode.NORMAL, None)
+        except GLib.Error:
+            pass
+
+    def _close_channel(self, channel: _Channel) -> None:
+        """Close *channel*: asked for, so its `closed` is nobody's news."""
+        with self._lock:
+            ws = channel.ws
+            channel.closing = True
+            channel.ws = None
+        if ws is not None:
+            self._post(lambda: self._close_socket(ws))
+        self._fail_pending(channel, "the connection was closed")
+
+    def close(self) -> None:
+        """Close every channel: asked for, so not a loss. `on_down` hears
+        it first, on this thread, once nothing can be connected any more."""
+        with self._lock:
+            self.connected = False
+            self._generation += 1  # a reach channel still being opened is nobody's now
+        if self.on_down is not None:
+            try:
+                self.on_down()
+            except Exception:
+                log.exception("api client: on_down failed")
+        with self._lock:
+            opening = self._reach_opening
+        for channel in (self._primary, self._sync, self._reach, opening):
+            if channel is not None:
+                self._close_channel(channel)
         # The ack timer and its counters are the main loop's (`_count_fed`,
         # `_ack_all`); a close from the I/O thread (`_lost`) lands their
         # cancel there, ahead of the `on_lost` it lands next (nit 9).
@@ -690,8 +831,11 @@ class SocketLink(apilink.Link):
             log.error("api client: an input frame the protocol refuses: %s", exc)
             return
 
+        self._send_binary(self._primary, frame)
+
+    def _send_binary(self, channel: _Channel, frame: bytes) -> None:
         def do_send():
-            ws = self._primary.ws
+            ws = channel.ws
             if ws is None or ws.get_state() != Soup.WebsocketState.OPEN:
                 return
             try:
@@ -708,7 +852,9 @@ class SocketLink(apilink.Link):
             return  # a connection this link has already let go of
         payload = data.get_data() or b""
         try:
-            if kind == Soup.WebsocketDataType.TEXT:
+            if channel.name == protocol.CHANNEL_REACH:
+                self._on_reach(channel, kind, payload)
+            elif kind == Soup.WebsocketDataType.TEXT:
                 self._on_text(channel, payload)
             elif channel is self._primary:
                 self._on_binary(payload)
@@ -716,6 +862,44 @@ class SocketLink(apilink.Link):
                 self._on_chunk(channel, payload)
         except Exception:
             log.exception("api client: a frame's handling failed")
+
+    def _on_reach(self, channel: _Channel, kind, payload: bytes) -> None:
+        """What the reach channel brings: a stream's event or frame, handed
+        on here on the I/O thread (never landed on the main loop), and the
+        reply to its hello. Anything else is dropped, and so is everything
+        from a channel whose connection is over."""
+        if channel.generation != self._generation:
+            return
+        try:
+            if kind == Soup.WebsocketDataType.TEXT:
+                message = protocol.decode(payload)
+            else:
+                header, data = protocol.unpack_frame(payload)
+        except ValueError as exc:
+            log.warning("api client: a reach frame the protocol can't read: %s", exc)
+            return
+        if kind != Soup.WebsocketDataType.TEXT:
+            if protocol.check_frame(header, protocol.SERVICE) is None and header.tag == protocol.TAG_REACH:
+                if self.on_reach_frame is not None:
+                    self.on_reach_frame(header.stream, header.flags, data)
+            return
+        re_id = protocol.response_id(message)
+        if re_id is not None:
+            if message.get("ok") is True:
+                # The channel is the link's from its hello's answer on, here
+                # on the thread everything of it arrives on: a stream can be
+                # opened right behind that answer, and a close right behind
+                # both is then `on_reach_closed`'s news like any other.
+                with self._lock:
+                    if channel is self._reach_opening and channel.generation == self._generation:
+                        self._reach = channel
+            self._on_response(channel, re_id, message)
+            return
+        checked = protocol.validate(message, protocol.SERVICE)
+        if isinstance(checked, protocol.Refusal):
+            log.warning("api client: a reach event the protocol refuses: %s", checked.msgid)
+        elif checked.type in REACH_CHANNEL_EVENTS and self.on_reach_event is not None:
+            self.on_reach_event(dict(message))
 
     def _on_chunk(self, channel: _Channel, payload: bytes) -> None:
         """A TAG_BLOB frame on the sync channel: part of a chunked reply
@@ -825,6 +1009,9 @@ class SocketLink(apilink.Link):
     def _on_error(self, ws, error: GLib.Error, channel: _Channel) -> None:
         if channel.closing or ws is not channel.ws:
             return
+        if channel.name == protocol.CHANNEL_REACH:
+            self._reach_closed(channel, error.message)
+            return
         self._lost(f"{channel.name}: {error.message}")
 
     def _on_closed(self, ws, channel: _Channel) -> None:
@@ -832,11 +1019,34 @@ class SocketLink(apilink.Link):
         # reconnect has already replaced, is not a loss.
         if channel.closing or ws is not channel.ws:
             return
+        if channel.name == protocol.CHANNEL_REACH:
+            self._reach_closed(channel, "the service closed the connection")
+            return
         self._lost(f"{channel.name}: the service closed the connection")
+
+    def _reach_closed(self, channel: _Channel, reason: str) -> None:
+        """The reach channel closed and nobody here asked (the I/O thread):
+        not the link's loss (D23). `on_reach_closed` hears it, unless the
+        channel was still being opened, which `open_reach` then answers."""
+        with self._lock:
+            installed = channel is self._reach
+            ws, channel.ws = channel.ws, None
+            channel.closing = True
+        if ws is not None:
+            self._close_socket(ws)
+        self._fail_pending(channel, "the connection was closed")
+        if not installed:
+            return
+        log.warning("api client: the reach channel closed: %s", reason)
+        if self.on_reach_closed is not None:
+            try:
+                self.on_reach_closed()
+            except Exception:
+                log.exception("api client: on_reach_closed failed")
 
     def _lost(self, reason: str) -> None:
         """The link is lost (any thread): fail everything, close the other
-        channel, tell the owner once on the main loop."""
+        channels, tell the owner once on the main loop."""
         with self._lock:
             if self._lost_reported:
                 return

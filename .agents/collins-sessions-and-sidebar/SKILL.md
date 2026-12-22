@@ -155,7 +155,8 @@ which blocks its caller (the main thread included) for up to 10 s. Never
 `call` from the link's I/O thread (its callbacks): it deadlocks on its own
 reply. `subscribe` is the one `call` sent on the primary: its snapshot lands
 as events ahead of the reply and the main thread drains the landing queue
-while it waits, so the mirrors are filled when it returns. A reconnect
+while it waits, so the mirrors are filled when it returns. (A third, the
+reach channel, carries nothing of the store's: `collins-terminal-tab`.) A reconnect
 resubscribes and `reset()`s and refills both mirrors.
 
 - `RemoteState` *is* an `AppState` (subclass): the same methods and
