@@ -922,7 +922,21 @@ family, and records both as off while the link is down), `state(pty)` reads
 it back, `commands(pty)` is the in-memory log (50 rows), `forget(pty)` is
 for a tab that closed or detached. The offer stands until it is changed:
 a surface shows who serves by the `reach` event on the tab's `PtyClient`,
-not by `state`. Rules to keep when changing it:
+not by `state`. The surface is the footer's **Client access chip**
+(`reachchip.ReachChip`; its words are the GTK-free `reachstatus`). It decides
+nothing: `sync()` draws the box from `state(pty)["exec"]` with the `toggled`
+handler blocked, so a tick made as the link dies reads off again, and the
+handler is the one place in the window that passes `exec_=True`. The tab owns
+the rest: `_reach_start` (`exec_=False`) after **every** `view.attach`, so a
+new one needs it too; `_reach_forget` before every `view.detach` and on the
+pty's exit, since a grant left behind outlives its tab; `_sync_reach_chip`
+(the visibility rule) from the footer's build and `apply_families`; and
+`App._on_connection_lost` → `MainWindow.reach_link_lost` for the chips after
+the records went. The event names a client by its device alone, and lags the
+box by a round trip: `reachstatus.serving` says nothing against a toggle for
+`SETTLE_S`. An open popover also re-reads the log each second, because the
+status of a command being ended is known here only after the service's last
+event about it. Rules to keep when changing the client's end:
 
 - A command starts in `_spawn` and nowhere else, and only `_run_command`
   calls it: after `_opened` read the pty's grant, and with the grant looked

@@ -292,7 +292,10 @@ Commands need a kernel that can pin a caller (`reachserver.pins_callers`,
 Linux 6.5) and no test may depend on the host's: one that needs commands
 allowed patches it True (`Live` through a `COLLINS_E2E_STUBS` file, its
 service being a process of its own; an e2e check with
-`start_service(stubs={"pins_callers": True})`). `check_reach_exec.py` is the
+`start_service(stubs={"pins_callers": True})`). `check_reach_chip.py` is the
+footer chip's (every `reach.offer` the window sends is read off the link; a
+reconnect there stays "over ssh" by replacing `link.prove_local`), and
+`check_reach_exec.py` is the
 whole road, `collins-client` typed in a session's shells and run by the
 check's own window, a real box included; its `Typed` marks a command's
 output and status in the shell's screen;
