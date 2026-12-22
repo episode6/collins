@@ -905,74 +905,22 @@ loss's, a reconnect's leading one, a switch's, the quit's) first calls
 must end with the connection whether or not the main loop is busy. It must
 not block and must not call the link.
 
-**The reach channel, and the commands a session runs here** (client reach;
-`~/specs/collins/client-reach.md` §3.4.3 and §3.4.4). A third WebSocket,
-opened by `open_reach()` once something is offered, and the one that can
-fail alone: a failed open answers False, a close by the service calls
-`on_reach_closed`, and the primary and sync channel stay up either way.
-What it brings (`on_reach_event`, `on_reach_frame`) is handed over on the
-I/O thread and never landed; `send_reach_event` / `send_reach_frame`
-answer False when it is not open. An open is held to the connection it
-started on (the link's generation), and the channel is installed as its
-hello is answered, on the I/O thread, since a `reach.open` can be the next
-frame. `reachclient.ReachClient` (`app.reach_client`) is the other end:
-`set_session(pty, session, net=, exec_=)` says what this device lends (it
-never waits; it does nothing for a `local` client or without the `reach`
-family, and records both as off while the link is down), `state(pty)` reads
-it back, `commands(pty)` is the in-memory log (50 rows), `forget(pty)` is
-for a tab that closed or detached. The offer stands until it is changed:
-a surface shows who serves by the `reach` event on the tab's `PtyClient`,
-not by `state`. The surface is the footer's **Client access chip**
-(`reachchip.ReachChip`; its words are the GTK-free `reachstatus`). It decides
-nothing: `sync()` draws the box from `state(pty)["exec"]` with the `toggled`
-handler blocked, so a tick made as the link dies reads off again, and the
-handler is the one place in the window that passes `exec_=True`. The tab owns
-the rest: `_reach_start` (`exec_=False`) after **every** `view.attach`, so a
-new one needs it too; `_reach_forget` before every `view.detach` and on the
-pty's exit, since a grant left behind outlives its tab; `_sync_reach_chip`
-(the visibility rule) from the footer's build and `apply_families`; and
-`App._on_connection_lost` → `MainWindow.reach_link_lost` for the chips after
-the records went. The event names a client by its device alone, and lags the
-box: `reachstatus.serving` says nothing against it until `SETTLE_S` after the
-offer **went out** (`ReachClient.offered_at`, None while it waits behind a
-reach channel that opens or fails to, 10 s at most), never after the tick. An
-offer that changes nothing on the service gets no event, so an open popover
-re-reads its facts each second, the log with them (the status of a command
-being ended is known here only after the service's last event about it). That
-clock runs from the popover's `map` to its `unmap`, not while it is `visible`:
-a tab closed with its popover open leaves it visible for good. `forget()` drops
-the last event with the pty or the link. Rules to keep when changing the client's end:
-
-- A command starts in `_spawn` and nowhere else, and only `_run_command`
-  calls it: after `_opened` read the pty's grant, and with the grant looked
-  at again once the process is in the table (an end asked for while it was
-  starting found nothing to hang up).
-- Whatever ends a command goes through `_hang_up_locked`: `SIGHUP` to the
-  group, a `SIGKILL` `REACH_KILL_S` later on a timer, always. The reactor
-  can sit in `open_reach` for 10 s, so no kill may wait for it.
-- A pidfd in the selector says the leader exited (a 50 ms tick where there is
-  none), and its exit is read with `waitid(WNOWAIT)`; it is reaped only after
-  the group's last signal, or at a clean end. Reaping it earlier (a
-  `popen.poll()`, a `Popen` object let go) frees the number `killpg` uses.
-- The guard (`reachguard`, for a window that dies) is told of a command in the
-  critical section that puts it in the table, and that it is over in
-  `_finish` before the service hears `exit`, or in `_reap_locked` after the
-  `SIGKILL`: always before the reap. `_lose_guard_locked` is the one way to
-  give one up while the window lives: kill, then close. Never hand its pipe to
-  a child (no `pass_fds`): whoever holds it keeps the guard from noticing.
-  While a command runs and none can be started, `_see_to_guard` tries on
-  `GUARD_RETRY_S`, a clock of its own: `_retry_at` is the channel's, and the
-  link resets it.
-- Everything off the channel is stamped with an epoch as it arrives, moved
-  by a channel that closed and a link that went: a queued `reach.open` from
-  before either starts nothing.
-- The reopen schedule (`REACH_RETRY_S`) starts over only when a channel that
-  was open for `REACH_STEADY_S` closes (then it is opened again at once), when
-  the link goes, or when an offer's open fails with no try waiting; never
-  because an open succeeded, or a service that accepts and closes would be
-  asked in a loop. The stamp behind that is set only while `link.reach_open`
-  is true, under `_lock`: a close can land before `open_reach` has returned.
-- It logs `argv[0]` and byte counts, never a payload or another argument.
+**The reach channel** (client reach; `~/specs/collins/client-reach.md`
+§3.4.4). A third WebSocket, opened by `open_reach()` once something is
+offered, and the one that can fail alone: a failed open answers False, a
+close by the service calls `on_reach_closed`, and the primary and sync
+channel stay up either way. What it brings (`on_reach_event`,
+`on_reach_frame`) is handed over on the I/O thread and never landed;
+`send_reach_event` / `send_reach_frame` answer False when it is not open.
+An open is held to the connection it started on (the link's generation),
+and the channel is installed as its hello is answered, on the I/O thread,
+since a `reach.open` can be the next frame. The other end is
+`reachclient.ReachClient`, which runs a session's commands on this device;
+it, its guard and the footer's Client access chip are the
+`collins-client-reach` skill's. What the tab owes them: `_reach_start`
+after **every** `view.attach`, `_reach_forget` before every `view.detach`
+and on the pty's exit, `_sync_reach_chip` from the footer's build and
+`apply_families`.
 
 `TerminalTab.reattach()` and `PanelTerminal.reattach()` are what the
 manager's reconnect calls (a redraw from the service's model; a pty the
