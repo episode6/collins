@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-13. Full change history: git log for this file.
+fork. Last modified: 2026-12-22. Full change history: git log for this file.
 -->
 
 # Features
@@ -1074,9 +1074,8 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   has finished. (A notification that arrives while the session is already
   working changes nothing: that run still counts.)
 - **A command for when nobody is looking.** When no window is attached to the
-  service, a `notify_user` call or a finished run (a counted finish, the one
-  that would have turned a row green) has no card or desktop notification to
-  go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
+  service, a `notify_user` call or a finished run has no card or desktop
+  notification to go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
   to have the service run a program instead, on the service's machine:
   a script around your push service's CLI, a `curl` to ntfy, anything. It
   is a command line split like a shell would split it, but never run by
@@ -1093,7 +1092,14 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   fails is logged and skipped, and the notification is in the history
   either way. *Send test* runs it once with a test notification, whether or
   not a window is attached, and shows its exit status or why it did not
-  run. Empty (the default) runs nothing.
+  run. Empty (the default) runs nothing. A `notify_user` call runs it at
+  once. A finished run waits until the session has stood idle for the
+  **Finished-run delay** (`notify_finish_delay`, 10 s, 0 to 600) with nothing
+  still running in the background: a session that goes back to work by
+  itself sends one notification, when it finally stops. A background shell
+  counts for as long as it runs, so a dev server left up under the agent
+  holds that session's finishes back until it stops. Attaching a window
+  drops the ones still waiting; it shows the unread rows itself.
 - **Bells from other sessions** ring the same way: a terminal bell (`\a`,
   from the agent or from a `make` in a session's panel shell) in a session
   you aren't looking at is a card in Collins, a desktop notification

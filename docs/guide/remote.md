@@ -281,6 +281,12 @@ is a small script on the box that hands the title and body to your push
 service (ntfy, a webhook, anything). *Send test* runs it once, attached
 or not. The command runs on the box, so the program has to be there.
 
+A message runs it at once. A finished run waits until the session has
+stood idle for the **Finished-run delay** (`notify_finish_delay`, 10 s)
+with nothing still running in the background, so a session that carries
+on by itself does not buzz your phone at every pause. A window that
+attaches meanwhile drops the wait: you are looking.
+
 ## What is different when the service is elsewhere
 
 Everything you see is the box's: its sessions, its files, its git

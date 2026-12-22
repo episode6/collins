@@ -56,12 +56,27 @@ when the setting is non-empty and `has_clients()` is false (the core
 passes `lambda: bool(self._subscribers)`; a bare instance uses its own
 subscribers). Two producers call it: `SessionTools._headless_notify_user`
 (kind `message`, the agent's text as the body) and
-`ServiceCore._announce_finished` when `_subscribers` is empty (kind
-`finished`, body `Finished a run`, the item's name and project). It runs
-for every counted finish, not on the green edge a window announces on:
-with no client nobody can clear `unread`, so an edge rule would send one
-command per session until a window looked, and the later finish that
-carries the real result would be silent (the review of PR 687). The
+`ServiceCore._push_finished` when `_subscribers` is empty (kind
+`finished`, body `Finished a run`, the item's name and project). A message
+goes at once; a counted finish is **held** (`service/finishpush.py`,
+`FinishPush`, GLib-free, timers injected; `ServiceActivity.push`).
+`_land_finish` owes the session a push under exactly the conditions it
+announces, and a timer sends it once the session has stood not working for
+one whole `notify_finish_delay` (a service setting, 10 s, clamped 0-600 in
+`ServiceCore._finish_push_delay`, read at every arm). "Working" is
+`ServiceActivity._working`: a tracker key of its chain or record busy, or
+a background descendant read at that moment (the /proc poll lags 2 s; a
+/bg is not looked at, `_land_finish` owes nothing under one); such a
+session is looked at again every `max(delay, RECHECK_S)` with no limit, so a dev server left under the agent holds the
+push as it holds a window's pole. A second finish restarts the wait and
+still sends once; a `subscribe` drops everything owed, and nothing is sent
+late after it; what is owed is in memory only. The hold is the service's
+own "not working", not the green edge a window announces on: with no
+client nobody can clear `unread`, so an edge rule would send one command
+per session until a window looked, and the later finish that carries the
+real result would be silent (the review of PR 687). `activity_call
+("push.owed")` is the probe's look at it; INFO logs `finish push: <id>
+owed / held (why) / sent / dropped for a client`. The
 run (`run_command`) is `shlex.split` and a `Popen` argv, **never a
 shell and never expanded** (the values are in the environment only:
 `COLLINS_NOTIFY_KIND/_TITLE/_BODY/_SESSION/_PROJECT`, bounded and
@@ -90,7 +105,8 @@ friends, validator `remotenotify.command_ok`: `shlex.split` does not raise),
 a *Send test* suffix button and a caption row. *Send test* commits the box,
 then `remotenotify.run_test(text, on_result)` sends `notify.test {command}`
 with `link.send`; the caption shows `Exit status N` or the service's `error`
-(error style for non-zero or an error) until the box changes.
+(error style for non-zero or an error) until the box changes. Under them the
+*Finished-run delay* spin row is `notify_finish_delay`.
 `scripts/check_notify_command.py` drives it against a real service.
 
 ## The center (`notifycenter.py`, GTK-free)

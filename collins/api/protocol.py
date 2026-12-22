@@ -3375,6 +3375,9 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     "notify_command": ServiceSetting(
         "string", "A command run for a notification when no client is attached.",
     ),
+    "notify_finish_delay": ServiceSetting(
+        "integer", "Seconds a finished session stands idle before its notification command runs.",
+    ),
     "title_model": ServiceSetting(
         "string", "The `--model` for generated session titles; empty is automatic.",
     ),

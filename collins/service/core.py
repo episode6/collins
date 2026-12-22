@@ -1965,6 +1965,10 @@ class ServiceCore:
             self.diffs.subscribe(client.deliver)
         if all(c is not client for c in self._subscribers):
             self._subscribers.append(client)
+        if self.activity is not None and self.activity.push is not None:
+            # This client sees the unread rows: no push is sent for them,
+            # and none late once it leaves (finishpush).
+            self.activity.push.drop_all()
         if self.tools is not None:
             # A show_diff asked for while nobody was attached opens now.
             self.tools.apply_pending_diffs(client)
@@ -2466,6 +2470,9 @@ class ServiceCore:
             state=self.state,
             get_setting=lambda key: self._get_setting(key) in (None, True),
             announce=self._announce_finished,
+            push_finished=self._push_finished,
+            has_clients=lambda: bool(self._subscribers),
+            push_delay=self._finish_push_delay,
         )
         # The sessions adopted before the tracker existed (PR-3.6): each
         # registered as a spawn with an id is, never as fresh (its
@@ -2842,16 +2849,8 @@ class ServiceCore:
         kind ``finished`` (never persisted, as today), which a client's
         delivery runs on — the pull requests re-read, the green announced —
         before the row's unread flag follows it. With no client subscribed
-        it goes to the notify_command instead (§3.13)."""
-        if self.notifications is not None and not self._subscribers:
-            item = self.store.get_item(session_id) if self.store is not None else None
-            self.notifications.sink(
-                notifycenter.KIND_FINISHED,
-                session_id,
-                item.display_name if item is not None else "",
-                item.session.project_name if item is not None else "",
-                english(notifycenter.FINISHED_MSGID),
-            )
+        nobody hears it: the tracker owes that finish a push instead
+        (`finishpush`), which `_push_finished` sends."""
         self._broadcast(
             {
                 "t": "notify",
@@ -2861,6 +2860,28 @@ class ServiceCore:
                 "when": time.time(),
             }
         )
+
+    def _push_finished(self, session_id: str) -> None:
+        """The push a counted finish was owed (`finishpush.FinishPush`: the
+        session has stood idle since): the notify_command, only while no
+        client is subscribed (§3.13)."""
+        if self.notifications is not None and not self._subscribers:
+            item = self.store.get_item(session_id) if self.store is not None else None
+            self.notifications.sink(
+                notifycenter.KIND_FINISHED,
+                session_id,
+                item.display_name if item is not None else "",
+                item.session.project_name if item is not None else "",
+                english(notifycenter.FINISHED_MSGID),
+            )
+
+    def _finish_push_delay(self) -> float:
+        """The `notify_finish_delay` setting in seconds, 0 to 600; a value
+        that is no whole number reads as the default."""
+        value = self._get_setting("notify_finish_delay")
+        if isinstance(value, int) and not isinstance(value, bool):
+            return float(max(0, min(600, value)))
+        return 10.0
 
     def _broadcast(self, event: dict) -> None:
         """An event for every subscribed client."""

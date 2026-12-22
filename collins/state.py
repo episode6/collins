@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-13. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -228,6 +228,12 @@ DEFAULT_SETTINGS = {
     # notifications.ServiceNotifications; Preferences -> Service has the row
     # and a Send test button.
     "notify_command": "",
+    # How long (seconds) a session must have stood finished and not working
+    # before the service runs notify_command for the finish, with no client
+    # attached (service/finishpush.py); a run that starts again inside it
+    # gets no push. 0 = as soon as it is not working. Clamped to 0-600 where
+    # read (ServiceCore._finish_push_delay).
+    "notify_finish_delay": 10,
     # Whether the "better with the GitHub CLI" notice has been waved off for
     # good. Set only by its own "Don't show this again" box — until that is
     # ticked it appears on every launch that finds gh missing or signed out,
@@ -499,6 +505,7 @@ DEFAULT_SETTINGS = {
 SERVICE_SETTINGS: frozenset[str] = frozenset({
     "claude_cli_path",
     "notify_command",
+    "notify_finish_delay",
     "title_model",
     "icon_model",
     "auto_renew_login",

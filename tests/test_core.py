@@ -2951,11 +2951,12 @@ def test_the_first_sweep_waits_for_the_stores_first_scan(app_state, projects_dir
         assert not core._sweep_source
 
 
-def test_a_counted_finish_runs_the_notify_command_only_with_no_client(
+def test_a_finish_push_runs_the_notify_command_only_with_no_client(
     app_state, projects_dir, tmp_path, monkeypatch
 ):
-    """PR-3.4: the finish the clients would be told of goes to the
-    notify_command instead when none is subscribed (§3.13)."""
+    """A counted finish is announced to the clients there are; what runs
+    the notify_command is the push it was owed with none (§3.13,
+    finishpush)."""
     _root, ids = projects_dir
     monkeypatch.setenv("COLLINS_DEBUG_API", "1")
     monkeypatch.setenv("NOTIFY_SOCKET", "/run/fake-notify")
@@ -2976,11 +2977,14 @@ def test_a_counted_finish_runs_the_notify_command_only_with_no_client(
         client = srv.connect(ends.on_output, ends.on_event, device="laptop")
         client.request({"t": "subscribe"})
         core._announce_finished(ids["alpha1"])
+        core._push_finished(ids["alpha1"])
         assert runs == []  # a client is attached: it gets the `notify` event
         assert any(e.get("kind") == "finished" for e in ends.of("notify"))
         client.close()
         assert core._subscribers == []
         core._announce_finished(ids["alpha1"])
+        assert runs == []  # the announcement is for clients alone
+        core._push_finished(ids["alpha1"])
         ((template, env),) = runs
         assert template == "notify-me --flag"
         assert env["COLLINS_NOTIFY_KIND"] == "finished"
@@ -3259,3 +3263,48 @@ def test_a_request_the_service_asks_itself_is_held_to_the_table(server, tmp_path
     assert other["ok"] is False and other["error"] == protocol.ERROR_REFUSED
     reply = server.core.ask({"t": "spawn", "kind": "agent", "cwd": str(tmp_path), "cols": 80, "rows": 24})
     assert reply["ok"] is True and reply["pty"] in server.core.sessions
+
+
+def test_a_subscribe_drops_the_pushes_owed(app_state, projects_dir, tmp_path):
+    _root, ids = projects_dir
+    service_state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=service_state, state_dir=tmp_path / "pty")
+    store = SessionStore(service_state)
+    core.start_store(store)
+    store._last_sessions = discover_sessions()
+    store._apply()
+    activity = core.start_activity()
+    srv = loopback.LoopbackServer(core)
+    try:
+        activity._land_finish(ids["alpha1"])
+        assert activity.push.owed() == {ids["alpha1"]}
+        # The probe's door reaches it (debug.sandbox, target core).
+        assert core.activity_call("push.owed") == {ids["alpha1"]}
+        ends = Client()
+        client = srv.connect(ends.on_output, ends.on_event, device="laptop")
+        assert activity.push.owed() == {ids["alpha1"]}  # connected is not subscribed
+        client.request({"t": "subscribe"})
+        assert activity.push.owed() == set()
+        activity._land_finish(ids["alpha1"])
+        assert activity.push.owed() == set()  # it is there: nothing is owed
+        client.close()
+        assert activity.push.owed() == set()
+    finally:
+        srv.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        (10, 10.0), (0, 0.0), (45, 45.0), (-3, 0.0), (10_000, 600.0),
+        (True, 10.0), ("20", 10.0), (None, 10.0), (2.5, 10.0),
+    ],
+)
+def test_the_finish_push_delay_is_clamped_and_defaults(tmp_path, monkeypatch, value, seconds):
+    core = ServiceCore(state_dir=tmp_path / "pty")
+    try:
+        monkeypatch.setattr(core, "_get_setting", {"notify_finish_delay": value}.get)
+        delay = core._finish_push_delay()
+        assert delay == seconds and isinstance(delay, float)
+    finally:
+        core.shutdown()

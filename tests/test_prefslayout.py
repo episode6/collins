@@ -156,6 +156,7 @@ def test_every_notification_setting_has_a_default():
         "bell_notifications",
         "announce_finished_runs",
         "notify_command",
+        "notify_finish_delay",
     ):
         assert key in DEFAULT_SETTINGS, key
 

@@ -150,7 +150,10 @@ when the next window connects, unread, not on the desktop: nothing was
 there to announce it, and the window does not announce it late.
 Set **Notification command** (`notify_command`, Preferences → *Service*) and
 the service runs that program for each of them instead, with the
-notification in `COLLINS_NOTIFY_*` environment variables (see
+notification in `COLLINS_NOTIFY_*` environment variables: for a message at
+once, for a finished run when the session has stood idle for the
+**Finished-run delay** (`notify_finish_delay`, 10 s) with nothing still
+running in the background (see
 [Notifications](/guide/features#knowing-what-s-happening) and [A
 service on another machine](./remote#notifications-while-you-are-away)).
 

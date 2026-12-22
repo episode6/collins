@@ -5,7 +5,8 @@ PR-1.12a), through fakes: a verdict reaches a session with no row as a
 counted finish flags the rows, tells the session's clients and announces,
 with the window's three exemptions; a bound session's finish is the
 judge's alone, its handle edge silent (§5 ruling 35); the background-busy
-poll's answer marks and finishes the attached session."""
+poll's answer marks and finishes the attached session; and a finish is owed
+a push (finishpush) exactly when it is announced."""
 
 from collins.activity import FALL_HOLD_S, PROGRESS_FINISH_GRACE_S, EchoGate, FinishLedger, ProgressWatch
 from collins.service import termstream
@@ -145,7 +146,7 @@ class FakeState:
         self.baselines[session_id] = set(cmdlines)
 
 
-def make(*records, store=None, state=None, settings=None, clock=None):
+def make(*records, store=None, state=None, settings=None, clock=None, **kwargs):
     timers = Timers()
     announced = []
     activity = ServiceActivity(
@@ -158,6 +159,7 @@ def make(*records, store=None, state=None, settings=None, clock=None):
         land=lambda fn, *args: fn(*args),
         announce=announced.append,
         **({"clock": clock} if clock is not None else {}),
+        **kwargs,
     )
     return activity, timers, announced
 
@@ -535,3 +537,81 @@ def test_the_busy_count_counts_sessions_not_keys():
     assert activity.busy_count() == 2
     assert activity.startup_held_for("s-1") is False  # not fresh
     assert activity.startup_held_for("s-9") is False  # no such session
+
+
+# -- the finish push (finishpush) ------------------------------------------------------------------
+
+
+def test_a_counted_finish_is_owed_a_push_exactly_when_it_is_announced():
+    store, state = FakeStore(SID), FakeState()
+    state.chains[SID] = [SID, FORK]
+    pushed = []
+    activity, timers, announced = make(
+        FakeRecord(FakeSession("s-1", SID)), store=store, state=state,
+        push_finished=pushed.append, push_delay=lambda: 10.0,
+    )
+    activity.tracker.mark(FORK)  # the conversation still runs under another id
+    activity._land_finish(SID)
+    assert announced == [] and activity.push.owed() == set()
+    activity.tracker.clear(FORK)
+    activity._land_finish(SID)
+    assert announced == [SID] and activity.push.owed() == {SID}
+    ((ms, check, args),) = [due for due in timers.due.values() if due[1] == activity.push._check]
+    assert ms == 10_000 and pushed == []
+    check(*args)
+    assert pushed == [SID]
+
+
+def test_a_finish_with_a_client_there_or_no_push_wired_owes_nothing():
+    activity, _timers, announced = make(store=FakeStore(SID))
+    activity._land_finish(SID)
+    assert announced == [SID] and activity.push is None
+    activity.stop()
+    activity, _timers, announced = make(
+        store=FakeStore(SID), push_finished=lambda sid: None, has_clients=lambda: True
+    )
+    activity._land_finish(SID)
+    assert announced == [SID] and activity.push.owed() == set()
+
+
+def test_stopping_the_tracker_forgets_what_is_owed():
+    pushed = []
+    activity, timers, _announced = make(store=FakeStore(SID), push_finished=pushed.append)
+    activity._land_finish(SID)
+    assert activity.push.owed() == {SID}
+    activity.stop()
+    assert activity.push.owed() == set() and pushed == []
+    assert not [due for due in timers.due.values() if due[1] == activity.push._check]
+
+
+def test_a_session_works_while_a_key_of_it_is_busy():
+    store, state = FakeStore(SID), FakeState()
+    state.chains[SID] = [SID, FORK]
+    activity, _timers, _announced = make(FakeRecord(FakeSession("s-1", SID)), store=store, state=state)
+    assert activity._working(SID) == ""
+    for key in (SID, FORK, "s-1"):
+        activity.tracker.mark(key)
+        assert activity._working(SID) == "busy", key
+        activity.tracker.clear(key)
+        assert activity._working(SID) == "", key
+
+
+def test_a_session_works_while_a_background_shell_runs_under_its_agent():
+    session = FakeSession("s-1", SID)
+    activity, _timers, _announced = make(FakeRecord(session), store=FakeStore(SID))
+    session.descendants = True
+    assert not activity.tracker.busy()  # read now, not off the poll's mark
+    assert activity._working(SID) == "busy"
+    session.descendants = False
+    assert activity._working(SID) == ""
+
+    def unreadable(ignore):
+        raise OSError("gone")
+
+    session.has_background_descendant = unreadable
+    assert activity._working(SID) == ""
+
+
+def test_a_session_with_no_live_record_is_not_working():
+    activity, _timers, _announced = make(store=FakeStore(SID))
+    assert activity._working(SID) == ""
