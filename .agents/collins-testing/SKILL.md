@@ -290,7 +290,10 @@ exist these are the only way a stream opens; the window's end,
 `reachclient`, is tested on a fake link with real processes and, `Live` in
 `tests/test_reach_client.py`, against a real service through them. A
 `sleep` a test there starts lasts a number of seconds nothing else uses,
-`world.nap()`, so it can be found in `/proc` and ended by the fixture)
+`world.nap()`, so it can be found in `/proc` and ended by the fixture. CI's
+container has no init, so an orphan there stays a zombie for good: assert
+`gone(pid)`, reaped, of a process the test's own process started, and
+`dead(pid)` of what one of those left behind)
 and `debug_tools_*`
 are the core's methods behind `debug.sandbox`. A probe answers None with no pty
 (before a new chat's Send, after the exit) and raises on a refusal. Keep a

@@ -449,7 +449,8 @@ person has allowed commands for that pty at this window
 a `tcp` open is refused always (no routes and no dial yet). Its reactor
 thread owns the pipes, sends the offers and opens the channel
 (`SocketLink.open_reach`, which blocks; tried again after 2 s, then every
-10 s, while an offer needs it), and nothing of a stream touches the main
+10 s, while an offer needs it, and a channel that closes alone before it
+was open for `REACH_STEADY_S` counts as such a failed try), and nothing of a stream touches the main
 loop. A command is its process group and **always ends with its stream**:
 a clean end is the leader exited and both outputs at their end (what it
 left in the background is left, as with ssh), any other a `SIGHUP` to the

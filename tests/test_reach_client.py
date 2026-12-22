@@ -88,6 +88,7 @@ class FakeLink:
         self.reach_open = False
         self.opens = []  # when each open_reach that was no no-op began
         self.fail_opens = 0  # how many more of them fail
+        self.close_young = None  # "answering": closed before open_reach returns; "after": right behind it
         self.gate = threading.Event()  # open_reach waits for it
         self.gate.set()
         self.primary = []  # the events sent on the primary
@@ -105,6 +106,11 @@ class FakeLink:
             self.fail_opens -= 1
             return False
         self.reach_open = self.connected
+        if self.close_young == "answering":
+            self.close_reach()
+            return True  # the answer was on its way
+        if self.close_young == "after":
+            threading.Timer(0.01, self.close_reach).start()
         return self.reach_open
 
     def send_event(self, message):
@@ -252,7 +258,16 @@ def world(monkeypatch):
 
 
 def gone(*pids):
+    """Reaped, every one: for the leaders, which are this process's own
+    children and must not be left as zombies."""
     return wait_for(lambda: all(process_state(pid) is None for pid in pids))
+
+
+def dead(pid):
+    """Ended, reaped or not: for what a leader left behind. An orphan is the
+    init's to reap, and a container's first process (CI's) reaps none.
+    (`running` finds no zombie either: its command line reads empty.)"""
+    return wait_for(lambda: process_state(pid) in (None, "Z"))
 
 
 # ---- offers ------------------------------------------------------------------
@@ -338,6 +353,119 @@ def test_the_retry_stops_when_nothing_needs_it(world, stop):
     tries = len(world.link.opens)
     time.sleep(0.35)
     assert len(world.link.opens) == tries
+
+
+def gaps(link):
+    return [b - a for a, b in itertools.pairwise(link.opens)]
+
+
+def schedule(world, first, last, steady):
+    world.monkeypatch.setattr(reachclient, "REACH_RETRY_S", (first, last))
+    world.monkeypatch.setattr(reachclient, "REACH_STEADY_S", steady)
+
+
+@pytest.mark.parametrize("when", ["answering", "after"])
+def test_a_channel_that_closes_young_is_not_opened_again_at_once(world, when):
+    """`answering` is the close that lands before `open_reach` has returned:
+    a stamp left by it would make a later channel read as steady."""
+    schedule(world, 0.15, 0.4, steady=0.3)
+    world.link.close_young = when
+    world.allow()
+    began = world.link.opens[0]
+    offers = len(world.link.primary)
+    assert wait_for(lambda: len(world.link.opens) >= 4)
+    assert world.client.state(PTY)["exec"] is True
+    first, *rest = gaps(world.link)
+    assert first >= 0.15 and all(gap >= 0.4 for gap in rest)
+    assert len(world.link.opens) <= 2 + (time.monotonic() - began - 0.15) / 0.4
+    assert len(world.link.primary) == offers == 1
+    world.link.close_young = None
+    assert wait_for(lambda: world.link.reach_open)
+
+
+def test_a_steady_channel_that_closes_is_opened_again_at_once(world):
+    schedule(world, 1.0, 30.0, steady=0.2)
+    world.allow()
+    # Two young closes' worth of schedule behind it: the step is at the last.
+    world.client._retry_step = 2
+    time.sleep(0.25)
+    world.link.close_reach()
+    assert wait_for(lambda: len(world.link.opens) == 2, 0.8)
+    world.settle()
+    assert world.link.reach_open
+    closed = time.monotonic()
+    world.link.close_reach()  # young: the first delay, so the schedule started over
+    assert wait_for(lambda: len(world.link.opens) == 3)
+    assert world.link.opens[2] - closed >= 1.0
+
+
+def test_a_new_offer_opens_at_once_and_leaves_the_schedule(world):
+    schedule(world, 1.0, 30.0, steady=20.0)
+    world.allow()
+    closed = time.monotonic()
+    world.link.close_reach()
+    world.settle()
+    due = world.client._retry_at
+    assert due >= closed + 1.0
+    world.link.close_young = "after"
+    world.client.set_session(8, "other", exec_=True)
+    world.settle()
+    assert len(world.link.opens) == 2 and world.link.opens[1] < due
+    assert [m["pty"] for m in world.link.primary] == [PTY, 8]
+    assert wait_for(lambda: not world.link.reach_open)
+    world.settle()
+    assert world.client._retry_at == due
+    world.link.close_young = None
+    assert wait_for(lambda: len(world.link.opens) == 3)
+    assert world.link.opens[2] >= due
+
+
+def test_link_lost_starts_the_schedule_over(world):
+    schedule(world, 0.1, 1.0, steady=20.0)
+    world.link.close_young = "answering"
+    world.allow()
+    assert wait_for(lambda: len(world.link.opens) == 2)
+    world.settle()  # the step is past the first delay now
+    world.client.link_lost()
+    world.link.reach_open = False
+    world.link.opens.clear()
+    world.link.close_young = None
+    world.link.fail_opens = 10_000
+    world.allow()
+    assert wait_for(lambda: len(world.link.opens) == 3)
+    first, second = gaps(world.link)
+    assert 0.1 <= first < 1.0 <= second
+
+
+def test_a_close_from_before_the_link_went_leaves_the_next_schedule_alone(world):
+    schedule(world, 0.1, 30.0, steady=20.0)
+    world.allow()
+    held = threading.Event()
+    world.client._queue(lambda: held.wait(WAIT_S))
+    world.link.close_reach()
+    world.client.link_lost()
+    held.set()
+    world.settle()
+    assert (world.client._retry_at, world.client._retry_step) == (None, 0)
+    assert len(world.link.opens) == 1
+
+
+@pytest.mark.parametrize("stop", ["off", "forget", "link_lost", "shutdown"])
+def test_the_wait_after_a_young_close_stops_when_nothing_needs_it(world, stop):
+    schedule(world, 0.2, 0.2, steady=20.0)
+    world.allow()
+    world.link.close_reach()
+    world.settle()
+    if stop == "off":
+        world.client.set_session(PTY, "s", exec_=False)
+    elif stop == "forget":
+        world.client.forget(PTY)
+    elif stop == "link_lost":
+        world.client.link_lost()
+    else:
+        world.client.shutdown()
+    time.sleep(0.5)
+    assert len(world.link.opens) == 1
 
 
 def test_nothing_is_switched_on_while_the_link_is_down(world):
@@ -589,7 +717,8 @@ def test_a_child_that_ignores_the_hangup_goes_with_its_dead_leader(world):
     # group's number is nobody else's, until the kill.
     assert wait_for(lambda: process_state(pid) == "Z")
     assert process_state(child) not in (None, "Z")
-    assert gone(child, pid)
+    assert dead(child)
+    assert gone(pid)
 
 
 def test_the_kill_does_not_wait_for_a_reactor_inside_an_open(world):
@@ -620,7 +749,7 @@ def test_switching_one_session_off_leaves_the_others(world):
     pid = world.start("sleep", other, stream=2, pty=8)
     world.client.set_session(PTY, "s", exec_=False)
     assert wait_for(lambda: running(mine) == [])
-    assert process_state(pid) == "S" and world.client.state(8)["exec"]
+    assert process_state(pid) not in (None, "Z") and world.client.state(8)["exec"]
 
 
 def test_a_channel_that_closes_alone_keeps_the_offers_and_opens_again(world):

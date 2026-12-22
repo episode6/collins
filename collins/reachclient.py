@@ -25,9 +25,15 @@ command's pipes, starts the commands, sends the offers and opens the reach
 channel (which blocks: `SocketLink.open_reach`). The main loop and the
 link's I/O thread only record and queue. The exception is the end of a
 command asked for from outside the reactor (a switch turned off, a tab
-closed, the channel or the link down, the quit): its `SIGHUP` goes out on the caller's own
-thread before the call returns, and the `SIGKILL` behind it has a timer of
-its own, so neither ever waits for a reactor that is inside a connect.
+closed, the channel or the link down, the quit): its `SIGHUP` goes out on
+the caller's own thread before the call returns, and the `SIGKILL` behind
+it has a timer of its own, so neither ever waits for a reactor that is
+inside a connect.
+
+**The channel is opened again** when it closes alone while an offer needs
+it: at once if it had been open for `REACH_STEADY_S`, else on the same
+schedule as an open that failed (`REACH_RETRY_S`), so that a service that
+accepts and closes is not asked in a loop.
 
 **A command is its process group**, whose id is the leader's pid. The
 leader is left a zombie until the group has had its last signal: while it is
@@ -37,7 +43,7 @@ pipes are at their end; what it left running in the background by then is
 not this module's (as after `ssh host command`). Any other end is a
 `SIGHUP` to the group at once and a `SIGKILL` `REACH_KILL_S` later, always.
 
-**Locks.** `_lock` guards the records, the logs, the epochs and the retry;
+**Locks.** `_lock` guards the records, the logs, the epochs and the schedule;
 `_commands_lock` the table of processes. Neither is held while the other is
 taken, or while anything blocks.
 
@@ -66,9 +72,14 @@ log = logging.getLogger(__name__)
 
 # From a group's SIGHUP to its SIGKILL.
 REACH_KILL_S = 2.0
-# When a reach channel that did not open is tried again, for as long as an
-# offer needs it: after the first of these, then every one of the last.
+# When a reach channel that did not open, or closed young, is tried again,
+# for as long as an offer needs it: after the first of these, then every one
+# of the last. An open that succeeds does not start this over; a channel that
+# stayed open for `REACH_STEADY_S` does as it closes, and is opened again at
+# once. So a service that closes every channel it accepts is asked for one
+# about every 10 s, not in a loop.
 REACH_RETRY_S = (2.0, 10.0)
+REACH_STEADY_S = 10.0
 # How often a command whose leader still runs, or whose kill has yet to be
 # reaped, is looked at. Nothing ticks while there is none.
 TICK_S = 0.05
@@ -170,6 +181,8 @@ class ReachClient:
         self._link_epoch = 0
         self._retry_at: float | None = None
         self._retry_step = 0
+        # When the reach channel that is open was opened (monotonic).
+        self._opened_at: float | None = None
         self._stopped = False
         self._commands_lock = threading.Lock()
         self._commands: dict[int, _Command] = {}
@@ -256,6 +269,8 @@ class ReachClient:
             self._epoch += 1
             self._link_epoch += 1
             self._retry_at = None
+            self._retry_step = 0
+            self._opened_at = None
         self._hang_up(None)
 
     def shutdown(self) -> None:
@@ -299,15 +314,19 @@ class ReachClient:
 
     def reach_closed(self) -> None:
         """The reach channel closed by itself, the link still up (D23): its
-        streams are over, the offers stand, and it is opened again. Every
+        streams are over, the offers stand, and it is opened again, at
+        once or on the schedule (`_channel_closed`). Every
         command there is came over it (the next channel is not asked for
         yet), and is hung up here: the reactor may be inside an open."""
         with self._lock:
             if self._stopped:
                 return
             self._epoch += 1
+            link_epoch = self._link_epoch
+            opened_at, self._opened_at = self._opened_at, None
+        steady = opened_at is not None and time.monotonic() - opened_at >= REACH_STEADY_S
         self._hang_up(None)
-        self._queue(self._channel_closed)
+        self._queue(lambda: self._channel_closed(link_epoch, steady))
 
     def _queue_stamped(self, job: Callable[[int], None]) -> None:
         with self._lock:
@@ -558,10 +577,18 @@ class ReachClient:
 
     def _open_channel(self) -> bool:
         try:
-            return self._link.open_reach()
+            opened = self._link.open_reach()
         except Exception:
             log.exception("reach client: opening the reach channel failed")
             return False
+        with self._lock:
+            # It can have closed before this line: then `reach_closed` found
+            # no stamp (it closed young) and none is left for the next one.
+            # The link reads closed before it says so, so whichever of the
+            # two takes the lock first, no stamp outlives its channel.
+            if opened and self._opened_at is None and self._link.reach_open:
+                self._opened_at = time.monotonic()
+        return opened
 
     def _stands(self, pty_id: int, record: _Record) -> bool:
         with self._lock:
@@ -573,9 +600,13 @@ class ReachClient:
                 return
             if first:
                 self._retry_step = 0
-            wait = REACH_RETRY_S[min(self._retry_step, len(REACH_RETRY_S) - 1)]
-            self._retry_step += 1
-            self._retry_at = time.monotonic() + wait
+            self._schedule_locked()
+
+    def _schedule_locked(self) -> None:
+        """The next try, after the schedule's next delay."""
+        wait = REACH_RETRY_S[min(self._retry_step, len(REACH_RETRY_S) - 1)]
+        self._retry_step += 1
+        self._retry_at = time.monotonic() + wait
 
     def _retry(self) -> None:
         with self._lock:
@@ -592,16 +623,25 @@ class ReachClient:
         if needed and self._link.connected and not self._open_channel():
             self._retry_later(epoch, first)
 
-    def _channel_closed(self) -> None:
+    def _channel_closed(self, link_epoch: int, steady: bool) -> None:
+        """End the streams of a channel that closed alone and see to the
+        next. One that was *steady* starts the schedule over, its first try
+        now; one that closed young counts as a try that failed."""
         with self._lock:
             epoch = self._epoch
         for stream in list(self._streams.values()):
             if stream.epoch != epoch:
                 self._end(stream)
-        # (Its first try is now, whatever was scheduled.)
         with self._lock:
-            self._retry_at = None
-        self._reopen(first=True)
+            if link_epoch != self._link_epoch:
+                return  # the link went as well: the next one has its own schedule
+            if steady:
+                self._retry_at = None  # whatever was scheduled
+                self._retry_step = 0
+            elif self._retry_at is None:
+                self._schedule_locked()
+        if steady:
+            self._reopen(first=True)
 
     # ---- the reactor: a stream's life ----------------------------------------
 

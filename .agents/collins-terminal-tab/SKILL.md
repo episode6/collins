@@ -937,6 +937,12 @@ not by `state`. Rules to keep when changing it:
 - Everything off the channel is stamped with an epoch as it arrives, moved
   by a channel that closed and a link that went: a queued `reach.open` from
   before either starts nothing.
+- The reopen schedule (`REACH_RETRY_S`) starts over only when a channel that
+  was open for `REACH_STEADY_S` closes (then it is opened again at once), when
+  the link goes, or when an offer's open fails with no try waiting; never
+  because an open succeeded, or a service that accepts and closes would be
+  asked in a loop. The stamp behind that is set only while `link.reach_open`
+  is true, under `_lock`: a close can land before `open_reach` has returned.
 - It logs `argv[0]` and byte counts, never a payload or another argument.
 
 `TerminalTab.reattach()` and `PanelTerminal.reattach()` are what the

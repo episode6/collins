@@ -449,7 +449,7 @@ def test_open_reach_opens_one_channel_that_says_its_name(fake_server):
     first, one = in_thread(link.open_reach)
     second, two = in_thread(link.open_reach)
     first.join(10), second.join(10)
-    assert one == two == [True] and link.open_reach() is True
+    assert one == two == [True] and link.open_reach() is True and link.reach_open
     assert server.hellos == ["", protocol.CHANNEL_SYNC, protocol.CHANNEL_REACH]
     assert heard == []
 
@@ -540,7 +540,7 @@ def test_the_service_closing_the_reach_channel_alone_is_no_loss(link):
         other._hello(channel, time.monotonic() + 5)
         assert pump(5, lambda: bool(heard))
         pump(0.2)
-        assert heard == [("closed", link._thread)]
+        assert heard == [("closed", link._thread)] and not link.reach_open
         assert link.connected and link._primary.open and link._sync.open and link.lost_reasons == []
         assert link.call({"t": "service.status"})["clients"] == 1
         assert link.send_reach_event({"t": "reach.credit", "stream": 1, "bytes": 1}) is False
@@ -548,6 +548,42 @@ def test_the_service_closing_the_reach_channel_alone_is_no_loss(link):
         assert link.open_reach() is True
     finally:
         other.shutdown()
+
+
+def test_the_reach_channel_reads_closed_before_anyone_is_told(link):
+    """What `ReachClient`'s stamp rests on: a channel it is told is gone, or
+    whose link is, never reads open."""
+    link.connect()
+    assert link.open_reach() is True and link.reach_open
+    read = []
+    link.on_down = link.on_reach_closed = lambda: read.append(link.reach_open)
+    link._post(lambda: link._reach_closed(link._reach, "a test"))
+    assert pump(5, lambda: read == [False])
+    assert link.open_reach() is True and link.reach_open
+    link.close()
+    assert read == [False, False]
+
+
+def test_a_channel_that_goes_while_the_link_closes_is_no_news(link):
+    """The service ends a client's other channels as its primary goes, and
+    the word of that can come before `close` has got to them (seen once in a
+    run of repeats): it is a close the link asked for all the same."""
+    link.connect()
+    assert link.open_reach() is True
+    heard = []
+    link.on_reach_closed = lambda: heard.append("closed")
+    channels = [(c.ws, c) for c in (link._reach, link._sync, link._primary)]
+
+    def meanwhile():
+        for ws, channel in channels:
+            link._on_closed(ws, channel)
+        heard.append("down")
+
+    link.on_down = meanwhile
+    link.close()
+    link.on_down = None
+    pump(0.2)
+    assert heard == ["down"] and link.lost_reasons == []
 
 
 def test_on_down_is_called_by_every_close_on_its_thread(link):

@@ -512,6 +512,12 @@ class SocketLink(apilink.Link):
             log.warning("api client: the reach channel did not open: %s", why)
             return False
 
+    @property
+    def reach_open(self) -> bool:
+        """Whether the reach channel is open now, asked without waiting. It
+        reads False before `on_reach_closed` or `on_down` is called for it."""
+        return self.connected and self._reach.open
+
     def send_reach_event(self, message: dict) -> bool:
         """A stream's event on the reach channel. False when it was not
         sent: the channel is not open, or the message does not fit."""
@@ -567,6 +573,11 @@ class SocketLink(apilink.Link):
         with self._lock:
             self.connected = False
             self._generation += 1  # a reach channel still being opened is nobody's now
+            # All of them before any is closed: the service ends the others as
+            # the primary goes, and word of that may come back before this
+            # has got to them. It was asked for, so it is nobody's news.
+            for channel in (self._primary, self._sync, self._reach):
+                channel.closing = True
         if self.on_down is not None:
             try:
                 self.on_down()
@@ -1029,7 +1040,7 @@ class SocketLink(apilink.Link):
         not the link's loss (D23). `on_reach_closed` hears it, unless the
         channel was still being opened, which `open_reach` then answers."""
         with self._lock:
-            installed = channel is self._reach
+            installed = channel is self._reach and channel.generation == self._generation
             ws, channel.ws = channel.ws, None
             channel.closing = True
         if ws is not None:
