@@ -21,12 +21,12 @@ What is served today is commands (`exec`). A `tcp` open is checked like one
 and always refused: there are no routes yet, and no code here that dials.
 
 **Threads.** One daemon thread, the reactor, reads and writes every
-command's pipes, starts the commands, sends the offers and opens the reach
-channel (which blocks: `SocketLink.open_reach`). The main loop and the
-link's I/O thread only record and queue. The exception is the end of a
-command asked for from outside the reactor (a switch turned off, a tab
-closed, the channel or the link down, the quit): its `SIGHUP` goes out on
-the caller's own thread before the call returns, and the `SIGKILL` behind
+command's pipes, starts the commands and the guard, sends the offers and
+opens the reach channel (which blocks: `SocketLink.open_reach`). The main
+loop and the link's I/O thread only record and queue. The exception is the
+end of a command asked for from outside the reactor (a switch turned off, a
+tab closed, the channel or the link down, the quit): its `SIGHUP` goes out
+on the caller's own thread before the call returns, and the `SIGKILL` behind
 it has a timer of its own, so neither ever waits for a reactor that is
 inside a connect.
 
@@ -43,9 +43,20 @@ pipes are at their end; what it left running in the background by then is
 not this module's (as after `ssh host command`). Any other end is a
 `SIGHUP` to the group at once and a `SIGKILL` `REACH_KILL_S` later, always.
 
+**The guard** is for a window that dies without ending what it runs: a
+process of its own (`reachguard`), one per app from the first command on,
+told each command's group as it starts and that the group is over **before**
+its leader is reaped. When the window's end of its pipe closes, and only the
+window has one, it ends what is still listed. No command starts without one.
+The reactor starts it, starts it again when it is lost, and says every
+command's start; the quit's thread says only the ends of what it reaps, and
+closes the pipe. A guard that is given up on is killed before its pipe is
+closed: one that was merely stopped would read the end of a living window.
+
 **Locks.** `_lock` guards the records, the logs, the epochs and the schedule;
-`_commands_lock` the table of processes. Neither is held while the other is
-taken, or while anything blocks.
+`_commands_lock` the table of processes and the guard's pipes, which are
+written under it and never block. Neither is held while the other is taken,
+or while anything blocks.
 
 GTK-free, and it imports no GLib: tests/test_reach_client.py runs it on a
 fake link and real processes.
@@ -57,15 +68,17 @@ import ipaddress
 import logging
 import os
 import queue
+import select
 import selectors
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 
-from . import apilink
+from . import apilink, reachguard
 from .api import protocol
 
 log = logging.getLogger(__name__)
@@ -88,6 +101,10 @@ TICK_S = 0.05
 # the reactor.
 SHUTDOWN_POLL_S = 0.02
 SHUTDOWN_JOIN_S = 1.0
+# How long a guard that was started may take to say so, and how long the quit
+# waits for it to go.
+GUARD_START_S = 2.0
+GUARD_EXIT_S = 1.0
 _LOG_ARG_MAX = 200
 # How much of an argv its row of the log keeps, in characters: an open may
 # carry megabytes, and a row stays until the link goes.
@@ -116,7 +133,9 @@ class _Command:
     """One process group this device runs for a stream. Its fields after
     `popen` are guarded by `ReachClient._commands_lock`."""
 
-    __slots__ = ("pid", "pty", "stream", "popen", "row", "hung_up_at", "killed", "finished", "timer")
+    __slots__ = (
+        "pid", "pty", "stream", "popen", "row", "hung_up_at", "killed", "finished", "listed", "timer",
+    )  # fmt: skip
 
     def __init__(self, popen: subprocess.Popen, pty: int, stream: int, row: dict) -> None:
         self.pid = popen.pid
@@ -127,6 +146,7 @@ class _Command:
         self.hung_up_at: float | None = None  # ended: SIGHUP went out then
         self.killed = False  # ... and the SIGKILL has too: it may be reaped
         self.finished = False  # it ended cleanly: never signalled any more
+        self.listed = False  # the guard there is now was told of it, and not yet that it is over
         self.timer: threading.Timer | None = None
 
 
@@ -214,6 +234,12 @@ class ReachClient:
         self._stopped = False
         self._commands_lock = threading.Lock()
         self._commands: dict[int, _Command] = {}
+        # The guard there is (`_start_guard`), its two pipes in it; None
+        # before the first command and between a loss and the next.
+        self._guard_held: subprocess.Popen | None = None
+        self._guard_closed = False  # the quit is over: none is started any more
+        self._guard_lost: str | None = None  # why one was given up, until the reactor has seen to it
+        self._guards_to_reap: list[subprocess.Popen] = []
         # The reactor: started by the first thing queued to it.
         self._jobs: queue.SimpleQueue = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
@@ -221,6 +247,7 @@ class ReachClient:
         self._wake_fds: tuple[int, int] | None = None
         self._selector: selectors.BaseSelector | None = None
         self._streams: dict[int, _Stream] = {}
+        self._guard_pipe = None  # the guard's output, as the selector watches it
         link.on_reach_event = self.on_event
         link.on_reach_frame = self.on_frame
         link.on_reach_closed = self.reach_closed
@@ -315,7 +342,8 @@ class ReachClient:
         """The app is quitting: `link_lost`, then stay until every command
         has ended, which takes `REACH_KILL_S` at most (and no time to speak
         of unless one ignores the hangup): nobody will be here later to send
-        the kill. Then the reactor stops. A second call does nothing."""
+        the kill. Then the reactor stops, and the guard, which has nothing
+        left to do. A second call does nothing."""
         with self._lock:
             if self._stopped:
                 return
@@ -333,6 +361,7 @@ class ReachClient:
             # A command whose start was under way when the records went is
             # hung up by the reactor itself; its kill is due here too.
             self._kill_everything()
+        self._dismiss_guard()
 
     # ---- the link's side (its I/O thread) ------------------------------------
 
@@ -393,6 +422,163 @@ class ReachClient:
             close_fds=True,
         )
 
+    # ---- the guard -----------------------------------------------------------
+
+    def _have_guard(self) -> bool:
+        """A guard that runs, started if need be (reactor)."""
+        with self._commands_lock:
+            guard = self._guard_held
+            if guard is not None and guard.poll() is not None:
+                self._lose_guard_locked("it exited")
+                guard = None
+        return guard is not None or self._start_guard()
+
+    def _start_guard(self) -> bool:
+        """Start the guard and tell it of every command that runs. False,
+        with nothing left of it, when there is none to be had. The one place
+        a guard starts, on the reactor alone and with none held."""
+        self._log_loss()
+        with self._commands_lock:
+            if self._guard_closed:
+                return False
+        try:
+            guard = subprocess.Popen(
+                [sys.executable, "-I", reachguard.__file__],
+                bufsize=0,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                cwd="/",
+                start_new_session=True,
+                close_fds=True,
+            )
+        except Exception as exc:
+            log.warning("reach client: the guard did not start: %s", type(exc).__name__)
+            return False
+        ready = _says_ok(guard.stdout.fileno())
+        os.set_blocking(guard.stdin.fileno(), False)
+        os.set_blocking(guard.stdout.fileno(), False)
+        why, told = None, 0
+        with self._commands_lock:
+            self._guard_held = guard
+            if self._guard_closed or not ready:
+                self._lose_guard_locked("the window is quitting" if ready else "it did not say so in time")
+            else:
+                for command in self._commands.values():
+                    if not (command.finished or command.killed or self._list_locked(command)):
+                        break  # lost again
+                told = sum(command.listed for command in self._commands.values())
+            if self._guard_held is None:
+                why, self._guard_lost = self._guard_lost, None
+        self._watch_guard()
+        if why is not None:
+            log.warning("reach client: the guard did not start: %s", why)
+            return False
+        log.info("reach client: the guard runs (pid %s), told of %s running", guard.pid, told)
+        return True
+
+    def _list_locked(self, command: _Command) -> bool:
+        """Tell the guard of *command*: from here on it ends with the window."""
+        started = reachguard.start_time(command.pid) or 0
+        command.listed = self._tell_guard_locked(b"+ %d %d\n" % (command.pid, started))
+        return command.listed
+
+    def _unlist_locked(self, command: _Command) -> None:
+        """Tell the guard that *command*'s group is over, once. Always before
+        its leader is reaped: a number that was let go of can be another's."""
+        if command.listed:
+            command.listed = False
+            self._tell_guard_locked(b"- %d\n" % command.pid)
+
+    def _tell_guard_locked(self, line: bytes) -> bool:
+        """One whole line to the guard, or none of it (it is far shorter than
+        a pipe writes at once); a guard that does not take it is lost."""
+        if self._guard_held is None:
+            return False
+        try:
+            os.write(self._guard_held.stdin.fileno(), line)
+        except OSError as exc:  # a full pipe (it is stopped) or a broken one
+            self._lose_guard_locked(type(exc).__name__)
+            return False
+        return True
+
+    def _lose_guard_locked(self, why: str) -> None:
+        """Give up on the guard there is. The kill comes first: to one that
+        still lives, the end of its pipe says that this window died."""
+        guard, self._guard_held = self._guard_held, None
+        guard.kill()
+        guard.stdin.close()
+        guard.stdout.close()
+        if guard.poll() is None:
+            self._guards_to_reap.append(guard)
+        for command in self._commands.values():
+            command.listed = False
+        self._guard_lost = why
+
+    def _watch_guard(self) -> None:
+        """Have the selector watch the guard there is and no other."""
+        with self._commands_lock:  # (the quit closes these pipes on its own thread)
+            pipe = self._guard_held.stdout if self._guard_held is not None else None
+            if pipe is self._guard_pipe:
+                return
+            if self._guard_pipe is not None:
+                self._selector.unregister(self._guard_pipe)
+            self._guard_pipe = pipe
+            if pipe is not None:
+                self._selector.register(pipe, selectors.EVENT_READ, self._guard_readable)
+
+    def _guard_readable(self) -> None:
+        """The guard says nothing after its `ok`: this is its end."""
+        with self._commands_lock:
+            guard = self._guard_held
+            if guard is None or guard.stdout is not self._guard_pipe:
+                return
+            try:
+                ended = not os.read(guard.stdout.fileno(), 4096)
+            except BlockingIOError:
+                return
+            if ended:
+                self._lose_guard_locked("it ended")
+
+    def _see_to_guard(self) -> None:
+        """After a loss: another guard at once while a command runs, else
+        when the next one starts."""
+        self._watch_guard()
+        if not self._log_loss():
+            return
+        with self._commands_lock:
+            running = sum(not (c.finished or c.killed) for c in self._commands.values())
+            needed = running and self._guard_held is None and not self._guard_closed
+        if needed and not self._start_guard():
+            log.warning("reach client: %s running without a guard until one starts", running)
+
+    def _log_loss(self) -> bool:
+        """Whether a guard was given up since the last call, said in the log."""
+        with self._commands_lock:
+            why, self._guard_lost = self._guard_lost, None
+        if why is not None:
+            log.warning("reach client: the guard was lost: %s", why)
+        return why is not None
+
+    def _dismiss_guard(self) -> None:
+        """The quit's last step: the end of its pipe, with nothing listed,
+        and the guard goes at once. One that still has a group to end (a
+        leader that could not be reaped in the quit's time) is left to it."""
+        with self._commands_lock:
+            self._guard_closed = True
+            guard, self._guard_held = self._guard_held, None
+            if guard is not None:
+                guard.stdin.close()
+                guard.stdout.close()
+                self._guards_to_reap.append(guard)
+            going, self._guards_to_reap = self._guards_to_reap, []
+        deadline = time.monotonic() + GUARD_EXIT_S
+        for guard in going:
+            try:
+                guard.wait(max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                log.info("reach client: the guard (pid %s) is left to finish", guard.pid)
+
     # ---- the commands' ends (any thread) -------------------------------------
 
     def _hang_up(self, pty_id: int | None) -> None:
@@ -439,7 +625,11 @@ class ReachClient:
 
     def _reap_locked(self, command: _Command) -> bool:
         """Reap a leader whose group has had its last signal, without
-        waiting for it. True when it is gone from the table."""
+        waiting for it, the guard told first. True when it is gone from the
+        table."""
+        if _leader_exit(command.pid) is None:
+            return False  # still listed: should the window die now, the guard ends it
+        self._unlist_locked(command)
         status = command.popen.poll()
         if status is None:
             return False
@@ -529,6 +719,7 @@ class ReachClient:
 
     def _turn(self, wake_fd: int) -> bool:
         """One turn of the loop. False when the reactor is to stop."""
+        self._watch_guard()
         ready = self._selector.select(self._patience())
         # The ends asked for from outside first: nothing more is read from,
         # written to or sent for a command that was hung up.
@@ -540,6 +731,9 @@ class ReachClient:
                         pass
                 except BlockingIOError:
                     pass
+                continue
+            if callable(key.data):  # the guard's
+                self._guard(key.data)
                 continue
             stream, move = key.data
             pipe = key.fileobj
@@ -556,6 +750,7 @@ class ReachClient:
             self._guard(job)
         self._look_at_leaders()
         self._reap()
+        self._guard(self._see_to_guard)
         self._guard(self._retry)
         return True
 
@@ -565,7 +760,7 @@ class ReachClient:
         woken."""
         waits = []
         with self._commands_lock:
-            if any(command.killed or command.finished for command in self._commands.values()):
+            if self._guards_to_reap or any(c.killed or c.finished for c in self._commands.values()):
                 waits.append(TICK_S)
         if any(s.exit_code is None and s.exit_watch is None for s in self._streams.values()):
             waits.append(TICK_S)
@@ -721,6 +916,11 @@ class ReachClient:
 
     def _run_command(self, epoch: int, stream_id: int, pty_id: int, grant: object, argv: list[str]) -> None:
         shown = repr(argv[0][:_LOG_ARG_MAX])
+        if not self._have_guard():
+            self._refuse(stream_id, "error")
+            return
+        if not self._allowed(epoch, pty_id, grant):
+            return  # a guard takes a moment to start: switched off, or its channel gone, meanwhile
         try:
             popen = self._spawn(argv)
         except Exception as exc:  # OSError, ValueError (a NUL, a surrogate), anything: no command
@@ -731,8 +931,13 @@ class ReachClient:
         command = _Command(popen, pty_id, stream_id, row)
         with self._commands_lock:
             self._commands[command.pid] = command
+            listed = self._list_locked(command)
         stream = _Stream(stream_id, epoch, command)
         self._streams[stream_id] = stream
+        if not listed and not self._start_guard():  # (which tells it of this one with the rest)
+            self._end(stream)
+            self._refuse(stream_id, "error")
+            return
         # In the table now, so an end asked for from outside finds it; one
         # asked for while it was starting is found here.
         with self._lock:
@@ -745,6 +950,13 @@ class ReachClient:
             return
         log.info("reach client: stream %s: pty %s runs %s (pid %s)", stream_id, pty_id, shown, popen.pid)
         self._step(stream, self._begin)
+
+    def _allowed(self, epoch: int, pty_id: int, grant: object) -> bool:
+        """Whether *grant*, read when a command was asked for, still stands,
+        the channel it was asked on with it."""
+        with self._lock:
+            record = self._records.get(pty_id)
+            return record is not None and record.grant is grant and epoch == self._epoch
 
     def _begin(self, stream: _Stream) -> None:
         for pipe in (stream.stdin, *stream.outputs):
@@ -947,12 +1159,15 @@ class ReachClient:
 
     def _finish(self, stream: _Stream) -> None:
         """The clean end: the service hears the exit status, nothing is
-        signalled, and the leader is reaped behind that word."""
+        signalled, and the leader is reaped behind that word. The guard is
+        told first: what the service was told is over is left alone by it
+        too, whatever the command left running."""
         command = stream.command
         with self._commands_lock:
             if command.hung_up_at is not None:
                 return  # ended from outside this instant: that end stands
             command.finished = True
+            self._unlist_locked(command)
         self._drop(stream)
         self._send_close(stream.id, "exit", stream.exit_code)
         with self._commands_lock:
@@ -963,9 +1178,26 @@ class ReachClient:
         with self._commands_lock:
             for command in [c for c in self._commands.values() if c.killed or c.finished]:
                 self._reap_locked(command)
+            self._guards_to_reap = [guard for guard in self._guards_to_reap if guard.poll() is None]
 
 
 # ---- helpers ------------------------------------------------------------------
+
+
+def _says_ok(fd: int) -> bool:
+    """Whether a guard just started says `ok` on *fd* in `GUARD_START_S`."""
+    said = b""
+    deadline = time.monotonic() + GUARD_START_S
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    while said != b"ok\n":
+        if not poll.poll(max(0.0, deadline - time.monotonic()) * 1000):
+            return False
+        more = os.read(fd, 3)
+        if not more:
+            return False
+        said += more
+    return True
 
 
 def _signal_group(pid: int, number: int) -> None:

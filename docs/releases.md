@@ -91,7 +91,8 @@ downloads of each version, see the
   commands on the computer you sit at, as you, through `collins-client`
   (`collins-client adb devices`, `rsync -e 'collins-client --ssh' …`).
   It is off for every tab and after every reconnect, and unticking it ends
-  what is running. The popover lists what ran.
+  what is running, as does a window that closes, crashes or is killed. The
+  popover lists what ran.
   [Client access](/guide/features#client-access) has the details. *Client
   network for new sessions* is unavailable, with the reason under it, on a
   service that cannot launch such a session.

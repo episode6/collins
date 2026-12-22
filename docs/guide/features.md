@@ -1755,7 +1755,9 @@ collins-client: the Collins window has not allowed commands on its machine (tick
 ```
 
 Unticking the box, detaching or closing the tab, and closing or quitting the
-window end what is running. What a command started and left running in the
+window end what is running. A window that crashes or is killed ends them too: a
+small helper process, started with the first command, outlives the window just
+long enough to do it. What a command started and left running in the
 background after it finished, or moved out of its own process group, is not
 ended, as with `ssh`.
 

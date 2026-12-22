@@ -20,6 +20,7 @@ SERVICE = {
     f"{SITE}/service/main.py",
     f"{SITE}/service/keeper.py",
     f"{SITE}/reachexec.py",
+    f"{SITE}/reachguard.py",
     f"{SITE}/mcp_shim.py",
     f"{SITE}/app.py",
     "usr/share/doc/collins-service/copyright",

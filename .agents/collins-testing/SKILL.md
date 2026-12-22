@@ -40,8 +40,9 @@ reviewer sees; only this device's own files and gated local extras
 belong. Ask the service instead (`remotefiles.stat_path` and
 friends, off the main loop). The four groups have a rule each: `DEVICE`
 is this device's own files and programs (and the one site that runs a
-command for a session the person allowed it to, `reachclient`: a second
-one is a decision about client reach, not a line to add); a `LOCAL_EXTRAS` site must be
+command for a session the person allowed it to, `reachclient`, with the
+one that starts the guard beside it: another is a decision about client
+reach, not a line to add); a `LOCAL_EXTRAS` site must be
 **behind** `apilink.is_local()` in its own function
 (`pathless.function_asks_local` reads the AST: every call of the site
 after an earlier `if not apilink.is_local(): return` in the function's
@@ -306,7 +307,13 @@ the window's end,
 `world.nap()`, so it can be found in `/proc` and ended by the fixture. CI's
 container has no init, so an orphan there stays a zombie for good: assert
 `gone(pid)`, reaped, of a process the test's own process started, and
-`dead(pid)` of what one of those left behind)
+`dead(pid)` (gone **or a zombie**) of what one of those left behind.
+`tests/test_reach_guard.py` kills a window for real: `tests/reach_window.py`
+is a program with a real `ReachClient` and a real guard in it, driven by
+lines on its stdin, and everything it leaves is an orphan. A `FakeGuard`
+(`guards` in `test_reach_client.py`) records what the client tells its guard,
+in one list with the signals and the frames, which is what holds the order.
+No e2e check can kill a window: the check is the window)
 and `debug_tools_*`
 are the core's methods behind `debug.sandbox`. A probe answers None with no pty
 (before a new chat's Send, after the exit) and raises on a refusal. Keep a

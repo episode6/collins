@@ -43,6 +43,8 @@ SERVICE_NEEDS = (
     "usr/lib/python3*/collins/mcp_shim.py",
     # The Python package is one tree: the window's modules are here too.
     "usr/lib/python3*/collins/app.py",
+    # ...and what the window runs by its path (reachclient's guard).
+    "usr/lib/python3*/collins/reachguard.py",
 )
 APP_NEEDS = (
     "usr/bin/collins",

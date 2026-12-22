@@ -145,6 +145,7 @@ CLIENT_HELPERS = (
     "openwith",
     "projecticons",
     "reachclient",
+    "reachguard",
     "remotegit",
     "remoteicons",
     "remoteimages",
