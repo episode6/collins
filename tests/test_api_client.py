@@ -443,6 +443,36 @@ def reach_events(link):
     return heard
 
 
+def test_whether_a_channel_is_open_survives_a_close_from_another_thread():
+    """`open` is asked on `ReachClient`'s thread while the I/O thread's close
+    clears the socket: one read of it, so it answers and never raises."""
+    from gi.repository import Soup
+
+    from collins.api.client import _Channel
+
+    class Socket:
+        def get_state(self):
+            return Soup.WebsocketState.OPEN
+
+    class Closing(_Channel):
+        """Another thread clears `ws` right after every read of it."""
+
+        reads = 0
+
+        @property
+        def ws(self):
+            self.reads += 1
+            return Socket() if self.reads == 1 else None
+
+        @ws.setter
+        def ws(self, _ws):
+            pass
+
+    channel = Closing(protocol.CHANNEL_REACH)
+    assert channel.open is True and channel.reads == 1
+    assert channel.open is False
+
+
 def test_open_reach_opens_one_channel_that_says_its_name(fake_server):
     server, link = fake_server("accept")
     heard = reach_events(link)

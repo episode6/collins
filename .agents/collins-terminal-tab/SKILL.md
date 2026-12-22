@@ -931,7 +931,8 @@ not by `state`. Rules to keep when changing it:
 - Whatever ends a command goes through `_hang_up_locked`: `SIGHUP` to the
   group, a `SIGKILL` `REACH_KILL_S` later on a timer, always. The reactor
   can sit in `open_reach` for 10 s, so no kill may wait for it.
-- The leader's exit is read with `waitid(WNOWAIT)`; it is reaped only after
+- A pidfd in the selector says the leader exited (a 50 ms tick where there is
+  none), and its exit is read with `waitid(WNOWAIT)`; it is reaped only after
   the group's last signal, or at a clean end. Reaping it earlier (a
   `popen.poll()`, a `Popen` object let go) frees the number `killpg` uses.
 - Everything off the channel is stamped with an epoch as it arrives, moved

@@ -80,14 +80,18 @@ REACH_KILL_S = 2.0
 # about every 10 s, not in a loop.
 REACH_RETRY_S = (2.0, 10.0)
 REACH_STEADY_S = 10.0
-# How often a command whose leader still runs, or whose kill has yet to be
-# reaped, is looked at. Nothing ticks while there is none.
+# How often a command whose kill has yet to be reaped is looked at, and one
+# whose leader still runs where the kernel has no pidfd to wait on. Nothing
+# ticks otherwise.
 TICK_S = 0.05
 # How often `shutdown` looks at what it hung up, and how long it waits for
 # the reactor.
 SHUTDOWN_POLL_S = 0.02
 SHUTDOWN_JOIN_S = 1.0
 _LOG_ARG_MAX = 200
+# How much of an argv its row of the log keeps, in characters: an open may
+# carry megabytes, and a row stays until the link goes.
+_ROW_ARGV_MAX = 2000
 
 
 class _Record:
@@ -123,12 +127,32 @@ class _Command:
         self.timer: threading.Timer | None = None
 
 
+class _ExitWatch:
+    """A pidfd of the child *pid*, which reads ready once it has exited
+    (reaped or not; what it exited with is `_leader_exit`'s to read). The
+    parts of a pipe's file object the reactor uses. Raises as `pidfd_open`."""
+
+    __slots__ = ("_fd", "closed")
+
+    def __init__(self, pid: int) -> None:
+        self._fd = os.pidfd_open(pid)
+        self.closed = False
+
+    def fileno(self) -> int:
+        return self._fd
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            os.close(self._fd)
+
+
 class _Stream:
     """One `exec` stream (the reactor's alone)."""
 
     __slots__ = (
-        "id", "epoch", "command", "stdin", "outputs", "exit_code", "sent", "window", "held", "held_bytes",
-        "stdin_eof", "received", "credited", "taken",
+        "id", "epoch", "command", "stdin", "outputs", "exit_watch", "exit_code", "sent", "window", "held",
+        "held_bytes", "stdin_eof", "received", "credited", "taken",
     )  # fmt: skip
 
     def __init__(self, stream: int, epoch: int, command: _Command) -> None:
@@ -139,6 +163,7 @@ class _Stream:
         self.stdin = popen.stdin  # None once closed
         # The command's outputs still open, each with the flag its bytes carry.
         self.outputs = {popen.stdout: 0, popen.stderr: protocol.FLAG_REACH_ERR}
+        self.exit_watch: _ExitWatch | None = None  # the leader's pidfd, until it says the leader exited
         self.exit_code: int | None = None  # the leader exited, with this
         self.sent = 0  # bytes sent to the service: the next frame's offset
         self.window = protocol.REACH_WINDOW  # what the service still takes
@@ -245,7 +270,8 @@ class ReachClient:
 
     def commands(self, pty_id: int) -> list[dict]:
         """The commands run for *pty_id*'s session, oldest first: when, the
-        argv, and the exit status (None while it runs). In memory only."""
+        argv (a long one cut, `_kept_argv`), and the exit status (None while
+        it runs). In memory only."""
         with self._lock:
             return [{**row, "argv": list(row["argv"])} for row in self._logs.get(pty_id, ())]
 
@@ -518,17 +544,18 @@ class ReachClient:
             self._guard(job)
         self._look_at_leaders()
         self._reap()
-        self._retry()
+        self._guard(self._retry)
         return True
 
     def _patience(self) -> float | None:
-        """How long the loop may sleep: a tick while there is a process to
-        look at, until the channel's next try, or until it is woken."""
+        """How long the loop may sleep: a tick while there is a process that
+        has to be looked at, until the channel's next try, or until it is
+        woken."""
         waits = []
         with self._commands_lock:
             if any(command.killed or command.finished for command in self._commands.values()):
                 waits.append(TICK_S)
-        if any(stream.exit_code is None for stream in self._streams.values()):
+        if any(s.exit_code is None and s.exit_watch is None for s in self._streams.values()):
             waits.append(TICK_S)
         with self._lock:
             if self._retry_at is not None:
@@ -576,18 +603,21 @@ class ReachClient:
             )
 
     def _open_channel(self) -> bool:
+        """`SocketLink.open_reach`, with the time it opened noted. Never
+        raises: an offer waits behind it, and a retry is owed for a False."""
+        opened = False
         try:
             opened = self._link.open_reach()
+            with self._lock:
+                # It can have closed before this line: then `reach_closed`
+                # found no stamp (it closed young) and none is left for the
+                # next one. The link reads closed before it says so, so
+                # whichever of the two takes the lock first, no stamp
+                # outlives its channel.
+                if opened and self._opened_at is None and self._link.reach_open:
+                    self._opened_at = time.monotonic()
         except Exception:
             log.exception("reach client: opening the reach channel failed")
-            return False
-        with self._lock:
-            # It can have closed before this line: then `reach_closed` found
-            # no stamp (it closed young) and none is left for the next one.
-            # The link reads closed before it says so, so whichever of the
-            # two takes the lock first, no stamp outlives its channel.
-            if opened and self._opened_at is None and self._link.reach_open:
-                self._opened_at = time.monotonic()
         return opened
 
     def _stands(self, pty_id: int, record: _Record) -> bool:
@@ -631,7 +661,7 @@ class ReachClient:
             epoch = self._epoch
         for stream in list(self._streams.values()):
             if stream.epoch != epoch:
-                self._end(stream)
+                self._guard(self._end, stream)
         with self._lock:
             if link_epoch != self._link_epoch:
                 return  # the link went as well: the next one has its own schedule
@@ -683,7 +713,7 @@ class ReachClient:
             log.warning("reach client: pty %s: %s did not start: %s", pty_id, shown, type(exc).__name__)
             self._refuse(stream_id, "error")
             return
-        row = {"at": time.time(), "argv": argv, "code": None}
+        row = {"at": time.time(), "argv": _kept_argv(argv), "code": None}
         command = _Command(popen, pty_id, stream_id, row)
         with self._commands_lock:
             self._commands[command.pid] = command
@@ -705,6 +735,9 @@ class ReachClient:
     def _begin(self, stream: _Stream) -> None:
         for pipe in (stream.stdin, *stream.outputs):
             os.set_blocking(pipe.fileno(), False)
+        stream.exit_watch = _watch_exit(stream.command.pid)
+        if stream.exit_watch is not None:
+            self._selector.register(stream.exit_watch, selectors.EVENT_READ, (stream, self._leader_exited))
         if not self._send_result(stream.id, True):
             self._end(stream)
             return
@@ -866,12 +899,12 @@ class ReachClient:
         """Forget *stream* for the wire, its pipes closed."""
         if self._streams.get(stream.id) is stream:
             del self._streams[stream.id]
-        for pipe in (stream.stdin, *stream.outputs):
+        for pipe in (stream.stdin, stream.exit_watch, *stream.outputs):
             if pipe is not None:
                 if pipe in self._selector.get_map():
                     self._selector.unregister(pipe)
                 pipe.close()
-        stream.stdin = None
+        stream.stdin = stream.exit_watch = None
         stream.outputs.clear()
         stream.held.clear()
 
@@ -883,11 +916,17 @@ class ReachClient:
             message["code"] = code
         return self._link.send_reach_event(message)
 
+    def _leader_exited(self, stream: _Stream, watch) -> None:
+        """The pidfd's one word: `_look_at_leaders` reads the exit now."""
+        self._selector.unregister(watch)
+        watch.close()
+        stream.exit_watch = None
+
     def _look_at_leaders(self) -> None:
         """Which commands' leaders have exited, seen without reaping them;
         a command that has, with both its outputs at their end, is done."""
         for stream in list(self._streams.values()):
-            if stream.exit_code is None:
+            if stream.exit_code is None and stream.exit_watch is None:
                 stream.exit_code = _leader_exit(stream.command.pid)
             if stream.exit_code is not None and not stream.outputs:
                 self._step(stream, self._finish)
@@ -932,6 +971,29 @@ def _leader_exit(pid: int) -> int | None:
     if info is None:
         return None
     return info.si_status if info.si_code == os.CLD_EXITED else 128 + info.si_status
+
+
+def _watch_exit(pid: int) -> _ExitWatch | None:
+    """None where there is no pidfd to be had: the reactor looks every
+    `TICK_S` instead."""
+    try:
+        return _ExitWatch(pid)
+    except (AttributeError, OSError):  # not Linux; an old kernel, or no fd left
+        return None
+
+
+def _kept_argv(argv: list[str]) -> list[str]:
+    """What a log row keeps of *argv*: all of it, or its first
+    `_ROW_ARGV_MAX` characters with an ellipsis where it was cut."""
+    kept: list[str] = []
+    room = _ROW_ARGV_MAX
+    for arg in argv:
+        if room <= 0:
+            kept.append("\u2026")
+            break
+        kept.append(arg if len(arg) <= room else arg[:room] + "\u2026")
+        room -= len(arg) + 1
+    return kept
 
 
 def _exit_status(returncode: int) -> int:

@@ -355,6 +355,52 @@ def test_the_retry_stops_when_nothing_needs_it(world, stop):
     assert len(world.link.opens) == tries
 
 
+def test_an_open_that_raises_costs_neither_the_offer_nor_the_retry(world):
+    """Whatever the link throws, in the open or in what is asked right after
+    it, the offer goes out, the retry is owed and no other command ends."""
+    pid = world.start("sleep", world.nap())
+    real = world.link.open_reach
+
+    def fails():
+        raise RuntimeError("no")
+
+    world.link.open_reach = fails
+    world.client.set_session(8, "other", exec_=True)
+    world.settle()
+    assert [m["pty"] for m in world.link.primary] == [PTY, 8]
+    time.sleep(0.2)  # the retry comes due, and raises too
+    world.settle()
+    assert process_state(pid) not in (None, "Z")
+    world.link.open_reach = real
+    world.link.reach_open = False
+    opens = len(world.link.opens)
+    assert wait_for(lambda: len(world.link.opens) > opens and world.link.reach_open)
+
+
+def test_a_state_read_that_raises_costs_nothing_but_the_stamp(world):
+    class Raises(FakeLink):
+        broken = False
+
+        @property
+        def reach_open(self):
+            if self.broken and threading.current_thread().name == "collins-reach":
+                raise AttributeError("closed meanwhile")
+            return self._open
+
+        @reach_open.setter
+        def reach_open(self, value):
+            self._open = value
+
+    world.link = Raises()
+    world.build()
+    world.link.open_reach = lambda: True
+    world.link.broken = True
+    world.client.set_session(PTY, "s", exec_=True)
+    world.settle()
+    assert [m["exec"] for m in world.link.primary] == [True]
+    assert world.client._opened_at is None
+
+
 def gaps(link):
     return [b - a for a, b in itertools.pairwise(link.opens)]
 
@@ -566,6 +612,45 @@ def test_a_command_a_signal_ended_exits_128_and_its_number(world):
     world.start("sh", "-c", "kill -TERM $$")
     assert world.closed() == ("exit", 128 + signal.SIGTERM)
     assert world.client.commands(PTY)[0]["code"] == 128 + signal.SIGTERM
+
+
+@pytest.mark.parametrize("fails", [OSError("no pidfd"), None])
+def test_a_leaders_exit_is_seen_with_a_pidfd_or_without(world, fails):
+    """Without one the reactor looks every tick; with one it sleeps for as
+    long as the command says nothing."""
+    if fails is not None:
+        def refuse(_pid):
+            raise fails
+
+        world.monkeypatch.setattr(reachclient.os, "pidfd_open", refuse, raising=False)
+    elif not hasattr(os, "pidfd_open"):
+        pytest.skip("no pidfd here")
+    turns = []
+    patience = world.client._patience
+    world.client._patience = lambda: turns.append(1) or patience()
+    pid = world.start("sh", "-c", "read line; exit 6")
+    world.settle()
+    turns.clear()
+    time.sleep(0.5)
+    assert len(turns) == 0 if fails is None else len(turns) >= 3
+    world.feed(b"\n")
+    assert world.closed() == ("exit", 6)
+    assert gone(pid)
+
+
+def test_a_command_leaves_no_descriptor_behind(world):
+    world.allow()
+    world.open("true")
+    assert world.closed() == ("exit", 0)
+    world.settle()
+    before = len(os.listdir("/proc/self/fd"))
+    for stream in range(2, 8):
+        world.open("true", stream=stream)
+        assert world.closed(stream) == ("exit", 0)
+        world.start("sleep", world.nap(), stream=stream + 100)
+        world.close(stream + 100)
+    world.settle()
+    assert wait_for(lambda: len(os.listdir("/proc/self/fd")) <= before)
 
 
 def test_a_half_close_ends_the_commands_input(world):
@@ -866,6 +951,22 @@ def test_the_log_has_a_row_from_the_start_and_its_code_at_the_end(world):
     world.start("sleep", world.nap(), stream=2)
     world.close(2)
     assert wait_for(lambda: world.client.commands(PTY)[1]["code"] == 128 + signal.SIGHUP)
+
+
+def test_a_row_keeps_part_of_a_long_argv(world):
+    world.allow()
+    long = ["true", "x" * 5000, "y" * 5000]
+    world.open(*long)
+    assert world.closed() == ("exit", 0)
+    world.open("true", *[""] * 5000, stream=2)
+    assert world.closed(2) == ("exit", 0)
+    first, second = (row["argv"] for row in world.client.commands(PTY))
+    assert first[0] == "true" and first[1].startswith("xxx") and first[1].endswith("\u2026")
+    assert first[2:] == ["\u2026"]
+    for argv in (first, second):
+        assert all(isinstance(arg, str) for arg in argv)
+        assert sum(len(arg) + 1 for arg in argv) <= reachclient._ROW_ARGV_MAX + 10
+    assert second[-1] == "\u2026"
 
 
 def test_the_log_keeps_fifty(world):

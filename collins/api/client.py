@@ -32,7 +32,9 @@ link closed or reconnected closes its own socket.
 
 The connections are driven by one **daemon thread** running its own
 `GLib.MainContext` (libsoup's objects live there and are only touched
-there: every send is posted to it). What arrives is handed to the main
+there: every send is posted to it. The one exception is `_Channel.open`,
+which reads a connection's state from any thread: a snapshot, true as it
+was asked, which the posted send checks again). What arrives is handed to the main
 loop through one ordered landing queue, drained at `PRIORITY_DEFAULT`
 (CI's Xvfb starves the idle priority), so events, output frames and the
 replies of `send` reach the mirrors and the terminals in the order the
@@ -168,7 +170,8 @@ class _Channel:
 
     @property
     def open(self) -> bool:
-        return self.ws is not None and self.ws.get_state() == Soup.WebsocketState.OPEN
+        ws = self.ws  # read once: another thread's close may clear it meanwhile
+        return ws is not None and ws.get_state() == Soup.WebsocketState.OPEN
 
 
 class SocketLink(apilink.Link):
