@@ -111,7 +111,9 @@ sockets (no threads); per connection strictly read → reply → read, so a peer
 that stops reading stalls only itself. (`listen_on(path)`, the bind with
 its stale-file and path-length rules, and `peer_pid(connection)` are the
 module's functions, shared with the client reach socket,
-`service/reachserver.py`.) Every frame is untrusted: a malformed
+`service/reachserver.py`, `sock/reach.sock` beside this one. That one
+also bounds its connections and pins its peer with a pidfd, which this
+one does not.) Every frame is untrusted: a malformed
 hello or broken framing disconnects the peer, and the pid that authorizes
 the connection is **`SO_PEERCRED`, never the declared one** — the declared
 pid only has to be shaped like a pid. It used to have to match; a shim

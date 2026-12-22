@@ -25,7 +25,7 @@ from gi.repository import GLib
 from collins import mcptools
 from collins.api import protocol
 from collins.service import core as core_mod
-from collins.service import reach
+from collins.service import reach, reachserver
 from collins.service.core import ServiceCore
 
 CAT = "/bin/cat"
@@ -77,6 +77,15 @@ def fake_cli(monkeypatch):
     monkeypatch.setenv("PATH", os.pathsep.join([directory, *rest]))
     yield path
     shutil.rmtree(directory, ignore_errors=True)
+
+
+REAL_PINS_CALLERS = reachserver.pins_callers
+
+
+@pytest.fixture(autouse=True)
+def a_kernel_that_pins(monkeypatch):
+    """Commands allowed whatever kernel the suite runs on (D26)."""
+    monkeypatch.setattr(reachserver, "pins_callers", lambda: True)
 
 
 class Served:
@@ -782,6 +791,14 @@ def reach_socket(served, monkeypatch):
     assert served.core.start_reach(APP) is True
     path = mcptools.reach_socket_path(APP)
     assert os.path.exists(path)
+    assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+    if not REAL_PINS_CALLERS():  # an older kernel's callers here are alive: pin them by number
+
+        def peer(connection):
+            pid = reachserver.mcpserver.peer_pid(connection)
+            return pid, os.pidfd_open(pid)
+
+        served.core.reach_server._peer_of = peer
     yield path
     if served.core.reach_server is not None:
         served.core.reach_server.stop()
@@ -876,6 +893,32 @@ def test_a_socket_that_cannot_be_bound_costs_nothing_else(served, monkeypatch, t
     pty = served.agent(client)
     assert client.ends.of("reach", pty)
     served.core._stop_services()
+
+
+def test_a_kernel_that_cannot_pin_serves_no_commands(served, monkeypatch, tmp_path, caplog):
+    """D26: no hello lists `reach-exec`, no socket is bound, and a command
+    asked for all the same is refused, whatever the setting says."""
+    from collins.api.server import ApiServer
+
+    core = served.core
+    api = ApiServer(core, str(tmp_path / "api.sock"))
+    assert core.reach_exec_allowed() is True and protocol.CAP_REACH_EXEC in api._caps()
+    monkeypatch.setattr(reachserver, "pins_callers", lambda: False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    core.start_tools()
+    assert core.reach_exec_allowed() is False and served.settings.get("reach_exec", True) is True
+    with caplog.at_level("WARNING", logger="collins.service.core"):
+        assert core.start_reach(APP) is False
+    assert [entry.levelname for entry in caplog.records] == ["WARNING"] and "Linux 6.5" in caplog.text
+    assert core.reach_server is None and not os.path.exists(mcptools.reach_socket_path(APP))
+    caps = api._caps()
+    assert protocol.CAP_REACH in caps and protocol.CAP_REACH_EXEC not in caps
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty, routes=[], exec_=True)
+    end = reach.BufferEnd()
+    core.reach.open_exec(pty, ["true"], end)
+    assert end.reason == "disabled" and opens(client) == []
 
 
 # ---- whose program it is (client-reach §3.5.4, "The caller") -------------------------
@@ -1074,6 +1117,7 @@ os.rename(said + ".new", said)
 """
 
 
+@pytest.mark.skipif(not REAL_PINS_CALLERS(), reason="this kernel has no SO_PEERPIDFD")
 def test_a_real_caller_is_pinned(served, asking, reach_socket, monkeypatch, tmp_path):
     client, pty, ask, said = asking
     server = served.core.reach_server

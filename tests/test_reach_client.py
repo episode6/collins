@@ -1040,6 +1040,11 @@ class Live:
         (programs / "claude").write_text("#!/bin/sh\nexec cat\n")
         (programs / "claude").chmod(0o755)
         self.service.env["PATH"] = f"{programs}:{self.service.env['PATH']}"
+        # Commands allowed whatever kernel the suite runs on: said in the
+        # service's own process, where the e2e checks' stubs are loaded.
+        stub = tmp_path / "pins.py"
+        stub.write_text("from collins.service import reachserver\nreachserver.pins_callers = lambda: True\n")
+        self.service.env["COLLINS_E2E_STUBS"] = str(stub)
         self.service.start()
         self.lost = []
         self.link = SocketLink(

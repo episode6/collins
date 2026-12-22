@@ -25,6 +25,12 @@ from collins.service.core import ServiceCore  # noqa: E402
 CAT = "/bin/cat"
 
 
+@pytest.fixture(autouse=True)
+def a_kernel_that_pins(monkeypatch):
+    """`reach-exec` listed whatever kernel the suite runs on."""
+    monkeypatch.setattr("collins.service.reachserver.pins_callers", lambda: True)
+
+
 def pump(seconds=0.5, until=None):
     ctx = GLib.MainContext.default()
     deadline = time.monotonic() + seconds

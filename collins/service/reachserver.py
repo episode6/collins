@@ -1,8 +1,10 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 """The socket a program of a session asks for a client's help on.
 
-`ReachServer` listens on `mcptools.reach_socket_path` (0600, in the 0700
-runtime directory) and turns a connection into the session's end of a
+`ReachServer` listens on `mcptools.reach_socket_path` (0600, in a 0700
+directory of its own, which a sandboxed session's box is given whole and
+read-only: the next service's socket then shows in a box that outlived this
+one) and turns a connection into the session's end of a
 client reach stream (`reach.LocalEnd`): the relay (`reach.ReachRelay`)
 joins it to a command the serving client runs. Gio for the listening
 socket, GLib fd watches for the connections; everything runs on the main
@@ -24,7 +26,18 @@ caller chooses when its first line comes and may be gone by then, its pid
 another program's in another session's tree. So the pid is looked up first
 and the pidfd asked after it: a process still alive then held its pid all
 through the lookup. One that has exited, or that no pidfd could be had for,
-is refused as no session's.
+is refused as no session's. A kernel that hands out no such pidfd (before
+Linux 6.5) cannot tell one caller from the next holder of its pid, so there
+the service serves no command and never starts this server (`pins_callers`).
+
+**How many**: a connection is held from its accept to its close, at most
+`CONNECTIONS_MAX` at once, since every sandboxed session can open them. A
+new one that finds the house full takes the place of the connection that
+has been silent (its first line not in) the longest, else of the one that
+has been closing the longest; when every one held is a stream, it is
+answered `{"ok":false,"reason":"limit"}` and closed. The oldest goes rather
+than the newest, so that a program opening connections and saying nothing
+keeps nobody out, and a stream is never dropped for room.
 
 **After the answer** `{"ok":true}` the connection carries records both
 ways: a type byte, the payload's length as a big-endian u32, the payload
@@ -37,10 +50,12 @@ ways: a type byte, the payload's length as a big-endian u32, the payload
     4  exit           service -> session, one byte: the exit status
 
 A record of a type the service does not take, one too long, and one after
-the end of stdin end the connection. So does the peer closing its side:
-the program that asked was interrupted, and its command ends with it. That
-is noticed whether or not the connection is being read (a full window
-pauses it, and it is not read before the client's answer).
+the end of stdin end the connection. So does the peer closing it: the
+program that asked was interrupted, and its command ends with it. That is
+noticed whether or not the connection is being read (a full window pauses
+it, and it is not read before the client's answer). A peer that shuts down
+its writing side alone ends the connection too, but is noticed only while
+the connection is being read: stdin ends with record 3 and by nothing else.
 
 **How it ends** is `reach.LocalEnd.close`'s rule. After a clean end
 (`reach.CLEAN_CLOSES`) what is queued is written, then the exit record,
@@ -55,7 +70,7 @@ the pty, a command's `argv[0]` and the verdict.
 
 from __future__ import annotations
 
-import errno
+import functools
 import json
 import logging
 import os
@@ -90,9 +105,15 @@ NO_STATUS = 255
 # reasons are `reach.REFUSALS`.)
 REFUSED_ERROR = "error"
 REFUSED_SESSION = "session"
+REFUSED_LIMIT = "limit"
+
+# How many connections are held at once, over all callers: whose one is, is
+# known only once its line is in.
+CONNECTIONS_MAX = 128
 
 # Linux 6.5's option for a pidfd of the process that connected (Python's
-# `socket` has no name for it).
+# `socket` has no name for it). The number is asm-generic's: x86, arm, riscv
+# and the rest. parisc and sparc have others, and nothing is built for them.
 SO_PEERPIDFD = 77
 
 _READ = 64 * 1024
@@ -107,25 +128,45 @@ def _line(record: dict) -> bytes:
     return json.dumps(record, separators=(",", ":")).encode("utf-8") + b"\n"
 
 
+def _peer_pidfd(sock: socket.socket) -> int:
+    """A pidfd (close-on-exec, the caller's to close) of the process that
+    connected *sock*'s other end; OSError when the kernel gives none."""
+    pidfd = sock.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD)
+    os.set_inheritable(pidfd, False)
+    return pidfd
+
+
+@functools.cache
+def pins_callers() -> bool:
+    """Whether this kernel can say which process connected in a way a
+    recycled pid cannot fake (`SO_PEERPIDFD`, Linux 6.5): asked once, of a
+    socket pair of our own. Where it can't, no command is served
+    (`ServiceCore.reach_exec_allowed`)."""
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        try:
+            os.close(_peer_pidfd(ours))
+        except OSError:
+            return False
+    return True
+
+
 def peer_of(connection: Gio.SocketConnection) -> tuple[int | None, int | None]:
     """The process at the other end of *connection*, just accepted: its pid
     by the kernel's word, and a pidfd that is that process's and nobody
-    else's, the caller's to close. Either is None when it can't be had."""
+    else's, the caller's to close. Either is None when it can't be had.
+
+    There is no second way to the pidfd: `os.pidfd_open` of the pid would
+    pin whoever holds the number by now, which is what the pidfd is for
+    telling apart."""
     pid = mcpserver.peer_pid(connection)
     if pid is None or pid <= 0:
         return None, None
     try:
         with socket.socket(fileno=os.dup(connection.get_socket().get_fd())) as sock:
-            pidfd = sock.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD)
-    except OSError as exc:
-        if exc.errno != errno.ENOPROTOOPT:
-            return pid, None  # the kernel's word is that it is gone
-        try:
-            pidfd = os.pidfd_open(pid)
-        except (OSError, AttributeError):
-            return pid, None
-    os.set_inheritable(pidfd, False)
-    return pid, pidfd
+            return pid, _peer_pidfd(sock)
+    except OSError:
+        return pid, None
 
 
 class _Peer:
@@ -175,7 +216,10 @@ class _Wire:
         self._out: deque[list] = deque()
         self.queued = 0
         self.closed = False
-        self._finishing = False
+        # What it is to `ReachServer._make_room`: silent until its first
+        # line is in, then a stream, then finishing.
+        self.silent = True
+        self.finishing = False
         self._reading = False
         self._watch = 0
         self._watched: GLib.IOCondition | None = None
@@ -188,7 +232,7 @@ class _Wire:
 
     def write(self, head: bytes, payload: bytes = b"") -> None:
         """Queue *head* and *payload*; only the payload counts in `queued`."""
-        if self.closed or self._finishing:
+        if self.closed or self.finishing:
             return
         self._out.append([memoryview(head + payload), len(payload)])
         self.queued += len(payload)
@@ -197,9 +241,9 @@ class _Wire:
     def finish(self) -> None:
         """Close once everything queued is written, or once the peer has
         taken none of it for `WRITE_S`. Nothing is read or said any more."""
-        if self.closed or self._finishing:
+        if self.closed or self.finishing:
             return
-        self._finishing = True
+        self.finishing = True
         self._reading = False
         self.on_read = self.on_gone = self.on_drained = None
         if not self._out:
@@ -275,7 +319,7 @@ class _Wire:
             entry[1] = left
             if not entry[0]:
                 self._out.popleft()
-        if self._finishing:
+        if self.finishing:
             if not self._out:
                 self.drop()
             elif moved:
@@ -524,7 +568,7 @@ class ReachServer:
         self._find_pty = find_pty
         self._peer_of = peer
         self._service: Gio.SocketService | None = None
-        self._wires: set[_Wire] = set()
+        self._wires: dict[_Wire, None] = {}  # every one held, in accept order
 
     def start(self) -> None:
         """Bind the socket (`mcpserver.listen_on`), 0600, and start
@@ -562,6 +606,9 @@ class ReachServer:
         return True
 
     def _welcome(self, connection: Gio.SocketConnection) -> None:
+        if len(self._wires) >= CONNECTIONS_MAX and not self._make_room():
+            self._turn_away(connection)
+            return
         peer = _Peer(*self._peer_of(connection))
         try:
             # Its own descriptor, so that when it closes is decided here alone.
@@ -573,12 +620,38 @@ class ReachServer:
             connection.close(None)
 
         def closed(wire: _Wire) -> None:
-            self._wires.discard(wire)
+            self._wires.pop(wire, None)
             peer.close()
 
         wire = _Wire(sock, closed)
-        self._wires.add(wire)
+        self._wires[wire] = None
         _Greeting(wire, lambda line, rest: self._heard(wire, peer, line, rest))
+
+    def _make_room(self) -> bool:
+        """Close the connection held longest of the silent ones, else of the
+        closing ones. False when every one held is a stream."""
+        found = next((wire for wire in self._wires if wire.silent), None)
+        if found is None:
+            found = next((wire for wire in self._wires if wire.finishing), None)
+        if found is None:
+            return False
+        log.info("reach socket: %d connections held: one dropped for a new one", len(self._wires))
+        found.lose()
+        return True
+
+    @staticmethod
+    def _turn_away(connection: Gio.SocketConnection) -> None:
+        """Answer that there is no room, if the peer takes it at once, and
+        close: nothing of the connection is held."""
+        log.info("reach socket: every connection held is a stream: %s", REFUSED_LIMIT)
+        sock = connection.get_socket()
+        try:
+            sock.set_blocking(False)
+            sock.send(_line({"ok": False, "reason": REFUSED_LIMIT}), None)
+        except GLib.Error:
+            pass
+        finally:
+            connection.close(None)
 
     def _pty_of(self, peer: _Peer) -> int | None:
         """The agent pty *peer* acts for, asked once, when its first line is
@@ -590,6 +663,7 @@ class ReachServer:
         return pty_id if peer.alive() else None
 
     def _heard(self, wire: _Wire, peer: _Peer, line: bytes | None, rest: bytes) -> None:
+        wire.silent = False
         try:
             self._serve(wire, peer, line, rest)
         except Exception:  # noqa: BLE001 - the lookup failed: this caller's answer, no more

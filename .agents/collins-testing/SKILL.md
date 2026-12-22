@@ -287,7 +287,11 @@ act as that end, `debug_reach_forwarder(pty)` makes the pty `ready` with a
 forwarder that records the routes it is pushed, `debug_reach_routes` and
 `debug_reach_snapshot` read back; a program under a session's pty opens
 one too, by asking on `reach.sock`: `ASKER` in `tests/test_reach_core.py`,
-while `tests/test_reachserver.py` drives the socket's end on socketpairs;
+while `tests/test_reachserver.py` drives the socket's end on socketpairs.
+Commands need a kernel that can pin a caller (`reachserver.pins_callers`,
+Linux 6.5) and no test may depend on the host's: one that needs commands
+allowed patches it True (`Live` through a `COLLINS_E2E_STUBS` file, its
+service being a process of its own);
 the window's end,
 `reachclient`, is tested on a fake link with real processes and, `Live` in
 `tests/test_reach_client.py`, against a real service through them. A

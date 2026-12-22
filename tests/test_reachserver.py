@@ -17,7 +17,6 @@ import time
 import pytest
 from gi.repository import Gio, GLib
 
-from collins import mcptools
 from collins.api import protocol
 from collins.service import reach, reachserver
 
@@ -128,20 +127,28 @@ class Peer:
         return out
 
 
+def pinned(connection):
+    """`peer_of` on any kernel: the peers here are this process, alive."""
+    pid = reachserver.mcpserver.peer_pid(connection)
+    return pid, (os.pidfd_open(pid) if pid and pid > 0 else None)
+
+
 class World:
     def __init__(self, path):
         self.relay = Relay()
         self.owners = {os.getpid(): PTY}
         self.asked_for = []
-        self.server = reachserver.ReachServer(path, self.relay, self.find)
+        self.server = reachserver.ReachServer(path, self.relay, self.find, peer=pinned)
         self.peers = []
 
     def find(self, pid):
         self.asked_for.append(pid)
         return self.owners.get(pid)
 
-    def connect(self, sndbuf=None):
+    def connect(self, sndbuf=None, early=b""):
+        """*early* is what the program wrote before it was accepted."""
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        ours.sendall(early)
         if sndbuf:
             theirs.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, sndbuf)
         connection = Gio.Socket.new_from_fd(theirs.detach()).connection_factory_create_connection()
@@ -173,7 +180,7 @@ def world(tmp_path):
     for peer in world.peers:
         peer.sock.close()
     pump(seconds=0.02)
-    assert world.server._wires == set()
+    assert not world.server._wires
 
 
 # ---- the first line ---------------------------------------------------------
@@ -365,6 +372,7 @@ def _connection(sock):
     return Gio.Socket.new_from_fd(sock.detach()).connection_factory_create_connection()
 
 
+@pytest.mark.skipif(not reachserver.pins_callers(), reason="this kernel has no SO_PEERPIDFD")
 def test_peer_of_names_and_pins_the_process_that_connected():
     ours, theirs = socket.socketpair()
     connection = _connection(theirs)
@@ -380,30 +388,43 @@ def test_peer_of_names_and_pins_the_process_that_connected():
         ours.close()
 
 
-def test_peer_of_opens_the_pidfd_itself_only_where_the_kernel_has_no_option(monkeypatch):
-    """Without the option the pid is opened at once; any other failure says
-    the process is gone, and its pid may be somebody else's by now."""
-    opened = []
-    monkeypatch.setattr(os, "pidfd_open", lambda pid: opened.append(pid) or os.open("/dev/null", os.O_RDONLY))
-    failure = {}
+@pytest.fixture
+def no_option(monkeypatch):
+    """A kernel that answers the pidfd's option with `state["errno"]`; what
+    was asked is in `state["asked"]`."""
+    state = {"errno": errno.ENOPROTOOPT, "asked": 0}
 
     class Sock(socket.socket):
         def getsockopt(self, level, option, *size):
             if option == reachserver.SO_PEERPIDFD:
-                raise OSError(failure["errno"], "no")
+                state["asked"] += 1
+                raise OSError(state["errno"], "no")
             return super().getsockopt(level, option, *size)
 
     monkeypatch.setattr(reachserver.socket, "socket", Sock)
-    cases = ((errno.ESRCH, []), (errno.EINVAL, []), (errno.ENOPROTOOPT, [os.getpid()]))
-    for failure["errno"], wanted in cases:
+    reachserver.pins_callers.cache_clear()
+    yield state
+    reachserver.pins_callers.cache_clear()
+
+
+def test_no_pidfd_is_no_session_whatever_the_reason(no_option, monkeypatch):
+    """The pid alone may be another program's by the time it is read: it is
+    never pinned by its number."""
+    opened = []
+    monkeypatch.setattr(os, "pidfd_open", opened.append, raising=False)
+    for no_option["errno"] in (errno.ENOPROTOOPT, errno.ESRCH, errno.EMFILE):
         ours, theirs = socket.socketpair()
         connection = _connection(theirs)
-        pid, pidfd = reachserver.peer_of(connection)
-        assert pid == os.getpid() and opened == wanted and (pidfd is None) == (not wanted)
-        if pidfd is not None:
-            os.close(pidfd)
+        assert reachserver.peer_of(connection) == (os.getpid(), None)
         connection.close(None)
         ours.close()
+    assert no_option["asked"] == 3 and opened == []
+
+
+def test_pins_callers_asks_once(no_option):
+    assert reachserver.pins_callers() is False
+    assert reachserver.pins_callers() is False
+    assert no_option["asked"] == 1
 
 
 @pytest.mark.parametrize(
@@ -658,7 +679,7 @@ def test_an_exit_with_no_status_is_255(world, code):
 def test_any_other_reason_closes_at_once_with_no_status(world, reason):
     peer, end, data = held(world)
     end.close(reason, 3)
-    assert end.queued == 0 and world.server._wires == set()  # closed inside the call
+    assert end.queued == 0 and not world.server._wires  # closed inside the call
     raw = peer.rest()
     assert len(raw) < len(data)
     # What did arrive is output cut short, never followed by a status.
@@ -699,6 +720,94 @@ def test_a_peer_that_goes_during_the_flush_ends_it(world):
     peer.sock.close()
     pump(lambda: not world.server._wires)
     assert world.relay.heard == []
+
+
+# ---- how many are held -------------------------------------------------------------
+
+
+@pytest.fixture
+def full(world, monkeypatch):
+    """A house of three; each connection's pidfd is a `Pin`, in the order
+    they were asked for: `world.pins`."""
+    monkeypatch.setattr(reachserver, "CONNECTIONS_MAX", 3)
+    world.pins = []
+
+    def peer(_connection):
+        world.pins.append(Pin())
+        return os.getpid(), world.pins[-1].fd
+
+    world.server._peer_of = peer
+    yield world
+    for pin in world.pins:
+        pin.done()
+
+
+def test_a_full_house_drops_its_longest_silent_connection(full):
+    silent = [full.connect() for _ in range(3)]
+    silent[1].send(b'{"v":1,')  # said something, and not yet a line
+    fourth = full.ask(ASK)
+    assert silent[0].rest() == b""  # nothing written
+    assert full.pins[0].closed
+    pump(lambda: full.relay.asked)
+    full.relay.end.accept()
+    assert fourth.read(len(OK)) == OK
+    assert len(full.server._wires) == 3 and not full.pins[1].closed and not full.pins[2].closed
+    # The two that stand are still served.
+    silent[1].send(b'"op":"exec","argv":["true"]}\n')
+    pump(lambda: len(full.relay.asked) == 2)
+    pump(seconds=0.02)
+    assert not silent[2].ended and full.relay.heard == []
+
+
+def test_a_closing_connection_goes_when_none_is_silent(full):
+    (one, first), (two, second) = full.command("one"), full.command("two")
+    slow, closing, _data = held(full)
+    closing.close("exit", 0)
+    pump(seconds=0.02)
+    assert len(full.server._wires) == 3
+    full.command("three")  # taken, and served
+    assert len(full.server._wires) == 3
+    got = slow.rest()  # cut short: what had gone out, and no status
+    assert len(got) < 200_000
+    assert full.relay.said("closed") == []  # the streams hear nothing of it
+    first.write(b"still")
+    second.write(b"here")
+    assert one.read(10) == record(1, b"still") and two.read(9) == record(1, b"here")
+
+
+def test_a_full_house_of_streams_refuses_the_newcomer(full):
+    streams = [full.command(f"s{n}") for n in range(3)]
+    asked = len(full.relay.asked)
+    # The answer is there for one that has said nothing, and for one whose
+    # request was written before it was accepted, which is never read.
+    for early in (b"", json.dumps(ASK).encode() + b"\n"):
+        assert full.connect(early=early).rest() == refused("limit")
+    assert len(full.pins) == 3 and len(full.relay.asked) == asked and len(full.server._wires) == 3
+    # One that is asked for and not answered yet is a stream too, and each
+    # goes on carrying its records.
+    for peer, end in streams:
+        end.write(b"out")
+        assert peer.read(8) == record(1, b"out")
+        peer.send(record(0, b"in"))
+    pump(lambda: len(full.relay.said("data")) == 3)
+    assert full.relay.said("closed") == []
+
+
+def test_a_stream_not_answered_yet_is_never_dropped_for_room(full):
+    for n in range(3):
+        full.ask(ASK)
+        pump(lambda n=n: len(full.relay.asked) == n + 1)
+    assert full.connect().rest() == refused("limit")
+    assert full.relay.heard == [] and len(full.relay.asked) == 3
+
+
+def test_room_comes_back(full):
+    streams = [full.command(f"s{n}") for n in range(3)]
+    assert full.connect().rest() == refused("limit")
+    peer, end = streams[1]
+    end.close("exit", 0)
+    assert peer.rest() == record(4, b"\0")
+    full.command("again")
 
 
 # ---- the log ------------------------------------------------------------------
@@ -759,9 +868,3 @@ def test_a_socket_another_service_answers_on_is_left_to_it(world, tmp_path):
         other.start()
     other.stop()
     assert (tmp_path / "reach.sock").exists()
-
-
-def test_the_path_is_beside_the_mcp_socket():
-    path = mcptools.reach_socket_path("com.example.App")
-    assert os.path.basename(path) == "reach.sock"
-    assert os.path.dirname(path) == os.path.dirname(mcptools.socket_path("com.example.App"))

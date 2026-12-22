@@ -2393,7 +2393,11 @@ class ServiceCore:
     def start_reach(self, app_id: str) -> bool:
         """The socket a program of a session asks for a client's help on
         (`reachserver.ReachServer`, over `self.reach`). False when it can't
-        be bound: logged, and the service and every session run without it."""
+        be bound, or when this kernel can't pin a caller (`pins_callers`):
+        logged, and the service and every session run without it."""
+        if not reachserver.pins_callers():
+            log.warning("commands on clients need Linux 6.5 or later on this machine: none are served")
+            return False
         server = reachserver.ReachServer(
             mcptools.reach_socket_path(app_id), relay=self.reach, find_pty=self._reach_caller
         )
@@ -2966,10 +2970,11 @@ class ServiceCore:
     # -- client reach (the `reach` family)
 
     def reach_exec_allowed(self) -> bool:
-        """The service owner's switch for commands on clients (the
-        `reach_exec` setting): read at each hello, for `reach-exec` in the
-        caps, and by the relay at each command."""
-        return self._get_setting("reach_exec") is not False
+        """Whether this service runs commands on clients: the owner's switch
+        (the `reach_exec` setting) and a kernel that can say who is asking
+        (`reachserver.pins_callers`). Read at each hello, for `reach-exec`
+        in the caps, and by the relay at each command."""
+        return self._get_setting("reach_exec") is not False and reachserver.pins_callers()
 
     def reach_status(self) -> str:
         """`service.status`'s `reach`: "available", or why a session cannot
