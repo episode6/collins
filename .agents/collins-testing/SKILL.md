@@ -285,8 +285,10 @@ session's end saw (its `reason` is a refusal's or a close's),
 `debug_reach_write` / `_eof` / `_close` / `_queued`
 act as that end, `debug_reach_forwarder(pty)` makes the pty `ready` with a
 forwarder that records the routes it is pushed, `debug_reach_routes` and
-`debug_reach_snapshot` read back; until the forwarder and the helper
-exist these are the only way a stream opens; the window's end,
+`debug_reach_snapshot` read back; a program under a session's pty opens
+one too, by asking on `reach.sock`: `ASKER` in `tests/test_reach_core.py`,
+while `tests/test_reachserver.py` drives the socket's end on socketpairs;
+the window's end,
 `reachclient`, is tested on a fake link with real processes and, `Live` in
 `tests/test_reach_client.py`, against a real service through them. A
 `sleep` a test there starts lasts a number of seconds nothing else uses,

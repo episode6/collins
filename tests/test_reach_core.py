@@ -2,12 +2,17 @@
 """Client reach as the service core wires it (collins.service.core over
 collins.service.reach), against real ptys through the loopback: the attach
 that sends the `reach` event, the offers, a stream opened through the debug
-API (nothing else opens one yet), and every edge the pty table tells the
-relay of: a detach, a client going, a pty's exit, the role moving, the
-service stopping. The relay's own logic is `tests/test_reach_relay.py`'s."""
+API, and every edge the pty table tells the relay of: a detach, a client
+going, a pty's exit, the role moving, the service stopping; and the socket a
+session's programs ask on (`start_reach`), with a real caller. The relay's
+own logic is `tests/test_reach_relay.py`'s, the socket's
+`tests/test_reachserver.py`'s."""
 
+import json
 import os
 import shutil
+import socket
+import sys
 import tempfile
 import time
 
@@ -15,6 +20,7 @@ import inproc as loopback
 import pytest
 from gi.repository import GLib
 
+from collins import mcptools
 from collins.api import protocol
 from collins.service import core as core_mod
 from collins.service import reach
@@ -734,3 +740,137 @@ def test_the_switch_written_by_a_client_ends_the_commands_that_run(app_state, pr
     finally:
         server.shutdown()
         pump(0.3)
+
+
+# ---- the reach socket (start_reach) ------------------------------------------------
+
+APP = "com.example.Reach"
+# A program under the session's shell: it asks once *go* is there, keeps its
+# input open, and leaves what the socket said in *said*.
+ASKER = """
+import json, os, socket, sys, time
+path, go, said = sys.argv[1:4]
+while not os.path.exists(go):
+    time.sleep(0.01)
+s = socket.socket(socket.AF_UNIX)
+s.connect(path)
+s.sendall(json.dumps({"v": 1, "op": "exec", "argv": ["uname", "-a"]}).encode() + b"\\n")
+got = b""
+while True:
+    try:
+        data = s.recv(65536)
+    except ConnectionResetError:
+        data = b""
+    if not data:
+        break
+    got += data
+with open(said + ".new", "wb") as fh:
+    fh.write(got)
+os.rename(said + ".new", said)
+"""
+
+
+@pytest.fixture
+def reach_socket(served, monkeypatch):
+    """The served core with its tools and its socket up, on a runtime
+    directory short enough for one."""
+    runtime = tempfile.mkdtemp(prefix="r-")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", runtime)
+    served.core.start_tools()
+    assert served.core.start_reach(APP) is True
+    path = mcptools.reach_socket_path(APP)
+    assert os.path.exists(path)
+    yield path
+    if served.core.reach_server is not None:
+        served.core.reach_server.stop()
+    shutil.rmtree(runtime, ignore_errors=True)
+
+
+@pytest.fixture
+def asking(served, reach_socket, monkeypatch, tmp_path):
+    """A session with an `ASKER` two processes under its pty, its client
+    serving commands: (client, pty, let it ask, what it was told)."""
+    (tmp_path / "asker.py").write_text(ASKER)
+    go, said = tmp_path / "go", tmp_path / "said"
+    shell = tmp_path / "shell"
+    asker = f"{sys.executable} {tmp_path}/asker.py {reach_socket} {go} {said}"
+    shell.write_text(f"#!/bin/sh\nsh -c '{asker}; true'\nexec cat\n")
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty, routes=[], exec_=True)
+    return client, pty, go.touch, said
+
+
+def test_a_program_of_the_session_runs_a_command_on_its_client(served, asking):
+    client, pty, ask, said = asking
+    ask()
+    assert pump(10, lambda: opens(client))
+    assert opens(client) == [
+        {"t": "reach.open", "stream": 1, "pty": pty, "kind": "exec", "argv": ["uname", "-a"]}
+    ]
+    client.send_event({"t": "reach.result", "stream": 1, "ok": True})
+    client.reach_frame(1, 0, b"Linux")
+    client.reach_frame(1, protocol.FLAG_REACH_ERR, b"hm")
+    client.send_event({"t": "reach.close", "stream": 1, "reason": "exit", "code": 5})
+    assert pump(10, said.exists)
+    assert said.read_bytes() == b'{"ok":true}\n\x01\0\0\0\x05Linux\x02\0\0\0\x02hm\x04\0\0\0\x01\x05'
+
+
+def test_a_program_of_no_session_is_refused(served, reach_socket):
+    """This process: not under any pty of the service's, though a session
+    of its own user has a client serving commands."""
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty, routes=[], exec_=True)
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(reach_socket)
+        sock.sendall(json.dumps({"v": 1, "op": "exec", "argv": ["true"], "pty": pty}).encode() + b"\n")
+        sock.setblocking(False)
+        got = []
+
+        def answered():
+            try:
+                got.append(sock.recv(4096))
+            except BlockingIOError:
+                return False
+            return True
+
+        assert pump(5, answered)
+    assert got == [b'{"ok":false,"reason":"session"}\n'] and opens(client) == []
+
+
+@pytest.mark.parametrize("stop", ["shutdown", "suspend"])
+def test_the_streams_end_before_the_socket_goes(served, asking, reach_socket, monkeypatch, stop):
+    client, _pty, ask, _said = asking
+    ask()
+    assert pump(10, lambda: opens(client))
+    client.send_event({"t": "reach.result", "stream": 1, "ok": True})
+    assert served.core.reach.stream_count() == 1
+    seen = []
+    server = served.core.reach_server
+    real = server.stop
+    monkeypatch.setattr(
+        server, "stop",
+        lambda: seen.append((served.core.reach.stream_count(), os.path.exists(reach_socket))) or real(),
+    )  # fmt: skip
+    getattr(served.core, stop)()
+    assert seen == [(0, True)]
+    assert not os.path.exists(reach_socket) and served.core.reach_server is None
+    served.core._stop_services()  # and a second stop finds nothing to do
+
+
+def test_a_socket_that_cannot_be_bound_costs_nothing_else(served, monkeypatch, tmp_path, caplog):
+    blocked = tmp_path / "file"
+    blocked.write_text("not a directory")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(blocked))
+    served.core.start_tools()
+    with caplog.at_level("ERROR", logger="collins.service.core"):
+        assert served.core.start_reach(APP) is False
+    assert "client reach socket unavailable" in caplog.text
+    assert served.core.reach_server is None
+    client = served.client("laptop")
+    pty = served.agent(client)
+    assert client.ends.of("reach", pty)
+    served.core._stop_services()

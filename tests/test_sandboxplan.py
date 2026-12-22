@@ -127,6 +127,21 @@ def test_the_runtime_dir_is_a_private_tmpfs_with_the_socket_on_top(home):
     assert (os.path.dirname(sock), os.path.dirname(sock)) not in _binds(plan, "--bind-try")
 
 
+def test_the_reach_socket_is_bound_beside_it_and_only_when_there(home):
+    mcp, sock = ("/run/user/1000/collins/app/" + name for name in ("mcp.sock", "reach.sock"))
+    plan = build_plan(_inputs(home, socket_file=mcp, reach_socket_file=sock))
+    # Read-write, on top of the runtime dir's tmpfs, and not required: the
+    # service may have none by the time bubblewrap runs.
+    assert _index(plan, "--tmpfs", "/run/user/1000") < _index(plan, "--bind-try", sock, sock)
+    assert (sock, sock) not in _binds(plan, "--bind")
+    for option in ("--bind", "--bind-try", "--ro-bind", "--ro-bind-try"):
+        assert os.path.dirname(sock) not in [src for src, _dest in _binds(plan, option)]
+    assert plan["inputs"]["reach_socket_file"] == sock
+    without = build_plan(_inputs(home, socket_file=mcp))
+    assert sock not in without["bwrap_args"] and without["inputs"]["reach_socket_file"] is None
+    assert (mcp, mcp) in _binds(without, "--bind")
+
+
 def test_workspace_chdir_proc_and_dev_close_the_plan(home):
     plan = build_plan(_inputs(home))
     args = plan["bwrap_args"]
@@ -1073,7 +1088,12 @@ def test_a_generated_app_id_builds_a_plan(monkeypatch, tmp_path, no_shared_tmp):
     open(config, "w").write("{}")
     inputs = sandboxplan.gather_inputs(str(ws), app_id, _State(), BOX)
     assert inputs.config_file == config
+    assert inputs.reach_socket_file is None  # the service has none
+    open(mcptools.reach_socket_path(app_id), "w").close()
+    inputs = sandboxplan.gather_inputs(str(ws), app_id, _State(), BOX)
+    assert inputs.reach_socket_file == mcptools.reach_socket_path(app_id)
     plan = build_plan(inputs)
+    assert (inputs.reach_socket_file, inputs.reach_socket_file) in _binds(plan, "--bind-try")
     assert (config, config) in _binds(plan, "--ro-bind-try")
     assert not any(src == os.path.dirname(config) for src, _d in _binds(plan, "--ro-bind-try"))
 

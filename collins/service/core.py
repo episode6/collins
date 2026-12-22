@@ -20,7 +20,8 @@ window and Preferences make as a `store.*` request, plus the CLI's folder
 trust (`trust.*`). PR-1.11 adds the rest, each in a module of its own
 the core routes to: the PR hub's events and every gh call
 (`prfeed`), the notification history (`notifications`), the session
-tools and the MCP socket (`tools`, `start_tools`, `start_mcp`; a
+tools and the MCP socket (`tools`, `start_tools`, `start_mcp`, and
+beside it the client reach socket, `reachserver`, `start_reach`; a
 UI-bound call is a `tool` event to the session's active client,
 `_tool_client`, answered by `tool-reply`), the Sandboxed chip's
 requests (`sandbox`, `start_sandbox`), the diffs' marks (`diffs`),
@@ -186,6 +187,7 @@ from . import (
     prfeed,
     ptyserver,
     reach,
+    reachserver,
     storefeed,
     termstream,
     tokenuse,
@@ -389,6 +391,9 @@ class ServiceCore:
             has_reach=self._reach_has_channel,
             exec_told=self._reach_exec_told,
         )
+        # The socket a session's programs ask for a stream on (start_reach;
+        # None until it is up, and for good when it can't be bound).
+        self.reach_server: reachserver.ReachServer | None = None
         self.jobs = jobs.JobRunner()
         # Git over the API (PR-2.1): every git.* request, the blob GET and
         # the watches, answered off the main loop.
@@ -2359,6 +2364,31 @@ class ServiceCore:
             service.stop()
             self.mcp_service = None
 
+    def start_reach(self, app_id: str) -> bool:
+        """The socket a program of a session asks for a client's help on
+        (`reachserver.ReachServer`, over `self.reach`). False when it can't
+        be bound: logged, and the service and every session run without it."""
+        server = reachserver.ReachServer(
+            mcptools.reach_socket_path(app_id), relay=self.reach, find_pty=self._reach_caller
+        )
+        try:
+            server.start()
+        except Exception:  # GLib.Error, OSError
+            log.exception("client reach socket unavailable")
+            return False
+        self.reach_server = server
+        return True
+
+    def _reach_caller(self, pid: int) -> int | None:
+        """The agent pty of the session the process *pid* acts for: the one
+        whose agent it descends from. A program anywhere else, a panel shell
+        included, is no session's here."""
+        session = self.tools.find(pid) if self.tools is not None else None
+        for pty_id, record in self.sessions.items():
+            if record.session is session and self._reach_pty(pty_id) is not None:
+                return pty_id
+        return None
+
     def start_sandbox(self, host=None, grants=None, sessions=None) -> None:
         """The Sandboxed chip's requests (service.sandbox) over the core's
         sandbox host, live grants and sessions (each a test's own lookup
@@ -2921,8 +2951,8 @@ class ServiceCore:
         be launched able to route to a client's network on this machine.
         The launch and its probe are not in this service yet, so it is
         never available: every session launches plainly, `reach.restart`
-        is refused, and the relay's streams are opened only by the debug
-        API."""
+        is refused, and the relay's only streams are commands
+        (`start_reach`) and the debug API's."""
         return REACH_UNAVAILABLE
 
     def _reach_tell(self, edge: str, *args) -> None:
@@ -3713,6 +3743,13 @@ class ServiceCore:
         # is nobody to tell): a kept session finds its client again
         # through the next service.
         self._reach_tell("stop_all", "gone")
+        # Then the socket they were asked for on: nothing opens another.
+        server, self.reach_server = self.reach_server, None
+        if server is not None:
+            try:
+                server.stop()
+            except Exception:
+                log.exception("stopping the client reach socket failed")
         self._reach_sinks.clear()
         self._debug_reach.clear()
         self._debug_reach_routes.clear()

@@ -4,7 +4,8 @@
 Split-service spec §3.10 and §3.20. The service is a plain Python program
 on the GLib main loop: it builds the `ServiceCore` over its own
 `AppState` (the state split's writer), starts the store, the tracker, the
-sandbox host, the session tools and their MCP socket, listens on the API
+sandbox host, the session tools and their MCP socket, the client reach
+socket (`ServiceCore.start_reach`), listens on the API
 socket (`api.server.ApiServer`), tells systemd it is ready and runs until
 `SIGTERM` or `SIGINT` (or a client's `service.restart`), when it ends every
 session the way *Stop sessions and quit* does (their ids recorded as
@@ -824,6 +825,7 @@ class Service:
         config = core.start_mcp(self.app_id)
         if config is not None:
             providers.MCP_CONFIG_PATH = config
+        core.start_reach(self.app_id)
         # Before the socket exists: whoever can find this service can stop it,
         # and a SIGTERM still at its default action would skip the stop
         # sequence and leave the socket and the proof behind. One that lands

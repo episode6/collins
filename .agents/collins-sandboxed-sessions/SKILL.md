@@ -59,7 +59,9 @@ Collins additions: the resolved `claude` binary's directory
 directory: for a generated app id that is the runtime dir, where the plan
 files live — every e2e instance runs on such an id), the socket *file*
 read-write (connect needs write on the inode; only the file, never its
-directory), the workspace and the enclosing repository's `.git` and
+directory), the client reach socket `reach.sock` the same way when the
+service has one (`Inputs.reach_socket_file`, a `--bind-try`: a box
+launched without it just has none), the workspace and the enclosing repository's `.git` and
 `.claude` (a linked worktree's common git dir too; for a launch narrowed
 to its worktree the workspace and `.claude` read-only and the worktree
 on top, below), grants, the two shares
