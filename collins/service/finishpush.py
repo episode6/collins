@@ -26,6 +26,11 @@ until it has stood not working for one whole delay (the
   background task's interim wake-up) would otherwise be missed. It moves no
   timer: the next check still comes, so a push is late by a delay per
   burst and never lost;
+- working for want of nothing but its open background tasks (the reason
+  ``"tasks"``: agents and shells its transcript says it has not heard back
+  from): looked at again like any work, but for `TASK_HOLD_CAP_S` at most.
+  A task whose end the transcript never says would hold the push for ever,
+  so an hour of tasks alone reads as quiet from then on;
 - a client subscribed: dropped. It sees the unread row, and a push is not
   sent late once it leaves.
 
@@ -37,6 +42,7 @@ it. The timers are injected and nothing here imports GLib.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +52,10 @@ log = logging.getLogger(__name__)
 # The least time between two looks at a session that is still working,
 # whatever the delay: each look reads /proc.
 RECHECK_S = 5.0
+# How long open background tasks alone hold a push.
+TASK_HOLD_CAP_S = 3600.0
+# The reason that cap is for (`tracking.ServiceActivity._working`).
+TASKS = "tasks"
 
 
 @dataclass
@@ -55,6 +65,7 @@ class _Owed:
     source: int | None = None  # the timer of its next check
     dirty: bool = False  # work was seen since the last check, or at it
     logged: set[str] = field(default_factory=set)  # the reasons a hold was logged for
+    tasks_since: float | None = None  # since when open tasks alone have held it
 
 
 class FinishPush:
@@ -74,6 +85,7 @@ class FinishPush:
         delay_s: Callable[[], float],
         timeout_add: Callable[..., int],
         source_remove: Callable[[int], Any],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._working = working
         self._send = send
@@ -81,6 +93,7 @@ class FinishPush:
         self._delay_s = delay_s
         self._timeout_add = timeout_add
         self._source_remove = source_remove
+        self._clock = clock
         self._owed: dict[str, _Owed] = {}
 
     def owe(self, session_id: str) -> None:
@@ -151,6 +164,17 @@ class FinishPush:
         except Exception:
             log.exception("finish push: %s could not be judged, taken as idle", session_id)
             reason = ""
+        if reason == TASKS:
+            now = self._clock()
+            if entry.tasks_since is None:
+                entry.tasks_since = now
+            if now - entry.tasks_since >= TASK_HOLD_CAP_S:
+                if "cap" not in entry.logged:
+                    entry.logged.add("cap")
+                    log.info("finish push: %s open tasks held it an hour, sending", session_id)
+                reason = ""
+        else:
+            entry.tasks_since = None
         if reason:
             if reason not in entry.logged:
                 entry.logged.add(reason)

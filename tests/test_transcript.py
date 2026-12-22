@@ -4,6 +4,8 @@
 
 import json
 
+import pytest
+
 from collins.transcript import TranscriptModel
 
 
@@ -1193,3 +1195,225 @@ def test_the_note_inside_the_result_is_not_the_cli_s(tmp_path):
     m = TranscriptModel(p)
     m.update()
     assert m.latest_turn_interim is False
+
+
+# -- the open background tasks -----------------------------------------------
+
+
+def _launch_line(result, **extra):
+    """A tool's result as the CLI writes it, the launch in `toolUseResult`
+    (shapes measured 2026-12-22 on CLI 2.1.352 through 2.1.355)."""
+    line = _tool_result()
+    line["toolUseResult"] = result
+    line.update(extra)
+    return line
+
+
+def _shell(task_id="b1"):
+    return _launch_line({"stdout": "", "backgroundTaskId": task_id, "backgroundOutputPath": "/x"})
+
+
+def _agent(task_id="a1"):
+    return _launch_line({"isAsync": True, "status": "async_launched", "agentId": task_id})
+
+
+def _resumed(task_id="a1"):
+    return _launch_line({"success": True, "resumedAgentId": task_id})
+
+
+def _notice(task_id="a1", status="completed", note=False, result="Done."):
+    text = f"<task-notification>\n<task-id>{task_id}</task-id>\n<status>{status}</status>\n"
+    if note:
+        text += "<note>This agent stopped with background work of its own still running.</note>\n"
+    return text + f"<result>{result}</result>\n</task-notification>"
+
+
+def _woken(text, **extra):
+    """A notification that opens a turn: a `user` line of its own."""
+    line = _prompt(text)
+    line.update(origin={"kind": "task-notification"}, turnOrigin="task_notification")
+    line.update(extra)
+    return line
+
+
+def _queued(text, **extra):
+    """One that arrives inside an open turn: an attachment line, with
+    neither a message nor `isMeta`."""
+    return {
+        "type": "attachment",
+        "isSidechain": False,
+        "attachment": {
+            "type": "queued_command", "commandMode": "task-notification", "prompt": text, **extra,
+        },
+    }
+
+
+def _stop_line(task_id="a1", name="TaskStop"):
+    line = _plain_reply()
+    line["message"]["content"].append(
+        {"type": "tool_use", "id": "t9", "name": name, "input": {"task_id": task_id}}
+    )
+    return line
+
+
+def _open(tmp_path, *lines):
+    p = tmp_path / "tasks.jsonl"
+    _write(p, list(lines))
+    m = TranscriptModel(p)
+    m.update()
+    return m
+
+
+@pytest.mark.parametrize(
+    ("line", "kind"), [(_shell("x"), "shell"), (_agent("x"), "agent"), (_resumed("x"), "resumed")]
+)
+def test_a_launch_opens_a_background_task(tmp_path, line, kind):
+    m = _open(tmp_path, _prompt(), line, _plain_reply(), _turn_end_line())
+    assert m.open_background_tasks == 1 and m._open_tasks == {"x": kind}
+
+
+def test_a_foreground_result_opens_nothing(tmp_path):
+    m = _open(
+        tmp_path,
+        _tool_result(),
+        _launch_line({"stdout": "ok", "backgroundTaskId": None}),
+        _launch_line({"status": "completed", "agentId": "a1"}),  # an Agent run in the foreground
+    )
+    assert m.open_background_tasks == 0
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        _woken(_notice()),
+        _woken(_notice(status="failed")),
+        _woken(_notice(status="stopped")),
+        _woken(_notice(), turnOrigin=None),  # either field says what it is
+        _woken(_notice(), origin=None),
+        _woken(_notice(), queueTranscriptOnly=True),
+        _queued(_notice()),
+        _stop_line(),
+    ],
+)
+def test_what_says_a_task_is_over_closes_it(tmp_path, end):
+    m = _open(tmp_path, _agent("a1"), _shell("b1"), end)
+    assert m._open_tasks == {"b1": "shell"}
+
+
+@pytest.mark.parametrize(
+    "interim",
+    [
+        _woken(_notice(), resultEndsInWaitingNote=True),
+        _woken(_notice(note=True)),
+        _queued(_notice(), resultEndsInWaitingNote=True),
+        _queued(_notice(note=True)),
+    ],
+)
+def test_an_interim_notification_leaves_the_task_open(tmp_path, interim):
+    m = _open(tmp_path, _agent("a1"), interim)
+    assert m.open_background_tasks == 1
+    _append(m.path, [_woken(_notice())])  # the same task's own end
+    m.update()
+    assert m.open_background_tasks == 0
+
+
+@pytest.mark.parametrize("wrap", [_woken, _queued])
+def test_only_what_comes_before_the_result_is_read(tmp_path, wrap):
+    """The result is the task's own words, which may quote anything."""
+    quoting = _notice("a2", result="saw <task-id>a1</task-id>: background work of its own still running")
+    m = _open(tmp_path, _agent("a1"), _agent("a2"), wrap(quoting))
+    assert m._open_tasks == {"a1": "agent"}
+    _append(m.path, [wrap("<task-notification><result><task-id>a1</task-id></result></task-notification>")])
+    m.update()
+    assert m._open_tasks == {"a1": "agent"}
+
+
+def test_a_person_quoting_a_notification_closes_nothing(tmp_path):
+    other = _queued(_notice())
+    other["attachment"]["commandMode"] = "prompt"
+    m = _open(tmp_path, _agent("a1"), _prompt(_notice()), other, _stop_line(name="TaskOutput"))
+    assert m.open_background_tasks == 1
+
+
+def test_an_agent_woken_again_is_open_again(tmp_path):
+    m = _open(tmp_path, _agent("a1"), _woken(_notice()), _resumed("a1"))
+    assert m._open_tasks == {"a1": "resumed"}
+
+
+def test_a_subagents_own_lines_are_not_the_sessions_tasks(tmp_path):
+    m = _open(tmp_path, {**_shell("b1"), "isSidechain": True}, _agent("a1"),
+              {**_stop_line("a1"), "isSidechain": True}, {**_queued(_notice()), "isSidechain": True})
+    assert m._open_tasks == {"a1": "agent"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _launch_line([{"backgroundTaskId": "b9"}]),
+        _launch_line("Error: no such file"),
+        _launch_line({"backgroundTaskId": 7}),
+        _launch_line({"status": "async_launched"}),
+        _launch_line({"status": "async_launched", "agentId": ["a9"]}),
+        _launch_line({"resumedAgentId": {}}),
+        _shell(""),
+        _shell("x" * 65),
+        {"type": "attachment"},
+        {"type": "attachment", "attachment": None},
+        {"type": "attachment", "attachment": "queued_command"},
+        _queued(None),
+        _queued(["<task-id>a1</task-id>"]),
+        _queued("no id here"),
+        _queued(_notice("x" * 65)),
+        _woken(None),
+        _woken("no id here"),
+        {"type": "assistant"},
+        {"type": "assistant", "message": {"content": None}},
+        {"type": "assistant", "message": {"content": ["TaskStop"]}},
+        _stop_line(7),
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "TaskStop"}]}},
+    ],
+)
+def test_a_line_of_another_shape_changes_nothing_and_raises_nothing(tmp_path, line):
+    m = _open(tmp_path, _agent("a1"))
+    m._track_tasks(line)
+    assert m._open_tasks == {"a1": "agent"}
+
+
+def test_the_longest_id_is_kept_whole(tmp_path):
+    m = _open(tmp_path, _shell("x" * 64))
+    assert m.open_background_tasks == 1
+    _append(m.path, [_queued(_notice("x" * 64))])
+    m.update()
+    assert m.open_background_tasks == 0
+
+
+def test_the_open_tasks_are_bounded_and_the_oldest_goes(tmp_path):
+    m = _open(tmp_path, *[_shell(f"b{n}") for n in range(256)])
+    assert m.open_background_tasks == 256 and "b0" in m._open_tasks
+    _append(m.path, [_shell("b256")])
+    m.update()
+    assert m.open_background_tasks == 256
+    assert "b0" not in m._open_tasks and {"b1", "b256"} <= set(m._open_tasks)
+
+
+def test_the_open_tasks_go_with_another_file_or_a_rewrite_and_stay_with_a_move(tmp_path):
+    m = _open(tmp_path, _agent("a1"), _shell("b1"))
+    moved = tmp_path / "moved.jsonl"
+    m.path.rename(moved)
+    m.relocate(moved)
+    m.update()
+    assert m.open_background_tasks == 2
+    _write(moved, [_prompt()])  # shorter: rewritten from scratch
+    m.update()
+    assert m.open_background_tasks == 0
+    _append(moved, [_agent("a1")])
+    m.update()
+    assert m.open_background_tasks == 1
+    m.set_path(tmp_path / "other.jsonl")
+    assert m.open_background_tasks == 0
+
+
+def test_a_task_alone_is_no_change_to_draw(tmp_path):
+    m = _open(tmp_path, _prompt())
+    _append(m.path, [_shell("b1")])
+    assert m.update() is False and m.open_background_tasks == 1

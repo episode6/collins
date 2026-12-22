@@ -6,7 +6,7 @@ is there."""
 
 import pytest
 
-from collins.service.finishpush import RECHECK_S, FinishPush
+from collins.service.finishpush import RECHECK_S, TASK_HOLD_CAP_S, FinishPush
 
 SID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
 OTHER = "1f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
@@ -31,6 +31,7 @@ class World:
             delay_s=lambda: self.delay,
             timeout_add=self.add,
             source_remove=self.remove,
+            clock=lambda: self.now,
         )
 
     def judge(self, _sid):
@@ -250,3 +251,61 @@ def test_the_delay_is_read_again_at_every_arm():
     w.delay = 60.0
     w.run(30)
     assert w.due() == [60.0]
+
+
+# -- open background tasks alone ------------------------------------------------------------------
+
+
+def test_open_tasks_hold_the_push_until_they_report():
+    w = World()
+    w.reason = "tasks"
+    w.push.owe(SID)
+    w.run(600)
+    assert w.sent == [] and w.push.owed() == {SID}
+    w.reason = ""
+    w.run(20)  # the first quiet look, then one whole quiet delay
+    assert w.sent == [(SID, 620.0)]
+
+
+def test_open_tasks_alone_hold_it_for_an_hour_at_most():
+    w = World()
+    w.reason = "tasks"
+    w.push.owe(SID)
+    w.run(10 + TASK_HOLD_CAP_S - 1)  # the hour is counted from the first look
+    assert w.sent == []
+    w.run(11)  # the look at the cap reads as quiet, and the quiet stands a delay
+    assert w.sent == [(SID, 10 + TASK_HOLD_CAP_S + 10)]
+    assert w.timers == {}
+
+
+def test_work_between_starts_the_tasks_hour_over():
+    w = World()
+    w.reason = "tasks"
+    w.push.owe(SID)
+    w.run(TASK_HOLD_CAP_S - 100)
+    w.reason = "busy"
+    w.run(10)
+    w.reason = "tasks"
+    w.run(TASK_HOLD_CAP_S - 100)
+    assert w.sent == [] and w.push.owed() == {SID}
+    w.run(200)
+    assert len(w.sent) == 1
+
+
+def test_work_itself_has_no_cap():
+    w = World()
+    w.reason = "busy"
+    w.push.owe(SID)
+    w.run(3 * TASK_HOLD_CAP_S)
+    assert w.sent == [] and w.push.owed() == {SID}
+
+
+def test_a_second_finish_or_a_burst_keeps_the_tasks_hour():
+    w = World()
+    w.reason = "tasks"
+    w.push.owe(SID)
+    w.run(TASK_HOLD_CAP_S - 100)
+    w.push.owe(SID)
+    w.push.touched(SID)
+    w.run(200)
+    assert len(w.sent) == 1

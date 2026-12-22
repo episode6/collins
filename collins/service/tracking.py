@@ -451,7 +451,14 @@ class ServiceActivity:
         """Why *session_id* is not idle, for the finish push's hold (``""``:
         it is). ``"busy"``: what a window shows as the pole, a key of the
         session marked busy or a background shell under its agent, read
-        now, since the poll that marks one runs every 2 s."""
+        now, since the poll that marks one runs every 2 s. ``"tasks"``: its
+        transcript shows background tasks it has not heard back from, with
+        the tracker idle. A background agent is normally ``"busy"`` already:
+        it runs inside the CLI's own process, but the CLI keeps its progress
+        hint busy and repaints the agent's row every second until the last
+        one has reported and the turn after it has ended (measured
+        2026-12-22, CLI 2.1.352 through 2.1.355), so this reason is what is
+        left when that word is missing."""
         keys, session = self._held_as(session_id)
         if keys & self.tracker.busy():
             return "busy"
@@ -461,6 +468,12 @@ class ServiceActivity:
                     return "busy"
             except Exception:
                 log.exception("finish push: the processes under %s could not be read", session_id)
+            # As current as the look needs: the read the finish was judged
+            # by already held the launches, and a task's end wakes the agent
+            # (busy) or is in the next read.
+            tasks = getattr(getattr(session, "transcript", None), "open_background_tasks", 0)
+            if isinstance(tasks, int) and tasks > 0:
+                return finishpush.TASKS
         return ""
 
     def _touch_owed(self, key: str) -> None:

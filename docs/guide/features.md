@@ -1095,10 +1095,12 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   run. Empty (the default) runs nothing. A `notify_user` call runs it at
   once. A finished run waits until the session has stood idle for the
   **Finished-run delay** (`notify_finish_delay`, 10 s, 0 to 600) with nothing
-  still running in the background: a session that goes back to work by
-  itself sends one notification, when it finally stops. A background shell
-  counts for as long as it runs, so a dev server left up under the agent
-  holds that session's finishes back until it stops. Attaching a window
+  still running in the background, nor waiting on background tasks it
+  started (agents, shells) and has not heard back from: a session that goes
+  back to work by itself sends one notification, when it finally stops. A
+  background shell counts for as long as it runs, so a dev server left up
+  under the agent holds that session's finishes back until it stops; the
+  tasks alone hold one for up to an hour. Attaching a window
   drops the ones still waiting; it shows the unread rows itself.
 - **Bells from other sessions** ring the same way: a terminal bell (`\a`,
   from the agent or from a `make` in a session's panel shell) in a session

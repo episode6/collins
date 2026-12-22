@@ -153,9 +153,10 @@ the service runs that program for each of them instead, with the
 notification in `COLLINS_NOTIFY_*` environment variables: for a message at
 once, for a finished run when the session has stood idle for the
 **Finished-run delay** (`notify_finish_delay`, 10 s) with nothing still
-running in the background (see
+running in the background and no word outstanding from a background task it
+started (waited for up to an hour); see
 [Notifications](/guide/features#knowing-what-s-happening) and [A
-service on another machine](./remote#notifications-while-you-are-away)).
+service on another machine](./remote#notifications-while-you-are-away).
 
 If the connection drops while a window is open, the window shows a
 "Reconnecting to the Collins service" banner, finds or restarts the

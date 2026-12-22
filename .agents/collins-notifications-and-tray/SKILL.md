@@ -79,7 +79,19 @@ and the next quiet look starts one more delay (a turn that starts and
 ends inside the delay with no counted finish, an interim wake-up, would
 otherwise slip through). `touched` moves no timer, so a look is always
 armed and the push is late, never lost; every rise counts, an idle
-repaint's too. A second finish restarts the wait and
+repaint's too. The last reason is `"tasks"`: the live session's
+`TranscriptModel.open_background_tasks`, the agents and shells its
+transcript says it started and has not been told are over (a background
+agent has no process of its own, but the tracker normally reads its
+session busy all the same: the CLI keeps its progress hint busy and
+repaints the agent's row every second until the last agent has reported
+and the turn after it has ended, measured 2026-12-22 on CLI 2.1.352
+through 2.1.355, so `"tasks"` only decides when that word is missing). They alone hold a push for `TASK_HOLD_CAP_S` (an hour) at most,
+since a task whose end is never written would hold it for ever; a look
+that finds `"busy"` or nothing restarts that hour. The launch and end
+shapes are in `transcript._launched_task` / `_ended_tasks`, all
+undocumented: when they move the count is 0 and the tracker's busy is what
+is left. Workflow and Monitor launches are not in it. A second finish restarts the wait and
 still sends once; a `subscribe` drops everything owed, and nothing is sent
 late after it; what is owed is in memory only. The hold is the service's
 own "not working", not the green edge a window announces on: with no

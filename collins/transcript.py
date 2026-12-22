@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-04. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 
 """Read what a session is doing by tailing its JSONL transcript.
 
@@ -108,6 +108,69 @@ def _interim_wake_up(entry: dict) -> bool:
     return _INTERIM_NOTE in _text(entry).split("<result>", 1)[0]
 
 
+# A background task's id in the CLI's task notification, and how many open
+# tasks are remembered (a bound: the file is not Collins' own).
+_TASK_ID = re.compile(r"<task-id>([^<]{1,64})</task-id>")
+_TASK_ID_MAX = 64
+_MAX_OPEN_TASKS = 256
+
+
+def _launched_task(entry: dict) -> tuple[str, str] | None:
+    """``(id, kind)`` of the background task a ``user`` line's tool result
+    says was started: a shell, an ``Agent`` run in the background, or an
+    agent a ``SendMessage`` woke again."""
+    result = entry.get("toolUseResult")
+    if entry.get("type") != "user" or not isinstance(result, dict):
+        return None
+    if isinstance(result.get("backgroundTaskId"), str):
+        return result["backgroundTaskId"], "shell"
+    if result.get("status") == "async_launched" and isinstance(result.get("agentId"), str):
+        return result["agentId"], "agent"
+    if isinstance(result.get("resumedAgentId"), str):
+        return result["resumedAgentId"], "resumed"
+    return None
+
+
+def _ended_tasks(entry: dict) -> list[str]:
+    """The ids of the background tasks a line says are over: a task
+    notification, as the ``user`` line that opens a turn or as the
+    ``queued_command`` attachment one arriving inside an open turn is
+    recorded as, or the agent's own ``TaskStop``. An interim notification
+    (the task stopped with work of its own still running, and notifies
+    again) ends nothing. Only what comes before the ``<result>`` is read:
+    the result is the task's own words."""
+    kind = entry.get("type")
+    if kind == "assistant":
+        return [
+            block["input"]["task_id"]
+            for block in entry["message"]["content"]
+            if isinstance(block, dict)
+            and block.get("type") == "tool_use"
+            and block.get("name") == "TaskStop"
+            and isinstance(block.get("input"), dict)
+            and isinstance(block["input"].get("task_id"), str)
+        ]
+    if kind == "attachment":
+        attachment = entry["attachment"]
+        if attachment.get("type") != "queued_command" or attachment.get("commandMode") != "task-notification":
+            return []
+        head = attachment["prompt"].split("<result>", 1)[0]
+        if attachment.get("resultEndsInWaitingNote") is True or _INTERIM_NOTE in head:
+            return []
+    elif kind == "user":
+        origin = entry.get("origin")
+        origin_kind = origin.get("kind") if isinstance(origin, dict) else None
+        if origin_kind != "task-notification" and entry.get("turnOrigin") != "task_notification":
+            return []
+        if _interim_wake_up(entry):
+            return []
+        head = _text(entry).split("<result>", 1)[0]
+    else:
+        return []
+    found = _TASK_ID.search(head)
+    return [found.group(1)] if found else []
+
+
 # The line the CLI writes when the person interrupts a turn, which ends it
 # without a `turn_duration`.
 _INTERRUPTED = "[Request interrupted by user"
@@ -133,6 +196,9 @@ class TranscriptModel:
         # (see `latest_turn_interim`).
         self._turn_open = False
         self._turn_interim = False
+        # Background tasks started and not heard back from, id -> kind,
+        # oldest first (see `open_background_tasks`).
+        self._open_tasks: dict[str, str] = {}
         self._loaded = False  # the file has been read at least once
         self._offset = 0
         self._buf = b""
@@ -151,6 +217,7 @@ class TranscriptModel:
         self._replies = 0
         self._turn_open = False
         self._turn_interim = False
+        self._open_tasks = {}
         self._loaded = False
         self._offset = 0
         self._buf = b""
@@ -192,6 +259,7 @@ class TranscriptModel:
             self._replies = 0
             self._turn_open = False
             self._turn_interim = False
+            self._open_tasks = {}
             self._offset, self._buf = 0, b""
         if size <= self._offset:
             return False
@@ -229,6 +297,7 @@ class TranscriptModel:
         if isinstance(mode, str) and mode:
             self._permission_mode = mode
         self._count_turns(entry)
+        self._track_tasks(entry)
         if entry.get("type") == "pr-link":  # bare metadata record, no message
             pr = parse_pr_link(entry)
             if pr is None or pr.url in self._prs:
@@ -294,6 +363,42 @@ class TranscriptModel:
             # An interim notification inside an open turn is no opener: the
             # turn stays whatever it was, so a real run is never swallowed.
             self._turn_open = True
+
+    def _track_tasks(self, entry: dict) -> None:
+        """Keep the open background tasks for a main-chain line: one that
+        starts a task opens it, one that says it is over closes it (the
+        shapes measured 2026-12-22 on CLI 2.1.352 through 2.1.355). Not
+        gated on ``isMeta``: an attachment line carries neither that nor a
+        message. Every field is undocumented (rule 4), so a line of another
+        shape changes nothing and nothing raises. Not a "change": nothing
+        drawn reads it; the finish push's hold (`service.tracking`) does."""
+        try:
+            if entry.get("isSidechain"):
+                return
+            launched = _launched_task(entry)
+            if launched is not None:
+                task_id, kind = launched
+                if 0 < len(task_id) <= _TASK_ID_MAX:
+                    self._open_tasks.pop(task_id, None)  # started again: the newest
+                    self._open_tasks[task_id] = kind
+                    if len(self._open_tasks) > _MAX_OPEN_TASKS:
+                        del self._open_tasks[next(iter(self._open_tasks))]
+                return
+            for task_id in _ended_tasks(entry):
+                self._open_tasks.pop(task_id, None)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return
+
+    @property
+    def open_background_tasks(self) -> int:
+        """How many background tasks (shells, agents) the session started
+        and has not been told are over: the CLI wakes it for each, so a
+        session with one that ended its turn is likely to go on by itself.
+        Read off undocumented fields (rule 4): when they move this is 0,
+        and the finish push is held by the tracker's busy alone. A task
+        whose end is never written stays open here, so a reader bounds how
+        long it believes this (`service.finishpush.TASK_HOLD_CAP_S`)."""
+        return len(self._open_tasks)
 
     @property
     def latest_turn_interim(self) -> bool:

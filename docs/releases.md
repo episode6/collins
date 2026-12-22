@@ -76,6 +76,11 @@ downloads of each version, see the
   nothing still running in the background. A `notify_user` message still
   runs it at once.
 
+- **It waits for background agents too.** A session that ended its turn
+  with background tasks it started still out (agents, shells) is about to
+  be woken by them, so its finished run now waits for their word, for up
+  to an hour, before the **Notification command** runs.
+
 - **Client reach, on the wire.** The service API has a new family,
   `reach`, by which a client can lend a session its own network (the
   session's TCP connections to subnets the client names are dialled from

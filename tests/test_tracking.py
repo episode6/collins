@@ -696,3 +696,23 @@ def test_a_rise_that_cannot_be_placed_is_contained():
     state.forward_chain = broken
     activity.tracker.mark("s-1")  # the verdict still lands
     assert activity.tracker.is_busy("s-1")
+
+
+def test_a_session_waits_on_its_open_background_tasks():
+    store, state = FakeStore(SID), FakeState()
+    state.chains[SID] = [SID, FORK]
+    session = FakeSession("s-1", FORK)  # found through the chain, as its processes are
+    activity, _timers, _announced = make(FakeRecord(session), store=store, state=state)
+    assert activity._working(SID) == ""  # a session with no transcript reads 0
+    session.transcript = object()
+    assert activity._working(SID) == ""  # one that doesn't count them too
+    session.transcript = type("Transcript", (), {"open_background_tasks": 2})()
+    assert activity._working(SID) == "tasks"
+    session.descendants = True
+    assert activity._working(SID) == "busy"
+    session.descendants = False
+    activity.tracker.mark("s-1")
+    assert activity._working(SID) == "busy"
+    activity.tracker.clear("s-1")
+    session.transcript.open_background_tasks = 0
+    assert activity._working(SID) == ""
