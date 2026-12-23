@@ -1980,7 +1980,7 @@ class TerminalTab(Gtk.Box):
         self._composer_page: ComposerPage | None = None  # set while docked
         self._prompt_owed = ""  # a new chat's first prompt, until it is typed
         self._prompt_handle = ""  # ...and the session it was given to, by handle
-        self._lost_prompt = ""  # the stash a lost one left, until the id resolves
+        self.orphan_draft_kept = False  # its unfiled text is a draft already (MainWindow)
         # This tab started a new session, with no prompt, and nothing yet says
         # that somebody used it. One of the things `untouched` asks.
         self._fresh_spawn = False
@@ -2590,25 +2590,16 @@ class TerminalTab(Gtk.Box):
         restarted before it was typed), so it goes to the stash as the
         service would have sent it. A shell that ended closes its tab next,
         and the window makes the stash a draft
-        (`MainWindow._keep_orphan_draft`)."""
+        (`MainWindow._keep_orphan_draft`). The copy stays even when the
+        session's id comes after all: a restart can have typed the prompt
+        unheard, but the id proves nothing of it (another session in the
+        folder can hold it, `Session._resolve_transcript`)."""
         prompt, self._prompt_owed, self._prompt_handle = self._prompt_owed, "", ""
         if not prompt:
             return
         if lost and not self._composer_stash:
             self._stash_draft(prompt)
-            self._lost_prompt = self._composer_stash
         self.emit("prompt-typed")
-
-    def _drop_stale_prompt(self) -> None:
-        """The session has an id, so a prompt reached it. With nothing sent
-        from this tab that was the one it took for lost, typed by the service
-        before it restarted, and the copy goes. It stays when the person sent
-        something here (another prompt, and this is the only copy), edited
-        it, or has it in a composer."""
-        lost, self._lost_prompt = self._lost_prompt, ""
-        if lost and self._composer_stash == lost and not (self.session.touched or self._view.touched):
-            self._composer_stash = ""
-            self.emit("draft-changed", "")
 
     def unsent_text(self) -> bool:
         """Whether this tab holds something a person wrote and has not sent
@@ -2873,7 +2864,6 @@ class TerminalTab(Gtk.Box):
         if "finished" in changed:
             self.emit("run-finished")
         if "session_id" in changed and self.session.session_id:
-            self._drop_stale_prompt()
             self.emit("session-resolved", self.session.session_id)
         if "forked" in changed and self.session.forked:
             self.emit("fork-resolved", self.session.forked)

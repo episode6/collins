@@ -9,8 +9,8 @@ the window's side, with one session tab a window:
 - a new chat's first prompt the CLI has not taken yet: through a lost
   connection the service still holds it, and types it once. A restarted
   service holds none, so it is back in the tab's composer and the tab stays;
-  the copy goes when the session turns out to have had it, and stays when the
-  person sent something else instead. A reconnect sends nothing by itself that
+  once the session has its ID the copy is its draft, and a switch puts the tab
+  away as any other. A reconnect sends nothing by itself that
   counts as somebody using the session;
 - with no keeper every session ends with the service: the one in front is
   resumed, beside a tab that stands on a question about its unsaved file, and
@@ -242,10 +242,15 @@ def steps():
     check("...and types it once, with nothing left in the composer",
           sent().count("wait for me") == 1 and tab.capture_composer_draft() == "",
           (sent(), tab.capture_composer_draft()))
+    # The resolver goes by the folder: of the sessions with no ID in one, the
+    # first to poll takes the newest transcript, whoever wrote it, and its
+    # writer then never gets an ID (`Session._resolve_transcript`; an older
+    # bug, not this check's to hold). So this one has its ID before the restart,
+    # and the two that wait through it are in a folder each.
+    yield from until(lambda: tab.session_id is not None)
+    check("...and the session has its ID", tab.session_id is not None)
 
-    # A restart of the service, with two waiting. Each in a folder of its own:
-    # sessions with no ID yet in one folder can bind each other's transcript
-    # (the resolver goes by the folder), which this does not cover.
+    # A restart of the service, with two waiting.
     other = yield from held_prompt("forgotten on the way", REPO_2)
     tab = yield from held_prompt("typed before the word came")
     ptys = {other: other.pty_id, tab: tab.pty_id}
@@ -270,9 +275,19 @@ def steps():
     app._service_link.call({"t": "write", "pty": tab.pty_id, "text": words[tab] + "\r"})
     yield from until(lambda: tab.session_id is not None)
     yield 200
-    check("a session that turns out to have had its prompt drops the copy",
-          tab.session_id is not None and tab.capture_composer_draft() == "",
-          (tab.session_id, tab.capture_composer_draft()))
+    sid = tab.session_id
+    check("a session that has its ID keeps the copy, as its draft",
+          sid is not None and tab.capture_composer_draft() == words[tab]
+          and app.state.get_session_draft(sid) == words[tab],
+          (sid, tab.capture_composer_draft(), app.state.get_session_draft(sid or "")))
+    yield from until(lambda: app.store.get_session(B) is not None)
+    win.open_session(app.store.get_session(B))
+    yield from until(lambda: tab not in tabs(win) and tab_of(win, B) is not None)
+    yield 300
+    check("...and a switch puts its tab away, the session running on, the draft kept",
+          tab not in tabs(win) and other in tabs(win) and ptys[tab] in app.store.agent_ptys()
+          and app.state.get_session_draft(sid or "") == words[tab],
+          (win.open_tab_entries(), list(app.store.agent_ptys()), app.state.get_session_draft(sid or "")))
     yield from until(other.takes_prompt)
     line = "something else\r"
     other.terminal.emit("commit", line, len(line))  # as VTE says it was typed

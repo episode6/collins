@@ -346,7 +346,7 @@ def steps():
     check("a box that was emptied comes back empty", tab._composer.peek_text() == "" and tab._composer_stash == "")
 
     # -- a session with no id yet --
-    def new_chat(prompt: str):
+    def new_chat(prompt: str, win=win):
         """A new chat's screen, sent with *prompt*; its tab."""
         win._launch_new_session(REPO, win._default_provider(), None, False)
         yield from until(lambda: win.tab_view.get_selected_page().get_child().is_new_chat)
@@ -435,6 +435,54 @@ def steps():
     os.remove(f"{E2E}/bin/slow")
     yield from go(B)
     check("the sessions switched away from all run", runs(pty_a) and runs(pty), store.agent_ptys())
+
+    # -- a window that goes, or hides --
+    def composed(window, text: str):
+        """A session with no id in *window*, *text* in its composer; its tab."""
+        tab = yield from new_chat("", window)
+        yield from until(tab.unstarted_thread)
+        tab.open_composer()
+        yield from until(tab.composer_open)
+        tab._composer.set_text(text)
+        return tab
+
+    drafts |= set(win.state.get_new_chat_drafts())
+    other = app.open_new_window()
+    tab = yield from composed(other, "words left at a quit")
+    pty = tab.pty_id
+    tab.terminal.emit("commit", "x", 1)  # something in its own box: no unstarted thread, which a quit ends
+    yield from until(lambda: not tab.unstarted_thread())
+    TOASTS.clear()
+    other.request_quit(detach=True)
+    yield from until(lambda: other not in app.get_windows())
+    yield 500
+    draft_id, draft = new_draft()
+    check("a quit that detaches keeps the text, as one draft",
+          draft_id is not None and draft.get("text") == "words left at a quit" and draft.get("cwd") == REPO
+          and TOASTS == [kept_words], (draft, TOASTS))
+    check("...and the session runs on", runs(pty), store.agent_ptys())
+    drafts.add(draft_id)
+
+    other = app.open_new_window()
+    tab = yield from composed(other, "words before a hide")
+    TOASTS.clear()
+    other._hide_window()
+    yield 300
+    check("a hide makes no draft and says nothing",
+          not other.get_visible() and new_draft()[1] == {} and TOASTS == []
+          and tab.capture_composer_draft() == "words before a hide", (new_draft(), TOASTS))
+    other.present()
+    yield from until(other.get_visible)
+    tab._composer.set_text("words after a hide")
+    other._hide_window()
+    yield 300
+    other.request_quit()
+    yield from until(lambda: other not in app.get_windows())
+    yield 500
+    draft_id, draft = new_draft()
+    check("a quit from there keeps what it says now, as one draft",
+          draft_id is not None and draft.get("text") == "words after a hide" and TOASTS == [kept_words],
+          (draft, TOASTS))
 
 
 gen = steps()

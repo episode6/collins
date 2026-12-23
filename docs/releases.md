@@ -144,8 +144,8 @@ downloads of each version, see the
   [What a switch keeps and does not](/guide/features#one-session-a-window).
 
 - **An unsent prompt outlives its tab.** Text in the composer of a session
-  with no ID yet, or of a fork, becomes a **Draft** row when the tab closes
-  or its agent never starts, and a new session's first prompt is back in
+  with no ID yet, or of a fork, becomes a **Draft** row when the tab closes,
+  you quit or its agent never starts, and a new session's first prompt is back in
   the composer when the service restarts before it was typed. Both used to
   be lost.
 

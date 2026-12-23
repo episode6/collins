@@ -320,13 +320,19 @@ whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does no
   and after a reconnect the subscription's `session` event reaches the tab
   *before* `reattach()`, so the mirror's own handle is already the new one:
   `begin_session` notes it (`_prompt_handle`). A new handle holding no prompt
-  is a restart that lost it, and the text goes to the stash. When the id then
-  resolves with nothing sent from this tab, the old service had typed it and
-  the copy is dropped (`_drop_stale_prompt`). The resolver goes by the folder,
-  so with two id-less sessions in one folder that id can be the other's.
+  is a restart that lost it, and the text goes to the stash, where it stays:
+  once the id resolves it is that session's draft. It can be stale (typed by
+  the old service, unheard), but no test for that is safe, the id least of all.
+- **The resolver can bind another session's transcript** (an older bug, open).
+  `Session._resolve_transcript` takes the newest unclaimed one of the *folder*,
+  so of two sessions with no id there the first to poll gets it, whoever wrote
+  it, and `_held_elsewhere` then refuses it to its writer, which never gets an
+  id while the other lives. A check keeps two such sessions in a folder each,
+  or waits for the first one's id.
 - **Text with no id to file it under becomes a draft when its tab closes**
-  (`_keep_orphan_draft`, in `_on_close_page`, not on a detach: a quit that
-  detaches does not go through it).
+  (`_keep_orphan_draft`, from `_save_composer_draft`), a detach, a quit and a
+  connection switch included, once per tab. A hide closes nothing: it saves
+  with `closing=False`, and a new caller that closes nothing says so too.
 - The tab bar, `_sort_tabs` and *Move to New Window* are for the kept tabs. A
   check about several tabs sets `MainWindow.SINGLE_SESSION_TAB = False` and
   says which mechanism it holds; `scripts/check_single_tab.py` and

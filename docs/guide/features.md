@@ -250,11 +250,10 @@ Enter opens, Esc closes.
   the agent yet stays as well, until it has, and then goes by itself.
 - **A prompt that was never sent is not lost with its tab.** When a tab
   closes on text in the composer of a session with no ID yet or of a fork,
-  because you closed it or because its agent never started, the text
-  becomes a **Draft** row in the sidebar, and a toast says so. When the
-  service restarts before a new session's first prompt was typed, the
-  prompt is back in that tab's composer. A quit that leaves the sessions
-  running makes no such draft.
+  because you closed or detached it, quit Collins, or its agent never
+  started, the text becomes a **Draft** row in the sidebar, and a toast says
+  so. When the service restarts before a new session's first prompt was
+  typed, the prompt is back in that tab's composer.
 - **What a switch does not keep**: a half-typed line at a terminal panel's
   shell prompt, a job left in the background of one (`cmd &`), a title
   given to a session with no ID yet or to a fork, and the mention of an

@@ -373,11 +373,14 @@ def steps():
 
     def after_a_switch(tab):
         """A is opened over *tab*; whether its session runs on, and whether
-        the sidebar has a "New session" row for it."""
+        the sidebar has a row for it: a "New session" one, or the session's
+        own once a prompt gave it an id."""
         pty = tab.pty_id
         yield from go(A)
         yield 300
-        return pty in store.agent_ptys() and runs(pty), f"pty:{pty}" in win.sidebar._unshown_ptys()
+        rows = win.sidebar.row_order()
+        sid = (store.agent_ptys().get(pty) or {}).get("session")
+        return pty in store.agent_ptys() and runs(pty), f"pty:{pty}" in rows or (bool(sid) and sid in rows)
 
     gone, runs_on = (False, False), (True, True)
 

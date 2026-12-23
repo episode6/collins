@@ -205,8 +205,8 @@ service could not answer launches nothing, `newchat.send_outcome`; see
 `collins-terminal-tab`), then polls `takes_prompt` (`Session._new_chat_prompt_tick`,
 ~90 s budget, ~6 s idle-shell cutoff) and types the prompt; until it has, or
 has handed it back, `prompt_owed()` keeps the tab through a switch. A stash with
-no session id to file it under becomes a Draft row when its tab closes
-(`MainWindow._keep_orphan_draft`). With nothing
+no session id to file it under becomes a Draft row when its tab goes,
+by a close, a detach or a quit (`MainWindow._keep_orphan_draft`). With nothing
 typed the button reads **Empty Session** and starts the agent bare. Until
 Send the tab is a **draft**: text or a terminal opened beside it
 (`draft_worthy`) is written to `state.new_chat_drafts` under a `draft-` id

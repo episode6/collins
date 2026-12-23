@@ -1018,7 +1018,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self._geometry_save_source is not None:
             GLib.source_remove(self._geometry_save_source)
         self._save_window_geometry()
-        self._save_panel_data()
+        self._save_panel_data(closing=False)
         self._persist_last_session(among_visible=True)
         for win in self._editor_windows.values():
             win.set_visible(False)
@@ -1349,7 +1349,9 @@ class MainWindow(Adw.ApplicationWindow):
             except Exception:
                 log.exception("a row's status did not resync")
 
-    def _save_panel_data(self) -> None:
+    def _save_panel_data(self, closing: bool = True) -> None:
+        """Save what every tab of this window holds. *closing*: the tabs go
+        with it; off for a hide, which they live through."""
         for i in range(self.tab_view.get_n_pages()):
             page = self.tab_view.get_nth_page(i)
             tab = page.get_child()
@@ -1360,7 +1362,7 @@ class MainWindow(Adw.ApplicationWindow):
                 tab.save_panel_history()
                 self._save_panel_layout(tab)
                 self._save_editor_state(tab)
-                self._save_composer_draft(tab)
+                self._save_composer_draft(tab, closing)
 
     def _save_panel_layout(self, tab: TerminalTab) -> None:
         """Persist the tab's dock layout for its session. A tab that never
@@ -1380,7 +1382,7 @@ class MainWindow(Adw.ApplicationWindow):
         if state is not None:
             self.state.set_editor_state(tab.session_id, state)
 
-    def _save_composer_draft(self, tab: TerminalTab) -> None:
+    def _save_composer_draft(self, tab: TerminalTab, closing: bool = True) -> None:
         """Persist the tab's unsent prompt for its session — the draft in an
         open composer included, which is the one nothing else would catch:
         the window going away doesn't close the panel, so that text has
@@ -1388,8 +1390,13 @@ class MainWindow(Adw.ApplicationWindow):
 
         Unlike the layout and editor saves above, an empty answer is written
         (as a deletion): a draft that has been sent, or taken back into the
-        agent's own input box, must not be waiting on the next launch."""
+        agent's own input box, must not be waiting on the next launch.
+
+        A session with no id, or a fork, has nowhere to file it: when the tab
+        is *closing*, however it goes, it becomes a new chat's draft."""
         if tab.fork or not tab.session_id:
+            if closing:
+                self._keep_orphan_draft(tab)
             return
         self.state.set_session_draft(tab.session_id, tab.capture_composer_draft())
         # A close: the draft goes to the service now, not after the
@@ -2924,8 +2931,9 @@ class MainWindow(Adw.ApplicationWindow):
         under (`_save_composer_draft`: an unresolved session, a fork) is kept
         as a new chat's draft, with what the tab launched with: a first
         prompt whose shell ended before it was typed, or a composer's text
-        in a tab closed by hand."""
-        if tab.is_new_chat or not (tab.fork or not tab.session_id):
+        in a tab that is closed, detached or quit with. Once per tab: a quit
+        can save one twice, itself and as its page closes."""
+        if tab.is_new_chat or tab.orphan_draft_kept or not (tab.fork or not tab.session_id):
             return
         text = tab.capture_composer_draft()
         if not tab.start_cwd or not quitrules.has_text([text]):
@@ -2945,6 +2953,7 @@ class MainWindow(Adw.ApplicationWindow):
                 sandbox=options.sandbox if options else None,
             ),
         )
+        tab.orphan_draft_kept = True
         self._refresh_draft_rows()
         self.show_toast(_("Your unsent prompt was kept as a draft"))
 
@@ -6208,8 +6217,6 @@ class MainWindow(Adw.ApplicationWindow):
             # sidebar's trash button, leaves nothing behind.
             self._save_new_chat_draft(tab, page)
             self._discarding_drafts.discard(page)
-            if not detaching:
-                self._keep_orphan_draft(tab)
         self._remove_placeholder(page)
         self._local_titles.discard(page)
         if isinstance(tab, TerminalTab):
