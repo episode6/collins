@@ -8,7 +8,10 @@ rules rather than a comment's: a newline inside a paragraph is a space, YAML
 front matter is a code block, nothing folds behind "Show more", and there is
 no repository to link ``#123`` or a relative path into, so those stay text.
 Remote images follow the PR page's ``pr_inline_images`` setting and are
-fetched by the service like a PR body's. The text is the editor's buffer:
+fetched by the service like a PR body's, with the same exposure, accepted for
+both: the author picks the URL, so a file from elsewhere can make the service
+GET an address of its own machine or network, or log that it was read. The
+setting off fetches nothing. The text is the editor's buffer:
 nothing here reads a file.
 """
 
@@ -30,11 +33,12 @@ from .prview import image_row  # noqa: E402
 
 log = logging.getLogger(__name__)
 
-# A document is drawn whole, on the main loop: what bounds the layout. Past
-# the first the text is cut (and says so), past the second mdwidgets draws
-# what is left as one label of its source.
-MAX_CHARS = 200_000
-WIDGET_BUDGET = 3_000
+# A document is drawn whole, on the main loop, and again when it changes:
+# these bound the layout (0.4 to 0.7 s at the caps on a dev box). Past the
+# first the text is cut (and says so), past the second mdwidgets draws what
+# is left as one label of its source.
+MAX_CHARS = 100_000
+WIDGET_BUDGET = 1_000
 # The reading column's widest, for an editor popped out to a big window.
 _COLUMN_WIDTH = 900
 
@@ -49,7 +53,6 @@ class MarkdownPreview(Gtk.ScrolledWindow):
         super().__init__(vexpand=True, hexpand=True)
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.set_focusable(True)  # the keyboard scrolls it
-        self.add_css_class("md-preview")
         self._clamp = Adw.Clamp(maximum_size=_COLUMN_WIDTH)
         self.set_child(self._clamp)
         self._drawn: tuple[str, bool] | None = None

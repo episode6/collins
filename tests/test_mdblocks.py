@@ -1206,6 +1206,7 @@ def test_split_front_matter():
         "---\n\nA rule, then text\n\n---\n",
         "---\nname: never closed\n",
         "\n---\na: b\n---\n",
+        "---\n# a comment first\na: b\n---\n",  # not told from a rule over a heading: left whole
     ],
 )
 def test_split_front_matter_leaves_a_text_without_any(text):

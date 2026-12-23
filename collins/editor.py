@@ -1484,6 +1484,7 @@ class EditorPane(Gtk.Box):
         self._shut = True
         for opened in list(self._open.values()):
             self._unwatch(opened)
+            self._cancel_preview_redraw(opened)
         self._watched.clear()
         self._tree.shutdown()  # the tree's directory watches (PR-2.4)
 

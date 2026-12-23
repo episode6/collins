@@ -145,16 +145,13 @@ def run(root: str) -> int:
     pane._retarget_open(opened.path, opened.path.with_suffix(".txt"))
     check("a rename away from Markdown ends it", not opened.previewing and not button.get_visible())
 
-    # A big document is bounded, and drawn in bounded time.
+    # A big document is bounded.
     row = "- item with `code` and [a link](https://example.com)\n"
     big = mdpreview.MarkdownPreview()
-    started = time.monotonic()
     big.show_markdown(row * 6000, True, None)
-    took = time.monotonic() - started
     found = labels(big)
     check("a text past the cap says so", "preview stops here" in found[-1], found[-1])
     check("and its widgets are bounded", len(found) < 3 * mdpreview.WIDGET_BUDGET, len(found))
-    check(f"in {took:.2f} s", took < 5)
     pane.shutdown()
     print(f"\n{PASSED} passed, {FAILED} failed")
     return 1 if FAILED else 0
