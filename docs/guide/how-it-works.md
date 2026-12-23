@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-13. Full change history: git log for this file.
+fork. Last modified: 2026-12-22. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -227,19 +227,22 @@ that dialog has been answered.
   is titled like any other. The server's `instructions` also tell each
   session, in a few lines, that it runs inside Collins, that a request
   for a new session means `start_session` (subagents are untouched: ask
-  for one and you get one) and that a pull request it opens or is handed
-  is to be registered with `attach_pr`, each only while that tool is on.
+  for one and you get one), that a pull request it opens or is handed
+  is to be registered with `attach_pr`, and that `collins-client` runs a
+  command on your machine once you have allowed it (`client_access` says
+  whether you have), each only while that tool is on.
   The CLI records that text in the conversation the first time it sees
   it, so a conversation already told keeps it after a switch goes off. One switch
   per tool. Every launched session is
   handed the Collins MCP server through `--mcp-config`; it offers
-  fourteen tools — `set_session_title`, `open_in_editor`, `show_diff`,
+  fifteen tools — `set_session_title`, `open_in_editor`, `show_diff`,
   `diff_context`, `annotate_diff`, `highlight_diff`, `clear_diff_marks`,
   `show_image`, `notify_user`, `attach_pr`, `start_session`,
-  `read_terminal`, `run_in_terminal`, `open_in_browser` — and a session
+  `read_terminal`, `run_in_terminal`, `open_in_browser`,
+  `client_access` — and a session
   sees exactly the ones you left on (`diff_context` sends the diff's text into the conversation
   when the agent asks for the patches). A sandboxed session sees fewer:
-  six by default, the ones Preferences → Sandbox and its own Sandboxed
+  seven by default, the ones Preferences → Sandbox and its own Sandboxed
   chip leave on.
 
 The **Model list** row beside the pickers is the odd one out: a Models API
@@ -437,6 +440,7 @@ collins/
 ├── service/          # collins-service: the core, pty server, sessions, tracker, background agents
 ├── mcpserver.py      # the MCP socket sessions call, run by the service
 ├── mcptools.py       # the tools it offers (notify, spawn, show_image, …)
+├── reachexec.py      # collins-client: a session's program asks for a command on the client
 ├── prstore.py        # single source of truth for pull request state (gh)
 ├── prview.py         # the in-app pull request page
 ├── prstack.py        # the GitHub stack a pull request is in (GraphQL), carried in the page's detail

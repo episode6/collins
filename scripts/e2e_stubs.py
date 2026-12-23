@@ -44,6 +44,8 @@ The data (every key optional)::
     legacy_hello  true beside a caps_drop of the nine new family caps: the hello
                 of a pre-family Collins service (spec D18), which has no
                 `implementation`, and `service.restart` is still served
+    pins_callers  true: commands on a client are allowed whatever kernel the
+                check runs on (reachserver.pins_callers, Linux 6.5)
     refuse_subscribe  how many of the first `subscribe`s to refuse `unknown`: a
                 server whose first subscribe fails, which is the Reconnecting
                 banner and no failed startup (spec D6)
@@ -227,6 +229,10 @@ def apply() -> None:
         practions.perform = perform
     if data.get("caps_drop"):
         _drop_caps(frozenset(data["caps_drop"]), bool(data.get("legacy_hello")))
+    if data.get("pins_callers"):
+        from collins.service import reachserver
+
+        reachserver.pins_callers = lambda: True
     if data.get("refuse_subscribe"):
         _refuse_subscribe(int(data["refuse_subscribe"]))
     if "gh_json" in data:

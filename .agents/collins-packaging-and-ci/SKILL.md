@@ -77,10 +77,13 @@ sounds also need license notices in `THIRD_PARTY_LICENSES.md`,
 ## The service: `collins-service`, `collins-keeper` and their units
 
 Collins is two programs (split-service spec §3.10) plus the pty keeper
-(PR-3.6), and every channel ships all three commands. The entry points are
-`[project.scripts]` in `pyproject.toml` (`collins-service =
+(PR-3.6) and `collins-client`, the program a session's shell runs to have a
+command run on the client, and every channel ships all four commands. The
+entry points are `[project.scripts]` in `pyproject.toml` (`collins-service =
 "collins.service.main:main"`, `collins-keeper =
-"collins.service.keeper:main"`), so a wheel install has them beside
+"collins.service.keeper:main"`, `collins-client =
+"collins.reachexec:main"`; a session's own `PATH` has the copy the service
+writes, never this one), so a wheel install has them beside
 `collins`, and `verify_wheel_data.py` checks the wheel's console scripts.
 The systemd user units `data/collins-service.service` and
 `data/collins-keeper.service` are package data through the
@@ -108,9 +111,9 @@ other half.
 
 | Channel | The split | The commands | The units |
 | --- | --- | --- | --- |
-| `.deb` (`scripts/build_deb.sh`) | two staging roots, two control blocks (Depends equal to `debian/control`'s) | hand-written `usr/bin/collins-service` and `collins-keeper` (`from collins.service.main import main`, like the `collins` launcher) | `cp` to `usr/lib/systemd/user/` |
+| `.deb` (`scripts/build_deb.sh`) | two staging roots, two control blocks (Depends equal to `debian/control`'s) | hand-written `usr/bin/collins-service`, `collins-keeper` and `collins-client` (`from collins.service.main import main`, like the `collins` launcher) | `cp` to `usr/lib/systemd/user/` |
 | PPA (`debian/`) | two stanzas in `control`; pybuild stages into `debian/python3-collins` (`PYBUILD_NAME`; noble's pyproject plugin ignores `PYBUILD_DESTDIR`, so don't reach for it), `dh_install` / `dh_missing --fail-missing` run with `--sourcedir=debian/python3-collins`, and `debian/collins-service.install` / `collins.install` divide it (`debian/clean` removes the staging tree); `collins-service (= ${source:Version})`; `collins-service` has `Breaks`/`Replaces: collins (<< 0.1.5~)`, the transition from a pre-split `collins` that owned the Python tree (also in `build_deb.sh`; a fixed marker, never bumped; `verify_package_split.py` checks it; rpm and pacman need nothing) | pybuild's console scripts | `install -Dm644` into `debian/collins-service/usr/lib/systemd/user/`; `dh_installsystemduser --no-enable` and `dh_installsystemd --no-enable --no-start` overridden so the maintainer scripts neither enable nor (re)start them |
-| RPM (`collins.spec`) | `%package service`; `%files service -f %{pyproject_files}`; `Requires: collins-service = %{version}-%{release}`; the service needs `python3-gobject-base` (no cairo), the window `python3-gobject` | `%{_bindir}/collins-service`, `collins-keeper` in `%files service` | `%{_userunitdir}` (`BuildRequires: systemd-rpm-macros`), in `%files service` |
+| RPM (`collins.spec`) | `%package service`; `%files service -f %{pyproject_files}`; `Requires: collins-service = %{version}-%{release}`; the service needs `python3-gobject-base` (no cairo), the window `python3-gobject` | `%{_bindir}/collins-service`, `collins-keeper`, `collins-client` in `%files service` | `%{_userunitdir}` (`BuildRequires: systemd-rpm-macros`), in `%files service` |
 | AUR (`PKGBUILD`) | `pkgname=('collins' 'collins-service')`; `build()` stages one `python -m installer` run, each `package_*()` takes its half; `.SRCINFO`'s `depends = collins-service=<pkgver>-<pkgrel>` is checked by `verify_versions.py` | python-installer's console scripts | `install -Dm644` to `/usr/lib/systemd/user/` |
 | pip / pipx | one wheel | the console scripts | `collins --install-desktop` (with the launcher), or `collins-service --install-server-units` (only the units, no GTK: `service/units.py`, sharing `desktopentry.write_units` and the ExecStart resolution) |
 | checkout (`data/install.sh`) | — | none: `connection.service_argv` falls back to `python3 -m collins.service.main`, the service to `python3 -m collins.service.keeper`; with an installed `collins-service` on `PATH` the window spawns that one, which runs the checkout only under `start-debug`'s `PYTHONPATH` (so both debug launchers exec `start-debug`) | none |

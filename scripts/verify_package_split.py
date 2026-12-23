@@ -4,8 +4,8 @@
 
 Every channel builds two packages from the one wheel (split-service spec
 §3.24, PR-3.7): ``collins-service``, the headless half (the Python package,
-the ``collins-service`` and ``collins-keeper`` commands, both systemd user
-units), and ``collins``, the window (its launcher, desktop entry, icons and
+the ``collins-service``, ``collins-keeper`` and ``collins-client`` commands,
+both systemd user units), and ``collins``, the window (its launcher, desktop entry, icons and
 metainfo). A file both claim is a conflict dpkg or rpm refuses at install
 time; a file in the wrong one is a headless box missing its service, or a
 service package that drags in a desktop. This reads the two built packages
@@ -32,10 +32,13 @@ APP_ID = "com.episode6.Collins"
 SERVICE_NEEDS = (
     "usr/bin/collins-service",
     "usr/bin/collins-keeper",
+    "usr/bin/collins-client",
     "usr/lib/systemd/user/collins-service.service",
     "usr/lib/systemd/user/collins-keeper.service",
     "usr/lib/python3*/collins/service/main.py",
     "usr/lib/python3*/collins/service/keeper.py",
+    # What `collins-client` is on a session's PATH (mcptools.reach_script).
+    "usr/lib/python3*/collins/reachexec.py",
     # The MCP shim the CLI spawns from the service's config file.
     "usr/lib/python3*/collins/mcp_shim.py",
     # The Python package is one tree: the window's modules are here too.
@@ -57,6 +60,7 @@ APP_REFUSES = (
     "usr/lib/systemd/*",
     "usr/bin/collins-service",
     "usr/bin/collins-keeper",
+    "usr/bin/collins-client",
     "etc/*",
 )
 SERVICE_REFUSES = (

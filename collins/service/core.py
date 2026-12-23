@@ -394,6 +394,10 @@ class ServiceCore:
         # The socket a session's programs ask for a stream on (start_reach;
         # None until it is up, and for good when it can't be bound).
         self.reach_server: reachserver.ReachServer | None = None
+        # What every shell finds `collins-client` by (`_spawn_env`): the
+        # directory it is in and the socket it asks on. None with no socket.
+        self.reach_bin: str | None = None
+        self.reach_socket = ""
         self.jobs = jobs.JobRunner()
         # Git over the API (PR-2.1): every git.* request, the blob GET and
         # the watches, answered off the main loop.
@@ -1167,7 +1171,11 @@ class ServiceCore:
         goes in through the plan (the socket bound, the variable set by
         bwrap: `sandboxplan.build_plan`), never through this
         environment. With `redirect_browser_opens` on, an unsandboxed pty
-        gets the browser redirect too (`mcptools.browser_environment`)."""
+        gets the browser redirect too (`mcptools.browser_environment`).
+        Every pty, a sandboxed one's included, finds `collins-client`
+        (`mcptools.reach_environment`): whose session a program is, and
+        whether it may run anything, is asked of the program when it calls
+        (`_reach_caller`, `ReachRelay.open_exec`), not guessed here."""
         env = dict(self._environment())
         for name in SPAWN_ENV_STRIPPED:
             env.pop(name, None)
@@ -1179,7 +1187,7 @@ class ServiceCore:
             # tool (collins-sandboxed-sessions): its shells open browsers as
             # they always did.
             env = mcptools.browser_environment(env, bin_dir)
-        return env
+        return mcptools.reach_environment(env, self.reach_bin, self.reach_socket)
 
     def spawn_agent_pty(self, record: hosting.SessionRecord, cwd: str) -> None:
         """The session's `spawn_shell`: the user's shell on a new pty in
@@ -2339,6 +2347,8 @@ class ServiceCore:
             session_starter=self._session_starter().start,
             registry=self.image_registry,
             fetch_remote=self.remote_blobs.download_then,
+            reach_of=self._reach_of_session,
+            serves_commands=lambda: self.reach_bin is not None,
         )
         return self.tools
 
@@ -2400,20 +2410,30 @@ class ServiceCore:
         """The socket a program of a session asks for a client's help on
         (`reachserver.ReachServer`, over `self.reach`). False when it can't
         be bound, or when this kernel can't pin a caller (`pins_callers`):
-        logged, and the service and every session run without it."""
+        logged, and the service and every session run without it. With the
+        socket up, `collins-client` is written for the shells to find
+        (`mcptools.write_reach_bin`, `_spawn_env`); only then."""
         if not reachserver.pins_callers():
             log.warning("commands on clients need Linux 6.5 or later on this machine: none are served")
             return False
-        server = reachserver.ReachServer(
-            mcptools.reach_socket_path(app_id), relay=self.reach, find_pty=self._reach_caller
-        )
+        path = mcptools.reach_socket_path(app_id)
+        server = reachserver.ReachServer(path, relay=self.reach, find_pty=self._reach_caller)
         try:
             server.start()
         except Exception:  # GLib.Error, OSError
             log.exception("client reach socket unavailable")
             return False
         self.reach_server = server
+        self.reach_bin, self.reach_socket = mcptools.write_reach_bin(app_id), path
+        if self.reach_bin is None:
+            log.warning("collins-client not writable; sessions run without it")
         return True
+
+    def _reach_of_session(self, session) -> dict:
+        """The `reach` event of *session*'s agent pty, whole; {} when it
+        has none (the client_access tool)."""
+        pty_id = self._pty_of_session(session)
+        return self.reach.snapshot(pty_id) if pty_id is not None else {}
 
     def _reach_caller(self, pid: int) -> int | None:
         """The agent pty of the session the process *pid* acts for: the one
@@ -3783,6 +3803,7 @@ class ServiceCore:
         self._reach_tell("stop_all", "gone")
         # Then the socket they were asked for on: nothing opens another.
         server, self.reach_server = self.reach_server, None
+        self.reach_bin = None
         if server is not None:
             try:
                 server.stop()

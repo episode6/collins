@@ -823,7 +823,49 @@ TOOLS: list[dict] = [
             "additionalProperties": False,
         },
     },
+    {
+        # Served on the service from the relay (service.reach), and read
+        # only: what a session may use is the user's to switch, on its
+        # Client access chip.
+        "name": "client_access",
+        "description": (
+            "Say what this session may use of the machine the user is "
+            "sitting at. Call it before running `collins-client`, or when "
+            "one was refused. Returns a JSON object: `commands` is whether "
+            "`collins-client COMMAND [ARG...]` runs a command on that "
+            "machine now, and `device` is that machine's name. `network`, "
+            "`ready` and `routes` are the same for that machine's network: "
+            "whether its addresses are lent to this session, whether this "
+            "session can reach them, and which ones. Everything is off "
+            "unless the user turned it on for this session."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
 ]
+
+
+# -- client_access ---------------------------------------------------------------
+
+
+def client_access_reply(reach: dict, serves_commands: bool = True) -> str:
+    """client_access's answer: the session's `reach` event (`ReachRelay.
+    snapshot`; {} when it has no terminal running) in the tool's words.
+    With *serves_commands* False this service hands its sessions no
+    `collins-client`, so none can run whatever a window offers."""
+    return json.dumps(
+        {
+            "network": bool(reach.get("net")),
+            "ready": bool(reach.get("ready")),
+            "routes": list(reach.get("routes") or []),
+            "commands": bool(reach.get("exec")) and serves_commands,
+            "device": str(reach.get("device") or ""),
+        },
+        ensure_ascii=False,
+    )
 
 
 # -- open_in_browser -----------------------------------------------------------
@@ -958,7 +1000,8 @@ INSTRUCTIONS_PREAMBLE = (
     "Code sessions. The user reads it in a Collins tab."
 )
 
-# Guidance per tool, sent only to a session that is offered the tool.
+# Guidance per tool, sent to no session that is not offered the tool; a part
+# may have one more condition of the service's (`session_instructions`).
 # Agent-facing English, untranslated, like the tool descriptions. A part
 # only ever points a request at its tool: it forbids nothing (a test holds
 # the text to that), so a session is never made reluctant to do what it
@@ -984,21 +1027,37 @@ INSTRUCTION_PARTS: tuple[tuple[str, str], ...] = (
         "URL, so the user sees it on the session's footer and sidebar row. "
         "Attaching one Collins already shows is harmless.",
     ),
+    (
+        "client_access",
+        "When the user has ticked Commands on this session's Client access "
+        "chip in Collins, `collins-client COMMAND [ARG...]` runs a command "
+        "on the user's own machine (the one showing this session), as the "
+        "user, with no shell. That is also the way to a device on that "
+        "machine's network: run the tool there (`collins-client curl "
+        "http://192.168.1.50/`, `collins-client adb devices`). It is off "
+        "unless the user turned it on; this server's `client_access` tool "
+        "(`mcp__collins__client_access`) says whether it is.",
+    ),
 )
 
 
-def session_instructions(is_offered: Callable[[str], bool]) -> str:
+def session_instructions(
+    is_offered: Callable[[str], bool], is_told: Callable[[str], bool] | None = None
+) -> str:
     """The MCP `instructions` for one session, or "" for none.
 
     The preamble, then the part of every tool *is_offered* says the session
-    may call. **No part, no text**: the CLI announces a server's
+    may call and *is_told*, when given, says there is a use in telling it
+    of. **No part, no text**: the CLI announces a server's
     instructions once per conversation, the first time it sees any, and
     records them (a server never announced is announced at a later launch;
     one already announced never again, whatever it says then). A preamble
     sent alone would spend that one announcement on nothing, and a session
     whose tool is switched on later would never be told.
     """
-    parts = [text for name, text in INSTRUCTION_PARTS if is_offered(name)]
+    parts = [
+        text for name, text in INSTRUCTION_PARTS if is_offered(name) and (is_told is None or is_told(name))
+    ]
     if not parts:
         return ""
     return "\n\n".join([INSTRUCTIONS_PREAMBLE, *parts])
@@ -1015,7 +1074,8 @@ def disabled_error(name: str) -> str:
 #
 # Every tool runs on the host, as the user, outside the box of the session
 # that called it. So a sandboxed session is offered a list of its own, and
-# a short one: the tools that put something in front of the user. The ones
+# a short one: the tools that put something in front of the user, and the
+# one that says what the user has switched on for the session. The ones
 # that read the host back to the agent (the terminal panel, the git page's
 # content), that write to it (marks on the git page, commands in a shell)
 # or that start another agent are off until the user turns them on — for
@@ -1034,6 +1094,7 @@ SANDBOX_DEFAULT_TOOLS: tuple[str, ...] = (
     "show_image",
     "notify_user",
     "attach_pr",
+    "client_access",
 )
 
 
@@ -2165,4 +2226,77 @@ def browser_environment(env: dict[str, str], bin_dir: str) -> dict[str, str]:
     out["BROWSER"] = opener
     out["COLLINS_BROWSER_BIN"] = bin_dir
     out.pop("COLLINS_BROWSER_REDIRECTED", None)
+    return out
+
+
+# -- the client command (reachexec) -----------------------------------------------
+
+# The directory under config_dir a session's PATH starts with, and the
+# command in it.
+REACH_BIN_DIR = "reach-bin"
+REACH_COMMAND = "collins-client"
+
+
+def reach_bin_dir(app_id: str) -> str:
+    return os.path.join(config_dir(app_id), REACH_BIN_DIR)
+
+
+def reach_script() -> str:
+    """The text of `collins-client` as a session's shells find it: the
+    service's interpreter on `reachexec.py` by its path, so that whatever
+    `collins` the shell could import plays no part, with `-I` against the
+    shell's cwd and environment."""
+    words = [sys.executable, "-I", os.path.join(package_parent(), "collins", "reachexec.py")]
+    return (
+        "#!/bin/sh\n"
+        "# Written by Collins: runs a command on the machine of the window\n"
+        "# showing this session, when its user allowed that\n"
+        "# (collins/reachexec.py). Rewritten at every service start.\n"
+        f'exec {" ".join(shlex.quote(word) for word in words)} "$@"\n'
+    )
+
+
+def write_reach_bin(app_id: str) -> str | None:
+    """Write `collins-client` into `reach_bin_dir` and return that
+    directory, or None on failure: best-effort like `write_config`, a
+    failure only meaning the shells spawn without the command."""
+    directory = Path(reach_bin_dir(app_id))
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+        path = directory / REACH_COMMAND
+        tmp = directory / (REACH_COMMAND + ".tmp")
+        tmp.write_text(reach_script(), encoding="utf-8")
+        os.chmod(tmp, 0o700)
+        tmp.replace(path)
+        return str(directory)
+    except OSError:
+        return None
+
+
+def reach_environment(env: dict[str, str], bin_dir: str | None, socket: str) -> dict[str, str]:
+    """*env* with `collins-client` in it: *bin_dir* first on `PATH`,
+    `COLLINS_REACH_SOCKET` the *socket* it asks on and `COLLINS_REACH_BIN`
+    the directory, for the next instance down to know it by.
+
+    What another instance left (a service started from a session's shell:
+    start-debug, a check) goes first: its directory off `PATH`, both of its
+    variables. With no *bin_dir* that is all, so a service that serves no
+    commands never hands its sessions the other one's."""
+    out = dict(env)
+    foreign = out.pop("COLLINS_REACH_BIN", None)
+    out.pop("COLLINS_REACH_SOCKET", None)
+    if not bin_dir and not foreign:
+        return out
+    rest = [
+        entry
+        for entry in out.get("PATH", "").split(os.pathsep)
+        if entry and entry not in (bin_dir, foreign)
+    ]
+    if bin_dir:
+        rest.insert(0, bin_dir)
+        out["COLLINS_REACH_SOCKET"] = socket
+        out["COLLINS_REACH_BIN"] = bin_dir
+    if rest or "PATH" in out:
+        out["PATH"] = os.pathsep.join(rest)
     return out

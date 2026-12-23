@@ -14,10 +14,12 @@ SITE = "usr/lib/python3/dist-packages/collins"
 SERVICE = {
     "usr/bin/collins-service",
     "usr/bin/collins-keeper",
+    "usr/bin/collins-client",
     "usr/lib/systemd/user/collins-service.service",
     "usr/lib/systemd/user/collins-keeper.service",
     f"{SITE}/service/main.py",
     f"{SITE}/service/keeper.py",
+    f"{SITE}/reachexec.py",
     f"{SITE}/mcp_shim.py",
     f"{SITE}/app.py",
     "usr/share/doc/collins-service/copyright",
@@ -71,6 +73,14 @@ def test_a_file_in_both_is_a_problem():
 def test_a_missing_keeper_unit_is_named():
     unit = "usr/lib/systemd/user/collins-keeper.service"
     assert split.problems(SERVICE - {unit}, APP) == [f"collins-service lacks {unit}"]
+
+
+def test_the_client_command_is_the_services():
+    command = "usr/bin/collins-client"
+    assert split.problems(SERVICE - {command}, APP | {command}) == [
+        f"collins-service lacks {command}",
+        f"collins holds {command}",
+    ]
 
 
 def test_the_window_holds_no_module_unit_or_service_command():

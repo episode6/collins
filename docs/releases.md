@@ -86,6 +86,13 @@ downloads of each version, see the
   and *Commands on clients*, on). Nothing opens a stream yet: the window's
   end and the launch that lets a session route arrive next.
 
+- **A session can ask what your machine lends it.** A new session tool,
+  `client_access`, tells the agent whether commands may run on the machine
+  of the window it is shown in; `collins-client COMMAND`, on the `PATH` of
+  every session and its terminals, is how one is run. The tool has its
+  switch under Preferences → *Built-in MCP tools*, and a sandboxed session
+  is offered it by default.
+
 - **A link opened from a forked session's terminal opens at that
   session's window.** It could open at the window of the session it was
   forked from, or the other way round, or not be redirected at all.

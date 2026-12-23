@@ -8,11 +8,11 @@
 # the action icons, so only the desktop entry, app icon and metainfo are
 # installed on top of it) and debian/control's dependency floors.
 #
-# Two binary packages from the one wheel (split-service spec §3.24,
-# PR-3.7), the split debian/control makes: collins-service is the headless
-# half (the whole Python package -- one tree, so the window's modules ride
-# along as files the service never imports -- the collins-service and
-# collins-keeper commands and both systemd user units, never enabled), and
+# Two binary packages from the one wheel (split-service spec §3.24, PR-3.7),
+# the split debian/control makes: collins-service is the headless half (the
+# whole Python package -- one tree, so the window's modules ride along as
+# files the service never imports -- the collins-service, collins-keeper and
+# collins-client commands and both systemd user units, never enabled), and
 # installs on a box with no display; collins is the window (the launcher,
 # desktop entry, icons and metainfo, and the GTK stack) and requires the
 # collins-service of the same build, since the window's modules are in it.
@@ -167,6 +167,7 @@ appstreamcli validate --no-net --override releases-not-in-order=info \
 %doc README.md
 %{_bindir}/collins-service
 %{_bindir}/collins-keeper
+%{_bindir}/collins-client
 %{?_userunitdir}%{!?_userunitdir:/usr/lib/systemd/user}/collins-service.service
 %{?_userunitdir}%{!?_userunitdir:/usr/lib/systemd/user}/collins-keeper.service
 

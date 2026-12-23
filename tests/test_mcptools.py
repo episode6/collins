@@ -29,6 +29,7 @@ def test_serves_exactly_the_landed_tools():
         "read_terminal",
         "run_in_terminal",
         "open_in_browser",
+        "client_access",
     ]
 
 
@@ -80,6 +81,7 @@ def test_enabled_tools_serves_only_what_is_switched_on():
         "read_terminal",
         "run_in_terminal",
         "open_in_browser",
+        "client_access",
     ]
 
 
@@ -132,6 +134,33 @@ def test_session_instructions_carry_one_part_per_offered_tool():
     both = mcptools.session_instructions(lambda _name: True)
     assert both.count("\n\n") == len(mcptools.INSTRUCTION_PARTS)
     assert both.index("mcp__collins__start_session") < both.index("mcp__collins__attach_pr")
+
+
+def test_session_instructions_say_how_a_command_runs_on_the_users_machine():
+    """PR-R5b's text (client-reach D18): commands alone, and nothing about
+    reaching addresses directly, which no user can switch on yet."""
+    text = mcptools.session_instructions(lambda name: name == "client_access")
+    assert text.startswith(mcptools.INSTRUCTIONS_PREAMBLE)
+    assert "`collins-client COMMAND [ARG...]`" in text and "with no shell" in text
+    assert "ticked Commands on this session's Client access chip" in text
+    assert "mcp__collins__client_access" in text and mcptools.tool_schema("client_access")
+    assert "directly" not in text and "network on" not in text.lower()
+    others = mcptools.session_instructions(lambda name: name != "client_access")
+    assert "collins-client" not in others and "client_access" not in others
+
+
+def test_session_instructions_leave_out_a_part_there_is_no_use_in():
+    """Offered the tool on a service that hands out no `collins-client`:
+    the part goes, the others stay."""
+
+    def is_told(name):
+        return name != "client_access"
+
+    text = mcptools.session_instructions(lambda _name: True, is_told)
+    assert text == mcptools.session_instructions(is_told)
+    assert "mcp__collins__start_session" in text and "mcp__collins__attach_pr" in text
+    assert mcptools.session_instructions(lambda name: name == "client_access", is_told) == ""
+    assert mcptools.session_instructions(lambda _name: False, lambda _name: True) == ""
 
 
 def test_session_instructions_fit_what_the_cli_keeps():
@@ -1366,6 +1395,7 @@ _OFFERED_IN_A_BOX = [
     "show_image",
     "notify_user",
     "attach_pr",
+    "client_access",
 ]
 _NOT_OFFERED_IN_A_BOX = [
     "diff_context",
@@ -1379,8 +1409,9 @@ _NOT_OFFERED_IN_A_BOX = [
 ]
 
 
-def test_a_sandboxed_session_is_offered_six_tools_by_default():
-    """The ones that put something in front of the user. What reads the
+def test_a_sandboxed_session_is_offered_seven_tools_by_default():
+    """The ones that put something in front of the user, and the one that
+    says what the user switched on for the session. What reads the
     host back to the agent, writes to it or starts another agent is off
     until the user turns it on."""
     assert sorted(mcptools.SANDBOX_DEFAULT_TOOLS) == sorted(_OFFERED_IN_A_BOX)
@@ -1750,3 +1781,123 @@ def test_write_config_failure_reports_none(monkeypatch, tmp_path):
     blocked.write_text("occupied", encoding="utf-8")
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(blocked))
     assert mcptools.write_config("org.example.Collins") is None
+
+
+# ---- client_access -------------------------------------------------------------------
+
+
+def test_client_access_takes_no_arguments():
+    schema = mcptools.tool_schema("client_access")["inputSchema"]
+    assert schema == {"type": "object", "properties": {}, "additionalProperties": False}
+    assert mcptools.validate_args("client_access", {}) is None
+    assert mcptools.validate_args("client_access", {"pty": 1}) is not None
+
+
+def test_client_access_says_five_things_of_the_event():
+    event = {
+        "t": "reach", "pty": 3, "ready": False, "reason": "off", "net": False, "exec": True,
+        "device": "pål's laptop", "routes": [], "streams": 1, "commands": 1, "session": "sid",
+    }  # fmt: skip
+    text = mcptools.client_access_reply(event)
+    assert json.loads(text) == {
+        "network": False, "ready": False, "routes": [], "commands": True, "device": "pål's laptop",
+    }  # fmt: skip
+    assert "pål" in text
+    off = {"network": False, "ready": False, "routes": [], "commands": False, "device": ""}
+    assert json.loads(mcptools.client_access_reply({})) == off
+    lent = json.loads(mcptools.client_access_reply({"net": True, "ready": True, "routes": ["10.0.0.0/24"]}))
+    assert (lent["network"], lent["ready"], lent["routes"]) == (True, True, ["10.0.0.0/24"])
+    without = json.loads(mcptools.client_access_reply(event, serves_commands=False))
+    assert without == {**json.loads(text), "commands": False}
+
+
+# ---- collins-client on a session's PATH (reachexec) --------------------------------------
+
+
+def test_the_client_command_names_its_interpreter_and_its_file(monkeypatch):
+    monkeypatch.setattr(sys, "executable", "/opt/my env/python3")
+    monkeypatch.setattr(mcptools, "package_parent", lambda: "/srv/it's here")
+    lines = mcptools.reach_script().splitlines()
+    assert lines[0] == "#!/bin/sh"
+    assert "Written by Collins" in lines[1]
+    import shlex
+
+    assert shlex.split(lines[-1]) == [
+        "exec", "/opt/my env/python3", "-I", "/srv/it's here/collins/reachexec.py", "$@",
+    ]  # fmt: skip
+    assert lines[-1].endswith('"$@"')
+
+
+def test_the_client_command_runs(tmp_path, monkeypatch):
+    """The script as a shell runs it, from a directory whose own `collins`
+    and `json` it must not pick up."""
+    import subprocess
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    bin_dir = mcptools.write_reach_bin("org.example.Collins")
+    (tmp_path / "json.py").write_text("raise SystemExit('the wrong json')\n")
+    (tmp_path / "collins").mkdir()
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "PYTHONPATH": str(tmp_path)}
+    done = subprocess.run(
+        ["sh", "-c", "collins-client 'a b'; echo $?"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert done.stdout == "255\n"
+    assert done.stderr == "collins-client: not in a Collins session\n"
+
+
+def test_write_reach_bin_replaces_a_private_script(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    app_id = "org.example.Collins"
+    directory = Path(mcptools.reach_bin_dir(app_id))
+    assert directory == Path(mcptools.config_dir(app_id)) / "reach-bin"
+    directory.mkdir(parents=True)
+    directory.chmod(0o755)
+    path = directory / "collins-client"
+    path.write_text("an older one")
+    held = path.open()  # a shell reading it keeps what it opened
+    assert mcptools.write_reach_bin(app_id) == str(directory)
+    assert held.read() == "an older one"
+    held.close()
+    assert path.read_text() == mcptools.reach_script()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o700
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert os.listdir(directory) == ["collins-client"]
+
+
+def test_write_reach_bin_reports_a_directory_it_cannot_make(tmp_path, monkeypatch):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "file"))
+    assert mcptools.write_reach_bin("org.example.Collins") is None
+
+
+def test_reach_environment_puts_the_command_first():
+    env = {"PATH": "/usr/bin::/bin", "HOME": "/h"}
+    out = mcptools.reach_environment(env, "/data/reach-bin", "/run/s")
+    assert out == {
+        "PATH": "/data/reach-bin:/usr/bin:/bin",
+        "HOME": "/h",
+        "COLLINS_REACH_SOCKET": "/run/s",
+        "COLLINS_REACH_BIN": "/data/reach-bin",
+    }
+    assert env == {"PATH": "/usr/bin::/bin", "HOME": "/h"}, "the caller's is left alone"
+    assert mcptools.reach_environment(out, "/data/reach-bin", "/run/s") == out, "once, however often"
+    assert mcptools.reach_environment({}, "/b", "/s")["PATH"] == "/b"
+
+
+def test_reach_environment_drops_what_an_outer_instance_left():
+    outer = {
+        "PATH": "/outer/reach-bin:/usr/bin",
+        "COLLINS_REACH_SOCKET": "/outer/s",
+        "COLLINS_REACH_BIN": "/outer/reach-bin",
+    }
+    assert mcptools.reach_environment(outer, "/mine", "/s") == {
+        "PATH": "/mine:/usr/bin",
+        "COLLINS_REACH_SOCKET": "/s",
+        "COLLINS_REACH_BIN": "/mine",
+    }
+    # With no command to offer, the dropping alone.
+    assert mcptools.reach_environment(outer, None, "") == {"PATH": "/usr/bin"}
+    assert mcptools.reach_environment({"COLLINS_REACH_SOCKET": "/outer/s"}, None, "") == {}
+    untouched = {"PATH": "/usr/bin::/bin"}
+    assert mcptools.reach_environment(untouched, None, "") == untouched

@@ -83,8 +83,8 @@ UNIT_COMMANDS = {UNIT: "collins-service", KEEPER_UNIT: "collins-keeper"}
 UNITS = tuple(UNIT_COMMANDS)
 
 
-# The package's console scripts: a pip or pipx install puts all three in
-# one bin directory.
+# The console scripts an install of the units is run as, and the ones the
+# units run: a pip or pipx install puts them in one bin directory.
 _COMMANDS = ("collins", "collins-service", "collins-keeper")
 
 

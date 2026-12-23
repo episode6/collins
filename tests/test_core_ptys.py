@@ -5,14 +5,18 @@ message validated both ways, the replies and events of the protocol, the
 refusals a client sees, and what a client going away leaves behind."""
 
 import os
+import shutil
 import sys
+import tempfile
 import time
 
 import inproc as loopback
 import pytest
 from gi.repository import GLib
 
+from collins import mcptools
 from collins.api import protocol
+from collins.service import reachserver
 from collins.service.core import ServiceCore
 
 CAT = "/bin/cat"
@@ -165,6 +169,83 @@ def test_the_browser_redirect_follows_its_setting_and_stays_out_of_boxes(
         assert env["COLLINS_BROWSER_FALLBACK"] == "firefox"
     else:
         assert env["PATH"] == "/usr/bin" and env["BROWSER"] == "firefox"
+
+
+@pytest.fixture
+def reach_core(tmp_path, monkeypatch):
+    """A core on a runtime directory short enough for a socket, started from
+    a shell of another instance's session: (the core, what it found)."""
+    runtime = tempfile.mkdtemp(prefix="r-")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", runtime)
+    monkeypatch.setattr(reachserver, "pins_callers", lambda: True)
+    found = {
+        "PATH": "/outer/reach-bin:/usr/bin",
+        "COLLINS_REACH_SOCKET": "/outer/reach.sock",
+        "COLLINS_REACH_BIN": "/outer/reach-bin",
+    }
+    core = ServiceCore(state_dir=tmp_path / "pty", get_setting=lambda key: None, environment=lambda: found)
+    yield core
+    core.shutdown()
+    shutil.rmtree(runtime, ignore_errors=True)
+
+
+REACH_APP = "com.example.Reach"
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+def test_every_pty_finds_collins_client_once_its_socket_is_up(reach_core, sandboxed):
+    """The command and the socket it asks on, for a box as for anyone else:
+    who may use it is asked when it calls. (An agent's pty and a panel
+    shell's are spawned with this same environment.)"""
+    core = reach_core
+    core.start_tools()
+    assert core.tools._serves_commands() is False
+    before = core._spawn_env(sandboxed=sandboxed)
+    assert before == {"PATH": "/usr/bin"}, "the outer instance's is nobody's here"
+    assert core.start_reach(REACH_APP) is True
+    core.browser_bin = "/data/browser-bin"
+    env = core._spawn_env(sandboxed=sandboxed)
+    bin_dir = mcptools.reach_bin_dir(REACH_APP)
+    rest = ["/usr/bin"] if sandboxed else ["/data/browser-bin", "/usr/bin"]
+    assert env["PATH"].split(":") == [bin_dir, *rest]
+    assert os.access(os.path.join(bin_dir, "collins-client"), os.X_OK)
+    assert env["COLLINS_REACH_BIN"] == bin_dir
+    assert env["COLLINS_REACH_SOCKET"] == mcptools.reach_socket_path(REACH_APP)
+    assert os.path.exists(env["COLLINS_REACH_SOCKET"])
+    assert core.tools._serves_commands() is True
+
+
+@pytest.mark.parametrize("why", ["unbound", "a kernel that can't pin", "unwritable"])
+def test_without_the_socket_or_the_command_no_pty_is_told_of_either(reach_core, monkeypatch, tmp_path, why):
+    core = reach_core
+    core.start_tools()
+    if why == "unbound":
+        (tmp_path / "file").write_text("")
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "file"))
+    elif why == "unwritable":
+        monkeypatch.setattr(mcptools, "write_reach_bin", lambda app_id: None)
+    else:
+        monkeypatch.setattr(reachserver, "pins_callers", lambda: False)
+    assert core.start_reach(REACH_APP) is (why == "unwritable")
+    for sandboxed in (False, True):
+        assert core._spawn_env(sandboxed=sandboxed) == {"PATH": "/usr/bin"}
+    assert core.tools._serves_commands() is False, "and no session is told to run it"
+
+
+def test_an_agent_and_a_panel_shell_are_started_with_collins_client(reach_core, monkeypatch):
+    monkeypatch.setenv("SHELL", CAT)
+    core = reach_core
+    core.start_tools()
+    assert core.start_reach(REACH_APP) is True
+    srv = loopback.LoopbackServer(core)
+    ends = Client()
+    client = srv.connect(ends.on_output, ends.on_event)
+    for kind in ("agent", "shell"):
+        env = child_environ(core.ptys.get(spawn(client, kind=kind)).child_pid())
+        assert env[b"PATH"].startswith(mcptools.reach_bin_dir(REACH_APP).encode() + b":")
+        assert env[b"COLLINS_REACH_SOCKET"] == mcptools.reach_socket_path(REACH_APP).encode()
+    srv.shutdown()
+    pump(0.3)
 
 
 def test_messages_are_validated_both_ways(server):

@@ -1,3 +1,4 @@
+usr/bin/collins-client
 usr/bin/collins-keeper
 usr/bin/collins-service
 usr/lib/python3*/dist-packages/collins

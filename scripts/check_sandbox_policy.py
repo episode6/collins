@@ -509,7 +509,7 @@ def shells_up() -> bool:
     return tools()
 
 
-OFFERED = ["set_session_title", "open_in_editor", "show_diff", "show_image", "notify_user", "attach_pr"]
+OFFERED = ["set_session_title", "open_in_editor", "show_diff", "show_image", "notify_user", "attach_pr", "client_access"]
 
 
 def _core_call(name: str, *args):
@@ -567,7 +567,7 @@ def tools() -> bool:
         "the pid of the session's shell resolves to its tab",
         found_for_pid(caller.probe_call("child_pid")) == found(),
     )
-    check("a sandboxed session is offered six tools", offered_to(caller) == OFFERED, offered_to(caller))
+    check("a sandboxed session is offered seven tools", offered_to(caller) == OFFERED, offered_to(caller))
     shells = len(caller.panel_shells())
     refused = {
         "run_in_terminal": {"command": "echo out-of-the-box"},
@@ -607,7 +607,7 @@ def tools() -> bool:
     }
     check("the chip has a check per tool", len(boxes) == len(mcptools.TOOLS), sorted(boxes))
     on = sorted(label for label, b in boxes.items() if b.get_active())
-    check("…six of them set", len(on) == 6, on)
+    check("…seven of them set", len(on) == 7, on)
     run = boxes.get("Run commands in the terminal panel")
     check("…and the terminal's is not", run is not None and not run.get_active())
     # Switched on in the chip: this session's box, and at once for a call.
@@ -615,7 +615,7 @@ def tools() -> bool:
         run.set_active(True)
     check("switched on in the chip, it is the box's own switch", host.tool_overrides(box) == {"run_in_terminal": True}, host.tool_overrides(box))
     check("…in state.json, under the box", AppState().get_sandbox_tools(box) == {"run_in_terminal": True})
-    check("…and offered", offered_to(caller) == [*OFFERED, "run_in_terminal"], offered_to(caller))
+    check("…and offered", offered_to(caller) == [*OFFERED[:-1], "run_in_terminal", OFFERED[-1]], offered_to(caller))
     got = call_from(caller, "run_in_terminal", {"command": "echo offered-now"})
     check("the call goes through, into a sandboxed shell", got == (True, "Running in Sandboxed shell 1."), got)
     got = call_from(caller, "read_terminal", {})
@@ -914,7 +914,7 @@ def sibling_up(before: int) -> bool:
         # What its parent was denied, the sibling is denied; the rest are
         # the defaults.
         check("the sibling is denied the tool its parent was", host.tool_overrides(own) == {"attach_pr": False}, host.tool_overrides(own))
-        check("…and offered the other five", offered_to(sibling) == [n for n in OFFERED if n != "attach_pr"], offered_to(sibling))
+        check("…and offered the other six", offered_to(sibling) == [n for n in OFFERED if n != "attach_pr"], offered_to(sibling))
         check("the parent's own list is empty by now", host.grants(caller.sandbox_box) == [])
         check("the sibling's list is its parent's launch-time grants", host.grants(own) == [OTHER], host.grants(own))
         chip = sibling._sandbox_chip
@@ -1076,7 +1076,7 @@ def second_up(second) -> None:
     doc = sandboxplan.load_plan(second.sandbox_plan_path)
     check("…in the same workspace", bool(doc) and doc["inputs"]["workspace"] == TRUSTED)
     check("a session launched afterwards starts with none", host.grants(box) == [], host.grants(box))
-    check("…and with the six tools, its neighbour's switches being its neighbour's", offered_to(second) == OFFERED and host.tool_overrides(box) == {}, offered_to(second))
+    check("…and with the seven tools, its neighbour's switches being its neighbour's", offered_to(second) == OFFERED and host.tool_overrides(box) == {}, offered_to(second))
     check("…its plan binds nothing of the first's", bool(doc) and doc["inputs"]["grants"] == [])
     check("…not by any other name either", bool(doc) and not any(EXTRA in a for a in doc["bwrap_args"]))
     mine, defaults = chip_rows(second)

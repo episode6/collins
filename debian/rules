@@ -1,7 +1,7 @@
 #!/usr/bin/make -f
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-30. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 export PYBUILD_NAME=collins
 
 %:
@@ -12,9 +12,9 @@ export PYBUILD_NAME=collins
 # tree here, not a package -- on noble's dh-python and resolute's alike
 # (noble's pyproject plugin ignores PYBUILD_DESTDIR, so that tree is the one
 # both agree on). debian/collins-service.install and debian/collins.install
-# divide it: the Python package and the collins-service and collins-keeper
-# commands to collins-service, the collins launcher to collins. dh_missing
-# fails the build on a file in it neither claims.
+# divide it: the Python package and the collins-service, collins-keeper and
+# collins-client commands to collins-service, the collins launcher to collins.
+# dh_missing fails the build on a file in it neither claims.
 override_dh_install:
 	dh_install --sourcedir=debian/python3-collins
 
