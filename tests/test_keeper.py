@@ -111,6 +111,7 @@ def drain(fd: int, quiet: float = 0.3, max_bytes: int = 2 * 1024 * 1024, max_s: 
 class KeeperProcess:
     def __init__(self, directory: str) -> None:
         self.socket = os.path.join(directory, "k.sock")
+        self.clients: list[keeper.KeeperClient] = []
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "collins.service.keeper", "--socket", self.socket],
             cwd=REPO,
@@ -132,6 +133,7 @@ class KeeperProcess:
             client = keeper.KeeperClient(self.socket)
             try:
                 client.connect()
+                self.clients.append(client)
                 return client
             except keeper.KeeperError:
                 if time.monotonic() >= deadline:
@@ -148,6 +150,14 @@ class KeeperProcess:
                 self.proc.wait(5)
         return self.proc.returncode
 
+    def close(self) -> None:
+        """The end of a test: the keeper stopped and every client it was
+        given closed (one left open is only closed when Python collects it,
+        in the middle of some later test)."""
+        self.stop()
+        for client in self.clients:
+            client.close()
+
 
 @pytest.fixture
 def runtime(tmp_path):
@@ -163,7 +173,7 @@ def runtime(tmp_path):
 def kept(runtime):
     proc = KeeperProcess(runtime)
     yield proc
-    proc.stop()
+    proc.close()
 
 
 def kill_child(pid: int) -> None:
@@ -565,7 +575,7 @@ def test_a_lost_keeper_is_restarted_and_handed_the_masters(kept, runtime, tmp_pa
         pump(lambda: not server.ptys, timeout=8, what="the ptys to end")
         kill_child(child)
         for proc in second:
-            proc.stop()
+            proc.close()
 
 
 # -- a real service restarted under a running shell -----------------------------------------

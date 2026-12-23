@@ -53,6 +53,7 @@ def _git(cwd: str, *args: str, timeout: float) -> subprocess.CompletedProcess | 
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            errors="replace",  # what a path or a remote's message is made of, UTF-8 or not
             timeout=timeout,
             env=env,
         )

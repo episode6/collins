@@ -25,7 +25,6 @@ file whose name is the session id) and holds the terminal.
 """
 
 import os
-import shutil
 import sys
 import tempfile
 
@@ -59,7 +58,12 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 _SHIM = r'''#!/usr/bin/env python3
 import os, re, sys, time, tty, uuid, pathlib
 tty.setraw(0)
-sys.stdout.write("❯ ")  # the prompt glyph + a no-break space; the cursor parks after
+# The prompt glyph + a no-break space at the start of a row, where the CLI draws
+# it, whatever that row holds; the cursor parks after. The service types the
+# command as soon as the shell is spawned: a shell slow to start finds it waiting,
+# already echoed, and /bin/sh then prints its "$ " with no newline after it. A mark
+# drawn there reads "$ ❯", which is no empty box, and no prompt is ever sent.
+sys.stdout.write("\r\x1b[K❯ ")
 sys.stdout.flush()
 buf = b""
 while b"\x1b[201~" not in buf:
@@ -241,7 +245,7 @@ finally:
             link.call({"t": "close", "pty": int(pty), "mode": "kill"})
         except Exception:
             pass
-    shutil.rmtree(E2E, ignore_errors=True)
+    e2e_service.clear_scratch(E2E)
 
 print(f"\n{PASSED} passed, {FAILED} failed")
 sys.exit(1 if FAILED or not PASSED else 0)

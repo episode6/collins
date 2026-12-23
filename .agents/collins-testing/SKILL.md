@@ -158,6 +158,12 @@ bash .agents/capture-screenshots/scripts/with-headless-display.sh \
 python3 scripts/run_e2e.py --list --shard 2/5       # …and its estimate; no display needed
 ```
 
+One check at a time, on one machine. Each brings a compositor, portals, a
+service and a window, and a user has 128 inotify instances for all of them
+(`fs.inotify.max_user_instances`): seven side by side reached it, and five
+failed on watches that were refused ("a watch of … was refused"), which looks
+like load and is not. For load, run the check alone with a busy loop per core.
+
 The uploads are isolated twice over. The wrapper exports one scratch
 `COLLINS_UPLOADS_DIR` for everything it runs (so a check run directly
 under it never touches `~/.local/share/collins/uploads`), and the runner
@@ -234,6 +240,16 @@ file busy"); and after seeing a process fact with your own read
 asserting what the service made of it (`cli_ever_ran`, a `pty` row): a
 core with no tracker has no /proc poll, and a settle only sees the CLI
 when one happens to land after the shell forked it.
+**Never compare how many descriptors the process has open.** The whole
+suite is one process: a socket or an eventfd an earlier test left in a
+reference cycle is closed whenever Python collects it, which can be inside
+yours, and an earlier test's thread opens and closes its own. A count then
+falls in the middle of a test that leaks nothing (62 against 74, on CI), and
+could hide a leak by as many. Take `before = open_fds()` and assert
+`opened_since(before) == {}` (`tests/openfds.py`): what is open now and was
+not then, by number and target; `paths=True` for code that opens only paths,
+which leaves out what a thread opens beside it. A `KeeperClient` a test makes
+through `KeeperProcess.client()` is closed by `KeeperProcess.close()`.
 
 Also: `ruff check collins/ tests/` (CI pins `ruff==0.16.4`, rules
 `E F W I UP B`, `E402` ignored for `gi.require_version` ordering; UP035 means
@@ -441,6 +457,22 @@ store's 2 s debounce, so Send to row is about 2.6 s or about 4.4 s
 tab after its first layout, 0.1 s idle and 2 s on a crowded machine, so a
 check that asserts the focus waits for it too.
 
+**The first layout is not the layout.** A `GtkSource.View` gets its height a
+beat after its first allocation, so for a moment every hunk of a diff is its
+header alone and what belongs far below the fold is in sight. Anything the
+product does for "what is in sight" on a timer after a load may run then:
+`check_git_page.py` asserted that a gap below the fold was not measured yet,
+and the 60 ms scroll settle sometimes measured it first. Arrange the check so
+that the thing is out of sight in both layouts (a shorter window), and assert
+what was asked for as well as what has landed.
+
+**A check ends with `e2e_service.clear_scratch(E2E)`**, never with a bare
+`shutil.rmtree`: the service saves while it stops, so a tree removed under it
+ends a passing check on a `FileNotFoundError` traceback, or comes back with
+one file in it and stays in /tmp. (A check that unmounts first registers its
+own removal with `atexit` before it imports `e2e_service`, so that it runs
+after the stop.)
+
 Copy `scripts/check_new_chat.py`'s preamble rather than retyping it. The
 essentials, all of which are read at import time somewhere in `collins`:
 
@@ -515,6 +547,22 @@ A stub `claude` that the tab spawns and types into must:
 2. Draw the idle prompt as `❯` followed by **U+00A0**, not a space:
    `Provider.takes_prompt` keys on the no-break space. Copy the bytes from
    `check_new_chat.py`; a retyped space makes `takes_prompt()` False forever.
+   Draw it at the start of a row (`\r\x1b[K` first), as the CLI does. The
+   service types the command as soon as the shell is spawned, so a shell slow
+   to start finds the line waiting, already echoed; `/bin/sh` (dash) then
+   prints its `$ ` and starts the shim on that same row. `$ ❯` is no empty
+   box: `takes_prompt()` is False for good and no prompt is ever sent
+   (`check_start_session_headless.py`, 3 starts of 20 on a loaded machine; a
+   `SHELL` that sleeps 0.4 s before it execs `/bin/sh` does it every time).
+   bash echoes the line again, so it doesn't show there, but bash has its
+   own way to it: a command typed after a line Collins painted (a refused
+   worktree's retry) ends one row too high when bash reckons that prompt and
+   command fill their rows exactly, and the `❯` stands in front of the
+   command's own tail. Only the length decides, so a scratch name with three
+   underscores, dropped from the app id, failed `check_start_session_worktree.py`
+   once and every time that length was forced. The `\x1b[K` is what cures it.
+   An error the provider looks for at the start of a line (`Error creating
+   worktree:`) needs its own row for the same reason: print a newline first.
 3. Write a transcript under `COLLINS_PROJECTS_DIR/<encoded cwd>/<uuid>.jsonl`
    so the tab's resolver binds (the directory name is the cwd with every
    non-alphanumeric character replaced by `-`; filenames must be UUID-shaped
@@ -553,7 +601,11 @@ a tab running a real CLI, kill the foreground process group
 - Setting the clipboard right after `present()` under the headless GNOME
   Shell is dropped silently (Wayland needs a recent input serial). Retry
   `set_content` every ~50 ms until `clipboard.is_local()`. Under Xvfb it
-  always takes, so the flake is local-only.
+  always takes, so the flake is local-only. A text buffer's **selection**
+  goes the same way: it claims the primary clipboard, the compositor takes
+  the claim back, and GTK drops the selection within a second. The three
+  assertions of `check_git_page.py` about a line selection that outlives a
+  reload fail on a dev box for that and pass under Xvfb.
 - To answer an `Adw.AlertDialog`: `dialog.emit("response", "<id>")` runs the
   handler but does not close it — follow with `dialog.force_close()`. An open
   Adw dialog also swallows a window's close attempt.

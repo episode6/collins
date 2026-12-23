@@ -190,6 +190,21 @@ def _stop_all() -> None:
 atexit.register(_stop_all)
 
 
+def clear_scratch(path: str) -> None:
+    """The end of a check: its services and keeper stopped, then its scratch
+    tree removed. In that order: the service saves while it stops (a pty's row
+    in state.json, its screen model), so a tree removed first made a passing
+    check end on the service's `FileNotFoundError` for `state.json.tmp`, or
+    came back holding only what was saved last and stayed in /tmp. A check
+    that may leave from anywhere registers its removal with `atexit` before it
+    imports this module instead: the exits run last registered first, so
+    `_stop_all` comes before it."""
+    import shutil
+
+    _stop_all()
+    shutil.rmtree(path, ignore_errors=True)
+
+
 def _own_the_service() -> None:
     """A window whose service this harness started never starts one itself.
 

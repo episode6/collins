@@ -143,6 +143,11 @@ downloads of each version, see the
   with `start_session` is a running row, not a tab.
   [What a switch keeps and does not](/guide/features#one-session-a-window).
 
+- **A refused worktree no longer ends a session no window shows.** When
+  Claude Code can't create the worktree a new session asked for, Collins
+  starts the session without one. With no tab on it, as for a sibling
+  started with `start_session`, the session was ended before that retry.
+
 - **A session's pull requests reach its row without a tab.** A PR that a
   session opened, or attached with `attach_pr`, while it had no tab showed
   on its sidebar row only once you opened the session. The row has it right

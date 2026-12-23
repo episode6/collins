@@ -45,7 +45,7 @@ def runtime():
 def kept(runtime):
     proc = KeeperProcess(runtime)
     yield proc
-    proc.stop()
+    proc.close()
 
 
 # -- N-M1 ------------------------------------------------------------------------------------
@@ -375,7 +375,7 @@ def test_the_hand_over_uses_duplicates_it_closes_after(kept, runtime, tmp_path):
         server.shutdown()
         pump(lambda: not server.ptys, timeout=8, what="the ptys to end")
         for proc in second:
-            proc.stop()
+            proc.close()
         settle(0.1)
 
 

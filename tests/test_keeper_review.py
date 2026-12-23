@@ -47,7 +47,7 @@ def runtime():
 def kept(runtime):
     proc = KeeperProcess(runtime)
     yield proc
-    proc.stop()
+    proc.close()
 
 
 def open_fds(pid: int) -> list[str]:
@@ -250,8 +250,8 @@ def test_two_app_ids_on_one_state_keep_each_others_rows_and_models(runtime, tmp_
         assert state.get_ptys("com.example.A") == {}
     finally:
         kill_child(child)
-        keeper_a.stop()
-        keeper_b.stop()
+        keeper_a.close()
+        keeper_b.close()
         settle(0.1)
 
 
@@ -296,7 +296,7 @@ def test_a_pty_spawned_while_the_keeper_is_lost_is_handed_to_the_next_one(kept, 
         server.shutdown()
         pump(lambda: not server.ptys, timeout=8, what="the ptys to end")
         for proc in second:
-            proc.stop()
+            proc.close()
         settle(0.1)
 
 

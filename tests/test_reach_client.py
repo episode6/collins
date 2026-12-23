@@ -24,6 +24,7 @@ import time
 import pytest
 from gi.repository import GLib
 from liveservice import LiveService
+from openfds import open_fds, opened_since
 
 from collins import reachclient, reachguard
 from collins.api import protocol
@@ -672,14 +673,14 @@ def test_a_command_leaves_no_descriptor_behind(world):
     world.open("true")
     assert world.closed() == ("exit", 0)
     world.settle()
-    before = len(os.listdir("/proc/self/fd"))
+    before = open_fds()
     for stream in range(2, 8):
         world.open("true", stream=stream)
         assert world.closed(stream) == ("exit", 0)
         world.start("sleep", world.nap(), stream=stream + 100)
         world.close(stream + 100)
     world.settle()
-    assert wait_for(lambda: len(os.listdir("/proc/self/fd")) <= before)
+    assert wait_for(lambda: opened_since(before) == {}), opened_since(before)
 
 
 def test_a_half_close_ends_the_commands_input(world):

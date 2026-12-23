@@ -319,6 +319,6 @@ def verify() -> bool:
 
 GLib.timeout_add(250, stage)
 app.run([])
-shutil.rmtree(E2E, ignore_errors=True)
+e2e_service.clear_scratch(E2E)
 print(f"\n{PASSED} passed, {FAILED} failed")
 sys.exit(1 if FAILED or not PASSED else 0)
