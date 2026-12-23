@@ -206,6 +206,12 @@ downloads of each version, see the
   from where you were typing too, then and when a maximized page goes back
   to its tab row.
 
+- **A page that opens by itself no longer drops what you type.** When a pull
+  request's page or the attachments panel opened on its own in a new column
+  beside the terminal, the keyboard could sit on the new divider for a moment, and the
+  keys you typed then went nowhere. It now stays where it was, and text in a
+  search field is no longer selected by the opening.
+
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started
   following its transcript, so its footer showed no model or effort, its
