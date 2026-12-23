@@ -26,6 +26,21 @@ def test_open_tabs_round_trip_in_tab_order(app_state):
     assert not app_state._STATE_FILE.exists() or "open_tabs" not in app_state._STATE_FILE.read_text()
 
 
+def test_the_active_tab_is_written_with_the_list(app_state):
+    """A relaunch after a crash opens the tab that was selected, not the
+    first of the list."""
+    state = app_state.AppState()
+    state.set_open_tabs([SID_A, SID_B], active=SID_B)
+    again = app_state.AppState()
+    assert (again.get_open_tabs(), again.get_setting("last_active_session")) == ([SID_A, SID_B], SID_B)
+    state.set_open_tabs([SID_A, SID_B], active=SID_A)  # the same list, another tab
+    assert app_state.AppState().get_setting("last_active_session") == SID_A
+    state.set_open_tabs([SID_B])  # says nothing of the active one
+    assert app_state.AppState().get_setting("last_active_session") == SID_A
+    state.set_open_tabs([SID_B], active="")
+    assert app_state.AppState().get_setting("last_active_session") == ""
+
+
 def test_open_tabs_are_kept_per_service(tmp_path):
     path = tmp_path / "ui-state.json"
     ui = uistate.UiState(path, {})

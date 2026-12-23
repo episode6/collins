@@ -116,7 +116,8 @@ state: dict = {}
 
 
 def stage() -> bool:
-    """Wait for the window, then open the two session tabs the check drives."""
+    """Wait for the window, then open the first of the two session tabs the
+    check drives (a window shows one: the second comes when it is asked for)."""
     global tries
     tries += 1
     win = app.get_active_window()
@@ -127,12 +128,11 @@ def stage() -> bool:
             return GLib.SOURCE_REMOVE
         return GLib.SOURCE_CONTINUE
     state["win"] = win
-    # Two ordinary session tabs, neither of which will ever resolve a session
-    # id on its own: the shim writes no transcript, so the resolve below is
-    # ours to fire — which is exactly the signal the window listens on.
+    # An ordinary session tab, which will never resolve a session id on its
+    # own (nor will the second): the shim writes no transcript, so the resolve
+    # below is ours to fire — which is exactly the signal the window listens on.
     state["late"] = win.start_background_session(TRUSTED)
-    state["saved"] = win.start_background_session(TRUSTED)
-    GLib.timeout_add(2500, stash_before_the_id)  # let the tabs settle
+    GLib.timeout_add(2500, stash_before_the_id)  # let the tab settle
     return GLib.SOURCE_REMOVE
 
 
@@ -160,6 +160,29 @@ def stash_before_the_id() -> bool:
     e2e_service.settle()  # the write lands over the socket a moment later
     check(
         "a later stash replaces it rather than queueing",
+        saved_drafts().get("sid-late") == "a second draft, this one after",
+        saved_drafts(),
+    )
+    GLib.timeout_add(50, open_the_second)
+    return GLib.SOURCE_REMOVE
+
+
+def open_the_second() -> bool:
+    """The second session's tab, in front: the first is put away, and its
+    draft stays filed under its session."""
+    win = state["win"]
+    state["saved"] = win.start_background_session(TRUSTED)
+    win.tab_view.set_selected_page(win.tab_view.get_page(state["saved"]))
+    GLib.timeout_add(2500, the_first_is_put_away)
+    return GLib.SOURCE_REMOVE
+
+
+def the_first_is_put_away() -> bool:
+    win = state["win"]
+    shown = [win.tab_view.get_nth_page(i).get_child() for i in range(win.tab_view.get_n_pages())]
+    check("the window shows the second session alone", shown == [state["saved"]], shown)
+    check(
+        "…and the first one's draft outlives its tab",
         saved_drafts().get("sid-late") == "a second draft, this one after",
         saved_drafts(),
     )

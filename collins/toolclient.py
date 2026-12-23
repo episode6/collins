@@ -313,10 +313,12 @@ class ToolClient:
 
     def _on_pty_show(self, event: dict) -> None:
         """The service started a session for one of this client's (a
-        start_session sibling) and asks for it to be shown: a background
-        tab on its pty, in the window of the session that asked, never
-        taking the selection, the focus or the view. The session is the
-        service's whatever happens here; a tab is how it is on this screen."""
+        start_session sibling) and asks for it to be shown: a tab on its pty
+        in the window of the session that asked, when that window shows
+        nothing. A window that shows a session keeps it (one session tab a
+        window), and the new one is a running row in the sidebar. The
+        session is the service's whatever happens here; a tab is how it is
+        on this screen."""
         pty = event.get("pty")
         if not isinstance(pty, int) or isinstance(pty, bool):
             return
@@ -325,6 +327,8 @@ class ToolClient:
         windows = [found[0]] if found is not None else self._main_windows()
         if not windows:
             return
+        if windows[0].SINGLE_SESSION_TAB and windows[0].tab_view.get_selected_page() is not None:
+            return  # the window shows a session already: this one is a running row
         try:
             windows[0].open_running_pty(
                 pty, background=True, cwd=cwd if isinstance(cwd, str) and cwd else None

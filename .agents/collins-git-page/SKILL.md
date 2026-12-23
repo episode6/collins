@@ -871,7 +871,9 @@ the gap rows draw (a note whose line a *later* load's hunk holds is
 placed in that hunk by `placed_notes` instead; one no gap can hold is
 parked). Only the user's drafts pass `outside` (`DiffView._open_draft`
 / `on_note_saved` read it off the host's `outside` flag); the agent's
-`annotate_diff` still refuses a line no hunk carries. The widgets share
+`annotate_diff` still refuses a line no hunk carries. A note being written
+lives in its editor alone, so `DiffView.unsaved_note()` keeps the session's tab
+open through a switch (`TerminalTab.unsent_text`). The widgets share
 the `_NoteHost` mixin (`_init_notes`, `_set_cards`, `add_draft`,
 `drop_draft`, `_remove_card` with its reap timer, `cards`,
 `first_user_card`, `set_agent_notes_shown`): `_HunkSection` and

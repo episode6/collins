@@ -10,7 +10,13 @@ import pytest
 from collins import apilink, editorfiles
 from collins.api import protocol
 from collins.api.protocol import RequestRefused
-from collins.clientsession import ClientSession
+from collins.clientsession import (
+    PROMPT_LOST,
+    PROMPT_OWED,
+    PROMPT_TYPED,
+    ClientSession,
+    prompt_outcome,
+)
 from collins.providers import ClaudeProvider, EnteredPrompt, SessionOptions
 
 ID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
@@ -236,6 +242,58 @@ def test_prompts_switches_and_writes_are_the_protocols_requests(mirror):
     # A drop's tokens: the service puts the leading space in front.
     session.write_mention("@b.py @c.py ")
     assert client.sent[-1] == {"t": "write", "pty": 7, "text": "@b.py @c.py ", "mention": True}
+
+
+@pytest.mark.parametrize("ask", [
+    lambda s: s.inject_prompt("hi"),
+    lambda s: s.inject_prompt_unfocused("hi"),
+    lambda s: s.write_text("hi"),
+    lambda s: s.write_mention("@a.png "),
+    lambda s: s.switch_model("opus"),
+    lambda s: s.switch_effort("high"),
+    lambda s: s.send_composed("hi", lambda: None),
+    lambda s: s.begin_cut(),
+    lambda s: s.cancel_cut(),
+    lambda s: s.restore_draft("hi"),
+    lambda s: s.mention("/p/a.py"),
+    lambda s: s.begin_close("/exit"),
+    lambda s: s.nudge_exit(),
+    lambda s: s.relaunch_without_worktree(),
+    lambda s: s.probe_call("inject_prompt", "hi"),
+    lambda s: s.probe_set("session_id", None),
+])
+def test_a_request_that_may_reach_the_cli_touches_the_session(mirror, ask):
+    session, _client = mirror
+    assert not session.touched
+    ask(session)
+    assert session.touched
+
+
+def test_the_requests_that_only_keep_the_mirror_touch_nothing(mirror):
+    session, client = mirror
+    session.set_transcript_path("/t.jsonl")
+    session.relocate_transcript("/t.jsonl")
+    session.request_update()
+    session.restore_prs([{"url": "u"}])
+    session.judge_cwd("/p", "/p")
+    session.set_shells_follow_armed(True)
+    session.arm_resolver()
+    session.end_close()
+    session.probe("fork")
+    assert len(client.sent) == 9
+    assert not session.touched
+
+
+@pytest.mark.parametrize("held, before, now, outcome", [
+    (True, "s-a-1", "s-a-1", PROMPT_OWED),
+    (True, "s-a-1", "s-b-1", PROMPT_OWED),
+    (False, "s-a-1", "s-a-1", PROMPT_TYPED),
+    (False, "s-a-1", "s-b-1", PROMPT_LOST),  # a restarted service answers for the pty
+    (False, "", "s-b-1", PROMPT_TYPED),
+    (False, "s-a-1", None, PROMPT_TYPED),
+])
+def test_what_became_of_a_first_prompt(held, before, now, outcome):
+    assert prompt_outcome(held=held, handle_before=before, handle_now=now) == outcome
 
 
 def test_a_send_clears_the_composer_only_when_it_went(mirror):

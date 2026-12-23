@@ -19,14 +19,32 @@ The rules, from §3.10 "closing a tab ends it; quitting ends nothing":
   in the service and a "New session" row for every thread opened and
   abandoned (should-fix 2). It is never recorded as an open tab.
 - Everything else detaches and is recorded, in tab order.
+
+**A switch asks too** (`switch_fate`, `MainWindow._make_room`): a window
+shows one session, so selecting a tab puts the window's others away. The
+session of a tab put away runs on in the service, whatever it is doing. A
+tab stays open beside the selected one only while it holds something a
+detach would end: a command in its terminal panel, unsaved editor buffers,
+this computer's access lent to its session, or text a person has not sent
+that is kept nowhere else (`TerminalTab.unsent_text`). *unstarted* is no input
+there: a thread whose first prompt was just sent reads as unstarted until
+its transcript appears, and must not be ended by a click on another row.
+*untouched* is (`TerminalTab.untouched`): a new session this tab started and
+nobody sent anything to closes, instead of leaving a CLI at an empty box and
+a "New session" row for each one opened and left. Anything less certain
+detaches.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterable
 
 from .i18n import _
 
 RELEASE = "release"  # the pty ends with the tab (TerminalTab.release_pty)
 DETACH = "detach"  # the pty runs on in the service (TerminalTab.detach_pty)
+KEEP = "keep"  # the tab stays open beside the one switched to
+CLOSE = "close"  # the tab closes, and what it showed ends with it
 
 
 def tab_fate(*, behavior: str, has_pty: bool, cli_exited: bool, unstarted: bool) -> str | None:
@@ -39,6 +57,45 @@ def tab_fate(*, behavior: str, has_pty: bool, cli_exited: bool, unstarted: bool)
     if behavior == "exit" or cli_exited or unstarted:
         return RELEASE
     return DETACH
+
+
+def switch_fate(
+    *,
+    terminal: bool,
+    settling: bool,
+    new_chat: bool,
+    has_pty: bool,
+    cli_exited: bool,
+    editor_dirty: bool,
+    panel_busy: bool,
+    lending: bool,
+    unsent: bool,
+    untouched: bool,
+) -> str:
+    """What selecting another tab does with this one: `KEEP`, `DETACH` or
+    `CLOSE`. *terminal*: a session's tab (a replay is none). *settling*: a
+    close is being asked about or draining, a new chat's Send is held or its
+    prompt is not typed yet; it finishes by itself. *editor_dirty*,
+    *panel_busy*, *lending* and *unsent* are what a detach would end. A tab
+    whose facts have not landed yet has a pty and no `cli_exited`, and
+    detaches. A new-chat screen closes; its draft is saved by the close, and
+    so does an *untouched* thread, whose session ends as a quit would end it."""
+    if settling:
+        return KEEP
+    if not terminal:
+        return CLOSE
+    if editor_dirty or panel_busy or lending or unsent:
+        return KEEP
+    if new_chat or not has_pty or cli_exited or untouched:
+        return CLOSE
+    return DETACH
+
+
+def has_text(values: Iterable[object]) -> bool:
+    """Whether any of *values* is text with something in it: what a box holds
+    counts as unsent only then, so an empty or whitespace one keeps no tab
+    open."""
+    return any(isinstance(value, str) and bool(value.strip()) for value in values)
 
 
 def records_as_open(*, has_pty: bool, cli_exited: bool, unstarted: bool, settling: bool) -> bool:
@@ -74,13 +131,12 @@ def quit_body(*, other_windows: bool, panel_busy: bool, tray_present: bool, firs
     status icon to come back from; *first_notice*: the once-per-device
     sentence that the icon's going is no sign the agents did."""
     if other_windows:
-        parts = [_("This window closes and its agents keep working; their tabs come "
-                   "back the next time Collins opens. Stop Sessions and Quit asks "
-                   "each agent to exit first.")]
+        parts = [_("This window closes and its agents keep working. Stop Sessions "
+                   "and Quit asks each agent to exit first.")]
     else:
-        parts = [_("Quit closes Collins and leaves every agent working; the tabs "
-                   "come back the next time Collins opens. Stop Sessions and Quit "
-                   "asks each agent to exit first.")]
+        parts = [_("Quit closes Collins and leaves every agent working; the session "
+                   "you were looking at comes back the next time Collins opens. "
+                   "Stop Sessions and Quit asks each agent to exit first.")]
     if panel_busy:
         parts.append(_("The command running in a terminal panel ends either way: "
                        "panel shells go with their tabs. Only Keep Running keeps it."))

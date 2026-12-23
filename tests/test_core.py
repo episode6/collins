@@ -1113,6 +1113,27 @@ def test_a_stash_with_a_lone_surrogate_still_reaches_the_client(server, tmp_path
     assert [e["text"] for e in ends.of("composer") if e.get("what") == "stash"][-1] == "kept draft"
 
 
+def test_a_stashed_first_prompt_is_followed_by_the_word_that_none_waits(server, tmp_path):
+    """A CLI that never came up prints nothing after its prompt was handed
+    back, so no settle would tell the client `new_chat_prompt` is gone: the
+    stash does, after the text (the window lets a tab go by that fact)."""
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    pty = spawn_agent(client, tmp_path, prompt="a first prompt")["pty"]
+    client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    record = server.core.sessions[pty]
+    assert ends.of("session")[0]["new_chat_prompt"] == "a first prompt"
+    del ends.events[:]
+    record.session.new_chat_prompt = None  # what the poll does as it gives up
+    record.stash_draft("a first prompt")
+    told = [
+        "stash" if e.get("what") == "stash" else "none waits"
+        for e in ends.events
+        if e.get("what") == "stash" or e.get("new_chat_prompt", "") is None
+    ]
+    assert told == ["stash", "none waits"]
+
+
 def test_a_cut_that_finds_nothing_ends_with_a_cancelled_word(server, tmp_path):
     """An empty box: the settle agrees with itself and cuts nothing; the
     client hears `cancelled` and the record lets the handle go."""

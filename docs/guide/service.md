@@ -108,7 +108,13 @@ A tab is a view over a session's terminal on the service.
 - **Detach** (the tab menu, a session row's menu) closes the view and
   leaves the session running. The row becomes a *running row* (yellow, with
   the barber pole while the agent works); opening it attaches to the
-  session as it stands, mid-turn included.
+  session as it stands, mid-turn included. **Opening another session**
+  detaches the one the window shows, with no question: a window shows one
+  session at a time. A tab with unsaved editor changes, a command running
+  in its terminal panel, access to this computer or text you have not sent
+  stays open instead, and a toast says so; see
+  [One session a window](./features#one-session-a-window). A new session
+  nobody used ends instead of being detached.
 - **Close** is unchanged: the agent is asked to exit, with the same
   confirmations. A session you asked to stop (a tab's close, *Stop
   Sessions and Quit*) stops even if its window goes before the agent has
@@ -125,10 +131,15 @@ A tab is a view over a session's terminal on the service.
   sent, and a tab whose agent has already exited, end with the window:
   nothing of theirs is left to keep running.
 - **Reopening.** The window records the tabs it has open on this service
-  (`open_tabs` in `ui-state.json`) and reopens them at the next launch and
-  after a reconnect: a session the service still runs is attached, one that
-  ended meanwhile (a restart, a crash of the service) is resumed with
-  `claude --resume`.
+  and the one in front (`open_tabs` and `last_active_session` in
+  `ui-state.json`), and reopens the one in front at the next launch, and
+  after a reconnect that finds the window empty: a session the service
+  still runs is attached, one that ended meanwhile (a restart, a crash of
+  the service) is resumed with `claude --resume`. A session with no ID yet,
+  or a fork, is found again by its terminal for as long as that runs. A tab
+  whose session ended and that stands on a question about unsaved changes
+  does not keep the one in front from coming back. The others are running
+  rows for as long as they run.
 - A crash or `kill -9` of the window ends nothing.
 
 A session counts as running only while its CLI runs: a shell left behind

@@ -272,6 +272,73 @@ Everything here is probed CLI behaviour (2.1.2xx), encoded in
   It refuses without an agent in the terminal, except on the new-chat
   screen, where the mention lands in the screen's composer instead.
 
+## One session tab a window
+
+**Selecting a tab puts the window's other tabs away**, and they run on in
+the service. `_on_selected_page_changed` (and the tab's `prompt-typed`)
+calls `_schedule_make_room`: one idle at `PRIORITY_DEFAULT`, never inline,
+because the open that moved the selection is still wiring its page.
+`_make_room` asks `quitrules.switch_fate` (GTK-free, a test per branch) for
+every page but the selected one: `DETACH` (`_detached_pages`), `CLOSE`
+(`_confirmed_closes`: a new-chat screen, whose draft the close keeps, a tab
+whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does nothing in a quit.
+
+- **It asks nothing, so what a detach would lose keeps the tab**, with one
+  toast per page until it has been selected again (`_kept_told`), the reason
+  picked in this order: `editor_dirty_count()`, `panel_has_running_command()`,
+  `reach_lent()` (an offer is on, whether or not a command runs),
+  `unsent_text()`. The last is a PR page's comment or reply
+  (`PrViewPage.unsent`), an open note that differs from the saved one
+  (`DiffView.unsaved_note`) and a composer's text while there is no id to
+  file it under (none yet, or a fork). Every read is of a live widget and
+  through `quitrules.has_text`, so an emptied or blank box pins nothing. **A
+  new page or widget that holds typed text joins `unsent_text`** or saves its
+  draft. A kept tab goes at the next switch after its reason is gone.
+- **`settling` keeps a tab silently and must end by itself**: a close being
+  asked or draining, a Send waiting for the checkout answer, and
+  `prompt_owed()`, from `begin_session` with a prompt until a `session` event
+  says `new_chat_prompt` is None. A refused spawn and a shell that ends first
+  settle it too, with the prompt put in the stash. When the CLI never comes up,
+  `SessionRecord.stash_draft` sends the text and *then* the fact (nothing else
+  is printed that would push it): the other order detaches the tab before its
+  prompt is back in it.
+- `cli_exited()`, never `not has_running_command()`: before the first facts
+  land the latter reads a live session as a shell alone, and a close ends it.
+- **`untouched()` ends a new session nobody used**, and any doubt is False
+  (the tab detaches). It reads sticky flags: `_fresh_spawn` (this tab
+  spawned it, with no id, fork, `--continue` or prompt; off again at a
+  reattach, a drop or the composer opening), `ClientTerminal.touched`,
+  `ClientTerminal.lost_role` and `ClientSession.touched`. Every input frame
+  leaves by `ClientTerminal._send_input`, which sets `touched` unless
+  `mouserate.is_passive` says the whole frame is focus reports and plain
+  pointer motion: the CLI turns on `?1004h` (and `?1003h` in fullscreen), so
+  those leave with nobody there. A request counts unless it is in
+  `clientsession._TOUCHLESS`: **a new request that writes nothing to the
+  session joins that list, or the first switch leaves its tab running.**
+- **An owed prompt is settled by the handle it was given to**
+  (`clientsession.prompt_outcome`). A handle is minted per service process,
+  and after a reconnect the subscription's `session` event reaches the tab
+  *before* `reattach()`, so the mirror's own handle is already the new one:
+  `begin_session` notes it (`_prompt_handle`). A new handle holding no prompt
+  is a restart that lost it, and the text goes to the stash, where it stays:
+  once the id resolves it is that session's draft. It can be stale (typed by
+  the old service, unheard), but no test for that is safe, the id least of all.
+- **The resolver can bind another session's transcript** (an older bug, open).
+  `Session._resolve_transcript` takes the newest unclaimed one of the *folder*,
+  so of two sessions with no id there the first to poll gets it, whoever wrote
+  it, and `_held_elsewhere` then refuses it to its writer, which never gets an
+  id while the other lives. A check keeps two such sessions in a folder each,
+  or waits for the first one's id.
+- **Text with no id to file it under becomes a draft when its tab closes**
+  (`_keep_orphan_draft`, from `_save_composer_draft`), a detach, a quit and a
+  connection switch included, once per tab. A hide closes nothing: it saves
+  with `closing=False`, and a new caller that closes nothing says so too.
+- The tab bar, `_sort_tabs` and *Move to New Window* are for the kept tabs. A
+  check about several tabs sets `MainWindow.SINGLE_SESSION_TAB = False` and
+  says which mechanism it holds; `scripts/check_single_tab.py` and
+  `check_single_tab_text.py` hold the rule, `check_service_restart_tabs.py` what
+  a restart does to it.
+
 ## Closing a tab
 
 **The window never sends `/bg`.** Every "keep it running" affordance — the
@@ -402,7 +469,9 @@ page alive with no `Gio.Application.hold()`.
 coming up (`quitrules.records_as_open`: not a shell left after its CLI,
 not an unstarted New Thread, not a page mid-close), as its
 session id or `pty:<id>` for an unresolved one or a fork — through
-`AppState.set_open_tabs` into the per-service block of `ui-state.json`, on
+`AppState.set_open_tabs` into the per-service block of `ui-state.json`,
+with the selected tab as `last_active_session` in the same write (by the same
+`_tab_entry`, so it can be `pty:<id>` too), on
 every page attached, detached, reordered and resolved. It is frozen while
 the link is down (tabs whose ptys went with the service close as their
 reattach fails; that must not shrink the record) and after the last
@@ -417,7 +486,11 @@ would lose the sidebar's open rows and the footer's "N open" without it;
 differences only, and run again from `_on_store_refreshed`, because the
 restarted service sends no rows until its first scan has landed and a
 large projects directory lands them after the reattach — the e2e stub
-`scan_gate` forces that order in `check_service_restart.py`) reopen each entry not shown: attached when the service
+`scan_gate` forces that order in `check_service_restart.py`) reopen **one**
+entry, the active one, else the first, and none when the window has a tab
+already that is not a dead session's (`_shows_dead_session`: one standing on
+its unsaved-changes question must not keep the front session from its resume;
+every entry not shown with the rule off): attached when the service
 runs it, resumed when not (a `pty:` entry that no longer runs is dropped);
 a session the store has not scanned yet waits for its first refresh. With
 `open_tabs` empty the launch falls back to `restore_last_session`.

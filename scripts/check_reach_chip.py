@@ -242,11 +242,19 @@ def lent(pty: int) -> bool:
 
 
 def started(win):
-    """A session in a tab, at its box and with its id."""
+    """A session in the tab in front, at its box and with its id. What the
+    window showed is put away, as a switch does."""
     tab = win.start_background_session(PROJECT)
-    yield from wait(lambda: tab.pty_id and tab.takes_prompt() and tab.session_id)
     win.tab_view.set_selected_page(page_of(win, tab))
+    yield from wait(lambda: tab.pty_id and tab.takes_prompt() and tab.session_id)
     return tab
+
+
+def opened(win, sid: str, pty: int):
+    """The tab on running session *sid*, whose pty is *pty*."""
+    win.open_session(win.store.get_session(sid))
+    yield from wait(lambda: win._page_for(sid) is not None and win._page_for(sid).get_child().pty_id == pty)
+    return win._page_for(sid).get_child()
 
 
 def restarted(win, tab, stubs: dict):
@@ -377,9 +385,7 @@ def steps():
     ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
     check("…and its command ended", ended)
 
-    win.open_session(win.store.get_session(sid))
-    yield from wait(lambda: win._page_for(sid) is not None and win._page_for(sid).get_child().pty_id == pty)
-    tab = win._page_for(sid).get_child()
+    tab = yield from opened(win, sid, pty)
     chip = tab._reach_chip
     check("opened again, it is the same pty", tab.pty_id == pty, (tab.pty_id, pty))
     yield from wait(lambda: last_offer(pty) == off)
@@ -387,6 +393,7 @@ def steps():
     check("…and the service told so", last_offer(pty) == off, last_offer(pty))
 
     closing = yield from started(win)
+    check("the first session was put away for it", tabs_of(win) == [closing], tabs_of(win))
     doomed = closing.pty_id
     closing._reach_chip.popup()  # left open as its tab goes
     yield from wait(lambda: closing._reach_chip.get_popover().get_mapped())
@@ -446,7 +453,9 @@ def steps():
     check("nothing of that wrote the setting", AppState().get_setting("reach_new_sessions") is True)
 
     # -- a reconnect (D3) -------------------------------------------------------------------------
-    win.tab_view.set_selected_page(page_of(win, tab))
+    tab = yield from opened(win, sid, pty)
+    chip = tab._reach_chip
+    yield from wait(lambda: chip._box.get_mapped() or chip._box.get_sensitive())
     tick(chip, True)
     yield from wait(lambda: event_says(chip, True, device))
     check("ticked before the service goes", lent(pty) and event_says(chip, True, device), chip._event)

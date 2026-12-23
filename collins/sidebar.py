@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-07. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 """Session sidebar: search, project accordion, favorites, selection mode.
 
@@ -3219,7 +3219,7 @@ class SessionSidebar(Gtk.Box):
             ("archive-symbolic", _("Archive selected"), self._bulk_archive),
             ("non-starred-symbolic", _("Remove selected from favorites"), lambda: self._bulk_favorite(False)),
             ("starred-symbolic", _("Add selected to favorites"), lambda: self._bulk_favorite(True)),
-            ("tab-new-symbolic", _("Open selected in tabs"), self._bulk_open),
+            ("tab-new-symbolic", _("Open selected"), self._bulk_open),
         ):
             button = Gtk.Button(icon_name=icon)
             button.add_css_class("flat")

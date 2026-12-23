@@ -144,6 +144,10 @@ from collins.app import App  # noqa: E402
 from collins.terminal import TerminalTab  # noqa: E402
 from collins.window import MainWindow  # noqa: E402
 
+# Holds the delivery for an open tab that is not in front, as a kept one is
+# (its card, its row, the click that selects it): two tabs stay open here.
+MainWindow.SINGLE_SESSION_TAB = False
+
 failures = []
 passed = [0]
 

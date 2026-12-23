@@ -1,7 +1,7 @@
 """The quit's GTK-free rules (PR 605's review, should-fixes 2 and 5)."""
 
 from collins import quitrules
-from collins.quitrules import DETACH, RELEASE, records_as_open, tab_fate
+from collins.quitrules import CLOSE, DETACH, KEEP, RELEASE, has_text, records_as_open, switch_fate, tab_fate
 
 
 def fate(**facts):
@@ -51,6 +51,82 @@ def test_a_tab_with_no_pty_or_mid_close_is_nothing_to_the_quit():
     assert fate(has_pty=False) is None
     assert open_entry(has_pty=False) is False
     assert open_entry(settling=True) is False
+
+
+# -- a switch to another tab (one session tab a window) -------------------------------
+
+
+def switched(**facts):
+    base = {
+        "terminal": True, "settling": False, "new_chat": False, "has_pty": True,
+        "cli_exited": False, "editor_dirty": False, "panel_busy": False, "lending": False,
+        "unsent": False, "untouched": False,
+    }
+    return switch_fate(**{**base, **facts})
+
+
+def test_a_switch_detaches_a_running_session():
+    assert switched() == DETACH
+
+
+def test_a_switch_detaches_a_tab_whose_facts_have_not_landed():
+    """Right after a spawn or an attach the mirror has a pty and has not
+    seen the CLI: that is no exited CLI, and closing would end the session."""
+    assert switched(has_pty=True, cli_exited=False) == DETACH
+
+
+def test_a_switch_never_asks_whether_a_thread_is_unstarted():
+    """A thread whose first prompt was just sent reads as unstarted until
+    its transcript appears, so a switch must not end one: a tab with a pty
+    detaches, and the fact is no input at all."""
+    import inspect
+
+    assert "unstarted" not in inspect.signature(switch_fate).parameters
+    assert switched() == DETACH
+
+
+def test_a_switch_ends_a_new_session_nobody_touched():
+    """Left running it is a CLI at an empty box and a "New session" row for
+    every one opened and left; what the tab holds still keeps it."""
+    assert switched(untouched=True) == CLOSE
+    for held in ("editor_dirty", "panel_busy", "lending", "unsent", "settling"):
+        assert switched(untouched=True, **{held: True}) == KEEP
+
+
+def test_what_only_the_tab_holds_keeps_a_running_session_open():
+    assert switched(editor_dirty=True) == KEEP
+    assert switched(panel_busy=True) == KEEP
+    assert switched(lending=True) == KEEP
+    assert switched(unsent=True) == KEEP
+
+
+def test_it_keeps_a_new_chat_and_an_ended_session_too():
+    for held in ("editor_dirty", "panel_busy", "lending", "unsent"):
+        assert switched(new_chat=True, has_pty=False, **{held: True}) == KEEP
+        assert switched(cli_exited=True, **{held: True}) == KEEP
+
+
+def test_a_switch_closes_what_runs_nothing():
+    assert switched(new_chat=True, has_pty=False) == CLOSE
+    assert switched(has_pty=False) == CLOSE
+    assert switched(cli_exited=True) == CLOSE
+
+
+def test_a_switch_closes_a_page_that_is_no_session():
+    assert switched(terminal=False, has_pty=False) == CLOSE
+
+
+def test_a_page_that_is_settling_is_left_alone_whatever_it_is():
+    assert switched(settling=True) == KEEP
+    assert switched(settling=True, terminal=False) == KEEP
+    assert switched(settling=True, new_chat=True, has_pty=False) == KEEP
+    assert switched(settling=True, cli_exited=True) == KEEP
+
+
+def test_a_box_has_text_only_when_something_is_in_it():
+    assert not has_text([])
+    assert not has_text(["", "  \n\t ", None, 7, ["text"]])
+    assert has_text(["", " a word "])
 
 
 def test_the_module_is_gtk_free():

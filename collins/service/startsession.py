@@ -10,11 +10,11 @@ to make for this (`sandbox.derive`, `spawn`) are made of the core itself
 session is.
 
 A window has one part left, and only when one is attached: the caller's
-active client is asked to open a background tab on the new pty
-(`ServiceCore.show_pty`, the `pty.show` event), so the session is on
-screen where the user works. With no client the session runs with nobody
+active client is told of the new pty (`ServiceCore.show_pty`, the
+`pty.show` event), and opens a tab on it when it shows no other session.
+With no client, or one that shows a session, the new one runs with nobody
 attached, like one a window detached from, and is a running row in the
-next window's sidebar.
+sidebar.
 
 Spawns run one at a time per project root: two fresh sessions resolving
 in one directory at once could each take the other's transcript for its
@@ -151,8 +151,8 @@ class _Spawn:
         self._pty = record.pty()
         self._source = self._starter.timeout_add(POLL_MS, self._tick)
         self._deadline = self._starter.timeout_add(DEADLINE_MS, self._on_deadline)
-        # A window attached: a background tab on the session, where the
-        # user works. The session is the service's either way.
+        # A window attached: one that shows no session opens a tab on this
+        # one. The session is the service's either way.
         self._core.show_pty(self._parent, record.pty_id, record.session.cwd or cwd)
 
     def _on_deadline(self) -> bool:

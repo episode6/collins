@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-11-29. Full change history: git log for this file.
+fork. Last modified: 2026-12-23. Full change history: git log for this file.
 -->
 
 # What is Collins?
@@ -50,8 +50,9 @@ with respect to your agents' data — names, favorites, and all app state live i
 - **Human-readable.** Every session gets an auto-generated title; rename
   `a3b2152e…` to “JWT auth” yourself, star your daily drivers, add an emoji to
   a tab.
-- **Work in parallel.** Open several sessions as tabs, each with its own
-  shell panel, code editor, and prompt composer. Sidebar guide lines show
+- **Work in parallel.** Run as many sessions as you like, each with its own
+  shell panel, code editor, and prompt composer. The window shows one and
+  the rest work on in the service, a click away. Sidebar guide lines show
   what each one is doing, a session can raise a notification when it wants
   you back — a card in the window, or on the desktop when you're away — a
   bell in the header counts what's waiting and keeps the
@@ -99,7 +100,7 @@ launches and organizes it:
 | --- | --- | --- |
 | See all sessions across projects | ❌ | ✅ |
 | Custom names & favorites | ❌ | ✅ |
-| Multiple sessions side by side | Manual terminals | ✅ Tabs |
+| Several sessions at work at once | Manual terminals | ✅ One click between them |
 | "Which session was this?" | Read the UUID | ✅ Preview, details, peek |
 | Copy & paste | `Ctrl+Shift+C` / `Ctrl+Shift+V` | ✅ Plain `Ctrl+C` / `Ctrl+V` |
 | Writing a long prompt | The CLI's own line editor, no spell-check | ✅ Multi-line, spell-checked composer |

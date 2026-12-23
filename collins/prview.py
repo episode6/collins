@@ -171,6 +171,7 @@ from . import (  # noqa: E402
     prmenu,
     prstack,
     prstackrail,
+    quitrules,
     remoteprs,
 )
 from .copylabel import (  # noqa: E402
@@ -643,6 +644,12 @@ class PrViewPage(Adw.Bin):
 
     def page_busy(self) -> bool:
         return False  # nothing running: a PR page is cheap to refetch
+
+    def unsent(self) -> bool:
+        """Whether the page holds words nobody has posted: a comment, or a
+        reply in one of the threads. They live in the page alone, so a
+        window that switches tabs keeps this one (`TerminalTab.unsent_text`)."""
+        return quitrules.has_text([self._composer.peek_text(), *self._thread_drafts.values()])
 
     def apply_settings(self, settings: dict) -> None:
         """The editor's style scheme and font (the diff wears them), the git
@@ -2472,6 +2479,10 @@ class _Composer(Gtk.Box):
         self._reply_btn.set_sensitive(True)  # gh's business; no session needed
         self._reply_wrap.set_tooltip_text(action.tooltip)
         self._reply_wrap.set_visible(True)
+
+    def peek_text(self) -> str:
+        """What the comment box holds, left where it is."""
+        return self._body()
 
     def _body(self) -> str:
         buffer = self._text.get_buffer()

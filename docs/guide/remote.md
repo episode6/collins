@@ -34,8 +34,8 @@ ssh connection you have added, with a check on the one the window shows
 and a trash button to remove the others. **Connect**, in the dialog's
 header, switches the window to the selected one: every open tab detaches
 with no question (its session keeps running where it is), the sidebar
-refills from the other machine's sessions, and the tabs you last had open
-there come back. The banner says *Reconnecting to \<name\>* while the
+refills from the other machine's sessions, and the session you last had
+open there comes back. The banner says *Reconnecting to \<name\>* while the
 forward is being set up. Switching back is the same gesture with *This
 computer* selected.
 

@@ -2,7 +2,9 @@
 """The mouse rule of the split's client (collins.mouserate): plain motion
 coalesced and de-duplicated, everything else sent at once and in order."""
 
-from collins.mouserate import MotionCoalescer, is_plain_motion
+import pytest
+
+from collins.mouserate import MotionCoalescer, is_passive, is_plain_motion
 
 
 def motion(x, y, code=35, final=b"M"):
@@ -65,3 +67,45 @@ def test_a_report_split_across_commits_is_not_matched_in_pieces():
     head, tail = motion(7, 7)[:5], motion(7, 7)[5:]
     assert c.take(head) == (head, False)
     assert c.take(tail) == (tail, False)
+
+
+FOCUS_IN, FOCUS_OUT = b"\x1b[I", b"\x1b[O"
+
+
+@pytest.mark.parametrize("frame", [
+    b"",
+    FOCUS_IN,
+    FOCUS_OUT,
+    FOCUS_IN + FOCUS_OUT,
+    motion(10, 5),
+    motion(10, 5, code=35 | 4 | 16),  # shift and control held
+    FOCUS_OUT + motion(10, 5) + motion(11, 5) + FOCUS_IN,
+])
+def test_what_a_terminal_reports_by_itself_is_passive(frame):
+    assert is_passive(frame)
+
+
+@pytest.mark.parametrize("frame", [
+    b"a",
+    b"\r",
+    b"\x1b",
+    b"\x1b[A",  # an arrow
+    b"\x1b[200~pasted\x1b[201~",
+    motion(10, 5, code=0),  # a press
+    motion(10, 5, code=0, final=b"m"),  # its release
+    motion(10, 5, final=b"m"),
+    motion(10, 5, code=32),  # a drag
+    motion(10, 5, code=64),  # the wheel
+    motion(10, 5, code=65),
+    motion(10, 5, code=128),  # buttons 8 to 11, pressed and dragging
+    motion(10, 5, code=131),
+    motion(10, 5, code=35 | 128),
+    FOCUS_IN + b"a",
+    b"a" + FOCUS_IN,
+    b"\x1b[<35;1",  # cut short
+    motion(10, 5) + b"\x1b[",
+    b"\x1b[MC!!",  # X10
+    b"\x1b[35;10;5M",  # urxvt
+])
+def test_everything_else_counts_as_somebody_using_the_terminal(frame):
+    assert not is_passive(frame)

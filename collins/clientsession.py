@@ -83,6 +83,13 @@ _FIELD_DEFAULTS: dict[str, Any] = {
     "busy": False,
 }
 _ONE_SHOTS = ("landed", "reset", "finished", "forked")
+# The requests that put nothing in the session's box and do nothing to its CLI.
+# Every other one counts as a touch (`ClientSession.touched`), one added later
+# included: a session is ended unasked only when nobody used it.
+_TOUCHLESS = frozenset({
+    "transcript.set", "transcript.relocate", "transcript.update", "prs.restore", "cwd.settle",
+    "shells.follow", "resolver.arm", "close.end", "debug.session.get",
+})
 # What `apply` may set: the facts above and the identity the tab was opened
 # with (a `session` event carries nothing else the mirror has a home for).
 _IDENTITY = ("session_id", "fork", "options", "continue_recent", "cwd")
@@ -92,6 +99,22 @@ _SETTABLE = frozenset(_FIELD_DEFAULTS) | frozenset(_IDENTITY)
 # put the text back where a closed composer's would go, lower a composer
 # whose box can't be read, or nothing.
 CUT_SEED, CUT_STASH, CUT_REFUSE, CUT_IGNORE = "seed", "stash", "refuse", "ignore"
+
+# What a `session` event that names `new_chat_prompt` says of the first prompt
+# a new chat's Send left with the service (`prompt_outcome`).
+PROMPT_OWED, PROMPT_TYPED, PROMPT_LOST = "owed", "typed", "lost"
+
+
+def prompt_outcome(*, held: bool, handle_before: str | None, handle_now: str | None) -> str:
+    """*held*: the session still holds the prompt and will type it. Not held,
+    it was typed (or handed back, which its own event says), unless another
+    session answers for the pty than the one it was given to: a handle is
+    minted per service process, and a restarted service holds no prompt."""
+    if held:
+        return PROMPT_OWED
+    if handle_before and handle_now and handle_before != handle_now:
+        return PROMPT_LOST
+    return PROMPT_TYPED
 
 
 class ClientSession:
@@ -113,7 +136,10 @@ class ClientSession:
         cwd: str | None = None,
         jsonl_path: str | None = None,
     ) -> None:
-        self._request = request
+        self._ask_service = request
+        # Whether a request of this tab may have typed into the session, or
+        # done anything else to its CLI (`TerminalTab.untouched`). For good.
+        self.touched = False
         # The same request without the wait (`Link.send`: *message*,
         # *on_reply*, *on_refused*, landing on the main loop), for what the
         # main thread asks on a timer (`settle_cwd`).
@@ -293,6 +319,11 @@ class ClientSession:
         return None if self.exited else self.pid
 
     # -- the requests ----------------------------------------------------------------------
+
+    def _request(self, message: dict) -> dict:
+        if message.get("t") not in _TOUCHLESS:
+            self.touched = True
+        return self._ask_service(message)
 
     def _ask(self, message: dict, **fields) -> dict | None:
         """A request about this session's pty; its reply, or None when

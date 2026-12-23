@@ -256,6 +256,11 @@ from collins import terminal as terminal_mod  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.connection import CONNECTED  # noqa: E402
 from collins.state import AppState  # noqa: E402
+from collins.window import MainWindow  # noqa: E402
+
+# Holds the reattach of every tab a window has open across a restart, a kept
+# one beside the one in front included: two tabs stay open here.
+MainWindow.SINGLE_SESSION_TAB = False
 
 i18n.init(AppState().get_setting("language"))
 trust.trust_dir(PLAIN)

@@ -128,7 +128,7 @@ _MCP_TOOL_LABELS = {
     ),
     "start_session": (
         N_("Start sessions in the background"),
-        N_("start_session — spawn a sibling agent in a new background tab, with a prompt"),
+        N_("start_session — spawn a sibling agent, with a prompt"),
     ),
     "read_terminal": (
         N_("Read the terminal panel"),

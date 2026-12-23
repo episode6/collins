@@ -280,6 +280,11 @@ def session_window(
 
 
 class MainWindow(Adw.ApplicationWindow):
+    # A window shows one session: selecting a tab puts the others away
+    # (_make_room). Only an e2e check turns this off, to hold what still
+    # takes several tabs.
+    SINGLE_SESSION_TAB = True
+
     def __init__(self, state: RemoteState, store: RemoteStore, **kwargs) -> None:
         super().__init__(**kwargs)
         # The app's mirrors of the service's state and store (see
@@ -343,6 +348,11 @@ class MainWindow(Adw.ApplicationWindow):
         # Pages closing as a *Detach* (§3.21): no ask, no graceful exit, the
         # pty left running on the service (see detach_page).
         self._detached_pages: set[Adw.TabPage] = set()
+        # The pass that puts the other tabs away after a switch, while one
+        # is due (_schedule_make_room), and the kept tabs already explained
+        # in a toast since they were last selected.
+        self._make_room_source = 0
+        self._kept_told: set[Adw.TabPage] = set()
         # This window closed for real (a quit, its own close): its tabs are
         # no longer among the device's open tabs (App.persist_open_tabs).
         self.closed_for_good = False
@@ -770,7 +780,7 @@ class MainWindow(Adw.ApplicationWindow):
                     tab.release_pty()
             self._close_for_good()
             return False  # tabs drained (or the user insisted) — really close
-        self._last_active_session = self._active_restore_id() or ""
+        self._last_active_session = self.active_tab_entry() or ""
         busy = self._busy_tab_count()
         behavior = "detach" if self._quit_detach else self.state.get_setting("quit_with_running_sessions")
         if busy and not self._quit_requested and not self._quit_asking and behavior == "hide":
@@ -851,34 +861,47 @@ class MainWindow(Adw.ApplicationWindow):
             app.freeze_open_tabs()
         self.closed_for_good = True
 
+    def active_tab_entry(self) -> str | None:
+        """The selected tab as `last_active_session` names it: its
+        `open_tabs` entry, so that a reopen finds the one in the other, else
+        what else could bring it back (`_active_restore_id`: a draft, an
+        ended session), "" for nothing. None while the window quits: its tabs
+        go one by one, and the quit writes the one that was selected when it
+        was asked for (_persist_last_session)."""
+        if self._quitting:
+            return None
+        page = self.tab_view.get_selected_page()
+        entry = self._tab_entry(page) if page is not None else None
+        return entry or self._active_restore_id() or ""
+
+    def _tab_entry(self, page: Adw.TabPage) -> str | None:
+        """*page* as an `open_tabs` entry: the session id of a tab showing a
+        live pty, ``pty:<id>`` for one whose session has not resolved (or a
+        fork, whose id is its origin's). None for a tab that is no open
+        session: a new-chat screen, no pty, a shell alone, an unstarted New
+        Thread, a replay, or a page mid-close (the person is ending it). A
+        spawn or attach whose CLI is still coming up is one
+        (`quitrules.records_as_open`)."""
+        tab = page.get_child()
+        if not isinstance(tab, TerminalTab):
+            return None
+        pty = tab.pty_id
+        if not quitrules.records_as_open(
+            has_pty=pty is not None,
+            cli_exited=tab.cli_exited(),
+            unstarted=tab.unstarted_thread(),
+            settling=self._page_settling(page),
+        ):
+            return None
+        if tab.session_id and not tab.fork:
+            return tab.session_id
+        return f"pty:{pty}"
+
     def open_tab_entries(self) -> list[str]:
-        """This window's tabs as `open_tabs` entries, in tab order: the
-        session id of a tab showing a live pty, ``pty:<id>`` for one whose
-        session has not resolved (or a fork, whose id is its origin's).
-        A new-chat screen, an ended session, a chat view and a page mid-close
-        (the person is ending it) have none."""
-        entries: list[str] = []
-        for i in range(self.tab_view.get_n_pages()):
-            page = self.tab_view.get_nth_page(i)
-            tab = page.get_child()
-            if not isinstance(tab, TerminalTab):
-                continue
-            pty = tab.pty_id
-            # No pty, a shell alone, an unstarted New Thread or a page
-            # mid-close: no session to reopen. A spawn or attach whose CLI
-            # is still coming up is one (quitrules.records_as_open).
-            if not quitrules.records_as_open(
-                has_pty=pty is not None,
-                cli_exited=tab.cli_exited(),
-                unstarted=tab.unstarted_thread(),
-                settling=self._page_settling(page),
-            ):
-                continue
-            if tab.session_id and not tab.fork:
-                entries.append(tab.session_id)
-            else:
-                entries.append(f"pty:{pty}")
-        return entries
+        """This window's tabs as `open_tabs` entries, in tab order
+        (`_tab_entry`)."""
+        pages = [self.tab_view.get_nth_page(i) for i in range(self.tab_view.get_n_pages())]
+        return [entry for entry in map(self._tab_entry, pages) if entry is not None]
 
     def _open_tabs_changed(self) -> None:
         """A tab opened, closed, detached, resolved or moved: the device's
@@ -960,10 +983,11 @@ class MainWindow(Adw.ApplicationWindow):
         return None
 
     def _persist_last_session(self, among_visible: bool = False) -> None:
-        """Remember the active tab's session when the last window closes, so
-        the next launch reopens it. A non-session active tab (fork, chat,
-        replay, unresolved new session) clears the memory instead — reopening
-        would restore a tab the user wasn't actually looking at.
+        """Remember the active tab when the last window closes, so the next
+        launch reopens it: `active_tab_entry`, as it was at the first close
+        request. A tab that nothing would bring back (a replay, a shell
+        alone, an empty new-chat screen) clears the memory instead —
+        reopening would restore a tab the user wasn't actually looking at.
 
         `among_visible` is the hide path's variant of the "another window
         remains" guard: a hide that leaves nothing on screen records this
@@ -994,7 +1018,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self._geometry_save_source is not None:
             GLib.source_remove(self._geometry_save_source)
         self._save_window_geometry()
-        self._save_panel_data()
+        self._save_panel_data(closing=False)
         self._persist_last_session(among_visible=True)
         for win in self._editor_windows.values():
             win.set_visible(False)
@@ -1325,7 +1349,9 @@ class MainWindow(Adw.ApplicationWindow):
             except Exception:
                 log.exception("a row's status did not resync")
 
-    def _save_panel_data(self) -> None:
+    def _save_panel_data(self, closing: bool = True) -> None:
+        """Save what every tab of this window holds. *closing*: the tabs go
+        with it; off for a hide, which they live through."""
         for i in range(self.tab_view.get_n_pages()):
             page = self.tab_view.get_nth_page(i)
             tab = page.get_child()
@@ -1336,7 +1362,7 @@ class MainWindow(Adw.ApplicationWindow):
                 tab.save_panel_history()
                 self._save_panel_layout(tab)
                 self._save_editor_state(tab)
-                self._save_composer_draft(tab)
+                self._save_composer_draft(tab, closing)
 
     def _save_panel_layout(self, tab: TerminalTab) -> None:
         """Persist the tab's dock layout for its session. A tab that never
@@ -1356,7 +1382,7 @@ class MainWindow(Adw.ApplicationWindow):
         if state is not None:
             self.state.set_editor_state(tab.session_id, state)
 
-    def _save_composer_draft(self, tab: TerminalTab) -> None:
+    def _save_composer_draft(self, tab: TerminalTab, closing: bool = True) -> None:
         """Persist the tab's unsent prompt for its session — the draft in an
         open composer included, which is the one nothing else would catch:
         the window going away doesn't close the panel, so that text has
@@ -1364,8 +1390,13 @@ class MainWindow(Adw.ApplicationWindow):
 
         Unlike the layout and editor saves above, an empty answer is written
         (as a deletion): a draft that has been sent, or taken back into the
-        agent's own input box, must not be waiting on the next launch."""
+        agent's own input box, must not be waiting on the next launch.
+
+        A session with no id, or a fork, has nowhere to file it: when the tab
+        is *closing*, however it goes, it becomes a new chat's draft."""
         if tab.fork or not tab.session_id:
+            if closing:
+                self._keep_orphan_draft(tab)
             return
         self.state.set_session_draft(tab.session_id, tab.capture_composer_draft())
         # A close: the draft goes to the service now, not after the
@@ -1971,11 +2002,11 @@ class MainWindow(Adw.ApplicationWindow):
     # -- tabs --------------------------------------------------------------
 
     def reopen_tabs(self) -> None:
-        """A launch's first window: the tabs this device had open on this
-        service come back (`open_tabs`, §3.21) — each attached when the
-        service still runs it, else resumed — with the one that was active
-        selected. With none recorded, the "reopen the last session"
-        setting still reopens the active one alone (restore_last_session)."""
+        """A launch's first window: of the tabs this device had open on this
+        service (`open_tabs`, §3.21) the one that was active comes back,
+        attached when the service still runs it, else resumed. With none
+        recorded, the "reopen the last session" setting still reopens the
+        active one (restore_last_session)."""
         entries = self.state.get_open_tabs()
         if not entries:
             self.restore_last_session()
@@ -1988,7 +2019,18 @@ class MainWindow(Adw.ApplicationWindow):
         resumed when not); ``pty:<id>`` is attached when the service still
         runs it and dropped when it does not (an unresolved session with no
         id has nothing to resume). A session the store has not scanned yet
-        waits for its first refresh."""
+        waits for its first refresh.
+
+        A window shows one session, so one entry comes back: *active*, or
+        the first. None does over a tab already here (a reconnect's, attached
+        again; a new-chat screen being written on), except one whose session
+        is gone and that only waits for an answer about its unsaved files.
+        The sessions of the others run on in the service."""
+        if self.SINGLE_SESSION_TAB:
+            pages = [self.tab_view.get_nth_page(i) for i in range(self.tab_view.get_n_pages())]
+            if not all(map(self._shows_dead_session, pages)):
+                return
+            entries = [active] if active in entries else entries[:1]
         app = self.get_application()
         waiting: list[str] = []
         for entry in entries:
@@ -2008,8 +2050,18 @@ class MainWindow(Adw.ApplicationWindow):
         self._reopen_active = active
         self._select_reopened(active)
 
+    @staticmethod
+    def _shows_dead_session(page: Adw.TabPage) -> bool:
+        """Whether *page* is a session's tab whose pty is gone."""
+        tab = page.get_child()
+        return isinstance(tab, TerminalTab) and not tab.is_new_chat and tab.pty_id is None
+
     def _select_reopened(self, active: str | None) -> None:
-        page = self._page_for(active) if active else None
+        pty = uistate.open_tab_pty(active) if active else None
+        if pty is not None:
+            page = self._page_for_pty(pty)
+        else:
+            page = self._page_for(active) if active else None
         if page is not None:
             self.tab_view.set_selected_page(page)
 
@@ -2096,6 +2148,13 @@ class MainWindow(Adw.ApplicationWindow):
             # The active tab was a new-chat screen with a kept draft: back
             # onto the screen, then, text and all (see _open_new_chat_draft).
             self._open_new_chat_draft(str(session_id))
+            return
+        pty = uistate.open_tab_pty(session_id)
+        if pty is not None:
+            # A session with no id of its own (unresolved, or a fork): shown
+            # again while the service runs it; there is nothing to resume.
+            if self.store.pty_running(pty) and not self._pty_shown_on_device(pty):
+                self.open_running_pty(pty)
             return
         session = self.store.get_session(session_id)
         if session is not None:
@@ -2570,7 +2629,8 @@ class MainWindow(Adw.ApplicationWindow):
         """Start a session in a tab that never takes the selection, the focus,
         or the view. Returns the new tab, or None if the folder isn't
         trusted. (The `start_session` tool's sibling is started by the
-        service, which asks for a background tab on it: `open_running_pty`.)
+        service and gets a tab only in a window that shows none:
+        `ToolClient._on_pty_show`.)
 
         Trust is a *refusal* here, not a question: the whole point is that the
         user isn't interrupted, and a modal dialog over their work asking on
@@ -2865,6 +2925,37 @@ class MainWindow(Adw.ApplicationWindow):
             self.state.remove_new_chat_draft(draft_id)
             panelhistory.delete(draft_id)
         self._refresh_draft_rows()
+
+    def _keep_orphan_draft(self, tab: TerminalTab) -> None:
+        """Text a closing tab holds for a session that has no id to file it
+        under (`_save_composer_draft`: an unresolved session, a fork) is kept
+        as a new chat's draft, with what the tab launched with: a first
+        prompt whose shell ended before it was typed, or a composer's text
+        in a tab that is closed, detached or quit with. Once per tab: a quit
+        can save one twice, itself and as its page closes."""
+        if tab.is_new_chat or tab.orphan_draft_kept or not (tab.fork or not tab.session_id):
+            return
+        text = tab.capture_composer_draft()
+        if not tab.start_cwd or not quitrules.has_text([text]):
+            return
+        options = tab.session.options
+        self.state.set_new_chat_draft(
+            newchat.new_draft_id(),
+            newchat.draft_record(
+                cwd=tab.start_cwd,
+                provider=tab.provider.id,
+                text=text,
+                worktree=options.worktree if options else None,
+                layout=None,
+                created=time.time(),
+                model=options.model if options else "",
+                effort=options.effort if options else "",
+                sandbox=options.sandbox if options else None,
+            ),
+        )
+        tab.orphan_draft_kept = True
+        self._refresh_draft_rows()
+        self.show_toast(_("Your unsent prompt was kept as a draft"))
 
     def _on_new_chat_send(
         self,
@@ -3171,6 +3262,8 @@ class MainWindow(Adw.ApplicationWindow):
         watch(tab, "draft-changed", self._on_tab_draft_changed)
         watch(tab, "new-chat-changed", self._on_new_chat_changed, page)
         watch(tab, "new-chat-send", self._on_new_chat_send, page)
+        # Its first prompt is in: a tab that was waiting for that can go now.
+        watch(tab, "prompt-typed", lambda _tab: self._schedule_make_room())
         # The PR hub: the tab writes its footer list through it and follows
         # everyone else's writes and fetches from it (see prstore).
         tab.set_pr_store(self.store.pr_store)
@@ -3385,8 +3478,13 @@ class MainWindow(Adw.ApplicationWindow):
 
     def show_toast(self, text: str) -> None:
         """A short plain-text message over the sessions panel: a tab's,
-        or the app's (a write the service refused, see remotestate)."""
-        self.sidebar.toast_overlay.add_toast(Adw.Toast(title=GLib.markup_escape_text(text)))
+        or the app's (a write the service refused, see remotestate). The
+        panel is narrow and a toast's own title is one ellipsized line, so
+        the text wraps in a label of its own: its end is often the point."""
+        label = Gtk.Label(
+            label=text, wrap=True, xalign=0.0, max_width_chars=36, css_classes=["heading"]
+        )
+        self.sidebar.toast_overlay.add_toast(Adw.Toast(custom_title=label))
 
     def _on_session_resolved(self, tab: TerminalTab, session_id: str, page: Adw.TabPage) -> None:
         """A fresh tab (new / continue) discovered its session id: bind the tab
@@ -3784,6 +3882,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._cancel_new_chat_save(page)
         self._call_off_new_chat_send(page)
         self._discarding_drafts.discard(page)
+        self._kept_told.discard(page)
         self._notify_tray()
         self._open_tabs_changed()
 
@@ -5100,6 +5199,8 @@ class MainWindow(Adw.ApplicationWindow):
             # _on_notify_sheet_toggled).
             if not self._notify_sheet_shown():
                 GLib.idle_add(page.get_child().grab_terminal_focus)
+        self._open_tabs_changed()  # which one is selected is part of the record
+        self._schedule_make_room()
 
     def _on_is_active_changed(self, *_args) -> None:
         """Window (re)focused: re-check the selected tab's PR statuses.
@@ -5869,6 +5970,74 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._ask_save_editors([tab], go)
         return True
+
+    def _schedule_make_room(self) -> None:
+        """A tab was selected: put the window's others away from the main
+        loop. Never inline, since the open that moved the selection is still
+        wiring its page."""
+        if not self.SINGLE_SESSION_TAB or self._make_room_source:
+            return
+        self._make_room_source = GLib.idle_add(
+            self._make_room, priority=GLib.PRIORITY_DEFAULT
+        )
+
+    def _make_room(self) -> bool:
+        """A window shows one session: every tab but the selected one
+        detaches, or closes when it has nothing running, with no question
+        (`quitrules.switch_fate`). A tab holding what a detach would end
+        stays open, said once in a toast until it is selected again."""
+        self._make_room_source = 0
+        selected = self.tab_view.get_selected_page()
+        if selected is None or self._quitting or self.closed_for_good:
+            return GLib.SOURCE_REMOVE
+        for page in [self.tab_view.get_nth_page(i) for i in range(self.tab_view.get_n_pages())]:
+            if page is selected:
+                self._kept_told.discard(page)
+                continue
+            tab = page.get_child()
+            terminal = isinstance(tab, TerminalTab)
+            editor_dirty = terminal and bool(tab.editor_dirty_count())
+            panel_busy = terminal and tab.panel_has_running_command()
+            lending = terminal and tab.reach_lent()
+            unsent = terminal and tab.unsent_text()
+            fate = quitrules.switch_fate(
+                terminal=terminal,
+                settling=(
+                    self._page_settling(page)
+                    or page in self._new_chat_sends_held
+                    or (terminal and tab.prompt_owed())
+                ),
+                new_chat=terminal and tab.is_new_chat,
+                has_pty=terminal and tab.pty_id is not None,
+                cli_exited=terminal and tab.cli_exited(),
+                editor_dirty=editor_dirty,
+                panel_busy=panel_busy,
+                lending=lending,
+                unsent=unsent,
+                untouched=terminal and tab.untouched(),
+            )
+            if fate == quitrules.KEEP:
+                if editor_dirty:
+                    reason = _("“{title}” stays open: its editor has unsaved changes")
+                elif panel_busy:
+                    reason = _("“{title}” stays open: a command is running in its terminal panel")
+                elif lending:
+                    reason = _("“{title}” stays open: it has access to this computer")
+                elif unsent:
+                    reason = _("“{title}” stays open: it has text you have not sent")
+                else:
+                    continue  # settling: it goes by itself
+                if page not in self._kept_told:
+                    self._kept_told.add(page)
+                    title = self._base_titles.get(page) or page.get_title()
+                    self.show_toast(reason.format(title=title))
+                continue
+            if fate == quitrules.DETACH:
+                self._detached_pages.add(page)
+            elif terminal:
+                self._confirmed_closes.add(page)
+            self.tab_view.close_page(page)
+        return GLib.SOURCE_REMOVE
 
     def detach_all_tabs(self) -> None:
         """A switch of connections (§3.24, D2: `App.switch_connection`):
