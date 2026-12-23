@@ -38,13 +38,12 @@ ends, alongside the pulse. The rule is session_marker's, applied by the app
 where it feeds the center (see App._sync_green), so a menu row and the badge
 read the same answer.
 
-Only sessions with an open tab are passed in, which is not a narrowing: an
-unread flag never outlives the tab it spoke for (MainWindow._sync_status
-takes it off a row whose tab goes away), so every unread session has a tab,
-and every menu row leads somewhere — `app.focus-session` can only raise a tab
-that exists. Nor does it outlive the *row*: archiving clears it (see the
-store's `_put_away`), so the badge can never count a session the user has put
-out of sight and has no way left to clear. Tabs whose session id hasn't
+Only sessions with an open tab are passed in, which is a narrowing: a session
+running with no tab is flagged too, by the service (a `notify_user` message
+or a finished run), and it is in the badge's number, which is the center's,
+but not in the menu's rows. No flag outlives the *row*: archiving clears it
+(see the store's `_put_away`), so the badge can never count a session the
+user has put out of sight and has no way left to clear. Tabs whose session id hasn't
 resolved yet have no id to jump to, so they arrive as a bare count
 (`placeholders`) instead: they hold the item `Active`, but get no row.
 """

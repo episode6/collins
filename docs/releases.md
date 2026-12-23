@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-22. Full change history: git log for this file.
+fork. Last modified: 2026-12-23. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -107,10 +107,23 @@ downloads of each version, see the
 - **A detached session's tools work with a window open.** With a window
   open on something else, a session running without a tab was told it
   "wasn't launched from a Collins tab" by every tool that puts something on
-  your screen. `notify_user` now leaves its message in the notification
-  history and flags the row, `show_image` keeps the picture with the
+  your screen. `notify_user` now delivers its message, `show_image` keeps the picture with the
   session's attachments, `show_diff` opens the diff when you next open the
   session, and `open_in_browser` opens its page at the window.
+
+- **A detached session reaches you.** With a window open on something
+  else, a session running without a tab now gets the card, the sound and
+  the desktop notification a session with a tab gets, for its messages,
+  its terminal bells (which went nowhere before) and, with *Announce
+  finished runs* on, its finished runs. Clicking one, or its row in the
+  history, opens the session: attached when it runs, resumed when it has
+  ended. Every window connected to the service announces a session it has
+  no tab for, also while another machine's window shows it (its bells
+  excepted: those are left to the window showing it).
+
+- **Detaching a tab right after opening it no longer ends the session.** A
+  *Detach* in the moment before the window had heard what the session was
+  doing took it for a shell whose agent had quit, and closed it.
 
 - **A link opened from a forked session's terminal opens at that
   session's window.** It could open at the window of the session it was

@@ -10,6 +10,7 @@ refused from a client."""
 import os
 import shlex
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -2998,6 +2999,247 @@ def test_a_finish_push_runs_the_notify_command_only_with_no_client(
     finally:
         srv.shutdown()
         pump(0.3)
+
+
+@pytest.fixture
+def ringing(app_state, projects_dir, tmp_path, monkeypatch):
+    """A core with a store and its notifications, an agent of a listed
+    session on a pty whose shell is `cat` (what is typed comes back), and a
+    window subscribed but attached to nothing. `ring` types BELs; `floors`
+    are the bell floors waiting to run out, which `run_out` does."""
+    monkeypatch.setenv("SHELL", CAT)
+    _root, ids = projects_dir
+    service_state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=service_state, state_dir=tmp_path / "pty")
+    store = SessionStore(service_state)
+    core.start_store(store)
+    store._last_sessions = discover_sessions()
+    store._apply()
+    floors = []
+    core._timeout_add = lambda ms, over, *args: floors.append((ms, over, args))
+    srv = loopback.LoopbackServer(core)
+    ends = Client()
+    client = srv.connect(ends.on_output, ends.on_event, device="laptop")
+    client.request({"t": "subscribe"})
+    heard = []
+    core._stream_listener = lambda pty, event: heard.append((pty, type(event).__name__))
+
+    def spawn(session=ids["alpha1"], **extra):
+        reply = client.request({
+            "t": "spawn", "kind": "agent", "cwd": str(tmp_path), "cols": 80, "rows": 24,
+            **({"session": session} if session else {}), **extra,
+        })
+        return reply["pty"]
+
+    def ring(pty, bells=1):
+        """*bells* BELs off the pty, heard by the core and landed."""
+        due = heard.count((pty, "Bell")) + bells
+        client.send_input(pty, b"\x07" * bells + b"\n")
+        assert pump(3, lambda: heard.count((pty, "Bell")) >= due)
+        pump(0.05)
+
+    def rows():
+        return [r for r in core.notifications.center.rows() if r.kind == "bell"]
+
+    def run_out():
+        """The oldest floor's timer fires."""
+        _ms, over, args = floors.pop(0)
+        assert over(*args) is False  # one shot
+
+    yield SimpleNamespace(
+        core=core, store=store, srv=srv, client=client, ends=ends, ids=ids, spawn=spawn, ring=ring, rows=rows,
+        floors=floors, run_out=run_out,
+    )
+    srv.shutdown()
+    pump(0.3)
+
+
+def test_a_bell_of_a_session_with_no_tab_is_a_row_of_its_own(ringing):
+    """A BEL off an agent's pty nobody is attached to is posted by the
+    service, as a window's bell row is: its words, one row while it is
+    unread, no flag and no notify_command."""
+    sink = []
+    ringing.core.notifications.sink = lambda *args: sink.append(args)
+    pty = ringing.spawn()
+    sid, item = ringing.ids["alpha1"], ringing.store.get_item(ringing.ids["alpha1"])
+    ringing.ring(pty)
+    (row,) = ringing.rows()
+    assert (row.session_id, row.title, row.project) == (sid, item.display_name, item.session.project_name)
+    assert row.msgid == "Rang the bell" and row.args == {} and not row.read and row.count == 1
+    (event,) = [e for e in ringing.ends.of("notify") if e["kind"] == "bell"]
+    assert event["session"] == sid and event["msgid"] == "Rang the bell"
+    ringing.run_out()
+    ringing.ring(pty)
+    assert [r.id for r in ringing.rows()] == [row.id] and ringing.rows()[0].count == 2
+    assert not item.unread and sink == []
+
+
+def test_an_attached_ptys_bell_is_its_clients(ringing):
+    pty = ringing.spawn()
+    _attach(ringing.client, pty)
+    ringing.ring(pty)
+    assert ringing.rows() == []
+    ringing.client.request({"t": "detach", "pty": pty})
+    ringing.ring(pty)
+    assert len(ringing.rows()) == 1
+
+
+@pytest.fixture
+def writes(ringing):
+    """What the ringing core posted and what it saved of its history."""
+    seen = SimpleNamespace(posts=[], saves=[])
+    center, state = ringing.core.notifications, ringing.core.state
+    post, save = center.post, state.set_notifications
+    center.post = lambda *a, **kw: seen.posts.append(a) or post(*a, **kw)
+    state.set_notifications = lambda rows: seen.saves.append(rows) or save(rows)
+    return seen
+
+
+def test_a_burst_of_bells_is_one_bell(ringing, writes):
+    """Every row is a write to state.json: however many chunks the burst is
+    read in, one row is posted and the rest is owed."""
+    ringing.ring(ringing.spawn(), bells=500)
+    assert len(writes.posts) == len(writes.saves) == len(ringing.rows()) == 1
+
+
+def test_a_bell_inside_the_floor_posts_and_saves_nothing(ringing, writes):
+    pty = ringing.spawn()
+    ringing.ring(pty)
+    assert [ms for ms, _over, _args in ringing.floors] == [int(core_mod.BELL_FLOOR_S * 1000)]
+    heard = len(ringing.ends.of("notify"))
+    ringing.ring(pty)
+    ringing.ring(pty)
+    assert len(writes.posts) == len(writes.saves) == 1 and ringing.rows()[0].count == 1
+    assert len(ringing.ends.of("notify")) == heard and len(ringing.floors) == 1
+
+
+def test_the_bells_owed_are_one_post_when_the_floor_is_over(ringing, writes):
+    pty = ringing.spawn()
+    for _ in range(4):
+        ringing.ring(pty)
+    ringing.run_out()
+    assert len(writes.posts) == 2 and [r.count for r in ringing.rows()] == [2]
+    assert len(ringing.floors) == 1  # that post has a floor of its own
+    ringing.ring(pty)
+    assert len(writes.posts) == 2
+
+
+def test_a_floor_that_owes_nothing_leaves_the_next_bell_to_post_at_once(ringing, writes):
+    pty = ringing.spawn()
+    ringing.ring(pty)
+    ringing.run_out()
+    assert len(writes.posts) == 1 and ringing.floors == [] and ringing.core._bell_floor == {}
+    ringing.ring(pty)
+    assert len(writes.posts) == 2 and len(ringing.floors) == 1
+
+
+def test_two_ptys_have_a_floor_each(ringing):
+    first, second = ringing.spawn(), ringing.spawn(session=ringing.ids["alpha2"])
+    ringing.ring(first)
+    ringing.ring(first)
+    ringing.ring(second)
+    counts = {r.session_id: r.count for r in ringing.rows()}
+    assert counts == {ringing.ids["alpha1"]: 1, ringing.ids["alpha2"]: 1}
+    assert ringing.core._bell_floor == {first: True, second: False}
+    ringing.run_out()
+    ringing.run_out()
+    counts = {r.session_id: r.count for r in ringing.rows()}
+    assert counts == {ringing.ids["alpha1"]: 2, ringing.ids["alpha2"]: 1}
+
+
+@pytest.mark.parametrize("why", ["attached", "gone"])
+def test_a_bell_owed_to_a_pty_somebody_took_or_that_ended_is_dropped(ringing, writes, why):
+    pty = ringing.spawn()
+    ringing.ring(pty)
+    ringing.ring(pty)
+    if why == "attached":
+        _attach(ringing.client, pty)
+    else:
+        os.killpg(ringing.core.ptys.ptys[pty].pid, signal.SIGKILL)
+        assert pump(5, lambda: pty not in ringing.core.sessions)
+    ringing.run_out()
+    assert len(writes.posts) == 1 and ringing.floors == [] and ringing.core._bell_floor == {}
+
+
+@pytest.mark.parametrize("kind", ["plain", "fork", "known fork", "unresolved"])
+def test_a_bell_and_a_message_are_filed_under_the_sessions_own_row(ringing, monkeypatch, kind):
+    """The id its sidebar row has: never a fork's origin, and the running
+    row's ``pty:<id>`` where the session has no id of its own, which is
+    announced and flags nothing."""
+    ids, core = ringing.ids, ringing.core
+    pty = ringing.spawn(session=None if kind == "unresolved" else ids["alpha1"], fork="fork" in kind)
+    if kind == "known fork":
+        core.session_forked(core.sessions[pty], ids["alpha2"])
+    due = {"plain": ids["alpha1"], "known fork": ids["alpha2"]}.get(kind, f"pty:{pty}")
+    sunk = []
+    core.notifications.sink = lambda _kind, session, *_rest: sunk.append(session)
+    tools = core.start_tools()
+    monkeypatch.setattr(tools, "find", lambda pid: core.sessions[pty].session)
+    assert tools.dispatch(1, "notify_user", {"message": "Done"})[0]
+    ringing.ring(pty)
+    posted = [(r.kind, r.session_id) for r in core.notifications.center.rows() if r.kind != "finished"]
+    assert posted == [("bell", due), ("message", due)] and sunk == [due]
+    flagged = {sid for sid in (ids["alpha1"], ids["alpha2"]) if ringing.store.get_item(sid).unread}
+    assert flagged == ({due} if not due.startswith("pty:") else set())
+
+
+@pytest.mark.parametrize("kind", ["fresh", "fork"])
+def test_rows_posted_before_a_session_had_an_id_are_refiled_under_it(ringing, monkeypatch, kind):
+    """Else opening the session would leave them unread for good: the row
+    keeps its id, so each client moves it, and the state is saved."""
+    ids, core = ringing.ids, ringing.core
+    pty = ringing.spawn(session=ids["alpha1"] if kind == "fork" else None, fork=kind == "fork")
+    record = core.sessions[pty]
+    tools = core.start_tools()
+    monkeypatch.setattr(tools, "find", lambda pid: record.session)
+    assert tools.dispatch(1, "notify_user", {"message": "Done"})[0]
+    ringing.ring(pty)
+    before = {r.id: r.session_id for r in core.notifications.center.rows()}
+    assert len(before) == 2 and set(before.values()) == {f"pty:{pty}"}
+    item = ringing.store.get_item(ids["alpha2"])
+    assert not item.unread
+    heard = len(ringing.ends.of("notify"))
+    if kind == "fork":
+        core.session_forked(record, ids["alpha2"])
+    else:
+        record.session.session_id = ids["alpha2"]
+        core.session_resolved(record, ids["alpha2"])
+    pump(0.05)
+    events = [e for e in ringing.ends.of("notify")[heard:] if e["kind"] in ("bell", "message")]
+    assert sorted(e["notification"] for e in events) == sorted(before)
+    assert {e["session"] for e in events} == {ids["alpha2"]}
+    saved = {r["id"]: r["session_id"] for r in core.state.get_notifications()}
+    assert saved == dict.fromkeys(before, ids["alpha2"])
+    assert item.unread and not ringing.store.get_item(ids["alpha1"]).unread
+    ringing.run_out()
+    ringing.ring(pty)  # a later bell joins the row that moved
+    assert [(r.session_id, r.count) for r in ringing.rows()] == [(ids["alpha2"], 2)]
+
+
+def test_a_refiled_bell_flags_nothing(ringing):
+    pty = ringing.spawn(session=None)
+    ringing.ring(pty)
+    ringing.core.session_resolved(ringing.core.sessions[pty], ringing.ids["alpha2"])
+    assert [r.session_id for r in ringing.rows()] == [ringing.ids["alpha2"]]
+    assert not ringing.store.get_item(ringing.ids["alpha2"]).unread
+
+
+def test_a_session_that_resolves_with_nothing_posted_writes_no_history(ringing, writes):
+    ringing.ring(ringing.spawn(session=None))
+    pty = ringing.spawn(session=None)
+    heard = len(ringing.ends.of("notify"))
+    ringing.core.session_resolved(ringing.core.sessions[pty], ringing.ids["alpha2"])
+    pump(0.05)
+    assert len(writes.saves) == 1 and len(ringing.ends.of("notify")) == heard
+
+
+def test_a_shells_bell_is_not_posted(ringing, tmp_path):
+    ringing.ring(
+        ringing.client.request(
+            {"t": "spawn", "kind": "shell", "cwd": str(tmp_path), "cols": 80, "rows": 24}
+        )["pty"]
+    )
+    assert ringing.rows() == []
 
 
 def test_notify_test_is_served_with_a_client_attached(app_state, tmp_path):

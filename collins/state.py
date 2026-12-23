@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -324,6 +324,8 @@ DEFAULT_SETTINGS = {
     # notification (card or desktop, by focus) and plays the sound; off
     # keeps the compositor's beep for every bell. The selected tab's bell
     # is the beep either way — a bell you were there for is not history.
+    # A session with no tab has no beep: the service posts its bell as a
+    # history row whatever this says, and off only keeps it quiet.
     "bell_notifications": True,
     # Also notify when a session's run finishes, not only when it asks:
     # the finished run's synthetic row goes out as a message would (a card

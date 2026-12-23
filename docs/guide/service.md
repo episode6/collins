@@ -148,6 +148,11 @@ already running in the Collins service"); the window attaches instead.
 A finish or a message that arrives while no window is open is in the bell
 when the next window connects, unread, not on the desktop: nothing was
 there to announce it, and the window does not announce it late.
+With windows on several machines connected to one service, each announces
+a session it has no tab for by its own rules, also while another of them
+shows that session. A terminal bell is the exception: the service passes one
+on only while no window has the session open, and otherwise it is the window
+showing it that does, if *Bells from other sessions* is on there.
 Set **Notification command** (`notify_command`, Preferences → *Service*) and
 the service runs that program for each of them instead, with the
 notification in `COLLINS_NOTIFY_*` environment variables: for a message at

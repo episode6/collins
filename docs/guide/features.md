@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-22. Full change history: git log for this file.
+fork. Last modified: 2026-12-23. Full change history: git log for this file.
 -->
 
 # Features
@@ -1073,6 +1073,17 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   session to say the result may be interim, the agent answers, and no run
   has finished. (A notification that arrives while the session is already
   working changes nothing: that run still counts.)
+- **A session needs no tab to be heard.** One that runs detached, with a
+  window open on something else, announces itself the same way: its
+  `notify_user` messages, its bells and, with *Announce finished runs* on,
+  its finishes are the same cards and desktop notifications. Clicking one,
+  or its row in the history, opens the session as its sidebar row would: a
+  running session is shown where it is, one that has ended is resumed. An
+  archived session's click opens nothing. Its bells are in the history even with
+  *Bells from other sessions* off, which then only keeps them quiet; one that
+  keeps ringing is counted, and rings, at most once every 5 seconds. A row
+  that arrived while no window was attached is in the history, unread, and
+  is not announced again when one opens.
 - **A command for when nobody is looking.** When no window is attached to the
   service, a `notify_user` call or a finished run has no card or desktop
   notification to go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
@@ -1107,7 +1118,8 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   coalesced row in the history however many times it rings. The selected
   session's bell stays the desktop's beep — a bell you were there for is
   not history — and *Bells from other sessions* in Preferences turns the
-  rest back into beeps. Every bell, the selected session's included, is
+  rest back into beeps (a session with no tab has no beep: its bell stays a
+  row in the history, without a sound). Every bell, the selected session's included, is
   also a visual bell: the ringing session's terminal, its sidebar row, its
   tab and the header bar all flash for a beat.
 - **A newer Collins** is announced the same way. Once a day the app asks
@@ -1203,7 +1215,8 @@ Every session Collins starts is offered a small MCP server of Collins' own —
 `collins` in the session's `/mcp` list — so the agent can drive the window it
 is running in. A session that runs with no tab (detached, or with no window
 open at all) keeps its tools: a `notify_user` message goes to the
-notification history and flags the session's row, a `show_image` picture is
+notification history and flags the session's row (and an open window
+announces it, as it would any session's), a `show_image` picture is
 kept with the session's attachments, a `show_diff` opens when you next open
 the session, the terminal tools use a shell of the service's own, and
 `open_in_editor` tells the agent there is no window showing the session.
@@ -1216,7 +1229,7 @@ the session, the terminal tools use a shell of the service's own, and
   the reply tells the agent which of the three happened ("The user was
   notified in Collins.", "…on their desktop.", or "The user is looking at
   this session; the message is in their notification history."). Clicking
-  either raises the tab, and the sidebar row stays flagged so a
+  either goes to the session's tab, and the sidebar row stays flagged so a
   notification you missed is still waiting when you get back.
 - **`set_session_title(title)`** — the session names itself, in the tab and
   the sidebar, and renames itself again when the work pivots.

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from collins import notifycenter
+from collins import newchat, notifycenter
 from collins.notifycenter import (
     DELIVER_BEEP,
     DELIVER_CARD,
@@ -904,3 +904,38 @@ def test_following_the_app_is_no_class_at_all():
 def test_a_value_the_setting_does_not_take_follows_the_app():
     for stray in (None, "", "system", "DARK", 3):
         assert notifycenter.card_scheme_class(stray) == ""
+
+
+# -- where a click goes with no tab to raise -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("facts", "target"),
+    [
+        ({}, notifycenter.GO_OPEN),  # running or ended: its row opens either
+        ({"archived": True}, notifycenter.GO_NOWHERE),
+        ({"known": False}, notifycenter.GO_NOWHERE),
+        ({"placeholder": True, "known": False}, notifycenter.GO_PLACEHOLDER),
+        ({"connected": False, "known": False}, notifycenter.GO_OWE),
+        ({"connected": False, "known": False, "placeholder": True}, notifycenter.GO_OWE),
+        ({"connected": False, "archived": True}, notifycenter.GO_OWE),
+    ],
+)
+def test_click_target(facts, target):
+    due = {"connected": True, "placeholder": False, "known": True, "archived": False, **facts}
+    assert notifycenter.click_target("s1", **due) == target
+
+
+def test_a_click_that_names_no_session_opens_nothing():
+    for connected in (True, False):
+        target = notifycenter.click_target(
+            "", connected=connected, placeholder=False, known=False, archived=False
+        )
+        assert target == notifycenter.GO_NOWHERE
+
+
+def test_a_clients_own_names_for_its_tabs():
+    assert notifycenter.is_client_local(newchat.new_draft_id())
+    assert notifycenter.is_client_local("placeholder-3")
+    assert not notifycenter.is_client_local("pty:3")
+    assert not notifycenter.is_client_local("9f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
