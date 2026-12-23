@@ -13,10 +13,11 @@ reply:
         python3 scripts/check_start_session_worktree.py
 
 The `claude` shim draws the idle prompt, on `-w` moves into a directory under
-`.claude/worktrees/` as the CLI does (or, in one project, refuses as the CLI
-does), and writes its transcript under the cwd it ended up in once the prompt
-lands. Every scene asserts both the argv that really ran and the reply, so a
-request that is ignored can't pass on its wording alone.
+`.claude/worktrees/` as the CLI does (or, in two projects, refuses as the CLI
+does, at once and after a while), and writes its transcript under the cwd it
+ended up in once the prompt lands. Every scene asserts both the argv that
+really ran and the reply, so a request that is ignored can't pass on its
+wording alone.
 
 Run it behind the headless wrapper, or a window opens on the user's screen.
 """
@@ -43,13 +44,14 @@ REPO = f"{E2E}/repo"  # a checkout, its project's default off
 DEFAULTED = f"{E2E}/defaulted"  # a checkout whose project starts sessions in a worktree
 PLAIN = f"{E2E}/plain"  # no checkout at all
 REFUSES = f"{E2E}/refuses"  # a checkout the CLI won't cut a worktree in
+SLOWLY = f"{E2E}/slowly"  # another, where it takes its time to say so
 UNANSWERED = f"{E2E}/unanswered"  # a checkout the service can't be asked about
 LOG = f"{E2E}/launches.log"  # one line per shim run: cwd, then its argv
 SHIM = f"{E2E}/bin/claude"
 
 for path in (f"{E2E}/projects", f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", CALLER, PLAIN):
     os.makedirs(path, exist_ok=True)
-for path in (REPO, DEFAULTED, REFUSES, UNANSWERED):
+for path in (REPO, DEFAULTED, REFUSES, SLOWLY, UNANSWERED):
     # A .git is all the launch asks of a checkout; the shim runs no git.
     os.makedirs(f"{path}/.git", exist_ok=True)
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
@@ -62,19 +64,25 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 
 _SHIM = r'''#!/usr/bin/env python3
 import os, re, sys, time, tty, uuid, pathlib
-LOG, REFUSES = @LOG@, @REFUSES@
+LOG, REFUSES, SLOWLY = @LOG@, @REFUSES@, @SLOWLY@
 start = os.getcwd()
 with open(LOG, "a", encoding="utf-8") as fh:
     fh.write(start + "\t" + " ".join(sys.argv[1:]) + "\n")
 if "-w" in sys.argv[1:]:
-    if start == REFUSES:
+    if start in (REFUSES, SLOWLY):
+        if start == SLOWLY:
+            time.sleep(2.5)  # past the service's 2 s poll, so this CLI is seen running, then gone
         sys.stderr.write("Error creating worktree: Workspace trust not yet accepted.\n")
         sys.exit(1)
     worktree = f"{start}/.claude/worktrees/wt{os.getpid()}"
     os.makedirs(worktree)
     os.chdir(worktree)
 tty.setraw(0)
-sys.stdout.write("❯ ")
+# At the start of a row and on a cleared one, where the CLI draws it. The retry is
+# typed after Collins' own notice, which bash doesn't know moved the cursor: a
+# command that fills its rows exactly ends one row too high for it, and a mark
+# drawn there without the clear stands in front of the command's own tail.
+sys.stdout.write("\r\x1b[K❯ ")
 sys.stdout.flush()
 buf = b""
 while b"\x1b[201~" not in buf:
@@ -92,7 +100,9 @@ while True:
     time.sleep(3600)
 '''
 with open(SHIM, "w", encoding="utf-8") as fh:
-    fh.write(_SHIM.replace("@LOG@", repr(LOG)).replace("@REFUSES@", repr(REFUSES)))
+    for mark, path in (("@LOG@", LOG), ("@REFUSES@", REFUSES), ("@SLOWLY@", SLOWLY)):
+        _SHIM = _SHIM.replace(mark, repr(path))
+    fh.write(_SHIM)
 os.chmod(SHIM, 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 
@@ -142,7 +152,7 @@ def flags(cwd: str) -> list[bool]:
 
 i18n.init(AppState().get_setting("language"))
 trust.trust_dir(E2E)
-for path in (CALLER, REPO, DEFAULTED, PLAIN, REFUSES, UNANSWERED):
+for path in (CALLER, REPO, DEFAULTED, PLAIN, REFUSES, SLOWLY, UNANSWERED):
     trust.trust_dir(path)
 AppState().set_project_worktree(project_name_for_cwd(DEFAULTED), True)
 
@@ -161,6 +171,9 @@ SCENES = [
     ("worktree=true outside a checkout", PLAIN, True, [False]),
     ("no argument outside a checkout", PLAIN, None, [False, False]),
     ("worktree=true where the CLI refuses", REFUSES, True, [True, False]),
+    # Nobody shows the sibling: the shell the CLI left waits for the retry,
+    # and must not be ended as a shell alone (SessionRecord.close_if_orphan_shell).
+    ("worktree=true where the CLI refuses after a while", SLOWLY, True, [True, False]),
 ]
 
 
@@ -223,7 +236,7 @@ def scene_landed(ok: bool, text: str) -> bool:
         )
     elif cwd == PLAIN and worktree:
         check(f"{name}: says why there is none", "isn't a git checkout" in text and cwd in text, text)
-    elif cwd == REFUSES:
+    elif cwd in (REFUSES, SLOWLY):
         check(
             f"{name}: says the worktree failed, not that it is no checkout",
             "couldn't be created" in text and "isn't a git checkout" not in text and cwd in text,

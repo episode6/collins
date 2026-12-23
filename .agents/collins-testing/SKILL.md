@@ -554,7 +554,13 @@ A stub `claude` that the tab spawns and types into must:
    box: `takes_prompt()` is False for good and no prompt is ever sent
    (`check_start_session_headless.py`, 3 starts of 20 on a loaded machine; a
    `SHELL` that sleeps 0.4 s before it execs `/bin/sh` does it every time).
-   bash echoes the line again, so it never shows there.
+   bash echoes the line again, so it doesn't show there, but bash has its
+   own way to it: a command typed after a line Collins painted (a refused
+   worktree's retry) ends one row too high when bash reckons that prompt and
+   command fill their rows exactly, and the `❯` stands in front of the
+   command's own tail. Only the length decides, so a scratch name with three
+   underscores, dropped from the app id, failed `check_start_session_worktree.py`
+   once and every time that length was forced. The `\x1b[K` is what cures it.
 3. Write a transcript under `COLLINS_PROJECTS_DIR/<encoded cwd>/<uuid>.jsonl`
    so the tab's resolver binds (the directory name is the cwd with every
    non-alphanumeric character replaced by `-`; filenames must be UUID-shaped

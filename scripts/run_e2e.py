@@ -74,6 +74,7 @@ CHECK_SECONDS = {
     "check_tabless_prs.py": 32.0,  # measured locally
     "check_single_tab.py": 32.0,  # measured locally
     "check_single_tab_text.py": 27.0,  # measured locally
+    "check_start_session_worktree.py": 28.5,  # measured locally
     "check_archive_worktree.py": 28.3,
     "check_pr_refresh_on_finish.py": 18.5,
     "check_composer_paste_back.py": 18.1,
