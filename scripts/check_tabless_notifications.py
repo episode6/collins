@@ -269,6 +269,7 @@ def script():
     app.send_notification = lambda key, note: sent.append((key, note))
     win.is_active = lambda: True  # the focus is the check's to declare
     tab = win.start_background_session(REPO)
+    tab.feed_child_text("\x7f")  # used, or it is given no transcript
     yield from until(lambda: tab.session_id and tab.takes_prompt())
     sid, pty = tab.session_id, tab.pty_id
     check("the session came up", bool(sid) and pty is not None, (sid, pty))

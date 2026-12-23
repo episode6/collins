@@ -570,6 +570,11 @@ A stub `claude` that the tab spawns and types into must:
    so the tab's resolver binds (the directory name is the cwd with every
    non-alphanumeric character replaced by `-`; filenames must be UUID-shaped
    and the file must carry `cwd`, `timestamp` and a user message).
+   The real CLI writes it at the first prompt, and **a new session nothing was
+   sent to is given none** (`Session._nothing_sent`). A stand-in that writes
+   its own as it starts needs a key from the check first:
+   `tab.feed_child_text("\x7f")`, a Backspace in an empty box, right after the
+   start.
 4. Log `' '.join(sys.argv[1:])` if the check asserts on the launch argv — and
    derive the expected string from `titles.headless_argv` / the provider
    rather than matching `-p --model X` (the empty `--tools ""` shows as two

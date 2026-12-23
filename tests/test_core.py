@@ -26,6 +26,7 @@ from collins import proctree
 from collins.api import protocol
 from collins.providers import SessionOptions
 from collins.service import core as core_mod
+from collins.service import termstream
 from collins.service.core import ServiceCore
 from collins.sessions import discover_sessions
 from collins.store import SessionStore
@@ -415,7 +416,7 @@ def test_a_graceful_close_is_the_sessions_and_a_kill_the_ptys(server, tmp_path):
     client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
     session = server.core.sessions[pty].session
     written = []
-    session.pty.write = lambda data: written.append(bytes(data))
+    session.pty.write = lambda data, launch=False: written.append(bytes(data))
     # A bare close types the agent's own exit keys (§5 ruling 54: the
     # pages allow it, and the keys are the server's to know).
     client.request({"t": "close", "pty": pty, "mode": "exit"})
@@ -1064,7 +1065,7 @@ def test_a_cut_whose_text_would_not_frame_is_refused_before_the_erase(server, tm
     client.send_input(pty, "❯\xa0hello there".encode())
     assert pump(3, lambda: "hello there" in screen.capture_contents())
     writes = []
-    monkeypatch.setattr(server.core.ptys, "write", lambda pty_id, data: writes.append(data))
+    monkeypatch.setattr(server.core.ptys, "write", lambda pty_id, data, launch=False: writes.append(data))
     monkeypatch.setattr(protocol, "EVENT_TEXT_BYTES", 8)  # "hello there" is more than the frame may carry
     with pytest.raises(loopback.RequestRefused) as refused:
         client.request({"t": "cut", "pty": pty})
@@ -1353,6 +1354,7 @@ def test_a_detached_session_pauses_after_the_budget_and_resumes_on_attach(
     assert pump(2, lambda: session._resolver_source is None)  # the budget ran out
     client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
     assert session._resolver_source is not None  # resumed on the attach
+    client.request({"t": "write", "pty": pty, "text": "hello\r"})
     sid = "1f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
     _write_transcript(projects, cwd, sid)
     assert pump(3, lambda: session.session_id == sid)
@@ -1372,6 +1374,185 @@ def test_a_submit_resumes_a_paused_resolver_before_the_write_lands(server, tmp_p
     sid = "2f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
     _write_transcript(projects, cwd, sid)
     assert pump(3, lambda: session.session_id == sid)
+
+
+REPORTS = {
+    "focus": b"\x1b[I",
+    "motion": b"\x1b[<35;10;4M",
+    "wheel": b"\x1b[<64;10;4M\x1b[<65;10;4M",
+    "release": b"\x1b[<0;10;4m",
+    "colour scheme": b"\x1b[?997;1n",
+}
+
+# Every way a client has of writing to an agent's pty.
+INPUT_ROADS = {
+    "a key": lambda client, pty: client.send_input(pty, b"h"),
+    "a click": lambda client, pty: client.send_input(pty, b"\x1b[<0;10;4M"),
+    "a paste": lambda client, pty: client.send_input(pty, b"\x1b[200~hello\x1b[201~"),
+    "a report and a key": lambda client, pty: client.send_input(pty, b"\x1b[Ih"),
+    "prompt": lambda client, pty: client.request({"t": "prompt", "pty": pty, "text": "hello"}),
+    "prompt, unfocused": lambda client, pty: client.request(
+        {"t": "prompt", "pty": pty, "text": "hello", "focus": False}
+    ),
+    "write": lambda client, pty: client.request({"t": "write", "pty": pty, "text": "h"}),
+    "a drop": lambda client, pty: client.request(
+        {"t": "write", "pty": pty, "text": "@a.py ", "mention": True}
+    ),
+    "send": lambda client, pty: client.request(
+        {"t": "send", "pty": pty, "text": "hello", "composer_open": True}
+    ),
+    "model": lambda client, pty: client.request(
+        {"t": "switch", "pty": pty, "model": "opus", "composer_open": False}
+    ),
+    "effort": lambda client, pty: client.request(
+        {"t": "switch", "pty": pty, "effort": "high", "composer_open": False}
+    ),
+    "mention": lambda client, pty: client.request({"t": "mention", "pty": pty, "path": "/work/a.py"}),
+    "draft": lambda client, pty: client.request({"t": "draft.restore", "pty": pty, "text": "hello"}),
+}
+
+
+@pytest.mark.parametrize("attach", [True, False], ids=["attached", "not attached"])
+@pytest.mark.parametrize("road", INPUT_ROADS)
+def test_a_session_claims_a_transcript_only_once_something_was_sent(
+    server, tmp_path, monkeypatch, road, attach
+):
+    """A new session with nothing sent to it leaves what appears in its
+    folder alone (a `claude` outside Collins wrote it), the terminal's own
+    reports notwithstanding; every road to its pty counts as sending, with
+    the client attached or not."""
+    from collins.service import session as session_mod
+
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    pty, record, projects, cwd = _resolver_rig(server, client, tmp_path, monkeypatch, attach=attach)
+    monkeypatch.setattr(session_mod, "RESOLVER_BACKGROUND_TICKS", 10_000)
+    monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: True)
+    monkeypatch.setattr(session_mod.Session, "agent_is_running", lambda self: True)
+    session = record.session
+    for report in REPORTS.values():
+        client.send_input(pty, report)
+    sid = "6f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    _write_transcript(projects, cwd, sid)
+    pump(0.15)  # several polls
+    assert session._resolver_source is not None and session.session_id is None
+    INPUT_ROADS[road](client, pty)
+    assert pump(3, lambda: session.session_id == sid)
+
+
+def test_a_new_chats_prompt_resolves_its_session(server, tmp_path, monkeypatch):
+    """The prompt a spawn carries: held, then typed once the box is empty."""
+    from collins import sessions as sessions_mod
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod, "RESOLVER_POLL_MS", 20)
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    monkeypatch.setattr(sessions_mod, "CLAUDE_PROJECTS_DIR", projects)
+    monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: True)
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    pty = spawn_agent(client, tmp_path, prompt="build the thing")["pty"]
+    session = server.core.sessions[pty].session
+    assert pump(3, lambda: session.new_chat_prompt is None)
+    sid = "7f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    _write_transcript(projects, tmp_path, sid)
+    assert pump(3, lambda: session.session_id == sid)
+
+
+def test_two_new_sessions_in_one_folder_and_the_one_sent_a_prompt_gets_its_id(
+    server, tmp_path, monkeypatch
+):
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    _pty, unused, projects, cwd = _resolver_rig(server, client, tmp_path, monkeypatch, attach=True)
+    sender_pty = spawn_agent(client, cwd)["pty"]
+    sender = server.core.sessions[sender_pty].session
+    client.request({"t": "attach", "pty": sender_pty, "cols": 80, "rows": 24})
+    client.send_input(sender_pty, b"hello\r")
+    # The unused one polls first with the transcript there: the order that lost it.
+    sid = "8f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    _write_transcript(projects, cwd, sid)
+    unused.session._resolve_transcript()
+    assert unused.session.session_id is None
+    assert pump(3, lambda: sender.session_id == sid)
+    pump(0.1)
+    assert unused.session.session_id is None
+
+
+def _last_fact(ends, pty, name):
+    """What the client was last told of a `session` fact."""
+    return next(e[name] for e in reversed(ends.of("session")) if e.get("pty") == pty and name in e)
+
+
+# What the CLI writes as a turn starts, with and without progress reports.
+TURNS = {"progress": "\\033]9;4;3;\\033\\\\", "title": "\\033]0;◐ Claude Code\\007"}
+IDLE = "\\033]9;4;0;\\033\\\\\\033]0;✳ Claude Code\\007"  # and as it starts
+
+
+@pytest.mark.parametrize("attach", [True, False], ids=["attached", "not attached"])
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "no tracker"])
+@pytest.mark.parametrize("turn", TURNS)
+def test_a_prompt_that_never_passed_the_pty_counts_by_its_turn(
+    server, tmp_path, monkeypatch, turn, tracked, attach
+):
+    """Claude Code's Remote Control: a prompt from a phone, of which the
+    terminal sees only the turn. The session gets its id and reads as used
+    from the turn on, a search that had paused for want of a client
+    included; an unused one beside it still claims nothing."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: True)  # at its box throughout
+    up, prompted = tmp_path / "up", tmp_path / "prompted"
+    stage_cli(
+        f"printf '{IDLE}'; : > '{up}'; while [ ! -e '{prompted}' ]; do sleep 0.05; done; "
+        f"printf '{TURNS[turn]}{IDLE}'; exec sleep 300"
+    )
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    pty, record, projects, cwd = _resolver_rig(server, client, tmp_path, monkeypatch, attach=attach)
+    if not tracked:
+        server.core.activity.stop()
+        server.core.activity = None
+    session = record.session
+    assert pump(5, up.exists)
+    stage_cli("exec sleep 300")
+    unused_pty = spawn_agent(client, cwd)["pty"]
+    client.request({"t": "attach", "pty": unused_pty, "cols": 80, "rows": 24})
+    unused = server.core.sessions[unused_pty].session
+    if attach:
+        pump(0.3)
+    else:
+        assert pump(3, lambda: session._resolver_source is None)  # the budget ran out
+    assert session.unstarted_thread() and session._nothing_sent()
+    sid = "9f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    _write_transcript(projects, cwd, sid)  # written before the turn shows
+    unused._resolve_transcript()
+    prompted.touch()
+    assert pump(5, lambda: not session.unstarted_thread())
+    if attach:  # the window's word for it, sent on its own
+        assert pump(3, lambda: _last_fact(ends, pty, "unstarted") is False)
+    assert pump(5, lambda: session.session_id == sid)
+    assert not server.core.ptys.ptys[pty].had_input
+    pump(0.1)
+    assert unused.session_id is None and unused.unstarted_thread()
+
+
+def test_a_window_that_attaches_after_a_phones_turn_is_told_it_is_used(server, tmp_path, monkeypatch):
+    """Between the turn and the id, which here never comes."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: True)
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    pty, record, _projects, _cwd = _resolver_rig(server, client, tmp_path, monkeypatch, attach=False)
+    assert record.snapshot()["unstarted"] is True
+    server.core._on_stream_event(pty, termstream.Progress(3, None))
+    server.core._on_stream_event(pty, termstream.Progress(0, None))
+    client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert _last_fact(ends, pty, "unstarted") is False
+    assert record.snapshot()["unstarted"] is False and record.session.session_id is None
 
 
 def test_a_newer_cut_ends_the_one_it_supersedes(server, tmp_path):

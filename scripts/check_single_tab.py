@@ -395,6 +395,9 @@ def steps():
             yield from until(lambda: now() == gone)
         else:
             yield 300
+            # The row of a session that just got its id follows the id by a
+            # scan, a second or so in which it has none.
+            yield from until(lambda: now() == runs_on)
         return now()
 
     gone, runs_on = (False, False), (True, True)
@@ -414,6 +417,10 @@ def steps():
     check("the terminal reported a motion and its focus going, by itself",
           b"\x1b[<35;10;5M" in sent and b"\x1b[O" in sent, sent)
     check("...which is nobody using the session", tab.untouched(), (tab.unstarted_thread(), tab._view.touched))
+    # Past the tab: a call through it would count as somebody using the session.
+    ask = {"t": "debug.session.call", "pty": tab.pty_id, "name": "pty.had_input"}
+    check("...nor anything sent to it, as the service counts",
+          app._service_link.call(ask).get("value") is False)
     TOASTS.clear()
     ran = yield from after_a_switch(tab, ends=True)
     check("a switch ends a new session nobody used", ran == gone and shown(win) == [A] and TOASTS == [],
@@ -451,6 +458,14 @@ def steps():
         tab.close_composer()
         yield from until(lambda: not tab.composer_open())
 
+    def answers_a_phone(tab):
+        # A prompt by Claude Code's Remote Control passes no terminal: the
+        # turn's progress reports are all there is of it, and here it is over
+        # before the switch, so the row's busy mark is not what keeps it.
+        with open(f"/proc/{tab.session.child_pid()}/fd/1", "wb", buffering=0) as screen:
+            screen.write(b"\x1b]9;4;3;\x1b\\\x1b]9;4;0;\x1b\\")
+        yield from until(lambda: not tab.unstarted_thread())
+
     kept: list[int] = []
     for what, use in (
         ("a key typed into it", lambda tab: types(tab, "x")),
@@ -462,6 +477,7 @@ def steps():
         ("a model picked from its menu", lambda tab: tab.switch_model("opus")),
         ("an effort picked from its menu", lambda tab: tab.switch_effort("high")),
         ("its composer opened and closed", opens_the_composer),
+        ("a turn nobody here asked for", answers_a_phone),
         ("another device taking its size", lambda tab: tab._view.on_event(
             {"t": "pty", "pty": tab.pty_id, "active": False, "cols": 80, "rows": 24, "sized_for": "another"})),
     ):

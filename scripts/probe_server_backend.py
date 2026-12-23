@@ -123,9 +123,9 @@ def main():
         written = []
         real_write = core.ptys.write
 
-        def spy(pty_id, data, sink=None):
+        def spy(pty_id, data, sink=None, launch=False):
             written.append(bytes(data))
-            return real_write(pty_id, data, sink=sink)
+            return real_write(pty_id, data, sink=sink, launch=launch)
 
         core.ptys.write = spy
 

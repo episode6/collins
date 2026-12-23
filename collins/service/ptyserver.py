@@ -341,6 +341,28 @@ def takes_role(data: bytes) -> bool:
     return bool(data) and _PASSIVE_INPUT.fullmatch(data) is None
 
 
+# What a client's terminal sends with nobody doing anything to the session:
+# focus reports, the pointer's motion, a wheel and a button's release (SGR
+# only, the encoding the CLI asks for) and the colour-scheme report of ?2031h.
+# Narrower than `_PASSIVE_INPUT` on purpose: a click counts as input here, as
+# does anything unread.
+_NOBODYS_INPUT = re.compile(
+    rb"(?:\x1b\[(?:"
+    rb"[IO]"
+    rb"|<(?:3[2-9]|[4-9]\d|1[01]\d|12[0-7]);\d+;\d+M"
+    rb"|<\d+;\d+;\d+m"
+    rb"|\?997;\d+n"
+    rb"))*"
+)
+
+
+def somebodys_input(data: bytes) -> bool:
+    """Whether a client's input frame may be somebody using the session
+    (`Pty.had_input`): anything but the reports above (and nothing). In doubt
+    it is, since a used session taken for unused never gets its id."""
+    return bool(data) and _NOBODYS_INPUT.fullmatch(data) is None
+
+
 class SpawnError(OSError):
     """The child could not be started: the errno is the child's (ENOENT for
     an argv or cwd that is not there, EACCES, …)."""
@@ -418,6 +440,10 @@ class Pty:
         # (`SessionTools.find_shell_owner`). A pty and not a session id,
         # which a fork shares with its origin; and no pty id is used twice.
         self.owner: int | None = None
+        # Whether anything but the typed launch and the terminals' own
+        # reports was ever written here (`PtyServer.write`): with none, a
+        # new session's CLI has no prompt (`Session._nothing_sent`).
+        self.had_input = False
         self.state = termstream.TerminalState(cols=cols, rows=rows, vte_version=server.vte_version)
         server.apply_term(self.state)
         self.screen = termscreen.Screen(cols, rows)
@@ -1254,11 +1280,17 @@ class PtyServer:
 
     # -- the write queue
 
-    def write(self, pty_id: int, data: bytes, sink=None) -> None:
+    def write(self, pty_id: int, data: bytes, sink=None, launch: bool = False) -> None:
         """Bytes for the child, in arrival order; from a sink, that sink
         becomes the active client when the frame is typing (`takes_role`:
-        not only the focus and mouse reports a VTE commits on its own)."""
+        not only the focus and mouse reports a VTE commits on its own).
+
+        Every road to the child but the query replies ends here, so this is
+        where `Pty.had_input` is counted. *launch* is the session typing the
+        command that starts its CLI, which is no input to it."""
         pty = self.get(pty_id)
+        if not launch and (sink is None or somebodys_input(data)):
+            pty.had_input = True
         if sink is not None and takes_role(data):
             self._activate(pty, id(sink))
         self._enqueue_input(pty, bytes(data))

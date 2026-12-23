@@ -19,6 +19,7 @@ import os
 import signal
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import inproc
 import pytest
@@ -176,6 +177,10 @@ def _resolver(directory: Path, held: set[str], since: float):
     s._resolver_source = None
     s._resolver_armed_at = 0.0
     s._baseline_by_created = False
+    s._adopted = since is not None
+    s.turn_seen = False
+    s.new_chat_prompt = None
+    s.pty = SimpleNamespace(had_input=lambda: since is None)  # only a fresh one was sent anything here
     s._resolver_attempts = 0
     s._baselined_dirs = set()
     s._known_transcripts = set()

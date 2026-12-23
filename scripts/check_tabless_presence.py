@@ -203,6 +203,7 @@ def script():
           app.tray_view().tooltip.endswith("no sessions running") and not app._sessions_working(),
           app.tray_view().tooltip)
     tab = win.start_background_session(REPO)
+    tab.feed_child_text("\x7f")  # used, or it is given no transcript
     yield from until(lambda: tab.session_id and tab.takes_prompt(), 20)
     sid, pty = tab.session_id, tab.pty_id
     check("the session came up", bool(sid) and pty is not None, (sid, pty))

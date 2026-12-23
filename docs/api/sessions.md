@@ -62,6 +62,21 @@ second informative paragraph, on how a program asks for a command, was
 added on 2026-12-22 by the author of the program it names, who had that
 program and the service's side of it open; it says what can be seen of
 the program from a shell and nothing of how it asks.
+The sentences on a session nothing was sent to (the binding property's
+"once" clause and the end of the paragraph on what a reading contends
+with) were added on 2026-12-23 by the author of that change to the
+service, who had its resolver and pty server open, from a probe of 2.1.357
+on a bare pty in a throwaway home: no file with nothing typed, with or
+without a `SessionStart` hook, with `-w` and with `--name`. Those on a turn
+as a sign of something sent were added the same day by the same author, from
+that probe run again for 22 to 30 seconds: with nothing typed one clear and
+no other report, and a title starting with `✳`; after a prompt state 3, and
+`◐` and `◑` in turn at the title's start with and without the two variables.
+No session prompted through Remote Control was observed. The sentence on
+several files written just before a turn rests on seven more prompts of that
+probe: in four that were timed the file appeared no later than the turn's
+first sign, by 20 ms at most, and in two of the others, with a `SessionStart`
+hook, its first timestamp was the launch's, 23 seconds before the prompt's.
 -->
 
 # Session facts
@@ -528,8 +543,10 @@ one. A move is not a reset: the path changes and the derived facts stand.
   transcript's own `sessionId` field is not consulted (the appendix's
   [files](#a-the-transcript-directory-and-its-files) entry says why).
 - for a fresh spawn, bound within 10 seconds of the CLI writing the
-  transcript's first record, with a client attached. A server may slow
-  or stop the search while no client is attached, and a client re-arms it
+  transcript's first record, with a client attached, once the session has
+  been sent something, by any road: one nothing was sent to may stay unbound. A
+  server may slow or stop the search while no client is attached, and a
+  client re-arms it
   with `resolver.arm` when it shows the tab again; a server with no such
   search answers `resolver.arm` `ok` and ignores it.
 - never bound to a transcript another live pty of the server's already
@@ -560,9 +577,25 @@ carve out: its file is the directory's newest existing one. The 10-second
 bound leaves a poll of a second or two ample margin. A search costs a
 directory listing per round, which is why a server may rest it while no
 client is attached and `resolver.arm` exists; and a submit is what makes
-the file appear, so a submit is a reason to search again. A pty a server
-adopts after its own restart with no id recorded has only time to go on:
-a transcript whose first record postdates the child's start is its own.
+the file appear, so a submit is a reason to search again. It also says whose a
+file is not: one that appears while nothing has been sent to a fresh spawn was
+written by another session, or by a `claude` the server never started, and
+binding it takes it from its owner. Collins leaves it alone. The keystrokes
+that count are a client's or the server's own, not the typed launch and not
+what a terminal sends by itself (focus and pointer reports, the answers to
+queries). A prompt can also reach the CLI by a road the pty never sees (Claude
+Code's Remote Control), so a turn counts as something sent too: a progress
+report of 1 to 4 (the appendix's
+[entry](#f-progress-reports-and-the-two-environment-variables)) or a title
+that starts with a turning glyph, which the CLI sets with its reports off as
+well. An idle CLI sends neither. By then the file may exist, so a search
+rested until the turn has to take one written just before it for a new one.
+Where several were, one whose first record is older than the turn is another
+session's, still being written; one alone is not ruled out by it, since a
+`SessionStart` hook's record comes first in the file and carries the time of
+the launch. A
+pty a server adopts after its own restart with no id recorded has only time
+to go on: a transcript whose first record postdates the child's start is its own.
 Once bound, the file is watched and every read is a `landed`; a monitor
 alone misses writes on some filesystems, so a poll backs it.
 

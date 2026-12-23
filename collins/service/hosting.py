@@ -82,10 +82,14 @@ class RecordPtyPort:
     def _pty(self) -> ptyserver.Pty | None:
         return self._record.pty()
 
-    def write(self, data: bytes) -> None:
+    def write(self, data: bytes, launch: bool = False) -> None:
         pty = self._pty()
         if pty is not None:
-            self._record.core.ptys.write(pty.id, data)
+            self._record.core.ptys.write(pty.id, data, launch=launch)
+
+    def had_input(self) -> bool:
+        pty = self._pty()
+        return pty is None or pty.had_input  # with no pty to ask, in doubt: yes
 
     def resize(self, cols: int, rows: int) -> None:
         pty = self._pty()

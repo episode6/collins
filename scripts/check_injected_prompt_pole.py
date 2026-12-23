@@ -178,6 +178,7 @@ def stage() -> bool:
     if tab is None:
         return bail(win, "no tab to test against")
     state["win"], state["tab"] = win, tab
+    tab.feed_child_text("\x7f")  # used, or it is given no transcript
     tries = 0
     GLib.timeout_add(250, wait_prompt)
     return GLib.SOURCE_REMOVE

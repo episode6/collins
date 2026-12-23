@@ -216,7 +216,40 @@ the session's own transcript within a second of creating the worktree, so a
 mtime-less baseline swallowed it. Unmapped tabs pause after ~120 attempts and
 resume on `map`. Resolution fires `session-resolved`, which the window uses to
 replace the sidebar placeholder, re-key notifications, adopt saved PRs and
-attachments. Two unresolved tabs in one cwd race for the same transcript;
+attachments. **A new session nothing was sent to claims no transcript**
+(`Session._nothing_sent`): one that appears in its folder is another
+session's, or that of a `claude` outside Collins. What counts as sent is
+`Pty.had_input`, set in `PtyServer.write`, the one point every road to the
+child but the query replies passes: a client's input frame (attached or not),
+`Session.write_text` (prompts, switches, mentions, cuts, the close's keys) and
+the debug API. Left out are the typed launch (`write_text(…, launch=True)`)
+and what a terminal reports by itself (`ptyserver.somebodys_input`: focus,
+motion, wheel, a button's release, the colour scheme; a click counts, unlike
+for `takes_role`). A held new-chat prompt counts too, and so does a session
+adopted from the keeper. In doubt it counts: that is only the race by folder,
+while a road missed leaves a used session with no id. **A prompt that never
+passes the pty** (the CLI's Remote Control, from claude.ai or a phone) counts
+by its turn: `Session.turn_heard`, told by `ServiceCore._on_stream_event` on
+`says_at_work`, an OSC 9;4 state other than the clear or a title that starts
+with `◐` / `◑` (the CLI turns its title with `ConEmuANSI` unset or its own
+progress setting off too). It is told **before the tracker**, which drops a
+fresh spawn's hint while no Enter armed its gate (the startup hold), as a
+phone's prompt never does, and with no client or tracker needed. It re-arms a
+search paused with nobody attached (and renews the budget of one that runs),
+keeping a transcript written in the last `TURN_WRITTEN_S` in the running, since
+the CLI writes it a few ms before it says so. Of several, one whose first
+record is older than that is left out as another's, still growing; one alone
+never is, nor are several that are all as old: with a `SessionStart` hook
+the session's own begins with a record stamped at the launch. An idle CLI says
+neither (2.1.357, 30 s: one clear, one `✳` title). A CLI that says neither at
+work is not told from an unused one: its box stays empty through a turn, and
+other motion on its screen is a startup's too. The CLI writes no transcript without a prompt (measured on 2.1.357: a plain start, a
+`SessionStart` hook, `-w`, `--name`), but `/effort high` alone makes one.
+A transcript that appeared while a session sat unused is **not** remembered as
+another's: the first input can still bind it, if its writer has no live pty
+here (a `claude` outside Collins, or a session of Collins' own that has ended
+since; `_held_elsewhere` knows live ptys only).
+Two unresolved tabs in one cwd that were both sent something still race;
 callers spawning several sessions serialize per project root. The path is
 resolved once; the CLI moving the transcript on worktree entry is a known,
 unfixed staleness.
@@ -323,11 +356,14 @@ whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does no
   is a restart that lost it, and the text goes to the stash, where it stays:
   once the id resolves it is that session's draft. It can be stale (typed by
   the old service, unheard), but no test for that is safe, the id least of all.
-- **The resolver can bind another session's transcript** (an older bug, open).
-  `Session._resolve_transcript` takes the newest unclaimed one of the *folder*,
-  so of two sessions with no id there the first to poll gets it, whoever wrote
-  it, and `_held_elsewhere` then refuses it to its writer, which never gets an
-  id while the other lives. A check keeps two such sessions in a folder each,
+- **The resolver can still bind another session's transcript** (an older bug,
+  open for sessions that were sent something; one that was sent nothing claims
+  none). `Session._resolve_transcript` takes the newest unclaimed one of the
+  *folder*, so of two such sessions with no id there the first to poll gets it,
+  whoever wrote it, and `_held_elsewhere` then refuses it to its writer, which
+  never gets an id while the other lives. A transcript a `claude` outside
+  Collins wrote while a session sat unused can be taken the same way at that
+  session's first input. A check keeps two such sessions in a folder each,
   or waits for the first one's id.
 - **Text with no id to file it under becomes a draft when its tab closes**
   (`_keep_orphan_draft`, from `_save_composer_draft`), a detach, a quit and a
@@ -358,8 +394,9 @@ click is the confirmation), everything else asks via `_ask_tab_close` (busy
 agent → confirm / exit / detach, honouring `archive_running_session`),
 then `_ask_editor_then_tab_close` for dirty editor buffers (Save / Don't
 Save / Cancel; Cancel aborts the whole action), plus the busy-panel-shell ask.
-An **unstarted thread** (resolver armed, no id, no `--continue`, empty box)
-closes without asking. Any new discard-on-close state must be gated at all
+An **unstarted thread** (resolver armed, no id, no `--continue`, no turn heard,
+empty box) closes without asking, and only such a one is `untouched`, so a
+switch never ends a session a phone has prompted. Any new discard-on-close state must be gated at all
 entry points: `_close_tab_direct`, `_ask_editor_then_tab_close`,
 `_begin_quit_flow`.
 

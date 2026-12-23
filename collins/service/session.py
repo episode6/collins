@@ -116,6 +116,7 @@ from ..sessions import (
 from ..shellinput import shell_command
 from ..transcript import TranscriptModel
 from ..worktreebase import freshen
+from . import termstream
 from .ports import PtyPort, ScreenPort
 
 log = logging.getLogger(__name__)
@@ -142,6 +143,12 @@ MAX_PR_CHIPS = 20
 # before pausing until the tab is shown again (~3 min).
 RESOLVER_POLL_MS = 1500
 RESOLVER_BACKGROUND_TICKS = 120
+# How long before the CLI said it was at work its prompt's transcript may have
+# been written last (`turn_heard`). The CLI does both as it takes the prompt.
+TURN_WRITTEN_S = 10.0
+# What the CLI's title starts with while it works, turning; an idle one's
+# starts with none of them.
+TITLE_SPINNER = frozenset("◐◓◑◒")
 # The cwd poll that feeds the footer; it only ticks while the tab is mapped.
 CWD_POLL_MS = 2000
 # How many consecutive cwd polls a new working directory has to survive before
@@ -228,6 +235,16 @@ def _within(root: str, path: str) -> bool:
     """Whether *path* is *root* itself or something under it. Purely lexical."""
     root, path = os.path.normpath(root), os.path.normpath(path)
     return path == root or path.startswith(root + os.sep)
+
+
+def says_at_work(event: object) -> bool:
+    """Whether a stream event is the CLI saying it is at work: an OSC 9;4
+    state other than the clear, or a title that starts with its spinner, which
+    it sets with no progress asked of it too (`progress_termprop` off).
+    An idle CLI sends neither (2.1.357: a clear, and a title of its own, once)."""
+    if isinstance(event, termstream.Progress):
+        return event.state != 0
+    return isinstance(event, termstream.Title) and event.text[:1] in TITLE_SPINNER
 
 
 def agent_environment() -> list[str]:
@@ -626,6 +643,8 @@ class Session:
         self._resolver_armed_at = 0.0  # wall-clock time polling (re)started
         self._baseline_by_created = False  # an adopted session: judge by the first record (N-M2)
         self.fork_resolve = False  # a sandboxed fork: report the new id, don't bind to it
+        self._adopted = False  # taken over from the keeper: may have had input before
+        self.turn_seen = False  # the CLI announced a turn, whoever prompted it (turn_heard)
 
         # Activity: the per-terminal watches the window's ActivityTracker is
         # fed through (see activity.py) — the echo gate, the spinner, the
@@ -721,8 +740,9 @@ class Session:
 
     # -- writing to the pty ---------------------------------------------------
 
-    def write_text(self, text: str) -> None:
-        """Type *text* into the terminal's child, as keystrokes.
+    def write_text(self, text: str, launch: bool = False) -> None:
+        """Type *text* into the terminal's child, as keystrokes; *launch* is
+        the command that starts the CLI (`PtyPort.had_input`).
 
         Every write the app makes goes through here, so this is where the
         echo gate hears about it (`EchoGate.poked`: the redraw answering
@@ -736,7 +756,7 @@ class Session:
         """
         self.host.input_sent(text)
         self.echo_gate.poked(text)
-        self.pty.write(text.encode())
+        self.pty.write(text.encode(), launch=launch)
 
     # -- the processes behind the terminal -----------------------------------
 
@@ -1876,10 +1896,7 @@ class Session:
             created = _scan_transcript(path)[2]
             if created is not None:
                 return created < self._resolver_armed_at
-        try:
-            return path.stat().st_mtime < self._resolver_armed_at
-        except OSError:
-            return False
+        return self._written_before(path, self._resolver_armed_at)
 
     def _held_elsewhere(self, path: Path) -> bool:
         """Whether another live agent pty on this service already runs the
@@ -1892,6 +1909,64 @@ class Session:
             return self.provider.session_id_for_transcript(path) in asker()
         except Exception:  # noqa: BLE001 - a host that cannot answer holds nothing
             return False
+
+    def turn_heard(self) -> None:
+        """The CLI said it is at work (`says_at_work`), which an unused one
+        never does: somebody prompted it, maybe by a road the pty never sees
+        (Claude Code's Remote Control, from claude.ai or a phone). For good:
+        the session is no unused one any more, to the resolver and to a
+        window (`unstarted_thread`).
+
+        A search paused for want of a client resumes here, as it does on a
+        submit typed here (`arm_resolver`). That one is told before the write;
+        this comes after the prompt, so a transcript already there and just
+        written may be this session's and stays in the running. One that began
+        before the turn is another's, still at work, if any other is left; by
+        itself it stays, since a `SessionStart` hook's record at the top of
+        this session's own is as old as its launch."""
+        self.turn_seen = True
+        self._resolver_attempts = 0  # the transcript is due: no pause right before it
+        if self._resolver_source is not None:
+            return
+        known = self._known_transcripts
+        self.arm_resolver()
+        if self._resolver_source is None or self.continue_recent:
+            return
+        since = self.scheduler.time() - TURN_WRITTEN_S
+        recent = {p for p in self._known_transcripts - known if not self._written_before(p, since)}
+        # No timestamp yet is one just begun, its first lines carrying none.
+        began = {p for p in recent if (_scan_transcript(p)[2] or since) >= since}
+        self._known_transcripts -= began or recent
+
+    @staticmethod
+    def _written_before(path: Path, moment: float) -> bool:
+        """Whether *path* was last written before *moment*; one that can't be
+        read was not, so an error never leaves out a transcript for good."""
+        try:
+            return path.stat().st_mtime < moment
+        except OSError:
+            return False
+
+    def _nothing_sent(self) -> bool:
+        """Whether this is a new session nobody has sent anything to, which
+        has no transcript: the CLI writes one at the first prompt. So one
+        that appears in its folder is another session's, or that of a
+        `claude` started outside Collins, and taking it would keep its writer
+        from ever getting its id (`_held_elsewhere`).
+
+        A prompt still held counts as sent, and so do a turn the CLI
+        announced (`turn_heard`) and a session adopted from the keeper, whose
+        input the last service saw. In doubt the
+        answer is False: the session then resolves by its folder alone, where
+        a wrong True leaves it with no id."""
+        return (
+            self.session_id is None
+            and not self.continue_recent
+            and not self._adopted
+            and self.new_chat_prompt is None
+            and not self.turn_seen
+            and not self.pty.had_input()
+        )
 
     def _resolve_transcript(self) -> bool:
         if not self.host.alive():
@@ -1948,6 +2023,8 @@ class Session:
             path = max(cands, key=lambda p: p.stat().st_mtime, default=None)
         except OSError:
             path = None
+        if path is not None and self._nothing_sent():
+            path = None  # not ours: keep looking until something is sent
         if path is not None:
             if self.fork_resolve:
                 # A sandboxed fork: the new conversation's id, reported and
@@ -1979,11 +2056,13 @@ class Session:
         prompt never sent, so no transcript has appeared to resolve a
         session id — sitting at an empty input box right now. Closing one
         loses nothing. Anything typed into the box (takes_prompt says no)
-        makes it a thread worth asking about."""
+        makes it a thread worth asking about, and so does a turn, whose
+        prompt may never have been typed here (`turn_heard`)."""
         return (
             self.resolver_cwd is not None
             and self.session_id is None
             and not self.continue_recent
+            and not self.turn_seen
             and self.takes_prompt()
         )
 
@@ -2264,6 +2343,7 @@ class Session:
         host is up; the plan is this session's to release at its exit, as
         one it wrote itself). Nothing of the transcript resolver runs: a
         session whose id the row did not carry stays unresolved."""
+        self._adopted = True
         self.cwd = cwd
         self.initial_command = None
         self.worktree_launch = False
@@ -2288,7 +2368,7 @@ class Session:
             self._start_freshen(self.cwd)
             return
         if self.initial_command:
-            self.write_text(f"{self.initial_command}\n")
+            self.write_text(f"{self.initial_command}\n", launch=True)
         if self.worktree_launch:
             self.worktree_launch_ticks = 0
             self._worktree_cli_missed = None
@@ -2436,7 +2516,7 @@ class Session:
             )
         )
         self.initial_command = command
-        self.write_text(f"{command}\n")
+        self.write_text(f"{command}\n", launch=True)
         return GLib.SOURCE_REMOVE
 
     def _launch_command(self, cwd: str, session_id: str | None, restart: bool = False) -> str | None:
