@@ -72,8 +72,12 @@ notification=row)` with a focus that is never `selected`:
 - *Bells.* A `termstream.Bell` on an agent pty with no attachment is posted
   by the service (`ServiceCore._on_bell`), in a window's own words
   (`BELL_MSGID`), so the center coalesces the two; no unread flag, no command
-  sink, once per main-loop turn (a row is a write to state.json). An attached
-  pty posts nothing: its client's VTE rings. It is a row even with
+  sink. A row is a write to state.json, so one post per main-loop turn and
+  then at most one per pty per `BELL_FLOOR_S` (5 s): a BEL inside the floor
+  only marks `_bell_floor[pty]` owed, and `_bell_floor_over` posts one for
+  however many rang (or drops it when a client attached or the pty went).
+  The timer is `ServiceCore._timeout_add`, which the tests replace. An
+  attached pty posts nothing: its client's VTE rings. It is a row even with
   *Bells from other sessions* off (that setting is the device's: it decides
   the card and the sound).
 
@@ -81,8 +85,12 @@ notification=row)` with a focus that is never `selected`:
 (`ServiceCore._row_id`, for the bell and for `notify_user`): the forked
 conversation's for a fork that knows it (only a sandboxed one ever does), a
 resolved session's own, else `pty:<id>`, never a fork's origin. A `pty:` row
-sets no unread flag and is never rekeyed; opening its pty reads it
-(`_open_placeholder`).
+sets no unread flag; opening its pty reads it (`_open_placeholder`). Once the
+session has an id (`session_resolved`, `session_forked`) `_refile_rows` moves
+its rows there through `center.rekey_session`, so opening the session reads
+them, and flags the session for an unread message. A client hears each as an
+event for a row it has: moved in the mirror, not news. The desktop
+notification up under `pty:<id>` is withdrawn and not sent again.
 
 **A click goes through `App.focus_session_id`**, whatever was clicked (a
 card, a history row, a desktop notification, the status icon): the tab is
@@ -95,7 +103,10 @@ service to ask waits for the next connect (`_focus_owed`).
 **Several clients**: every connected client announces a session it has no tab
 for, by its own focus, also while another client shows it. Nothing the
 service knows says that somebody is looking, and a missed permission bell is
-worse than a second ring.
+worse than a second ring. A bell is the exception: the service posts one only
+while **no** client is attached to the session, and an attached client posts
+its own only with its *Bells from other sessions* on (or nothing, for its
+selected tab), so where that client has it off no other window hears the bell.
 
 `scripts/check_tabless_notifications.py` holds all of it. Its stub submits a
 prompt first: a fresh spawn's progress hint is no turn until one was.

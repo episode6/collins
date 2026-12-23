@@ -436,7 +436,11 @@ the session's agent pty rings (a `BEL` in its output) with no client attached to
 it. They reach every subscribed client as `notify` events, like any other row,
 and what to show for one is the client's to decide. Such a row's `session` is
 `pty:<pty id>` while the agent on the pty has no session id the server knows
-(a fresh session, a fork): it names the pty to attach to.
+(a fresh session, a fork): it names the pty to attach to. Once the server
+learns the id, it may send the row again, with the same `notification` and the
+session's id in `session`: the row moved, and there is nothing new to announce.
+A server may also bound how often it posts a pty's bell, and send one event for
+several.
 
 ## A minimal client
 

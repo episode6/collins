@@ -1080,7 +1080,8 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   or its row in the history, opens the session as its sidebar row would: a
   running session is shown where it is, one that has ended is resumed. An
   archived session's click opens nothing. Its bells are in the history even with
-  *Bells from other sessions* off, which then only keeps them quiet. A row
+  *Bells from other sessions* off, which then only keeps them quiet; one that
+  keeps ringing is counted, and rings, at most once every 5 seconds. A row
   that arrived while no window was attached is in the history, unread, and
   is not announced again when one opens.
 - **A command for when nobody is looking.** When no window is attached to the
@@ -1117,7 +1118,8 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   coalesced row in the history however many times it rings. The selected
   session's bell stays the desktop's beep — a bell you were there for is
   not history — and *Bells from other sessions* in Preferences turns the
-  rest back into beeps. Every bell, the selected session's included, is
+  rest back into beeps (a session with no tab has no beep: its bell stays a
+  row in the history, without a sound). Every bell, the selected session's included, is
   also a visual bell: the ringing session's terminal, its sidebar row, its
   tab and the header bar all flash for a beat.
 - **A newer Collins** is announced the same way. Once a day the app asks

@@ -276,6 +276,11 @@ class Client(Protocol):
     # serves no stream.
 
 
+# The least time between two bell rows the service posts for one pty
+# (`ServiceCore._on_bell`). Each is a synchronous write of state.json and an
+# event to every client, and what a program prints is not ours to trust.
+BELL_FLOOR_S = 5.0
+
 # What a refused `reach.restart` says. Until the launch that makes a session
 # able to route exists, no session can be restarted into it or out of it.
 REACH_UNAVAILABLE = "not supported by this version of the service"
@@ -380,6 +385,10 @@ class ServiceCore:
         self._reach_sinks: dict[int, dict[int, tuple[object, Client]]] = {}
         # The agent ptys whose bell is about to be posted (`_on_bell`).
         self._bells: set[int] = set()
+        # The agent ptys whose bell was posted less than BELL_FLOOR_S ago,
+        # and whether another has rung since and is owed a post.
+        self._bell_floor: dict[int, bool] = {}
+        self._timeout_add = GLib.timeout_add  # a test's own clock goes here
         self._reach_attaching: int | None = None
         self._debug_reach: dict[int, reach.BufferEnd] = {}
         self._debug_reach_routes: dict[int, list[list[str]]] = {}
@@ -1249,19 +1258,25 @@ class ServiceCore:
         VTE's bell, the delivery table's answer); an agent's pty nobody is
         attached to has its bell posted here, or a session waiting on a
         permission prompt would say so to nobody. Once per main-loop turn, as
-        VTE rings once for what it was fed at once: a row is a write to
-        state.json, and a burst of BELs is one bell."""
+        VTE rings once for what it was fed at once, and then at most once per
+        BELL_FLOOR_S: a bell inside the floor is only noted, and however many
+        ring there are one post when it is over."""
         record, pty = self.sessions.get(pty_id), self.ptys.ptys.get(pty_id)
         if record is None or pty is None or pty.attachments or self.notifications is None:
             return
-        if pty_id not in self._bells:
+        if pty_id in self._bell_floor:
+            self._bell_floor[pty_id] = True
+        elif pty_id not in self._bells:
             self._bells.add(pty_id)
             GLib.idle_add(self._post_bell, record, pty_id, priority=GLib.PRIORITY_DEFAULT)
 
     def _post_bell(self, record: hosting.SessionRecord, pty_id: int) -> bool:
-        """The bell row of a session with no tab: the words and the kind a
-        window's own bell row has, so the center coalesces the two. No unread
-        flag and no notify_command, as for a window's."""
+        """Post the bell row of a pty nobody was attached to when it rang,
+        and start its floor: the words and the kind a window's own bell row
+        has, so the center coalesces the two. No unread flag and no
+        notify_command, as for a window's. A client that attached since the
+        BEL changes nothing: its redraw rings nothing, so the row is the
+        only word of it, and one with a tab for the session announces none."""
         self._bells.discard(pty_id)
         if self.notifications is not None:
             row_id = self._row_id(record)
@@ -1269,6 +1284,18 @@ class ServiceCore:
             self.notifications.post(
                 notifycenter.KIND_BELL, row_id, title, project, notifycenter.BELL_MSGID, None
             )
+            self._bell_floor[pty_id] = False
+            self._timeout_add(int(BELL_FLOOR_S * 1000), self._bell_floor_over, pty_id)
+        return GLib.SOURCE_REMOVE
+
+    def _bell_floor_over(self, pty_id: int) -> bool:
+        """The floor of *pty_id* ran out: the bell owed is posted, and the
+        floor starts again, if the pty is still an agent's that nobody is
+        attached to; else the next bell posts at once."""
+        owed = self._bell_floor.pop(pty_id, False)
+        record, pty = self.sessions.get(pty_id), self.ptys.ptys.get(pty_id)
+        if owed and record is not None and pty is not None and not pty.attachments:
+            self._post_bell(record, pty_id)
         return GLib.SOURCE_REMOVE
 
     @staticmethod
@@ -1288,6 +1315,22 @@ class ServiceCore:
         record = self.sessions.get(pty_id) if pty_id is not None else None
         return self._row_id(record) if record is not None else session.session_id or ""
 
+    def _refile_rows(self, record: hosting.SessionRecord, session_id: str) -> None:
+        """Move the bell and message rows filed under *record*'s ``pty:<id>``
+        (`_row_id`) to the id its session has now, or opening the session
+        would never read them. Each client hears its row again under the same
+        id, which announces nothing. An unread message flags the session, as
+        `notify_user` would have had it had a row to flag."""
+        if self.notifications is None or record.pty_id is None or not session_id:
+            return
+        center, old = self.notifications.center, f"pty:{record.pty_id}"
+        flag = any(
+            row.session_id == old and row.kind == notifycenter.KIND_MESSAGE and not row.read
+            for row in center.rows()
+        )
+        if center.rekey_session(old, session_id) and flag and self.store is not None:
+            self.store.set_unread(session_id, True)
+
     def session_resolved(self, record: hosting.SessionRecord, session_id: str) -> None:
         """The resolver bound a session: its pty's row names it, its box is
         settled and recorded (what MainWindow._settle_sandbox_box did), its
@@ -1306,6 +1349,7 @@ class ServiceCore:
             elif host.settle_box(session_id, box, session.cwd, owed) and self.sandbox_grants is not None:
                 self.sandbox_grants.sync(box)
         self.rekey_shells(record, session_id)
+        self._refile_rows(record, session_id)
         if self.activity is not None:
             self.activity.resolved(record)
         if pty is not None:
@@ -1321,6 +1365,7 @@ class ServiceCore:
         """A sandboxed fork's resolver found the forked conversation: its
         pty runs that session from now on, as the pty table tells it."""
         record.forked = session_id
+        self._refile_rows(record, session_id)
         if record.pty_id is not None:
             self.publish_pty(record.pty_id)
 

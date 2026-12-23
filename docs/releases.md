@@ -118,7 +118,8 @@ downloads of each version, see the
   finished runs* on, its finished runs. Clicking one, or its row in the
   history, opens the session: attached when it runs, resumed when it has
   ended. Every window connected to the service announces a session it has
-  no tab for, also while another machine's window shows it.
+  no tab for, also while another machine's window shows it (its bells
+  excepted: those are left to the window showing it).
 
 - **Detaching a tab right after opening it no longer ends the session.** A
   *Detach* in the moment before the window had heard what the session was

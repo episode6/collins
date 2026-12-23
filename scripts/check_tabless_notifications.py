@@ -10,13 +10,15 @@ a real App, a real `collins-service` and a `claude` that rings, ends a turn
 and calls `notify_user` through the real stdio shim when told to:
 
 - a bell off its pty is one row and one card, with the sound, and flags
-  nothing; a second joins the row and rings again; with *Bells from other sessions* off it is
-  the row alone;
+  nothing; two more right after it join the row as one and ring again once
+  the service's floor between two bells is over; with *Bells from other
+  sessions* off it is the row alone;
 - a `notify_user` message is a card whose click opens the session on the pty
   it runs on, and reads the row; with no Collins window active it is a
   desktop notification under the session's id, whose action does the same;
 - a click opens what it names: a running session is attached, an ended one
-  resumed, one with no id attached by its pty, an archived or unknown one not
+  resumed, one that went on under another id opened there, one with no id
+  attached by its pty, an archived or unknown one not
   at all, and one that finds no service is answered when it is back;
 - a tab detached in the turn it attached in leaves its session running;
 - a finished run is announced with *Announce finished runs* on, and only then;
@@ -56,15 +58,17 @@ REPO = f"{E2E}/repo"
 RPC = f"{E2E}/rpc"  # the request / reply files between this script and the stub
 NO_ID = f"{E2E}/no-id"  # while this file is there the stub writes no transcript
 ARCHIVED = str(uuid.uuid4())  # an old session of the repo, archived later on
+MOVED = str(uuid.uuid4())  # another, which goes on as the session under test
 
 for path in (f"{E2E}/projects", f"{E2E}/chats", BIN, RPC, REPO):
     os.makedirs(path, exist_ok=True)
 _FOLDER = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO)
 os.makedirs(_FOLDER)
-with open(f"{_FOLDER}/{ARCHIVED}.jsonl", "w", encoding="utf-8") as fh:
-    fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": ARCHIVED,
-                         "timestamp": "2026-12-01T09:00:00.000Z",
-                         "message": {"role": "user", "content": "long done"}}) + "\n")
+for old in (ARCHIVED, MOVED):
+    with open(f"{_FOLDER}/{old}.jsonl", "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": old,
+                             "timestamp": "2026-12-01T09:00:00.000Z",
+                             "message": {"role": "user", "content": "long done"}}) + "\n")
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
@@ -192,6 +196,7 @@ FAILED = 0
 DEADLINE_S = 100  # run_e2e's per-check budget is 120 s
 CALL_DEADLINE_S = 20  # a call's reply: the shim gives the app 15 s
 STEP_MS = 100
+FLOOR_S = 8  # a wait over the service's floor between two bells of a pty (core.BELL_FLOOR_S, 5 s)
 
 
 def check(label: str, ok: bool, detail: object = "") -> None:
@@ -324,16 +329,19 @@ def script():
     check("...with the sound and no desktop notification", len(PLAYED) == 1 and sent == [], (PLAYED, sent))
     check("...and the session's row is not flagged", not item.unread)
     yield from ask({"do": "bell"})
-    yield from until(lambda: rows(notifycenter.KIND_BELL)[0].count == 2, 5)
-    yield from until(lambda: len(shown) == 2, 5)
-    check("a second bell joins the row", [r.count for r in rows(notifycenter.KIND_BELL)] == [2])
+    yield from ask({"do": "bell"})
+    yield 300
+    check("two more right after it wait", [r.count for r in rows(notifycenter.KIND_BELL)] == [1]
+          and len(shown) == 1, (rows(notifycenter.KIND_BELL), shown))
+    yield from until(lambda: len(shown) == 2, FLOOR_S)
+    check("...and join the row as one bell", [r.count for r in rows(notifycenter.KIND_BELL)] == [2])
     check("...and rings again, on a card of its own",
           [r for r, _p in shown] == bells * 2 and len(PLAYED) == 2, (shown, PLAYED))
     center.mark_session_read(sid)
     win.state.set_setting("bell_notifications", False)
     quiet()
     yield from ask({"do": "bell"})
-    yield from until(lambda: len(rows(notifycenter.KIND_BELL)) == 2, 5)
+    yield from until(lambda: len(rows(notifycenter.KIND_BELL)) == 2, FLOOR_S)
     yield 500
     check("with bells from other sessions off a bell is a row and nothing more",
           len(rows(notifycenter.KIND_BELL)) == 2 and (shown, PLAYED, sent) == ([], [], []),
@@ -435,6 +443,15 @@ def script():
         check(f"with {where}, a finished run is announced {'once' if away else 'by nobody'}",
               [(r.kind, p) for r, p in shown] == ([(notifycenter.KIND_FINISHED, mine)] if away else []),
               shown)
+
+    # -- a click for a session that went on under another id --
+    yield from detach()
+    app.state.forward_session(MOVED, sid)
+    yield from until(lambda: app.store.forward_state(app.store.get_session(MOVED)) == "moved", 5)
+    went = app.focus_session_id(MOVED)
+    yield from until(opened, 5)
+    check("a click for a session that went on under another id opens that one, and says so",
+          went is True and opened(), (went, app.store.forward_state(app.store.get_session(MOVED))))
 
     # -- a click that finds no service, answered once there is one --
     global service

@@ -2191,10 +2191,10 @@ class App(Adw.Application):
     def tray_view(self) -> traymodel.TrayView:
         """What the item shows right now, gathered from every window.
 
-        Only tabs are asked, never the store's whole list: an unread flag
-        never outlives the tab it spoke for, and a menu row has to lead
-        somewhere. Tabs whose session id hasn't resolved arrive as a bare
-        count — they have no id to jump to (see traymodel).
+        Only tabs are asked, never the store's whole list: a session flagged
+        with no tab is in the badge's number and not in the menu. Tabs whose
+        session id hasn't resolved arrive as a bare count — they have no id
+        to jump to (see traymodel).
 
         The badge's number is the notification center's, not the tabs': the
         count of unread notifications, which the synthetic rows keep equal to

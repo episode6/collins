@@ -319,6 +319,17 @@ def test_a_row_that_changed_any_other_way_is_not_announced(service):
     assert mirror.get(row.id).read and len(heard) == 1
 
 
+def test_a_row_refiled_when_its_session_got_an_id_moves_and_is_not_announced(service):
+    """`ServiceCore._refile_rows`, as a client hears it."""
+    _link, mirror, heard = announced(service)
+    message = service.post(KIND_MESSAGE, "pty:3", "", "p", "Done", None)
+    bell = service.post(KIND_BELL, "pty:3", "", "p", notifycenter.BELL_MSGID, None)
+    assert mirror.unread_sessions() == {"pty:3"} and len(heard) == 2
+    service.center.rekey_session("pty:3", "s1")
+    assert mirror.unread_sessions() == {"s1"} and len(heard) == 2
+    assert {row.id: row.session_id for row in mirror.rows()} == {message.id: "s1", bell.id: "s1"}
+
+
 @pytest.mark.parametrize("session", ["placeholder-3", newchat.new_draft_id()])
 def test_a_row_under_another_clients_name_for_its_tab_is_not_announced(service, session):
     _link, mirror, heard = announced(service)
