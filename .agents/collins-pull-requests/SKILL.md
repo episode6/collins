@@ -112,6 +112,50 @@ Two halves, one owner:
   so subscribers may write back what they adopted. `state.get/set_session_prs`
   is persistence-only — never call it from UI code.
 
+**Who saves what a session finds.** A `Session` on the service collects the
+PRs (`_collect_prs`: restored, the transcript's links, `attached_prs`, a
+branch lookup's); `attach_pr` only adds to that. Saving the list is the tab's
+while a client has one, and the service's while none has
+(`ServiceCore.has_tab`, `_tab_client`). `set_records` replaces the whole
+list, so whoever writes must first have restored what is saved, or PRs the
+transcript never names are deleted. All three parts exist twice:
+
+| | with a tab (`terminal.py`) | with none (`hosting.SessionRecord`) |
+| --- | --- | --- |
+| restore | `restore_prs` at the open and the resolve | `ServiceCore.restore_saved_prs` from `transcript_reset` (before the read it leads to) and `session_resolved`, also with a tab attached |
+| adopt what somebody else saved | `_on_hub_session_changed` | `saved_prs_changed`, off the hub's `session-changed` |
+| save, only when it moved | `_remember_prs`, `_saved_pr_records` | `_save_prs`, `_written_prs` (None while a tab has it) |
+
+- Both save what the footer shows: the newest `MAX_PR_CHIPS` (20).
+- A fork and a session with no id are skipped everywhere.
+- A read lands the list with the restored PRs merged in
+  (`Session._apply_update` reads it back off `tracked_prs`), or a restore that
+  came during the read would be undone by its save, and the PRs announced as
+  new again a second later.
+- A bare link (no title) never blanks the title and state a restored PR has
+  (`_merge_restored`): a session that gets its id after its first read tracks
+  the transcript's links before its saved list comes back.
+- A session is adopted from the keeper before the store exists, so its restore
+  reads `state.get_session_prs`, where the hub keeps the list.
+- `_written_prs` is a guard beside the hub's own: a list `forget_session`
+  emptied is not written back by a read that found nothing new. It is kept
+  through a transcript reset for the same reason (the next read finds the same
+  links), and an empty landing, a read that failed after one, saves nothing.
+  One forgotten
+  while a tab was attached does come back at the first read after the detach.
+
+**Pages owed.** `pr-attached` fires at the save, when a session with no tab
+has nowhere to open a page. `App._note_owed_pr_page` keeps the URL in
+`prowed.OwedPrPages` (GTK-free, in memory, cleared at a reconnect) when the
+session runs, no window has its tab and `open_pr_panel_on_attach` is on; the
+window takes the session's where it restores a tab's PRs
+(`_open_owed_pr_pages`) and `TerminalTab.open_owed_pr_pages` opens them as
+`_on_hub_pr_attached` does, one a beat (`_PR_PAGE_SETTLE_MS`) after another. A
+tab put away part-way drops the rest; `_put_away` asks the pty client, since a
+timer that holds the tab keeps it from being destroyed and its hub connected. A subscribe's snapshot carries no `attached`, so
+neither a launch nor a reconnect owes pages for old PRs.
+`check_tabless_prs.py` walks it, a service restart included.
+
 Subscribers: sidebar rows connect in `__init__` and disconnect in `do_unroot`;
 tabs via `set_pr_store` (from `window._add_tab`), disconnected on `destroy`
 (tabs survive unroot when moving windows). `PrViewPage.sync_summary()` must

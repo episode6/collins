@@ -636,3 +636,75 @@ def test_a_service_restart_keeps_the_shell_and_the_next_service_adopts_it(tmp_pa
         if child is not None:
             kill_child(child)
         _shutil.rmtree(live.runtime, ignore_errors=True)
+
+
+def test_a_session_adopted_with_no_client_keeps_and_grows_its_saved_prs(tmp_path):
+    """The one-session-tab spec, §3.6, across a real restart: a session's
+    saved PRs (one its transcript never names) are restored to the adopted
+    session, which is adopted before the store exists, and a PR it links to
+    while the service is away joins them with no client ever attached."""
+    import json
+    import re
+    import shutil as _shutil
+
+    from liveservice import LiveService
+
+    from collins.api.client import SocketLink
+
+    live = LiveService(tmp_path, app_id="com.example.KeeperPrs", keeper=True)
+    live.env["SHELL"] = "/bin/sh"
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    claude = '[ "$1" = agents ] && { echo "[]"; exit 0; }\nexec sleep 300'
+    for name, body in (("claude", claude), ("gh", "exit 1")):
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    live.env["PATH"] = f"{tools}:{live.env['PATH']}"
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    sid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    folder = tmp_path / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
+    folder.mkdir()
+    transcript = folder / f"{sid}.jsonl"
+
+    def say(entry):
+        with open(transcript, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+
+    say({"type": "user", "cwd": str(cwd), "sessionId": sid, "timestamp": "2026-06-01T10:00:00.000Z",
+         "message": {"role": "user", "content": "work"}})
+    saved = {"number": 7, "url": "https://github.com/o/r/pull/7", "title": "By hand", "state": "MERGED"}
+    state_file = live.config / "collins" / "state.json"
+    staged = json.loads(state_file.read_text())
+    state_file.write_text(json.dumps({**staged, "session_prs": {sid: [saved]}}))
+
+    def records():
+        return live.state().get("session_prs", {}).get(sid, [])
+
+    child = None
+    try:
+        live.start()
+        link = SocketLink(live.socket, app_id=live.app_id, device="a")
+        link.connect()
+        client = link.pty_client(lambda *a: None, lambda e: None)
+        spawn = {"t": "spawn", "kind": "agent", "cwd": str(cwd), "cols": 80, "rows": 24}
+        pty = client.request({**spawn, "session": sid, "jsonl_path": str(transcript)})["pty"]
+
+        def row():
+            return live.state()["ptys"][live.app_id][str(pty)]
+
+        pump(lambda: row().get("session") == sid, timeout=10, what="the row")
+        child = row()["pid"]
+        link.shutdown()
+        assert live.stop(signal.SIGTERM) == 0
+        assert records() == [saved]
+        say({"type": "pr-link", "prNumber": 8, "prUrl": "https://github.com/o/r/pull/8"})
+        live.proc = None
+        live.start()  # no client at all from here on
+        pump(lambda: len(records()) != 1, timeout=20, what="the PR the session linked to")
+        assert [r["number"] for r in records()] == [7, 8] and records()[0] == saved
+    finally:
+        live.close()
+        if child is not None:
+            kill_child(child)
+        _shutil.rmtree(live.runtime, ignore_errors=True)

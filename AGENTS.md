@@ -379,7 +379,8 @@ with one owner that everybody subscribes to: `SessionStore` (sessions, seen
 by the UI through its mirror `RemoteStore`), `prstore.PrStore` (all
 pull-request state: the service store's own, seen by the UI as
 `store.pr_store`, the mirror `remoteprs.RemotePrStore` with the same three
-signals and equality guard), `notifycenter.NotificationCenter` (every
+signals and equality guard; a session's list is saved by its tab, or by
+the service while no client has one), `notifycenter.NotificationCenter` (every
 notification, the badge's number, the delivery table: the history and the
 unread set are the service's, `service/notifications.py`, and
 `app.notification_center` is the mirror `remotenotify.RemoteNotifications`,
@@ -874,7 +875,7 @@ spec's `%changelog`.
 | Panel docking: strips, splits, DnD, layout persistence, sizes | `docktree` `dockzones` `paneldock` `panelstrip` `paneldnd` `tabguard` `panellayout` `panelhistory` `panedsizer` `panelsizing` `panelkeys` | `collins-panel-dock` |
 | Composer, drafts, the new-chat screen, model/effort pickers, drops and pastes, the folder choosers and the path picker | `composer` `composerkeys` `newchat` `newchatview` `modelmenu` `dropimages` `remoteuploads` `choosers` `pathpicker` `pathpickermodel` `growbox` `textheight` | `collins-composer-and-new-chat` |
 | Session MCP tools, the shim, the socket service, lightbox and attachments | `mcp_shim` `mcptools` `mcpserver` `service/tools` `service/startsession` `toolclient` `remoteimages` `service/blobs` `blobcache` `lightbox` `attachrecords` `attachpanel` `pictures` `animatedimage` | `collins-session-mcp-tools` |
-| Pull requests: status, hub, detail page, body markdown, the Files view (the native diff, read-only), actions, menus, gh setup | `prstatus` `prstore` `service/prfeed` `remoteprs` `prdetail` `prstack` `prstackrail` `prdiff` `practions` `prmenu` `prview` `mdblocks` `mdwidgets` `prattach` `prblobs` `prfileimages` `avatars` `bodyimages` `ghsetup` `ghwelcome` | `collins-pull-requests` |
+| Pull requests: status, hub, detail page, body markdown, the Files view (the native diff, read-only), actions, menus, gh setup | `prstatus` `prstore` `prowed` `service/prfeed` `remoteprs` `prdetail` `prstack` `prstackrail` `prdiff` `practions` `prmenu` `prview` `mdblocks` `mdwidgets` `prattach` `prblobs` `prfileimages` `avatars` `bodyimages` `ghsetup` `ghwelcome` | `collins-pull-requests` |
 | The git page: the native diff view, its GTK-free model and staging arithmetic, the commits and files sidebar, the loads vocabulary, git info and its mirror, the builders and runners over the API, the panels' model | `gitpage` `gitfresh` `gitsidebar` `diffview` `diffmodel` `diffnotes` `gitpatch` `gitloads` `gitinfo` `gitfiles` `remotegit` `gitmodel` `gitops` `service/gitfeed` `service/files` `blobcache` `commitcard` `gitoperation` `keyedslots` `imagediff` | `collins-git-page` |
 | Editor panel: file tree, quick open, pop-out, narrow mode, the files over the API | `editor` `editorfiles` `projectfiles` `remotefiles` `service/files` `filetree` `quickopen` `fuzzy` `fileclipboard` `editorwindow` `filetypes` | `collins-editor-panel` |
 | Notifications, bell, cards, sounds, status icon, dock badge, update check, Caffeine | `notifycenter` `service/notifications` `remotenotify` `notifyoverlay` `notifypanel` `notifysound` `statusicon` `traymodel` `flash` `updatecheck` `caffeine` | `collins-notifications-and-tray` |

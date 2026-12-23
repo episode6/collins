@@ -296,7 +296,9 @@ Enter opens, Esc closes.
   `F7` opens the newest one's page (its tab wears the PR's own mark, so a
   red build shows on the tab too), and *Open new pull requests
   automatically* (Preferences, on by default) opens the page by itself —
-  once per PR — the moment a session picks one up. On a screen where the terminal has already
+  once per PR — the moment a session picks one up. A PR a session picks up
+  while it has no tab goes on its sidebar row all the same, and its page
+  opens the first time you open the session. On a screen where the terminal has already
   hit its *maximum width* (Preferences), the page opens in a column of its
   own, twice as wide as it can be squeezed when the spare room covers that —
   paid out of the gutter the terminal wasn't using, never out of the
@@ -1322,7 +1324,7 @@ the session, the terminal tools use a shell of the service's own, and
   rather than authoring. Collins tells every session offered the tool to
   call it whenever a pull request becomes part of its work, so the PR a
   session opens, is handed or has a subagent open turns up on its row
-  without your asking.
+  without your asking, whether or not the session has a tab.
 - **`start_session(prompt, model?, effort?, permission_mode?, …)`** — spawn a **sibling session**: a new agent
   handed a prompt to begin on, working in parallel while the caller keeps
   going. The service starts it, and it turns up as a new running row in

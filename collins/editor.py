@@ -2036,8 +2036,16 @@ class EditorPane(Gtk.Box):
         return self._selected_key()
 
     def cursor_positions(self) -> dict[str, list[int]]:
+        """Each open file's cursor, for the session's saved state. A buffer
+        its first load has not filled yet has its mark at the top whatever
+        was saved: its place is the one that load will go to, and a file
+        with none is left out."""
         positions = {}
         for key, opened in self._open.items():
+            if not opened.filled:
+                if opened.pending_cursor:
+                    positions[key] = opened.pending_cursor
+                continue
             it = opened.buffer.get_iter_at_mark(opened.buffer.get_insert())
             positions[key] = [it.get_line(), it.get_line_offset()]
         return positions

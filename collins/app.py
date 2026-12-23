@@ -69,6 +69,7 @@ from .connection import ConnectionManager, StartCancelled
 from .copylabel import open_uri
 from .i18n import _
 from .prefs import apply_color_scheme
+from .prowed import OwedPrPages
 from .reachclient import ReachClient
 from .remotenotify import RemoteNotifications
 from .remoteprs import RemotePrStore
@@ -2716,6 +2717,9 @@ class App(Adw.Application):
         # The PR hub too is mirrored (remoteprs): the service keeps it, gh runs
         # there, and the same subscribe fills the copy.
         self.store = RemoteStore(link, self.state, pr_store=RemotePrStore(link))
+        # The PR pages owed to sessions with no tab, until they are opened.
+        self.owed_pr_pages = OwedPrPages()
+        self.store.pr_store.connect("pr-attached", self._note_owed_pr_page)
         # The notification history's mirror listens on the same link, so
         # the one subscribe fills it too.
         self.notification_center = RemoteNotifications(link)
@@ -2748,6 +2752,18 @@ class App(Adw.Application):
         # The history is in: a row that arrives from here on is news.
         self.notification_center.resynced()
         self._refresh_service_status()
+
+    def _note_owed_pr_page(self, _hub, session_id: str, url: str) -> None:
+        """A pull request joined a session: with a tab here the tab opens its
+        page (`TerminalTab._on_hub_pr_attached`); running with none, the page
+        is owed until the session is opened (`MainWindow.
+        _open_owed_pr_pages`). With *Open new pull requests automatically*
+        off nothing is owed, so turning it on later opens no backlog."""
+        if not self.state.get_setting("open_pr_panel_on_attach"):
+            return
+        item = self.store.get_item(session_id)
+        if item is not None and item.running and session_window(self, session_id) is None:
+            self.owed_pr_pages.note(session_id, url)
 
     def _note_families(self) -> None:
         """What this hello's server is and serves, for the log (D2: nothing
@@ -2869,6 +2885,7 @@ class App(Adw.Application):
         self.store.reset()
         if self.store.pr_store is not None:
             self.store.pr_store.reset()
+        self.owed_pr_pages.clear()  # another service's sessions, or news from before the gap
         self.notification_center.reset()
         mirror = remotediffs.mirror_for(self._service_link)
         if mirror is not None:

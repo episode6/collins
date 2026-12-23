@@ -71,6 +71,7 @@ CHECK_SECONDS = {
     "check_tabless_notifications.py": 60.0,  # measured locally
     "check_tabless_presence.py": 34.0,  # measured locally
     "check_reach_chip.py": 30.0,  # measured locally (three service restarts)
+    "check_tabless_prs.py": 32.0,  # measured locally
     "check_single_tab.py": 32.0,  # measured locally
     "check_single_tab_text.py": 27.0,  # measured locally
     "check_archive_worktree.py": 28.3,
@@ -152,7 +153,7 @@ CHECK_SECONDS = {
     # about as long on the boxes and the live grant. (The refresh script
     # rewrites the table and drops this: put it back by hand.)
     "check_sandbox_launch.py": 1.0,
-    "check_panel_layout.py": 0.7,
+    "check_panel_layout.py": 28.0,  # measured locally
     "check_composer_spelling_optional.py": 0.5,
     "check_tab_drag.py": 0.5,
 }

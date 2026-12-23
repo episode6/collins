@@ -16,26 +16,101 @@ where the keyboard is after a terminal nobody asked for came on screen
 (`check_quiet_terminal`): GTK moves the focus of a widget that lost its
 parent with the next frame, so only a drawn window shows it.
 
+It ends on the saved records themselves (`saved_records`), in a real App on
+a service of this check's own with a stand-in `claude`: what a session's
+layout and editor state say once its restored pages were closed, once
+nothing was touched, after a service that lists no pull requests, and for a
+session left before its files have loaded.
+
 This is a script, not a pytest test, on purpose: tests/conftest.py blocks
 the GTK-stack namespaces for the whole suite so local runs reproduce CI
 (which installs python3-gi only — no gir packages, no display). Testing
 widgets for real means running this by hand:
 
-    python3 scripts/check_panel_layout.py
+    bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
+        python3 scripts/check_panel_layout.py
 
-No other window is ever shown, and the shells are stand-ins (no VTE spawns, no
-processes) — only the strip/dock plumbing is real.
+Up to `saved_records` no other window is ever shown, and the shells are
+stand-ins (no VTE spawns, no processes) — only the strip/dock plumbing is
+real.
 """
 
+import json
 import os
+import shutil
 import sys
+import tempfile
+import threading
+import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+E2E = tempfile.mkdtemp(prefix="collins-playout-")
+RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
+
+# Isolation first, for `saved_records`: every one of these is read at import
+# time somewhere below.
+os.environ["SHELL"] = "/bin/bash"
+os.environ["COLLINS_DEBUG_API"] = "1"
+os.environ["COLLINS_APP_ID"] = f"com.episode6.Collins.E2E.{RUN}"
+os.environ["COLLINS_PROJECTS_DIR"] = f"{E2E}/projects"
+os.environ["COLLINS_CLAUDE_CONFIG"] = f"{E2E}/claude.json"
+os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
+os.environ["COLLINS_UPLOADS_DIR"] = f"{E2E}/uploads"
+os.environ["COLLINS_PTY_STATE_DIR"] = f"{E2E}/pty"
+os.environ["XDG_CONFIG_HOME"] = f"{E2E}/config"
+os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
+os.environ["XDG_CACHE_HOME"] = f"{E2E}/cache"
+
+REPO = f"{E2E}/repo"
+PROJECT = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO)
+A = "11111111-aaaa-4aaa-8aaa-111111111111"
+B = "22222222-bbbb-4bbb-8bbb-222222222222"
+PULL = "https://github.com/o/r/pull/1"
+NOTE = f"{REPO}/note.txt"
+OTHER = f"{REPO}/other.txt"
+
+for path in (PROJECT, f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", REPO):
+    os.makedirs(path, exist_ok=True)
+for path, text in ((f"{E2E}/claude.json", "{}"), (NOTE, "one\ntwo\nthree\n"), (OTHER, "other\n")):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
+    json.dump({"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"}}, fh)
+for minute, sid in enumerate((A, B)):
+    with open(f"{PROJECT}/{sid}.jsonl", "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": sid,
+                             "timestamp": f"2026-12-01T10:0{minute}:00.000Z",
+                             "message": {"role": "user", "content": f"session {minute}"}}) + "\n")
+# The stand-in shows the CLI's box and leaves on Ctrl+C; nothing here reaches
+# the real gh.
+_SHIM = r"""#!/usr/bin/env python3
+import os, sys, tty
+if sys.argv[1:2] == ["agents"]:
+    print("[]")
+    sys.exit(0)
+if "-p" in sys.argv or "--version" in sys.argv:
+    sys.exit(0)
+tty.setraw(0)
+sys.stdout.write("\r\x1b[K\u276f\u00a0")
+sys.stdout.flush()
+while b"\x03" not in (os.read(0, 4096) or b"\x03"):
+    pass
+"""
+for name, text in (("claude", _SHIM), ("gh", "#!/bin/sh\nexit 1\n")):
+    with open(f"{E2E}/bin/{name}", "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(f"{E2E}/bin/{name}", 0o755)
+os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import e2e_service  # noqa: E402
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
+gi.require_version("Vte", "3.91")
 from gi.repository import Adw, GLib, GObject, Gtk  # noqa: E402
 
 Adw.init()
@@ -842,6 +917,206 @@ def check_quiet_terminal() -> None:
     world.done()
 
 
+def watchdog() -> None:
+    time.sleep(110)
+    print("timed out", file=sys.stderr)
+    e2e_service._stop_all()
+    os._exit(3)
+
+
+def until(predicate, seconds: float = 15):
+    """Step the running generator until *predicate* holds; whether it did."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        yield 20
+    return bool(predicate())
+
+
+def saved_records():
+    """A session's saved layout and editor state, through the tab that
+    restores them and the window that writes them: a generator, stepped by
+    the App's own loop."""
+    from collins import apilink, remotefiles, trust
+    from collins.api import protocol
+    from collins.app import App
+    from collins.connection import CONNECTED
+
+    trust.trust_dir(REPO)
+    service = e2e_service.start_service()
+    app = App()
+    yield app
+    yield from until(lambda: app.get_active_window() is not None)
+    win = app.get_active_window()
+    store = app.store
+    yield from until(lambda: store.get_session(A) is not None and store.get_session(B) is not None)
+
+    def tab_of(sid: str):
+        page = win._page_for(sid)
+        return page.get_child() if page is not None else None
+
+    def go(sid: str):
+        """*sid* in the window's one tab; the switch saved what it left."""
+        win.open_session(store.get_session(sid))
+        yield from until(lambda: tab_of(sid) is not None and tab_of(sid).takes_prompt()
+                         and win.tab_view.get_n_pages() == 1)
+        return tab_of(sid)
+
+    def close(sid: str):
+        """*sid*'s tab closed for good, its CLI with it."""
+        win._graceful_close(win._page_for(sid))
+        yield from until(lambda: win._page_for(sid) is None)
+
+    def kinds(tab) -> list[str]:
+        return [page.page_kind for page in tab._dock.pages()]
+
+    def layout() -> str:
+        return json.dumps(win.state.get_panel_layout(A))
+
+    def editor() -> str:
+        return json.dumps(win.state.get_editor_state(A))
+
+    print("a saved layout:")
+    tab = yield from go(A)
+    yield from go(B)
+    check("a session whose panel nobody used saves no layout", layout() == "null", layout())
+    check("...and no editor state", editor() == "null", editor())
+    tab = yield from go(A)
+    tab.open_pr_page_url(PULL)
+    yield from until(lambda: kinds(tab) == ["pr"])
+    yield from go(B)
+    kept = layout()
+    check("one page, and no size of its own", '"pr"' in kept and "sizes" not in json.loads(kept), kept)
+    tab = yield from go(A)
+    check("it comes back", kinds(tab) == ["pr"], kinds(tab))
+    yield from go(B)
+    check("left untouched, the saved layout is byte for byte what it was", layout() == kept, (kept, layout()))
+
+    # A service that lists no pull requests: the page is not there, and what
+    # the dock shows is a view of the record.
+    def restarted(stubs):
+        nonlocal service
+        e2e_service.stop_service(service)
+        yield from until(lambda: app._connection.state != CONNECTED)
+        service = e2e_service.start_service(stubs=stubs)
+        dropped = protocol.CAP_PRS in (stubs or {}).get("caps_drop", ())
+        up = yield from until(lambda: app._connection.state == CONNECTED
+                              and apilink.has(protocol.CAP_PRS) is not dropped, 30)
+        check("the service is back" + (", with no pull requests" if dropped else ""), up)
+
+    yield from restarted({"caps_drop": [protocol.CAP_PRS]})
+    tab = yield from go(A)
+    check("the page of a family the service lacks is not there", kinds(tab) == [], kinds(tab))
+    tab.dock_composer()
+    yield from until(lambda: kinds(tab) == ["composer"])
+    tab._dock.close_page(tab._dock.pages()[0])
+    yield from until(lambda: kinds(tab) == [])
+    yield from go(B)
+    check("the view's pages closed, the record stands", layout() == kept, (kept, layout()))
+    yield from restarted(None)
+    tab = yield from go(A)
+    check("...and brings the page back with the family", kinds(tab) == ["pr"], kinds(tab))
+
+    tab._dock.close_page(tab._dock.pages()[0])
+    yield from until(lambda: kinds(tab) == [])
+    yield from close(A)
+    after = json.loads(layout())
+    check("closed, the page is off the saved layout", after == {"mode": json.loads(kept)["mode"]}, after)
+    tab = yield from go(A)
+    check("...and a reopen shows none", kinds(tab) == [], kinds(tab))
+
+    print("a saved editor state:")
+    tab.open_in_editor(NOTE, cursor=[2, 3])
+    yield from until(lambda: tab._editor._open[NOTE].filled)
+    yield from go(B)
+    kept = editor()
+    check("open, with its file", (json.loads(kept)["open"], json.loads(kept)["files"]) == (True, [NOTE]), kept)
+    check("...and the cursor's place in it", json.loads(kept)["cursors"] == {NOTE: [2, 3]}, kept)
+    tab = yield from go(A)
+    yield from until(lambda: tab._editor._open[NOTE].filled)
+    check("it comes back", tab.editor_visible and tab._editor.open_paths() == [NOTE], tab._editor.open_paths())
+    yield from go(B)
+    check("left untouched, the saved state is byte for byte what it was", editor() == kept, (kept, editor()))
+
+    # Every read held back: the session is left before its files are there.
+    read, let_go = remotefiles.read, threading.Event()
+
+    def held(path):
+        let_go.wait(60)
+        return read(path)
+
+    remotefiles.read = held
+    tab = yield from go(A)
+    check("with its load held back, the file is open and empty",
+          tab._editor.open_paths() == [NOTE] and not tab._editor._open[NOTE].filled, tab._editor.open_paths())
+    yield from go(B)
+    check("left before its file has loaded, the saved state is what it was", editor() == kept, (kept, editor()))
+    tab = yield from go(A)
+    tab.open_in_editor(OTHER)
+    yield from go(B)
+    now = json.loads(editor())
+    check("a file with no place of its own yet is saved with none",
+          (now["files"], now["cursors"]) == ([NOTE, OTHER], {NOTE: [2, 3]}), now)
+    let_go.set()
+    remotefiles.read = read
+    tab = yield from go(A)
+    yield from until(lambda: all(opened.filled for opened in tab._editor._open.values()))
+    yield from go(B)
+    now = json.loads(editor())
+    check("loaded, both have theirs", now["cursors"] == {NOTE: [2, 3], OTHER: [0, 0]}, now)
+    os.unlink(OTHER)
+    tab = yield from go(A)
+    yield from until(lambda: tab._editor.open_paths() == [NOTE] and tab._editor._open[NOTE].filled)
+    yield from go(B)
+    now = json.loads(editor())
+    check("a file that fails to load goes with its place", (now["files"], now["cursors"]) == ([NOTE], {NOTE: [2, 3]}), now)
+
+    tab = yield from go(A)
+    yield from until(lambda: tab._editor._open[NOTE].filled)
+    tab._editor._tab_view.close_page(tab._editor._pages[NOTE])
+    yield from until(lambda: tab._editor.open_paths() == [])
+    tab.hide_editor()
+    yield from until(lambda: not tab.editor_visible)
+    yield from close(A)
+    after = json.loads(editor())
+    check("its file closed and the pane hidden, the saved state says so",
+          (after["open"], after["files"], "active" in after) == (False, [], False), after)
+    tab = yield from go(A)
+    check("...and a reopen shows neither", not tab.editor_visible and tab._editor.open_paths() == [],
+          (tab.editor_visible, tab._editor.open_paths()))
+
+    e2e_service.settle()
+    for pty in list(store.agent_ptys()):
+        apilink.current().call({"t": "close", "pty": pty, "mode": "kill"})
+
+
+def check_saved_records() -> None:
+    threading.Thread(target=watchdog, daemon=True).start()
+    steps = saved_records()
+    app = next(steps)
+
+    def step() -> bool:
+        try:
+            delay = next(steps)
+        except StopIteration:
+            app.quit()
+            return GLib.SOURCE_REMOVE
+        except Exception as exc:
+            import traceback
+
+            traceback.print_exc()
+            check("the script ran to its end", False, exc)
+            app.quit()
+            return GLib.SOURCE_REMOVE
+        GLib.timeout_add(delay, step)
+        return GLib.SOURCE_REMOVE
+
+    GLib.timeout_add(250, step)
+    app.run([])
+    shutil.rmtree(E2E, ignore_errors=True)
+
+
 def main() -> int:
     print("capture:")
     dock, layout = split_layout()
@@ -926,6 +1201,7 @@ def main() -> int:
     check_panel_terminal()
     check_close_recent()
     check_quiet_terminal()
+    check_saved_records()
 
     print(f"\n{PASSED} passed, {FAILED} failed")
     return 1 if FAILED else 0

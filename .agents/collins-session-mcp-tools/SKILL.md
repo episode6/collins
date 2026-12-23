@@ -522,8 +522,9 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   flashes the tab and row, flags unread, and the reply tells the agent where
   it went (`notifycenter.tool_reply`).
 - `attach_pr` — puts a PR the transcript never mentioned (one a subagent
-  opened) on the session via `pr_store.attach`; a `/pull/` URL attaches bare
-  when `gh` can't answer.
+  opened) on the session: `Session.attach_pr`, whose next read lands it on the
+  footer and saves it (the tab, or the service while there is none; the
+  pull-requests skill). A `/pull/` URL attaches bare when `gh` can't answer.
 - `start_session` — the service's own (`service/startsession.py`, above).
   Its `cwd` is read on the service's disk (a `~` its home, a relative one
   against the caller's agent cwd), and a missing CLI is the service's own

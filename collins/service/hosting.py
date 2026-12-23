@@ -258,6 +258,10 @@ class SessionRecord:
         self._chain: CutSink | None = None  # the cut whose chain the session runs now
         self._composer_open = False  # the last word a request carried
         self._shown_prs: list[prstatus.PullRequest] = []
+        # The PR records this record last saved while no client had the
+        # session's tab (`_save_prs`), None while one has it: the tab's
+        # `_saved_pr_records`, for a session with no tab.
+        self._written_prs: list | None = None
         self._pending_paints: list[str] = []
         self._sent: dict[str, Any] = {}  # the facts the clients were last sent
         self._landed = False  # a transcript read has landed since the last reset
@@ -677,6 +681,9 @@ class SessionRecord:
         self._sent.update(facts)
         self._sent["lookup_empty"] = False
         self.send({**facts, "reset": True})
+        # Before the read this reset leads to starts (`Session.
+        # set_transcript_path`), so its landing has the saved PRs in it.
+        self.core.restore_saved_prs(self)
 
     def transcript_landed(self, prs: list[prstatus.PullRequest], lookup_empty: bool) -> None:
         self._shown_prs = list(prs)
@@ -689,7 +696,43 @@ class SessionRecord:
         if lookup_empty:
             changed["lookup_empty"] = True
         self.send(changed)
+        self._save_prs(prs)
         self.core.session_transcript_landed(self)
+
+    def _save_prs(self, prs: list[prstatus.PullRequest]) -> None:
+        """Save the PRs a read landed while no client has the session's tab,
+        as the tab does while one has it (`TerminalTab._remember_prs`): under
+        the session's id, never for a fork (it wears its origin's), and only
+        when the records moved since the last save. That guard is this
+        record's, beside the hub's own: a list somebody else emptied
+        (`forget_session`) is not written back by the next read of a session
+        that found nothing new. So it outlives a transcript reset too: the
+        read after one finds the same links again, and with the memory gone
+        would write a forgotten list back. An empty list is nothing to save,
+        as in the tab: a session only ever adds PRs, and a read that failed
+        right after a reset lands with none."""
+        session = self.session
+        hub = self.core.pr_hub()
+        if hub is None or not session.session_id or session.fork:
+            return
+        if self.core.has_tab(session):
+            self._written_prs = None
+            return
+        records = prstatus.to_records(prs)
+        if not records or records == self._written_prs:
+            return
+        # Before the write: its session-changed comes back through
+        # `saved_prs_changed` while `set_records` runs.
+        self._written_prs = records
+        hub.set_records(session.session_id, records)
+
+    def saved_prs_changed(self, records: list) -> None:
+        """Somebody else wrote the session's saved list while it has no tab
+        (the sidebar's sweep, the first-prompt attacher, a row's menu): adopt
+        it, or the next save here would drop what only they knew. This
+        record's own write comes back here too and stops at the comparison."""
+        if records != self._written_prs:
+            self.session.restore_prs(records)
 
     def running_session_ids(self) -> set[str]:
         """The ids every *other* live agent pty runs (`agent_pty_sessions`),
@@ -701,6 +744,7 @@ class SessionRecord:
 
     def session_resolved(self, session_id: str) -> None:
         self.core.session_resolved(self, session_id)
+        self.core.restore_saved_prs(self)
         # Where the agent is goes in the same event (the options already do,
         # in the sandbox facts): a client acts on the id the moment it lands
         # (start_session's reply), and the cwd poll may not have ticked since
