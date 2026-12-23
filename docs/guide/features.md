@@ -1338,6 +1338,12 @@ the session, the terminal tools use a shell of the service's own, and
   fresh git worktree or not, over the project's usual setting, and the reply
   says where the session really started: in its worktree, or in the tree it
   shares and why (no git checkout there, or the CLI couldn't cut one).
+  A session not up within 12 seconds (a slow shell startup, a fetch) is
+  answered for as still starting, and its prompt is typed once it is up. A
+  prompt that can't be typed becomes a **Draft** row in the project: the agent
+  never came up, you sent the session a prompt of your own first or left its
+  agent, 10 minutes went by, or the service was stopped or restarted
+  meanwhile.
   Spawned sessions get
   these same tools, so they can spawn siblings of their own. Ask a session
   for "a new session" and this is the tool it uses: Collins tells every

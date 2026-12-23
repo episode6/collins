@@ -2564,7 +2564,9 @@ class ServiceCore:
         behind on purpose: the app-id-keyed path is stable across restarts,
         so a session that outlives this run reconnects to the next one, and
         until then its shim degrades to clean "Collins is not running"
-        errors rather than breaking the session."""
+        errors rather than breaking the session. The start_session calls
+        still in flight are answered first, while their callers can hear."""
+        self._stop_starter()
         service = getattr(self, "mcp_service", None)
         if service is not None:
             service.stop()
@@ -3998,8 +4000,21 @@ class ServiceCore:
         self._stop_grants()
         return kept
 
+    def _stop_starter(self) -> None:
+        """A prompt start_session has not typed yet is kept as a draft: the
+        session may run on, and the next service knows nothing of the call.
+        Nothing is left for a second time."""
+        starter = getattr(self, "_starter", None)
+        if starter is None:
+            return
+        try:
+            starter.stop()
+        except Exception:
+            log.exception("the prompts start_session still held could not be kept")
+
     def _stop_services(self) -> None:
         self.cancel_restart()
+        self._stop_starter()
         # Every reach stream ends with the service, the stop's and the
         # suspend's alike (the clients are disconnected by then, so there
         # is nobody to tell): a kept session finds its client again

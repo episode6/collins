@@ -1459,6 +1459,7 @@ class SessionSidebar(Gtk.Box):
         self.pty_shown: Callable[[int], bool] = lambda _pty: False
         # The running rows of the last rebuild: "pty:<id>" -> cwd.
         self._running_ptys: dict[str, str] = {}
+        self._listed_drafts: set[str] = set()  # the kept drafts the rows were built from
         # Whether a PR sweep is running (see refresh_pull_requests): one click
         # of the refresh button at a time, however long gh takes.
         self._pr_sweep = False
@@ -1846,6 +1847,7 @@ class SessionSidebar(Gtk.Box):
         # sidebar lists the same ones) take the same rows: a draft with a tab
         # open on it is a live placeholder too, and is listed once.
         drafts = self.store.state.get_new_chat_drafts()
+        self._listed_drafts = set(drafts)
         placeholder_cwds = {pid: record["cwd"] for pid, record in drafts.items()}
         # Fresh sessions the Collins service runs with no tab on this device
         # and no id yet: a running "New session" row each, under the project
@@ -2511,6 +2513,12 @@ class SessionSidebar(Gtk.Box):
         or discarded): rebuild, so the rows say what the state says."""
         self._rebuild_rows()
         self._invalidate()
+
+    def sync_drafts(self) -> None:
+        """The state's drafts moved, whoever wrote them: rebuild when one
+        came or went. A screen's own saves refresh by themselves."""
+        if set(self.store.state.get_new_chat_drafts()) != self._listed_drafts:
+            self.refresh_drafts()
 
     # -- search ------------------------------------------------------------------
 

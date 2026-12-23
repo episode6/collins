@@ -43,6 +43,11 @@ class PtyPort(Protocol):
         session, so only the pty knows."""
         ...
 
+    def unread_input(self) -> int | None:
+        """How many bytes written to the child nothing has read yet, None
+        when it can't be told (`Pty.unread_input`)."""
+        ...
+
     def resize(self, cols: int, rows: int) -> None:
         """Set the pty's window size (the child sees a SIGWINCH)."""
         ...

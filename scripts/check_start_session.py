@@ -112,7 +112,7 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
-from collins import i18n, remotecli, terminal, trust  # noqa: E402
+from collins import apilink, i18n, remotecli, terminal, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.sessions import worktree_project_root  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -302,6 +302,21 @@ def verify() -> bool:
             log = fh.read()
     for line in PROMPT.split("\n"):
         check(f"the child received the line {line!r}", line in log, repr(log[-400:]))
+
+    # A draft the service writes (a prompt it could not send) is a row here at
+    # once, and gone with it: nothing in this window asked for either.
+    record = {"cwd": TRUSTED, "provider": "claude", "text": "never sent", "created": 1.0}
+    for label, value in (("a draft the service keeps is a row at once", record), ("…and goes with it", None)):
+        apilink.call(
+            {"t": "state.set", "key": "new_chat_drafts", "entry": "draft-kept", "value": value}
+        )
+        check(
+            label,
+            e2e_service.wait_until(
+                lambda there=value is not None: ("draft-kept" in win.sidebar._placeholder_rows) is there,
+                timeout_s=5,
+            ),
+        )
 
     # Take every shim's process group out before quitting; none exit on their own.
     for i in range(win.tab_view.get_n_pages()):

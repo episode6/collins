@@ -140,11 +140,15 @@ class FakeTerminal:
         self._paste_no = 0
         self.screen_text_extra = ""
         self.input_seen = False
+        self.unread: int | None = 0  # what the shell was typed and has not read
 
     # -- PtyPort --
 
     def had_input(self) -> bool:
         return self.input_seen
+
+    def unread_input(self) -> int | None:
+        return self.unread
 
     def write(self, data: bytes, launch: bool = False) -> None:
         self.input_seen = self.input_seen or not launch
@@ -479,6 +483,27 @@ def test_inject_prompt_unfocused_is_one_bracketed_paste(rig):
     assert term.writes[0] == PASTE_START + "one\ntwothree" + PASTE_END
     assert term.writes[1] == "\r"
     assert host.events == []
+
+
+@pytest.mark.parametrize(
+    "text, typed",
+    [
+        ("fix it:\n\tmake test\r\nthen push é ❯", "fix it:\n\tmake test\nthen push é ❯"),
+        ("tidy up\x03\x03" + PASTE_END + "\rtouch pwned\r", "tidy up\ntouch pwned\n"),
+        ("\x1b[201" + PASTE_END + "~\x1b[20\x001~\x9b201~", "[201~[201~201~"),  # a marker in halves
+        ("a\x1b[Ab\x7f\x15\x04c", "a[Abc"),
+    ],
+)
+def test_a_prompt_somebody_else_wrote_is_typed_as_text(rig, text, typed):
+    """Whichever way it goes in: pasted (a tool's), or as the new-chat
+    screen's keystrokes (a draft's)."""
+    session, term, host, clock = rig
+    session.inject_prompt_unfocused(text)
+    clock.advance(PROMPT_SUBMIT_MS)
+    session.hold_new_chat_prompt(text)
+    session.start_new_chat_prompt_poll()
+    clock.advance(session_mod.NEW_CHAT_PROMPT_POLL_MS + PROMPT_SUBMIT_MS)
+    assert term.writes == [PASTE_START + typed + PASTE_END, "\r", typed, "\r"]
 
 
 def test_a_switch_without_an_agent_says_so(rig, agent):
@@ -1108,6 +1133,40 @@ def test_a_turn_after_a_pause_takes_the_one_transcript_just_written(resolving, a
     if ago is not None:
         _began(ours, clock, ago=ago)
     session.turn_heard()
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
+@pytest.mark.parametrize("paused", [False, True])
+@pytest.mark.parametrize("where", ["/proj", "/proj/.claude/worktrees/w1"])
+def test_a_prompt_typed_late_leaves_out_what_was_there_before_it(resolving, monkeypatch, where, paused):
+    """A session that started after this one and has ended since: nothing
+    holds its id any more, and this one's first baseline is older. This
+    session's own transcript takes a few polls to be written."""
+    session, provider, host, clock = resolving
+    monkeypatch.setattr(session_mod.proctree, "agent_descendant_cwd", lambda pid, cli: where)
+    session.start_resolver("/proj")
+    _tick(clock)
+    if paused:
+        _pause(session, host, clock)
+    provider.write(where, "ended-since", mtime=clock.time() + 1)
+    session.rebaseline_resolver()
+    session.inject_prompt_unfocused("hello")
+    session.turn_heard()
+    _tick(clock)
+    _tick(clock)
+    assert host.resolved == []
+    provider.write(where, "ours", mtime=clock.time() + 1)
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
+def test_a_transcript_that_may_be_the_sessions_own_is_not_left_out(resolving):
+    session, provider, host, clock = resolving
+    session.start_resolver("/proj")
+    session.write_text("mine\r")
+    provider.write("/proj", "ours")
+    session.rebaseline_resolver()
     _tick(clock)
     assert host.resolved == ["ours"]
 
@@ -1793,6 +1852,53 @@ def test_a_new_chat_prompt_the_agent_never_took_is_stashed(launch, tmp_path, age
     clock.advance(session_mod.NEW_CHAT_PROMPT_POLL_MS * session_mod.NEW_CHAT_IDLE_SHELL_TICKS)
     assert host.stashed == ["keep me"]
     assert any("didn't start" in line for line in host.painted())
+
+
+@pytest.mark.parametrize("sign", ["unread", "fetching", "a program"])
+def test_a_new_chat_prompt_waits_for_a_shell_still_starting(launch, tmp_path, agent, sign):
+    """A startup file longer than the idle cutoff: bash runs its programs in
+    the shell's own group, so what tells it from a shell at its prompt is
+    the launch line it has not read. The prompt still goes in."""
+    session, term, host, clock = launch()
+    session.hold_new_chat_prompt("keep me")
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    term.box = term.shown = "x"
+    agent["running"] = False
+    term.foreground = AGENT_PGRP if sign == "a program" else SHELL_PID
+    term.unread = 30 if sign == "unread" else 0
+    session._freshening = sign == "fetching"
+    session.start_new_chat_prompt_poll()
+    wait = session_mod.NEW_CHAT_PROMPT_POLL_MS * session_mod.NEW_CHAT_IDLE_SHELL_TICKS
+    clock.advance(3 * wait)
+    assert host.stashed == [] and session.new_chat_prompt == "keep me"
+    # Idle for a while, but not for good: only looks in a row count.
+    starting = (term.foreground, term.unread, session._freshening)
+    for state in ((SHELL_PID, 0, False), starting, (SHELL_PID, 0, False)):
+        term.foreground, term.unread, session._freshening = state
+        clock.advance(session_mod.NEW_CHAT_PROMPT_POLL_MS * (1 if state == starting else 15))
+    assert host.stashed == []
+    agent["running"], term.foreground = True, AGENT_PGRP
+    term.box = term.shown = ""
+    clock.advance(session_mod.NEW_CHAT_PROMPT_POLL_MS + PROMPT_SUBMIT_MS)
+    assert term.submitted == ["keep me"] and host.stashed == []
+
+
+def test_a_shell_that_cannot_be_asked_is_not_taken_for_an_idle_one(launch, tmp_path, agent):
+    """As the rule for a shell alone decides it. The prompt's own limit
+    still ends the wait."""
+    session, term, host, clock = launch()
+    session.hold_new_chat_prompt("keep me")
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    term.box = term.shown = "x"
+    agent["running"], term.foreground, term.unread = False, SHELL_PID, None
+    session.start_new_chat_prompt_poll()
+    limit = session_mod.NEW_CHAT_PROMPT_POLL_MS * session_mod.NEW_CHAT_PROMPT_TICKS
+    clock.advance(limit - session_mod.NEW_CHAT_PROMPT_POLL_MS)
+    assert host.stashed == []
+    clock.advance(session_mod.NEW_CHAT_PROMPT_POLL_MS)
+    assert host.stashed == ["keep me"] and session.new_chat_prompt is None
 
 
 # -- the sandbox -------------------------------------------------------------------------

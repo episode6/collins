@@ -6352,6 +6352,11 @@ class MainWindow(Adw.ApplicationWindow):
             self.rename_session_tab(session_id, title)
 
     def _on_state_name_changed(self, key: str, entry: str | None, _reverted: bool) -> None:
+        if key == "new_chat_drafts":
+            # One this window didn't write: a prompt the service could not
+            # send, another client's screen.
+            self.sidebar.sync_drafts()
+            return
         if key != "names" or not entry:
             return
         page = self._page_for(entry)

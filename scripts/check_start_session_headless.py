@@ -17,7 +17,9 @@ from a pid under the parent's shell (the debug API's dispatch):
   service's, at its parent's grid;
 - two calls back to back in one project each get a session of their own;
 - a folder Collins was never trusted in is refused, and nothing is spawned;
-- a relative `cwd` is taken against the parent's directory.
+- a relative `cwd` is taken against the parent's directory;
+- a session still starting when the caller has to be answered is said to be,
+  and gets its prompt once it is up, which is once.
 
 `claude` is check_start_session.py's shim: it draws the CLI's idle prompt,
 reads one bracketed paste, records it, writes a transcript for its cwd (the
@@ -50,9 +52,11 @@ os.environ["SHELL"] = "/bin/sh"
 TRUSTED = f"{E2E}/dev/alpha"
 NESTED = f"{TRUSTED}/pkg"
 STRANGER = f"{E2E}/elsewhere/beta"
+SLOW = f"{E2E}/dev/slow"
+HOLD = f"{SLOW}/.hold"  # while it is there, a CLI started in SLOW does not come up
 SHIM = f"{E2E}/bin/claude"
 
-for path in (f"{E2E}/projects", f"{E2E}/chats", f"{E2E}/bin", NESTED, STRANGER):
+for path in (f"{E2E}/projects", f"{E2E}/chats", f"{E2E}/bin", NESTED, STRANGER, SLOW):
     os.makedirs(path, exist_ok=True)
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
@@ -60,6 +64,8 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 _SHIM = r'''#!/usr/bin/env python3
 import os, re, sys, time, tty, uuid, pathlib
 tty.setraw(0)
+while os.path.exists(".hold"):
+    time.sleep(0.05)
 # The prompt glyph + a no-break space at the start of a row, where the CLI draws
 # it, whatever that row holds; the cursor parks after. The service types the
 # command as soon as the shell is spawned: a shell slow to start finds it waiting,
@@ -118,6 +124,7 @@ def check(label: str, ok: bool, detail: object = "") -> None:
 
 
 trust.trust_dir(TRUSTED)
+trust.trust_dir(SLOW)
 link = e2e_service.harness_link()
 
 
@@ -260,6 +267,29 @@ try:
         "a missing folder is refused",
         call_tool(pid, {"prompt": "go", "cwd": missing}) == (False, f"No such directory: {missing}"),
     )
+
+    # A CLI that takes longer than the caller can be kept waiting.
+    before = agent_ptys()
+    with open(HOLD, "w", encoding="utf-8"):
+        pass
+    result = call_tool(pid, {"prompt": "the late one", "cwd": SLOW})
+    check("a session still starting is said to be", result == (False, startsession.STILL_STARTING), result)
+    fresh = [int(pty) for pty in agent_ptys() if pty not in before]
+    check("it is kept", len(fresh) == 1, agent_ptys())
+    check("with nothing typed into it", "the late one" not in injected())
+    os.unlink(HOLD)
+    check(
+        "it gets its prompt once it is up",
+        e2e_service.wait_until(lambda: "the late one" in injected(), timeout_s=15),
+        injected()[-400:],
+    )
+    check(
+        "and its id",
+        bool(fresh) and e2e_service.wait_until(lambda: session_fact(fresh[0], "session_id"), timeout_s=15),
+    )
+    check("the prompt was typed once", injected().count("the late one") == 1, injected()[-400:])
+    drafts = link.call({"t": "state.get", "key": "new_chat_drafts"}).get("value")
+    check("and is no draft", not drafts, drafts)
 finally:
     for pty in list(agent_ptys()):
         try:
