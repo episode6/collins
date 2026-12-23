@@ -258,7 +258,7 @@ class PanelStrip(Gtk.Box):
         them in that order: the dock binds Ctrl+J to the first (see
         PanelDock.show_panel_terminal)."""
         shells = [
-            self.new_shell(restore_text=text, select=False)
+            self.new_shell(restore_text=text, select=False, focus=focus)
             for text in (restore_texts or [None])
         ]
         if shells:
@@ -288,14 +288,20 @@ class PanelStrip(Gtk.Box):
         self._sandboxed_offer = offer
 
     def new_shell(
-        self, restore_text: str | None = None, select: bool = True, sandboxed: bool = False
+        self,
+        restore_text: str | None = None,
+        select: bool = True,
+        sandboxed: bool = False,
+        focus: bool = True,
     ):
         """Append a shell page (its shell spawns right away) and optionally
         select it. `restore_text` seeds the scrollback (session restore).
         *sandboxed* asks the factory for the shell that runs inside the
-        session's sandbox instead of the user's own."""
+        session's sandbox instead of the user's own. *focus* False is
+        `add_page`'s: the first page of an empty strip is selected whatever
+        *select* says, and that selection is quiet too."""
         shell = self._shell_factory(sandboxed=sandboxed)
-        self.add_page(shell, select=False)
+        self.add_page(shell, select=False, focus=focus)
         shell.open_shell(self._cwd(), restore_text)
         if select:
             self.select_widget(shell)
@@ -311,7 +317,12 @@ class PanelStrip(Gtk.Box):
         appears without having been asked for."""
         if self._settings is not None:
             widget.apply_settings(self._settings)
+        # An empty Adw.TabView selects the page it is handed by itself,
+        # inside append and whatever *select* says: without the flag here
+        # the first page of a strip took the keyboard on a quiet add.
+        self._quiet_focus = not focus
         page = self._view.append(widget)
+        self._quiet_focus = False
         self._sync_tab(page)
         if select:
             # Read and cleared inside the selection notify below, which
@@ -342,6 +353,15 @@ class PanelStrip(Gtk.Box):
             if position is None:
                 position = view.get_n_pages()
             self._view.transfer_page(page, view, position)
+
+    def take_page(self, view, page, position: int, focus: bool = True) -> None:
+        """Move *page* in from *view*, a pane of the dock's that lifted it
+        out of a strip (stowed, maximized), at *position* or the end.
+        Adw.TabView selects a page transferred in by itself; *focus* False
+        keeps that selection quiet, like `add_page`'s."""
+        self._quiet_focus = not focus
+        view.transfer_page(page, self._view, min(position, self._view.get_n_pages()))
+        self._quiet_focus = False
 
     def select_widget(self, widget, focus: bool = True) -> None:
         """Front *widget*'s tab. *focus* False keeps the selection quiet

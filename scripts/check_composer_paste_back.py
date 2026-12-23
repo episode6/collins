@@ -57,7 +57,7 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 # otherwise sit over the window under test.
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
-    fh.write('{"settings": {"welcome_seen": true}}')
+    fh.write('{"settings": {"welcome_seen": true, "gh_welcome_dismissed": true}}')
 
 # The prompt mark is ❯ + U+00A0, exactly as the CLI draws it (takes_prompt
 # keys on the no-break space); copied from check_new_chat.py's shim.

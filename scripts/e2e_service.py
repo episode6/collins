@@ -190,6 +190,28 @@ def _stop_all() -> None:
 atexit.register(_stop_all)
 
 
+def _own_the_service() -> None:
+    """A window whose service this harness started never starts one itself.
+
+    `connection.ConnectionManager` looks for its service again a second
+    after the link is lost, and spawns one, detached, when nothing answers:
+    the installed `collins-service` when there is one, which is not this
+    checkout. A check that hit its deadline ran into that every time
+    (`_stop_all` on the watchdog's thread, the window's main loop still
+    running): the stray service adopted the check's ptys off the keeper
+    being stopped, started a keeper of its own for them, and all of it
+    outlived the check. A check that restarts its service under the window
+    (`stop_service`, `start_service`) was one slow second from the same.
+    The refusal is a failed start to the manager: it tries again on its
+    backoff and finds the service the check starts."""
+    from collins import connection
+
+    def refuse(app_id: str, env: dict | None = None) -> int:
+        raise OSError(f"the e2e harness starts the service for {app_id}, not the window")
+
+    connection.spawn_service = refuse
+
+
 STUBS_MODULE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "e2e_stubs.py")
 _stubs_data: str | None = None
 
@@ -222,6 +244,7 @@ def start_service(
         env["COLLINS_E2E_STUBS"] = STUBS_MODULE
         env["COLLINS_E2E_STUBS_DATA"] = _stubs_data
     path = api_server.socket_path(app_id)
+    _own_the_service()
     _keeper_ids.add(app_id)
     # The keeper first, as the check's own child (S7), so the service finds
     # it rather than spawning one detached.

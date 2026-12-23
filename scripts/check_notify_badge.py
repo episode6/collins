@@ -84,7 +84,8 @@ with open(f"{E2E}/projects/{_encoded}/{SESSION}.jsonl", "w", encoding="utf-8") a
         + "\n"
     )
 with open(STATE_FILE, "w", encoding="utf-8") as fh:
-    json.dump({"names": {SESSION: "Fix spinner animation"}, "settings": {"welcome_seen": True}}, fh)
+    settings = {"welcome_seen": True, "gh_welcome_dismissed": True}
+    json.dump({"names": {SESSION: "Fix spinner animation"}, "settings": settings}, fh)
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 

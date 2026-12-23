@@ -118,13 +118,44 @@ bounces focus that lands under it, and a CAPTURE-phase bare Escape restores
 unless `holds_escape()` (a shell with a running command) says no
 (`panelkeys.escape_restores`, GTK-free).
 
-**Quiet opens need two fixes.** `open_page(..., focus=False)` sets the
-strip's one-shot `_quiet_focus` **and** captures/restores `root.get_focus()`
-around `_split_leaf`, because unparenting the terminal to re-place it under
-a new paned loses the keyboard to the first focusable thing. Any unasked-for
-open (auto-opened PR page, attachments docking itself, `run_in_terminal`)
-must go through `focus=False` on both the fresh-page and already-open
-(`reveal_page`) branches. Don't reinvent a `quiet` flag.
+**Quiet opens need two fixes.** One is the strip's one-shot `_quiet_focus`,
+which keeps a selection from queueing `grab_page_focus`. It has to be up
+round every call that can select, and `Adw.TabView` selects by itself: the
+first page appended to an empty view, whatever `select` says, and any page
+transferred in. So `add_page` holds it round `append`, and a page that was
+lifted out (stowed, maximized) comes back through `PanelStrip.take_page(...,
+focus=)`, never a bare `transfer_page`. The other is the unparenting: the
+terminal re-placed under a new paned, or a lifted page that holds the
+keyboard transferred back, makes GTK move the focus after the next frame.
+`_hold_focus(root, keep)` answers it, right after the surgery, in two steps.
+It withdraws the move with `Gtk.Root.set_focus(root, keep)`, before anything
+else can take the keyboard; not `grab_focus()`, nor `Gtk.Window`'s
+`set_focus`, which select an entry's text so that the next key replaces it.
+And it sets the focus-child links again. **Withdrawing alone is not enough**:
+no focus moved, so nobody pointed the new parents at their child, the
+keyboard still works where it was, and Tab, which walks those links down from
+the window, starts from the wrong end (Shift+Tab out of the composer went
+into the shell just opened, and the next letter with it). The walk goes up to
+the window, as GTK's own does on a real focus change, not only to the dock: a
+maximized page comes down from an overlay *above* the dock, which would go on
+pointing at the emptied pane. It sets only the links that are wrong, because
+some classes act on `set_focus_child` even when nothing changes (a viewport
+scrolls, a list moves its cursor).
+
+Known, not yet done: `open_page(focus=False)` still restores from an idle
+with `grab_focus()`, and has the same gap in its links, depending on which
+of GTK's move and the idle comes first; a page that closes while another has
+the keyboard, a shell exiting by itself say, hands it to the tab Adw selects
+next to it, through `_on_selected`; and after a quiet open the
+`:focus-within` flag may sit on the wrong paned (styling only).
+
+Any unasked-for open (auto-opened PR page, attachments docking itself,
+`run_in_terminal`) must go through `focus=False` on both the fresh-page and
+already-open (`reveal_page`) branches. Don't reinvent a `quiet` flag. Only a
+presented window shows any of this: `check_panel_layout.py`'s
+`check_quiet_terminal`, and `check_terminal_tools.py` in the app. Assert the
+window's `get_focus()` *and* the links (`broken_links` in both); never
+`has_focus()`, which is False in a window that is not active.
 
 **Schedule unbidden surgery a beat out.** Opening a page from the idle inside
 the footer-chip rebuild cascade segfaulted GTK's Wayland backend;

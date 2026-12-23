@@ -457,7 +457,7 @@ class PanelDock(Adw.Bin):
         run_in_terminal tool) must not move the keyboard."""
         # No strip is visible under a maximized page: the tab comes back to
         # its row first, so what this shows is something the user can see.
-        self.restore_maximized()
+        self.restore_maximized(focus=focus)
         shell = self.panel_terminal
         if shell is None:
             self._open_panel_terminal(restore_texts, focus=focus)
@@ -510,7 +510,13 @@ class PanelDock(Adw.Bin):
         """Spawn the terminal Ctrl+J binds to, in the strip `_panel_target`
         nominates. Saved panel history opens as one shell per file; the
         oldest is the one the shortcut keeps."""
+        root = None if focus else self.get_root()
+        keep = root.get_focus() if root is not None else None
         strip = self._panel_target()
+        if root is not None:
+            # A new home strip unparented the agent terminal to put it
+            # under a paned.
+            self._hold_focus(root, keep)
         shells = strip.new_shells(restore_texts, focus=focus)
         if not shells:
             return
@@ -522,6 +528,42 @@ class PanelDock(Adw.Bin):
         # signals happen to fire in.
         self._toggle_shell = shells[0]
         self._recent = shells[0]
+
+    def _hold_focus(self, root, keep) -> None:
+        """Keep the keyboard on *keep*, which held it before something of
+        this dock's was unparented and put back (the agent terminal under a
+        new paned, a lifted page into its row) and still does.
+
+        GTK answers a focus widget's unparenting after the next frame, by
+        moving the focus to the nearest parent that takes it: the new
+        paned. Setting the focus it already has withdraws that
+        (gtk_window_root_set_focus), with nothing in between for a key to
+        land in. Gtk.Root's, not grab_focus, which selects an entry's text.
+
+        That moves no focus, so it sets no focus child either, and the
+        unparenting cleared the old parent's: the new parents point at
+        nothing, and Tab, which walks down those links, would start from
+        the wrong end (into the shell just opened). So they are set here,
+        from *keep* up to the window, as a real focus change sets them on
+        every ancestor of the widget it lands on (gtk_window's
+        synthesize_focus_change_events): to the window and not only to the
+        dock, because a maximized page comes down from a host above the
+        dock (`set_maximize_host`), which still points at the emptied pane.
+        Only the links that are wrong: a parent that already points the
+        right way is not told again (a viewport would scroll for it).
+
+        Nothing when the focus was nowhere or has moved since: the first
+        has no link to mend, the second is somebody's own doing."""
+        if keep is None or root.get_focus() is not keep:
+            return
+        Gtk.Root.set_focus(root, keep)
+        if not keep.is_ancestor(self):
+            return
+        child = keep
+        while (parent := child.get_parent()) is not None:
+            if parent.get_focus_child() is not child:
+                parent.set_focus_child(child)
+            child = parent
 
     def _panel_target(self):
         """The strip Ctrl+J's terminal opens in: a column split off the
@@ -597,8 +639,7 @@ class PanelDock(Adw.Bin):
             self._toggle_shell = None  # gone from under us; the binding is free
             return
         strip = rec.strip if rec.strip in self._tree else self._panel_target()
-        target = strip.tab_view
-        view.transfer_page(page, target, min(rec.position, target.get_n_pages()))
+        strip.take_page(view, page, rec.position, focus=focus)
         self._reveal_strip(strip)
         strip.refresh_shell(rec.widget)
         strip.select_widget(rec.widget, focus=focus)
@@ -1339,8 +1380,18 @@ class PanelDock(Adw.Bin):
         page = view.get_nth_page(0) if view.get_n_pages() else None
         if page is None:
             return True
-        home = rec.strip.tab_view if rec.strip in self._tree else self._bounce_view()
-        view.transfer_page(page, home, min(rec.position, home.get_n_pages()))
+        if rec.strip in self._tree:
+            home = rec.strip
+        else:
+            self._bounce_view()  # makes a home strip when every one is gone
+            home = self.strips()[0]
+        root = self.get_root()
+        keep = root.get_focus() if root is not None else None
+        home.take_page(view, page, rec.position, focus=focus)
+        if root is not None:
+            # The page itself can hold the keyboard, and the transfer
+            # unparents it.
+            self._hold_focus(root, keep)
         strip = self._strip_of(rec.widget)
         if strip is not None:
             strip.select_widget(rec.widget, focus=focus)

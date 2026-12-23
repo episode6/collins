@@ -50,6 +50,25 @@ def test_every_weighted_check_still_exists():
     assert not stale, f"CHECK_SECONDS names checks that are gone: {stale}"
 
 
+def test_every_check_with_a_window_puts_the_github_card_away():
+    """The "better with the GitHub CLI" card opens over a window 1.5 s after
+    it does wherever `gh` is missing or signed out (CI), takes the keyboard,
+    and holds the main loop while software GL draws it. A check that builds an
+    `App()` seeds it dismissed; check_welcome.py replaces `ghwelcome.
+    maybe_show` instead, its order being what it checks.
+
+    A search of the text, no more: it does not see an `App(...)` built with
+    arguments, and the setting's name anywhere in the file, a comment
+    included, satisfies it."""
+    missing = []
+    for path in _all_checks():
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        if "App()" in source and "gh_welcome_dismissed" not in source:
+            missing.append(os.path.basename(path))
+    assert missing == ["check_welcome.py"]
+
+
 def test_unweighted_check_is_dealt_once():
     checks = _all_checks() + [os.path.join(run_e2e.SCRIPTS_DIR, "check_zz_new.py")]
     homes = [i for i in (1, 2, 3, 4) if checks[-1] in run_e2e.shard(checks, i, 4)]

@@ -11,7 +11,10 @@ docking rules the same widgets decide: where `open_page` puts a page, and
 what Ctrl+J shows and hides now that it is bound to one terminal rather
 than to a strip (`check_panel_terminal`). It ends on the same kind of check
 for `close_recent_page`, the walk out through the panel tabs Ctrl+W makes
-before it reaches the session tab.
+before it reaches the session tab. Last, on a window that is presented,
+where the keyboard is after a terminal nobody asked for came on screen
+(`check_quiet_terminal`): GTK moves the focus of a widget that lost its
+parent with the next frame, so only a drawn window shows it.
 
 This is a script, not a pytest test, on purpose: tests/conftest.py blocks
 the GTK-stack namespaces for the whole suite so local runs reproduce CI
@@ -20,7 +23,7 @@ widgets for real means running this by hand:
 
     python3 scripts/check_panel_layout.py
 
-No window is ever shown, and the shells are stand-ins (no VTE spawns, no
+No other window is ever shown, and the shells are stand-ins (no VTE spawns, no
 processes) — only the strip/dock plumbing is real.
 """
 
@@ -645,6 +648,200 @@ def check_quiet_open() -> None:
     check("...while an ordinary one still does", len(grabbed) == 1, grabbed)
 
 
+class FocusShell(FakeShell):
+    """A shell with something in it to hold the keyboard."""
+
+    def __init__(self, number):
+        super().__init__(number)
+        self.text = Gtk.TextView(hexpand=True, vexpand=True)
+        self.append(self.text)
+
+    def grab_page_focus(self):
+        self.text.grab_focus()
+
+    def has_page_focus(self):
+        # Of the window's focus, not has_focus(): that is False in a window
+        # that is not active, which behind a headless compositor is each one.
+        return self.get_root() is not None and self.get_root().get_focus() is self.text
+
+
+class FocusPage(FocusShell):
+    page_kind = "page"
+
+
+def settle(ms: int = 400) -> None:
+    loop = GLib.MainLoop()
+    GLib.timeout_add(ms, loop.quit)
+    loop.run()
+
+
+def broken_links(widget) -> list:
+    """The parents of *widget*, up to the window, whose focus child is not
+    the way down to it: what Tab walks, and what a quiet open can leave
+    broken with the keyboard itself still in place."""
+    broken = []
+    while (parent := widget.get_parent()) is not None:
+        if parent.get_focus_child() is not widget:
+            broken.append(f"{type(parent).__name__} -> {type(widget).__name__}")
+        widget = parent
+    return broken
+
+
+class Presented:
+    """A dock in a window on screen, below a search entry with text in it."""
+
+    def __init__(
+        self, home: str = "bottom", max_width: int = 0, width: int = 1600, host: bool = False
+    ):
+        self.agent = Gtk.TextView(hexpand=True, vexpand=True)
+        self.dock = make_dock(home, self.agent)
+        self.dock._strip_factory = self._strip
+        self.dock.set_focus_terminal(self.agent.grab_focus)
+        self.dock.apply_settings({"terminal_max_width": max_width})
+        self.search = Gtk.SearchEntry(text="abc")
+        self.win = self.dock.get_root()
+        self.win.set_child(None)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(self.search)
+        if host:
+            # As the session tab has it: a maximized page floats in an
+            # overlay above the dock, round the editor column too.
+            beside = Gtk.Box()
+            beside.append(self.dock)
+            beside.append(Gtk.Button(label="editor"))
+            overlay = Gtk.Overlay(child=beside)
+            self.dock.set_maximize_host(overlay)
+            box.append(overlay)
+        else:
+            box.append(self.dock)
+        self.win.set_child(box)
+        self.win.set_default_size(width, 900)
+        self.win.present()
+        settle()
+
+    def _strip(self):
+        def make_shell(sandboxed=False):
+            shell = FocusShell(self.dock.next_shell_number())
+            shell.hist = self.dock.next_hist_ordinal()
+            return shell
+
+        strip = PanelStrip(shell_factory=make_shell)
+        strip.set_cwd_lookup(lambda: None)
+        return strip
+
+    def hold(self, widget) -> object:
+        """Put the keyboard in *widget* (None: nowhere) as a user has it, an
+        entry with its cursor at the end; returns the window's focus widget."""
+        if widget is None:
+            self.win.set_focus(None)
+        else:
+            widget.grab_focus()
+        if widget is self.search:
+            self.search.set_position(-1)
+        settle(100)
+        return self.win.get_focus()
+
+    def keeps(self, label: str, held) -> None:
+        """The keyboard is still in *held*, and Tab still starts there."""
+        focus = self.win.get_focus()
+        check(label, held is not None and focus is held, focus)
+        links = broken_links(held) if held is not None else ["nothing held it"]
+        check("...and Tab still starts from there", links == [], links)
+
+    def with_a_page(self) -> FocusPage:
+        page = FocusPage(1)
+        self.dock.open_page(page)
+        settle()
+        return page
+
+    def done(self) -> None:
+        self.win.destroy()
+
+
+def check_quiet_terminal() -> None:
+    """`show_panel_terminal(focus=False)`, what run_in_terminal opens its
+    first terminal with, leaves the keyboard where it was: the split that
+    makes the strip, a view selecting the first page it is handed, and one
+    selecting a page that comes back to it all used to move it."""
+    print("quiet terminal, on screen:")
+
+    world = Presented()
+    held = world.hold(world.search)
+    world.dock.show_panel_terminal(focus=False)
+    settle()
+    check("the first terminal is on screen", world.dock.panel_terminal_showing)
+    world.keeps("...and the search keeps the keyboard", held)
+    check(
+        "...with its text not selected, for the next key to replace",
+        world.search.get_selection_bounds() == (),
+        world.search.get_selection_bounds(),
+    )
+    world.done()
+
+    world = Presented()
+    held = world.hold(world.agent)
+    world.dock.show_panel_terminal(focus=False)
+    settle()
+    world.keeps("the agent's terminal keeps it, split and all", held)
+    world.done()
+
+    world = Presented()
+    held = world.hold(None)
+    check("a window where nothing holds the keyboard", held is None, held)
+    world.dock.show_panel_terminal(focus=False)
+    settle()
+    check("...is left with nothing holding it", world.win.get_focus() is None, world.win.get_focus())
+    world.done()
+
+    world = Presented(home="right", max_width=1200, width=1400)  # no width free: one tab row
+    page = world.with_a_page()
+    world.dock.show_panel_terminal(focus=False)
+    settle()
+    shell = world.dock.panel_terminal
+    check("a terminal shares the page's row", world.dock._strip_of(shell) is world.dock._strip_of(page))
+    world.dock.hide_panel_terminal()
+    settle()
+    check("...and is stowed out of it", world.dock._stowed is not None and page in world.dock.pages())
+    held = world.hold(world.agent)
+    world.dock.show_panel_terminal(focus=False)
+    settle()
+    check("it comes back to its row", world.dock.panel_terminal_showing)
+    world.keeps("...and the agent keeps the keyboard", held)
+    world.done()
+
+    world = Presented()
+    page = world.with_a_page()
+    world.dock.maximize_page(world.dock._strip_of(page), page)
+    settle()
+    held = world.hold(world.search)
+    world.dock.show_panel_terminal(focus=False)
+    settle()
+    check("a maximized page comes down for it", world.dock.maximized_page is None)
+    check("...the terminal is on screen", world.dock.panel_terminal_showing)
+    world.keeps("...and the search keeps the keyboard", held)
+    world.done()
+
+    for focus in (True, False):
+        world = Presented(host=True)
+        page = world.with_a_page()
+        world.dock.maximize_page(world.dock._strip_of(page), page)
+        settle()
+        held = world.hold(page.text)
+        world.dock.restore_maximized(focus=focus)
+        settle()
+        check(f"a maximized page is put back, focus={focus}", page in world.dock.pages())
+        world.keeps("...with the keyboard it had", held)
+        world.done()
+
+    world = Presented()
+    world.hold(world.agent)
+    world.dock.show_panel_terminal(focus=True)
+    settle()
+    shell = world.dock.panel_terminal
+    check("the user's own Ctrl+J still lands in the shell", shell.has_page_focus(), world.win.get_focus())
+    world.done()
+
+
 def main() -> int:
     print("capture:")
     dock, layout = split_layout()
@@ -728,6 +925,7 @@ def main() -> int:
     check_quiet_open()
     check_panel_terminal()
     check_close_recent()
+    check_quiet_terminal()
 
     print(f"\n{PASSED} passed, {FAILED} failed")
     return 1 if FAILED else 0
