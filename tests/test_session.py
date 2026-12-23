@@ -1529,6 +1529,27 @@ def test_a_sandboxed_launch_writes_its_plan_and_registers(launch, tmp_path):
 
     box_host = FakeSandboxHost(tmp_path)
     session, term, host, clock = launch(
+def test_a_fetch_that_raises_is_a_failed_fetch(launch, tmp_path, monkeypatch, caplog):
+    """The launch is typed and watched all the same: with nothing landed the
+    shell stayed bare, and `worktree_launch` on for its life."""
+    from collins.providers import SessionOptions
+
+    def broken(cwd):
+        raise ValueError("bytes nobody expected")
+
+    monkeypatch.setattr(session_mod, "freshen", broken)
+    session, term, host, clock = launch(options=SessionOptions(worktree=True))
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    assert clock.idle_priority("_freshened") == session_mod.GLib.PRIORITY_DEFAULT
+    clock.advance(0)
+    assert term.writes == ["claude -w\n"]
+    assert any("couldn't fetch the default branch (ValueError)" in line for line in host.painted())
+    assert "bytes nobody expected" in caplog.text  # the log has the whole of it
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS * (session_mod.WORKTREE_LAUNCH_POLL_TICKS + 1))
+    assert not session.worktree_launch and host.launches == ["over"]
+
+
         options=SessionOptions(sandbox=True), sandbox_host=lambda: box_host
     )
     session.spawn(str(tmp_path), None)

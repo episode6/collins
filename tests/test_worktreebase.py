@@ -6,6 +6,7 @@ launch carries)."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 
@@ -83,3 +84,13 @@ def test_an_unreachable_remote_fails_soft(repos):
     shutil.rmtree(upstream)
     outcome, why = worktreebase.freshen(str(clone))
     assert outcome == "failed" and why
+
+
+def test_bytes_that_are_no_utf8_fail_soft_too(repos):
+    """git hands back what the remote and the paths are made of: a byte that
+    decodes to nothing raised out of the launch's fetch."""
+    _upstream, clone = repos
+    url = os.fsencode(clone.parent) + b"/gone-\xff"
+    subprocess.run([b"git", b"-C", os.fsencode(clone), b"remote", b"set-url", b"origin", url], check=True)
+    outcome, detail = worktreebase.freshen(str(clone))
+    assert outcome == "failed" and detail

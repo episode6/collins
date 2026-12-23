@@ -2282,7 +2282,13 @@ class Session:
         self.host.paint(_("fetching the default branch for the new worktree"))
 
         def run() -> None:
-            outcome, detail = freshen(cwd)
+            try:
+                outcome, detail = freshen(cwd)
+            except Exception as exc:  # noqa: BLE001 - whatever it is, the launch is typed
+                # With nothing landed the launch would never be typed, and
+                # `worktree_launch` stay on with no watch to end it.
+                log.exception("session %s: the fetch for a new worktree failed", self.handle)
+                outcome, detail = "failed", type(exc).__name__
             # It advances the spawn, so it lands at PRIORITY_DEFAULT: a
             # default-idle callback starves under CI's Xvfb.
             self.scheduler.idle_add(
