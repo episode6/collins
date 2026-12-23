@@ -32,7 +32,6 @@ Run it behind the headless wrapper, or a window opens on the user's screen.
 """
 
 import os
-import shutil
 import signal
 import sys
 import tempfile
@@ -250,6 +249,6 @@ def wait_idle() -> bool:
 
 GLib.timeout_add(250, stage)
 app.run([])
-shutil.rmtree(E2E, ignore_errors=True)
+e2e_service.clear_scratch(E2E)
 print(f"\n{PASSED} passed, {FAILED} failed")
 sys.exit(1 if FAILED or not PASSED else 0)
