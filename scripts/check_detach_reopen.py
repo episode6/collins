@@ -172,6 +172,7 @@ def steps():
         yield 100
         win = app.get_active_window()
     tab = win.start_background_session(%(trusted)r)
+    tab.feed_child_text("\x7f")  # used, or it is given no transcript
     for _ in range(100):
         if tab.takes_prompt() and tab.session_id:
             break

@@ -187,6 +187,7 @@ def stage() -> bool:
         return bail(win, "no tab to test against")
     state["win"] = win
     state["tab"] = tab
+    tab.feed_child_text("\x7f")  # used, or it is given no transcript
     state["tab_ref"] = weakref.ref(tab)
     tries = 0
     GLib.timeout_add(250, settle)

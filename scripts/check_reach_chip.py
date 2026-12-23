@@ -245,6 +245,7 @@ def started(win):
     """A session in the tab in front, at its box and with its id. What the
     window showed is put away, as a switch does."""
     tab = win.start_background_session(PROJECT)
+    tab.feed_child_text("\x7f")  # used, or it is given no transcript
     win.tab_view.set_selected_page(page_of(win, tab))
     yield from wait(lambda: tab.pty_id and tab.takes_prompt() and tab.session_id)
     return tab

@@ -311,6 +311,8 @@ def steps():
     plain = win.start_background_session(PLAIN)
     boxed = win.start_background_session(BOXED)
     check("two sessions started", plain is not None and boxed is not None)
+    plain.feed_child_text("\x7f")  # used, or it is given no transcript
+    boxed.feed_child_text("\x7f")  # used, or it is given no transcript
     for _ in range(150):
         if plain.takes_prompt() and boxed.takes_prompt() and plain.session_id and boxed.session_id:
             break

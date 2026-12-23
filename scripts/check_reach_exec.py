@@ -330,6 +330,7 @@ def steps():
     check(f"the socket is there ({len(path.encode())} bytes)", os.path.exists(path), path)
 
     origin = win.start_background_session(PLAIN)
+    origin.feed_child_text("\x7f")  # used, or it is given no transcript
     yield from wait(lambda: ready(origin) and origin.session_id)
     check("a session started", ready(origin) and bool(origin.session_id))
     shell = origin.open_panel_shell()
@@ -444,6 +445,7 @@ def steps():
         print(f"SKIP  the sandboxed session: no box can be built here: {reason}", flush=True)
     else:
         boxed = win.start_background_session(BOXED)
+        boxed.feed_child_text("\x7f")  # used, or it is given no transcript
         yield from wait(lambda: ready(boxed) and boxed.session_id)
         check("a sandboxed session started", ready(boxed) and boxed.sandboxed, boxed.sandboxed)
         offer(boxed, True)
