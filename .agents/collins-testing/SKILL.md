@@ -391,7 +391,9 @@ is lost, spawned the *installed* `collins-service` whenever the check's own was
 gone with the main loop still running: a watchdog's `_stop_all()` did it every
 time, and that service adopted the check's ptys, started a keeper for them and
 outlived the check. A refused start is a failed one to the manager: it retries
-on its backoff and finds the service the check starts next.
+on its backoff and finds the service the check starts next. Each refusal
+moves that backoff on (1, 2, 5, 10, 30 s), so stop and start the service
+without yielding to the main loop in between, or allow for the wait.
 
 **Two checks own the process boundary.** `check_service_survives_client.py`
 starts a session, SIGKILLs the app, starts a second app on the same service

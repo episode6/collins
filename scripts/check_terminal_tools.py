@@ -110,12 +110,29 @@ def found():
     return state["win"], state["caller"]
 
 
+def broken_links(widget) -> list:
+    """The parents of *widget*, up to the window, whose focus child is not
+    the way down to it: what Tab walks, and what a quiet open can leave
+    broken with the keyboard itself still in place."""
+    broken = []
+    while (parent := widget.get_parent()) is not None:
+        if parent.get_focus_child() is not widget:
+            broken.append(f"{type(parent).__name__} -> {type(widget).__name__}")
+        widget = parent
+    return broken
+
+
 def keyboard_stays(when: str) -> None:
     """The tools' promise: the keyboard is where the user had it. Read off
     the window's focus widget: `has_page_focus` below is always False in a
-    window that is not active, as behind a headless compositor."""
+    window that is not active, as behind a headless compositor. Asked right
+    after a run it guards only what moves the focus within the call; a queued
+    grab, and GTK's own move after a split, land by the next stage, which is
+    why each stage asks again."""
     held, focus = state["held"], state["win"].get_focus()
     check(f"the keyboard stays with the agent {when}", held is not None and focus is held, focus)
+    links = broken_links(held) if held is not None else ["nothing held it"]
+    check(f"...and Tab still starts from there {when}", links == [], links)
 
 
 def stage() -> bool:

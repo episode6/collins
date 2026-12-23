@@ -123,7 +123,9 @@ downloads of each version, see the
   new terminal took the keyboard from wherever you were typing: the agent,
   the composer or the sidebar's search. The next keys went to a shell, and
   Enter ran them. A hidden terminal brought back beside a docked page, and
-  one shown while a page was maximized, did the same.
+  one shown while a page was maximized, did the same. Tab and Shift+Tab start
+  from where you were typing too, then and when a maximized page goes back
+  to its tab row.
 
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started

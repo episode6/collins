@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 E2E = tempfile.mkdtemp(prefix="collins-newchat-")
 RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
@@ -157,9 +158,25 @@ def once(ready, then, at_least_ms: int, at_most_ms: int = 15_000) -> None:
     row goes about 2.6 s or about 4.4 s after the click."""
     clicked = GLib.get_monotonic_time()
 
+    raised: list[Exception] = []
+
+    def is_ready() -> bool:
+        # A predicate that raises is not ready yet, and not the end of this
+        # timer: PyGObject would drop it, and the check would sit in silence
+        # until the runner killed it. One still raising at the bound fails.
+        raised.clear()
+        try:
+            return bool(ready())
+        except Exception as error:
+            raised.append(error)
+            return False
+
     def look() -> bool:
-        if not ready() and GLib.get_monotonic_time() - clicked < at_most_ms * 1000:
+        if not is_ready() and GLib.get_monotonic_time() - clicked < at_most_ms * 1000:
             return GLib.SOURCE_CONTINUE
+        if raised:
+            traceback.print_exception(raised[0])
+            check(f"what {then.__name__} waits for could be asked", False, repr(raised[0]))
         then()
         return GLib.SOURCE_REMOVE
 

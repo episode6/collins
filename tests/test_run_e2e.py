@@ -55,7 +55,11 @@ def test_every_check_with_a_window_puts_the_github_card_away():
     it does wherever `gh` is missing or signed out (CI), takes the keyboard,
     and holds the main loop while software GL draws it. A check that builds an
     `App()` seeds it dismissed; check_welcome.py replaces `ghwelcome.
-    maybe_show` instead, its order being what it checks."""
+    maybe_show` instead, its order being what it checks.
+
+    A search of the text, no more: it does not see an `App(...)` built with
+    arguments, and the setting's name anywhere in the file, a comment
+    included, satisfies it."""
     missing = []
     for path in _all_checks():
         with open(path, encoding="utf-8") as fh:

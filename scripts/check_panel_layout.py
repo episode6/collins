@@ -675,10 +675,24 @@ def settle(ms: int = 400) -> None:
     loop.run()
 
 
+def broken_links(widget) -> list:
+    """The parents of *widget*, up to the window, whose focus child is not
+    the way down to it: what Tab walks, and what a quiet open can leave
+    broken with the keyboard itself still in place."""
+    broken = []
+    while (parent := widget.get_parent()) is not None:
+        if parent.get_focus_child() is not widget:
+            broken.append(f"{type(parent).__name__} -> {type(widget).__name__}")
+        widget = parent
+    return broken
+
+
 class Presented:
     """A dock in a window on screen, below a search entry with text in it."""
 
-    def __init__(self, home: str = "bottom", max_width: int = 0, width: int = 1600):
+    def __init__(
+        self, home: str = "bottom", max_width: int = 0, width: int = 1600, host: bool = False
+    ):
         self.agent = Gtk.TextView(hexpand=True, vexpand=True)
         self.dock = make_dock(home, self.agent)
         self.dock._strip_factory = self._strip
@@ -689,7 +703,17 @@ class Presented:
         self.win.set_child(None)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.append(self.search)
-        box.append(self.dock)
+        if host:
+            # As the session tab has it: a maximized page floats in an
+            # overlay above the dock, round the editor column too.
+            beside = Gtk.Box()
+            beside.append(self.dock)
+            beside.append(Gtk.Button(label="editor"))
+            overlay = Gtk.Overlay(child=beside)
+            self.dock.set_maximize_host(overlay)
+            box.append(overlay)
+        else:
+            box.append(self.dock)
         self.win.set_child(box)
         self.win.set_default_size(width, 900)
         self.win.present()
@@ -717,6 +741,13 @@ class Presented:
         settle(100)
         return self.win.get_focus()
 
+    def keeps(self, label: str, held) -> None:
+        """The keyboard is still in *held*, and Tab still starts there."""
+        focus = self.win.get_focus()
+        check(label, held is not None and focus is held, focus)
+        links = broken_links(held) if held is not None else ["nothing held it"]
+        check("...and Tab still starts from there", links == [], links)
+
     def with_a_page(self) -> FocusPage:
         page = FocusPage(1)
         self.dock.open_page(page)
@@ -739,7 +770,7 @@ def check_quiet_terminal() -> None:
     world.dock.show_panel_terminal(focus=False)
     settle()
     check("the first terminal is on screen", world.dock.panel_terminal_showing)
-    check("...and the search keeps the keyboard", world.win.get_focus() is held, world.win.get_focus())
+    world.keeps("...and the search keeps the keyboard", held)
     check(
         "...with its text not selected, for the next key to replace",
         world.search.get_selection_bounds() == (),
@@ -751,8 +782,7 @@ def check_quiet_terminal() -> None:
     held = world.hold(world.agent)
     world.dock.show_panel_terminal(focus=False)
     settle()
-    focus = world.win.get_focus()
-    check("the agent's terminal keeps it, split and all", focus is held, focus)
+    world.keeps("the agent's terminal keeps it, split and all", held)
     world.done()
 
     world = Presented()
@@ -776,7 +806,7 @@ def check_quiet_terminal() -> None:
     world.dock.show_panel_terminal(focus=False)
     settle()
     check("it comes back to its row", world.dock.panel_terminal_showing)
-    check("...and the agent keeps the keyboard", world.win.get_focus() is held, world.win.get_focus())
+    world.keeps("...and the agent keeps the keyboard", held)
     world.done()
 
     world = Presented()
@@ -788,8 +818,20 @@ def check_quiet_terminal() -> None:
     settle()
     check("a maximized page comes down for it", world.dock.maximized_page is None)
     check("...the terminal is on screen", world.dock.panel_terminal_showing)
-    check("...and the search keeps the keyboard", world.win.get_focus() is held, world.win.get_focus())
+    world.keeps("...and the search keeps the keyboard", held)
     world.done()
+
+    for focus in (True, False):
+        world = Presented(host=True)
+        page = world.with_a_page()
+        world.dock.maximize_page(world.dock._strip_of(page), page)
+        settle()
+        held = world.hold(page.text)
+        world.dock.restore_maximized(focus=focus)
+        settle()
+        check(f"a maximized page is put back, focus={focus}", page in world.dock.pages())
+        world.keeps("...with the keyboard it had", held)
+        world.done()
 
     world = Presented()
     world.hold(world.agent)
