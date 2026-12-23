@@ -2059,6 +2059,7 @@ def test_the_recreated_worktree_spawn_lands_at_default_priority(launch, tmp_path
     clock.advance(0)
     assert term.writes == ["claude --resume sid\n"]
     assert session.initial_command == "claude --resume sid"
+    assert host.launches == ["restarting"]  # the startup hold counts from here
 
 
 def test_a_worktree_that_cannot_be_put_back_falls_back_with_a_warning(
