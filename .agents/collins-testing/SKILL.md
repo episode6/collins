@@ -158,6 +158,12 @@ bash .agents/capture-screenshots/scripts/with-headless-display.sh \
 python3 scripts/run_e2e.py --list --shard 2/5       # …and its estimate; no display needed
 ```
 
+One check at a time, on one machine. Each brings a compositor, portals, a
+service and a window, and a user has 128 inotify instances for all of them
+(`fs.inotify.max_user_instances`): seven side by side reached it, and five
+failed on watches that were refused ("a watch of … was refused"), which looks
+like load and is not. For load, run the check alone with a busy loop per core.
+
 The uploads are isolated twice over. The wrapper exports one scratch
 `COLLINS_UPLOADS_DIR` for everything it runs (so a check run directly
 under it never touches `~/.local/share/collins/uploads`), and the runner
