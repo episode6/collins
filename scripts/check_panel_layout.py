@@ -12,8 +12,11 @@ what Ctrl+J shows and hides now that it is bound to one terminal rather
 than to a strip (`check_panel_terminal`). It ends on the same kind of check
 for `close_recent_page`, the walk out through the panel tabs Ctrl+W makes
 before it reaches the session tab. Last, on a window that is presented,
-where the keyboard is after a terminal or a page nobody asked for came on
-screen (`check_quiet_terminal`, `check_quiet_page`): GTK moves the focus of a widget that lost its
+where the keyboard is after a terminal nobody asked for came on screen
+(`check_quiet_terminal`), after a page came up over the one being typed in
+(`check_quiet_front`), after a shell ended (`check_shell_exits`), after a page
+opened by itself (`check_quiet_page`) and after everything that moves one
+(`check_moves`): GTK moves the focus of a widget that lost its
 parent with the next frame, so only a drawn window shows it.
 
 It ends on the saved records themselves (`saved_records`), in a real App on
@@ -111,11 +114,13 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
-from gi.repository import Adw, GLib, GObject, Gtk  # noqa: E402
+from e2e_focus import ORDERS, Told, broken_links, frames, landings  # noqa: E402
+from e2e_keys import XKeys  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
 Adw.init()
 
-from collins import panellayout  # noqa: E402
+from collins import paneldock, panellayout, panelstrip  # noqa: E402
 from collins.paneldock import PanelDock  # noqa: E402
 from collins.panelstrip import PanelStrip  # noqa: E402
 
@@ -158,9 +163,6 @@ class FakeShell(Gtk.Box):
 
     def grab_page_focus(self):
         pass
-
-    def has_page_focus(self):
-        return False
 
     def page_busy(self):
         return False
@@ -730,36 +732,36 @@ class FocusShell(FakeShell):
         super().__init__(number)
         self.text = Gtk.TextView(hexpand=True, vexpand=True)
         self.append(self.text)
+        # Somewhere else in the page, as a row of the attachments list is:
+        # not where `grab_page_focus` goes.
+        self.aside = Gtk.Button(label="aside")
+        self.append(self.aside)
+        self.told = [Told(self.text), Told(self.aside)]
 
     def grab_page_focus(self):
         self.text.grab_focus()
-
-    def has_page_focus(self):
-        # Of the window's focus, not has_focus(): that is False in a window
-        # that is not active, which behind a headless compositor is each one.
-        return self.get_root() is not None and self.get_root().get_focus() is self.text
 
 
 class FocusPage(FocusShell):
     page_kind = "page"
 
 
-def settle(ms: int = 400) -> None:
+def settle(ms: int = 400, landed: bool = True) -> None:
+    """Run for *ms*, and on until every idle queued by then has run: on a
+    loaded machine a frame can take that long, and a grab the user's own open
+    queued would land in the next step. Not with *landed* False, for the case
+    that holds the idles off."""
     loop = GLib.MainLoop()
-    GLib.timeout_add(ms, loop.quit)
+
+    def finish() -> bool:
+        if landed:
+            GLib.idle_add(loop.quit)
+        else:
+            loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    GLib.timeout_add(ms, finish)
     loop.run()
-
-
-def broken_links(widget) -> list:
-    """The parents of *widget*, up to the window, whose focus child is not
-    the way down to it: what Tab walks, and what a quiet open can leave
-    broken with the keyboard itself still in place."""
-    broken = []
-    while (parent := widget.get_parent()) is not None:
-        if parent.get_focus_child() is not widget:
-            broken.append(f"{type(parent).__name__} -> {type(widget).__name__}")
-        widget = parent
-    return broken
 
 
 class Presented:
@@ -774,6 +776,7 @@ class Presented:
         self.dock.set_focus_terminal(self.agent.grab_focus)
         self.dock.apply_settings({"terminal_max_width": max_width})
         self.search = Gtk.SearchEntry(text="abc")
+        self.told = [Told(self.agent), Told(self.search.get_delegate())]
         self.win = self.dock.get_root()
         self.win.set_child(None)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -792,7 +795,7 @@ class Presented:
         self.win.set_child(box)
         self.win.set_default_size(width, 900)
         self.win.present()
-        settle()
+        frames(self.win)  # laid out
 
     def _strip(self):
         def make_shell(sandboxed=False):
@@ -804,24 +807,40 @@ class Presented:
         strip.set_cwd_lookup(lambda: None)
         return strip
 
-    def hold(self, widget) -> object:
+    def hold(self, widget, landed: bool = True) -> object:
         """Put the keyboard in *widget* (None: nowhere) as a user has it, an
-        entry with its cursor at the end; returns the window's focus widget."""
+        entry with its cursor at the end; returns the window's focus widget.
+        A strip is no tab stop: it has it as a quiet front leaves it there."""
         if widget is None:
             self.win.set_focus(None)
+        elif isinstance(widget, PanelStrip):
+            Gtk.Root.set_focus(self.win, widget)
         else:
             widget.grab_focus()
         if widget is self.search:
             self.search.set_position(-1)
-        settle(100)
+        settle(100, landed)
         return self.win.get_focus()
 
     def keeps(self, label: str, held) -> None:
         """The keyboard is still in *held*, and Tab still starts there."""
         focus = self.win.get_focus()
         check(label, held is not None and focus is held, focus)
-        links = broken_links(held) if held is not None else ["nothing held it"]
+        links = broken_links(held)
         check("...and Tab still starts from there", links == [], links)
+        for told in self.told + [told for page in self.dock.pages() for told in page.told]:
+            if told.widget is held:
+                check("...and it has been told so where it is now", told.told)
+
+    def on_the_row(self, label: str, front) -> None:
+        """*front* came up over the page being typed in: it is on top of its
+        row, and the keyboard is on the row itself, in no page."""
+        strip = self.dock._strip_of(front)
+        focus = self.win.get_focus()
+        check(label, strip.selected_page_widget() is front, strip.selected_page_widget())
+        check("...with the keyboard on the row, in no page", focus is strip, focus)
+        links = broken_links(focus)
+        check("...and Tab starts from the row", links == [], links)
 
     def with_a_page(self) -> FocusPage:
         page = FocusPage(1)
@@ -913,7 +932,222 @@ def check_quiet_terminal() -> None:
     world.dock.show_panel_terminal(focus=True)
     settle()
     shell = world.dock.panel_terminal
-    check("the user's own Ctrl+J still lands in the shell", shell.has_page_focus(), world.win.get_focus())
+    focus = world.win.get_focus()
+    check("the user's own Ctrl+J still lands in the shell", focus is shell.text, focus)
+    world.done()
+
+
+def arrow_taken(strip) -> bool:
+    """Whether a key controller of *strip*'s own stops Up on its way from the
+    focus widget up to the window, which would move the focus on it."""
+    controllers = strip.observe_controllers()
+    return any(
+        controller.emit("key-pressed", Gdk.KEY_Up, 0, 0)
+        for controller in (controllers.get_item(i) for i in range(controllers.get_n_items()))
+        if isinstance(controller, Gtk.EventControllerKey)
+        and controller.get_propagation_phase() == Gtk.PropagationPhase.BUBBLE
+    )
+
+
+def check_parked_keys(world, strip, shells) -> None:
+    """Real keys at a window whose keyboard is on the row: on X11 only."""
+    keys = XKeys.open(world.win)
+    if keys is None:
+        print("  --  real keys at the row: not on this display (X11 only)")
+        return
+    seen = []
+    watch = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+    watch.connect("key-pressed", lambda _c, keyval, *_: bool(seen.append(keyval)))
+    world.win.add_controller(watch)
+    keys.focus()
+    settle(100)
+    typed = [Gdk.KEY_a, Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Return]
+    strayed = []
+    for key in typed:
+        keys.press(key)
+        settle(100)
+        if world.win.get_focus() is not strip:
+            strayed.append((Gdk.keyval_name(key), world.win.get_focus()))
+            Gtk.Root.set_focus(world.win, strip)
+    check("real keys reach the window", seen == typed, seen)
+    check("...and a letter, the arrows and Enter leave the keyboard on the row", strayed == [], strayed)
+    text = [shell.text.get_buffer().props.text for shell in shells]
+    check("...and type into no page", text == ["", ""], text)
+    # The same key from a page is the page's: what is pressed does type.
+    shells[1].text.grab_focus()
+    keys.press(Gdk.KEY_a)
+    settle(100)
+    text = shells[1].text.get_buffer().props.text
+    check("...where the user's own click has them typed", text == "a", text)
+    Gtk.Root.set_focus(world.win, strip)
+    world.win.remove_controller(watch)
+    keys.close()
+
+
+def check_quiet_front() -> None:
+    """A page fronted without being asked for over the one the user is
+    typing in: it is on top, and no page has the keyboard. Adw.TabView hands
+    it from the page going behind to the one coming forward by itself."""
+    print("quiet front, on screen:")
+
+    world = Presented()
+    dock = world.dock
+    dock.show_panel_terminal()
+    settle()
+    first = dock.panel_terminal
+    held = world.hold(first.text)
+    check("the user is typing in Terminal 1", held is first.text, held)
+    second = dock.open_shell_page()
+    dock.reveal_page(second, focus=False)
+    # Before any frame: a key already on its way finds no page either.
+    world.on_the_row("Terminal 2 comes up over it", second)
+    settle()
+    world.on_the_row("...and is still there a frame later", second)
+    strip = dock._strip_of(second)
+    check(
+        "an arrow, a shell's history to who still types, is taken there",
+        arrow_taken(strip),
+    )
+    check_parked_keys(world, strip, (first, second))
+    world.win.child_focus(Gtk.DirectionType.TAB_FORWARD)
+    focus = world.win.get_focus()
+    check("Tab goes to the row's tabs", focus is not None and focus.is_ancestor(strip.tab_bar), focus)
+    Gtk.Root.set_focus(world.win, strip)
+    world.win.child_focus(Gtk.DirectionType.TAB_BACKWARD)
+    focus = world.win.get_focus()
+    check("Shift+Tab goes back to the agent, before the row", focus is world.agent, focus)
+    check("...where the arrows are its own", not arrow_taken(strip))
+    Gtk.Root.set_focus(world.win, strip)
+    third = dock.open_shell_page()
+    dock.reveal_page(third, focus=False)
+    settle()
+    world.on_the_row("a third over the second leaves it there", third)
+    strip.select_widget(first)
+    settle()
+    world.keeps("the tab the user picks gets it", first.text)
+    dock.reveal_page(first, focus=False)
+    settle()
+    world.keeps("one already in front keeps it", first.text)
+    dock.reveal_page(second, focus=False)
+    dock.show_panel_terminal(focus=False)  # the bound one, first
+    settle()
+    world.on_the_row("the bound terminal shown again", first)
+    for shell in (second, third):
+        shell.emit("shell-exited")
+    settle()
+    world.on_the_row("the ones that came over it end, and it stays there", first)
+    dock.hide_panel_terminal()
+    settle()
+    world.keeps("hidden from there, the row gives it to the agent", world.agent)
+    world.done()
+
+    world = Presented(home="right", max_width=1200, width=1400)  # no width free: one tab row
+    dock = world.dock
+    page = world.with_a_page()
+    world.hold(page.text)
+    dock.show_panel_terminal(focus=False)
+    shell = dock.panel_terminal
+    check("a first terminal joins the row of the page", dock._strip_of(shell) is dock._strip_of(page))
+    world.on_the_row("...over the page", shell)
+    settle()
+    world.on_the_row("...a frame later too", shell)
+    dock.hide_panel_terminal()
+    settle()
+    check("...and is stowed out of it", dock._stowed is not None)
+    world.hold(page.text)
+    dock.show_panel_terminal(focus=False)
+    world.on_the_row("it comes back over the page", shell)
+    settle()
+    world.on_the_row("...a frame later too", shell)
+    dock._strip_of(page).select_widget(page)
+    settle()
+    world.keeps("the user goes back to the page", page.text)
+    other = FocusPage(2)
+    dock.open_page(other, focus=False)
+    world.on_the_row("a page opens over it", other)
+    settle()
+    world.on_the_row("...a frame later too", other)
+    world.done()
+
+    # Up over the tab, the page has the keyboard as it comes down into its
+    # row, and what brought it down is fronted over it.
+    world = Presented()
+    dock = world.dock
+    page = world.with_a_page()
+    dock.maximize_page(dock._strip_of(page), page)
+    settle()
+    world.hold(page.text)
+    other = FocusPage(2)
+    dock.open_page(other, focus=False)
+    settle()
+    check("a maximized page comes down for one", dock.maximized_page is None)
+    world.on_the_row("...which is in front of it", other)
+    world.done()
+
+
+def check_shell_exits() -> None:
+    """A shell that ends closes its tab, and Adw.TabView fronts the one
+    beside it: that one gets the keyboard from the shell that ended, and
+    from nowhere else."""
+    print("a shell exits, on screen:")
+    for where in ("search", "agent"):
+        world = Presented()
+        dock = world.dock
+        dock.show_panel_terminal()
+        settle()
+        first = dock.panel_terminal
+        second = dock.open_shell_page()
+        dock.reveal_page(second)
+        settle()
+        held = world.hold(getattr(world, where))
+        second.emit("shell-exited")
+        settle()
+        check("the tab beside it is in front", dock._strip_of(first).selected_page_widget() is first)
+        world.keeps(f"...and the {where} keeps the keyboard", held)
+        first.emit("shell-exited")
+        settle()
+        check("the last one takes its row with it", dock.strips() == [], dock.strips())
+        world.keeps(f"...and the {where} still has it", held)
+        world.done()
+
+    world = Presented()
+    dock = world.dock
+    dock.show_panel_terminal()
+    settle()
+    first = dock.panel_terminal
+    second = dock.open_shell_page()
+    dock.reveal_page(second)
+    settle()
+    world.hold(second.text)
+    second.emit("shell-exited")
+    settle()
+    world.keeps("the keyboard in the shell that ends goes to the tab beside it", first.text)
+    second = dock.open_shell_page()
+    dock.reveal_page(second)
+    settle()
+    dock.maximize_page(dock._strip_of(second), second)
+    settle()
+    held = world.hold(world.search)
+    second.emit("shell-exited")
+    settle()
+    check("a maximized one ends", dock.maximized_page is None and dock.shell_pages() == [first])
+    world.keeps("...and the search keeps the keyboard", held)
+    world.done()
+
+    # The row round a stowed terminal closes: the terminal is put back in it
+    # to be hidden with it, and is not to take the keyboard on the way.
+    world = Presented(home="right", max_width=1200, width=1400)
+    dock = world.dock
+    page = world.with_a_page()
+    dock.show_panel_terminal()
+    settle()
+    dock.hide_panel_terminal()
+    settle()
+    held = world.hold(world.search)
+    dock.close_page(page)
+    settle()
+    check("the row round a stowed terminal closes", dock._stowed is None and not dock.panel_terminal_showing)
+    world.keeps("...and the search keeps the keyboard", held)
     world.done()
 
 
@@ -926,17 +1160,20 @@ def check_quiet_page() -> None:
     under a frame clock that never goes quiet."""
     print("quiet page, on screen:")
 
-    def opened(world):
+    def opened(world, then=lambda: None):
         page = FocusPage(1)
         starve = GLib.idle_add(lambda: GLib.SOURCE_CONTINUE, priority=GLib.PRIORITY_DEFAULT_IDLE - 1)
         world.dock.open_page(page, focus=False)
-        settle()
+        then()
+        settle(landed=False)
         return page, starve
 
     for name in ("agent", "search"):
         world = Presented()
         held = world.hold(getattr(world, name))
-        page, starve = opened(world)
+        page, starve = opened(
+            world, lambda: world.keeps(f"a page opens by itself: the {name} keeps the keyboard", held)
+        )
         check("the page is up, split off the terminal", page in world.dock.pages() and len(world.dock.strips()) == 1)
         world.keeps(f"...and the {name} has the keyboard before any idle", held)
         GLib.source_remove(starve)
@@ -959,10 +1196,19 @@ def check_quiet_page() -> None:
     world = Presented()
     world.hold(world.agent)
     page, starve = opened(world)
-    held = world.hold(world.search)
+    held = world.hold(world.search, landed=False)
     GLib.source_remove(starve)
     settle()
     world.keeps("a keyboard the user moved meanwhile stays where they put it", held)
+    world.done()
+
+    world = Presented()
+    world.hold(world.agent)
+    page, starve = opened(world)
+    held = world.hold(page.text, landed=False)
+    GLib.source_remove(starve)
+    settle()
+    world.keeps("...in the page itself too", held)
     world.done()
 
     # What a VTE hands the keyboard to its input method on: the split realizes
@@ -996,6 +1242,16 @@ def check_quiet_page() -> None:
         world.done()
 
     world = Presented()
+    first = world.with_a_page()
+    world.hold(first.text)
+    second = GrabbyPage(2)
+    world.dock.open_page(second, focus=False)
+    world.on_the_row("...and to the row, over the page being typed in", second)
+    settle()
+    world.on_the_row("...a frame later too", second)
+    world.done()
+
+    world = Presented()
     gone = Gtk.TextView()
     world.search.get_parent().append(gone)
     settle(100)
@@ -1010,8 +1266,404 @@ def check_quiet_page() -> None:
     world = Presented()
     world.hold(world.agent)
     page = world.with_a_page()
-    check("a page the user opens still takes it", page.has_page_focus(), world.win.get_focus())
+    check("a page the user opens still takes it", world.win.get_focus() is page.text, world.win.get_focus())
     world.done()
+
+    world = Presented()
+    world.hold(world.search)
+    world.dock.open_page(FocusPage(1), focus=False)
+    world.agent.grab_focus()  # the user is elsewhere before the idle is due
+    settle()
+    world.keeps("a keyboard moved right after it stays where it went", world.agent)
+    world.done()
+
+    world = Presented()
+    dock = world.dock
+    held = world.hold(world.agent)
+    raised = None
+    try:
+        with dock.focus_held():
+            dock._split_leaf(dock._terminal, dock._new_strip(), "right")
+            raise LookupError("a page the record named")
+    except Exception as err:
+        raised = err
+    settle()
+    check("surgery that fails says why", isinstance(raised, LookupError), repr(raised))
+    world.keeps("...and the agent keeps the keyboard", held)
+    dock.strips()[0].new_shell(select=True, focus=False)
+    settle()
+    world.keeps("a shell fronted quietly as it is made leaves it too", held)
+    dock.strips()[0].new_shell(select=True, focus=False)
+    settle()
+    world.keeps("...and so does the one after it", held)
+    world.done()
+
+    world = Presented()
+    dock = world.dock
+    dock.show_panel_terminal()
+    settle()
+    held = world.hold(dock.panel_terminal.text)
+    dock.swap_home()
+    settle()
+    world.keeps("a terminal being typed in keeps the keyboard across a swap", held)
+    dock.hide_panel_terminal()
+    settle()
+    world.keeps("...and gives it to the agent when it is hidden", world.agent)
+    world.done()
+
+
+def check_lifted_links() -> None:
+    """A page lifted out of its row with the keyboard, and one put back into
+    a row that is gone: Tab starts where the keyboard is after both."""
+    print("lifted pages, on screen:")
+    world = Presented(host=True)
+    dock = world.dock
+    page = world.with_a_page()
+    for turn in range(4):
+        held = world.hold(page.text)
+        dock.maximize_page(dock._strip_of(page), page)
+        settle(150)
+        world.keeps(f"maximized with the keyboard, time {turn + 1}", held)
+        dock.restore_maximized()
+        settle(150)
+
+    # No strip left to go back to, as a collapse racing it would leave it.
+    held = world.hold(world.agent)
+    dock.maximize_page(dock._strip_of(page), page)
+    strip = dock._max.strip
+    dock._disarm_focus_trap()
+    settle(150)
+    dock._remove_leaf(strip)
+    settle(150)
+    world.hold(world.agent)
+    dock.restore_maximized(focus=False)
+    settle()
+    check("a page whose row is gone gets a new one", dock._strip_of(page) in dock.strips())
+    world.keeps("...and the agent keeps the keyboard", held)
+    world.done()
+
+    world = Presented(home="right", max_width=1200, width=1400)
+    dock = world.dock
+    page = world.with_a_page()
+    dock.show_panel_terminal()
+    settle()
+    dock.hide_panel_terminal()
+    settle()
+    dock._remove_leaf(dock._stowed.strip)
+    settle(150)
+    held = world.hold(world.agent)
+    dock.show_panel_terminal(focus=False)
+    settle()
+    check("a stowed terminal whose row is gone gets a new one", dock.panel_terminal_showing)
+    world.keeps("...and the agent keeps the keyboard", held)
+    world.done()
+
+
+def _do(world, action) -> None:
+    """*action*, with all it queued landed and drawn."""
+    with landings(world.win, "landing", paneldock, panelstrip):
+        action()
+
+
+def _page(world) -> FocusPage:
+    page = FocusPage(1)
+    _do(world, lambda: world.dock.open_page(page))
+    return page
+
+
+def _terminal(world):
+    _do(world, world.dock.show_panel_terminal)
+    return world.dock.panel_terminal
+
+
+def _second_terminal(world):
+    shell = world.dock.open_shell_page()
+    _do(world, lambda: world.dock.reveal_page(shell))
+    return shell
+
+
+def _split_off(world, shell) -> None:
+    _do(world, lambda: world.dock.split_page(world.dock._strip_of(shell), shell, "right"))
+
+
+# Each of these arranges a dock and returns (what is typed in, what the user
+# or the app then does, what has the keyboard after): the last None where it
+# is what had it before.
+
+
+def _swap(world):
+    return _terminal(world).text, world.dock.swap_home, None
+
+
+def _swap_from_the_agent(world):
+    _terminal(world)
+    return world.agent, world.dock.swap_home, None
+
+
+def _swap_into_a_row(world):
+    shell = _terminal(world)
+    _page(world)
+    return shell.text, world.dock.swap_home, None
+
+
+def _swap_gathers(world):
+    _terminal(world)
+    shell = _second_terminal(world)
+    _split_off(world, shell)
+    return shell.text, world.dock.swap_home, None
+
+
+def _swap_makes_a_home(world):
+    shell = FocusShell(1)
+    _do(world, lambda: world.dock.open_page(shell))
+    world.dock._home_position = "right"  # so that the swap is to an empty edge
+    return shell.text, world.dock.swap_home, None
+
+
+def _rehome_a_hidden_panel(world):
+    _terminal(world)
+    _do(world, world.dock.hide_panel_terminal)
+    return world.agent, lambda: world.dock.set_home_position("right"), None
+
+
+def _restore_a_layout(world):
+    pages = [{"kind": "shell", "hist": 0}]
+    strip = {"open": True, "home": True, "selected": 0, "pages": pages}
+    tree = {"split": "v", "size": 200, "managed": "b", "a": {"terminal": True}, "b": {"strip": strip}}
+    return world.agent, lambda: world.dock.restore_layout(tree, {}), None
+
+
+def _move(world):
+    shell, page, dock = _terminal(world), _page(world), world.dock
+    return page.text, lambda: dock.move_page(dock._strip_of(page), page, dock._strip_of(shell)), None
+
+
+def _split_its_row(world):
+    shell, dock = _terminal(world), world.dock
+    return shell.text, lambda: dock.split_page(dock._strip_of(shell), shell, "right"), None
+
+
+def _drop_at_the_agent(world):
+    shell, dock = _terminal(world), world.dock
+    move = lambda: dock.split_move(dock._strip_of(shell), shell, dock._terminal, "above")  # noqa: E731
+    return shell.text, move, None
+
+
+def _rotate(world):
+    page, dock = _page(world), world.dock
+    return page.text, lambda: dock.rotate_page(dock._strip_of(page), page), None
+
+
+def _rotate_into_a_row(world):
+    _terminal(world)
+    return _rotate(world)
+
+
+def _maximize(world):
+    page, dock = _page(world), world.dock
+    return page.text, lambda: dock.maximize_page(dock._strip_of(page), page), None
+
+
+def _restore_maximized(world):
+    typed_in, maximize, _then = _maximize(world)
+    _do(world, maximize)
+    return typed_in, world.dock.restore_maximized, None
+
+
+# With the keyboard on a row, where a tab the agent fronted over the one being
+# typed in left it, a move is no pick of that tab.
+
+
+def _cover(world, shell):
+    """A terminal comes up over *shell*, being typed in, in its row."""
+    strip = world.dock._strip_of(shell)
+    Gtk.Root.set_focus(world.win, shell.text)
+    _do(world, lambda: strip.new_shell(focus=False))
+    return strip
+
+
+def _swap_from_a_row(world):
+    return _cover(world, _terminal(world)), world.dock.swap_home, None
+
+
+def _swap_from_a_row_into_another(world):
+    row = _cover(world, _terminal(world))
+    return row, world.dock.swap_home, world.dock._strip_of(_page(world))
+
+
+def _swap_gathers_from_a_row(world):
+    home = world.dock._strip_of(_terminal(world))
+    shell = _second_terminal(world)
+    _split_off(world, shell)
+    return _cover(world, shell), world.dock.swap_home, home
+
+
+def _swap_over_the_page(world):
+    _terminal(world)
+    page = _page(world)
+    return page.text, world.dock.swap_home, world.dock._strip_of(page)
+
+
+def _swap_gathers_over_the_terminal(world):
+    shell = _terminal(world)
+    _split_off(world, _second_terminal(world))
+    return shell.text, world.dock.swap_home, world.dock._strip_of(shell)
+
+
+def _swap_gathers_two(world):
+    home = world.dock._strip_of(_terminal(world))
+    shell = _second_terminal(world)
+    _split_off(world, shell)
+    _cover(world, shell)
+    _do(world, lambda: world.dock.reveal_page(shell))  # the first of its row, in front
+    return shell.text, world.dock.swap_home, home
+
+
+def _swap_into_a_row_from_the_agent(world):
+    _swap_into_a_row(world)
+    return world.agent, world.dock.swap_home, None
+
+
+def _swap_gathers_from_the_agent(world):
+    _swap_gathers(world)
+    return world.agent, world.dock.swap_home, None
+
+
+# With it in a page, at a place that is not the page's first choice, it stays
+# at that place.
+
+
+def _aside(arrange):
+    def aside(world):
+        typed_in, move, after = arrange(world)
+        page = next(page for page in world.dock.pages() if page.text is typed_in)
+        return page.aside, move, after
+
+    return aside
+
+
+def _swap_two_into_a_row(world):
+    shell = _terminal(world)
+    _second_terminal(world)
+    _do(world, lambda: world.dock.reveal_page(shell))
+    return _swap_into_a_row(world)
+
+
+def _split_from_two(world):
+    _terminal(world)
+    shell, dock = _second_terminal(world), world.dock
+    return shell.text, lambda: dock.split_page(dock._strip_of(shell), shell, "right"), None
+
+
+def _close_the_last(world):
+    page = _page(world)
+    return page.text, lambda: world.dock.close_page(page), world.agent
+
+
+def _close_a_row(world):
+    _terminal(world)
+    return _close_the_last(world)
+
+
+def _last_shell_exits(world):
+    shell = _terminal(world)
+    return shell.text, lambda: shell.emit("shell-exited"), world.agent
+
+
+def _refill(world, focus: bool):
+    """The last page of a row closes, and another opens in the row before its
+    collapse has landed."""
+    page, new, dock = _page(world), FocusPage(2), world.dock
+    strip = dock._strip_of(page)
+
+    def refill() -> None:
+        dock.close_page(page)
+        dock.open_page(new, focus=focus)
+        assert dock._strip_of(new) is strip, "the page opened in another row"
+
+    return page.text, refill, new.text if focus else world.agent
+
+
+def _refill_quietly(world):
+    return _refill(world, False)
+
+
+def _refill_by_the_user(world):
+    return _refill(world, True)
+
+
+def _exit_refilled(world):
+    shell = _terminal(world)
+    strip = world.dock._strip_of(shell)
+
+    def refill() -> None:
+        shell.emit("shell-exited")
+        strip.new_shell(focus=False)
+
+    return shell.text, refill, world.agent
+
+
+MOVES = {
+    "a swap": _swap,
+    "a swap, typing at the agent": _swap_from_the_agent,
+    "a swap into another row": _swap_into_a_row,
+    "a swap that gathers the terminal": _swap_gathers,
+    "a swap that makes the panel": _swap_makes_a_home,
+    "re-homing a hidden panel": _rehome_a_hidden_panel,
+    "a layout coming back": _restore_a_layout,
+    "a move to another row": _move,
+    "splitting its row": _split_its_row,
+    "a drop above the agent": _drop_at_the_agent,
+    "a rotation": _rotate,
+    "a rotation into a row": _rotate_into_a_row,
+    "maximizing": _maximize,
+    "restoring a maximized page": _restore_maximized,
+    "closing the last page": _close_the_last,
+    "closing a row beside another": _close_a_row,
+    "the only terminal exiting": _last_shell_exits,
+    "a swap, waiting on the row": _swap_from_a_row,
+    "a swap into another row, waiting on the row": _swap_from_a_row_into_another,
+    "a gathering swap, waiting on the row": _swap_gathers_from_a_row,
+    "a swap over the page": _swap_over_the_page,
+    "a gathering swap over the terminal": _swap_gathers_over_the_terminal,
+    "a swap that gathers two, one over the other": _swap_gathers_two,
+    "a swap into another row, typing at the agent": _swap_into_a_row_from_the_agent,
+    "a gathering swap, typing at the agent": _swap_gathers_from_the_agent,
+    "a swap, aside in the page": _aside(_swap),
+    "a swap into another row, aside in the page": _aside(_swap_two_into_a_row),
+    "a gathering swap, aside in the page": _aside(_swap_gathers),
+    "a move to another row, aside in the page": _aside(_move),
+    "splitting a row of two, aside in the page": _aside(_split_from_two),
+    "a rotation, aside in the page": _aside(_rotate),
+    "maximizing, aside in the page": _aside(_maximize),
+    "restoring a maximized page, aside in it": _aside(_restore_maximized),
+    "another page opening as the last one closes": _refill_quietly,
+    "the user opening one as the last one closes": _refill_by_the_user,
+    "a terminal opening as the only one exits": _exit_refilled,
+}
+
+
+def check_moves() -> None:
+    """Everything that takes the page or terminal being typed in out of its
+    place and puts it in another, in both orders: what the dock queues behind
+    it before the next frame, and after (see e2e_focus)."""
+    print("moves, on screen:")
+    for first in ORDERS:
+        for label, arrange in MOVES.items():
+            world = Presented()
+            typed_in, move, after = arrange(world)
+            held = world.hold(typed_in)
+            check(f"before {label}, the keyboard is there", held is typed_in, held)
+            with landings(world.win, first, paneldock, panelstrip) as between:
+                move()
+            if after is None:
+                check(
+                    f"{label}: no frame finds it elsewhere",
+                    all(focus is held for focus in between),
+                    between,
+                )
+            world.keeps(f"{label}, {first} first: the keyboard is where it should be", after or held)
+            world.done()
 
 
 def watchdog() -> None:
@@ -1298,7 +1950,11 @@ def main() -> int:
     check_panel_terminal()
     check_close_recent()
     check_quiet_terminal()
+    check_quiet_front()
+    check_shell_exits()
     check_quiet_page()
+    check_lifted_links()
+    check_moves()
     check_saved_records()
 
     print(f"\n{PASSED} passed, {FAILED} failed")

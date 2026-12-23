@@ -155,7 +155,7 @@ CHECK_SECONDS = {
     # about as long on the boxes and the live grant. (The refresh script
     # rewrites the table and drops this: put it back by hand.)
     "check_sandbox_launch.py": 1.0,
-    "check_panel_layout.py": 28.0,  # measured locally
+    "check_panel_layout.py": 78.0,  # measured locally
     "check_composer_spelling_optional.py": 0.5,
     "check_tab_drag.py": 0.5,
 }

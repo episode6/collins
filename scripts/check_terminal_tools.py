@@ -8,7 +8,8 @@ The claims that matter are exactly the ones the GTK-free unit tests
 with no panel opens one and the command actually executes in it, that a read
 comes back with what the shell really printed, that a busy shell is refused
 while an idle one is reused, that "all busy" opens a second tab — and that
-none of it ever hands a panel shell the keyboard.
+none of it ever hands a panel shell the keyboard, not even over the
+terminal the user is typing in.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \
         python3 scripts/check_terminal_tools.py
@@ -75,6 +76,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
+from e2e_focus import broken_links  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
 from collins import i18n, trust  # noqa: E402
@@ -110,29 +112,27 @@ def found():
     return state["win"], state["caller"]
 
 
-def broken_links(widget) -> list:
-    """The parents of *widget*, up to the window, whose focus child is not
-    the way down to it: what Tab walks, and what a quiet open can leave
-    broken with the keyboard itself still in place."""
-    broken = []
-    while (parent := widget.get_parent()) is not None:
-        if parent.get_focus_child() is not widget:
-            broken.append(f"{type(parent).__name__} -> {type(widget).__name__}")
-        widget = parent
-    return broken
-
-
 def keyboard_stays(when: str) -> None:
     """The tools' promise: the keyboard is where the user had it. Read off
-    the window's focus widget: `has_page_focus` below is always False in a
-    window that is not active, as behind a headless compositor. Asked right
-    after a run it guards only what moves the focus within the call; a queued
+    the window's focus widget (see e2e_focus). Asked right after a run it
+    guards only what moves the focus within the call; a queued
     grab, and GTK's own move after a split, land by the next stage, which is
     why each stage asks again."""
     held, focus = state["held"], state["win"].get_focus()
     check(f"the keyboard stays with the agent {when}", held is not None and focus is held, focus)
-    links = broken_links(held) if held is not None else ["nothing held it"]
+    links = broken_links(held)
     check(f"...and Tab still starts from there {when}", links == [], links)
+
+
+def nobody_has_it(front, when: str) -> None:
+    """*front* came up over the terminal the user was typing in: it is on
+    top, and the keyboard is on the tab row, in no page, for no key to land
+    in a shell the user never opened (PanelStrip._selecting)."""
+    strip = state["caller"]._dock._strip_of(front)
+    focus = state["win"].get_focus()
+    check(f"Terminal {front.number} is in front {when}", strip.selected_page_widget() is front)
+    check(f"...with the keyboard in no terminal {when}", focus is strip, focus)
+    check(f"...and Tab starting at its row {when}", broken_links(focus) == [], broken_links(focus))
 
 
 def stage() -> bool:
@@ -190,7 +190,7 @@ def first_read() -> bool:
         == (False, "No terminal numbered 9 — open: 1"),
     )
     shells = state["caller"].panel_shells()
-    check("the revealed shell never took the keyboard", not shells[0].has_page_focus())
+    check("one terminal is open", len(shells) == 1, shells)
     keyboard_stays("with Terminal 1 on screen")
     got = app.tool_client.run_in_terminal(found(), {"command": "sleep 60", "terminal": 1})
     keyboard_stays("as Terminal 1 is reused")
@@ -212,8 +212,13 @@ def second_run() -> bool:
         ),
         got,
     )
+    # The user goes to type in the busy terminal, and the agent opens another.
+    first = state["caller"].panel_shells()[0]
+    first.grab_page_focus()
+    check("the user is typing in Terminal 1", state["win"].get_focus() is first.terminal, state["win"].get_focus())
     got = app.tool_client.run_in_terminal(found(), {"command": "echo second-terminal"})
-    keyboard_stays("as Terminal 2 opens")
+    # At once: a key pressed in the same frame has nowhere to go either.
+    nobody_has_it(state["caller"].panel_shells()[-1], "as it opens")
     check("all-busy opens a second tab", got == (True, "Running in new Terminal 2."), got)
     GLib.timeout_add(4000, verify)
     return GLib.SOURCE_REMOVE
@@ -227,12 +232,8 @@ def verify() -> bool:
     ok, text = app.tool_client.read_terminal(found(), {"terminal": 2, "lines": 5})
     check("a single-terminal read filters", ok and "Terminal 1" not in text, text)
     check("…to the terminal asked for", "── Terminal 2 (idle) ──" in text, text)
-    for shell in state["caller"].panel_shells():
-        check(
-            f"Terminal {shell.number} never holds the keyboard",
-            not shell.has_page_focus(),
-        )
-    keyboard_stays("with Terminal 2 on screen")
+    nobody_has_it(state["caller"].panel_shells()[-1], "with its command run")
+    state["caller"].grab_terminal_focus()  # and the user is back with the agent
 
     # A shell that exits (typing `exit`, as a user would) is reset and
     # announced, and the next show spawns a fresh one.
@@ -256,11 +257,8 @@ def after_exit() -> bool:
         "the strip closed the dead page",
         all(sh is not shell2 for sh in state["caller"].panel_shells()),
     )
-    # Known, and not this tool's opening of a terminal: a shell that exits
-    # closes its tab, Adw.TabView selects the one beside it, and that shell
-    # takes the keyboard (PanelStrip._on_selected). So the agent is given it
-    # back here for the last run to be judged by.
-    state["caller"].grab_terminal_focus()
+    # Its tab closed and the one beside it came forward, without the keyboard.
+    keyboard_stays("across Terminal 2's exit")
     got = app.tool_client.run_in_terminal(found(), {"command": "echo after-exit"})
     keyboard_stays("as a fresh shell opens")
     check("a later run opens a fresh shell", got[0] and got[1].startswith("Running in new"), got)

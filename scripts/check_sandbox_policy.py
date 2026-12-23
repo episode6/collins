@@ -228,6 +228,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
+from e2e_focus import broken_links  # noqa: E402
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from collins import (  # noqa: E402
@@ -446,6 +447,9 @@ def launched() -> bool:
         got == (True, "No sandboxed shells are open in this session."),
         got,
     )
+    caller.grab_terminal_focus()  # as a user has it who is talking to the agent
+    state["held"] = state["win"].get_focus()
+    check("the agent's terminal has the keyboard", state["held"] is caller.terminal, state["held"])
     got = app.tool_client.run_in_terminal(found(), {"command": "echo boxed-here"}, True)
     check("run from the box opens a sandboxed shell", got == (True, "Running in new Sandboxed shell 1."), got)
     shells = caller.panel_shells()
@@ -453,7 +457,7 @@ def launched() -> bool:
     if shells:
         check("…titled as one", shells[0].page_title() == "Sandboxed shell 1", shells[0].page_title())
         check("…wearing the shield", shells[0].page_icon() == "sandbox-shield-symbolic")
-        check("…and never focused", not shells[0].has_page_focus())
+        keyboard_stays("as it opens")
         saved = {"kind": "shell", "hist": shells[0].hist, "sandboxed": True}
         check("…saved as one", shells[0].page_state() == saved, shells[0].page_state())
     check("Ctrl+J is not bound to the sandboxed shell", caller._dock.panel_terminal is None)
@@ -465,8 +469,16 @@ def launched() -> bool:
     return GLib.SOURCE_REMOVE
 
 
+def keyboard_stays(when: str) -> None:
+    """The agent's terminal still has it, by the window's word (e2e_focus)."""
+    held, focus = state["held"], state["win"].get_focus()
+    check(f"…the keyboard stays with the agent {when}", focus is held, focus)
+    check(f"…and Tab still starts from there {when}", broken_links(held) == [], broken_links(held))
+
+
 def shells_up() -> bool:
     caller = state["caller"]
+    keyboard_stays("with both shells on screen")
     seen = launches()
     check("the sandboxed shell went through the launcher", len(seen) == 2, len(seen))
     boxed = next((s for s in caller.panel_shells() if s.sandboxed), None)

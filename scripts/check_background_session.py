@@ -57,7 +57,12 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 # The child under test: report the winsize this pty gave us, then hold the
 # terminal open the way a real CLI would. `stty size` prints "rows cols".
 with open(SHIM, "w", encoding="utf-8") as fh:
-    fh.write('#!/bin/bash\necho "CHILD_SIZE=$(stty size)"\nsleep infinity\n')
+    # The service's `claude agents` probe is answered and gone, or it would be
+    # left running by a check that dies before it can stop anything.
+    fh.write(
+        '#!/bin/bash\n[ "$1" = agents ] && { echo "[]"; exit 0; }\n'
+        'echo "CHILD_SIZE=$(stty size)"\nsleep infinity\n'
+    )
 os.chmod(SHIM, 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 

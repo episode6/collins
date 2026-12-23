@@ -199,6 +199,7 @@ while True:
     gi.require_version("Adw", "1")
     gi.require_version("Vte", "3.91")
     import e2e_service
+    from e2e_focus import broken_links
     from gi.repository import Gio, GLib, Gtk
 
     from collins import apilink, blobcache, checkouts, claudemodels, gitinfo, i18n, modelcatalog
@@ -711,6 +712,7 @@ while True:
             check("…with a real shell", shell is not None and wait_until(shell._has_pty, 10.0))
             check("the agent's tab is still attached", wait_until(lambda: tab.takes_prompt(), 15.0))
             check("the keyboard stayed where it was", win.get_focus() is focused, win.get_focus())
+            check("…and Tab still starts from there", broken_links(focused) == [], broken_links(focused))
         elif family == "files-back":
             check("the saved editor state is a view", tab._editor_record is not None, tab._editor_record)
             e2e_service.stop_service(service)

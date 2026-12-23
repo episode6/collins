@@ -36,7 +36,7 @@ levels); it keeps its own end slot on the tab.
 - `panelstrip.PanelStrip`: a strip of pages implementing the duck-typed
   protocol — `page_kind` (class attr: `shell`, `pr`, `composer`,
   `attachments`, `git`), `page_title()`, `page_icon()`, `grab_page_focus()`,
-  `has_page_focus()`, `page_busy()` (busy → the X confirms), `apply_settings(
+  `page_busy()` (busy → the X confirms), `apply_settings(
   dict)`, optional `page_closed()` (a real close, not a transfer — last chance
   to rescue state) and `holds_escape()` (keep Escape from the maximize
   restore). Pages may emit `bell` and `shell-exited`; the strip wires those on
@@ -118,50 +118,120 @@ bounces focus that lands under it, and a CAPTURE-phase bare Escape restores
 unless `holds_escape()` (a shell with a running command) says no
 (`panelkeys.escape_restores`, GTK-free).
 
-**Quiet opens need two fixes.** One is the strip's one-shot `_quiet_focus`,
-which keeps a selection from queueing `grab_page_focus`. It has to be up
-round every call that can select, and `Adw.TabView` selects by itself: the
-first page appended to an empty view, whatever `select` says, and any page
-transferred in. So `add_page` holds it round `append`, and a page that was
-lifted out (stowed, maximized) comes back through `PanelStrip.take_page(...,
-focus=)`, never a bare `transfer_page`. The other is the unparenting: the
-terminal re-placed under a new paned, or a lifted page that holds the
-keyboard transferred back, makes GTK move the focus after the next frame.
-`_hold_focus(root, keep)` answers it, right after the surgery, before
-anything else can take the keyboard: with `Gtk.Root.set_focus`, not
-`grab_focus()`, nor `Gtk.Window`'s `set_focus`, which select an entry's text
-so that the next key replaces it. **Setting the focus it already has is not
-enough** for a widget that was unparented: no focus moves, so nobody points
-the new parents at their child, and Tab, which walks those links down from
-the window, starts from the wrong end (Shift+Tab out of the composer went
-into the shell just opened, and the next letter with it); and a VTE that was
-realized again has a new input method context that never hears `focus_in`.
-So the focus goes to None and back, inside the call, and GTK sets the links
-up to the window. A widget that was *not* unparented (every link in place)
-is spared that, since it would interrupt an input method composing there.
+**What opens by itself never moves the keyboard.** Three things would, and
+each has its one answer.
 
-`open_page(focus=False)` holds it the same way, right after its split. It
-used to put it back from a default idle, which a busy frame clock starves:
-the keys went to the new divider until it ran (CI on `main`, 2026-12-23,
-`check_tabless_prs.py`). The idle that is left, `_quiet_focus`, only takes
-the keyboard back *out of* the page that opened.
+*A selection.* `PanelStrip._selecting(focus, fronted)` goes round every call
+that can change the selected tab. `Adw.TabView` selects by itself: the first
+page appended to an empty view, whatever `select` says, any page transferred
+in (a stowed or maximized page comes back through `take_page(..., focus=)`,
+never a bare `transfer_page`), and the neighbour of a page that closes. Quiet,
+it keeps `_on_selected`'s queued grab down with the one-shot `_quiet_focus`.
 
-Known, not yet done: a page that opens quietly into a tab row that holds the
-keyboard still takes it (Adw selects it at once), and gives it back from the
-idle to a page now hidden behind it; `reveal_page(focus=False)` and
-`show_panel_terminal(focus=False)` joining such a row leave it in the shell;
-a page that closes while another has
-the keyboard, a shell exiting by itself say, hands it to the tab Adw selects
-next to it, through `_on_selected`; and after a quiet open the
-`:focus-within` flag may sit on the wrong paned (styling only).
+*Adw's own hand-over.* A page that holds the keyboard as it goes behind gives
+it to the one coming forward, inside the selection. So a quiet front over the
+page being typed in parks the keyboard first, on **the strip itself**
+(`Gtk.Root.set_focus(root, strip)`; the strip is not focusable and is no tab
+stop otherwise): the tab is fronted, and keys go nowhere until the person
+clicks or moves the focus (the user's ruling of 2026-12-22: "bring it to the
+front without the keyboard"), also once the covering tab has gone and theirs
+is in front again (their ruling of 2026-12-23). From there Tab goes to the row's tab (Left and
+Right pick a neighbour, a person's own pick, which gets the keyboard), and
+Shift+Tab to what precedes the strip (`do_focus`: a `Gtk.Box` would send it
+into its last child, the fronted page). `_on_key` swallows the arrows, on
+which `Gtk.Window` moves the focus: to someone still typing at a shell they
+are its history. `has_page_focus` counts the strip as its pages, so hiding or
+moving it finds the keyboard a new home; it asks the window (`holds_focus`)
+and not the pages, which report nothing. Not `set_focus(None)`: arrows and
+Tab would start the window over. `holds_focus(widget)` is the question to ask
+("is it in there", by the window's word).
+
+*Surgery.* The terminal re-placed under a new paned, or promoted as a strip
+collapses, or a lifted page that holds the keyboard transferred, makes GTK
+move the focus after the next frame. `with dock.focus_held():` round the
+surgery answers it, at every site: the splits of `open_page`,
+`_open_panel_terminal` and `_unstow`'s fallback, `maximize_page`,
+`restore_maximized`, `_collapse_strip`, `swap_home`, `set_home_position`,
+`move_page` and `split_move` (so rotations, *Move to* and drops),
+`restore_layout`, and the tab's `_restore_saved_records` and the four that
+move a live view between the overlay and a page (`dock_composer`,
+`undock_composer`, `dock_attachments`, `undock_attachments`). **A grab queued
+behind the surgery does not stand in for it**: which of the grab and GTK's
+move comes first is the machine's to say. Grab first, the widget has the
+focus already and no link is set; frame first, the keys typed until the grab
+go to a `Gtk.Paned`. **Nor may one be left inside a hold**: it moves the
+keyboard the hold has just kept, off the row into a tab nobody picked, or
+within a page to its first choice (the newest attachment, not the one the
+person is on). `_on_selected` queues one for every tab a transfer fronts, so
+`transfer_to` and `select_widget` in there get `focus=False` too. Two helpers
+do it. `_carrying(widget)` is for the person's move of one tab (`move_page`,
+`split_move`, `maximize_page`, `restore_maximized`): it grabs only if the
+keyboard was not in the page already, and else keeps it at the very spot.
+`_hold_through_swap` is `swap_home`'s, which picks no tab: the keyboard ends
+where it was, or on the row if what held it is now behind another tab.
+`focus_held` ends in `_hold_focus(root, keep)`, right after the surgery,
+before anything else can take the keyboard and never from an idle: a busy
+frame clock starves those, and the keys went to the new divider until it ran
+(CI on `main`, 2026-12-23, `check_tabless_prs.py`). It sets the focus with
+`Gtk.Root.set_focus`, which withdraws GTK's move; not `grab_focus()`, nor
+`Gtk.Window`'s `set_focus`, which select an entry's text so that the next key
+replaces it. **Setting the focus it already has is not enough** for a widget
+that was unparented: no focus moves, so nobody points the new parents at
+their child, and Tab, which walks those links down from the window, starts
+from the wrong end (Shift+Tab out of the composer went into the shell just
+opened, and the next letter with it); and a VTE that was realized again has a
+new input method context that never hears `focus_in`, so composing Chinese or
+Japanese at the agent stays off. A grab of the widget that already has the
+focus is the same no-op, so a `focus=True` path that lifts the page being
+typed in needs the hold too (`maximize_page`). So the focus goes to None and
+back, inside the call, and GTK sets the links up to the window itself, the
+overlay the maximize pane floats in included. Never set links by hand: that
+mends Tab and leaves the input method out. A widget with every link in place
+was *not* unparented and is spared the trip, which would interrupt an input
+method composing there; so holds may nest. The trip fires
+`notify::focus-widget` twice: a listener has to take a None (the maximize
+trap does nothing on it).
+
+*A page that takes the keyboard by itself* as it comes on screen is answered
+last, at the end of `open_page(focus=False)`: `_take_back` moves the keyboard
+*out of* the page that opened, and from nowhere else, to where the open found
+it (nowhere included, or the row if that is behind the new tab). At once too:
+from an idle it would undo the click of a person who went into the page.
+
+A shell that ends closes its tab through `PanelStrip.close_exited`: the
+neighbour gets the keyboard from the shell that ended and from nowhere else.
+A person's X, chord or menu close is not quiet, and hands it over as ever.
+
+Known: a row or pane that stands on empty after the page being typed in left
+it (a page maximized, or put back) keeps its `:focus-within` flag: the page
+took the focus along (styling only; nothing here is styled by it). Stowing the
+terminal out of a shared row while it has the keyboard gives it to the row's
+next page, not to the agent (`_on_selected`'s grab runs after
+`hide_panel_terminal`'s). A queued grab does not ask whether its page is still
+on screen: Ctrl+J pressed twice before the main loop is idle leaves the
+keyboard in the hidden terminal, and a page the user opened just before a
+quiet front over it can take it back from the row while hidden.
+
+A page that closes with the keyboard in it is still the window's focus widget,
+out of the tree, until the next frame. `_on_strip_empty` withdraws GTK's move
+then, and `_collapse_strip` reads "not in this window" as "it was in here", so
+the last page of a row closing gives the keyboard to the agent in either
+order. That is the one place a widget that has left the window is set as the
+focus again, and only because the collapse owes the keyboard a home;
+`_hold_focus` refuses one, which would otherwise be held on to for good. Also
+when it has nothing to collapse, another page having opened in the strip
+meanwhile: whoever withdraws GTK's move owes the keyboard a home on every way
+out.
 
 Any unasked-for open (auto-opened PR page, attachments docking itself,
 `run_in_terminal`) must go through `focus=False` on both the fresh-page and
 already-open (`reveal_page`) branches. Don't reinvent a `quiet` flag. Only a
-presented window shows any of this: `check_panel_layout.py`'s
-`check_quiet_terminal` and `check_quiet_page`, and `check_terminal_tools.py`
-in the app. Assert the
-window's `get_focus()` *and* the links (`broken_links` in both); never
+presented window shows any of this: `check_panel_layout.py` from
+`check_quiet_terminal` on, and `check_terminal_tools.py` in the app. Assert
+the window's `get_focus()`, the links (`broken_links`, in
+`scripts/e2e_focus.py`) *and* that the widget heard of the keyboard since it
+was last realized (`Told` there), in both orders of landing and frame
+(`landings` there; `check_moves` is a table of every move); never
 `has_focus()`, which is False in a window that is not active.
 
 **Schedule unbidden surgery a beat out.** Opening a page from the idle inside
@@ -311,9 +381,9 @@ its record until the tab is reopened. A hello that loses a family closes nothing
 
 ## Footguns
 
-- `PanelTerminal.has_page_focus` is a bare `terminal.has_focus()`, which is
-  False under a headless compositor; probes of the focus tier must monkeypatch
-  it to a `root.get_focus()` ancestry test (as `PrViewPage` does).
+- Whether a page holds the keyboard is asked of the window
+  (`panelstrip.holds_focus`, `PanelStrip.has_page_focus`), never of the page:
+  a widget's `has_focus()` is False in a window that is not active.
 - The rotate shortcut resolves its target by focus, then the `page-touched`
   record (`_recent_page`); the button knows its strip, the keystroke doesn't.
 - `panel_tab_drag_handles` rides private `AdwTab` internals; the drag source

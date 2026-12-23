@@ -1674,9 +1674,6 @@ class PanelTerminal(Gtk.Box):
     def grab_page_focus(self) -> None:
         self.terminal.grab_focus()
 
-    def has_page_focus(self) -> bool:
-        return self.terminal.has_focus()
-
     def page_busy(self) -> bool:
         return self.has_running_command()
 
@@ -4558,15 +4555,16 @@ class TerminalTab(Gtk.Box):
         # A reveal still in flight is called off rather than left to fire at
         # a revealer this is about to empty (see open_attachments).
         self._attachments_opening = False
-        revealer.set_reveal_child(False)
-        revealer.set_visible(False)
-        revealer.set_child(None)
-        view.set_docked(True)
-        self._attachments_page = attachpanel.AttachmentsPage(
-            view, on_closed=self._on_attachments_page_closed
-        )
-        self._sync_attachments_handle()
-        self._dock.open_page(self._attachments_page, side="right", focus=focus)
+        with self._dock.focus_held():  # the view can have the keyboard as it goes
+            revealer.set_reveal_child(False)
+            revealer.set_visible(False)
+            revealer.set_child(None)
+            view.set_docked(True)
+            self._attachments_page = attachpanel.AttachmentsPage(
+                view, on_closed=self._on_attachments_page_closed
+            )
+            self._sync_attachments_handle()
+            self._dock.open_page(self._attachments_page, side="right", focus=focus)
 
     def undock_attachments(self) -> None:
         """Raise the docked panel back over the terminal (the chrome's float
@@ -4578,12 +4576,13 @@ class TerminalTab(Gtk.Box):
             return
         self._attachments_page = None
         self._sync_attachments_handle()
-        view = page.take_view()
-        view.set_docked(False)
         revealer = self._attachments_revealer
-        revealer.set_child(view)
-        self._dock.close_page(page)
-        revealer.set_visible(True)
+        with self._dock.focus_held():
+            view = page.take_view()
+            view.set_docked(False)
+            revealer.set_child(view)
+            self._dock.close_page(page)
+            revealer.set_visible(True)
 
         def reveal() -> bool:
             revealer.set_reveal_child(True)
@@ -5373,13 +5372,14 @@ class TerminalTab(Gtk.Box):
         composer = self._ensure_composer()
         self._restore_stashed_draft(composer)
         revealer = self._composer_revealer
-        revealer.set_reveal_child(False)
-        revealer.set_visible(False)
-        revealer.set_child(None)
-        composer.set_docked(True)
-        self._composer_page = ComposerPage(composer, on_closed=self._on_composer_page_closed)
-        self._sync_composer_overlay_btn()
-        self._dock.open_page(self._composer_page, side="below")
+        with self._dock.focus_held():  # the view can have the keyboard as it goes
+            revealer.set_reveal_child(False)
+            revealer.set_visible(False)
+            revealer.set_child(None)
+            composer.set_docked(True)
+            self._composer_page = ComposerPage(composer, on_closed=self._on_composer_page_closed)
+            self._sync_composer_overlay_btn()
+            self._dock.open_page(self._composer_page, side="below")
 
     def undock_composer(self) -> None:
         """Bring the docked composer back over the terminal, text intact
@@ -5391,12 +5391,13 @@ class TerminalTab(Gtk.Box):
             return
         self._composer_page = None
         self._sync_composer_overlay_btn()
-        view = page.take_view()
-        view.set_docked(False)
         revealer = self._composer_revealer
-        revealer.set_child(view)
-        self._dock.close_page(page)
-        revealer.set_visible(True)
+        with self._dock.focus_held():
+            view = page.take_view()
+            view.set_docked(False)
+            revealer.set_child(view)
+            self._dock.close_page(page)
+            revealer.set_visible(True)
 
         def reveal() -> bool:
             revealer.set_reveal_child(True)
@@ -6278,19 +6279,16 @@ class TerminalTab(Gtk.Box):
             self._records_source = GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._restore_saved_records)
 
     def _restore_saved_records(self) -> bool:
-        """Asked again, a beat on. Reparenting the terminal loses the keyboard
-        to the first focusable thing, so it goes back where it was."""
+        """Asked again, a beat on, and with the keyboard kept where it is:
+        a rebuilt dock reparents the terminal."""
         self._records_source = None
-        root = self.get_root()
-        if root is None:
+        if self.get_root() is None:
             return GLib.SOURCE_REMOVE  # the tab went meanwhile
-        focused = root.get_focus()
-        if self._layout_can_return():
-            self.restore_panel_layout(self._layout_record)
-        if self._editor_can_return():
-            self.restore_editor_state(self._editor_record)
-        if focused is not None and focused.get_root() is root:
-            focused.grab_focus()
+        with self._dock.focus_held():
+            if self._layout_can_return():
+                self.restore_panel_layout(self._layout_record)
+            if self._editor_can_return():
+                self.restore_editor_state(self._editor_record)
         return GLib.SOURCE_REMOVE
 
     @staticmethod

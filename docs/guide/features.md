@@ -620,6 +620,11 @@ auto-launched — below or beside the agent terminal, with **tabs of its own**:
 - The tab row's **+** opens another shell tab; each tab's **✕** closes it,
   asking first if a command is still running. Typing `exit` closes a tab
   too, and closing the last one hides the panel.
+- A tab that opens **by itself** (the agent opens a terminal, a diff, a pull
+  request page) never takes your keyboard. If it comes up over the tab you
+  are typing in, your keys go nowhere, even once it has closed again, until
+  you click, or press `Tab` for the row's tabs or `Shift+Tab` for what is
+  before them.
 - The **rotate button** (or `Ctrl+;`) sends the tab you're looking at to
   the panel's other side — below the terminal to beside it, and back.
   **Right-click a panel tab to split** (Left / Right / Up / Down) or **move

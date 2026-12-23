@@ -84,6 +84,14 @@ Feature-specific traps live in the feature skills; these are the general ones.
   default TRUE; off app-wide in `app.apply_gtk_settings`); unparenting the
   focused widget relocates focus **after the next paint** to the first
   focusable child of the emptied container.
+- `Gtk.Root.set_focus(root, widget)` puts the focus on any widget, focusable
+  or not: a place where keys go nowhere (`PanelStrip._selecting`). From a
+  `Gtk.Box` Tab then enters its first child and Shift+Tab its **last** (it
+  skips `gtk_widget_real_focus`'s "backward leaves the widget"), and
+  `Gtk.Window` moves the focus on the arrows, with and without Ctrl.
+- `Adw.TabView` passes the keyboard from the page going behind to the one
+  coming forward inside `set_selected_page`, whenever the window's focus
+  widget is in the former.
 - `Gtk.Shortcut` + `NamedAction` consumes the key only when the action
   activates; a disabled action lets the chord fall through to the focused
   VTE.

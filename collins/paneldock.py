@@ -61,6 +61,8 @@ actually keeps.
 
 from __future__ import annotations
 
+import contextlib
+
 import gi
 
 gi.require_version("Adw", "1")
@@ -72,6 +74,7 @@ from .docktree import DockTree, Leaf, Split  # noqa: E402
 from .dockzones import EDGE_ZONES  # noqa: E402
 from .i18n import _  # noqa: E402
 from .panedsizer import PanedSizer  # noqa: E402
+from .panelstrip import holds_focus  # noqa: E402
 from .tabguard import guard  # noqa: E402
 
 # The tree side a home strip splits off the terminal, per home position.
@@ -510,13 +513,8 @@ class PanelDock(Adw.Bin):
         """Spawn the terminal Ctrl+J binds to, in the strip `_panel_target`
         nominates. Saved panel history opens as one shell per file; the
         oldest is the one the shortcut keeps."""
-        root = None if focus else self.get_root()
-        keep = root.get_focus() if root is not None else None
-        strip = self._panel_target()
-        if root is not None:
-            # A new home strip unparented the agent terminal to put it
-            # under a paned.
-            self._hold_focus(root, keep)
+        with self.focus_held(not focus):  # a new home strip splits the terminal
+            strip = self._panel_target()
         shells = strip.new_shells(restore_texts, focus=focus)
         if not shells:
             return
@@ -529,10 +527,29 @@ class PanelDock(Adw.Bin):
         self._toggle_shell = shells[0]
         self._recent = shells[0]
 
+    @contextlib.contextmanager
+    def focus_held(self, held: bool = True):
+        """Round every piece of dock surgery the keyboard should not notice:
+        one that unparents what may hold it and puts it back (the agent
+        terminal under a new paned, a page into another row). A grab queued
+        behind the surgery is no reason to go without: it can run before the
+        frame that GTK moves the focus after, and then finds the widget
+        focused, sets no link and tells it nothing.
+
+        *held* False does nothing, for the caller that is about to put the
+        keyboard somewhere itself. Surgery that raises is held too: the
+        terminal may be under its new parent by then."""
+        root = self.get_root() if held else None
+        keep = root.get_focus() if root is not None else None
+        try:
+            yield
+        finally:
+            if root is not None:
+                self._hold_focus(root, keep)
+
     def _hold_focus(self, root, keep) -> None:
-        """Keep the keyboard on *keep*, which held it before something of
-        this dock's was unparented and put back (the agent terminal under a
-        new paned, a lifted page into its row) and still does.
+        """Keep the keyboard on *keep*, which held it before the surgery
+        (`focus_held`) and still does.
 
         GTK answers a focus widget's unparenting after the next frame, by
         moving the focus to the nearest parent that takes it: the new
@@ -552,8 +569,10 @@ class PanelDock(Adw.Bin):
         select an entry's text.
 
         Nothing when the focus was nowhere, has moved since (somebody's own
-        doing) or is a widget that has left the window: the last is GTK's
-        to replace, which setting it again would withdraw too."""
+        doing) or is a widget that has left the window: the last is not to
+        be held on to, and setting it again would withdraw GTK's move to
+        another. Whoever closed the page finds the keyboard a home
+        (`_collapse_strip`), or GTK does."""
         if keep is None or root.get_focus() is not keep or keep.get_root() is not root:
             return
         child = keep
@@ -562,6 +581,26 @@ class PanelDock(Adw.Bin):
         if parent is not None:
             Gtk.Root.set_focus(root, None)
         Gtk.Root.set_focus(root, keep)
+
+    @contextlib.contextmanager
+    def _carrying(self, widget, focus: bool = True):
+        """Round the user moving *widget* to another place, which brings the
+        keyboard to it (not with *focus* False: a quiet restore).
+
+        With the keyboard in the page already there is nothing to bring: it
+        stays at the very spot, where `grab_page_focus` would go to the
+        page's first choice (the newest of the attachments, whichever the
+        user was on). Yields the *focus* for the selections inside: False
+        then too, because their own grabs would do the same."""
+        root = self.get_root()
+        keep = root.get_focus() if root is not None and holds_focus(widget) else None
+        with self.focus_held():
+            yield focus and keep is None
+            if keep is not None:
+                # A row of several gave it to the tab beside as this one left.
+                Gtk.Root.set_focus(root, keep)
+        if focus and keep is None:
+            GLib.idle_add(widget.grab_page_focus)
 
     def _panel_target(self):
         """The strip Ctrl+J's terminal opens in: a column split off the
@@ -636,7 +675,11 @@ class PanelDock(Adw.Bin):
         if page is None:
             self._toggle_shell = None  # gone from under us; the binding is free
             return
-        strip = rec.strip if rec.strip in self._tree else self._panel_target()
+        if rec.strip in self._tree:
+            strip = rec.strip
+        else:
+            with self.focus_held(not focus):
+                strip = self._panel_target()
         strip.take_page(view, page, rec.position, focus=focus)
         self._reveal_strip(strip)
         strip.refresh_shell(rec.widget)
@@ -694,7 +737,8 @@ class PanelDock(Adw.Bin):
             return
         self._home_position = mode
         if self._home_strip is not None:
-            self._relocate_home()
+            with self.focus_held():
+                self._relocate_home()
 
     def swap_home(self) -> str:
         """The swap action's new meaning: flip the home position and put
@@ -707,29 +751,59 @@ class PanelDock(Adw.Bin):
         strip already beside the terminal rather than carving a second
         column next to it. With that side empty the home strip relocates
         there bodily, as it always did. Either way the shell pages parked
-        in other strips gather back in. Returns the new position."""
+        in other strips gather back in. Returns the new position.
+
+        The keyboard is where it was after: the panel moves, and nobody
+        picked a tab (see `_hold_through_swap`)."""
         self.restore_maximized()  # a page floating over the tab can't be gathered
-        self._home_position = "right" if self._home_position == "bottom" else "bottom"
-        home = self._home_strip
-        target = self._axis_strip(self._home_position, exclude=home)
-        if home is not None and target is not None:
-            self._merge_home_into(home, target)
-        elif home is not None:
-            self._relocate_home()
-        elif target is not None:
-            # No panel of its own, but a strip already sits where one would
-            # go: adopt it rather than splitting the terminal beside it.
-            self._adopt_home(target, self._home_position)
-        elif any(strip.shell_pages() for strip in self.strips()):
-            self._create_home_strip()
-        home = self._home_strip
-        if home is not None:
-            for strip in self.strips():
-                if strip is home:
-                    continue
-                for shell in strip.shell_pages():
-                    strip.transfer_to(shell, home)
+        with self.focus_held(), self._hold_through_swap():
+            self._home_position = "right" if self._home_position == "bottom" else "bottom"
+            home = self._home_strip
+            target = self._axis_strip(self._home_position, exclude=home)
+            if home is not None and target is not None:
+                self._merge_home_into(home, target)
+            elif home is not None:
+                self._relocate_home()
+            elif target is not None:
+                # No panel of its own, but a strip already sits where one would
+                # go: adopt it rather than splitting the terminal beside it.
+                self._adopt_home(target, self._home_position)
+            elif any(strip.shell_pages() for strip in self.strips()):
+                self._create_home_strip()
+            home = self._home_strip
+            if home is not None:
+                for strip in self.strips():
+                    if strip is home:
+                        continue
+                    for shell in strip.shell_pages():
+                        strip.transfer_to(shell, home, focus=False)
         return self._home_position
+
+    @contextlib.contextmanager
+    def _hold_through_swap(self):
+        """Give the keyboard back to what had it once a swap has moved the
+        pages about, one at a time and each to the front of its new row: what
+        is typed in has gone behind another on the way.
+
+        Two places can't have it back, and there the row they are in now has
+        it, in no page (see `PanelStrip._selecting`): a page left behind the
+        tab in front of its row, and a row that was waiting for a pick itself
+        and has given all its tabs to the panel."""
+        root = self.get_root()
+        keep = root.get_focus() if root is not None else None
+        yield
+        if keep is None:
+            return
+        for strip in self.strips():
+            front = strip.selected_page_widget()
+            if strip is keep:
+                if front is None and self._home_strip is not None:
+                    keep = self._home_strip
+                break
+            if any(keep.is_ancestor(page) for page in strip.pages() if page is not front):
+                keep = strip
+                break
+        Gtk.Root.set_focus(root, keep)
 
     def _merge_home_into(self, home, target) -> None:
         """Empty the home strip into *target*, which inherits the home
@@ -750,15 +824,12 @@ class PanelDock(Adw.Bin):
             # a strip that is about to collapse.
             self._stowed.strip = target
             self._stowed.position = target.page_count
-        refocus = home.has_page_focus()
         selected = home.selected_page_widget()
         for widget in home.panel_pages():
-            home.transfer_to(widget, target)
+            home.transfer_to(widget, target, focus=False)
         if selected is not None:
-            target.select_widget(selected)
+            target.select_widget(selected, focus=False)
         self._adopt_home(target, self._home_position)
-        if refocus:
-            GLib.idle_add(target.grab_page_focus)
 
     def home_sizes(self) -> dict[str, int]:
         """The home strip's per-axis sizes for per-session persistence,
@@ -826,13 +897,13 @@ class PanelDock(Adw.Bin):
 
     def _relocate_home(self) -> None:
         """Detach the home strip's node and re-split it onto the terminal's
-        current home edge, pages, visibility and focus intact."""
+        current home edge, pages and visibility intact; the keyboard is the
+        caller's to hold (`focus_held`)."""
         strip = self._home_strip
         rec = self._home_rec()
         rec.sizer.remember()
         self._home_sizes.update(rec.sizer.snapshot())
         visible = strip.get_visible()
-        refocus = strip.has_page_focus()
         self._remove_leaf(strip)
         self._split_leaf(self._terminal, strip, _HOME_SIDES[self._home_position])
         rec = self._home_rec()
@@ -841,8 +912,6 @@ class PanelDock(Adw.Bin):
         strip.set_visible(visible)
         if visible:
             rec.sizer.apply()
-        if refocus:
-            GLib.idle_add(strip.grab_page_focus)
 
     # -- non-shell pages -----------------------------------------------------
 
@@ -889,9 +958,6 @@ class PanelDock(Adw.Bin):
         self.restore_maximized(focus=focus)  # a page opening behind the overlay is a page lost
         if side not in ("right", "below"):
             side = "right"
-        # Suppressing the strip's own grab is not enough to leave the cursor
-        # alone: the split itself moves the focus (see _hold_focus), so where
-        # it was has to be noted here and held on the other side.
         root = None if focus else self.get_root()
         keep = root.get_focus() if root is not None else None
         strip = self._strip_past_terminal("h" if side == "right" else "v")
@@ -901,11 +967,10 @@ class PanelDock(Adw.Bin):
         split = None
         if strip is None:
             strip = self._new_strip()
-            split = self._split_leaf(self._terminal, strip, side)
-            if root is not None:
-                # At once, not from an idle: GTK moves the focus after the
-                # next frame, and an idle can come long after that.
-                self._hold_focus(root, keep)
+            # Suppressing the strip's own grab is not enough to leave the
+            # cursor alone: the split itself moves the focus.
+            with self.focus_held(not focus):
+                split = self._split_leaf(self._terminal, strip, side)
         strip.add_page(widget, focus=focus)
         if split is not None:
             # Sized only once the page is in: its floor is read off the
@@ -915,29 +980,29 @@ class PanelDock(Adw.Bin):
         if focus:
             GLib.idle_add(widget.grab_page_focus)
         elif root is not None:
-            GLib.idle_add(self._quiet_focus, root, keep, widget)
+            self._take_back(root, keep, strip, widget)
 
     @staticmethod
-    def _quiet_focus(root, keep, opened) -> bool:
+    def _take_back(root, keep, strip, opened) -> None:
         """Take the keyboard back out of a page that opened quietly, if it
-        got in there all the same: to where the open found it, including
-        nowhere. A window that *had* no focus is handed the first thing GTK
-        finds, which can be the page that has just appeared, and a panel
-        nobody asked for would own the keyboard where nothing did.
+        got in there all the same (a page can grab it by itself as it comes
+        on screen): to *keep*, where the open found it, including nowhere,
+        or to *strip* if that is behind the page's tab now.
 
-        The split's own move is not this one's to undo: `_hold_focus` has
-        answered that already.
-
-        Only ever *out of* the new page: a focus that landed anywhere else
-        in the meantime is somebody's own doing and is left alone, as is a
-        remembered widget that has since left this window."""
+        At once, not from an idle: one can come long after, and by then the
+        keyboard may be in the page because the user clicked there. Only
+        ever *out of* the page: anywhere else it is none of this one's
+        doing (`focus_held` and `PanelStrip._selecting` have answered for
+        the split and the selection), as is a *keep* that has left the
+        window."""
         landed = root.get_focus()
         if landed is None or not (landed is opened or landed.is_ancestor(opened)):
-            return GLib.SOURCE_REMOVE
+            return
+        if keep is not None and (keep is strip or keep.is_ancestor(strip)):
+            keep = strip
         if keep is None or keep.get_root() is root:
             # Gtk.Root's: Gtk.Window's selects an entry's text.
             Gtk.Root.set_focus(root, keep)
-        return GLib.SOURCE_REMOVE
 
     def room_for_a_column(self) -> bool:
         """Whether a page opening on the right would get a column of its own
@@ -1145,15 +1210,16 @@ class PanelDock(Adw.Bin):
         running."""
         if len(self._tree) > 1:
             return  # not fresh: the layout lost the race to a user action
-        self._content.set_child(None)  # free the terminal for reparenting
-        self._restoring = True
-        try:
-            root = self._restore_node(tree, shell_texts)
-        finally:
-            self._restoring = False
-        root.parent = None
-        self._tree.root = root
-        self._content.set_child(self._widget_of(root))
+        with self.focus_held():
+            self._content.set_child(None)  # free the terminal for reparenting
+            self._restoring = True
+            try:
+                root = self._restore_node(tree, shell_texts)
+            finally:
+                self._restoring = False
+            root.parent = None
+            self._tree.root = root
+            self._content.set_child(self._widget_of(root))
         self._next_hist = max((shell.hist for shell in self.shell_pages()), default=-1) + 1
         rec = self._home_rec()
         if rec is not None:
@@ -1231,9 +1297,9 @@ class PanelDock(Adw.Bin):
         The source collapses if that emptied it."""
         if target is strip or target not in self._tree or strip not in self._tree:
             return
-        strip.transfer_to(widget, target, position)
-        target.select_widget(widget)
-        GLib.idle_add(widget.grab_page_focus)
+        with self._carrying(widget) as focus:
+            strip.transfer_to(widget, target, position, focus=focus)
+            target.select_widget(widget, focus=focus)
 
     def split_page(self, strip, widget, side: str) -> None:
         """Split *strip*'s own node on *side* and move *widget* into the
@@ -1253,13 +1319,13 @@ class PanelDock(Adw.Bin):
         ):
             return
         target = self._new_strip()
-        self._split_leaf(at_leaf, target, side)
-        strip.transfer_to(widget, target)
+        with self._carrying(widget) as focus:
+            self._split_leaf(at_leaf, target, side)
+            strip.transfer_to(widget, target, focus=focus)
+            target.select_widget(widget, focus=focus)
         rec = self._panes.get(self._tree.find(target).parent)
         if rec is not None:
             rec.sizer.apply()
-        target.select_widget(widget)
-        GLib.idle_add(widget.grab_page_focus)
 
     def rotate_page(self, strip, widget) -> None:
         """The tab row's rotate button: move *widget* from *strip* to the
@@ -1334,12 +1400,12 @@ class PanelDock(Adw.Bin):
         self.restore_maximized()
         position = strip.pages().index(widget)
         self._max = _LiftRec(strip, widget, position)  # before the transfer can empty strip
-        strip.transfer_to(widget, self._max_pane, 0)
+        with self._carrying(widget) as focus:
+            strip.transfer_to(widget, self._max_pane, 0, focus=focus)
+            self._max_pane.set_visible(True)
         self._wire_max_page(widget)
         self._max_pane.set_page_title(widget.page_title())
-        self._max_pane.set_visible(True)
         self._arm_focus_trap()
-        GLib.idle_add(widget.grab_page_focus)
 
     def restore_maximized(self, focus: bool = True) -> bool:
         """Drop the maximized page back into its own tab row, at the
@@ -1353,8 +1419,8 @@ class PanelDock(Adw.Bin):
         nobody's click, so the cursor stays wherever it is. Wherever it
         is can be the maximized page itself — the focus trap keeps it
         there while one is up — and the transfer would drop it on the
-        floor, so a page that held the keyboard is re-granted it even on
-        a quiet restore: that is keeping, not moving.
+        floor, so it is held there (`_carrying`) even on a quiet restore:
+        that is keeping, not moving.
 
         A strip that left the tree while its page was up (nothing does that
         today, but a collapse racing an idle would) sends the page to the
@@ -1362,13 +1428,6 @@ class PanelDock(Adw.Bin):
         rec = self._max
         if rec is None:
             return False
-        if not focus:
-            # Asked before the transfer below unparents the page and takes
-            # the answer with it. getattr, like the strip's aggregate: not
-            # every page kind reports focus, and one that can't counts as
-            # not holding it.
-            holds = getattr(rec.widget, "has_page_focus", None)
-            focus = bool(holds()) if holds is not None else False
         self._max = None
         self._disarm_focus_trap()
         self._max_pane.set_visible(False)
@@ -1378,24 +1437,11 @@ class PanelDock(Adw.Bin):
         page = view.get_nth_page(0) if view.get_n_pages() else None
         if page is None:
             return True
-        if rec.strip in self._tree:
-            home = rec.strip
-        else:
-            self._bounce_view()  # makes a home strip when every one is gone
-            home = self.strips()[0]
-        root = self.get_root()
-        keep = root.get_focus() if root is not None else None
-        home.take_page(view, page, rec.position, focus=focus)
-        if root is not None:
-            # The page itself can hold the keyboard, and the transfer
-            # unparents it.
-            self._hold_focus(root, keep)
-        strip = self._strip_of(rec.widget)
-        if strip is not None:
-            strip.select_widget(rec.widget, focus=focus)
-            self._reveal_strip(strip)
-            if focus:
-                GLib.idle_add(rec.widget.grab_page_focus)
+        with self._carrying(rec.widget, focus) as focus:
+            home = rec.strip if rec.strip in self._tree else self._bounce_strip()
+            home.take_page(view, page, rec.position, focus=focus)
+            home.select_widget(rec.widget, focus=focus)
+            self._reveal_strip(home)
         return True
 
     def _wire_max_page(self, widget) -> None:
@@ -1490,9 +1536,13 @@ class PanelDock(Adw.Bin):
     def _on_max_shell_exited(self, shell) -> None:
         """`exit` typed in a maximized shell: the page goes home and then
         closes, the same end its tab's X would give it — and the same
-        collapse behind it, which the restore has just re-enabled."""
-        self.restore_maximized()
-        self.close_page(shell)
+        collapse behind it, which the restore has just re-enabled. Quietly,
+        so that the tab beside it gets the keyboard only from this shell
+        (`PanelStrip.close_exited`)."""
+        self.restore_maximized(focus=False)
+        strip = self._strip_of(shell)
+        if strip is not None:
+            strip.close_exited(shell)
 
     def _adopt_home(self, strip, position: str) -> None:
         """Hand the home role to *strip* on *position*'s axis, the old home
@@ -1679,19 +1729,33 @@ class PanelDock(Adw.Bin):
         # Deferred: "empty" can fire mid-transfer (the page has left the
         # source view but not yet landed in its target), and collapsing
         # reparents widgets the transfer is still working around.
+        root = self.get_root()
+        focus = root.get_focus() if root is not None else None
+        if focus is not None and focus.get_root() is not root:
+            # The page went with the keyboard in it. Withdraw GTK's move of
+            # it (see `_hold_focus`), which would be to whatever is nearest
+            # if a frame came before the collapse, so that the collapse finds
+            # it where it was and gives it to the terminal, in either order.
+            Gtk.Root.set_focus(root, focus)
         GLib.idle_add(self._collapse_strip, strip)
 
     def _collapse_strip(self, strip) -> bool:
-        if strip not in self._tree or strip.page_count > 0:
-            return GLib.SOURCE_REMOVE  # repopulated or already gone
-        if self._max is not None and strip is self._max.strip:
-            # Emptied only because its one page is floating over the tab.
-            # The strip holds its place (invisible under the overlay) so
-            # the restore button has somewhere to put the page back.
-            return GLib.SOURCE_REMOVE
         root = self.get_root()
         focus = root.get_focus() if root is not None else None
-        refocus = focus is None or focus is strip or focus.is_ancestor(strip)
+        # Still in the page that closed: `_on_strip_empty` left it to this,
+        # whatever has become of the strip. To the agent, as when the strip
+        # goes, and not to a page that opened in the strip meanwhile: nobody
+        # picked it (one the user opened grabs it for itself, after this).
+        lost = focus is not None and focus.get_root() is not root
+        gone = strip not in self._tree or strip.page_count > 0  # or repopulated
+        if gone or (self._max is not None and strip is self._max.strip):
+            # The second: emptied only because its one page is floating over
+            # the tab. The strip holds its place (invisible under the
+            # overlay) so the restore button has somewhere to put it back.
+            if lost and self._focus_terminal is not None:
+                self._focus_terminal()
+            return GLib.SOURCE_REMOVE
+        refocus = focus is None or lost or focus is strip or focus.is_ancestor(strip)
         if self._stowed is not None and strip is self._stowed.strip:
             # Emptied around a stowed terminal: its tab row's other pages
             # have all closed, and what is left of the strip is the page
@@ -1699,7 +1763,7 @@ class PanelDock(Adw.Bin):
             # has to come back to, put it back and hide the strip around
             # it — the same off screen, by the other of the two means (see
             # `hide_panel_terminal`).
-            self._unstow()
+            self._unstow(focus=False)
             self._hide_strip(strip)
             if refocus and self._focus_terminal is not None:
                 self._focus_terminal()
@@ -1707,22 +1771,23 @@ class PanelDock(Adw.Bin):
         if strip is self._home_strip:
             self._stash_home_size()
             self._home_strip = None
-        self._remove_leaf(strip)
+        with self.focus_held(not refocus):  # the terminal can be what is promoted
+            self._remove_leaf(strip)
         guard.unregister(strip.tab_view)
         if refocus and self._focus_terminal is not None:
             self._focus_terminal()
         return GLib.SOURCE_REMOVE
 
-    def _bounce_view(self):
-        """The tab guard's fallback destination for this dock's pages: a
-        strip — recreated at home if every strip is gone, as happens when
-        a single-page strip's only tab is dragged out and dropped
-        somewhere it doesn't belong."""
+    def _bounce_strip(self):
+        """A strip for a page whose own is gone: the first there is, else
+        one recreated at home, as happens when a single-page strip's only
+        tab is dragged out and dropped somewhere it doesn't belong."""
         strips = self.strips()
-        if not strips:
-            self._create_home_strip()
-            strips = self.strips()
-        return strips[0].tab_view
+        return strips[0] if strips else self._create_home_strip()
+
+    def _bounce_view(self):
+        """The tab guard's fallback destination for this dock's pages."""
+        return self._bounce_strip().tab_view
 
     # -- tree <-> widget mirroring -------------------------------------------
 

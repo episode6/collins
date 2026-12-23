@@ -11,7 +11,6 @@ widget implementing the duck-typed `PanelPage` protocol:
     page_icon() -> str | Gio.Icon | None  # tab icon: a symbolic name, or
                                    # a ready GIcon (a PR page's rendered mark)
     grab_page_focus() -> None      # strip shown / tab selected
-    has_page_focus() -> bool       # for hide-time focus return
     page_busy() -> bool            # running command -> confirm close
     apply_settings(dict) -> None   # font/theme fan-out (no-op where n/a)
     page_closed() -> None          # optional: tab is closing for real (not
@@ -39,15 +38,31 @@ PanelDock) rather than anything strip-local.
 
 from __future__ import annotations
 
+import contextlib
+
 import gi
 
 gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from . import apilink, dialogs, keybindings, paneldnd  # noqa: E402
 from .api import protocol  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
+
+# What Gtk.Window moves the focus on, Tab apart.
+_ARROWS = frozenset(
+    getattr(Gdk, f"KEY_{pad}{arrow}") for pad in ("", "KP_") for arrow in ("Up", "Down", "Left", "Right")
+)
+
+
+def holds_focus(widget) -> bool:
+    """Whether the window's keyboard is in *widget* or something inside it.
+    The window's own word, active or not: a widget's `has_focus()` is False
+    while another window is active."""
+    root = widget.get_root()
+    focus = root.get_focus() if root is not None else None
+    return focus is not None and (focus is widget or focus.is_ancestor(widget))
 
 
 class PanelStrip(Gtk.Box):
@@ -180,6 +195,9 @@ class PanelStrip(Gtk.Box):
         self._bar = bar
         self.append(bar)
         self.append(self._view)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._on_key)
+        self.add_controller(keys)
         # Before any page arrives and before the first apply_settings: the
         # native drag has to be down from the strip's first press, not from
         # its first settings pass.
@@ -304,7 +322,7 @@ class PanelStrip(Gtk.Box):
         self.add_page(shell, select=False, focus=focus)
         shell.open_shell(self._cwd(), restore_text)
         if select:
-            self.select_widget(shell)
+            self.select_widget(shell, focus=focus)
         return shell
 
     def add_page(self, widget, select: bool = True, focus: bool = True) -> None:
@@ -318,19 +336,14 @@ class PanelStrip(Gtk.Box):
         if self._settings is not None:
             widget.apply_settings(self._settings)
         # An empty Adw.TabView selects the page it is handed by itself,
-        # inside append and whatever *select* says: without the flag here
+        # inside append and whatever *select* says: without the wrap here
         # the first page of a strip took the keyboard on a quiet add.
-        self._quiet_focus = not focus
-        page = self._view.append(widget)
-        self._quiet_focus = False
+        with self._selecting(focus):
+            page = self._view.append(widget)
         self._sync_tab(page)
         if select:
-            # Read and cleared inside the selection notify below, which
-            # Adw.TabView emits synchronously from set_selected_page; the
-            # reset after covers a selection that never fired.
-            self._quiet_focus = not focus
-            self._view.set_selected_page(page)
-            self._quiet_focus = False
+            with self._selecting(focus, page):
+                self._view.set_selected_page(page)
 
     def _find_page(self, widget) -> Adw.TabPage | None:
         for i in range(self._view.get_n_pages()):
@@ -339,39 +352,102 @@ class PanelStrip(Gtk.Box):
                 return page
         return None
 
-    def transfer_to(self, widget, other, position: int | None = None) -> None:
+    def transfer_to(
+        self, widget, other, position: int | None = None, focus: bool = True
+    ) -> None:
         """Move *widget*'s tab into *other*, appending unless *position*
         says where. The page widget is reparented, never destroyed — a
         shell's process rides along.
 
         *other* is anything with a `tab_view`: another strip, or the
         dock's maximize pane, which hosts a lifted page in a bare view of
-        its own (see paneldock._MaxPane)."""
+        its own (see paneldock._MaxPane).
+
+        A transfer selects twice: the tab beside it here, itself there.
+        *focus* False keeps both quiet (see `_selecting`), for the caller
+        that settles where the keyboard goes itself."""
         page = self._find_page(widget)
         if page is not None:
             view = other.tab_view
             if position is None:
                 position = view.get_n_pages()
-            self._view.transfer_page(page, view, position)
+            there = getattr(other, "_selecting", None)  # a strip's, no pane's
+            arriving = there(focus, page) if there is not None else contextlib.nullcontext()
+            with self._selecting(focus), arriving:
+                self._view.transfer_page(page, view, position)
 
     def take_page(self, view, page, position: int, focus: bool = True) -> None:
         """Move *page* in from *view*, a pane of the dock's that lifted it
         out of a strip (stowed, maximized), at *position* or the end.
         Adw.TabView selects a page transferred in by itself; *focus* False
         keeps that selection quiet, like `add_page`'s."""
-        self._quiet_focus = not focus
-        view.transfer_page(page, self._view, min(position, self._view.get_n_pages()))
-        self._quiet_focus = False
+        with self._selecting(focus, page):
+            view.transfer_page(page, self._view, min(position, self._view.get_n_pages()))
 
     def select_widget(self, widget, focus: bool = True) -> None:
         """Front *widget*'s tab. *focus* False keeps the selection quiet
         (see add_page): for fronting a page without being asked, where the
-        keyboard must stay wherever it already is."""
+        keyboard must not follow it (see `_selecting`)."""
         page = self._find_page(widget)
         if page is not None:
-            self._quiet_focus = not focus
-            self._view.set_selected_page(page)
+            with self._selecting(focus, page):
+                self._view.set_selected_page(page)
+
+    @contextlib.contextmanager
+    def _selecting(self, focus: bool, fronted: Adw.TabPage | None = None):
+        """Round every call that can change the selected tab: with *focus*
+        False the page that comes to the front does not get the keyboard.
+        *fronted* is the page about to, None where the call only selects in
+        an empty view.
+
+        Two things hand it over. One is this strip's own grab, queued by
+        `_on_selected`, which the flag here keeps down: it is read and
+        cleared inside the selection notify, which Adw.TabView emits
+        synchronously, and the reset covers a selection that never fired.
+        The other is Adw.TabView: a page that holds the keyboard as it goes
+        behind passes it to the one that comes forward, there and then. So
+        the keyboard leaves the outgoing page first, for the strip itself.
+
+        That is where a page fronted over the one being typed in leaves it:
+        on the row, in no page. Nothing here reads a key (`_on_key`), so
+        what is typed goes nowhere until the user clicks or moves the focus.
+        A place in the window rather than no focus at all, because Tab walks
+        from where the focus is: forward into this row's tabs, back to what
+        precedes the strip, where from nowhere it would start the window
+        over."""
+        root = self.get_root()
+        if not focus and root is not None and fronted is not None:
+            front = self._view.get_selected_page()
+            if front is not None and front is not fronted and holds_focus(front.get_child()):
+                # Gtk.Root's, not grab_focus: the strip is no tab stop, and
+                # this asks for none.
+                Gtk.Root.set_focus(root, self)
+        self._quiet_focus = not focus
+        try:
+            yield
+        finally:
             self._quiet_focus = False
+
+    def do_focus(self, direction) -> bool:
+        """Shift+Tab, while the strip itself has the keyboard (see
+        `_selecting`), leaves the strip. A Gtk.Box takes it into its last
+        child instead: the page that was fronted without the keyboard."""
+        root = self.get_root()
+        if (
+            direction == Gtk.DirectionType.TAB_BACKWARD
+            and root is not None
+            and root.get_focus() is self
+        ):
+            return False
+        return Gtk.Box.do_focus(self, direction)
+
+    def _on_key(self, _controller, keyval: int, _keycode: int, _state) -> bool:
+        """The arrows, while the strip itself has the keyboard (see
+        `_selecting`): Gtk.Window moves the focus on them, and someone still
+        typing at the shell that was here means its history or its cursor.
+        Every other key but Tab does nothing by itself."""
+        root = self.get_root()
+        return root is not None and root.get_focus() is self and keyval in _ARROWS
 
     def close_widget(self, widget) -> None:
         """Close *widget*'s tab through the same funnel its own X uses —
@@ -405,7 +481,7 @@ class PanelStrip(Gtk.Box):
         widget = page.get_child()
         ids = []
         if GObject.signal_lookup("shell-exited", widget.__gtype__):
-            ids.append(widget.connect("shell-exited", self._on_shell_exited))
+            ids.append(widget.connect("shell-exited", self.close_exited))
         if GObject.signal_lookup("bell", widget.__gtype__):
             ids.append(widget.connect("bell", lambda *_: self.emit("bell")))
         if GObject.signal_lookup("title-changed", widget.__gtype__):
@@ -445,13 +521,19 @@ class PanelStrip(Gtk.Box):
 
     # -- closing -----------------------------------------------------------
 
-    def _on_shell_exited(self, shell) -> None:
+    def close_exited(self, shell) -> None:
         """Typing `exit` in a shell closes its page (the tab would otherwise
         sit on a dead screen). A shell already gone by teardown finds no
-        page and is a no-op."""
+        page and is a no-op.
+
+        Adw.TabView fronts the tab beside it. That one gets the keyboard
+        only from the shell that ended: with it anywhere else nobody asked
+        for the tab that came forward (an agent's command can end in `exit`
+        while the user types elsewhere)."""
         page = self._find_page(shell)
         if page is not None:
-            self._view.close_page(page)
+            with self._selecting(holds_focus(shell)):
+                self._view.close_page(page)
 
     def _on_close_page(self, view: Adw.TabView, page: Adw.TabPage) -> bool:
         widget = page.get_child()
@@ -654,11 +736,13 @@ class PanelStrip(Gtk.Box):
             grab()
 
     def has_page_focus(self) -> bool:
-        return any(
-            page.has_page_focus()
-            for page in self.pages()
-            if hasattr(page, "has_page_focus")
-        )
+        """Whether the keyboard is in one of the pages, or on the strip in
+        their place (see `_selecting`): what hides or moves the strip owes
+        it a new home either way."""
+        root = self.get_root()
+        if root is not None and root.get_focus() is self:
+            return True
+        return any(holds_focus(page) for page in self.pages())
 
     def has_running_command(self) -> bool:
         return any(shell.page_busy() for shell in self.shell_pages())

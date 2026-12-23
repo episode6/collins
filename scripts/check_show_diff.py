@@ -61,11 +61,6 @@ for path in (f"{E2E}/projects", f"{E2E}/chats", BIN, RPC):
     os.makedirs(path, exist_ok=True)
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
-# The first-launch welcome (collins.welcome) and the gh card are answered
-# already: either would otherwise sit over the window under test.
-os.makedirs(f"{E2E}/config/collins", exist_ok=True)
-with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
-    fh.write('{"settings": {"welcome_seen": true, "gh_welcome_dismissed": true}}')
 
 # The stub CLI. It draws the idle prompt (❯ + no-break space, what
 # takes_prompt keys on), spawns the `collins` server named in its
@@ -153,7 +148,17 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import check_git_page as gp  # noqa: E402  (the repo builder)
+
+# The first-launch welcome (collins.welcome) and the gh card are answered
+# already: either would otherwise sit over the window under test, with the
+# keyboard. Written here because the import above points the environment at a
+# scratch tree of its own, and that one is what the app reads.
+os.makedirs(os.path.join(os.environ["XDG_CONFIG_HOME"], "collins"), exist_ok=True)
+with open(os.path.join(os.environ["XDG_CONFIG_HOME"], "collins", "state.json"), "w", encoding="utf-8") as fh:
+    fh.write('{"settings": {"welcome_seen": true, "gh_welcome_dismissed": true}}')
+
 import e2e_service  # noqa: E402
+from e2e_focus import broken_links  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
 from collins import i18n, mcptools, trust  # noqa: E402
@@ -289,8 +294,17 @@ def stage() -> bool:
     return GLib.SOURCE_REMOVE
 
 
+def keyboard_stays(when: str) -> None:
+    """The agent's terminal still has it, by the window's word (e2e_focus)."""
+    held, focus = state["caller"].terminal, state["win"].get_focus()
+    check(f"the keyboard stays with the agent {when}", focus is held, focus)
+    check(f"…and Tab still starts from there {when}", broken_links(held) == [], broken_links(held))
+
+
 def script():
     caller = state["caller"]
+    caller.grab_terminal_focus()  # as a user has it who is talking to the agent
+    keyboard_stays("before the first call")
     check("the caller sees the repository", caller.current_agent_cwd() == REPO, caller.current_agent_cwd())
     check("no git page before the first call", caller.git_page is None)
 
@@ -377,7 +391,7 @@ def script():
         page and page.diff_view.current(),
     )
     check("the page is mapped (revealed)", page is not None and page.get_mapped())
-    check("the page never took the keyboard", page is not None and not page.has_page_focus())
+    keyboard_stays("as the page opens")
     check("the page is settled", page is not None and page.settled())
     state["page"] = page
 
@@ -425,7 +439,7 @@ def script():
         page.loaded,
     )
     check("no reveal line without a file", "\n" not in text, text)
-    check("the page still hasn't the keyboard", not page.has_page_focus())
+    keyboard_stays("across a commit's load")
 
     # -- the branch, with the files filter hiding the file first --
     # A reveal of a hidden file must clear the filter, not answer True
@@ -454,7 +468,7 @@ def script():
         "Revealed a.txt: hunk 1 of 1." in text and page.diff_view.current()[0] == "a.txt",
         (text, page.diff_view.current()),
     )
-    check("the page still hasn't the keyboard", not page.has_page_focus())
+    keyboard_stays("across the branch's")
 
     # -- hunk and side --
     got = yield "show_diff", {"what": "branch", "file": "a.txt", "hunk": 2}
@@ -546,7 +560,7 @@ def script():
         == [("n1", "agent", "new", 2, "Note one"), ("n2", "agent", "old", 1, "Note two")],
         rows,
     )
-    check("focus never took the keyboard", not page.has_page_focus())
+    keyboard_stays("with 'focus' asked for")
 
     # The agent's shell has left the repository since show_diff: a file
     # still resolves against the repository the page shows, not the cwd.
@@ -610,7 +624,7 @@ def script():
     check("…the page is bare", page.highlights() == [] and page.diff_view.highlight_rows("a.txt", 0) == [])
     got = yield "clear_diff_marks", {}
     check("clearing everything counts both", got == (True, "Cleared 0 notes and 0 highlights."), got)
-    check("the page still hasn't the keyboard", not page.has_page_focus())
+    keyboard_stays("to the end")
 
 
 SCRIPT = script()
@@ -642,5 +656,6 @@ GLib.timeout_add(250, stage)
 GLib.timeout_add_seconds(DEADLINE_S, deadline)
 app.run([])
 shutil.rmtree(E2E, ignore_errors=True)
+shutil.rmtree(gp._SCRATCH, ignore_errors=True)
 print(f"\n{PASSED} passed, {FAILED} failed")
 sys.exit(1 if FAILED or not PASSED else 0)
