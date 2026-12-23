@@ -1174,8 +1174,10 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
 Collins puts a **status icon** in the top bar, so the sessions can be
 watched — and reached — without the window:
 
-- Its menu **jumps to any open session** by name, brings a hidden window
-  back (*Show Collins*), opens a new window, or quits — and Quit from here
+- Its menu **jumps to any running session** by name, whether or not a tab
+  shows it (one with no tab is opened, on the live session), brings a
+  hidden window back (*Show Collins*), opens a new window, or quits — and
+  Quit from here
   really quits, hidden windows and all, without the running-sessions
   question: every session detaches and keeps running in the service,
   whatever *When quitting with running sessions* says. It still asks about
@@ -1198,12 +1200,12 @@ watched — and reached — without the window:
   session is **working**, the drink turns into the sidebar's blue **barber
   pole** — the same stripes as a busy row's guide line, standing still. With
   nothing working, the glass holds the **coral drink** while anything is
-  unread, and stands **empty** when nothing is running and nothing is
-  waiting — open-but-idle sessions don't fill it. It's a change of picture,
+  unread, and stands **empty** when nothing is working and nothing is
+  waiting — idle sessions don't fill it. It's a change of picture,
   not an animation: the tray protocol has none, and re-sending frames would
   cost the desktop a round trip per frame.
-- With no session tabs open anywhere the icon goes passive, and the desktop
-  may hide it entirely.
+- With no session running and no session tab open the icon goes passive,
+  and the desktop may hide it entirely.
 - It's a StatusNotifierItem — the modern tray protocol — so on GNOME it
   needs an AppIndicator extension (Ubuntu ships one enabled). Preferences →
   *Show status icon* is the switch, and it says so when nothing on the
@@ -1708,8 +1710,9 @@ fills while it's on.
   or *Indefinitely* — so a long build can't leave the machine awake
   all week because you forgot. The time left counts down beside the cup.
 - **Until idle**, the default, hands the deadline to the sessions instead
-  of the clock: as long as at least one open tab is working — the same
-  barber pole the session list shows — the machine stays awake. Five
+  of the clock: as long as any session is working, in a tab or running
+  with none — the same barber pole the session list shows — the machine
+  stays awake. Five
   minutes after the last one stops, Caffeine Mode dozes but stays armed: a
   session picking work back up — tomorrow morning included — takes hold of
   the machine again, until you click the cup off.

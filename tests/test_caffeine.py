@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from collins.caffeine import (
@@ -6,6 +8,7 @@ from collins.caffeine import (
     DURATION_KEYS,
     INDEFINITE,
     WHILE_ACTIVE,
+    any_working,
     countdown_tooltip,
     duration_label,
     duration_seconds,
@@ -53,6 +56,21 @@ def test_only_the_exact_key_follows_the_sessions(key):
     # An unknown key falls through to indefinite, which keeps the machine
     # awake — never to a mode that would turn it off five minutes later.
     assert not follows_activity(key)
+
+
+def _row(running: bool, busy: bool) -> SimpleNamespace:
+    return SimpleNamespace(running=running, busy=busy)
+
+
+def test_a_row_is_working_while_it_runs_and_is_busy():
+    assert any_working([_row(running=False, busy=False), _row(running=True, busy=True)])
+
+
+def test_a_row_that_only_runs_or_only_reads_busy_is_not_working():
+    # An idle agent holds nothing, and a busy flag on a row the service does
+    # not run (a /bg agent's) is no run of ours to keep the machine up for.
+    assert not any_working([_row(running=True, busy=False), _row(running=False, busy=True)])
+    assert not any_working([])
 
 
 def test_grace_defaults_to_five_minutes():

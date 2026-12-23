@@ -544,6 +544,10 @@ class RemoteStore(GObject.Object):
         self._page_archived()
         return self.known_sessions
 
+    def row_items(self) -> list[SessionItem]:
+        """The rows, in the list's order (SessionStore's)."""
+        return [self.model.get_item(i) for i in range(self.model.get_n_items())]
+
     def row_ids(self) -> list[str]:
         return list(self._items)
 

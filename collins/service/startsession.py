@@ -12,10 +12,9 @@ session is.
 A window has one part left, and only when one is attached: the caller's
 active client is asked to open a background tab on the new pty
 (`ServiceCore.show_pty`, the `pty.show` event), so the session is on
-screen where the user works and counts for what reads the window's tabs
-(Caffeine Mode). With no client the session runs with nobody attached,
-like one a window detached from, and is a running row in the next
-window's sidebar.
+screen where the user works. With no client the session runs with nobody
+attached, like one a window detached from, and is a running row in the
+next window's sidebar.
 
 Spawns run one at a time per project root: two fresh sessions resolving
 in one directory at once could each take the other's transcript for its

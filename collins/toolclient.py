@@ -316,8 +316,7 @@ class ToolClient:
         start_session sibling) and asks for it to be shown: a background
         tab on its pty, in the window of the session that asked, never
         taking the selection, the focus or the view. The session is the
-        service's whatever happens here; a tab is how it is on this screen
-        and counts for what reads the tabs (Caffeine Mode)."""
+        service's whatever happens here; a tab is how it is on this screen."""
         pty = event.get("pty")
         if not isinstance(pty, int) or isinstance(pty, bool):
             return

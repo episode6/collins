@@ -392,8 +392,7 @@ service sends the caller's active client `pty.show {pty, cwd, handle}`
 background=True, cwd=...)` in the caller's window: attached, never
 spawned, taking neither selection, focus nor view, and not waiting for
 the pty's row (which the table gets only once the CLI is up). The tab is
-there so the session is on screen and counts for what reads the tabs
-(Caffeine Mode); with no client the sibling runs with nobody attached, a
+there so the session is on screen; with no client the sibling runs with nobody attached, a
 running row in the next window (`_unshown_ptys` while it has no id). On
 the deadline the session is kept, never closed. `tests/test_core.py`'s
 `start_session` tests run it against real ptys;

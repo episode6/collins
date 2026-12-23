@@ -4429,12 +4429,13 @@ class MainWindow(Adw.ApplicationWindow):
             self._launch_sweep_source = None
 
     def has_working_session(self) -> bool:
-        """Whether any session in this window is working right now — exactly
-        what puts a barber pole on a row's guide line.
+        """Whether any session with a tab in this window is working right
+        now — exactly what puts a barber pole on a row's guide line.
 
         Read live by Caffeine Mode's "while sessions are working" (see the
-        app's _follow_activity). Only this window's open tabs count, so
-        this is blind to detached sessions.
+        app's _follow_activity) beside the store's rows, which speak for
+        every session the service runs, tab or no tab: what this adds is a
+        tab with no row to be counted by, a new thread's placeholder.
 
         What counts as working is entirely the pole's business, which is what
         keeps the two honest: the service's tracker and its plumbing
@@ -5539,34 +5540,49 @@ class MainWindow(Adw.ApplicationWindow):
             refresh()
 
     def tray_sessions(self) -> list[TraySession]:
-        """This window's open session tabs, as the status icon reads them.
+        """This window's open session tabs, as the status icon reads them,
+        and in the main window the sessions running with no tab in any.
 
-        Tabs, not rows: the item's menu jumps to a tab, and the app asks every
-        window in turn (see App.tray_view). A tab whose session the store
-        hasn't got a row for yet is skipped rather than guessed at — it has no
-        name to show and no busy or unread flag to carry.
+        The app asks every window in turn (see App.tray_view), so the running
+        rows nobody shows are one window's to add. A tab whose session the
+        store hasn't got a row for yet is skipped rather than guessed at — it
+        has no name to show and no busy or unread flag to carry — and a
+        session running with no row at all is not listed either.
 
         The badge is not counted here. It is the notification center's number
         (see App._sync_green), counted per green *row* rather than per tab,
         so a tab skipped here — one attached to a /bg fork the store never
         discovered — still badges through the row standing in for it.
         """
-        sessions = []
-        for session_id in self._pages:
-            item = self.store.get_item(session_id)
-            if item is None:
-                continue
-            sessions.append(
-                TraySession(
-                    session_id=session_id,
-                    project=item.session.project_name,
-                    title=item.display_name,
-                    busy=item.busy,
-                    unread=item.unread,
-                    last_active=item.session.mtime,
-                )
+        items = [item for sid in self._pages if (item := self.store.get_item(sid)) is not None]
+        main_window = getattr(self.get_application(), "_main_window", None)
+        if main_window is not None and main_window() is self:
+            items += [
+                item
+                for item in self.store.row_items()
+                if item.running and not self._session_shown_on_device(item.session_id)
+            ]
+        return [
+            TraySession(
+                session_id=item.session_id,
+                project=item.session.project_name,
+                title=item.display_name,
+                busy=item.busy,
+                unread=item.unread,
+                last_active=item.session.mtime,
             )
-        return sessions
+            for item in items
+        ]
+
+    def _session_shown_on_device(self, session_id: str) -> bool:
+        """Whether some window has a tab for this session, asked by its id and
+        by its pty: a sandboxed fork's tab is bound to neither conversation's
+        id (see _on_fork_resolved), and one opened under an older id of the
+        forward chain is bound to that one."""
+        if session_window(self.get_application(), session_id) is not None:
+            return True
+        pty = self.store.pty_for(session_id)
+        return pty is not None and self._pty_shown_on_device(pty)
 
     def tray_placeholders(self) -> int:
         """How many of this window's tabs are still waiting for a session id.

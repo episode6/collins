@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -1761,7 +1761,7 @@ class PreferencesDialog(Adw.Dialog):
         # badge nothing draws yet would be a row that lies.
         self._status_icon_switch.set_sensitive(present)
         self._status_icon_row.set_subtitle(
-            _("Shows Collins in the top bar, with a menu that jumps to any open session")
+            _("Shows Collins in the top bar, with a menu that jumps to any running session")
             if present
             else _(
                 "No status-icon support was found in this desktop — GNOME "

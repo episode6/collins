@@ -305,7 +305,7 @@ DEFAULT_SETTINGS = {
     # toggle shows the bar for anyone who wants it.
     "show_tab_bar": False,
     # A StatusNotifierItem in the top bar: presence, and a menu that jumps to
-    # any open session (see statusicon.py). On by default — an icon nobody
+    # any running session (see statusicon.py). On by default — an icon nobody
     # knows to turn on isn't presence — and free on a desktop with no host for
     # one, where it never registers at all.
     "status_icon": True,

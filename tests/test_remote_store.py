@@ -56,6 +56,7 @@ def _row_ids(model):
 def test_the_snapshot_fills_the_rows(world):
     store, remote, state, ids, _link = world
     assert _row_ids(remote.model) == _row_ids(store.model)
+    assert [item.session_id for item in remote.row_items()] == _row_ids(remote.model)
     assert ids["beta1"] not in _row_ids(remote.model)
     item = remote.get_item(ids["alpha1"])
     assert item.display_name == "Named alpha"

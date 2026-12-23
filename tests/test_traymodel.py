@@ -98,7 +98,7 @@ def test_badge_counts_what_no_session_list_can_see():
     view = tray_view([], unread=2)
     assert (view.badge, view.sessions, view.unread) == ("2", 0, 2)
     assert view.status == STATUS_ATTENTION
-    assert view.tooltip == "Collins — no sessions open"
+    assert view.tooltip == "Collins — no sessions running"
 
 
 def test_flagged_session_that_goes_back_to_work_reads_as_working():
@@ -212,7 +212,7 @@ def test_view_menu_carries_the_hidden_first_row():
 
 
 def test_tooltip_with_nothing_open():
-    assert tooltip_for(0, 0, 0) == "Collins — no sessions open"
+    assert tooltip_for(0, 0, 0) == "Collins — no sessions running"
 
 
 def test_tooltip_drops_the_zero_clauses():

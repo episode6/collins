@@ -4,11 +4,12 @@
 
 The item itself is D-Bus plumbing (statusicon.py); everything it *decides* is
 here, so it can be unit-tested in CI, which has no GTK typelibs at all (see
-tests/conftest.py). Given the session tabs open right now — across every
-window — this returns the four things the StatusNotifierItem exports:
+tests/conftest.py). Given the sessions of the moment — the tabs open across
+every window, and the sessions the service runs with no tab in any of them —
+this returns the four things the StatusNotifierItem exports:
 
-- **`Status`**: `Passive` with nothing open (a host may hide the item),
-  `Active` with tabs open, `NeedsAttention` once something is unread.
+- **`Status`**: `Passive` with no session (a host may hide the item),
+  `Active` with any, `NeedsAttention` once something is unread.
 - **The badge text** composited onto the icon: `""`, `"1"`…`"9"`, `"9+"` —
   and beside it the **artwork** the badge lands on (`artwork_for`): the
   glass pours the sidebar's barber pole while anything is working, holds the
@@ -38,14 +39,17 @@ ends, alongside the pulse. The rule is session_marker's, applied by the app
 where it feeds the center (see App._sync_green), so a menu row and the badge
 read the same answer.
 
-Only sessions with an open tab are passed in, which is a narrowing: a session
-running with no tab is flagged too, by the service (a `notify_user` message
-or a finished run), and it is in the badge's number, which is the center's,
-but not in the menu's rows. No flag outlives the *row*: archiving clears it
-(see the store's `_put_away`), so the badge can never count a session the
-user has put out of sight and has no way left to clear. Tabs whose session id hasn't
-resolved yet have no id to jump to, so they arrive as a bare count
-(`placeholders`) instead: they hold the item `Active`, but get no row.
+A tab is not what puts a session in the menu: one the service runs with no
+tab has a row like any other, flagged by the service (a `notify_user` message
+or a finished run) and working when the service says so, and a click on it
+opens it (see App.focus_session_id). What is left out is a session that has
+ended and has no tab: its unread notifications are in the badge's number,
+which is the center's, and it has no menu row. No flag outlives the
+*sidebar's* row: archiving clears it (see the store's `_put_away`), so the
+badge can never count a session the user has put out of sight and has no way
+left to clear. Tabs whose session id hasn't resolved yet have no id to jump
+to, so they arrive as a bare count (`placeholders`) instead: they hold the
+item `Active`, but get no row.
 """
 
 from __future__ import annotations
@@ -92,7 +96,8 @@ APP_NAME = "Collins"
 
 @dataclass(frozen=True)
 class TraySession:
-    """One open session tab, as much of it as the icon cares about."""
+    """One session, open in a tab or running with none, as much of it as the
+    icon cares about."""
 
     session_id: str
     project: str = ""
@@ -146,9 +151,9 @@ def artwork_for(working: int, unread: int) -> str:
     last to stop, whatever the badge says meanwhile (a flagged session that
     goes back to work is under a pole in the sidebar too). Unread pours the
     drink — there is something in the glass for the user. With neither, the
-    glass is empty: nothing running and nothing waiting, so a glance at the
-    panel says "nothing to do here" without a badge to read. Open-but-idle
-    sessions do not fill it — the tooltip and the menu count those.
+    glass is empty: nothing working and nothing waiting, so a glance at the
+    panel says "nothing to do here" without a badge to read. Idle sessions
+    do not fill it — the tooltip and the menu count those.
     """
     if working > 0:
         return ARTWORK_WORKING
@@ -191,7 +196,7 @@ def tooltip_for(sessions: int, working: int, unread: int, name: str = APP_NAME) 
     app reads "Collins — 2 sessions" rather than trailing two zeroes.
     """
     if sessions <= 0:
-        return f"{name} — {_('no sessions open')}"
+        return f"{name} — {_('no sessions running')}"
     clauses = [_count_phrase(sessions, "1 session", "{n} sessions")]
     if working > 0:
         clauses.append(_count_phrase(working, "1 working", "{n} working"))
@@ -298,8 +303,8 @@ def tray_view(
     name: str = APP_NAME,
     hidden_windows: bool = False,
 ) -> TrayView:
-    """Everything the item exports, from the open session tabs and the
-    notification center's count.
+    """Everything the item exports, from the sessions (the open tabs and
+    those running with none, each once) and the notification center's count.
 
     `placeholders` is how many open tabs have no session id yet: they count
     towards the totals but cannot be jumped to, so they get no row.

@@ -8,6 +8,8 @@ never promise a screen that the current setting lets go dark.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from .i18n import _
 
 INDEFINITE = "indefinite"  # stays on until it's turned off by hand
@@ -75,6 +77,17 @@ def follows_activity(key: str) -> bool:
     clock. Only the exact key does: an unknown one falls through to indefinite
     above, which keeps the machine awake rather than second-guessing it."""
     return key == WHILE_ACTIVE
+
+
+def any_working(items: Iterable) -> bool:
+    """Whether any of *items* (the store's rows, `models.SessionItem`) is a
+    session the service runs and calls busy.
+
+    A tab is not asked for: a session running with none holds the machine as
+    one with a tab does. `busy` alone is not enough: the machine is kept awake
+    for a run the service holds, so a row that is not `running` never counts.
+    """
+    return any(item.running and item.busy for item in items)
 
 
 def follow_poll(

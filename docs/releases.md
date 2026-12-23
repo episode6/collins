@@ -121,6 +121,12 @@ downloads of each version, see the
   no tab for, also while another machine's window shows it (its bells
   excepted: those are left to the window showing it).
 
+- **A detached session keeps the machine awake, and is in the status
+  icon's menu.** Caffeine Mode's *Until idle* looked at open tabs only, so
+  the machine could go to sleep in the middle of a detached session's run.
+  Every session the service runs counts now, and the status icon lists and
+  counts them too; picking one that has no tab opens it.
+
 - **Detaching a tab right after opening it no longer ends the session.** A
   *Detach* in the moment before the window had heard what the session was
   doing took it for a shell whose agent had quit, and closed it.
