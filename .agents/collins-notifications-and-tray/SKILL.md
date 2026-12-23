@@ -324,7 +324,7 @@ a StatusNotifierItem on D-Bus by hand (`org.kde.StatusNotifierItem` at
 glass: barber pole while `working > 0`, the drink while unread, empty
 otherwise — `<app id>-panel*.svg`, three drawings, **no animation**: SNI has
 no frame API and every `NewIcon` is a round trip), `tooltip_for`,
-`menu_entries` (jump to any open session, show windows, quit), and
+`menu_entries` (jump to a session, show windows, quit), and
 `tokened_action` (spend the host's activation token via
 `Gtk.Window.set_startup_id` right before `present()` — `App._present` — or
 mutter shows a busy cursor for 15 s). Every action spends it, Quit
@@ -350,6 +350,29 @@ Running) hides the window, sessions keep running with no
 `Gio.Application.hold()`, the icon/a notification/a relaunch presents it
 again (`App._present_main_window`); every dialog presents through
 `dialogs._present`, which unhides an invisible parent first.
+
+**Which sessions it lists** (`App.tray_view`): each window's
+`tray_sessions` answers for its own tabs, and the main window
+(`App._main_window`) adds what runs with no tab in any window
+(`traymodel.tabless_sessions`, GTK-free, the window passing its reads), so
+several windows never list one session twice: the store's `running` rows, and
+one `pty:<n>` "New session" row per `store.unresolved_ptys()` entry (an unsent
+thread, an unsandboxed fork for its whole life), as the sidebar has. An
+archived session that still runs is in neither the list nor Caffeine's count,
+with a tab or without, *Show archived sessions* on or off: with it off the
+client has no row to count, and a click on one would open nothing.
+`RemoteStore.row_out_of_sight` is the one predicate, passed to
+`tabless_sessions` and `any_working` and asked of the tabs in `tray_sessions`
+and `has_working_session`; not in `_busy_sessions`, which the header's pole
+reads too. "No tab" is asked
+by the id and by the pty (`_session_shown_on_device`): a sandboxed fork's tab
+is bound to no conversation's id while its row reads `running`. A tab with no
+id yet is a count (`tray_placeholders`), never a row. The repaints come from
+the store's own signals (`busy-changed`, `running-changed`, `refreshed`, which
+a rename ends in) and the center's, not from tabs alone: a row with no tab has
+no tab to speak for it. `running-changed` also fires, with an empty id, for a
+pty that has no session id. `scripts/check_tabless_presence.py` holds this and
+Caffeine's half.
 
 The tray menu's Quit is `App.quit_all_windows(detach=True)` →
 `MainWindow.request_quit(detach=True)`: it skips the running-sessions
@@ -382,9 +405,20 @@ The header's cup: `Gtk.Application.inhibit` with SUSPEND (+ IDLE when
 `caffeine_keep_screen_on`, off by default), armed at launch by default
 (`caffeine_on_launch`, on the `caffeine_launch_timer` = Until idle), by timer (`caffeine.py` owns the durations and the
 button wording so menu, setting and countdown can't drift), indefinitely, or
-**until idle** — `App._follow_activity` keeps the inhibit while any tab is
+**until idle** — `App._follow_activity` keeps the inhibit while any session is
 working and releases `caffeine_idle_grace_minutes` after the last stops,
-re-arming when work resumes.
+re-arming when work resumes. `App._sessions_working` is polled once a second:
+any store row that counts (`caffeine.any_working`), tab or no tab, or a
+window's `has_working_session` (a placeholder tab, which has no row). The rows
+are asked only when `App.local`: a remote service's work goes on whether this
+machine sleeps or not, so there only the tabs hold it. While the connection is
+not `connected` neither is asked (`caffeine.link_counts`): `busy` is then the
+last word before the loss, and the grace starts instead. A row
+counts when it is `busy`, not archived, and `running` or not `background`: a
+fork is tracked under its origin's id, so its work marks the origin's row,
+which nothing runs. A /bg agent with no pty of the service's holds nothing; one
+a session is attached to is that session's row, `running`, and counts. A check that arms Caffeine replaces `App.inhibit` / `App.uninhibit`
+first, and seeds `caffeine_on_launch` off.
 
 ## Footguns
 

@@ -8,6 +8,8 @@ never promise a screen that the current setting lets go dark.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+
 from .i18n import _
 
 INDEFINITE = "indefinite"  # stays on until it's turned off by hand
@@ -75,6 +77,31 @@ def follows_activity(key: str) -> bool:
     clock. Only the exact key does: an unknown one falls through to indefinite
     above, which keeps the machine awake rather than second-guessing it."""
     return key == WHILE_ACTIVE
+
+
+def link_counts(state: str | None) -> bool:
+    """Whether what the client last heard of the sessions still counts, by its
+    connection's *state* (`ConnectionManager.state`; None with no manager).
+    While the link is down a busy flag is only the last word before the loss,
+    and could hold the machine for the whole outage."""
+    return state is None or state == "connected"
+
+
+def any_working(items: Iterable, archived: Callable[[str], bool] = lambda _id: False) -> bool:
+    """Whether any of *items* (the store's rows, `models.SessionItem`) is a
+    session at work.
+
+    A tab is not asked for: a session running with none holds the machine as
+    one with a tab does. A busy row need not be `running`: a fork's work marks
+    the row it was forked from, which nothing of the service's runs. What does not
+    count is a row only a /bg agent runs (`background` set, no pty), and an
+    *archived* one: with the archive out of sight the client has no row to see
+    it by, and a view switch must not decide what keeps the machine awake.
+    """
+    return any(
+        item.busy and (item.running or not item.background) and not archived(item.session_id)
+        for item in items
+    )
 
 
 def follow_poll(

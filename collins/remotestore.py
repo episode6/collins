@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 
 from gi.repository import Gio, GObject
@@ -544,6 +545,15 @@ class RemoteStore(GObject.Object):
         self._page_archived()
         return self.known_sessions
 
+    def row_items(self) -> list[SessionItem]:
+        """The rows, in the list's order (SessionStore's)."""
+        return [self.model.get_item(i) for i in range(self.model.get_n_items())]
+
+    def items_unordered(self) -> Iterable[SessionItem]:
+        """The rows in no order, with no list built: for a caller that asks
+        often and only whether some row is so (Caffeine's poll)."""
+        return self._items.values()
+
     def row_ids(self) -> list[str]:
         return list(self._items)
 
@@ -572,6 +582,12 @@ class RemoteStore(GObject.Object):
             or self.state.is_project_archived(session.project_name)
             or self.forward_state(session) == "moved"
         )
+
+    def row_out_of_sight(self, session_id: str) -> bool:
+        """`is_out_of_sight` of a row, by its id: False for a session with no
+        row, which an archived one has only while the archive is shown."""
+        item = self._items.get(session_id)
+        return item is not None and self.is_out_of_sight(item.session)
 
     def archived_sessions(self) -> list[Session]:
         return [s for s in self.sessions.values() if self.is_out_of_sight(s)]

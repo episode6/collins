@@ -107,7 +107,7 @@ from .svgtexture import svg_texture
 from .switcher import QuickSwitcher
 from .taborder import neighbour_tab, tab_order
 from .terminal import TerminalTab
-from .traymodel import TraySession
+from .traymodel import TraySession, session_entry, tabless_sessions
 
 log = logging.getLogger(__name__)
 
@@ -4429,19 +4429,24 @@ class MainWindow(Adw.ApplicationWindow):
             self._launch_sweep_source = None
 
     def has_working_session(self) -> bool:
-        """Whether any session in this window is working right now — exactly
-        what puts a barber pole on a row's guide line.
+        """Whether any session with a tab in this window is working right
+        now — what puts a barber pole on a row's guide line, archived
+        sessions left out.
 
-        Read live by Caffeine Mode's "while sessions are working" (see the
-        app's _follow_activity). Only this window's open tabs count, so
-        this is blind to detached sessions.
+        Read live by Caffeine Mode's "while sessions are working" and by
+        nothing else (see the app's _sessions_working), beside the store's
+        rows, which speak for sessions with no tab: what this adds is a tab
+        with no row to be counted by, a new thread's placeholder, and over a
+        remote connection, where the rows are not asked, every tab. An
+        archived session is skipped here and not in _busy_sessions, which the
+        header's pole reads too.
 
         What counts as working is entirely the pole's business, which is what
         keeps the two honest: the service's tracker and its plumbing
         baseline (service.tracking) mean a session's own MCP servers don't
         hold the machine awake, while a dev server it left running still does.
         """
-        return bool(self._busy_sessions())
+        return any(not self.store.row_out_of_sight(sid) for sid in self._busy_sessions())
 
     def _busy_sessions(self) -> set[str]:
         """The sessions this window's tabs run that the service calls busy:
@@ -5539,34 +5544,56 @@ class MainWindow(Adw.ApplicationWindow):
             refresh()
 
     def tray_sessions(self) -> list[TraySession]:
-        """This window's open session tabs, as the status icon reads them.
+        """This window's open session tabs, as the status icon reads them,
+        and in the main window the sessions running with no tab in any.
 
-        Tabs, not rows: the item's menu jumps to a tab, and the app asks every
-        window in turn (see App.tray_view). A tab whose session the store
-        hasn't got a row for yet is skipped rather than guessed at — it has no
-        name to show and no busy or unread flag to carry.
+        The app asks every window in turn (see App.tray_view), so the
+        sessions nobody shows are one window's to add
+        (traymodel.tabless_sessions says which those are). A tab whose session
+        the store hasn't got a row for yet is skipped rather than guessed at —
+        it has no name to show and no busy or unread flag to carry. An
+        archived session's tab is skipped too: with the archive hidden it has
+        no row, and showing the archive must not bring it into the menu.
 
         The badge is not counted here. It is the notification center's number
         (see App._sync_green), counted per green *row* rather than per tab,
         so a tab skipped here — one attached to a /bg fork the store never
         discovered — still badges through the row standing in for it.
         """
-        sessions = []
-        for session_id in self._pages:
-            item = self.store.get_item(session_id)
-            if item is None:
-                continue
-            sessions.append(
-                TraySession(
-                    session_id=session_id,
-                    project=item.session.project_name,
-                    title=item.display_name,
-                    busy=item.busy,
-                    unread=item.unread,
-                    last_active=item.session.mtime,
-                )
+        sessions = [
+            session_entry(item)
+            for sid in self._pages
+            if (item := self.store.get_item(sid)) is not None and not self.store.row_out_of_sight(sid)
+        ]
+        main_window = getattr(self.get_application(), "_main_window", None)
+        if main_window is not None and main_window() is self:
+            sessions += tabless_sessions(
+                self.store.row_items(),
+                self.store.unresolved_ptys(),
+                shown=self._session_shown_on_device,
+                pty_shown=self._pty_shown_on_device,
+                archived=self.store.row_out_of_sight,
+                project_of=self._project_label_of,
             )
         return sessions
+
+    @staticmethod
+    def _project_label_of(cwd: str) -> str:
+        """The name of the sidebar header a running "New session" row in *cwd*
+        sits under; the service's home for a pty with no folder, where its
+        spawn landed (SessionSidebar._unshown_ptys)."""
+        cwd = cwd or apilink.service_home() or ""
+        return _("Chats") if chats.is_chat_cwd(cwd) else project_name_for_cwd(cwd)
+
+    def _session_shown_on_device(self, session_id: str) -> bool:
+        """Whether some window has a tab for this session, asked by its id and
+        by its pty: a sandboxed fork's tab is bound to neither conversation's
+        id (see _on_fork_resolved), and one opened under an older id of the
+        forward chain is bound to that one."""
+        if session_window(self.get_application(), session_id) is not None:
+            return True
+        pty = self.store.pty_for(session_id)
+        return pty is not None and self._pty_shown_on_device(pty)
 
     def tray_placeholders(self) -> int:
         """How many of this window's tabs are still waiting for a session id.

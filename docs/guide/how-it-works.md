@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-22. Full change history: git log for this file.
+fork. Last modified: 2026-12-23. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -357,7 +357,7 @@ a StatusNotifierItem on D-Bus by hand — the item on
 artwork is handed over as pixmaps rather than an icon name, because the
 host resolves names in its own process. The glass is three drawings —
 the sidebar's barber pole poured in while any session is working, the drink
-while anything is unread, and an empty glass with nothing running and
+while anything is unread, and an empty glass with nothing working and
 nothing waiting (`traymodel.artwork_for`) — swapped with one `NewIcon` on
 each change, never per frame: the protocol has no animation and every frame
 would be a D-Bus round trip. The unread badge is composited into the pixmap

@@ -1,11 +1,15 @@
+from types import SimpleNamespace
+
 import pytest
 
+from collins import connection
 from collins.caffeine import (
     ACTIVE_GRACE_S,
     DEFAULT_GRACE_MIN,
     DURATION_KEYS,
     INDEFINITE,
     WHILE_ACTIVE,
+    any_working,
     countdown_tooltip,
     duration_label,
     duration_seconds,
@@ -13,6 +17,7 @@ from collins.caffeine import (
     follows_activity,
     format_remaining,
     grace_seconds,
+    link_counts,
     toggle_tooltip,
 )
 
@@ -53,6 +58,57 @@ def test_only_the_exact_key_follows_the_sessions(key):
     # An unknown key falls through to indefinite, which keeps the machine
     # awake — never to a mode that would turn it off five minutes later.
     assert not follows_activity(key)
+
+
+def _row(running=False, busy=False, background="", session_id="s") -> SimpleNamespace:
+    return SimpleNamespace(running=running, busy=busy, background=background, session_id=session_id)
+
+
+def test_a_running_busy_row_is_working():
+    assert any_working([_row(), _row(running=True, busy=True)])
+    # ...whatever the agent list says beside the pty that runs it.
+    assert any_working([_row(running=True, busy=True, background="running")])
+
+
+def test_a_busy_row_nothing_runs_is_working():
+    # The row a fork was made from: the fork's work marks it.
+    assert any_working([_row(busy=True)])
+
+
+@pytest.mark.parametrize("background", ["running", "pending"])
+def test_a_row_only_a_background_agent_runs_is_not_working(background):
+    assert not any_working([_row(busy=True, background=background)])
+
+
+def test_a_running_idle_row_is_not_working():
+    assert not any_working([_row(running=True)])
+    assert not any_working([])
+
+
+def test_an_archived_row_is_not_working():
+    rows = [_row(running=True, busy=True, session_id="away")]
+    assert not any_working(rows, archived={"away"}.__contains__)
+    assert any_working([*rows, _row(running=True, busy=True)], archived={"away"}.__contains__)
+
+
+def test_the_rows_count_only_while_the_link_is_up():
+    assert link_counts(None)  # no connection manager: nothing to be down
+    assert link_counts(connection.CONNECTED)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        connection.IDLE,
+        connection.STARTING,
+        connection.WAITING,
+        connection.CONNECTING,
+        connection.LOST,
+        connection.MISMATCH,
+    ],
+)
+def test_with_the_link_down_nothing_counts(state):
+    assert not link_counts(state)
 
 
 def test_grace_defaults_to_five_minutes():

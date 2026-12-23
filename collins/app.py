@@ -57,7 +57,14 @@ from . import (
 from .api import protocol
 from .api.client import ProtocolMismatch, SocketLink, default_locale
 from .api.protocol import RequestRefused
-from .caffeine import duration_seconds, follow_poll, follows_activity, grace_seconds
+from .caffeine import (
+    any_working,
+    duration_seconds,
+    follow_poll,
+    follows_activity,
+    grace_seconds,
+    link_counts,
+)
 from .connection import ConnectionManager, StartCancelled
 from .copylabel import open_uri
 from .i18n import _
@@ -1811,6 +1818,10 @@ class App(Adw.Application):
         self.store.connect("unread-changed", self._on_unread_changed)
         self.store.connect("busy-changed", self._on_busy_changed)
         self.store.connect("archived", self._on_session_archived)
+        # A session running with no tab is in the icon's menu and counts: the
+        # tabs' own edges (MainWindow._notify_tray) say nothing of it. Heard
+        # too for one with no id yet, which has no row in the store.
+        self.store.connect("running-changed", lambda *_: self.refresh_status_icon())
         # An update row for a version this launch is running (or newer)
         # is news no longer: the user installed it. Dropped before anything
         # paints the history — and after the status icon's fields above,
@@ -2191,14 +2202,15 @@ class App(Adw.Application):
     def tray_view(self) -> traymodel.TrayView:
         """What the item shows right now, gathered from every window.
 
-        Only tabs are asked, never the store's whole list: a session flagged
-        with no tab is in the badge's number and not in the menu. Tabs whose
+        Each window answers for its tabs, and the main one for the sessions
+        that run with no tab in any of them too, so one session is one row
+        however many windows are open (MainWindow.tray_sessions). Tabs whose
         session id hasn't resolved arrive as a bare count — they have no id
         to jump to (see traymodel).
 
-        The badge's number is the notification center's, not the tabs': the
+        The badge's number is the notification center's, not these rows': the
         count of unread notifications, which the synthetic rows keep equal to
-        the count of green tabs for a user nothing else has spoken to (see
+        the count of green rows for a user nothing else has spoken to (see
         notifycenter).
 
         Hidden windows are windows: get_windows() keeps them, so their tabs
@@ -3420,10 +3432,19 @@ class App(Adw.Application):
         self._caffeine_mode = None
 
     def _sessions_working(self) -> bool:
-        """Whether any window has a session working right now — the same
-        answer the sidebar's barber poles give. Only sessions with an open tab
-        can say: a detached one has no activity source at all, so a backgrounded
-        agent never holds Caffeine Mode on (and never did)."""
+        """Whether any session is working right now, for keeping this machine
+        awake: one with a tab in some window, and, where the service runs on
+        this machine, any row it calls busy, tab or no tab
+        (caffeine.any_working says which rows count: no archived one, and none
+        only a /bg agent runs). A remote service's work goes on whether this
+        machine sleeps or not, so there only what a window shows counts. With
+        the link down nothing does (caffeine.link_counts): the grace starts,
+        which a service that is only restarting is back well within."""
+        connection = self._connection
+        if not link_counts(connection.state if connection is not None else None):
+            return False
+        if self.local and any_working(self.store.items_unordered(), self.store.row_out_of_sight):
+            return True
         for window in self.get_windows():
             working = getattr(window, "has_working_session", None)
             if working is not None and working():
@@ -3436,9 +3457,9 @@ class App(Adw.Application):
         back (work resumed under a doze), let it go (the grace ran out — the
         mode stays armed), or leave the running countdown be.
 
-        Polled from the tick rather than pushed by the windows: the answer is a
-        set-emptiness check per window, and reading it live means no missed
-        signal — a window closing on a busy tab, a session torn down — can
+        Polled from the tick rather than pushed by the store and the windows:
+        the answer is a walk over the rows' flags, and reading it live means no
+        missed signal — a window closing on a busy tab, a session torn down — can
         leave the machine awake with nothing left to work for, or dozing
         through a session that picked work back up.
         """
