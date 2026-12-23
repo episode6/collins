@@ -54,7 +54,7 @@ with open(f"{E2E}/usage-fixture.json", "w", encoding="utf-8") as fh:
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     fh.write(
         '{"settings": {"title_model": "none", "show_usage_panel": false, "language": "", '
-        '"welcome_seen": true}}'
+        '"welcome_seen": true, "gh_welcome_dismissed": true}}'
     )
 
 with open(SHIM, "w", encoding="utf-8") as fh:

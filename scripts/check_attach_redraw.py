@@ -56,7 +56,7 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
-    fh.write('{"settings": {"welcome_seen": true}}')
+    fh.write('{"settings": {"welcome_seen": true, "gh_welcome_dismissed": true}}')
 
 # The stub: the CLI's box (❯ + U+00A0, what takes_prompt keys on) at once;
 # on the first key typed, 60 numbered lines, every fifth one red and every
@@ -207,6 +207,20 @@ def first_difference(a: list[str], b: list[str]) -> object:
     return (len(a), len(b))
 
 
+def wait(predicate, tries: int = 50):
+    """Up to 5 s for *predicate*, in a `yield from`. What a terminal shows
+    is drawn on this main loop, which a slow frame can hold for longer than
+    any fixed wait: the text is late then, never lost."""
+    for _ in range(tries):
+        if predicate():
+            return
+        yield 100
+
+
+def shows(terminal: Vte.Terminal, text: str) -> bool:
+    return text in terminal_mod._capture_contents(terminal)
+
+
 def steps():
     win = app.get_active_window()
     while win is None:
@@ -345,27 +359,29 @@ def steps():
 
     # Live output follows on both: the first client types, both see it.
     tab.feed_child_text("abc")
-    yield 600
+    yield from wait(lambda: shows(first, "abc") and shows(second, "abc"))
     check(
         "typing on the first shows on both",
-        "abc" in terminal_mod._capture_contents(first) and "abc" in terminal_mod._capture_contents(second),
+        shows(first, "abc") and shows(second, "abc"),
+        [terminal_mod._capture_contents(t)[-60:] for t in (first, second)],
     )
     # The second types too (it becomes the active client), and the first
     # client detaching changes nothing for it.
     client.send_input(pty, b"d")
-    yield 600
+    yield from wait(lambda: shows(first, "abcd") and shows(second, "abcd"))
     check("the second's typing reaches the pty", any(w == b"d" for w in written()), written()[-3:])
     check(
         "…and shows on both",
-        "abcd" in terminal_mod._capture_contents(second) and "abcd" in terminal_mod._capture_contents(first),
+        shows(first, "abcd") and shows(second, "abcd"),
+        [terminal_mod._capture_contents(t)[-60:] for t in (first, second)],
     )
     tab._view.detach()
     yield 200
     client.send_input(pty, b"e")
-    yield 600
+    yield from wait(lambda: shows(second, "abcde"))
     check(
         "the first detaching leaves the second live",
-        "abcde" in terminal_mod._capture_contents(second),
+        shows(second, "abcde"),
         terminal_mod._capture_contents(second)[-60:],
     )
     child_pid = client.request({"t": "debug.pty", "pty": pty})["child_pid"]

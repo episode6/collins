@@ -62,7 +62,7 @@ with open(f"{CWD}/README.md", "w", encoding="utf-8") as fh:
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     fh.write(
         '{"settings": {"icon_model": "none", "title_model": "none", "show_usage_panel": false, '
-        '"welcome_seen": true}}'
+        '"welcome_seen": true, "gh_welcome_dismissed": true}}'
     )
 
 # The CLI the dialog spawns. Every run is logged; a `-p` run reads its prompt
