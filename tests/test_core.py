@@ -3838,6 +3838,8 @@ def test_a_finish_push_runs_the_notify_command_only_with_no_client(
         assert any(e.get("kind") == "finished" for e in ends.of("notify"))
         client.close()
         assert core._subscribers == []
+        with item.session.jsonl_path.open("a") as handle:
+            handle.write('\n{"type": "bridge-session", "bridgeSessionId": "cse_0123456789"}\n')
         core._announce_finished(ids["alpha1"])
         assert runs == []  # the announcement is for clients alone
         core._push_finished(ids["alpha1"])
@@ -3848,6 +3850,7 @@ def test_a_finish_push_runs_the_notify_command_only_with_no_client(
         assert env["COLLINS_NOTIFY_TITLE"] == item.display_name
         assert env["COLLINS_NOTIFY_PROJECT"] == item.session.project_name
         assert env["COLLINS_NOTIFY_BODY"] == "Finished a run"
+        assert env["COLLINS_NOTIFY_URL"] == "https://claude.ai/code/session_0123456789"
         # The spawn environment, as a shell gets it (D27): the probe's flag
         # and the unit's notify socket are not handed on.
         assert "COLLINS_DEBUG_API" not in env and "NOTIFY_SOCKET" not in env and "PATH" in env
@@ -3914,7 +3917,7 @@ def test_a_bell_of_a_session_with_no_tab_is_a_row_of_its_own(ringing):
     service, as a window's bell row is: its words, one row while it is
     unread, no flag and no notify_command."""
     sink = []
-    ringing.core.notifications.sink = lambda *args: sink.append(args)
+    ringing.core.notifications.sink = lambda *args, **_kw: sink.append(args)
     pty = ringing.spawn()
     sid, item = ringing.ids["alpha1"], ringing.store.get_item(ringing.ids["alpha1"])
     ringing.ring(pty)
@@ -4027,7 +4030,7 @@ def test_a_bell_and_a_message_are_filed_under_the_sessions_own_row(ringing, monk
         core.session_forked(core.sessions[pty], ids["alpha2"])
     due = {"plain": ids["alpha1"], "known fork": ids["alpha2"]}.get(kind, f"pty:{pty}")
     sunk = []
-    core.notifications.sink = lambda _kind, session, *_rest: sunk.append(session)
+    core.notifications.sink = lambda _kind, session, *_rest, **_kw: sunk.append(session)
     tools = core.start_tools()
     monkeypatch.setattr(tools, "find", lambda pid: core.sessions[pty].session)
     assert tools.dispatch(1, "notify_user", {"message": "Done"})[0]

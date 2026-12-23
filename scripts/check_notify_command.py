@@ -79,6 +79,7 @@ with open(RECORD, "w", encoding="utf-8") as fh:
         '  printf \'BODY=%s\\n\' "$COLLINS_NOTIFY_BODY"\n'
         '  printf \'SESSION=%s\\n\' "$COLLINS_NOTIFY_SESSION"\n'
         '  printf \'PROJECT=%s\\n\' "$COLLINS_NOTIFY_PROJECT"\n'
+        '  printf \'URL=%s\\n\' "$COLLINS_NOTIFY_URL"\n'
         '} > "$OUT"\n'
         'exit "${EXIT:-0}"\n'
     )
@@ -281,9 +282,9 @@ def step_test() -> bool:
     got = recorded()
     check("the service ran the box's text", got.get("arg") == "hello", got)
     check(
-        "with the test values in the five variables",
-        (got["KIND"], got["TITLE"], got["BODY"], got["SESSION"], got["PROJECT"])
-        == ("test", "Collins test notification", "Sent from Preferences", "", ""),
+        "with the test values in the six variables",
+        (got["KIND"], got["TITLE"], got["BODY"], got["SESSION"], got["PROJECT"], got["URL"])
+        == ("test", "Collins test notification", "Sent from Preferences", "", "", ""),
         got,
     )
     check("and the button is back", button.get_sensitive())

@@ -39,8 +39,10 @@ argv template run when no client is subscribed (`has_clients`, the core's
 subscriber list): for a `notify_user` call at once, and for a counted
 finish once the session has stood idle for the `notify_finish_delay`
 setting (`finishpush.FinishPush` holds it until then); with
-`COLLINS_NOTIFY_KIND`, `_TITLE`, `_BODY`, `_SESSION` and `_PROJECT` in its
-environment, `stdin=DEVNULL` and a 10 s timeout. The template is
+`COLLINS_NOTIFY_KIND`, `_TITLE`, `_BODY`, `_SESSION`, `_PROJECT` and `_URL`
+(the session's claude.ai page, `remotelink`, empty for a session that has
+never been under Remote Control; read from the transcript on the run's thread) in
+its environment, `stdin=DEVNULL` and a 10 s timeout. The template is
 split with `shlex.split` and run as an argv, never through a shell, and
 the values are in the environment only (nothing in the template is
 expanded: a person who wants them on a command line wraps it in a
@@ -63,8 +65,9 @@ import signal
 import subprocess
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
-from .. import notifycenter
+from .. import notifycenter, remotelink
 from ..api import protocol
 from ..i18n import english
 from ..notifycenter import Notification, NotificationCenter
@@ -80,13 +83,22 @@ COMMAND_TIMEOUT_S = 10.0
 # What goes into the command's environment is bounded (rule 5: an agent's
 # message is foreign text): the kind and the session id are short, the
 # title and project are names, the body is the message.
-_ENV_MAX = {"KIND": 32, "TITLE": 1024, "BODY": 8192, "SESSION": 256, "PROJECT": 1024}
+_ENV_MAX = {"KIND": 32, "TITLE": 1024, "BODY": 8192, "SESSION": 256, "PROJECT": 1024, "URL": 256}
 
 
-def command_env(kind: str, title: str, body: str, session: str, project: str) -> dict[str, str]:
-    """The five variables the command is told its notification by, each
+def command_env(
+    kind: str, title: str, body: str, session: str, project: str, url: str = ""
+) -> dict[str, str]:
+    """The six variables the command is told its notification by, each
     bounded and free of the NUL an environment cannot carry."""
-    values = {"KIND": kind, "TITLE": title, "BODY": body, "SESSION": session, "PROJECT": project}
+    values = {
+        "KIND": kind,
+        "TITLE": title,
+        "BODY": body,
+        "SESSION": session,
+        "PROJECT": project,
+        "URL": url,
+    }
     return {
         f"COLLINS_NOTIFY_{name}": str(value or "").replace("\0", "")[: _ENV_MAX[name]]
         for name, value in values.items()
@@ -104,7 +116,7 @@ def run_command(
 ) -> tuple[int | None, str]:
     """Run *template* (an argv template, `shlex.split`, never a shell) with
     *env* as the child's whole environment (the caller's: the service's
-    spawn environment with the five variables on top), `stdin=DEVNULL`,
+    spawn environment with the six variables on top), `stdin=DEVNULL`,
     stdout and stderr to /dev/null, for at most *timeout* seconds.
     Returns ``(exit status, "")`` once the program itself ended (negative:
     the signal that ended it; what it left running in the background is
@@ -298,20 +310,35 @@ class ServiceNotifications:
         value = self._get_setting(SETTING)
         return value.strip() if isinstance(value, str) else ""
 
-    def sink(self, kind: str, session_id: str, title: str, project: str, body: str) -> bool:
+    def sink(
+        self,
+        kind: str,
+        session_id: str,
+        title: str,
+        project: str,
+        body: str,
+        transcript: Path | None = None,
+    ) -> bool:
         """A notification for nobody to see: runs the notify_command, off
-        the loop, when one is set and no client is subscribed. Returns
-        whether a run was started. Never raises."""
+        the loop, when one is set and no client is subscribed. *transcript*
+        is the session's, read on the run's thread for its Remote Control
+        address. Returns whether a run was started. Never raises."""
         try:
             template = self.command()
             if not template or self._has_clients():
                 return False
-            env = {**self._environment(), **command_env(kind, title, body, session_id, project)}
+            environment = self._environment()
             run = self._run
 
             def work() -> None:
                 try:
-                    _status, error = run(template, env)
+                    url = remotelink.session_url(transcript)
+                except Exception:  # the link goes blank, never the notification
+                    log.exception("notify_command: couldn't read the session's link")
+                    url = ""
+                try:
+                    values = command_env(kind, title, body, session_id, project, url)
+                    _status, error = run(template, {**environment, **values})
                 except Exception:
                     log.exception("notify_command: the run failed")
                     return

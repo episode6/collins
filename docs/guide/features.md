@@ -1136,7 +1136,10 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   one: no `$VAR`, no pipes, no `~`. The notification is in its environment instead, as
   `COLLINS_NOTIFY_KIND` (`message`, `finished`, or `test` for *Send test*),
   `COLLINS_NOTIFY_TITLE` (the session's name), `COLLINS_NOTIFY_BODY`,
-  `COLLINS_NOTIFY_SESSION` and `COLLINS_NOTIFY_PROJECT`, so a two-line
+  `COLLINS_NOTIFY_SESSION`, `COLLINS_NOTIFY_PROJECT` and
+  `COLLINS_NOTIFY_URL` (the session's page on claude.ai, which a phone can
+  open; empty unless the session has been under Remote Control, and the page is
+  only live while it still is), so a two-line
   script does the rest (`exec curl -d "$COLLINS_NOTIFY_TITLE:
   $COLLINS_NOTIFY_BODY" ntfy.sh/mytopic`). Quote them: the body and the
   title are the agent's own words, never to be `eval`ed. It runs with the environment

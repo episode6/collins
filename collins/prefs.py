@@ -1138,7 +1138,7 @@ class PreferencesDialog(Adw.Dialog):
         self._notify_command_help = _(
             "Run on the service's machine for a message or a finished run when no "
             "Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, "
-            "_TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell "
+            "_TITLE, _BODY, _SESSION, _PROJECT and _URL. The command is split like a shell "
             "would split it but run without one; it gets 10 seconds"
         )
         self._notify_command_caption = Adw.ActionRow(activatable=False, selectable=False)

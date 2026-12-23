@@ -81,6 +81,11 @@ downloads of each version, see the
   nothing still running in the background. A `notify_user` message still
   runs it at once.
 
+- **A link in the notification command's push.** The **Notification
+  command** gets `COLLINS_NOTIFY_URL`: the session's page on claude.ai, for
+  a session that has been under Remote Control (empty for any other), so a
+  push can open the session it is about.
+
 - **Client reach, on the wire.** The service API has a new family,
   `reach`, by which a client can lend a session its own network (the
   session's TCP connections to subnets the client names are dialled from
