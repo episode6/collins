@@ -262,6 +262,16 @@ the glue, as the tab's.
   active), so the service answers as this terminal would even beside a
   new-chat screen with no agent pty.
 
+**A closed page stays closed.** `PanelDock.capture_layout` answers None for a
+dock with no strip, no size and no shell ever, which is a dock nobody used and
+also one whose restored pages were all closed. Only the tab can tell them apart
+(`TerminalTab._layout_restored`, set as `restore_panel_layout` accepts a record):
+restored and empty is saved as `{"mode": …}`, never restored and empty leaves the
+saved layout alone. Every switch away from a session is a save and every switch
+back a restore, so a page wrongly kept is back at each look. Restore in the same
+call that adds the tab, or a quick switch saves before the layout is there; set
+the flag nowhere else. `check_panel_layout.py`'s `saved_records` holds it.
+
 **With no `shells` family** (server-side spec D5) there are no shell pages: the
 footer's toggle and the strip's add button are hidden, `show_panel` and
 `open_panel_shell` do nothing, and a saved layout's shell, PR, attachments or git
@@ -287,7 +297,8 @@ its record until the tab is reopened. A hello that loses a family closes nothing
 3. Open it with `self._dock.open_page(widget, side, focus=...)`; front an
    existing one with `reveal_page`. Provide `page_closed()` if closing loses
    something the tab should keep (the composer hands its text back).
-4. Exercise with `scripts/check_panel_layout.py` (real strips, no VTE) and
+4. Exercise with `scripts/check_panel_layout.py` (real strips, no VTE; the
+   saved records at its end in a real App) and
    the sizing checks (`check_panel_resize_save.py`, `check_panel_bg_tab_
    width.py`).
 

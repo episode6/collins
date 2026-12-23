@@ -149,6 +149,10 @@ downloads of each version, see the
   away now, and with *Open new pull requests automatically* on, the PR's
   page opens the first time you open the session.
 
+- **A closed panel or editor stays closed.** With a session's last panel page
+  closed, or its editor's files closed and the editor hidden, the old
+  arrangement could stay saved and be back each time you opened the session.
+
 - **An unsent prompt outlives its tab.** Text in the composer of a session
   with no ID yet, or of a fork, becomes a **Draft** row when the tab closes,
   you quit or its agent never starts, and a new session's first prompt is back in

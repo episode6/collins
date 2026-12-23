@@ -1754,13 +1754,18 @@ class Session:
         immediately) would otherwise finish and overwrite the restore with the
         list it had snapshotted before it. The saved order decides where a PR
         the transcript never mentions belongs; the live copy of one it does
-        mention wins on everything except its place in the row.
+        mention wins on everything except its place in the row, unless it is
+        a bare link: a session that gets its id after its first read has
+        tracked the transcript's links by then, and one of those, with no
+        title, does not blank the title and state saved for its PR.
         """
         if not self.restored_prs:
             return
         live = list(self.tracked_prs.values())
         merged = {pr.url: pr for pr in merge_ordered(self.restored_prs, live)}
-        merged.update({pr.url: pr for pr in live})  # positions keep, values don't
+        saved = {pr.url: pr.title for pr in self.restored_prs}
+        # Positions keep, values don't.
+        merged.update({pr.url: pr for pr in live if pr.title or not saved.get(pr.url)})
         self.tracked_prs = merged
 
     # -- the transcript resolver ------------------------------------------------

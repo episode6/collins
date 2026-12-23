@@ -11,12 +11,13 @@ A real App on a real `collins-service`, with two sessions of a stand-in
   row's mark, beside one its transcript never names;
 - opening the session opens that PR's page, once and without the keyboard;
   closed, it stays closed through a switch away and back;
+- a page the session's saved layout already has is not opened a second time,
+  and closed after it came back that way, it stays closed;
 - with *Open new pull requests automatically* off nothing opens, and turning
   it on later opens nothing for what came in meanwhile;
 - a service restart under a detached session (a real adoption from the keeper,
   a real reconnect) loses no PR, announces none again, owes no page for an old
-  one, and the adopted session's next PR is saved and its page owed;
-- a page the session's saved layout already has is not opened a second time.
+  one, and the adopted session's next PR is saved and its page owed.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_prs.py
@@ -233,19 +234,35 @@ def steps():
     yield from beat()
     check("closed, it stays closed through a switch away and back", pages(tab) == [], pages(tab))
 
+    # -- a page the layout has already --
+    tab.open_pr_page_url(PULL % 2)
+    yield from until(lambda: pages(tab) == [2])
+    yield from go(B)
+    link_pr(2)
+    yield from until(lambda: saved() == [7, 1, 2])
+    check("a PR whose page is in the saved layout is news too", PULL % 2 in attached, attached)
+    tab = yield from go(A)
+    yield from until(lambda: pages(tab))
+    yield from beat()
+    check("...and its page is there once", pages(tab) == [2], pages(tab))
+    # It came back with the session: closed now, it is off the saved layout,
+    # and every step from here on opens a session with no page of its own.
+    tab._dock.close_page(tab._find_pr_page(PULL % 2))
+    yield from until(lambda: pages(tab) == [])
+
     # -- the setting off --
     yield from go(B)
     win.state.set_setting("open_pr_panel_on_attach", False)
-    link_pr(2)
-    yield from until(lambda: saved() == [7, 1, 2])
+    link_pr(3)
+    yield from until(lambda: saved() == [7, 1, 2, 3])
     win.state.set_setting("open_pr_panel_on_attach", True)
     tab = yield from go(A)
     yield from beat()
     check("what came in with the setting off opens nothing once it is on",
-          pages(tab) == [] and PULL % 2 in attached, pages(tab))
+          pages(tab) == [] and PULL % 3 in attached, pages(tab))
     yield from go(B)
-    link_pr(3)
-    yield from until(lambda: saved() == [7, 1, 2, 3])
+    link_pr(4)
+    yield from until(lambda: saved() == [7, 1, 2, 3, 4])
     win.state.set_setting("open_pr_panel_on_attach", False)
     tab = yield from go(A)
     yield from beat()
@@ -258,8 +275,8 @@ def steps():
 
     # -- a service restart, with no tab on A --
     yield from go(B)
-    link_pr(4)
-    yield from until(lambda: saved() == [7, 1, 2, 3, 4])
+    link_pr(5)
+    yield from until(lambda: saved() == [7, 1, 2, 3, 4, 5])
     before = len(attached)
     e2e_service.stop_service(service)
     yield from until(lambda: app._connection.state != CONNECTED)
@@ -267,30 +284,15 @@ def steps():
     yield from until(lambda: app._connection.state == CONNECTED and link_answers(), 30)
     yield from until(lambda: store.pty_for(A) == pty and store.get_item(A).running)
     check("the restarted service runs A still, with no tab", store.pty_for(A) == pty and tab_of(A) is None)
-    check("...with every PR it had", saved() == [7, 1, 2, 3, 4], saved())
-    link_pr(5)
-    yield from until(lambda: saved()[-1:] == [5])
-    check("...and the next one it links to joins them", saved() == [7, 1, 2, 3, 4, 5], saved())
-    check("nothing that was there is announced again", attached[before:] == [PULL % 5], attached[before:])
-    tab = yield from go(A)
-    yield from until(lambda: pages(tab))
-    yield from beat()
-    check("the first look opens the new one's page, and none from before the restart", pages(tab) == [5], pages(tab))
-    tab._dock.close_page(tab._find_pr_page(PULL % 5))
-    yield from until(lambda: pages(tab) == [])
-
-    # -- a page the layout has already --
-    tab.open_pr_page_url(PULL % 6)
-    yield from until(lambda: pages(tab) == [6])
-    yield from go(B)
+    check("...with every PR it had", saved() == [7, 1, 2, 3, 4, 5], saved())
     link_pr(6)
-    yield from until(lambda: saved() == [7, 1, 2, 3, 4, 5, 6])
-    check("a PR whose page is in the saved layout is news too", PULL % 6 in attached, attached)
+    yield from until(lambda: saved()[-1:] == [6])
+    check("...and the next one it links to joins them", saved() == [7, 1, 2, 3, 4, 5, 6], saved())
+    check("nothing that was there is announced again", attached[before:] == [PULL % 6], attached[before:])
     tab = yield from go(A)
     yield from until(lambda: pages(tab))
     yield from beat()
-    check("...and its page is there once", pages(tab) == [6], pages(tab))
-
+    check("the first look opens the new one's page, and none from before the restart", pages(tab) == [6], pages(tab))
 
 
 gen = steps()

@@ -1036,6 +1036,56 @@ def test_a_restore_during_a_read_is_in_what_that_read_lands(rig, tmp_path, monke
     assert [pr.number for pr in host.landed[0][0]] == [1, 2]
 
 
+def test_a_bare_link_does_not_blank_the_pr_saved_for_it(rig, tmp_path, monkeypatch):
+    """A session that gets its id after its first read has the transcript's
+    links tracked by the time its saved PRs come back: a link with no title
+    keeps its place and nothing else, one `gh` has answered for wins."""
+    from collins.prstatus import PullRequest, to_records
+
+    def pull(number: int, **known) -> PullRequest:
+        url = f"https://github.com/o/r/pull/{number}"
+        return PullRequest(url=url, number=number, repository="o/r", **known)
+
+    answers = {}  # what `gh` said, by number
+    monkeypatch.setattr(session_mod, "enrich", lambda pr: answers.get(pr.number, pr))
+    session, _term, host, clock = rig
+    links = [
+        {"type": "pr-link", "prNumber": n, "prUrl": pull(n).url, "prRepository": "o/r"} for n in (1, 2, 3)
+    ]
+    answers[2] = pull(2, title="Renamed", state="MERGED", passed=4)
+    session.set_transcript_path(_transcript(tmp_path, _reply(), *links))
+    clock.advance(0)
+    assert [(pr.number, pr.title) for pr in host.landed[-1][0]] == [(1, None), (2, "Renamed"), (3, None)]
+
+    by_hand = pull(9, title="By hand")
+    merged = pull(1, title="One", state="MERGED")
+    session.restore_prs(to_records([by_hand, merged, pull(2, title="Two", state="OPEN")]))
+    landed = [by_hand, merged, answers[2], pull(3)]
+    assert list(session.tracked_prs.values()) == landed
+    clock.advance(0)
+    assert host.landed[-1][0] == landed
+
+    # What `gh` says of the restored one later is the newer word.
+    answers[9] = pull(9, title="By hand", state="CLOSED")
+    session.request_update()
+    clock.advance(0)
+    assert host.landed[-1][0] == [answers[9], *landed[1:]]
+
+
+def test_a_restored_pr_with_no_title_yields_to_the_live_link(rig, tmp_path, monkeypatch):
+    from collins.prstatus import PullRequest, to_records
+
+    monkeypatch.setattr(session_mod, "enrich", lambda pr: pr)
+    session, _term, host, clock = rig
+    url = "https://github.com/o/r/pull/1"
+    link = {"type": "pr-link", "prNumber": 1, "prUrl": url, "prRepository": "o/r"}
+    session.set_transcript_path(_transcript(tmp_path, _reply(), link))
+    clock.advance(0)
+    session.restore_prs(to_records([PullRequest(url=url, number=1)]))
+    clock.advance(0)
+    assert [pr.repository for pr in host.landed[-1][0]] == ["o/r"]
+
+
 # -- activity -------------------------------------------------------------------------
 
 

@@ -1881,6 +1881,11 @@ class TerminalTab(Gtk.Box):
         self._layout_record: dict | None = None
         self._layout_seed: dict | None = None
         self._editor_record: dict | None = None
+        # Whether this tab restored a saved layout, a saved editor state: one
+        # emptied since is empty because it was closed, and is saved as such,
+        # where in a tab that restored none it is one nobody used.
+        self._layout_restored = False
+        self._editor_restored = False
         self._records_source: int | None = None
         # The new-chat screen, while the tab is one (None after begin_session
         # or for a tab that never was), and the draft id its panel history is
@@ -6183,12 +6188,17 @@ class TerminalTab(Gtk.Box):
         survives tabs that never touched it. Forks never persist
         (mirroring panel history). A dock built from a layout pruned for a
         missing family is a view: its record stands (`_layout_record`), until
-        it can come back whole (`_sync_saved_records`)."""
+        it can come back whole (`_sync_saved_records`). A dock that was
+        restored and is empty now had its pages closed: that is saved, or
+        they would be back at the next open."""
         if self.fork:
             return None
         if self._layout_record is not None:
             return self._layout_record
-        return self._dock.capture_layout()
+        layout = self._dock.capture_layout()
+        if layout is None and self._layout_restored:
+            return {"mode": self._dock.home_position}
+        return layout
 
     def restore_panel_layout(self, layout: dict) -> None:
         """Re-apply a session's saved dock layout. The stored entry is
@@ -6202,6 +6212,7 @@ class TerminalTab(Gtk.Box):
         layout = panellayout.validate(layout)
         if not layout:
             return
+        self._layout_restored = True
         known = panellayout.prune(layout, _PAGE_KINDS)
         layout = panellayout.prune(known, self._restorable_kinds())
         # What a family's absence pruned is still the session's: it comes back
@@ -6453,13 +6464,15 @@ class TerminalTab(Gtk.Box):
         """Snapshot the editor's open/width/files for per-session persistence,
         mirroring capture_panel_layout. None when the editor was never used in
         this tab, so a session's saved state survives tabs that never touched
-        it. Forks never persist. Files a service with no `files` could not
+        it; one that was restored, and has since been closed with its files,
+        says so. Forks never persist. Files a service with no `files` could not
         open are still the session's: the record stands (`_editor_record`)."""
         if self.fork:
             return None
         if self._editor_record is not None:
             return self._editor_record
-        if not self.editor_visible and not self._editor_detached and not self._editor.open_paths():
+        unused = not self.editor_visible and not self._editor_detached and not self._editor.open_paths()
+        if unused and not self._editor_restored:
             return None
         self._outer_sizer.remember()
         # A popped-out editor counts as open: the window itself isn't
@@ -6486,6 +6499,7 @@ class TerminalTab(Gtk.Box):
         """Re-apply a session's saved editor snapshot, mirroring
         restore_panel_layout. Width lands in this tab's own memory — restoring
         a session must not disturb the app-wide default for new tabs."""
+        self._editor_restored = True
         self._editor_record = None if apilink.has(protocol.CAP_FILES) else state
         self._outer_sizer.set_remembered("editor", state.get("width"))
         files = state.get("files")

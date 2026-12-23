@@ -679,7 +679,11 @@ and restore them on `notify::visible`.
 
 **Persistence**: `capture_editor_state` / `restore_editor_state` →
 `AppState.set_editor_state` (open paths, active path, cursors; a popped-out
-pane counts as open). `editor_width` is a `PanedSizer` seed — the first-show
+pane counts as open). A hidden pane with no file answers None, "nobody used it",
+only in a tab that restored no state: one that did (`_editor_restored`) saves it
+as closed, or the files would be back at the next open. A file that fails to load
+closes its page and so leaves the saved list, in a hidden pane too
+(`check_panel_layout.py`'s `saved_records`). `editor_width` is a `PanedSizer` seed — the first-show
 race that poisoned it (`notify::position` from the reveal's relayout before
 the apply idle) is why every sized paned uses the hardened sizer.
 

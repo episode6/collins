@@ -132,6 +132,9 @@ transcript never names are deleted. All three parts exist twice:
   (`Session._apply_update` reads it back off `tracked_prs`), or a restore that
   came during the read would be undone by its save, and the PRs announced as
   new again a second later.
+- A bare link (no title) never blanks the title and state a restored PR has
+  (`_merge_restored`): a session that gets its id after its first read tracks
+  the transcript's links before its saved list comes back.
 - A session is adopted from the keeper before the store exists, so its restore
   reads `state.get_session_prs`, where the hub keeps the list.
 - `_written_prs` is a guard beside the hub's own: a list `forget_session`
