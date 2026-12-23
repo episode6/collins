@@ -40,8 +40,8 @@ subscriber list): for a `notify_user` call at once, and for a counted
 finish once the session has stood idle for the `notify_finish_delay`
 setting (`finishpush.FinishPush` holds it until then); with
 `COLLINS_NOTIFY_KIND`, `_TITLE`, `_BODY`, `_SESSION`, `_PROJECT` and `_URL`
-(the session's claude.ai page, `remotelink`, empty for a session that is
-not under Remote Control; read from the transcript on the run's thread) in
+(the session's claude.ai page, `remotelink`, empty for a session that has
+never been under Remote Control; read from the transcript on the run's thread) in
 its environment, `stdin=DEVNULL` and a 10 s timeout. The template is
 split with `shlex.split` and run as an argv, never through a shell, and
 the values are in the environment only (nothing in the template is
@@ -333,6 +333,10 @@ class ServiceNotifications:
             def work() -> None:
                 try:
                     url = remotelink.session_url(transcript)
+                except Exception:  # the link goes blank, never the notification
+                    log.exception("notify_command: couldn't read the session's link")
+                    url = ""
+                try:
                     values = command_env(kind, title, body, session_id, project, url)
                     _status, error = run(template, {**environment, **values})
                 except Exception:

@@ -83,7 +83,7 @@ downloads of each version, see the
 
 - **A link in the notification command's push.** The **Notification
   command** gets `COLLINS_NOTIFY_URL`: the session's page on claude.ai, for
-  a session under Remote Control (empty for any other), so a push can open
+  a session that has been under Remote Control (empty for any other), so a push can open
   the session it is about.
 
 - **Client reach, on the wire.** The service API has a new family,

@@ -511,6 +511,17 @@ def test_a_remote_controlled_session_carries_its_claude_ai_page(script, tmp_path
     assert "COLLINS_NOTIFY_URL=https://claude.ai/code/session_0123456789" in recorded()
 
 
+def test_a_link_that_cannot_be_read_never_costs_the_notification(script, tmp_path, monkeypatch):
+    path, recorded = script
+
+    def boom(_transcript):
+        raise RecursionError
+
+    monkeypatch.setattr(noti.remotelink, "session_url", boom)
+    assert sink_service(str(path)).sink("message", "s1", "t", "p", "b", transcript=tmp_path / "s.jsonl")
+    assert "COLLINS_NOTIFY_BODY=b" in recorded() and "COLLINS_NOTIFY_URL=" in recorded()
+
+
 def test_the_template_is_shlex_split_and_never_a_shell(script, tmp_path):
     path, recorded = script
     marker = tmp_path / "marker"
