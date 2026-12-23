@@ -231,7 +231,8 @@ Enter opens, Esc closes.
   another from the sidebar, a notification or the status icon and the one
   you were looking at is put away: it keeps running in the service as a
   running row, a turn mid-stream included, and a click brings it back as
-  it stands. Starting a new session or a fork puts the shown one away too,
+  it stands. *Open selected* over several rows starts them all and shows the
+  last. Starting a new session or a fork puts the shown one away too,
   and leaving a new-chat screen closes it, its draft kept when it holds
   anything. What you typed in the composer is in it again when you return,
   docked or floating. The terminal panel's shells end, their scrollback

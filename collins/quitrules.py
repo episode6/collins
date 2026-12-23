@@ -125,13 +125,12 @@ def quit_body(*, other_windows: bool, panel_busy: bool, tray_present: bool, firs
     status icon to come back from; *first_notice*: the once-per-device
     sentence that the icon's going is no sign the agents did."""
     if other_windows:
-        parts = [_("This window closes and its agents keep working; their tabs come "
-                   "back the next time Collins opens. Stop Sessions and Quit asks "
-                   "each agent to exit first.")]
+        parts = [_("This window closes and its agents keep working. Stop Sessions "
+                   "and Quit asks each agent to exit first.")]
     else:
-        parts = [_("Quit closes Collins and leaves every agent working; the tabs "
-                   "come back the next time Collins opens. Stop Sessions and Quit "
-                   "asks each agent to exit first.")]
+        parts = [_("Quit closes Collins and leaves every agent working; the session "
+                   "you were looking at comes back the next time Collins opens. "
+                   "Stop Sessions and Quit asks each agent to exit first.")]
     if panel_busy:
         parts.append(_("The command running in a terminal panel ends either way: "
                        "panel shells go with their tabs. Only Keep Running keeps it."))
