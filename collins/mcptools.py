@@ -933,6 +933,9 @@ BROWSER_HANDED_OVER = (
     "Handed to the user's desktop to open; it hasn't confirmed yet (it may "
     "be asking them which app to use). Don't open it again."
 )
+# No client to send the call to (the service), or one with no window left to
+# open the page from (the client, `toolclient`).
+BROWSER_NEEDS_CLIENT = "No Collins window is open, so there is no browser of the user's to open it in"
 
 
 def browser_reply(url: str, same_machine: bool) -> str:

@@ -29,7 +29,7 @@ working, `traymodel.session_marker` — from the row's `unread` and `busy`,
 which are the service's verdicts), a
 placeholder's rows filed under the session it resolved to
 (`notify.rekey`). A producer on this side (`post`) is the `notify_user`
-tool with no client attached. The command sink for when no client is
+tool of a session with no tab on any client. The command sink for when no client is
 attached is `notify_command` (the sink, below).
 
 **The sink.** `notify_command` (a service setting, default empty) is an

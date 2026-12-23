@@ -22,11 +22,12 @@ the core routes to: the PR hub's events and every gh call
 (`prfeed`), the notification history (`notifications`), the session
 tools and the MCP socket (`tools`, `start_tools`, `start_mcp`, and
 beside it the client reach socket, `reachserver`, `start_reach`; a
-UI-bound call is a `tool` event to the session's active client,
-`_tool_client`, answered by `tool-reply`), the Sandboxed chip's
-requests (`sandbox`, `start_sandbox`), the diffs' marks (`diffs`),
-token use (`tokenuse`) and the jobs (`jobs`). GLib only; nothing here
-imports GTK.
+UI-bound call is a `tool` event to a client that has the session's tab,
+`_tab_client`, or for one that needs only a screen to that one or else
+another subscriber, `_tool_client`, answered by `tool-reply`), the
+Sandboxed chip's requests (`sandbox`, `start_sandbox`), the diffs' marks
+(`diffs`), token use (`tokenuse`) and the jobs (`jobs`). GLib only; nothing
+here imports GTK.
 
 **The service decides which keys a client writes** (`state.set`): every
 key of `state.SHARED_KEYS` but the three only the service writes
@@ -374,6 +375,8 @@ class ServiceCore:
         # who is attached is read off the pty table itself: `_reach_sinks`
         # is pty id -> id(sink) -> (the sink, its client), kept while the
         # sink may be attached (the sink held so its id is not reused).
+        # Every agent pty's attach is in it, offer or no offer, which is
+        # what `_tab_client` reads too.
         self._reach_sinks: dict[int, dict[int, tuple[object, Client]]] = {}
         self._reach_attaching: int | None = None
         self._debug_reach: dict[int, reach.BufferEnd] = {}
@@ -1686,7 +1689,21 @@ class ServiceCore:
             # before it attached takes effect here, ranked by when it
             # was made).
             self._reach_tell("client_attached", client, pty_id)
+        if record is not None:
+            self._apply_pending_diff(record.session, client)
         return protocol.reply(message.id, **answer)
+
+    def _apply_pending_diff(self, session, client: Client) -> None:
+        """*client* attached to *session*: a show_diff asked for while the
+        session had no tab lands in this one. After the session's facts,
+        which name the handle the client finds the tab by; a failure is
+        logged and never fails the attach (rule 4)."""
+        if self.tools is None or not session.session_id:
+            return
+        try:
+            self.tools.apply_pending_diffs(client, session.session_id)
+        except Exception:
+            log.exception("tools: a pending show_diff could not be handed over")
 
     def _req_detach(self, message: protocol.Message, client: Client) -> dict:
         pty_id = message.get("pty")
@@ -1822,7 +1839,7 @@ class ServiceCore:
         a page closed for good, a tab with no session yet) writes nothing.
         An agent's exit is its session's (`Session.shell_exited`: the box
         released, the plan unlinked), closes the shell the tools opened for
-        its session with no client attached (SessionTools.agent_exited) and
+        its session while it had no tab (SessionTools.agent_exited) and
         drops the session once the exit is reported."""
         if pty.kind != "shell":
             ran = self.agent_pty_sessions(include_finished=True).get(pty.id)
@@ -2014,7 +2031,9 @@ class ServiceCore:
             # and none late once it leaves (finishpush).
             self.activity.push.drop_all()
         if self.tools is not None:
-            # A show_diff asked for while nobody was attached opens now.
+            # A show_diff asked for while its session had no tab: for a
+            # session this client already attached to (a client may do the
+            # two in either order). The rest go as each is attached to.
             self.tools.apply_pending_diffs(client)
         # A client's launch is when gh is asked about (ghsetup, the notice
         # ghwelcome shows): the last answer may predate an install or a
@@ -2338,6 +2357,7 @@ class ServiceCore:
             session_of_pty=self._session_of_pty,
             sandbox_host=sandbox_host or (lambda: self.sandbox_host),
             send_tool=self._send_tool,
+            tab_client=self._tab_client,
             store=self.store,
             state=self.state,
             ptys=self.ptys,
@@ -3277,9 +3297,14 @@ class ServiceCore:
         return self.reach.snapshot(pty_id)
 
     def _tool_client(self, session) -> Client | None:
-        """The session's active client (D20): of the subscribed clients,
-        the one whose device is the active client of the session's agent
-        pty, else the one that subscribed last."""
+        """A screen for the session (D20): of the subscribed clients, the
+        one whose device the session's agent pty was last sized for, else
+        the one that subscribed last. It goes by the device's name, so it
+        may not be attached to the session at all, and a client with no name
+        is never matched: this is who `pty.show` goes to, and a tool that
+        needs only a screen when no subscriber is attached to the session
+        (`_send_tool`); one that needs the session's tab goes to
+        `_tab_client`."""
         if not self._subscribers:
             return None
         device = None
@@ -3294,8 +3319,32 @@ class ServiceCore:
                     return client
         return self._subscribers[-1]
 
-    def _send_tool(self, session, event: dict) -> Client | None:
-        client = self._tool_client(session)
+    def _tab_client(self, session) -> Client | None:
+        """The client that has *session*'s tab: of the subscribed clients,
+        one attached to the session's agent pty, the pty's active client
+        before another and otherwise the one that attached last. None when
+        no subscriber is attached to it, however many windows are open."""
+        record = next((r for r in self.sessions.values() if r.session is session), None)
+        pty = record.pty() if record is not None else None
+        held = self._reach_sinks.get(pty.id) if pty is not None else None
+        if not held:
+            return None
+        ranked = sorted(
+            pty.attachments.items(), key=lambda at: (at[0] == pty.active, at[1].attached), reverse=True
+        )
+        for key, _attachment in ranked:
+            client = held[key][1] if key in held else None
+            if any(c is client for c in self._subscribers):
+                return client
+        return None
+
+    def _send_tool(self, session, event: dict, tab: bool = True) -> Client | None:
+        """Hand a `tool` event to a client: the one with the session's tab;
+        with *tab* false that one too when there is one, else any screen
+        (`_tool_client`). Which took it."""
+        client = self._tab_client(session)
+        if client is None and not tab:
+            client = self._tool_client(session)
         if client is None:
             return None
         checked = protocol.validate(dict(event), protocol.SERVICE)
@@ -3310,7 +3359,7 @@ class ServiceCore:
             self.tools.reply(event.get("call"), event.get("ok"), event.get("text"), client)
 
     def _spawn_tool_shell(self, session, sandboxed: bool) -> int | None:
-        """A panel shell for run_in_terminal with no client attached: the
+        """A panel shell for run_in_terminal with no tab on any client: the
         user's shell in the session's directory, filed under its history; a
         sandboxed session's in its own box, on the plan its records hold."""
         shell = os.environ.get("SHELL") or "/bin/bash"

@@ -256,7 +256,8 @@ each taken from the code the message replaces:
   shell's page closed for good, so its history goes with it). The service
   writes a shell's history from its model when its child exits, before the
   model is dropped (§3.15).
-- `tool` is a UI-bound tool call the service hands the active client:
+- `tool` is a UI-bound tool call the service hands one client (one attached
+  to the session's pty; for `open_in_browser` any subscribed one will do):
   `call` (its id), the session, the tool's name and its arguments, a JSON
   object bounded here and re-validated against `mcptools.validate_args` by
   the client, and `handle`: the service's name for the calling session,
@@ -2403,7 +2404,8 @@ _TABLE: tuple[MessageType, ...] = (
     # -- session tools (§3.7)
     MessageType(
         "tool",
-        "A UI-bound tool call for the session's active client.",
+        "A UI-bound tool call, sent to one client: one attached to the session's pty, or for "
+        "`open_in_browser` any subscribed one when none is attached.",
         family=CAP_TOOLS, level=3,
         event=_event(
             SERVICE,
@@ -2422,7 +2424,7 @@ _TABLE: tuple[MessageType, ...] = (
     ),
     MessageType(
         "tool-reply",
-        "The active client's answer to a tool call.",
+        "The client's answer to a tool call.",
         family=CAP_TOOLS, level=3,
         event=_event(CLIENT, {"call": _req(_ID), "ok": _req(_BOOL), "text": _req(_TEXT)}),
     ),
@@ -3346,7 +3348,7 @@ STATE_KEYS: Mapping[str, StateKey] = {
     "inflight_copies": StateKey("list", False, "The tree copies `fs.paste` has in flight."),
     "notifications": StateKey("list", False, "The notification history. Use the `notify.*` requests."),
     "diff_notes": StateKey("map", False, "Session id to the marks on its diff. Use `diff.set-notes`."),
-    "pending_diffs": StateKey("map", False, "Session id to a `show_diff` asked for with no client attached."),
+    "pending_diffs": StateKey("map", False, "Session id to a `show_diff` asked for with nobody attached."),
     "settings": StateKey("map", True, "The service's settings, written one entry at a time (below)."),
 }
 

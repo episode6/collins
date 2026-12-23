@@ -69,8 +69,9 @@ session, so they point it at `fake_claude.py`: a stand-in that draws the input
 box and writes the transcript as the appendix of the sessions page describes,
 reports progress with OSC 9;4 under the two environment variables, and takes
 the kit's prompts as the scenarios to play (a quiet mid-turn, a clear with
-output going on, leaving mid-turn). Install it as the `claude` the server
-finds: for `collins-service`, a copy named `claude` in a directory the
+output going on, leaving mid-turn, a session tool called through the MCP
+server that the server under test names with `--mcp-config`). Install it as
+the `claude` the server finds: for `collins-service`, a copy named `claude` in a directory the
 `claude_cli_path` setting names, first on the service's `PATH`
 (`scripts/run_conformance.py` in the Collins repository does this for a
 checkout's service). The real Claude Code is never started, and no token is
@@ -134,7 +135,9 @@ list, `fs.stat`'s `empty` of a folder with and without an entry, the chunked
 round trip under a session's directory, and a file outside every root read
 and watched by a client that has not proved local, its write refused), `prs` (with
 `--with-gh` only), `sandbox` (a clean refusal of what does not exist), `tools`
-(the blob and upload endpoints), `jobs` (an unknown kind is `invalid`), `usage`
+(the blob and upload endpoints, and which client a tool call reaches: the
+one attached to the session, none once it has detached, or for
+`open_in_browser` another subscribed one then), `jobs` (an unknown kind is `invalid`), `usage`
 (`models.defaults`), `background` (answered), `shells` (a shell pty, `clear`,
 `panel.key`), `composer` (a cut, a draft restored, a send). `internal` and
 `debug` are Collins' own and are skipped.

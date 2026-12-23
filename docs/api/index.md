@@ -407,10 +407,28 @@ sends it only for one of its own surfaces or for its own timing, or when it is
 an event a client can ignore. A session works without them.
 
 **One event needs an answer.** A running agent can call session tools that need
-a screen, such as `show_diff`. Those reach the session's active client, the one
-whose size the pty takes, as `tool` events. If no `tool-reply` comes back, the
-agent waits 14 seconds for that call to fail. A client that doesn't implement a
-tool should answer at once with `ok: false` and a `text` saying so.
+a screen, such as `show_diff`. Each call reaches one client, as a `tool` event.
+If no `tool-reply` comes back, the agent waits 14 seconds for that call to fail.
+A client that doesn't implement a tool should answer at once with `ok: false`
+and a `text` saying so.
+
+**Which client a tool call goes to** depends on what the tool needs:
+
+- `open_in_browser` needs a person's machine and no view of the session, so it
+  goes to a subscribed client whether or not one is attached to the session. One
+  attached to the session's pty comes first, the
+  [active client](./terminal#the-active-client-normative) before another; with
+  none attached it is one of the others.
+- Every other tool that reaches a client (`show_diff`, `open_in_editor`,
+  `show_image`, `notify_user`, `run_in_terminal` and so on) needs the session's
+  own view, so it goes to a subscribed client that is attached to the session's
+  pty: the active client when it is subscribed, else the one that attached last.
+  When no subscribed client is attached to that pty, no `tool` event is sent,
+  whatever other clients are connected, and the server answers the agent itself.
+
+A server may keep a `show_diff` it could send to nobody and send it to the next
+subscribed client that attaches to the session, after that attach's `session`
+event, and again to a later attach when the first detached before it answered.
 
 ## A minimal client
 

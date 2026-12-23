@@ -46,8 +46,9 @@ English `body` (for an older build); a client shows `i18n.translate(msgid,
 args)` (no args: never formatted — an agent's `notify_user` text is its own
 msgid). Collins' own words are `BELL_MSGID`, `FINISHED_MSGID` and the
 update's body. A record from before has its body read as its msgid.
-`notify_user` with no client attached is recorded unread with its session
-flagged (`service/tools.py`), and goes to the command sink.
+`notify_user` from a session with no tab on any client is recorded unread
+with its session flagged (`service/tools.py`), whether or not a window is
+open on another session, and goes to the command sink when none is.
 
 **The command sink** (`notify_command`, PR-3.4, spec §3.13/§3.24). A
 `SERVICE_SETTINGS` string, default `""`: an argv template.

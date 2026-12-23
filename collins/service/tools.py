@@ -26,29 +26,36 @@ same `sandboxed` reading of its caller, which the halves that reach the
 host apply the policy on (`mcptools.tool_shells`, `sibling_sandboxed`, the
 derived plan).
 
-**Where each tool runs.** With a client attached, a tool that needs a
-person's screen is a `tool` event to the session's **active client** (D20:
-that one only; `ServiceCore._tool_client` picks it) and a
-`mcptools.DeferredResult` that resolves on the client's `tool-reply` or at
-`TOOL_BOUND_S`, under the shim's own 15 s call timeout. A call that finishes at once still
-returns its ``(ok, text)`` at once (`_settled`). The table, as implemented:
+**Where each tool runs.** A tool that needs the session's **tab** goes to a
+client that has it, as a `tool` event: a subscribed client attached to the
+session's agent pty (`ServiceCore._tab_client`: that one only, the pty's
+active client before another). With no tab on any client the service answers
+the call itself, whether or not a window is open on something else
+(`_headless_*`): a window showing another session is never handed a tool
+call for one it doesn't show. A tool that needs only a **screen**
+(`open_in_browser`) goes to that same client when there is one, else to
+another subscribed one (D20; `ServiceCore._tool_client`). A forwarded call
+is a `mcptools.DeferredResult` that resolves on the client's `tool-reply` or
+at `TOOL_BOUND_S`, under the shim's own 15 s call timeout. A call that
+finishes at once still returns its ``(ok, text)`` at once (`_settled`). The
+table, as implemented:
 
 ====================  ====================================  ===========================================
-Tool                  With a client attached                With no client attached
+Tool                  With a tab on a client                With no tab on any client
 ====================  ====================================  ===========================================
 set_session_title     the service's store renames; the      the same
                       client's tab title follows its mirror
 attach_pr             the session's own PR list             the same
                       (`Session.attach_pr`)
-start_session         the service spawns the sibling        the same, and no tab: the session runs
-                      itself (`startsession.                with nobody attached, a running row in
-                      SessionStarter`: the rules, the       the next window
-                      per-root queue, the prompt, the
+start_session         the service spawns the sibling        the same; the active client, when there is
+                      itself (`startsession.                one, is asked all the same, and with none
+                      SessionStarter`: the rules, the       the session runs with nobody attached, a
+                      per-root queue, the prompt, the       running row in the next window
                       reply) and asks the active client
                       to open a background tab on it
                       (`pty.show`)
-read_terminal,        the active client (the                the session's shell ptys on the pty server,
-run_in_terminal       shells' pages)                        read through the model; one of its own spawned
+read_terminal,        that client (the shells' pages)       the session's shell ptys on the pty server,
+run_in_terminal                                             read through the model; one of its own spawned
                                                             when none is idle (one at most, reused; busy
                                                             is refused), closed when the agent exits
 show_image            the lightbox, recorded too: a path    recorded as an attachment; the reply says
@@ -57,16 +64,20 @@ show_image            the lightbox, recorded too: a path    recorded as an attac
                       first (the client shows it over
                       `kind=remote`)
 notify_user           the client's delivery table; the      recorded in the history, the row unread and
-                      row is the service's (notify.post)    the session flagged (the sink is PR-3.4's)
-open_in_editor        the editor                            "no client attached"
-open_in_browser       the client's default browser (the     "no client attached": there is no machine
-                      URL checked here first, and again     of the user's to open it on
-                      there)
+                      row is the service's (notify.post)    the session flagged; the `notify_command`
+                                                            sink too when no client is subscribed
+open_in_editor        the editor                            refused: the session isn't open in a window
+open_in_browser       that client's default browser (the    another client's (it needs no tab); with
+                      URL checked here first, and again     no client subscribed to the service at all,
+                      there)                                refused: there is no machine of the user's
+                                                            to open it on
 client_access         what the relay (`service.reach`)      the same: nothing is on
                       says of the session's agent pty
-show_diff             the git page                          recorded as the session's pending load
-                                                            (``pending_diffs``), applied when a client
-                                                            subscribes; the reply waits up to
+show_diff             the git page; an older one still      recorded as the session's pending load
+                      queued for the session is dropped     (``pending_diffs``), handed to a client
+                                                            that attaches to the session, and again to
+                                                            a later attach when the first detached
+                                                            before it answered; the reply waits up to
                                                             `PENDING_DIFF_WAIT_S`, then "queued"
 diff_context,         the git page (its loaded diff), the   the service's `diffnotes` store over its
 annotate_diff, ...    marks written through to the          own read of the session's diff
@@ -93,7 +104,7 @@ forwarded call's bound, so the whole call stays under `TOOL_BOUND_S`.
 
 A call whose `tool` event the protocol refuses (an argument past one of
 its bounds) is refused (`ARGS_DONT_FIT`), whoever is attached: it is
-never taken for "no client attached" and answered headless.
+never taken for "no tab on any client" and answered headless.
 
 Error strings and replies are agent-facing English, as they always were
 (§3.14: tool replies to the agent stay English). GLib only; nothing here
@@ -126,7 +137,7 @@ log = logging.getLogger(__name__)
 # gitloads.SHOW_DIFF_DEADLINE_S) on purpose: its failure says what went
 # wrong, and must reach the agent before this generic one.
 TOOL_BOUND_S = 14.0
-# How long a show_diff with no client attached waits for one before
+# How long a show_diff of a session with no tab waits for one before
 # answering "queued" (§3.7: up to 10 s).
 PENDING_DIFF_WAIT_S = 10.0
 
@@ -140,16 +151,22 @@ SHELL_TOOLS = frozenset({"open_in_browser"})
 
 NOT_RESOLVED = "The session isn't resolved in Collins yet — try again in a moment"
 ARGS_DONT_FIT = "The arguments don't fit the protocol Collins hands them to its window over"
-NO_CLIENT = "No Collins window is open to show that in"
+# With no tab on any client, whether or not a window is open on another
+# session: the words say what is true of both.
+NO_CLIENT = "This session isn't open in a Collins window, so there is nowhere to show that"
 NO_ANSWER = "Collins didn't answer in time; the request may still land"
 SHOW_IMAGE_RECORDED = (
-    "No Collins window is open: the image is recorded in the session's attachments for when one is."
+    "This session isn't open in a Collins window: the image is recorded in its attachments for when it is."
 )
 NOTIFY_RECORDED = (
-    "No Collins window is open: the message is in the user's notification history, unread."
+    "This session isn't open in a Collins window: the message is in the user's notification "
+    "history, unread."
 )
 START_UNAVAILABLE = "Collins can't start sessions here"
-BROWSER_NEEDS_CLIENT = "No Collins window is open, so there is no browser of the user's to open it in"
+# A show_diff no tab has shown yet: its record is kept for the next one.
+DIFF_QUEUED = (
+    "Queued: this session isn't open in a Collins window; the git page opens on that diff when it is."
+)
 
 
 def _settled(result: mcptools.ToolResult) -> mcptools.ToolResult:
@@ -177,10 +194,12 @@ class SessionTools:
     *get_setting* reads the service's settings; *sessions* lists every
     session the service holds (`service.session.Session`s: the core's own
     records, `ServiceCore._sessions_list`); *sandbox_host* is the SandboxHost or
-    None; *send_tool(session, event)* hands a `tool` event to the session's
-    active client and answers which client took it (None: no client is
-    attached); *store* is the service's SessionStore, *state* its AppState,
-    *ptys* its PtyServer, *session_starter* its start_session,
+    None; *send_tool(session, event, tab)* hands a `tool` event to a client
+    (*tab* true: one that has the session's tab; false: that one, else any
+    subscribed one) and answers which client took it (None: there is no such
+    client); *tab_client(session)* is the client that has the session's tab
+    now, or None (`ServiceCore._tab_client`); *store* is the service's
+    SessionStore, *state* its AppState, *ptys* its PtyServer, *session_starter* its start_session,
     *notifications* its `notifications.
     ServiceNotifications` and *diffs* its `diffs.DiffNotes` (each optional:
     a tool that needs a missing one answers as it would with no client).
@@ -197,7 +216,8 @@ class SessionTools:
         sessions: Callable[[], Iterable[Any]],
         session_of_pty: Callable[[int], Any] = lambda pty_id: None,
         sandbox_host: Callable[[], Any] = lambda: None,
-        send_tool: Callable[[Any, dict], Any] = lambda session, event: None,
+        send_tool: Callable[[Any, dict, bool], Any] = lambda session, event, tab: None,
+        tab_client: Callable[[Any], Any] = lambda session: None,
         store=None,
         state=None,
         ptys=None,
@@ -218,6 +238,7 @@ class SessionTools:
         self._session_of_pty = session_of_pty
         self._host = sandbox_host
         self._send_tool = send_tool
+        self._tab_client = tab_client
         self.store = store
         self.state = state
         self.ptys = ptys
@@ -243,11 +264,15 @@ class SessionTools:
         self._source_remove = source_remove
         self._ids = itertools.count(1)
         self._calls: dict[str, _Call] = {}
-        # show_diff calls made with no client attached, waiting for one:
-        # session key -> the deferred replies to settle when it comes.
+        # show_diff calls made while the session had no tab, waiting for
+        # one: session key -> the deferred replies to settle when it comes.
         self._waiting_diffs: dict[str, list[tuple[mcptools.DeferredResult, int]]] = {}
+        # A pending show_diff handed to a tab and not answered yet: session
+        # id -> the number of its latest handover (`apply_pending_diffs`).
+        self._handover_ids = itertools.count(1)
+        self._handovers: dict[str, int] = {}
         # session id -> the shell run_in_terminal spawned for it with no
-        # client attached: at most one each, closed with the session's
+        # tab on any client: at most one each, closed with the session's
         # agent (agent_exited).
         self._headless_shells: dict[str, int] = {}
 
@@ -373,6 +398,10 @@ class SessionTools:
             args = diffs_mod.resolve_tool_files(name, args, session.current_agent_cwd())
             forwarded = self._forward(session, name, args, sandboxed)
             if forwarded is not None:
+                if name == "show_diff":
+                    # The agent's newer ask: an older one still queued must
+                    # not replace it at a later attach.
+                    self._drop_pending_diff(session.session_id)
                 return forwarded
             headless = getattr(self, "_headless_" + name, None)
             if headless is None:
@@ -386,11 +415,13 @@ class SessionTools:
     ) -> mcptools.ToolResult:
         """open_in_browser: the URL held to the rule here, so a refusal
         never depends on which client is attached, then the call forwarded
-        (the client checks it again: rule 5)."""
+        (the client checks it again: rule 5). It needs the user's machine
+        and not the session's tab, so it goes to another window when none
+        shows the session."""
         refusal = mcptools.browser_url_refusal(args["url"])
         if refusal is not None:
             return False, refusal
-        forwarded = self._forward(session, "open_in_browser", args, sandboxed)
+        forwarded = self._forward(session, "open_in_browser", args, sandboxed, tab=False)
         if forwarded is not None:
             return forwarded
         return self._headless_open_in_browser(session, args, sandboxed)
@@ -398,7 +429,7 @@ class SessionTools:
     def _ui_show_image(self, session, args: dict, sandboxed: bool = False) -> mcptools.ToolResult:
         """show_image (see the module docstring): the path resolved and
         registered, or the URL downloaded, before the call goes to the
-        active client; no client attached is the headless record."""
+        client with the session's tab; no tab is the headless record."""
         raw = args["path"]
         if remoteimages.looks_remote(raw):
             error = remoteimages.url_error(raw)
@@ -454,15 +485,23 @@ class SessionTools:
             return forwarded
         return self._headless_show_image(session, args, sandboxed)
 
-    # -- the active client ----------------------------------------------------
+    # -- the client that shows it ---------------------------------------------
 
     def _forward(
-        self, session, name: str, args: dict, sandboxed: bool, bound: float | None = None
+        self,
+        session,
+        name: str,
+        args: dict,
+        sandboxed: bool,
+        bound: float | None = None,
+        tab: bool = True,
     ) -> mcptools.ToolResult | None:
-        """Hand the call to the session's active client as a `tool` event;
-        None when no client is attached. An event the protocol refuses (an
-        argument past one of its bounds) refuses the call, whoever is
-        attached: it is never taken for "no client" and answered headless."""
+        """Hand the call to a client as a `tool` event: with *tab*, one that
+        has the session's tab; without, that one or else any subscribed one,
+        for a tool that needs only a screen. None when there is no such client.
+        An event the protocol refuses (an argument past one of its bounds)
+        refuses the call, whoever is attached: it is never taken for "no
+        tab" and answered headless."""
         call_id = f"call-{next(self._ids)}"
         deferred = mcptools.DeferredResult()
         event = {
@@ -480,7 +519,7 @@ class SessionTools:
             return False, ARGS_DONT_FIT
         call = _Call(call_id, deferred, None, name)
         self._calls[call_id] = call
-        client = self._send_tool(session, event)
+        client = self._send_tool(session, event, tab)
         if client is None:
             self._calls.pop(call_id, None)
             return None
@@ -557,13 +596,13 @@ class SessionTools:
     def _tool_client_access(self, session, args: dict, sandboxed: bool = False):
         return True, mcptools.client_access_reply(self._reach_of(session), self._serves_commands())
 
-    # -- with no client attached (§3.7's last column) ----------------------------
+    # -- with no tab on any client (§3.7's last column) ---------------------------
 
     def _headless_open_in_editor(self, session, args: dict, sandboxed: bool = False):
         return False, NO_CLIENT
 
     def _headless_open_in_browser(self, session, args: dict, sandboxed: bool = False):
-        return False, BROWSER_NEEDS_CLIENT
+        return False, mcptools.BROWSER_NEEDS_CLIENT
 
     def _headless_show_image(self, session, args: dict, sandboxed: bool = False):
         """Recorded as an attachment (the record a lightbox sighting writes:
@@ -597,9 +636,9 @@ class SessionTools:
 
     def _headless_notify_user(self, session, args: dict, sandboxed: bool = False):
         """Recorded in the history, unread, and the session's row flagged,
-        as the delivery table does for a user away from Collins (the desktop
-        notification and the sound have nobody to reach; the `notify_command`
-        of §3.13 is run for it, when one is set)."""
+        as the delivery table does for a user away from Collins (the
+        `notify_command` of §3.13 is run for it too, when one is set and no
+        client is subscribed)."""
         if self.notifications is None:
             return False, "Collins couldn't post a notification"
         title, project = self._identity(session)
@@ -631,7 +670,7 @@ class SessionTools:
 
     def _headless_show_diff(self, session, args: dict, sandboxed: bool = False):
         """The session's pending load (``pending_diffs``), applied when a
-        client subscribes (`apply_pending_diffs`); the reply waits up to
+        client attaches to it (`apply_pending_diffs`); the reply waits up to
         PENDING_DIFF_WAIT_S for that, then says it is queued."""
         key = session.session_id
         if not key or self.state is None:
@@ -648,19 +687,29 @@ class SessionTools:
         self._waiting_diffs[key] = [(d, t) for d, t in waiting if d is not deferred]
         if not self._waiting_diffs[key]:
             del self._waiting_diffs[key]
-        deferred.resolve(
-            True,
-            "Queued: no Collins window is open; the git page opens on that diff when one does.",
-        )
+        deferred.resolve(True, DIFF_QUEUED)
         return False
 
-    def apply_pending_diffs(self, client) -> int:
-        """A client subscribed: hand it every session's pending show_diff as
-        a `tool` event (its own reply settles a call still waiting), and
-        drop the record once it is handed. Returns how many went."""
+    def apply_pending_diffs(self, client, session_id: str | None = None) -> int:
+        """*client* attached to the session *session_id*, whose tab it is
+        opening: hand that session's pending show_diff over as a `tool`
+        event (its reply settles a call still waiting). With no *session_id*
+        (*client* subscribed), every session's that a client is attached to:
+        none for a client that subscribes before it attaches, since each
+        goes as its tab opens. *client* is only who caused it: which client
+        is handed the call is `_tab_client`'s pick, as for every tool that
+        needs the tab, so another one when that one is the pty's active
+        client. Returns how many went.
+
+        The record outlives the sending: a tab that closed before it
+        answered never showed the diff, and the next attach is handed it
+        again (`_handover_landed` says which answers clear it). Every attach
+        is handed it, an unanswered handover or not: it is a new tab."""
         if self.state is None:
             return 0
         pending = self.state.get_pending_diffs()
+        if session_id is not None:
+            pending = {key: args for key, args in pending.items() if key == session_id}
         sent = 0
         for key, args in list(pending.items()):
             session = next((s for s in self._sessions() if s.session_id == key), None)
@@ -670,21 +719,66 @@ class SessionTools:
             if result is None:
                 continue
             sent += 1
-            self.state.set_pending_diff(key, None)
             waiting = self._waiting_diffs.pop(key, [])
+            if not isinstance(result, mcptools.DeferredResult):
+                # Answered at once: the protocol can't carry it
+                # (ARGS_DONT_FIT), and never will.
+                self._drop_pending_diff(key)
+                self._settle_waiting(waiting, *result)
+                continue
+            taker = self._tab_client(session)  # the same turn: the client that took it
+            number = self._handovers[key] = next(self._handover_ids)
 
-            def settle(ok: bool, text: str, waiting=waiting) -> None:
-                for deferred, timer in waiting:
-                    self._source_remove(timer)
-                    deferred.resolve(ok, text)
+            def landed(
+                ok: bool,
+                text: str,
+                key=key,
+                session=session,
+                args=args,
+                taker=taker,
+                number=number,
+                waiting=waiting,
+            ) -> None:
+                kept = self._handover_landed(key, session, args, taker, number, ok)
+                self._settle_waiting(waiting, *((True, DIFF_QUEUED) if kept else (ok, text)))
 
-            if isinstance(result, mcptools.DeferredResult):
-                result.watch(settle)
-            else:
-                settle(*result)
-        if sent:
-            self.state.save()
+            result.watch(landed)
         return sent
+
+    def _handover_landed(self, key: str, session, args: dict, taker, number: int, ok: bool) -> bool:
+        """The outcome of handover *number* of *session*'s pending
+        show_diff *args* (filed under *key*), taken by the client *taker*: a
+        `tool-reply`, the bound or the client gone. Clears the record when a
+        tab answered for it, and says whether it is kept for the next attach.
+
+        Shown is shown, whichever handover it was. A failure counts only
+        from the latest handover and only while the client that took it
+        still has the tab: a diff that can't load is refused once and never
+        again. Otherwise nobody saw it. Where the client is now tells the
+        two apart, never the reply's text, which is the client's own: a
+        tab's detach is a blocking request, so it is always processed before
+        that tab's ``ok: false``."""
+        latest = self._handovers.get(key) == number
+        if latest:
+            del self._handovers[key]
+        if self.state.get_pending_diffs().get(key) != args:
+            return False  # a newer record, or none: not this handover's to touch
+        if ok or (latest and self._tab_client(session) is taker):
+            self._drop_pending_diff(key)
+            return False
+        return True
+
+    def _drop_pending_diff(self, key: str | None) -> None:
+        if key and self.state is not None and key in self.state.get_pending_diffs():
+            self.state.set_pending_diff(key, None)
+            self.state.save()
+
+    def _settle_waiting(self, waiting: list, ok: bool, text: str) -> None:
+        """Answer the agent's show_diff calls that waited for a tab."""
+        for deferred, timer in waiting:
+            if not deferred.resolved:  # else its own wait ran out first, and its timer with it
+                self._source_remove(timer)
+                deferred.resolve(ok, text)
 
     def _headless_diff_context(self, session, args: dict, sandboxed: bool = False):
         if self.diffs is None:
@@ -751,8 +845,8 @@ class SessionTools:
         return True, mcptools.terminal_reply(sections, args.get("lines", mcptools.TERMINAL_DEFAULT_LINES))
 
     def _headless_shell(self, session) -> int | None:
-        """The shell run_in_terminal opened for *session* with no client
-        attached, while its pty lives."""
+        """The shell run_in_terminal opened for *session* with no tab on
+        any client, while its pty lives."""
         pty_id = self._headless_shells.get(session.session_id or "")
         if pty_id is not None and pty_id not in self.ptys.ptys:
             del self._headless_shells[session.session_id]
@@ -795,7 +889,7 @@ class SessionTools:
             if target is None:
                 # One shell of its own per session, no more: nobody closes
                 # a page that was never drawn, so a session running
-                # commands with no client attached reuses it, and is told
+                # commands with no tab on any client reuses it, and is told
                 # it is busy rather than handed another.
                 own = self._headless_shell(session)
                 if own is not None:

@@ -104,6 +104,14 @@ downloads of each version, see the
   switch under Preferences → *Built-in MCP tools*, and a sandboxed session
   is offered it by default.
 
+- **A detached session's tools work with a window open.** With a window
+  open on something else, a session running without a tab was told it
+  "wasn't launched from a Collins tab" by every tool that puts something on
+  your screen. `notify_user` now leaves its message in the notification
+  history and flags the row, `show_image` keeps the picture with the
+  session's attachments, `show_diff` opens the diff when you next open the
+  session, and `open_in_browser` opens its page at the window.
+
 - **A link opened from a forked session's terminal opens at that
   session's window.** It could open at the window of the session it was
   forked from, or the other way round, or not be redirected at all.

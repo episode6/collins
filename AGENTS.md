@@ -387,10 +387,11 @@ via `--mcp-config`) relays MCP over a Unix socket to `mcpserver.py`
 `mcptools.py` (GTK-free) holds the tool table, schemas, framing, runtime
 paths and the sandbox policy; the dispatcher and the handlers live in
 `service/tools.py` (the tools a session's own data serves run there, a
-UI-bound one is a `tool` event to the session's active client and a deferred
-reply settled by its `tool-reply` or at a 14 s bound, and each has its
-no-client behaviour), and the client halves of the UI-bound ones in
-`toolclient.py`. Session identity is the shim's kernel-verified pid walked up
+UI-bound one is a `tool` event to a client attached to the session
+(`_tab_client`), or for `open_in_browser` with none attached to another
+subscribed one, and a deferred reply settled by its `tool-reply` or at a 14 s bound, and
+each has its behaviour for a session with no tab on any client), and the
+client halves of the UI-bound ones in `toolclient.py`. Session identity is the shim's kernel-verified pid walked up
 `/proc` to a service `Session`. The server's MCP `instructions` are assembled
 per session too (`mcptools.session_instructions`, asked of the service by the
 shim during the handshake): a session offered `start_session` is told that a
@@ -690,7 +691,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | What | Where |
 | --- | --- |
 | The service's half: names, favorites, archived, project order, PR records, attachments, drafts, notifications (each row's text as `msgid` and `args`, plus its English `body` for an older build; a row written before msgids reads its body as its msgid), the service id, and the settings in `state.SERVICE_SETTINGS` | `~/.config/collins/state.json` (`AppState`, synchronous atomic writes) |
-| The marks on each session's diff (`diff_notes`: session id → notes and highlights, `diffnotes.mark_record` each; kept for the git page's life, so only a crash leaves any) and the show_diffs asked for with no client attached (`pending_diffs`: session id → the tool's arguments) | `state.json` (the service's alone: `service/diffs.py`, `service/tools.py`) |
+| The marks on each session's diff (`diff_notes`: session id → notes and highlights, `diffnotes.mark_record` each; kept for the git page's life, so only a crash leaves any) and the show_diffs asked for while their session had no tab on any client (`pending_diffs`: session id → the tool's arguments) | `state.json` (the service's alone: `service/diffs.py`, `service/tools.py`) |
 | This device's half: the settings in `state.DEVICE_SETTINGS` (appearance, geometry, keybindings, sounds, tray, Caffeine, composer, editor and git-page looks), and per service: panel layouts, editor states, the last active session, the open tabs (`open_tabs`: session ids and `pty:<id>`, reopened at launch and after a reconnect) | `~/.config/collins/ui-state.json` (`uistate.UiState`, written through `AppState`; `state.json.pre-split` is the one-time backup the first start after the split leaves) |
 | Headless-run scratch cwd | `~/.config/collins/title-scratch/<uuid>` |
 | Panel shell scrollback (the tab's saves, and the service's own write when a shell exits) | `~/.local/state/collins/panel_history/<session>[.<ordinal>].txt` |

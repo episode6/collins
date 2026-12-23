@@ -10,6 +10,7 @@ the launcher over the tab's window, answers once the launch finished, says
 so when the desktop couldn't open it, answers "handed over" when a chooser
 holds the launch past `mcptools.BROWSER_CONFIRM_S`, refuses a bad URL
 without launching,
+says there is no window when none is left to open it from,
 and, once the link is no longer `local` (a window over ssh), tells the
 agent the browser is on another machine and that a loopback URL went there.
 
@@ -22,6 +23,7 @@ import shutil
 import signal
 import sys
 import tempfile
+from types import SimpleNamespace
 
 E2E = tempfile.mkdtemp(prefix="collins-openbrowser-")
 RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
@@ -71,6 +73,7 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 from collins import apilink, i18n, mcptools, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.state import AppState  # noqa: E402
+from collins.toolclient import ToolClient  # noqa: E402
 
 PASSED = 0
 FAILED = 0
@@ -188,7 +191,36 @@ def refuses() -> None:
     call({"url": "https://example.com/"}, landed)
 
 
+class WindowlessLink:
+    """A link for a second ToolClient, over an app with no window left."""
+
+    def __init__(self) -> None:
+        self.on_tool = None
+        self.sent: list[dict] = []
+
+    def on(self, kind, handler) -> None:
+        if kind == "tool":
+            self.on_tool = handler
+
+    def send_event(self, message: dict) -> None:
+        self.sent.append(message)
+
+
+def windowless() -> None:
+    link = WindowlessLink()
+    ToolClient(SimpleNamespace(get_windows=lambda: []), link)
+    launched = len(FakeLauncher.launched)
+    link.on_tool({"call": "c1", "name": "open_in_browser", "arguments": {"url": "https://example.com/"}})
+    check(
+        "with no window left the agent hears that, not that it runs outside a tab",
+        [(m["ok"], m["text"]) for m in link.sent] == [(False, mcptools.BROWSER_NEEDS_CLIENT)],
+        link.sent,
+    )
+    check("…and nothing is launched for it", len(FakeLauncher.launched) == launched)
+
+
 def held() -> None:
+    windowless()
     FakeLauncher.HOLD = True
 
     def landed(got) -> None:

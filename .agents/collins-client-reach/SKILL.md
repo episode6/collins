@@ -81,7 +81,9 @@ GTK-free, no Gio, no GLib: every effect is injected, so
   `CLEAN_CLOSES` (`eof`, `exit`) and drops it after everything else.
 - **Credit** goes back only for what the `LocalEnd` has *written on*
   (`queued` at zero, `on_drained`), a quarter window at a time.
-- **The core's wiring.** `ServiceCore._reach_sinks` says whose sink is whose;
+- **The core's wiring.** `ServiceCore._reach_sinks` says whose sink is whose,
+  for every agent attach, offer or none (the session tools read it too:
+  `_tab_client`, who has a session's tab);
   attached and active are read off the pty table, not kept twice. The relay
   is told by `_reach_tell`, which logs and never raises. A sink the pty server
   drops by itself never passes `_req_detach`: `PtyServer(on_detach=)` covers

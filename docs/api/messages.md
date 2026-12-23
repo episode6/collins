@@ -2677,7 +2677,7 @@ Family: `usage` · Level 3
 
 ### `tool`
 
-A UI-bound tool call for the session's active client.
+A UI-bound tool call, sent to one client: one attached to the session's pty, or for `open_in_browser` any subscribed one when none is attached.
 
 Family: `tools` · Level 3
 
@@ -2696,7 +2696,7 @@ Family: `tools` · Level 3
 
 ### `tool-reply`
 
-The active client's answer to a tool call.
+The client's answer to a tool call.
 
 Family: `tools` · Level 3
 
@@ -3860,7 +3860,7 @@ What `state.get` and `state.set` may name. A `map` is a JSON object whose entrie
 | `inflight_copies` | list | no | The tree copies `fs.paste` has in flight. |
 | `notifications` | list | no | The notification history. Use the `notify.*` requests. |
 | `diff_notes` | map | no | Session id to the marks on its diff. Use `diff.set-notes`. |
-| `pending_diffs` | map | no | Session id to a `show_diff` asked for with no client attached. |
+| `pending_diffs` | map | no | Session id to a `show_diff` asked for with nobody attached. |
 | `settings` | map | yes | The service's settings, written one entry at a time (below). |
 
 ### Service settings

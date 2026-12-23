@@ -27,9 +27,11 @@ prompt is a three-second turn with a reply and the records a turn leaves;
 Enter, marked as the appendix says a menu is (the mark and an ordinary
 space); ``/model X`` and ``/effort X`` the CLI's local commands with their
 two records; ``!cmd`` a shell command, its output as the
-reply; ``probe`` the terminal probe (below); ``replay OFFSET FILE`` a
-recorded stream written to the terminal up to a byte offset (the path may
-hold spaces).
+reply; ``tool TAG NAME JSON`` a session tool called through the MCP servers
+that ``--mcp-config`` names, the answer printed as one line opening
+``>> fake-claude tool TAG`` once the turn is over (below); ``probe`` the
+terminal probe (below); ``replay OFFSET FILE`` a recorded stream written to
+the terminal up to a byte offset (the path may hold spaces).
 
 The probe (``claude --probe``, or the ``probe`` prompt) puts the terminal in
 raw mode and takes commands, one per line, as the kit types them:
@@ -46,6 +48,14 @@ reports, ``I <seq> <hex>`` writes to its input, ``C <seq>`` ends that,
 an ``OSC 777 ; <text> ST`` string, which a server forwards to its clients
 and no terminal draws, so a report never changes the screen the kit is
 about to compare.
+
+The MCP side is the least a CLI does: the file's ``mcpServers`` with a
+``command`` each (Claude Code's documented format) are started as the fake's
+own children at the first ``tool`` prompt, and spoken to in newline-delimited
+JSON-RPC over their standard input and output (the MCP specification's stdio
+transport): ``initialize``, ``tools/list``, ``tools/call``. The line's next
+word is ``ok`` or ``error`` with the answer's text, or ``missing`` when no
+server lists the tool.
 
 ``die`` leaves on the kit's Ctrl+D once the turn is under way. ``/bg`` is
 the handoff: the fake prints that it got it and leaves. A clean exit writes
@@ -97,6 +107,9 @@ TURN_S = 3.0
 IDLE_REPAINTS_S = (5.0, 7.0, 9.0)  # after a turn's end, as the CLI repaints an idle screen
 CTRL_C_PAIR_S = 1.5
 REPORT_OSC = "777"
+MCP_PROTOCOL = "2025-06-18"
+MCP_START_S = 10.0  # one server's handshake and list
+MCP_CALL_S = 20.0  # one tools/call: past the 14 s a server waits for its client
 
 _write_fd = 1
 
@@ -241,6 +254,86 @@ class Transcript:
             self._append(
                 {"type": "permission-mode", "permissionMode": permission_mode, "sessionId": self.session_id}
             )
+
+
+# -- the MCP servers of --mcp-config --------------------------------------------------
+
+
+class McpServer:
+    """One server of the file, on its standard input and output."""
+
+    def __init__(self, spec: dict) -> None:
+        environment = {**os.environ, **{str(k): str(v) for k, v in (spec.get("env") or {}).items()}}
+        self.process = subprocess.Popen(
+            [spec["command"], *(spec.get("args") or [])],
+            env=environment,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+        self.serial = 0
+        self.rest = b""
+        self.request(
+            "initialize",
+            {
+                "protocolVersion": MCP_PROTOCOL,
+                "capabilities": {},
+                "clientInfo": {"name": "fake-claude", "version": "0"},
+            },
+            MCP_START_S,
+        )
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        listed = self.request("tools/list", {}, MCP_START_S)
+        self.tools = {tool.get("name") for tool in listed.get("tools") or [] if isinstance(tool, dict)}
+
+    def _send(self, message: dict) -> None:
+        self.process.stdin.write(json.dumps(message).encode("utf-8") + b"\n")
+
+    def request(self, method: str, params: dict, timeout: float) -> dict:
+        """The result of one request; ValueError for an error or silence."""
+        self.serial += 1
+        self._send({"jsonrpc": "2.0", "id": self.serial, "method": method, "params": params})
+        deadline = time.monotonic() + timeout
+        while True:
+            while b"\n" in self.rest:
+                line, self.rest = self.rest.split(b"\n", 1)
+                message = json.loads(line or b"{}")
+                if message.get("id") == self.serial and "method" not in message:
+                    if "result" not in message:
+                        raise ValueError(str((message.get("error") or {}).get("message", "an error")))
+                    return message["result"]
+            ready, _, _ = select.select([self.process.stdout], [], [], max(deadline - time.monotonic(), 0))
+            chunk = os.read(self.process.stdout.fileno(), 65536) if ready else b""
+            if not chunk:
+                raise ValueError(f"{method}: {'the server left' if ready else 'no answer in time'}")
+            self.rest += chunk
+
+
+class Mcp:
+    """The servers of an ``--mcp-config`` file, started at the first call."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.servers: list[McpServer] | None = None
+
+    def call(self, name: str, arguments: dict) -> tuple[str, str]:
+        """(``ok`` / ``error`` / ``missing``, the text)."""
+        try:
+            if self.servers is None:
+                self.servers = []
+                if self.path:
+                    with open(self.path, encoding="utf-8") as handle:
+                        named = json.load(handle).get("mcpServers") or {}
+                    self.servers = [McpServer(spec) for spec in named.values() if spec.get("command")]
+            for server in self.servers:
+                if name in server.tools:
+                    result = server.request("tools/call", {"name": name, "arguments": arguments}, MCP_CALL_S)
+                    texts = [str(part.get("text", "")) for part in result.get("content") or []]
+                    return ("error" if result.get("isError") else "ok"), " ".join(texts)
+        except (OSError, ValueError, AttributeError) as error:
+            return "error", f"the fake's MCP client: {error}"
+        return "missing", "no server lists it"
 
 
 # -- the box -----------------------------------------------------------------------
@@ -400,6 +493,7 @@ class Fake:
         self.screen = Screen()
         self.box = Box()
         self.transcript = self._open_transcript()
+        self.mcp = Mcp(args.get("mcp_config") or "")
         self.hint = STARTUP_HINT
         self.turn: list[tuple[float, object]] = []  # (due, step)
         self.turn_number = 0
@@ -674,6 +768,11 @@ class Fake:
                 self.schedule(0.5 * tick, lambda tick=tick: self.emit(f"working ({tick})"))
             self.schedule(seconds, lambda: self.end_turn(f"a reply after {seconds:g} s"))
             return
+        if head == "tool" and len(words) >= 4:
+            _, tag, name, arguments = text.split(None, 3)
+            self.begin_turn(text)
+            self.schedule(0.1, lambda: self.tool(tag, name, arguments))
+            return
         if text.startswith("!"):
             self.begin_turn(text)
             self.schedule(0.1, lambda: self.shell(text[1:]))
@@ -719,6 +818,17 @@ class Fake:
         for line in output.splitlines()[:50]:
             self.emit("  " + line)
         self.end_turn(output or "(no output)")
+
+    def tool(self, tag: str, name: str, arguments: str) -> None:
+        """One session tool called, its answer the turn's reply. The line the
+        kit reads comes after the turn's end, so the next prompt may follow
+        it at once."""
+        try:
+            verdict, answer = self.mcp.call(name, json.loads(arguments))
+        except ValueError as error:
+            verdict, answer = "error", f"the prompt's arguments: {error}"
+        self.end_turn(answer or "(no text)")
+        self.emit(f">> fake-claude tool {tag} {verdict}: " + " ".join(answer.split()))
 
     def local_command(self, command: str, argument: str) -> None:
         if command == "/model":
