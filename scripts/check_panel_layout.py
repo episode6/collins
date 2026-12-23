@@ -12,8 +12,8 @@ what Ctrl+J shows and hides now that it is bound to one terminal rather
 than to a strip (`check_panel_terminal`). It ends on the same kind of check
 for `close_recent_page`, the walk out through the panel tabs Ctrl+W makes
 before it reaches the session tab. Last, on a window that is presented,
-where the keyboard is after a terminal nobody asked for came on screen
-(`check_quiet_terminal`): GTK moves the focus of a widget that lost its
+where the keyboard is after a terminal or a page nobody asked for came on
+screen (`check_quiet_terminal`, `check_quiet_page`): GTK moves the focus of a widget that lost its
 parent with the next frame, so only a drawn window shows it.
 
 It ends on the saved records themselves (`saved_records`), in a real App on
@@ -917,6 +917,103 @@ def check_quiet_terminal() -> None:
     world.done()
 
 
+def check_quiet_page() -> None:
+    """`open_page(focus=False)`, what a pull request's page opens itself
+    with, leaves the keyboard where it was too, and at once. The split
+    makes GTK move the focus after the next frame; an idle that put it back
+    could come long after, with the keys in between going to a divider. So
+    no default-idle callback runs here until the first look is over, as
+    under a frame clock that never goes quiet."""
+    print("quiet page, on screen:")
+
+    def opened(world):
+        page = FocusPage(1)
+        starve = GLib.idle_add(lambda: GLib.SOURCE_CONTINUE, priority=GLib.PRIORITY_DEFAULT_IDLE - 1)
+        world.dock.open_page(page, focus=False)
+        settle()
+        return page, starve
+
+    for name in ("agent", "search"):
+        world = Presented()
+        held = world.hold(getattr(world, name))
+        page, starve = opened(world)
+        check("the page is up, split off the terminal", page in world.dock.pages() and len(world.dock.strips()) == 1)
+        world.keeps(f"...and the {name} has the keyboard before any idle", held)
+        GLib.source_remove(starve)
+        settle()
+        world.keeps("...and after them", held)
+        if name == "search":
+            bounds = world.search.get_selection_bounds()
+            check("...its text not selected, for the next key to replace", bounds == (), bounds)
+        world.done()
+
+    world = Presented()
+    held = world.hold(None)
+    check("a window where nothing holds the keyboard", held is None, held)
+    page, starve = opened(world)
+    GLib.source_remove(starve)
+    settle()
+    check("...is left with nothing holding it", world.win.get_focus() is None, world.win.get_focus())
+    world.done()
+
+    world = Presented()
+    world.hold(world.agent)
+    page, starve = opened(world)
+    held = world.hold(world.search)
+    GLib.source_remove(starve)
+    settle()
+    world.keeps("a keyboard the user moved meanwhile stays where they put it", held)
+    world.done()
+
+    # What a VTE hands the keyboard to its input method on: the split realizes
+    # it again, with a new context that knows of no focus.
+    world = Presented()
+    held = world.hold(world.agent)
+    entered = []
+    controller = Gtk.EventControllerFocus()
+    controller.connect("enter", lambda *_a: entered.append(True))
+    world.agent.add_controller(controller)
+    page, starve = opened(world)
+    check("the agent is told it has the keyboard once it is under the divider", len(entered) == 1, entered)
+    GLib.source_remove(starve)
+    world.done()
+
+    class GrabbyPage(FocusPage):
+        """A page that takes the keyboard by itself as it comes on screen."""
+
+        def __init__(self, number):
+            super().__init__(number)
+            self.text.connect("map", lambda text: text.grab_focus())
+
+    for name in ("agent", None):
+        world = Presented()
+        held = world.hold(world.agent if name else None)
+        page = GrabbyPage(1)
+        world.dock.open_page(page, focus=False)
+        settle()
+        check(f"a page that takes the keyboard by itself gives it back to {name or 'nobody'}",
+              world.win.get_focus() is held, world.win.get_focus())
+        world.done()
+
+    world = Presented()
+    gone = Gtk.TextView()
+    world.search.get_parent().append(gone)
+    settle(100)
+    held = world.hold(gone)
+    gone.get_parent().remove(gone)
+    world.dock.open_page(FocusPage(1), focus=False)
+    settle()
+    check("a widget that has left the window is not held on to",
+          held is gone and world.win.get_focus() is not gone, world.win.get_focus())
+    world.done()
+
+    world = Presented()
+    world.hold(world.agent)
+    page = world.with_a_page()
+    check("a page the user opens still takes it", page.has_page_focus(), world.win.get_focus())
+    world.done()
+
+
 def watchdog() -> None:
     time.sleep(110)
     print("timed out", file=sys.stderr)
@@ -1201,6 +1298,7 @@ def main() -> int:
     check_panel_terminal()
     check_close_recent()
     check_quiet_terminal()
+    check_quiet_page()
     check_saved_records()
 
     print(f"\n{PASSED} passed, {FAILED} failed")
