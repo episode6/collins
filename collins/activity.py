@@ -51,7 +51,7 @@ source's idle window — `IDLE_S` for a terminal, which redraws continuously
 while its agent works, and `PROCESS_IDLE_S` for a process-tree sighting.
 Detached (`/bg`) sessions have no source at all: their only signal would be
 transcript growth, and the pole that once rode it is gone — a detached row
-shows its still yellow guide line whatever the agent is doing.
+shows its still guide line whatever the agent is doing.
 
 Nothing here touches GTK — the timer is injected — so the whole thing is
 testable without a display.

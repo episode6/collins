@@ -5,7 +5,7 @@
 A first Collins, in a child process, starts a session against a `claude`
 stub and types into it, then *Detaches* it: the tab closes, the service
 still runs its pty, and the sidebar row is a running row (the item's
-`running`, the yellow `detached` class). Activating the row attaches a tab
+`running`, the same `running` class a row with a tab wears). Activating the row attaches a tab
 to the same pty (D31) — the screen still holds what was typed — and the
 quit dialog's *Quit* closes the window while the session keeps running.
 `open_tabs` names the session. A second Collins, in this process, on the
@@ -199,7 +199,7 @@ def steps():
     item = app.store.get_item(sid)
     say("detached-item-running", bool(item and item.running))
     row = win.sidebar._rows.get(sid)
-    say("detached-row-yellow", bool(row and row.has_css_class("detached")))
+    say("detached-row-running", bool(row and row.has_css_class("running")))
     status = app._service_link.call({"t": "service.status"})
     say("detached-service-ptys", status.get("ptys"))
     # Activate the row: a tab over the same pty, not a second one.
@@ -289,8 +289,8 @@ check("the service still runs the pty", said.get("detached-pty-runs") == ["True"
       said.get("detached-pty-runs"))
 check("the row is a running row", said.get("detached-item-running") == ["True"],
       said.get("detached-item-running"))
-check("the running row wears the yellow line", said.get("detached-row-yellow") == ["True"],
-      said.get("detached-row-yellow"))
+check("the running row is drawn as one with a tab", said.get("detached-row-running") == ["True"],
+      said.get("detached-row-running"))
 check("activating the row attaches to the same pty", said.get("reattached-same-pty") == ["True"],
       said.get("reattached-same-pty"))
 check("no second pty was spawned", said.get("reattached-ptys") == said.get("detached-service-ptys"),

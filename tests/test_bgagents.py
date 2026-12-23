@@ -191,7 +191,7 @@ def test_a_fork_matched_within_the_watch_is_recorded_and_its_row_runs(world):
     assert poller.started == ["/nowhere/jobs"]
 
     bg.handoff(record)
-    # Before the watch says anything: on disk, the rows disabled and yellow.
+    # Before the watch says anything: on disk, the rows disabled and shown running.
     assert old in state.get_pending_detaches()
     assert item(store, old).backgrounding is True
     assert item(store, old).background == PENDING

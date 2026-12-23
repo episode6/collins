@@ -39,6 +39,15 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **A running session looks the same with or without a tab.** The yellow
+  guide line and yellow barber pole of a detached session are gone: every
+  running row has a full-strength title and a blue guide line, the blue
+  barber pole while its agent works, and the green pulse when a run
+  finished that you have not looked at.
+- **No more Detach buttons.** Opening another session already leaves the
+  one you were on running, so the header's and the sidebar rows' Detach
+  buttons are gone. *Detach* stays in the tab and row menus and in the
+  close dialog.
 - **Preview Markdown in the editor.** With a `.md` file open, the eye
   button in the editor's footer shows it rendered, drawn like a pull
   request's description: headings, tables, task lists, highlighted code

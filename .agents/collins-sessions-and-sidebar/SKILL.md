@@ -388,8 +388,9 @@ restores, New Thread offers) and leave with a CSS `transform: translateX`
 ghost (`.archiving`).
 
 **Guide lines** are the 2px left border, ranked by CSS source order: idle
-rows draw none; `.running` (a tab is open) fills the row; `.detached` is
-yellow (running under `/bg`, no tab); `.interrupted` is red (the last
+rows draw none; `.running` (a tab is open, or the session runs with none: in
+the service or under `/bg`) is a still blue line and a full-strength title;
+`.interrupted` is red (the last
 transcript event was the user stopping Claude — it stands until the session
 moves on); `.running.busy` is the moving blue barber pole; `.unread` pulses
 green. An animated property outranks later plain rules, so the unread
@@ -413,9 +414,9 @@ whose CLI runs is in the table: the facts' `running_command`
 when the CLI comes up and sends a table `pty-exited` (status null, the
 pty alive) when it leaves, so a shell alone is no running row. A table
 exit also clears the session's `running` field in the mirror. A `SessionRow` whose session
-runs with no tab here takes the `detached` class (yellow), and
-`row.session-child.detached.busy` poles in yellow (the service's busy
-verdict reaches such a row too); an unresolved pty with no tab on this
+runs with no tab here takes the same `running` class as one with a tab, so
+it poles and pulses alike (the service's busy and unread verdicts reach such
+a row too; there is no detached look any more); an unresolved pty with no tab on this
 device is a running `PlaceholderRow` "New session" keyed `pty:<id>`
 (`SessionSidebar._unshown_ptys`, `pty_shown` from the window), opened by
 attaching. The row menu's *Detach* is offered while the session has a
@@ -499,9 +500,9 @@ the row's status (`_row_status`: a row with no tab is `background` when its
 item says so). The window never sends a /bg (no button, dialog answer,
 quit or archive choice does: each is a Detach), so it reads no gate:
 `window.py` imports nothing of `bgstatus` or `bgblock`
-(`tests/test_client_boundary.py`). The row's Detach button
-(`SessionRow._detach_btn`, `win.detach-session`) shows while the row has a
-tab. The service
+(`tests/test_client_boundary.py`). There is no Detach button on
+a row or in the header: `win.detach-session` is the tab and row menus'. The
+service
 applies the gate itself too: a `close {mode: background}` its `blocker`
 refuses (a sandboxed session, a fork, a handoff in flight — another
 session's, or this session's own still pending) is refused with the reason

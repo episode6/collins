@@ -378,7 +378,7 @@ whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does no
 ## Closing a tab
 
 **The window never sends `/bg`.** Every "keep it running" affordance — the
-header's and the sidebar row's Detach buttons, the close dialog's *Detach
+close dialog's *Detach
 Session*, the tab and row menus' *Detach*, `archive_running_session` =
 `detach` — is a Detach (`detach_page`, `_detached_pages`): the tab closes
 and the pty runs on in the service. `ClientSession.begin_close` only ever
@@ -418,7 +418,7 @@ because a shell inherits input the CLI never read (VTE mouse reports), and a
 bare kill-line at column 0 rings the bell — and force-closes if the shell
 ignores it. Keys fed to the *CLI* get no reset (raw-mode TUI). A `/bg` close
 (`close {mode: background}`) has the service mark the row `backgrounding`
-(yellow, disabled) until the daemon lists the job or a timeout, and its fork
+(shown running, disabled) until the daemon lists the job or a timeout, and its fork
 watch (`service/bgagents.py`) handles older CLIs that fork.
 
 **Detach** (spec §3.21, D12): `win.detach-session` (the tab

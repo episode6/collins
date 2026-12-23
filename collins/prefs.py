@@ -773,12 +773,12 @@ class PreferencesDialog(Adw.Dialog):
             title=_("Poll for background sessions"),
             subtitle=_(
                 "Fallback: check the agent CLI every 20 seconds in case the "
-                "yellow guide lines stop updating on their own"
+                "rows of background sessions stop updating on their own"
             ),
         )
         self._bg_poll_row.set_active(bool(state.get_setting("background_status_poll")))
         self._bg_poll_row.connect("notify::active", self._on_bg_poll_changed)
-        if apilink.has(protocol.CAP_BACKGROUND):  # no yellow lines to keep up (D5)
+        if apilink.has(protocol.CAP_BACKGROUND):  # no /bg rows to keep up (D5)
             sessions_group.add(self._bg_poll_row, "background_status_poll")
         return sessions_group
 

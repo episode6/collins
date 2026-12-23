@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 """Generate per-language .po files and compile .mo into the package.
 
 Run from the repo root:  python3 po/generate.py
@@ -1115,8 +1115,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'A Claude Code saját haladásjelzéseinek olvasása az oldalsáv dolgozik-jelzőjéhez, a pusztán terminálkimenetből való következtetés helyett (teljesen csak az újonnan megnyitott lapokra érvényes)',
         'Poll for background sessions':
             'Háttér-munkamenetek lekérdezése',
-        'Fallback: check the agent CLI every 20 seconds in case the yellow guide lines stop updating on their own':
-            'Tartalék: az ügynök CLI ellenőrzése 20 másodpercenként, arra az esetre, ha a sárga jelzővonalak maguktól már nem frissülnének',
+        'Fallback: check the agent CLI every 20 seconds in case the rows of background sessions stop updating on their own':
+            'Tartalék: az ügynök CLI ellenőrzése 20 másodpercenként, arra az esetre, ha a háttérben futó munkamenetek sorai maguktól már nem frissülnének',
         'Typing opens the composer':
             'A gépelés megnyitja az üzenetszerkesztőt',
         "Start typing at an agent's empty prompt and the composer opens with what you typed. A dialog, a menu and the CLI's own /, !, # and @ keep their keys":
@@ -2670,8 +2670,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'az alapértelmezett ág lekérése az új munkafához',
         "warning: couldn't fetch the default branch ({why}) — the worktree may start from a stale base":
             'figyelmeztetés: nem sikerült lekérni az alapértelmezett ágat ({why}) — a munkafa elavult alapról indulhat',
-        'Detach session and close tab':
-            'Munkamenet leválasztása és a lap bezárása',
         'Connect to…':
             'Csatlakozás…',
         'Restart service':
@@ -3849,8 +3847,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Claude Codes eigene Fortschrittsmeldungen für die Arbeitsanzeige der Seitenleiste lesen, statt nur aus der Terminalausgabe zu schließen (gilt vollständig für neu geöffnete Tabs)',
         'Poll for background sessions':
             'Hintergrundsitzungen abfragen',
-        'Fallback: check the agent CLI every 20 seconds in case the yellow guide lines stop updating on their own':
-            'Fallback: alle 20 Sekunden die Agent-CLI prüfen, falls die gelben Leitlinien von selbst nicht mehr aktualisieren',
+        'Fallback: check the agent CLI every 20 seconds in case the rows of background sessions stop updating on their own':
+            'Fallback: alle 20 Sekunden die Agent-CLI prüfen, falls sich die Zeilen der Hintergrundsitzungen nicht mehr von selbst aktualisieren',
         'Typing opens the composer':
             'Tippen öffnet den Composer',
         "Start typing at an agent's empty prompt and the composer opens with what you typed. A dialog, a menu and the CLI's own /, !, # and @ keep their keys":
@@ -5404,8 +5402,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Standard-Branch für den neuen Worktree wird abgerufen',
         "warning: couldn't fetch the default branch ({why}) — the worktree may start from a stale base":
             'Warnung: Standard-Branch konnte nicht abgerufen werden ({why}) — der Worktree startet womöglich von einer veralteten Basis',
-        'Detach session and close tab':
-            'Sitzung abkoppeln und Tab schließen',
         'Connect to…':
             'Verbinden mit…',
         'Restart service':
@@ -6581,8 +6577,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Leer los propios anuncios de progreso de Claude Code para el indicador de trabajo de la barra lateral, en lugar de inferirlo solo de la salida de la terminal (se aplica del todo a las pestañas recién abiertas)',
         'Poll for background sessions':
             'Sondear las sesiones en segundo plano',
-        'Fallback: check the agent CLI every 20 seconds in case the yellow guide lines stop updating on their own':
-            'Respaldo: consultar la CLI del agente cada 20 segundos por si las líneas guía amarillas dejan de actualizarse solas',
+        'Fallback: check the agent CLI every 20 seconds in case the rows of background sessions stop updating on their own':
+            'Respaldo: consultar la CLI del agente cada 20 segundos por si las filas de las sesiones en segundo plano dejan de actualizarse solas',
         'Typing opens the composer':
             'Escribir abre el redactor',
         "Start typing at an agent's empty prompt and the composer opens with what you typed. A dialog, a menu and the CLI's own /, !, # and @ keep their keys":
@@ -8136,8 +8132,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'obteniendo la rama predeterminada para el worktree nuevo',
         "warning: couldn't fetch the default branch ({why}) — the worktree may start from a stale base":
             'aviso: no se pudo obtener la rama predeterminada ({why}) — el worktree puede partir de una base desactualizada',
-        'Detach session and close tab':
-            'Desacoplar la sesión y cerrar la pestaña',
         'Connect to…':
             'Conectar a…',
         'Restart service':
@@ -9313,8 +9307,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Lire les annonces de progression de Claude Code pour l'indicateur de travail de la barre latérale, au lieu de seulement déduire depuis la sortie du terminal (pleinement appliqué aux onglets nouvellement ouverts)",
         'Poll for background sessions':
             'Sonder les sessions en arrière-plan',
-        'Fallback: check the agent CLI every 20 seconds in case the yellow guide lines stop updating on their own':
-            "Solution de repli : interroger la CLI de l'agent toutes les 20 secondes au cas où les lignes-guides jaunes cessent de se mettre à jour d'elles-mêmes",
+        'Fallback: check the agent CLI every 20 seconds in case the rows of background sessions stop updating on their own':
+            "Solution de repli : interroger la CLI de l'agent toutes les 20 secondes au cas où les lignes des sessions en arrière-plan cessent de se mettre à jour d'elles-mêmes",
         'Typing opens the composer':
             'Taper ouvre le rédacteur',
         "Start typing at an agent's empty prompt and the composer opens with what you typed. A dialog, a menu and the CLI's own /, !, # and @ keep their keys":
@@ -10868,8 +10862,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'récupération de la branche par défaut pour le nouveau worktree',
         "warning: couldn't fetch the default branch ({why}) — the worktree may start from a stale base":
             "avertissement : impossible de récupérer la branche par défaut ({why}) — le worktree risque de partir d'une base obsolète",
-        'Detach session and close tab':
-            "Détacher la session et fermer l'onglet",
         'Connect to…':
             'Se connecter à…',
         'Restart service':
@@ -10948,7 +10940,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 _HEADER = (
     "# Modified from the original agent-session-manager\n"
     "# (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett\n"
-    "# fork. Last modified: 2026-12-22. Full change history: git log for this file.\n"
+    "# fork. Last modified: 2026-12-23. Full change history: git log for this file.\n"
     "# Generated by po/generate.py — do not edit by hand.\n"
     'msgid ""\n'
     'msgstr ""\n'

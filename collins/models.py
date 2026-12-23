@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-05. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 """GObject view-models. UI widgets bind to SessionItem properties, so
 renames, favorites and status changes propagate without list rebuilds."""
@@ -43,8 +43,8 @@ class SessionItem(GObject.Object):
     # Conversation moved to a fork the store hasn't discovered yet (row is
     # kept visible but disabled until the fork's row can take its place).
     syncing = GObject.Property(type=bool, default=False)
-    # A /bg detach fed but not yet confirmed: the guide line shows yellow
-    # pre-emptively and the row is disabled until the agent CLI lists the
+    # A /bg detach fed but not yet confirmed: the row shows as running
+    # pre-emptively and is disabled until the agent CLI lists the
     # session as a background agent (or confirmation times out).
     backgrounding = GObject.Property(type=bool, default=False)
     # Whether this row's background button can be pressed right now: it needs
@@ -56,13 +56,13 @@ class SessionItem(GObject.Object):
     # "running" when the agent CLI lists it (under any id of its forward
     # chain), "pending" while a /bg fed for it waits for the list to say so,
     # "" otherwise. The service's word (service.bgagents, split-service spec
-    # §3.22); a client reads it for the yellow line of a row with no tab
+    # §3.22); a client reads it for the running look of a row with no tab
     # (its `status` "background").
     background = GObject.Property(type=str, default="")
     # An agent pty on the Collins service runs this session right now (the
     # service's word, an `item` field and the pty table's rows; split-service
     # spec §3.21): with no tab on this device the row is a running row —
-    # the yellow line, the pole while busy — and opening it attaches to the
+    # drawn as one with a tab is, the pole while busy — and opening it attaches to the
     # pty instead of resuming the session in a second one.
     running = GObject.Property(type=bool, default=False)
 

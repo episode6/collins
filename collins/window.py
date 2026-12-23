@@ -524,12 +524,6 @@ class MainWindow(Adw.ApplicationWindow):
         self.exit_btn.set_tooltip_text(_("Exit session and close tab"))
         self.exit_btn.connect("clicked", lambda *_: self._exit_current_tab())
         content_header.pack_start(self.exit_btn)
-        # Detach (§3.21): the tab closes and the session runs on in the
-        # Collins service. Collins never hands a session to /bg.
-        self.detach_btn = Gtk.Button(icon_name="document-save-symbolic", visible=False)
-        self.detach_btn.set_tooltip_text(_("Detach session and close tab"))
-        self.detach_btn.connect("clicked", lambda *_: self._detach_current_tab())
-        content_header.pack_start(self.detach_btn)
 
         # The notification bell: first pack_end child, so it sits immediately
         # left of the window controls (minimize/maximize/close), wearing the
@@ -643,9 +637,9 @@ class MainWindow(Adw.ApplicationWindow):
             self.state.connect_changed(self._on_state_name_changed)
             self.connect("destroy", lambda *_a: self.state.disconnect_changed(self._on_state_name_changed))
 
-        # Yellow "running detached" guide lines of the CLI's background
-        # agents are the service's (service.bgagents, spec §3.22): its word
-        # arrives as each row's `background`.
+        # The running look of a /bg agent's row is the service's
+        # (service.bgagents, spec §3.22): its word arrives as each row's
+        # `background`.
         self._background_handler = self.store.connect("background-changed", self._on_backgrounded)
         # A session the service forgot by itself (the archive sweep): what
         # this device kept for it goes too.
@@ -4053,13 +4047,6 @@ class MainWindow(Adw.ApplicationWindow):
         if page is not None:
             self._close_tab_direct(page)
 
-    def _detach_current_tab(self) -> None:
-        """Header button: detach the focused session (detach_page): its tab
-        closes and the session runs on in the Collins service."""
-        page = self.tab_view.get_selected_page()
-        if page is not None:
-            self.detach_page(page)
-
     def _close_session_tab(self, session_id: str) -> None:
         """Sidebar row's stop button: exit the session's own tab, whether or
         not it is the focused one — same no-dialog behavior as the header
@@ -4435,7 +4422,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_backgrounded(self, _store, session_id: str) -> None:
         """A row's background-agent facts moved on the service (its
-        `background`; service.bgagents, PR-1.12d): the yellow line of a row
+        `background`; service.bgagents, PR-1.12d): the look of a row
         with no tab follows."""
         self._sync_status(session_id)
 
@@ -4517,8 +4504,6 @@ class MainWindow(Adw.ApplicationWindow):
             if status not in ("open", "attention"):
                 self.store.set_unread(row_id, False)
         self.sidebar.update_footer()
-        # A row's background button appears with its tab; whether it's pressable
-        # is the gate's call.
         self._refresh_header_buttons()
         # A session that just became (or stopped being) a background agent may
         # be the only one the header's pole was running for.
@@ -4878,17 +4863,14 @@ class MainWindow(Adw.ApplicationWindow):
     # -- terminal panel ------------------------------------------------------
 
     def _update_close_buttons(self, page: Adw.TabPage | None) -> None:
-        """The header exit/detach buttons act on the focused session, so
-        they show only while a session tab is selected. Detach on a tab with
-        nothing running to leave (a new-chat screen, a spawn still coming
-        up) does nothing (detach_page)."""
+        """The header's exit button acts on the focused session, so it shows
+        only while a session tab is selected."""
         tab = page.get_child() if page is not None else None
         is_session = isinstance(tab, TerminalTab)
         self.exit_btn.set_visible(is_session)
-        self.detach_btn.set_visible(is_session)
 
     def _refresh_header_buttons(self) -> None:
-        """Re-evaluate the header's exit and detach buttons."""
+        """Re-evaluate the header's exit button."""
         self._update_close_buttons(self.tab_view.get_selected_page())
 
     def _current_terminal_tab(self) -> TerminalTab | None:
@@ -6257,7 +6239,7 @@ class MainWindow(Adw.ApplicationWindow):
             # while the list still names it (bgagents.session_ended).
             self._sync_status(session_id)
         view.close_page_finish(page, True)
-        self._refresh_header_buttons()  # a row without a tab can't be backgrounded
+        self._refresh_header_buttons()
         if view.get_n_pages() == 0:
             self.content_stack.set_visible_child_name("empty")
             # Last tab drained — finish the window close.
