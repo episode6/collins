@@ -1078,3 +1078,30 @@ def test_notify_user_with_no_client_runs_the_notify_command(world):
     assert template == "notify-me"
     assert env["COLLINS_NOTIFY_KIND"] == "message" and env["COLLINS_NOTIFY_BODY"] == "Done"
     assert env["COLLINS_NOTIFY_SESSION"] == "sid-1"
+    assert env["COLLINS_NOTIFY_URL"] == ""
+
+
+def test_a_forks_message_links_to_the_forks_own_page(world, tmp_path, monkeypatch):
+    """The link is read off the row the message is filed under, never the
+    session a fork was started from."""
+    items = {}
+    for session_id, bridge in (("sid-1", "cse_0rigin0000"), ("sid-fork", "cse_f0rk000000")):
+        path = tmp_path / f"{session_id}.jsonl"
+        path.write_text(json.dumps({"type": "bridge-session", "bridgeSessionId": bridge}) + "\n")
+        items[session_id] = SimpleNamespace(
+            display_name=session_id, session=SimpleNamespace(project_name="p", jsonl_path=path)
+        )
+    runs = []
+    tools = world["tools"]
+    monkeypatch.setattr(tools.store, "get_item", items.get)
+    monkeypatch.setattr(tools, "_row_id", lambda session: "sid-fork")
+    tools.notifications = ServiceNotifications(
+        world["state"],
+        get_setting={"notify_command": "notify-me"}.get,
+        run_async=lambda fn: fn(),
+        run=lambda template, env: runs.append(env) or (0, ""),
+    )
+    assert tools.dispatch(4242, "notify_user", {"message": "Done"})[0] is True
+    (env,) = runs
+    assert env["COLLINS_NOTIFY_SESSION"] == "sid-fork"
+    assert env["COLLINS_NOTIFY_URL"] == "https://claude.ai/code/session_f0rk000000"

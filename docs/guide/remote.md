@@ -275,8 +275,8 @@ notification in `COLLINS_NOTIFY_KIND` (`message`, `finished`, or `test`),
 `COLLINS_NOTIFY_TITLE`, `COLLINS_NOTIFY_BODY`, `COLLINS_NOTIFY_SESSION`,
 `COLLINS_NOTIFY_PROJECT` and `COLLINS_NOTIFY_URL` (the session's claude.ai
 page if it has been under Remote Control, else empty; the body and title
-are the agent's own words: quote them), the same environment your terminals on the box start with
-(your login shell's `PATH`), an empty stdin and a 10 s limit. It is split
+are the agent's own words: quote them), the same environment your
+terminals on the box start with (your login shell's `PATH`), an empty stdin and a 10 s limit. It is split
 into words and run directly, never through a shell, so the usual shape
 is a small script on the box that hands the title and body to your push
 service (ntfy, a webhook, anything). *Send test* runs it once, attached

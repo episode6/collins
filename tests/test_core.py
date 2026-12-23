@@ -3917,7 +3917,7 @@ def test_a_bell_of_a_session_with_no_tab_is_a_row_of_its_own(ringing):
     service, as a window's bell row is: its words, one row while it is
     unread, no flag and no notify_command."""
     sink = []
-    ringing.core.notifications.sink = lambda *args: sink.append(args)
+    ringing.core.notifications.sink = lambda *args, **_kw: sink.append(args)
     pty = ringing.spawn()
     sid, item = ringing.ids["alpha1"], ringing.store.get_item(ringing.ids["alpha1"])
     ringing.ring(pty)
@@ -4030,7 +4030,7 @@ def test_a_bell_and_a_message_are_filed_under_the_sessions_own_row(ringing, monk
         core.session_forked(core.sessions[pty], ids["alpha2"])
     due = {"plain": ids["alpha1"], "known fork": ids["alpha2"]}.get(kind, f"pty:{pty}")
     sunk = []
-    core.notifications.sink = lambda _kind, session, *_rest: sunk.append(session)
+    core.notifications.sink = lambda _kind, session, *_rest, **_kw: sunk.append(session)
     tools = core.start_tools()
     monkeypatch.setattr(tools, "find", lambda pid: core.sessions[pty].session)
     assert tools.dispatch(1, "notify_user", {"message": "Done"})[0]
