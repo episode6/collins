@@ -159,8 +159,8 @@ EDITOR_FOLLOW_TICKS = 2
 # The new-chat screen's Send: how often the session asks whether the CLI it
 # just spawned is at an empty input box yet, for how long before the prompt is
 # stashed as a composer draft instead (a `-w` launch cuts a worktree first,
-# and a cold start on a slow disk takes a while), and after how many ticks a
-# shell sitting idle at its prompt — the command exited at once — is read as
+# and a cold start on a slow disk takes a while), and after how many ticks of a
+# shell sitting idle at its prompt — the command exited at once — it is read as
 # "the agent isn't coming" rather than waited out (see _new_chat_prompt_tick).
 NEW_CHAT_PROMPT_POLL_MS = 300
 NEW_CHAT_PROMPT_TICKS = 300  # ~90s
@@ -687,6 +687,7 @@ class Session:
         self._worktree_cli_missed: int | None = None
         self.new_chat_prompt: str | None = None
         self.new_chat_ticks = 0
+        self.new_chat_idle_ticks = 0  # how many looks in a row found the shell idle
         # Whether the launch attached to a running background agent (the
         # provider's `claude attach`) rather than resuming a transcript: its
         # turns are announced by nothing on screen, so the agent list's word
@@ -787,6 +788,21 @@ class Session:
         it: a reaped worktree is being checked out again (`_recreated`), or
         the default branch fetched for a new one (`_freshened`)."""
         return self._recreating is not None or self._freshening
+
+    def shell_is_idle(self) -> bool:
+        """The shell sits at its prompt and no launch is on its way: nothing
+        owns the terminal, no worktree launch is watched for a retry, no
+        command is still to be typed, and the shell has read all it was. One
+        still in its startup file has not, however long that takes. Good for
+        a shell that has just read its launch and is yet to run it too, so a
+        caller that gives up on the agent wants it to stay so for a while."""
+        return (
+            self.pty.child_pid() is not None
+            and not self.worktree_launch
+            and not self.launch_pending
+            and not self.has_running_command()
+            and not self.pty.unread_input()
+        )
 
     def has_running_command(self) -> bool:
         """True when something other than the spawned shell owns the
@@ -2145,7 +2161,7 @@ class Session:
         Empty Session): typed once the CLI is at its input box
         (`start_new_chat_prompt_poll`)."""
         self.new_chat_prompt = prompt or None
-        self.new_chat_ticks = 0
+        self.new_chat_ticks = self.new_chat_idle_ticks = 0
 
     def start_new_chat_prompt_poll(self) -> None:
         self.scheduler.timeout_add(NEW_CHAT_PROMPT_POLL_MS, self._new_chat_prompt_tick)
@@ -2155,9 +2171,9 @@ class Session:
 
         Three ways to stop, and only the first sends: the CLI is at an
         empty input box (`takes_prompt`); the shell has been sitting idle at
-        its own prompt for a while — the agent command exited at once (not
-        installed, refused to start) and no worktree relaunch is still being
-        watched for (`_check_worktree_launch` retypes it in the same shell);
+        its own prompt for a while (`shell_is_idle`) — the agent command
+        exited at once (not installed, refused to start), as told from a
+        startup file still running;
         or the wait ran out. The two failures stash the prompt as the tab's
         composer draft (`SessionHost.stash_draft`), where the next composer
         to open there — or the next visit to this session — gets it back:
@@ -2171,12 +2187,8 @@ class Session:
             self.new_chat_prompt = None
             self.inject_prompt(prompt)
             return GLib.SOURCE_REMOVE
-        idle_shell = (
-            self.new_chat_ticks >= NEW_CHAT_IDLE_SHELL_TICKS
-            and self.pty.child_pid() is not None
-            and not self.worktree_launch
-            and not self.has_running_command()
-        )
+        self.new_chat_idle_ticks = self.new_chat_idle_ticks + 1 if self.shell_is_idle() else 0
+        idle_shell = self.new_chat_idle_ticks >= NEW_CHAT_IDLE_SHELL_TICKS
         if not idle_shell and self.new_chat_ticks < NEW_CHAT_PROMPT_TICKS:
             return GLib.SOURCE_CONTINUE
         self.new_chat_prompt = None

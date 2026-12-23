@@ -91,6 +91,10 @@ class RecordPtyPort:
         pty = self._pty()
         return pty is None or pty.had_input  # with no pty to ask, in doubt: yes
 
+    def unread_input(self) -> int | None:
+        pty = self._pty()
+        return None if pty is None else pty.unread_input()
+
     def resize(self, cols: int, rows: int) -> None:
         pty = self._pty()
         if pty is not None:

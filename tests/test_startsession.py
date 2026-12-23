@@ -1,0 +1,376 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+"""start_session past its deadline (`collins.service.startsession`), on a
+fake clock and fake sessions: a prompt whose session is slow to start is
+typed when it can be, once, and otherwise kept as a draft.
+
+The road up to the deadline, over real ptys, is `test_core.py`'s
+(`test_start_session_*`), with one late session there too.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from collins import trust
+from collins.providers import ClaudeProvider
+from collins.service import startsession
+from collins.service.startsession import (
+    DEADLINE_MS,
+    GIVE_UP_MS,
+    NO_ID,
+    POLL_MS,
+    STILL_STARTING,
+    TOUCHED_MS,
+    SessionStarter,
+)
+
+
+class Clock:
+    """GLib's `timeout_add` / `source_remove` with a hand-wound clock."""
+
+    def __init__(self) -> None:
+        self.now = 0
+        self._ids = 0
+        self.sources: dict[int, list] = {}  # id -> [due, interval, fn]
+
+    def timeout_add(self, ms, fn):
+        self._ids += 1
+        self.sources[self._ids] = [self.now + ms, ms, fn]
+        return self._ids
+
+    def source_remove(self, source):
+        del self.sources[source]  # KeyError: removed twice, or already over
+
+    def advance(self, ms):
+        until = self.now + ms
+        while True:
+            due = [(when, key) for key, (when, _ms, _fn) in self.sources.items() if when <= until]
+            if not due:
+                break
+            self.now, key = min(due)
+            _when, interval, fn = self.sources[key]
+            going = fn()
+            if going and key in self.sources:
+                self.sources[key][0] = self.now + interval
+            else:
+                self.sources.pop(key, None)
+        self.now = until
+
+
+class FakeSession:
+    """A session as the starter reads one. It starts slow: no box, and a
+    shell with its launch line unread."""
+
+    def __init__(self, cwd) -> None:
+        self.cwd = cwd
+        self.options = None
+        self.session_id = None
+        self.turn_seen = False
+        self.closing = False
+        self.box = False  # an empty input box is up
+        self.idle = False  # the shell is alone, at its prompt
+        self.touched = False  # somebody typed in it
+        self.typed: list[str] = []
+        self.painted: list[str] = []
+        self.pty = SimpleNamespace(had_input=lambda: self.touched)
+        self.host = SimpleNamespace(paint=self.painted.append)
+
+    def takes_prompt(self):
+        return self.box
+
+    def shell_is_idle(self):
+        return self.idle
+
+    def current_agent_cwd(self):
+        return self.cwd
+
+    def inject_prompt_unfocused(self, text):
+        self.typed.append(text)
+
+
+class FakeState:
+    def __init__(self) -> None:
+        self.drafts: dict[str, dict] = {}
+
+    def worktree_for_project(self, name):
+        return False
+
+    def sandbox_for_project(self, name):
+        return False
+
+    def set_new_chat_draft(self, draft_id, record):
+        self.drafts[draft_id] = record
+
+
+class FakeCore:
+    def __init__(self) -> None:
+        self.state = FakeState()
+        self.sessions: dict[int, SimpleNamespace] = {}
+        self.shown: list[int] = []
+
+    def ask(self, message):
+        assert message["t"] == "spawn"
+        pty = 100 + len(self.shown)
+        self.sessions[pty] = SimpleNamespace(
+            pty_id=pty, session=FakeSession(message["cwd"]), pty=lambda: SimpleNamespace(exit_status=3)
+        )
+        return {"ok": True, "pty": pty}
+
+    def show_pty(self, _parent, pty, _cwd):
+        self.shown.append(pty)
+
+    def cli_found(self):
+        return True
+
+    def _get_setting(self, _key):
+        return None
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    monkeypatch.setattr(trust, "is_trusted", lambda cwd: True)
+    clock, core = Clock(), FakeCore()
+    starter = SessionStarter(core, clock.timeout_add, clock.source_remove)
+    parent = SimpleNamespace(
+        provider=ClaudeProvider(),
+        sandboxed=False,
+        current_agent_cwd=lambda: str(tmp_path),
+        current_permission_mode=lambda: None,
+        current_model=lambda: "claude-opus-5-6",
+        current_effort=lambda: "high",
+    )
+
+    def call(prompt="do it", **args):
+        return starter.start(parent, {"prompt": prompt, **args})
+
+    def session(n=0):
+        """The nth session started."""
+        return core.sessions[core.shown[n]].session
+
+    return SimpleNamespace(
+        clock=clock, core=core, starter=starter, call=call, session=session, root=str(tmp_path),
+        drafts=lambda: list(core.state.drafts.values()),
+        end=lambda n=0: core.sessions.pop(core.shown[n]),
+    )
+
+
+def _late(rig, **args):
+    """A call whose session is still starting when its caller is answered."""
+    answer = rig.call(**args)
+    rig.clock.advance(DEADLINE_MS)
+    assert answer.result() == (False, STILL_STARTING)
+    return rig.session()
+
+
+def test_a_late_session_gets_its_prompt_once(rig):
+    session = _late(rig)
+    rig.clock.advance(5 * 60_000)  # however long it takes
+    assert session.typed == [] and rig.drafts() == []
+    session.box = True
+    rig.clock.advance(POLL_MS)
+    assert session.typed == ["do it"]
+    rig.clock.advance(60_000)  # at an empty box still: a turn draws one
+    assert session.typed == ["do it"] and rig.drafts() == []
+    assert rig.clock.sources == {}  # with no id ever, the look ends too
+
+
+@pytest.mark.parametrize("early_ms", [POLL_MS, 0, -POLL_MS])
+def test_a_box_that_comes_up_around_the_deadline_is_typed_into_once(rig, early_ms):
+    answer = rig.call()
+    rig.clock.advance(DEADLINE_MS - early_ms)
+    rig.session().box = True
+    rig.clock.advance(60_000)
+    assert rig.session().typed == ["do it"] and rig.drafts() == []
+    assert answer.result() == (False, NO_ID if early_ms > 0 else STILL_STARTING)
+
+
+def test_a_typed_prompt_with_no_id_is_answered_as_ever(rig):
+    answer = rig.call()
+    rig.session().box = True
+    rig.clock.advance(DEADLINE_MS)
+    assert answer.result() == (False, NO_ID)
+    rig.end()
+    rig.clock.advance(60_000)
+    assert rig.drafts() == [] and rig.clock.sources == {}
+
+
+def test_the_id_of_a_late_session_ends_the_look(rig):
+    session = _late(rig)
+    session.box = True
+    rig.clock.advance(POLL_MS)
+    session.session_id = "abc"
+    rig.clock.advance(POLL_MS)
+    assert rig.clock.sources == {} and rig.drafts() == []
+
+
+# -- a person got there first ------------------------------------------------------------
+
+
+def test_a_late_prompt_waits_for_what_a_person_types(rig):
+    """Never into a box with their text in it. Erased again, or typed at a
+    dialog, it is nobody's prompt: ours goes once the box has been empty a
+    while."""
+    session = _late(rig)
+    session.touched = True
+    rig.clock.advance(60_000)  # their text is in the box
+    session.box = True
+    rig.clock.advance(TOUCHED_MS)
+    assert session.typed == []
+    session.box = False  # typing again
+    rig.clock.advance(POLL_MS)
+    session.box = True
+    rig.clock.advance(TOUCHED_MS)
+    assert session.typed == []
+    rig.clock.advance(POLL_MS)
+    assert session.typed == ["do it"] and rig.drafts() == []
+
+
+@pytest.mark.parametrize("sign", ["turn_seen", "session_id"])
+def test_a_person_who_sent_their_own_keeps_the_session(rig, sign):
+    """The box is empty through a turn. Theirs is known by the turn or the
+    id, whichever is heard of first, and ours becomes a draft."""
+    session = _late(rig, model="opus", worktree=True)
+    session.touched = session.box = True
+    rig.clock.advance(TOUCHED_MS)
+    setattr(session, sign, "theirs")
+    rig.clock.advance(60_000)
+    assert session.typed == [] and session.painted == []  # nothing drawn over their session
+    (draft,) = rig.drafts()
+    assert (draft["cwd"], draft["text"], draft["provider"]) == (rig.root, "do it", "claude")
+    assert (draft["model"], draft["effort"], draft["worktree"]) == ("opus", "high", True)
+    assert rig.clock.sources == {}
+
+
+# -- it never comes up --------------------------------------------------------------------
+
+
+def test_a_late_session_whose_agent_never_comes_leaves_a_draft(rig):
+    session = _late(rig)
+    session.idle = True
+    rig.clock.advance(GIVE_UP_MS - POLL_MS)
+    session.idle = False  # it had only just read its launch line
+    rig.clock.advance(POLL_MS)
+    session.idle = True
+    rig.clock.advance(GIVE_UP_MS - POLL_MS)
+    assert rig.drafts() == []
+    rig.clock.advance(POLL_MS)
+    assert [draft["text"] for draft in rig.drafts()] == ["do it"]
+    assert len(session.painted) == 1 and session.typed == []
+    session.box = True  # somebody starts an agent there by hand
+    rig.clock.advance(60_000)
+    assert session.typed == [] and len(rig.drafts()) == 1
+
+
+def test_a_late_session_that_ends_leaves_a_draft(rig):
+    _late(rig)
+    rig.end()
+    rig.clock.advance(60_000)
+    assert len(rig.drafts()) == 1 and rig.clock.sources == {}
+
+
+def test_a_late_session_being_closed_is_not_typed_into(rig):
+    session = _late(rig)
+    session.closing = session.box = True
+    rig.clock.advance(3_000)
+    assert session.typed == []
+    rig.end()
+    rig.clock.advance(POLL_MS)
+    assert len(rig.drafts()) == 1
+
+
+def test_a_stopping_service_keeps_the_prompts_it_holds(rig):
+    _late(rig)
+    waiting = rig.call("not answered yet")
+    rig.starter.stop()
+    assert [draft["text"] for draft in rig.drafts()] == ["do it"]
+    assert rig.clock.sources == {} and not waiting.resolved
+
+
+def test_a_late_poll_that_fails_leaves_a_draft(rig, caplog):
+    session = _late(rig)
+
+    def broken(_text):
+        raise RuntimeError("the box moved")
+
+    session.inject_prompt_unfocused = broken
+    session.box = True
+    rig.clock.advance(60_000)
+    assert len(rig.drafts()) == 1 and rig.clock.sources == {}
+    assert "the box moved" in caplog.text
+
+
+@pytest.mark.parametrize("how", ["ends", "stops"])
+def test_a_draft_that_cannot_be_saved_ends_the_look_all_the_same(rig, monkeypatch, caplog, how):
+    _late(rig)
+
+    def full(_draft_id, _record):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(rig.core.state, "set_new_chat_draft", full)
+    if how == "ends":
+        rig.end()
+        rig.clock.advance(POLL_MS)
+    else:
+        rig.starter.stop()
+    assert rig.clock.sources == {} and "no space left" in caplog.text
+
+
+# -- the queue ----------------------------------------------------------------------------
+
+
+def test_a_late_session_does_not_hold_the_next_call(rig):
+    first = rig.call("one")
+    second = rig.call("two")
+    rig.clock.advance(DEADLINE_MS)
+    assert first.result() == (False, STILL_STARTING)
+    rig.session(1).box = True
+    rig.clock.advance(POLL_MS)
+    rig.session(1).session_id = "second"
+    rig.clock.advance(POLL_MS)
+    assert second.result()[0] is True
+    rig.session(0).box = True
+    rig.clock.advance(POLL_MS)
+    assert (rig.session(0).typed, rig.session(1).typed) == (["one"], ["two"])
+
+
+@pytest.mark.parametrize("ends", ["id", "exit", "time"])
+@pytest.mark.parametrize("late_first", [True, False])
+def test_two_sessions_of_a_root_are_never_both_waiting_for_an_id(rig, late_first, ends):
+    """A late session's prompt waits while its sibling has been sent its own
+    and has no id, and the other way round: the one state in which either
+    could take the other's transcript."""
+    rig.call("one")
+    rig.call("two")
+    rig.clock.advance(DEADLINE_MS)
+    first, other = (0, 1) if late_first else (1, 0)
+    a, b = rig.session(first), rig.session(other)
+    a.box = True
+    rig.clock.advance(POLL_MS)
+    assert len(a.typed) == 1
+    b.box = True
+    rig.clock.advance(5_000)
+    assert b.typed == []
+    if ends == "id":
+        a.session_id = "abc"
+    elif ends == "exit":
+        rig.end(first)
+    else:  # it never gets one: not for good
+        rig.clock.advance(DEADLINE_MS)
+    rig.clock.advance(2 * POLL_MS)
+    assert len(b.typed) == 1 and len(a.typed) == 1
+
+
+def test_another_roots_late_prompt_waits_for_nobody(rig, tmp_path):
+    (tmp_path / "other").mkdir()
+    rig.call("one")
+    rig.call("two", cwd=str(tmp_path / "other"))
+    rig.session(0).box = rig.session(1).box = True
+    rig.clock.advance(POLL_MS)
+    assert rig.session(0).typed == ["one"] and rig.session(1).typed == ["two"]
+
+
+def test_the_answer_says_not_to_start_it_again():
+    assert "do not start it again" in startsession.STILL_STARTING
+    assert "still starting" in startsession.STILL_STARTING

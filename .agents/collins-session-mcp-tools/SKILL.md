@@ -396,7 +396,33 @@ session tab a window it opens nothing while the window shows a tab**
 (`SINGLE_SESSION_TAB`): the sibling is a running row, and only an empty
 window opens it, in front. With no client the sibling runs with nobody attached, a
 running row in the next window (`_unshown_ptys` while it has no id). On
-the deadline the session is kept, never closed. `tests/test_core.py`'s
+the deadline the session is kept, never closed.
+
+**A session not at its box by the deadline is late, not lost.** The caller
+hears `STILL_STARTING` (`NO_ID` is for a prompt typed and no id yet), and the
+same poll goes on, so nothing can be typed twice; the prompt is typed at the
+first empty box, however long that takes. `_Spawn._poll_late` is what else can
+become of it, and every other end is a **draft** (`_keep_prompt`): a turn or an
+id with ours untyped is a person's own prompt; `Session.shell_is_idle` for 10 s
+in a row, or the pty gone, is an agent that isn't coming; a stopping service
+files what it still holds (`SessionStarter.stop`), since the next one knows
+nothing of the call. A late box somebody has typed in (`Pty.had_input`) must
+stay empty 2 s first: an empty box is also what a turn draws. The draft is a
+`new_chat_drafts` entry, **not `SessionHost.stash_draft`, which is an event to
+an attached window and loses the text where there is none**. A window shows one
+it did not write through `Sidebar.sync_drafts`.
+
+**What keeps siblings' ids apart is one rule: no two sessions of a root that
+were sent their prompt and have no id** (`SessionStarter.may_send`, for at most
+`DEADLINE_MS` after the typing), with the resolver's own (one nothing was typed
+into claims nothing). The queue could not be it: it moves on at the answer,
+since a caller left waiting behind a late session would time out unanswered.
+So the late prompt stays in the `_Spawn`, never in `Session.new_chat_prompt`: a
+prompt held there counts as sent, and the late session would claim its
+sibling's transcript. `tests/test_startsession.py` has all of this on a fake
+clock.
+
+`tests/test_core.py`'s
 `start_session` tests run it against real ptys;
 `scripts/check_start_session.py` with a window attached,
 `check_start_session_worktree.py` for the reply's sentences, and
@@ -538,8 +564,8 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   effort (`inherited_effort` passes only one of
   `claudemodels.EFFORT_LEVELS`; the schema's enum gates an explicit pick),
   types the prompt unfocused, and answers with the new session id once the
-  resolver binds it (12 s deadline, an exit fails fast, the session kept
-  on failure). An attached window that shows no tab opens it (`pty.show`);
+  resolver binds it (12 s deadline, past which the prompt is still typed; an
+  exit fails fast, the session kept on failure). An attached window that shows no tab opens it (`pty.show`);
   one that shows a session leaves it a running row. **The reply reports what happened**
   (`mcptools.start_session_reply`), read off the `Session` itself: where
   the agent is now (`current_agent_cwd`, live, so a `-w` session bound

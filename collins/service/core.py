@@ -4000,6 +4000,15 @@ class ServiceCore:
 
     def _stop_services(self) -> None:
         self.cancel_restart()
+        starter = getattr(self, "_starter", None)
+        if starter is not None:
+            # A prompt it still holds for a session slow to start is kept as
+            # a draft: the session may run on, and the next service knows
+            # nothing of the call.
+            try:
+                starter.stop()
+            except Exception:
+                log.exception("the prompts start_session still held could not be kept")
         # Every reach stream ends with the service, the stop's and the
         # suspend's alike (the clients are disconnected by then, so there
         # is nobody to tell): a kept session finds its client again

@@ -140,11 +140,15 @@ class FakeTerminal:
         self._paste_no = 0
         self.screen_text_extra = ""
         self.input_seen = False
+        self.unread: int | None = 0  # what the shell was typed and has not read
 
     # -- PtyPort --
 
     def had_input(self) -> bool:
         return self.input_seen
+
+    def unread_input(self) -> int | None:
+        return self.unread
 
     def write(self, data: bytes, launch: bool = False) -> None:
         self.input_seen = self.input_seen or not launch
@@ -1793,6 +1797,36 @@ def test_a_new_chat_prompt_the_agent_never_took_is_stashed(launch, tmp_path, age
     clock.advance(session_mod.NEW_CHAT_PROMPT_POLL_MS * session_mod.NEW_CHAT_IDLE_SHELL_TICKS)
     assert host.stashed == ["keep me"]
     assert any("didn't start" in line for line in host.painted())
+
+
+@pytest.mark.parametrize("sign", ["unread", "fetching", "a program"])
+def test_a_new_chat_prompt_waits_for_a_shell_still_starting(launch, tmp_path, agent, sign):
+    """A startup file longer than the idle cutoff: bash runs its programs in
+    the shell's own group, so what tells it from a shell at its prompt is
+    the launch line it has not read. The prompt still goes in."""
+    session, term, host, clock = launch()
+    session.hold_new_chat_prompt("keep me")
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    term.box = term.shown = "x"
+    agent["running"] = False
+    term.foreground = AGENT_PGRP if sign == "a program" else SHELL_PID
+    term.unread = 30 if sign == "unread" else 0
+    session._freshening = sign == "fetching"
+    session.start_new_chat_prompt_poll()
+    wait = session_mod.NEW_CHAT_PROMPT_POLL_MS * session_mod.NEW_CHAT_IDLE_SHELL_TICKS
+    clock.advance(3 * wait)
+    assert host.stashed == [] and session.new_chat_prompt == "keep me"
+    # Idle for a while, but not for good: only looks in a row count.
+    starting = (term.foreground, term.unread, session._freshening)
+    for state in ((SHELL_PID, 0, False), starting, (SHELL_PID, 0, False)):
+        term.foreground, term.unread, session._freshening = state
+        clock.advance(session_mod.NEW_CHAT_PROMPT_POLL_MS * (1 if state == starting else 15))
+    assert host.stashed == []
+    agent["running"], term.foreground = True, AGENT_PGRP
+    term.box = term.shown = ""
+    clock.advance(session_mod.NEW_CHAT_PROMPT_POLL_MS + PROMPT_SUBMIT_MS)
+    assert term.submitted == ["keep me"] and host.stashed == []
 
 
 # -- the sandbox -------------------------------------------------------------------------
