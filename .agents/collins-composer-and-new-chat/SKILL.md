@@ -204,7 +204,10 @@ holds the launch for the answer with the screen insensitive; a wish the
 service could not answer launches nothing, `newchat.send_outcome`; see
 `collins-terminal-tab`), then polls `takes_prompt` (`Session._new_chat_prompt_tick`,
 ~90 s budget, given up on after ~6 s of `Session.shell_is_idle` in a row, which a
-shell still in its startup file is not: its launch is unread) and types the prompt; until it has, or
+shell still in its startup file is not: its launch is unread) and types the
+prompt as keystrokes, control characters but tab and newline left out
+(`session.plain_text`, in `hold_new_chat_prompt`: a draft may be an agent's
+text); until it has, or
 has handed it back, `prompt_owed()` keeps the tab through a switch. A stash with
 no session id to file it under becomes a Draft row when its tab goes,
 by a close, a detach or a quit (`MainWindow._keep_orphan_draft`). With nothing

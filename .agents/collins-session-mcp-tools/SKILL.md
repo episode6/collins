@@ -401,12 +401,22 @@ the deadline the session is kept, never closed.
 **A session not at its box by the deadline is late, not lost.** The caller
 hears `STILL_STARTING` (`NO_ID` is for a prompt typed and no id yet), and the
 same poll goes on, so nothing can be typed twice; the prompt is typed at the
-first empty box, however long that takes. `_Spawn._poll_late` is what else can
+first empty box, up to `HOLD_MS` (10 minutes) after the call.
+`_Spawn._poll_late` is what else can
 become of it, and every other end is a **draft** (`_keep_prompt`): a turn or an
 id with ours untyped is a person's own prompt; `Session.shell_is_idle` for 10 s
-in a row, or the pty gone, is an agent that isn't coming; a stopping service
-files what it still holds (`SessionStarter.stop`), since the next one knows
-nothing of the call. A late box somebody has typed in (`Pty.had_input`) must
+in a row, or the pty gone, is an agent that isn't coming; an idle shell somebody
+has typed in, after its CLI ran (`cli_ever_ran`), is a person who left it, and
+the CLI they start there next can be on an old conversation (a `/resume` inside
+the CLI gives no sign, so only `HOLD_MS` bounds that one). A stopping service
+files every prompt not typed yet, a call's still waiting or queued too, since
+the next one knows nothing of them: `ServiceCore.stop_mcp` runs
+`SessionStarter.stop` **before** the tools' socket goes, so that those callers
+hear `STOPPED` and not the shim's "Collins is not running", which reads as
+"try again". The draft's text is `session.plain_text`, the paste's own cleaning:
+the new-chat Send types a draft as keystrokes, outside the box a sandboxed
+caller is in (`hold_new_chat_prompt` cleans again, `state.json` being
+untrusted). A late box somebody has typed in (`Pty.had_input`) must
 stay empty 2 s first: an empty box is also what a turn draws. The draft is a
 `new_chat_drafts` entry, **not `SessionHost.stash_draft`, which is an event to
 an attached window and loses the text where there is none**. A window shows one
@@ -414,8 +424,10 @@ it did not write through `Sidebar.sync_drafts`.
 
 **What keeps siblings' ids apart is one rule: no two sessions of a root that
 were sent their prompt and have no id** (`SessionStarter.may_send`, for at most
-`DEADLINE_MS` after the typing), with the resolver's own (one nothing was typed
-into claims nothing). The queue could not be it: it moves on at the answer,
+`DEADLINE_MS` after the typing), with the resolver's own two (one nothing was
+typed into claims nothing; a late one takes its baseline again right before the
+typing, `Session.rebaseline_resolver`, or it would claim the transcript of a
+sibling that began after it and has ended). The queue could not be it: it moves on at the answer,
 since a caller left waiting behind a late session would time out unanswered.
 So the late prompt stays in the `_Spawn`, never in `Session.new_chat_prompt`: a
 prompt held there counts as sent, and the late session would claim its

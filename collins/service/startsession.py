@@ -20,7 +20,9 @@ The caller is answered within `DEADLINE_MS`, whatever the session is at. A
 session that is not at its box by then (a slow startup file, a fetch, a
 worktree refused and tried again) is **late**: the answer says it is still
 starting, and the same poll goes on until its prompt is typed, or kept as
-a new chat's draft when it can't be (`_Spawn._poll_late`).
+a new chat's draft when it can't be (`_Spawn._poll_late`), `HOLD_MS` after
+the call at the latest. A service that stops keeps every prompt not typed
+yet the same way (`SessionStarter.stop`).
 
 Spawns run one at a time per project root: two fresh sessions resolving
 in one directory at once could each take the other's transcript for its
@@ -28,9 +30,10 @@ own. The queue is here alone, so a window attaching or leaving between
 two calls changes nothing about it. It moves on when a call is answered,
 so callers never wait on a late session; what keeps the ids apart then is
 that a session nothing was typed into claims no transcript
-(`Session._nothing_sent`), and that no prompt is typed while another
-session this started in the root has been sent its own and has no id yet
-(`SessionStarter.may_send`).
+(`Session._nothing_sent`), that a late one leaves out all there are by the
+time it is typed into (`Session.rebaseline_resolver`), and that no prompt is
+typed while another session this started in the root has been sent its own
+and has no id yet (`SessionStarter.may_send`).
 
 The directory's two stats (is it a directory, is it a checkout) are read
 inline on the main loop, as `tools.resolve_file` reads a tool's path: a
@@ -51,6 +54,7 @@ from .. import chats, mcptools, newchat, providers, sandboxplan, trust
 from ..i18n import _, english
 from ..sessions import project_name_for_cwd, worktree_project_root
 from . import files as files_mod
+from .session import plain_text
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +69,10 @@ POLL_MS = 200
 # A late session is given up on once its shell has sat at its prompt this
 # long, with nothing running and nothing unread: its CLI isn't coming.
 GIVE_UP_MS = 10_000
+# How long after the call a prompt may still be typed. A session that is not
+# at an empty box by then waits for a person (a dialog, their own text), and
+# a prompt that arrived much later would surprise them.
+HOLD_MS = 10 * 60_000
 # How long the box of a late session somebody has typed in must stay empty
 # before the prompt goes in: long enough for the turn or the id of a prompt
 # they sent to be heard of, and for them to be done at a dialog.
@@ -84,8 +92,13 @@ NO_ID = (
     "in the sidebar."
 )
 STILL_STARTING = (
-    "The session is still starting. Its prompt will be sent as soon as it is "
-    "ready, so do not start it again. It is listed in the sidebar."
+    "The session is still starting, so do not start it again. Its prompt will "
+    "be sent as soon as it is ready, or kept as a draft in the sidebar if it "
+    "can't be sent. The session is listed there once it is up."
+)
+STOPPED = (
+    "Collins is stopping, so the prompt was not sent. It is kept as a draft in "
+    "the sidebar; do not start the session again."
 )
 FAILED = "Collins couldn't start the session: {reason}"
 
@@ -114,14 +127,18 @@ class _Spawn:
         self._on_done = on_done
         self._record = None
         self._pty = None
-        self._typed = False
+        self._held = True  # the prompt is still to be typed, or kept
         self._source = 0
         self._deadline = 0
         self._answered = False
-        self._late = False  # answered with the prompt still to be typed
-        # How long, by the poll: since the prompt was typed, the box empty
-        # at every look, the shell idle at every look.
-        self._sent_ms = self._empty_ms = self._idle_ms = 0
+        # How long, by the poll: since the deadline, since the prompt was
+        # typed, the box empty at every look, the shell idle at every look.
+        self._late_ms = self._sent_ms = self._empty_ms = self._idle_ms = 0
+
+    @property
+    def _late(self) -> bool:
+        """Answered with the prompt still to be typed."""
+        return self._answered and self._held
 
     def begin(self) -> None:
         """Start the spawn. Whatever fails, the call is answered and the
@@ -190,8 +207,7 @@ class _Spawn:
 
     def _on_deadline(self) -> bool:
         self._deadline = 0
-        self._late = not self._typed
-        self._answer(False, STILL_STARTING if self._late else NO_ID)
+        self._answer(False, STILL_STARTING if self._held else NO_ID)
         return False
 
     def _tick(self) -> bool:
@@ -233,7 +249,7 @@ class _Spawn:
                 ),
             )
             return False
-        if self._typed:
+        if not self._held:
             # Answered, and still no id: looked for as long again, so that a
             # sibling's prompt waits for it, and no longer.
             self._sent_ms += POLL_MS
@@ -241,21 +257,34 @@ class _Spawn:
         if self._box_is_free(session) and self._starter.may_send(self):
             # The id only comes after this: a fresh session's transcript is
             # written when its first prompt is submitted.
+            if self._late:  # siblings may have come and gone since it began
+                session.rebaseline_resolver()
             session.inject_prompt_unfocused(self._prompt)
-            self._typed, self._late = True, False
+            self._held = False
             self._starter.sent(self)
         return True
 
     def _poll_late(self, session) -> bool:
         """What can become of a prompt whose caller has its answer, but for
         the session ending. A person may have opened the session and sent a
-        prompt of their own: ours is not put behind it. Or the CLI never
-        came up, or came and left. Either way it is kept as a draft and the
-        look is over (False)."""
+        prompt of their own: ours is not put behind it. They may have left
+        the CLI it was launched with, and one they start in its place can be
+        on an old conversation (a `/resume` inside the CLI gives no sign, and
+        only `HOLD_MS` bounds that). Or the CLI never came up, or came and
+        left, or nobody made room in time. Whichever it is, the prompt is
+        kept as a draft and the look is over (False)."""
+        self._late_ms += POLL_MS
         if session.session_id or session.turn_seen:
             self._keep_prompt("somebody sent it a prompt of their own")
             return False
-        self._idle_ms = self._idle_ms + POLL_MS if session.shell_is_idle() else 0
+        idle = session.shell_is_idle()
+        if idle and self._record.cli_ever_ran and session.pty.had_input():
+            self._keep_prompt("somebody left its agent")
+            return False
+        if DEADLINE_MS + self._late_ms >= HOLD_MS:
+            self._keep_prompt("it was not ready in time")
+            return False
+        self._idle_ms = self._idle_ms + POLL_MS if idle else 0
         if self._idle_ms >= GIVE_UP_MS:
             session.host.paint(_("the agent didn't start — its prompt is kept as a draft in the sidebar"))
             self._keep_prompt("its agent did not start")
@@ -275,8 +304,9 @@ class _Spawn:
         """The prompt will not be typed: it becomes a new chat's draft in
         the project, a row of the sidebar whoever is attached, with what the
         session was launched with. (A session's own stash is an attached
-        window's to keep, and there may be none.)"""
-        self._late = False
+        window's to keep, and there may be none.) Cleaned as the paste would
+        have cleaned it: whoever opens the draft types it."""
+        self._held = False
         log.info("start_session: the prompt for %s was not sent, %s", self._cwd, why)
         state, options = self._core.state, self._options
         if state is None:
@@ -287,7 +317,7 @@ class _Spawn:
                 newchat.draft_record(
                     cwd=self._cwd,
                     provider=self._parent.provider.id,
-                    text=self._prompt,
+                    text=plain_text(self._prompt),
                     worktree=self._asked,
                     layout=None,
                     created=time.time(),
@@ -300,9 +330,13 @@ class _Spawn:
             log.exception("start_session: the prompt could not be kept as a draft")
 
     def service_stops(self) -> None:
-        """No later service knows of this call: a prompt still held is kept."""
-        if self._late:
+        """No later service knows of this call: a prompt not typed yet is
+        kept, and a caller still waiting for its answer told so."""
+        if self._held:
+            if self._record is None:  # still queued: nothing took its box
+                self._starter.drop_box(self._options)
             self._keep_prompt("the service stopped")
+            self._answer(False, STOPPED)
         self._stop()
 
     def _finish(self, ok: bool, text: str) -> None:
@@ -513,8 +547,13 @@ class SessionStarter:
             del self._sent[spawn.root]
 
     def stop(self) -> None:
-        """The service is stopping (`ServiceCore._stop_services`)."""
-        for spawn in list(self._looking):
+        """The service is stopping: first thing, while a caller can still be
+        answered (`ServiceCore.stop_mcp`), and again with the rest of it
+        (`_stop_services`). The calls still queued go the same way, and with
+        the queues gone no answer begins the next."""
+        queued = [spawn for queue in self._chains.values() for spawn in queue]
+        self._chains.clear()
+        for spawn in {*self._looking, *queued}:
             spawn.service_stops()
 
     def _advance(self, root: str) -> None:

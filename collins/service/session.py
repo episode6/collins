@@ -82,6 +82,7 @@ from __future__ import annotations
 import itertools
 import logging
 import os
+import re
 import secrets
 import shlex
 import threading
@@ -207,6 +208,9 @@ PROMPT_SUBMIT_MS = 250
 # stay literal instead of each submitting. See inject_prompt_unfocused.
 PASTE_START = "\x1b[200~"
 PASTE_END = "\x1b[201~"
+# The control characters that are keys to a CLI and no text (`plain_text`): all
+# but the tab and the newline.
+_CONTROL_KEYS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # The composer's open-cut, which is a run of screen reads either side of an
 # erase (see Session.begin_cut). The read is taken once CUT_SETTLE_READS of
 # them CUT_SETTLE_MS apart agree — 150ms of a still input box, measured
@@ -277,16 +281,26 @@ def agent_environment() -> list[str]:
     return [f"{k}={v}" for k, v in env.items()]
 
 
-def bracketed_paste(text: str) -> str:
-    """*text* wrapped as one bracketed paste, safe to feed to a CLI's input.
+def plain_text(text: str) -> str:
+    """*text* with nothing in it that a CLI would read as a key: what a
+    prompt somebody else wrote (an agent, a draft in `state.json`) may be
+    typed as.
 
     Carriage returns are normalized to newlines (a bare CR reads as Enter —
-    a submit mid-prompt), and any paste-end marker already in the text is
-    dropped so the agent's own prompt can't close the wrapper early and leave
-    its tail arriving as live keystrokes.
+    a submit mid-prompt), paste-end markers are dropped, and so is every
+    other control character but the tab and the newline (a Ctrl+C, an ESC,
+    which also leaves no way to put a marker together out of two halves).
     """
-    body = text.replace("\r\n", "\n").replace("\r", "\n").replace(PASTE_END, "")
-    return f"{PASTE_START}{body}{PASTE_END}"
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace(PASTE_END, "")
+    return _CONTROL_KEYS.sub("", text)
+
+
+def bracketed_paste(text: str) -> str:
+    """*text* wrapped as one bracketed paste, safe to feed to a CLI's input:
+    `plain_text`, so that it can't close the wrapper early and leave its tail
+    arriving as live keystrokes.
+    """
+    return f"{PASTE_START}{plain_text(text)}{PASTE_END}"
 
 
 def _prompt_read(prompt: EnteredPrompt | None) -> tuple[str, int] | None:
@@ -793,7 +807,8 @@ class Session:
         """The shell sits at its prompt and no launch is on its way: nothing
         owns the terminal, no worktree launch is watched for a retry, no
         command is still to be typed, and the shell has read all it was. One
-        still in its startup file has not, however long that takes. Good for
+        still in its startup file has not, however long that takes, and one
+        that can't be asked is not idle, as in `_not_alone_yet`. Good for
         a shell that has just read its launch and is yet to run it too, so a
         caller that gives up on the agent wants it to stay so for a while."""
         return (
@@ -801,7 +816,7 @@ class Session:
             and not self.worktree_launch
             and not self.launch_pending
             and not self.has_running_command()
-            and not self.pty.unread_input()
+            and self.pty.unread_input() == 0
         )
 
     def has_running_command(self) -> bool:
@@ -985,10 +1000,11 @@ class Session:
         prompt is arbitrary user text and often multi-line. It is wrapped in an
         explicit bracketed paste so its newlines stay literal in the box
         however the write is chunked — the CLI keeps bracketed paste on — and
-        any carriage returns (a stray submit mid-prompt) or paste-end markers
-        (an early close of the wrapper) are stripped first. The submitting
-        Return still travels on its own a beat later (post_prompt), after the
-        paste has closed, so the whole thing lands as one turn.
+        whatever in it is a key and no text (a stray submit mid-prompt, a
+        Ctrl+C, an early close of the wrapper) is stripped first
+        (`plain_text`). The submitting Return still travels on its own a beat
+        later (post_prompt), after the paste has closed, so the whole thing
+        lands as one turn.
         """
         self.post_prompt(bracketed_paste(text))
 
@@ -1900,6 +1916,28 @@ class Session:
             RESOLVER_POLL_MS, self._resolve_transcript
         )
 
+    def rebaseline_resolver(self) -> None:
+        """A prompt is about to be typed into this session: every transcript
+        in its folder, and in the worktree it is in, is another's. With
+        nothing sent it has none of its own (`_nothing_sent`), and from the
+        prompt on it takes what is new there. One that began after this
+        session did and has ended since is in no other list: the first
+        baseline is older, and only a running session holds its id
+        (`_held_elsewhere`).
+
+        Asked before the write, which ends "nothing sent". Once somebody has
+        typed here a transcript may be this session's, and none is left out.
+        A paused search starts again first: the submit would do it
+        (`arm_resolver`), with a baseline that knows of no worktree."""
+        if self.resolver_cwd is None or not self._nothing_sent():
+            return
+        self.arm_resolver()
+        live = self.current_agent_cwd()
+        for cwd in {self.resolver_cwd, live or self.resolver_cwd}:
+            if cwd == self.resolver_cwd or worktree_shares_project(cwd, self.resolver_cwd):
+                self._known_transcripts |= set(self.provider.transcripts_for_cwd(cwd))
+                self._baselined_dirs.add(cwd)
+
     def _predates_resolver(self, path: Path) -> bool:
         """Whether `path` was last written before this resolver armed — i.e.
         belongs to an older session, not one this tab is waiting on. A file we
@@ -2159,8 +2197,9 @@ class Session:
     def hold_new_chat_prompt(self, prompt: str) -> None:
         """The new-chat screen's Send handed over *prompt* (or "" for an
         Empty Session): typed once the CLI is at its input box
-        (`start_new_chat_prompt_poll`)."""
-        self.new_chat_prompt = prompt or None
+        (`start_new_chat_prompt_poll`). As keystrokes, so only what is text
+        in it: the screen may have been opened on a draft an agent wrote."""
+        self.new_chat_prompt = plain_text(prompt) or None
         self.new_chat_ticks = self.new_chat_idle_ticks = 0
 
     def start_new_chat_prompt_poll(self) -> None:

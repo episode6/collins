@@ -160,10 +160,12 @@ downloads of each version, see the
   has to answer within 12 seconds, and a session that was not up by then sat
   idle: its prompt was never typed. Now the session that asked is told that the
   new one is still starting, and the prompt is typed once it is up. If it never
-  comes up, or you have sent it a prompt of your own by then, the prompt is
-  kept as a **Draft** row in the project. A prompt sent from the new-chat screen
+  comes up, or you have sent it a prompt of your own by then, or it is not
+  ready within 10 minutes, or the service stops first, the prompt is kept as a
+  **Draft** row in the project. A prompt sent from the new-chat screen
   waits for a slow shell startup too, where it used to go back to the composer
-  after six seconds.
+  after six seconds. Control characters in a prompt an agent wrote, or in a
+  saved draft, are no longer typed as keys.
 
 - **A session's pull requests reach its row without a tab.** A PR that a
   session opened, or attached with `attach_pr`, while it had no tab showed

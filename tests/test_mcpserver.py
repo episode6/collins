@@ -235,6 +235,28 @@ def test_a_deferred_call_survives_the_session_hanging_up(tmp_path):
     assert reply["id"] == 7 and reply["ok"] is True
 
 
+def test_an_answer_given_right_before_the_stop_still_arrives(tmp_path):
+    """`ServiceCore.stop_mcp`: the calls in flight are answered, then the
+    socket goes, with no turn of the main loop in between."""
+    pending = mcptools.DeferredResult()
+
+    def client(sock_path, service):
+        c = Client(sock_path)
+        c.hello()
+        c.send({"op": "call", "id": 8, "tool": "start_session", "args": {}})
+        assert not select.select([c.sock], [], [], 0.2)[0]
+
+        def stop():
+            pending.resolve(False, "Collins is stopping.")
+            service.stop()
+
+        GLib.idle_add(stop)
+        return c.read()
+
+    reply = run_with_client(tmp_path, client, dispatch=lambda *_a: pending)
+    assert reply == {"id": 8, "ok": False, "error": "Collins is stopping."}
+
+
 def test_missing_tool_name_is_an_error_not_a_disconnect(tmp_path):
     def client(sock_path, _service):
         c = Client(sock_path)

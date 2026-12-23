@@ -1341,8 +1341,9 @@ the session, the terminal tools use a shell of the service's own, and
   A session not up within 12 seconds (a slow shell startup, a fetch) is
   answered for as still starting, and its prompt is typed once it is up. A
   prompt that can't be typed becomes a **Draft** row in the project: the agent
-  never came up, you sent the session a prompt of your own first, or the
-  service was restarted meanwhile.
+  never came up, you sent the session a prompt of your own first or left its
+  agent, 10 minutes went by, or the service was stopped or restarted
+  meanwhile.
   Spawned sessions get
   these same tools, so they can spawn siblings of their own. Ask a session
   for "a new session" and this is the tool it uses: Collins tells every

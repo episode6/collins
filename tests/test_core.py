@@ -4372,6 +4372,7 @@ while not buf.endswith(b"\r"):
 with open(%(got)r, "a") as fh:
     fh.write(json.dumps(buf.decode()) + "\n")
 sys.stdout.write("\r\n\x1b]9;4;3;\x1b\\working\r\n\r\x1b[K\u276f\u00a0"); sys.stdout.flush()  # an empty box
+%(sent)s
 where = os.path.join(%(projects)r, re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
 os.makedirs(where, exist_ok=True)
 sid = str(uuid.uuid4())
@@ -4383,9 +4384,10 @@ while True:
 '''
 
 
-def _late_rig(app_state, tmp_path, monkeypatch, shell, hold_s=600.0, first=""):
+def _late_rig(app_state, tmp_path, monkeypatch, shell, hold_s=600.0, first="", sent=""):
     """A core with a state of its own, *shell*, and a `claude` with a box,
-    which says what it was sent (`got`) and writes its transcript then.
+    which says what it was sent (`got`) and writes its transcript then
+    (*first* and *sent*: what it runs before the box, and before the write).
     `call` is a start_session from a session elsewhere, `late` one whose
     deadline passes at once."""
     from collins import sessions as sessions_mod
@@ -4409,7 +4411,7 @@ def _late_rig(app_state, tmp_path, monkeypatch, shell, hold_s=600.0, first=""):
     monkeypatch.setattr(sessions_mod, "CLAUDE_PROJECTS_DIR", projects)
     path = _CLI["path"]
     with open(path + ".new", "w", encoding="utf-8") as fh:
-        fh.write(_BOX_CLI % {"got": str(got), "projects": str(projects), "first": first})
+        fh.write(_BOX_CLI % {"got": str(got), "projects": str(projects), "first": first, "sent": sent})
     os.chmod(path + ".new", 0o755)
     os.replace(path + ".new", path)
     core = ServiceCore(
@@ -4509,6 +4511,36 @@ def test_a_late_sibling_takes_neither_id(app_state, tmp_path, monkeypatch):
         pump(0.3)
 
 
+def test_a_late_session_does_not_take_the_id_of_one_that_has_ended(app_state, tmp_path, monkeypatch):
+    """Started after it in the folder, and over before its prompt goes: no
+    running session holds that id. Its own transcript takes a while."""
+    shell = _bash_with_rc(
+        tmp_path, f"mkdir {tmp_path / 'first'} 2>/dev/null && {_until(tmp_path / 'ended')}"
+    )
+    rig = _late_rig(
+        app_state, tmp_path, monkeypatch, shell,
+        sent=f"while b'one' in buf and not os.path.exists({str(tmp_path / 'write')!r}): time.sleep(0.02)",
+    )
+    try:
+        slow = rig.late("one")
+        assert pump(5, (tmp_path / "first").exists)
+        answer, quick = rig.call("two")
+        assert _wait_all(rig.core, 10, lambda: answer.resolved)
+        assert answer.result()[0] is True
+        rig.core.ptys.close(quick.pty_id)
+        assert _wait_all(rig.core, 10, lambda: quick.pty_id not in rig.core.sessions)
+        (tmp_path / "ended").touch()
+        assert _wait_all(rig.core, 10, lambda: len(rig.sent()) == 2)
+        _wait_all(rig.core, 0.3, lambda: False)  # many looks of the resolver's
+        assert slow.session.session_id is None
+        (tmp_path / "write").touch()
+        assert _wait_all(rig.core, 10, lambda: slow.session.session_id)
+        assert slow.session.session_id != quick.session.session_id
+    finally:
+        rig.srv.shutdown()
+        pump(0.3)
+
+
 def test_a_worktree_refused_after_the_deadline_gets_its_prompt(app_state, tmp_path, monkeypatch):
     first = (
         "if '-w' in sys.argv:\n"
@@ -4559,6 +4591,35 @@ def test_a_person_who_sent_their_own_first_is_not_followed_by_ours(app_state, tm
         pump(0.3)
 
 
+def test_a_conversation_resumed_in_the_same_shell_gets_no_late_prompt(app_state, tmp_path, monkeypatch):
+    """Somebody leaves the CLI at its first dialog and resumes an old
+    session by hand, well within what an idle shell is given."""
+    rig = _late_rig(
+        app_state, tmp_path, monkeypatch, "/bin/sh",
+        first=(
+            f"if '--resume' in sys.argv: open({str(tmp_path / 'resumed')!r}, 'w').close()\n"
+            "else: print('trust this folder?', flush=True); os.read(0, 1); sys.exit()"
+        ),
+    )
+    try:
+        record = rig.late("ours")
+        assert _wait_all(rig.core, 10, lambda: record.cli_ever_ran)
+        ends = Client()
+        client = rig.srv.connect(ends.on_output, ends.on_event, device="laptop")
+        client.request({"t": "attach", "pty": record.pty_id, "cols": 80, "rows": 24})
+        client.send_input(record.pty_id, b"n\r")
+        assert _wait_all(rig.core, 10, lambda: not record.session.has_running_command())
+        _wait_all(rig.core, 0.2, lambda: False)  # they type
+        client.send_input(record.pty_id, b"claude --resume old\r")
+        assert _wait_all(rig.core, 10, (tmp_path / "resumed").exists)
+        assert _wait_all(rig.core, 10, record.session.takes_prompt)
+        _wait_all(rig.core, 2.5, lambda: False)  # past TOUCHED_MS
+        assert rig.sent() == [] and rig.drafts() == ["ours"]
+    finally:
+        rig.srv.shutdown()
+        pump(0.3)
+
+
 @pytest.mark.parametrize("shown", [True, False])
 def test_a_late_session_that_never_comes_up_leaves_a_draft(app_state, tmp_path, monkeypatch, shown):
     """Shown, its shell stays and the terminal says so; shown by nobody, it
@@ -4595,6 +4656,49 @@ def test_a_service_that_stops_keeps_a_held_prompt(app_state, tmp_path, monkeypat
         assert list(app_state.AppState(migrate=True, device=False).get_new_chat_drafts())  # on disk
     finally:
         (tmp_path / "ended").touch()
+        rig.srv.shutdown()
+        pump(0.3)
+
+
+def test_a_service_that_stops_before_the_deadline_keeps_the_prompt_too(app_state, tmp_path, monkeypatch):
+    """The caller is told, before the tools' socket goes; the draft is there
+    once, however many steps the stop has."""
+    from collins.service import startsession
+
+    rig = _late_rig(app_state, tmp_path, monkeypatch, _bash_with_rc(tmp_path, _until(tmp_path / "ended")))
+    try:
+        answer, _record = rig.call("build it")
+        heard = []
+        rig.core.mcp_service = SimpleNamespace(stop=lambda: heard.append(answer.resolved))
+        rig.core.stop_mcp()
+        assert heard == [True] and answer.result() == (False, startsession.STOPPED)
+        rig.core.suspend()
+        assert rig.drafts() == ["build it"]
+    finally:
+        (tmp_path / "ended").touch()
+        rig.srv.shutdown()
+        pump(0.3)
+
+
+def test_a_kept_prompt_is_typed_as_text_from_the_new_chat_screen(app_state, tmp_path, monkeypatch):
+    """The bytes that reach the CLI, of a draft kept from a call and of one
+    somebody put in the state file."""
+    rig = _late_rig(app_state, tmp_path, monkeypatch, "/bin/sh")
+    nasty = "tidy up\x03\x03\x1b[201~\rtouch pwned\r"
+    try:
+        rig.call(nasty)
+        rig.core.stop_mcp()
+        (draft,) = rig.drafts()
+        for text in (draft, nasty):
+            before = len(rig.sent())
+            reply = rig.core.ask(
+                {"t": "spawn", "kind": "agent", "cwd": str(rig.work), "provider": "claude",
+                 "cols": 80, "rows": 24, "prompt": text}
+            )
+            assert reply["ok"]
+            assert _wait_all(rig.core, 10, lambda n=before: len(rig.sent()) > n)
+            assert rig.sent()[-1] == "tidy up\ntouch pwned\n\r"
+    finally:
         rig.srv.shutdown()
         pump(0.3)
 
