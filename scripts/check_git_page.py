@@ -858,8 +858,23 @@ def check_native(repo: str) -> None:
     # An Adw.Window: the mutations check reaches the page's real confirm
     # dialog through get_visible_dialog (a bare Gtk.Window would host an
     # Adw.Dialog in a window of its own).
-    window = Adw.Window(title="native", default_width=900, default_height=600)
+    # Short at first: a gap below the last hunk is measured once a settle finds
+    # it in sight, and the first settle (60 ms after the load) can come before
+    # the hunks' text has its height, with every hunk its header alone. In a
+    # 600 px window text.txt's last gap was in sight then and below the fold a
+    # moment later, so whether it had been measured was a race. Here text.txt
+    # starts below the fold however tall its hunks are.
+    window = Adw.Window(title="native", default_width=900, default_height=300)
     window.set_content(page)
+    view = page.diff_view
+    contexts_read: list[str] = []  # the files read for a gap, as each read is asked for
+    real_read_context = view._read_context
+
+    def recording(file, side, callback):
+        contexts_read.append(file.path)
+        real_read_context(file, side, callback)
+
+    view._read_context = recording
     window.present()
     check("the view opens and the first read lands", wait_for(page.settled))
     check(
@@ -877,7 +892,6 @@ def check_native(repo: str) -> None:
     check("nothing to reveal for a file that isn't loaded", not page.reveal("nowhere.txt"))
 
     # -- every section kind renders -----------------------------------------------------
-    view = page.diff_view
     kinds = {path: kind for path, kind, _shown in view.file_rows()}
     check(
         "the unstaged load draws a change, a binary, an image, a deletion, a mode change and the untracked files (a picture reads binary)",
@@ -962,7 +976,18 @@ def check_native(repo: str) -> None:
     # be clicked; a click draws the whole gap and the row folds away.
     shown = {a: view.gap_row_shown("text.txt", a) for a in ("before:0", "before:1", "trailing:1")}
     check("each gap draws its row, the trailing one before it is measured", all(shown.values()), shown)
-    check("and the trailing one is not measured yet", view.gap_measured("text.txt", "trailing:1") is False)
+    check(
+        "and the trailing one, never in sight, is not measured yet and its file not read",
+        view.gap_measured("text.txt", "trailing:1") is False and "text.txt" not in contexts_read,
+        (view.gap_measured("text.txt", "trailing:1"), contexts_read, view._scroller.get_height()),
+    )
+    view._read_context = real_read_context
+    window.set_default_size(900, 600)
+    check(
+        "the window at its full height",
+        wait_for(lambda: view._scroller.get_height() > 400),
+        view._scroller.get_height(),
+    )
     check("⇕ on the one-line gap above the first hunk", view.expand_gap("text.txt", "before:0"))
     check(
         "the line is drawn and the row folds away",
