@@ -281,7 +281,16 @@ while True:
         wait_until(lambda: bool(got))
         group_menu = got.pop() if got else []
         prefs = PreferencesDialog(win.state, lambda: None)
+        # A window on the service's machine has no Client access chip, whatever
+        # the families: read as one over ssh has it.
+        link = apilink.current()
+        was_local, link.local = link.local, False
+        tab._sync_reach_chip()
+        reach_chip = tab._reach_chip.get_visible()
+        link.local = was_local
+        tab._sync_reach_chip()
         return {
+            "reach_chip": reach_chip,
             "dialog": prefs,
             "rows": [row for group in prefs._groups.values() for row in group.rows],
             "row": row_menu,
@@ -352,7 +361,7 @@ while True:
             ("the footer's PR refresh", lambda c: c["tab"]._pr_refresh_btn.get_visible()),
         ],
         protocol.CAP_REACH: [
-            # The window's whole surface of client reach so far: the service's two switches.
+            ("the footer's Client access chip", lambda c: c["reach_chip"]),
             ("Preferences' client network switch", lambda c: c["dialog"]._reach_new_row.get_parent() is not None),
             ("Preferences' commands on clients switch", lambda c: c["dialog"]._reach_exec_row.get_parent() is not None),
         ],
@@ -505,6 +514,18 @@ while True:
             e2e_service.settle(150)
             check("…not in the box", box_is_empty() and not shim_said("a draft"))
             tab._stash_draft("")
+        elif cap == protocol.CAP_REACH:
+            # As a window over ssh, whose tab says on every attach what it
+            # lends: here it says nothing (the record of refusals below).
+            e2e_service.drop_local(apilink.current())
+            win.apply_families()
+            check("not local: no Client access chip either", not tab._reach_chip.get_visible())
+            tab.reattach()
+            tab._reach_chip._box.emit("activate")
+            check("…and its box can't be ticked", not tab._reach_chip._box.get_active())
+            e2e_service.settle(200)
+            apilink.current().local = True
+            win.apply_families()
         elif cap == protocol.CAP_INTERNAL:
             before = protocol.PROTOCOL + 1
             app_ = win.get_application()
@@ -545,6 +566,7 @@ while True:
     App.set_caffeine_enabled = set_caffeine_enabled
 
     os.environ.pop("COLLINS_KEEPER", None)
+    pinned = {"pins_callers": True}  # `reach-exec` in the hello on any kernel, for the chip
     banner_read: list = []
     if family == "refused-subscribe":
         # Twice: the first subscribe's refusal and the reconnect's (ruling 32).
@@ -563,9 +585,9 @@ while True:
 
         ConnectionManager._retry = retry_after_the_read
     elif family in ("legacy", "upgrade"):
-        service = e2e_service.start_service(stubs={"caps_drop": dropped, "legacy_hello": True})
+        service = e2e_service.start_service(stubs={**pinned, "caps_drop": dropped, "legacy_hello": True})
     else:
-        service = e2e_service.start_service(stubs={"caps_drop": dropped})
+        service = e2e_service.start_service(stubs={**pinned, "caps_drop": dropped})
     app = App()
     outcome = {"code": 1}
 

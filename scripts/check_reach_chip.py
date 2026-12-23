@@ -1,0 +1,526 @@
+#!/usr/bin/env python3
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+"""End-to-end check for the footer's Client access chip and its Commands box.
+
+A window on a real service, with a session of a stand-in `claude`:
+
+- **who sees the chip**: nobody on the service's own machine; a window over
+  ssh (`e2e_service.drop_local`) does, unless the service lists no `reach` or
+  no `reach-exec` in its hello;
+- **what it says**: its two label states, and a popover with one switch,
+  Commands, and none for a network;
+- **the switch**: every offer that leaves the window is read off the link.
+  Ticked it is `exec: true` and the service's `reach` event comes back naming
+  this device; unticked `exec: false`, and what was running here ends;
+- **the log**: a command the service opens is a row, `running` and then its
+  exit status;
+- **nothing outlives the person's tick** (client-reach spec D3): a tab that
+  detaches or closes takes its grant with it, one opened on a running session
+  starts with none, and after a reconnect the box is unticked and the service
+  is told so;
+- **another client's offer** shows as "Served by" with its name;
+- **Preferences**: *Client network for new sessions* takes no choice, with the
+  service's reason under it, and keeps the value it has.
+
+    bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
+        python3 scripts/check_reach_chip.py
+"""
+
+import atexit
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+
+E2E = tempfile.mkdtemp(prefix="collins-reachchip-")
+RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
+atexit.register(shutil.rmtree, E2E, True)
+
+os.environ["SHELL"] = "/bin/bash"
+os.environ["COLLINS_DEBUG_API"] = "1"
+os.environ["COLLINS_APP_ID"] = f"com.episode6.Collins.E2E.{RUN}"
+os.environ["COLLINS_PROJECTS_DIR"] = f"{E2E}/projects"
+os.environ["COLLINS_CLAUDE_CONFIG"] = f"{E2E}/claude.json"
+os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
+os.environ["COLLINS_SANDBOX_ROOT"] = f"{E2E}/sbx"
+os.environ["COLLINS_PTY_STATE_DIR"] = f"{E2E}/pty"
+os.environ["COLLINS_UPLOADS_DIR"] = f"{E2E}/uploads"
+os.environ["XDG_CONFIG_HOME"] = f"{E2E}/config"
+os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
+os.environ["XDG_CACHE_HOME"] = f"{E2E}/cache"
+os.environ.pop("COLLINS_KEEPER", None)
+
+PROJECT = f"{E2E}/dev/alpha"
+for path in (f"{E2E}/projects", f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", PROJECT):
+    os.makedirs(path, exist_ok=True)
+with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
+    fh.write("{}")
+with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
+    settings = {
+        "welcome_seen": True,
+        "gh_welcome_dismissed": True,
+        "title_model": "none",
+        "reach_new_sessions": True,  # a stored choice the insensitive row must show and keep
+    }
+    json.dump({"settings": settings}, fh)
+
+# The stand-in: the CLI's box, a transcript so the row resolves, and Ctrl+C
+# to leave by.
+_SHIM = r"""#!/usr/bin/env python3
+import json, os, sys, time, tty, uuid
+if sys.argv[1:2] == ["agents"]:
+    print("[]")
+    sys.exit(0)
+if "-p" in sys.argv or "--version" in sys.argv:
+    sys.exit(0)
+cwd = os.getcwd()
+encoded = "".join(c if c.isalnum() else "-" for c in cwd)
+folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], encoded)
+os.makedirs(folder, exist_ok=True)
+if "--resume" not in sys.argv:
+    sid = str(uuid.uuid4())
+    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    with open(os.path.join(folder, sid + ".jsonl"), "w") as fh:
+        fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,
+                             "message": {"role": "user", "content": "a session"}}) + "\n")
+tty.setraw(0)
+sys.stdout.write("\r\x1b[K\u276f\u00a0")
+sys.stdout.flush()
+while True:
+    chunk = os.read(0, 4096)
+    if not chunk or b"\x03" in chunk:
+        break
+"""
+SHIM = f"{E2E}/bin/claude"
+with open(SHIM, "w", encoding="utf-8") as fh:
+    fh.write(_SHIM)
+os.chmod(SHIM, 0o755)
+os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+import e2e_service  # noqa: E402
+
+PASSED = 0
+FAILED = 0
+
+
+def check(label: str, ok: object, detail: object = "") -> None:
+    global PASSED, FAILED
+    if ok:
+        PASSED += 1
+        print(f"  ok  {label}", flush=True)
+    else:
+        FAILED += 1
+        print(f"FAIL  {label}  {detail!r}", flush=True)
+
+
+def watchdog() -> None:
+    time.sleep(110)
+    print("timed out", file=sys.stderr)
+    e2e_service._stop_all()
+    os._exit(3)
+
+
+threading.Thread(target=watchdog, daemon=True).start()
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Vte", "3.91")
+from gi.repository import GLib, Gtk  # noqa: E402
+
+from collins import apilink, i18n, reachchip, reachclient, reachstatus, trust  # noqa: E402
+from collins.api import protocol  # noqa: E402
+from collins.api import server as api_server  # noqa: E402
+from collins.api.client import SocketLink  # noqa: E402
+from collins.app import App  # noqa: E402
+from collins.connection import CONNECTED  # noqa: E402
+from collins.prefs import PreferencesDialog  # noqa: E402
+from collins.state import AppState  # noqa: E402
+
+i18n.init(AppState().get_setting("language"))
+trust.trust_dir(PROJECT)
+STUBS = {"pins_callers": True}  # commands allowed on any kernel
+service = e2e_service.start_service(stubs=STUBS)
+app = App()
+
+OTHER_DEVICE = "the-laptop"
+_naps = iter(range(1, 1000))
+offers: list[dict] = []  # every `reach.offer` this window sent, in order
+
+
+def wait(predicate, seconds: float = 15.0):
+    """Wait, in a `yield from`, for *predicate*; its last word."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        yield 50
+    return bool(predicate())
+
+
+def watch_offers(link) -> None:
+    real = link.send_event
+
+    def send_event(message):
+        if message.get("t") == "reach.offer":
+            offers.append(message)
+        real(message)
+
+    link.send_event = send_event
+
+
+def last_offer(pty: int) -> dict:
+    mine = [offer for offer in offers if offer["pty"] == pty]
+    return mine[-1] if mine else {}
+
+
+def children(widget) -> list:
+    found, child = [], widget.get_first_child()
+    while child is not None:
+        found.append(child)
+        found.extend(children(child))
+        child = child.get_next_sibling()
+    return found
+
+
+def said(chip) -> list[str]:
+    """Every line of the popover a person can read now."""
+    return [w.get_text() for w in children(chip._content) if isinstance(w, Gtk.Label) and w.get_mapped()]
+
+
+def nap() -> list[str]:
+    """A `sleep` of a minute nothing else on the machine runs."""
+    return ["sleep", f"60.{os.getpid()}{next(_naps):03}"]
+
+
+def running(argv: list[str]) -> bool:
+    """Whether *argv* runs (a zombie nobody reaps has ended)."""
+    want = [word.encode() for word in argv]
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/cmdline", "rb") as fh:
+                found = fh.read().split(b"\0")[:-1]
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as fh:
+                state = fh.read().rpartition(")")[2].split()[0]
+        except (OSError, IndexError):
+            continue
+        if found == want and state != "Z":
+            return True
+    return False
+
+
+def tabs_of(win) -> list:
+    return [win.tab_view.get_nth_page(i).get_child() for i in range(win.tab_view.get_n_pages())]
+
+
+def page_of(win, tab):
+    pages = (win.tab_view.get_nth_page(i) for i in range(win.tab_view.get_n_pages()))
+    return next(page for page in pages if page.get_child() is tab)
+
+
+def tick(chip, on: bool) -> None:
+    """The person moves the switch."""
+    assert chip._box.get_active() is not on
+    chip._box.emit("activate")
+
+
+def event_says(chip, exec_: bool, device: str | None = None) -> bool:
+    event = chip._event or {}
+    return event.get("exec") is exec_ and (device is None or event.get("device") == device)
+
+
+def lent(pty: int) -> bool:
+    return app.reach_client.state(pty)["exec"]
+
+
+def started(win):
+    """A session in a tab, at its box and with its id."""
+    tab = win.start_background_session(PROJECT)
+    yield from wait(lambda: tab.pty_id and tab.takes_prompt() and tab.session_id)
+    win.tab_view.set_selected_page(page_of(win, tab))
+    return tab
+
+
+def restarted(win, tab, stubs: dict):
+    """The service stopped and another started under the window: the window
+    reconnects by itself, its tab on the same pty (the keeper's)."""
+    global service
+    was = tab.session.handle
+    e2e_service.stop_service(service)
+    yield from wait(lambda: app._connection.state != CONNECTED)
+    chip = tab._reach_chip
+    check("with the link down the box takes no tick", not chip._box.get_sensitive() and not chip._box.get_active())
+    check("…and the chip lends nothing", not chip._label.get_visible() and not lent(tab.pty_id))
+    service = e2e_service.start_service(stubs=stubs)
+    back = yield from wait(
+        lambda: app._connection.state == CONNECTED and tab.session.handle not in ("", None, was), 30
+    )
+    check("the window is back on its session", back, (app._connection.state, tab.session.handle))
+
+
+def steps():
+    yield from wait(lambda: app.get_active_window() is not None)
+    win = app.get_active_window()
+    link = app._service_link
+    watch_offers(link)
+    device = link.device
+
+    # -- who sees it -------------------------------------------------------------
+    tab = yield from started(win)
+    chip, pty = tab._reach_chip, tab.pty_id
+    check("a session started", bool(tab.session_id), pty)
+    check("the service lists both caps", apilink.has("reach") and apilink.has("reach-exec"), link.families)
+    check("a window on the service's machine has no chip", not chip.get_visible())
+    check("…and offers nothing", offers == [], offers)
+    e2e_service.drop_local(link)
+    link.prove_local = lambda: False  # nor does any reconnect, as over ssh
+    win.apply_families()
+    check("a window over ssh has it", chip.get_visible() and chip.get_mapped())
+    check("…after the Sandboxed chip", chip.get_prev_sibling() is tab._sandbox_chip)
+
+    # -- nothing lent -------------------------------------------------------------
+    check("it is an icon alone", not chip._label.get_visible())
+    check("…and dim", chip._face.has_css_class("dim-label") and not chip._face.has_css_class("warning"))
+    theme = Gtk.IconTheme.get_for_display(chip.get_display())
+    check("…whose icon is there", theme.has_icon(reachchip.ICON))
+    chip.get_popover().set_autohide(False)
+    chip.popup()
+    yield from wait(lambda: chip._box.get_mapped())
+    switches = [w for w in children(chip._content) if isinstance(w, (Gtk.CheckButton, Gtk.Switch, Gtk.Button))]
+    check("its popover holds the Commands box alone", switches == [chip._box], switches)
+    check("…so named", chip._box.get_label() == "Commands", chip._box.get_label())
+    lines = said(chip)
+    check("…and nothing of a network", not any("etwork" in line for line in lines), lines)
+    check("…says whose account it is", any(line.endswith(f"as {reachchip.user_name()}") for line in lines), lines)
+    check("…names nobody serving", not any("Served by" in line for line in lines), lines)
+    check("the box is there to be ticked, and is not", chip._box.get_sensitive() and not chip._box.get_active())
+
+    # -- ticked -------------------------------------------------------------------
+    tick(chip, True)
+    check("a tick is in effect at once", lent(pty) and chip._box.get_active())
+    check("…with no dialog", win.get_visible_dialog() is None, win.get_visible_dialog())
+    on = {"t": "reach.offer", "pty": pty, "net": False, "routes": [], "exec": True}
+    yield from wait(lambda: last_offer(pty) == on)
+    check("the offer says exec", last_offer(pty) == on, offers)
+    yield from wait(lambda: event_says(chip, True, device))
+    check("the service says this device serves", event_says(chip, True, device), chip._event)
+    check("the chip reads Client access", chip._label.get_mapped() and chip._label.get_text() == "Client access")
+    check("…in the warning colour", chip._face.has_css_class("warning") and not chip._face.has_css_class("dim-label"))
+    tip = chip.get_tooltip_text()
+    check("…and its tooltip says what that means", tip == "This session can run commands on this device", tip)
+    yield int(reachstatus.SETTLE_S * 1000) + 200
+    check("this device is not named as another", chip._note.get_text() == "", chip._note.get_text())
+
+    # -- the log --------------------------------------------------------------------
+    handle = e2e_service.core_call("debug_reach_open_exec", pty, ["sh", "-c", "read line; exit 7"])
+    row = "sh -c read line; exit 7"
+    yield from wait(lambda: said(chip)[-2:] == [row, "running"])
+    check("a command shows as it runs", said(chip)[-2:] == [row, "running"], said(chip))
+    e2e_service.core_call("debug_reach_write", handle, b"go\n".hex())
+    yield from wait(lambda: said(chip)[-2:] == [row, "7"])
+    check("…and then its exit status", said(chip)[-2:] == [row, "7"], said(chip))
+
+    # -- unticked, under a running command -------------------------------------------
+    asleep = nap()
+    e2e_service.core_call("debug_reach_open_exec", pty, asleep)
+    yield from wait(lambda: running(asleep))
+    check("another is running here", running(asleep))
+    tick(chip, False)
+    off = {**on, "exec": False}
+    check("unticking is in effect at once", not lent(pty) and not chip._box.get_active())
+    yield from wait(lambda: last_offer(pty) == off)
+    check("the offer says no exec", last_offer(pty) == off, offers)
+    yield from wait(lambda: event_says(chip, False))
+    check("…and the service nobody", event_says(chip, False, ""), chip._event)
+    ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
+    check("the command ended", ended)
+    yield from wait(lambda: said(chip)[-1] == "129")
+    check("…and the row says how, with no event to tell of it", said(chip)[-1] == "129", said(chip))
+    check("the chip is dim again", chip._face.has_css_class("dim-label") and not chip._label.get_visible())
+
+    # -- another client -------------------------------------------------------------------
+    other = SocketLink(api_server.socket_path(os.environ["COLLINS_APP_ID"]), device=OTHER_DEVICE)
+    other.connect()
+    other.open_reach()
+    theirs = other.pty_client(lambda *_a: None, lambda *_a: None)
+    theirs.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    theirs.send_event({"t": "reach.offer", "pty": pty, "net": False, "routes": [], "exec": True})
+    yield from wait(lambda: f"Served by {OTHER_DEVICE}" in said(chip))
+    check("another client's offer is said, by its name", f"Served by {OTHER_DEVICE}" in said(chip), said(chip))
+    check("…and ticks nothing here", not chip._box.get_active() and not lent(pty) and not chip._label.get_visible())
+    theirs.request({"t": "detach", "pty": pty})
+    yield from wait(lambda: not chip._note.get_visible())
+    check("…until it is gone", not chip._note.get_visible(), said(chip))
+
+    # -- a tab that goes takes its grant with it --------------------------------------------
+    chip.popdown()
+    tick(chip, True)
+    yield from wait(lambda: event_says(chip, True, device))
+    asleep = nap()
+    e2e_service.core_call("debug_reach_open_exec", pty, asleep)
+    yield from wait(lambda: running(asleep))
+    check("a command is running for a tab about to detach", running(asleep) and lent(pty))
+    sid = tab.session_id
+    win.detach_page(page_of(win, tab))
+    yield from wait(lambda: tab not in tabs_of(win))
+    check("the tab detached, its session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
+    check("what it was lent went with it", not lent(pty) and app.reach_client.commands(pty) == [])
+    check("…its record too", pty not in app.reach_client._records, app.reach_client._records)
+    ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
+    check("…and its command ended", ended)
+
+    win.open_session(win.store.get_session(sid))
+    yield from wait(lambda: win._page_for(sid) is not None and win._page_for(sid).get_child().pty_id == pty)
+    tab = win._page_for(sid).get_child()
+    chip = tab._reach_chip
+    check("opened again, it is the same pty", tab.pty_id == pty, (tab.pty_id, pty))
+    yield from wait(lambda: last_offer(pty) == off)
+    check("…lent nothing", chip.get_visible() and not chip._box.get_active() and not lent(pty))
+    check("…and the service told so", last_offer(pty) == off, last_offer(pty))
+
+    closing = yield from started(win)
+    doomed = closing.pty_id
+    closing._reach_chip.popup()  # left open as its tab goes
+    yield from wait(lambda: closing._reach_chip.get_popover().get_mapped())
+    check("an open popover keeps its facts fresh", closing._reach_chip._ticker != 0)
+    tick(closing._reach_chip, True)
+    yield from wait(lambda: event_says(closing._reach_chip, True, device))
+    asleep = nap()
+    e2e_service.core_call("debug_reach_open_exec", doomed, asleep)
+    yield from wait(lambda: running(asleep))
+    check("a command is running for a tab about to close", running(asleep) and lent(doomed))
+    page = page_of(win, closing)
+    win._confirmed_closes.add(page)  # the dialog's yes
+    win.tab_view.close_page(page)
+    yield from wait(lambda: closing not in tabs_of(win))
+    check("a tab closed with its popover open leaves no clock running", closing._reach_chip._ticker == 0)
+    check("a closed tab leaves nothing lent", not lent(doomed) and doomed not in app.reach_client._records)
+    ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
+    check("…and its command ended", ended)
+
+    # -- a session that ends in its tab -----------------------------------------------------
+    ending = yield from started(win)
+    ended_chip, ended_pty = ending._reach_chip, ending.pty_id
+    ended_chip.popup()
+    theirs = other.pty_client(lambda *_a: None, lambda *_a: None)
+    theirs.request({"t": "attach", "pty": ended_pty, "cols": 80, "rows": 24})
+    theirs.send_event({"t": "reach.offer", "pty": ended_pty, "net": False, "routes": [], "exec": True})
+    yield from wait(lambda: f"Served by {OTHER_DEVICE}" in said(ended_chip))
+    check("another client serves a session about to end", f"Served by {OTHER_DEVICE}" in said(ended_chip), said(ended_chip))
+    ending.panel_has_running_command = lambda: True  # what keeps the tab: the close asks first
+    theirs.request({"t": "close", "pty": ended_pty, "mode": "kill"})
+    yield from wait(lambda: ending.pty_id is None)
+    check("its pty is gone, its tab is not", ending.pty_id is None and ending in tabs_of(win))
+    check("…and nobody is said to serve it", ended_chip._event is None and not ended_chip._note.get_visible(), said(ended_chip))
+    check("…with nothing left to tick", not ended_chip._box.get_sensitive() and not ended_chip._box.get_active())
+    ended_chip.popdown()
+    yield from wait(lambda: win.get_visible_dialog() is not None)
+    win.get_visible_dialog().force_close()
+    page = page_of(win, ending)
+    win._confirmed_closes.add(page)
+    win.tab_view.close_page(page)
+    yield from wait(lambda: ending not in tabs_of(win))
+    other.shutdown()
+
+    # -- Preferences -------------------------------------------------------------------------
+    word = link.call({"t": "service.status"})["reach"]
+    dialog = PreferencesDialog(win.state, lambda: None)
+    first, second = dialog._reach_new_row, dialog._reach_exec_row
+    check("Client network for new sessions takes no choice", not first.get_sensitive())
+    check("…for the service's own reason", first.get_subtitle() == word != "available", (first.get_subtitle(), word))
+    check("…and shows the value it has", first.get_active() is True)
+    check("Commands on clients does", second.get_sensitive() and second.get_active() is True)
+    reachstatus.set_service_reach(reachstatus.AVAILABLE)
+    check("a service that can takes one, in an open dialog", first.get_sensitive() and first.get_subtitle() != word)
+    reachstatus.set_service_reach(word)
+    check("…and back", not first.get_sensitive() and first.get_subtitle() == word)
+    e2e_service.settle()
+    check("nothing of that wrote the setting", AppState().get_setting("reach_new_sessions") is True)
+
+    # -- a reconnect (D3) -------------------------------------------------------------------------
+    win.tab_view.set_selected_page(page_of(win, tab))
+    tick(chip, True)
+    yield from wait(lambda: event_says(chip, True, device))
+    check("ticked before the service goes", lent(pty) and event_says(chip, True, device), chip._event)
+    sent = len(offers)
+    yield from restarted(win, tab, STUBS)
+    check("still a window over ssh", not apilink.is_local() and chip.get_visible())
+    yield from wait(lambda: offers[sent:] and event_says(chip, False))
+    check("after the reconnect the box is unticked", not chip._box.get_active() and not lent(pty))
+    check("…and can be ticked", chip._box.get_sensitive())
+    check("…the one offer sent saying no exec", offers[sent:] == [off], offers[sent:])
+    check("…and the service serving nobody", event_says(chip, False, ""), chip._event)
+
+    # -- ticked again, over a reach channel that is slow to open and does not ------------------------
+    chip.popup()
+    asked, failed = threading.Event(), threading.Event()
+
+    def slow_to_fail(*_a) -> bool:
+        asked.set()
+        failed.wait(30)
+        return False
+
+    link.open_reach = slow_to_fail
+    tick(chip, True)
+    yield from wait(asked.is_set)
+    yield int(reachstatus.SETTLE_S * 1000) * 2 + 500
+    check("a tick whose channel is still opening is not called into question", not chip._note.get_visible(), said(chip))
+    failed.set()
+    yield from wait(lambda: chip._note.get_visible())
+    check("…one whose channel did not open is", "Not in effect" in chip._note.get_text(), said(chip))
+    check("…and the box stays ticked (D23)", chip._box.get_active() and lent(pty))
+    del link.open_reach
+    yield from wait(lambda: event_says(chip, True, device))
+    check("…until the next try opens it", event_says(chip, True, device) and not chip._note.get_visible(), said(chip))
+
+    # -- a service without commands, and one without the family --------------------------------------
+    win.state.set_setting("reach_exec", False)
+    yield from wait(lambda: AppState().get_setting("reach_exec") is False)
+    yield from wait(lambda: event_says(chip, False) and chip._note.get_visible())
+    check("the service's switch off is said beside the tick", "Not in effect" in chip._note.get_text(), chip._note.get_text())
+    yield from restarted(win, tab, STUBS)
+    check("the hello has no reach-exec", apilink.has("reach") and not apilink.has("reach-exec"), link.families)
+    check("…so there is no chip", not chip.get_visible())
+    win.state.set_setting("reach_exec", True)
+    yield from wait(lambda: AppState().get_setting("reach_exec") is True)
+    sent = len(offers)
+    yield from restarted(win, tab, {**STUBS, "caps_drop": [protocol.CAP_REACH]})
+    check("the hello has no reach", not apilink.has("reach"), link.families)
+    check("…so there is no chip", not chip.get_visible())
+    e2e_service.settle(300)
+    refused = [call for call in e2e_service.stub_calls() if call["stub"] == "refused"]
+    check("…and nothing of the family was sent", offers[sent:] == [] and refused == [], (offers[sent:], refused))
+    app.quit()
+
+
+generator = steps()
+
+
+def advance() -> bool:
+    try:
+        delay = next(generator)
+    except StopIteration:
+        return GLib.SOURCE_REMOVE
+    except Exception as exc:  # noqa: BLE001 - reported, and the app ended, never left running
+        import traceback
+
+        traceback.print_exc()
+        check("the check ran to its end", False, exc)
+        app.quit()
+        return GLib.SOURCE_REMOVE
+    GLib.timeout_add(delay, advance)
+    return GLib.SOURCE_REMOVE
+
+
+GLib.timeout_add(250, advance)
+app.run([])
+print(f"\n{PASSED} passed, {FAILED} failed")
+sys.exit(1 if FAILED else 0)

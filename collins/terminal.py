@@ -42,6 +42,7 @@ from . import (  # noqa: E402
     panellayout,
     prmenu,
     ptyclient,
+    reachchip,
     remotediffs,
     remotefiles,
     remoteprs,
@@ -175,6 +176,13 @@ def _pty_client(on_output, on_event):
     if link is None or not hasattr(link, "pty_client"):
         raise RuntimeError("no service link: the app's connection manager has not connected")
     return link.pty_client(on_output, on_event, ptyclient.device_name())
+
+
+def _reach_client():
+    """What this device lends sessions (`App.reach_client`), None with no
+    app behind the widget (a check of a bare tab)."""
+    return getattr(Gio.Application.get_default(), "reach_client", None)
+
 
 # The environment an agent tab's shell spawns with — the app's own plus the
 # two declarations that coax the CLI's progress announcements out for VTE —
@@ -2611,6 +2619,7 @@ class TerminalTab(Gtk.Box):
             session.pty = int(reply["pty"])
             session.handle = str(reply.get("handle") or "")
             view.attach(session.pty)
+            self._reach_start()
             self._land_where_the_service_says(request["cwd"], reply.get("cwd"))
             # The shells opened before the spawn (the new-chat screen's)
             # learn the session they belong to, so the service re-files
@@ -2682,6 +2691,7 @@ class TerminalTab(Gtk.Box):
             if info.get("cols") and info.get("rows"):
                 self.terminal.set_size(int(info["cols"]), int(info["rows"]))
             self._view.attach(pty)
+            self._reach_start()
             self._land_where_the_pty_started(info.get("cwd"))
         except (RequestRefused, ValueError) as exc:
             _log.info("pty %s could not be attached: %s", pty, exc)
@@ -2732,6 +2742,9 @@ class TerminalTab(Gtk.Box):
                 and self.session.close_action(event.get("state")) == "force"
             ):
                 self.emit("close-budget", str(event.get("phase") or ""))
+        elif kind == "reach":
+            if event.get("pty") == self.session.pty:
+                self._reach_chip.on_reach_event(event)
         else:
             self._view.on_event(event)
 
@@ -2824,6 +2837,7 @@ class TerminalTab(Gtk.Box):
         # signal number (os.waitstatus_to_exitcode), not VTE's raw wait
         # status; one the service does not know (a keeper crash, PR-3.6)
         # is shown as a signal exit nothing names.
+        self._reach_forget()
         self.session.exit()
         self._cuts.clear()
         self.emit("process-exited", -1 if status is None else int(status))
@@ -2835,6 +2849,7 @@ class TerminalTab(Gtk.Box):
         closes the page. *Detach* is `detach_pty`."""
         if self._client.closed:
             return
+        self._reach_forget()
         pty = self._view.pty
         if pty is not None and not self._view.exited:
             try:
@@ -2851,6 +2866,7 @@ class TerminalTab(Gtk.Box):
         detached sends nothing."""
         if self._client.closed:
             return
+        self._reach_forget()
         self._view.detach()
         self._client.close()
 
@@ -2872,6 +2888,7 @@ class TerminalTab(Gtk.Box):
         self._client.claim(pty)
         try:
             self._view.attach(pty)
+            self._reach_start()
         except RequestRefused as refusal:
             if _pty_unknown(refusal):
                 _log.info("pty %s is gone after the reconnect: %s", pty, refusal.msgid)
@@ -3100,6 +3117,12 @@ class TerminalTab(Gtk.Box):
             on_toast=lambda text: self.emit("toast", text),
         )
         self._sandbox_chip.set_visible(False)
+        # What this device lends the session (reachchip): its Commands box,
+        # for a client that is not on the service's machine (_sync_reach_chip).
+        self._reach_chip = reachchip.ReachChip(
+            pty=lambda: self.pty_id, session=self._reach_session, client=_reach_client
+        )
+        self._reach_chip.set_visible(False)
         self._model_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
         self._model_sep.set_visible(False)
 
@@ -3228,12 +3251,14 @@ class TerminalTab(Gtk.Box):
         )
         self._git_toggle_btn.set_sensitive(False)
         self._sync_family_surfaces()
+        self._sync_reach_chip()
 
         # model, effort, cwd, branch and PRs sit together on the left; the
         # wrapper box (not the cwd label) takes the slack so the buttons stay
         # pinned right even while the model, branch and PR labels are hidden.
         left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, hexpand=True)
         left.append(self._sandbox_chip)
+        left.append(self._reach_chip)
         left.append(self._model_chip)
         left.append(self._effort_chip)
         left.append(self._model_sep)
@@ -3303,6 +3328,7 @@ class TerminalTab(Gtk.Box):
         read as this tab was built, again. The dock's strips too, whose pages
         it opens and closes nothing of."""
         self._sync_family_surfaces()
+        self._sync_reach_chip()
         self._sync_attachments_handle()
         self._sync_follow_judge()
         self._dock.apply_families()
@@ -3528,6 +3554,48 @@ class TerminalTab(Gtk.Box):
         self._sandbox_chip.set_visible(self.sandboxed and self.sandbox_plan_path is not None)
         self._sync_footer_seps()
 
+    # -- what this device lends the session (client reach) -----------------------
+
+    def _sync_reach_chip(self) -> None:
+        """Show the footer's Client access chip to a client on another
+        machine than the service (§3.8: one on it has nothing to lend) whose
+        service carries commands: the family, and `reach-exec`, since the
+        Commands box is all the popover holds and is gone without it."""
+        self._reach_chip.set_visible(
+            apilink.has(protocol.CAP_REACH)
+            and apilink.has(protocol.CAP_REACH_EXEC)
+            and not apilink.is_local()
+        )
+        self._reach_chip.sync()
+        self._sync_footer_seps()
+
+    def _reach_session(self) -> str | None:
+        """The id of the session this tab's pty runs, for the records of what
+        it is lent: a fork's own, never its origin's."""
+        return (self.session.forked or None) if self.fork else self.session_id
+
+    def _reach_start(self) -> None:
+        """This tab has just attached its pty, first or again after a
+        reconnect: it lends the session nothing until the person says so on
+        this connection (D3), and the service is told so."""
+        client, pty = _reach_client(), self.pty_id
+        if client is not None and pty is not None:
+            client.set_session(pty, self._reach_session(), exec_=False)
+        self._reach_chip.sync()
+
+    def _reach_forget(self) -> None:
+        """This tab is done with its pty (closed, detached, exited): what it
+        was lent goes with it, the commands it runs here end, and the chip
+        knows of nobody serving it."""
+        client, pty = _reach_client(), self._view.pty
+        if client is not None and pty is not None:
+            client.forget(pty)
+        self._reach_chip.forget()
+
+    def reach_link_lost(self) -> None:
+        """The connection went, and what was lent over it."""
+        self._reach_chip.forget()
+
     def _can_switch_model(self) -> bool:
         """Whether this provider can switch a running session's model — the
         gate on the footer label's menu and the composer's picker alike,
@@ -3555,6 +3623,7 @@ class TerminalTab(Gtk.Box):
             self._footer_model is not None
             or self._footer_effort is not None
             or self._sandbox_chip.get_visible()
+            or self._reach_chip.get_visible()
         )
         self._branch_seps[0].set_visible(cwd)
         self._branch_seps[1].set_visible(branch)

@@ -429,6 +429,7 @@ collins/
 ├── providers.py      # agent CLI abstraction (currently Claude Code)
 ├── state.py          # app-side persistence
 ├── terminal.py       # VTE terminal tab + its panels' wiring
+├── reachchip.py      # the footer's Client access chip: what this device lends a session
 ├── composer.py       # the prompt composer text box
 ├── newchat.py        # the new-chat screen's state: drafts, picks, launch
 ├── newchatview.py    # the new-chat screen itself

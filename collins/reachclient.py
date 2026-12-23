@@ -97,7 +97,7 @@ _ROW_ARGV_MAX = 2000
 class _Record:
     """What this device offers one pty's session, as the person last said."""
 
-    __slots__ = ("session_id", "net", "grant", "routes")
+    __slots__ = ("session_id", "net", "grant", "routes", "offered_at")
 
     def __init__(self) -> None:
         self.session_id: str | None = None
@@ -107,6 +107,9 @@ class _Record:
         # on again since".
         self.grant: object | None = None
         self.routes: list[str] = []
+        # When the offer that says all this went out (monotonic); None while
+        # it waits for the reach channel to open, or to fail to.
+        self.offered_at: float | None = None
 
 
 class _Command:
@@ -242,6 +245,7 @@ class ReachClient:
                 return
             record = self._records.setdefault(pty_id, _Record())
             record.session_id = session_id
+            record.offered_at = None
             connected = self._link.connected
             if net is not None:
                 record.net = net is True
@@ -267,6 +271,14 @@ class ReachClient:
             if record is None:
                 return {"net": False, "exec": False, "routes": []}
             return {"net": record.net, "exec": record.grant is not None, "routes": list(record.routes)}
+
+    def offered_at(self, pty_id: int) -> float | None:
+        """When the service was sent what `state` says (monotonic), None
+        while that is still to come: the service's answer can only be
+        expected from then on, however long the channel took to open."""
+        with self._lock:
+            record = self._records.get(pty_id)
+            return None if record is None else record.offered_at
 
     def commands(self, pty_id: int) -> list[dict]:
         """The commands run for *pty_id*'s session, oldest first: when, the
@@ -601,6 +613,8 @@ class ReachClient:
             self._link.send_event(
                 {"t": "reach.offer", "pty": pty_id, "net": net, "routes": routes, "exec": exec_}
             )
+            with self._lock:
+                record.offered_at = time.monotonic()
 
     def _open_channel(self) -> bool:
         """`SocketLink.open_reach`, with the time it opened noted. Never

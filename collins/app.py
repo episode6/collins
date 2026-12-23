@@ -39,6 +39,7 @@ from . import (
     prmenu,
     ptyclient,
     quitrules,
+    reachstatus,
     remotecli,
     remotediffs,
     remotefiles,
@@ -2763,7 +2764,8 @@ class App(Adw.Application):
         probes): what the sidebar, the new-chat screen and Preferences
         read (sandboxstatus). Asked at connect and again after a reconnect;
         the `sandbox what=probe` event keeps it between. And where the
-        service's claude CLI is, which the welcome gate reads (remotecli)."""
+        service's claude CLI is, which the welcome gate reads (remotecli), and
+        whether it can launch a session able to route (reachstatus)."""
         try:
             status = self._service_link.call({"t": "service.status"})
         except RequestRefused:
@@ -2772,6 +2774,9 @@ class App(Adw.Application):
         # read (D5): absent is "unknown", which hides every sandbox surface.
         sandboxstatus.set_probe_reason(status.get("sandbox") if apilink.has(protocol.CAP_SANDBOX) else None)
         remotecli.set_found(status.get("cli"))
+        # Whether a session can be launched there able to route to a client's
+        # network, which is Preferences' to say (reachstatus).
+        reachstatus.set_service_reach(status.get("reach") if apilink.has(protocol.CAP_REACH) else None)
         # The service's home, kept on the link (PR-3.0 item 3): what the
         # service's paths are abbreviated with, never this device's.
         home = status.get("home")
@@ -2817,6 +2822,9 @@ class App(Adw.Application):
             # The link's own `on_down` ended the commands already; this
             # empties what a tab said between that and this landing.
             self.reach_client.link_lost()
+        for window in self.get_windows():
+            if isinstance(window, MainWindow):
+                window.reach_link_lost()
         jobclient.reset(self._service_link)
         # The tabs whose ptys went with the service close as their reattach
         # fails; the record of what was open must not shrink with them.

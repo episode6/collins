@@ -1714,6 +1714,63 @@ right-click menu: the tab is lifted out and dropped into a fresh window
 live — the agent keeps running, and its scrollback, panel, and editor come
 along.
 
+## Client access
+
+When the window shows a service on [another machine](./remote), a session
+runs there and knows nothing of the computer in front of you: its network,
+the phone on its USB port, its tools. The **Client access** chip in the
+session's footer, a small laptop, lends it one thing: **Commands**. Tick the
+box in its popover and the session can run commands on your computer; the
+chip then reads *Client access* in the warning colour.
+
+Ticking it grants the session your user account on this device: any command,
+with no question before each one, for as long as the box is ticked. It is
+never remembered. Every tab starts with it off, and it is off again after
+the window has lost the service and come back. The popover lists the last
+ten commands run here, each with its exit status, and says which device
+serves the session when that is another one of yours.
+
+The session uses it through `collins-client`, a program on the `PATH` of
+every session and its terminals:
+
+```bash
+collins-client uname -n    # your computer's name
+collins-client sh -c 'cd ~/dev/alpha && make'
+rsync -e 'collins-client --ssh' ./out/ client:Downloads/out/
+```
+
+`collins-client --ssh` takes the arguments `ssh` would, which is how `rsync`
+copies files through it; the host name is anything you like, since there is
+one place it can go. A sandboxed session can use it too: its box is around
+what runs on the service's machine.
+
+A command starts in your home directory. Its standard input, output and error
+are carried over, its exit status is the session's to read, and it runs with
+no terminal, so an interactive program has none to talk to. When a command
+can't be run, `collins-client` always says so in a sentence on standard error
+and exits with status 255. With the box unticked that is:
+
+```
+collins-client: the Collins window has not allowed commands on its machine (tick Commands on the session's Client access chip)
+```
+
+Unticking the box, detaching or closing the tab, and closing or quitting the
+window end what is running. What a command started and left running in the
+background after it finished, or moved out of its own process group, is not
+ended, as with `ssh`.
+
+**Reaching a device on your network** works the same way: run the tool on
+your computer and let the session read its output. `collins-client curl
+http://192.168.1.20/` asks a board on your desk, `collins-client adb devices`
+lists the phones your computer sees, and a discovery tool is run on the client
+the same way, which is what finds a device that announces itself by mDNS.
+
+The chip is not shown in a window on the service's own machine, where a
+session has all of this already. Commands need Linux 6.5 or later on the
+service's machine (every release Collins is packaged for has it); on an older
+kernel the chip is not shown. Whoever runs the service can switch commands off
+for every client with *Commands on clients* in [Preferences](#preferences).
+
 ## A service that serves less
 
 The window shows what its service serves. `collins-service` serves everything,
@@ -1734,7 +1791,7 @@ is hidden rather than greyed out:
 | `shells` | The terminal panel, its toggle and Ctrl+J |
 | `composer` | Typing into the composer: keys go to the agent, Send and the model and effort menus type into an empty box only, and a closed draft is kept rather than put back |
 | `internal` | *Restart service* and the CLI path row |
-| `reach` | The *Client network for new sessions* and *Commands on clients* switches |
+| `reach` | The footer's *Client access* chip, the *Client network for new sessions* and *Commands on clients* switches |
 
 The one exception is a `collins-service` older than this window, which an
 upgrade leaves running and which lists none of these. Nearly everything is
@@ -1794,9 +1851,9 @@ CLI's own progress announcements) with a **Poll for background sessions**
 fallback (off), the service's two switches for
 [client reach](/api/sessions#client-reach) on the *Service* page —
 **Client network for new sessions** (off: whether a new session is launched
-able to route to the network of a client that offers one; the service
-cannot make such a launch yet, so for now a session asked for one starts
-plainly) and **Commands on clients** (on: whether a client may offer its
+able to route to the network of a client that offers one; on a service
+that cannot make such a launch the switch is unavailable, with the reason
+under it) and **Commands on clients** (on: whether a client may offer its
 machine to a session for commands; off, the service asks no client to run
 anything and ends the commands already running on clients, at once;
 switched back on, it reaches each client the next time that client
