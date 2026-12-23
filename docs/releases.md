@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-22. Full change history: git log for this file.
+fork. Last modified: 2026-12-23. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -39,6 +39,11 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **Preview Markdown in the editor.** With a `.md` file open, the eye
+  button in the editor's footer shows it rendered, drawn like a pull
+  request's description: headings, tables, task lists, highlighted code
+  blocks, remote images. It shows unsaved edits and follows the file as
+  the agent rewrites it.
 - **A stacked pull request shows its stack.** A PR that is part of a
   GitHub stack (`gh stack`) gets a rail down the left edge of its page:
   one node per PR of the stack, top first, its own highlighted, each

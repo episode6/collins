@@ -206,7 +206,8 @@ def code_view(
     lines_cut = max(1, block.text.rstrip("\n").count("\n", CODE_CAP))
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
     box.append(view)
-    more = _link_label(_("{n} more lines on GitHub").format(n=lines_cut), page_url)
+    words = _("{n} more lines on GitHub") if page_url else _("{n} more lines")
+    more = _link_label(words.format(n=lines_cut), page_url)
     more.add_css_class("pr-md-code-more")
     box.append(more)
     return box
@@ -617,13 +618,16 @@ def _cell(markup: str, align: str | None) -> Gtk.Label:
 def _more_link(more_rows: int, more_columns: int, page_url: str) -> Gtk.Label:
     """The dim line under a capped table: the counts of what the grid left
     out, linked to *page_url* — the body's own place on GitHub — when
-    there is an http(s) one to link to. Plain `_()` strings with the count
+    there is an http(s) one to link to (without one, a file's preview, the
+    words name no GitHub). Plain `_()` strings with the count
     formatted in: the translations carry no plurals."""
     parts = []
     if more_rows:
-        parts.append(_("{n} more rows on GitHub").format(n=more_rows))
+        words = _("{n} more rows on GitHub") if page_url else _("{n} more rows")
+        parts.append(words.format(n=more_rows))
     if more_columns:
-        parts.append(_("{n} more columns on GitHub").format(n=more_columns))
+        words = _("{n} more columns on GitHub") if page_url else _("{n} more columns")
+        parts.append(words.format(n=more_columns))
     label = _link_label(", ".join(parts), page_url)
     label.add_css_class("pr-md-table-more")
     return label

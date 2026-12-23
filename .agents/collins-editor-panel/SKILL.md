@@ -640,6 +640,22 @@ touches the disk.
   the refusals, Copy / Paste / Cut through the service, the spent cut,
   the empty clipboard, the non-local scope's formats and reads, `fs.mkdir`.
 
+**Markdown preview** (`mdpreview.MarkdownPreview`): every text page is a
+`Gtk.Stack` (`_OpenFile.stack`) of the source's scroller and, once asked for,
+the preview. The footer's `_preview_btn` shows for
+`editorfiles.is_markdown_path` alone and `_sync_status` puts it where the
+active file is; `_set_preview` is the one switch. The text drawn is the
+buffer's (unsaved edits included), redrawn `_PREVIEW_DELAY_MS` after a change
+while shown, the scroll position kept because the column is swapped with no
+layout in between. The renderer is the PR page's (`mdblocks` / `mdwidgets`)
+under a file's rules: `parse_blocks(soft_breaks=False)`,
+`split_front_matter` as a yaml code block, no `refs`, no `page_url` (the "N
+more rows" words then name no GitHub), `MAX_CHARS` and a budget of its own;
+images follow `pr_inline_images`. Relative links and images are text. The
+find bar and a `path:line` open switch back to the source, as does a rename
+away from Markdown. `editor.py` imports `mdpreview` lazily: `mdwidgets` takes
+GtkSource from `editor`. Not saved with the session.
+
 **Following the session** (`request_root` / `offer_root`): the tab's cwd tick
 calls `_maybe_follow_editor`, whose scope is the service's (`cwd.settle`,
 sent with no wait and landing on the main loop: `projectfiles.follow_scope`
@@ -713,6 +729,6 @@ close state joins all three.
   the missing-typelib exit.
 
 Related: `collins-terminal-tab`, `collins-panel-dock`,
-`collins-gtk-sharp-edges`, `collins-testing` (`check_editor_narrow.py`,
+`collins-gtk-sharp-edges`, `collins-testing` (`check_editor_narrow.py`, `check_editor_preview.py`,
 `check_editor_save.py`, `check_filetree.py`, `check_filetree_ops.py`), `collins-session-mcp-tools` (the API's message
 table in `api/protocol.py`: the `fs.*` types).

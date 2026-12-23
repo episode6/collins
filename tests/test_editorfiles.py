@@ -28,6 +28,7 @@ from collins.editorfiles import (
     holds_nul,
     image_stat_guard,
     is_image_path,
+    is_markdown_path,
     lightbox_layout,
     lightbox_zoom_slot,
     lightbox_zoombar_inside,
@@ -120,6 +121,13 @@ def test_is_image_path_by_suffix():
     assert is_image_path("/a/b/photo.JPEG")  # case-insensitive suffix
     assert is_image_path("icon.svg")
     assert is_image_path("anim.webp")
+
+
+def test_is_markdown_path_by_suffix():
+    assert is_markdown_path("README.md")
+    assert is_markdown_path("/a/NOTES.MARKDOWN")
+    assert not is_markdown_path("page.html")
+    assert not is_markdown_path("md")
 
 
 def test_is_image_path_non_images():

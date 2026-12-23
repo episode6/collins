@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-22. Full change history: git log for this file.
+fork. Last modified: 2026-12-23. Full change history: git log for this file.
 -->
 
 # Features
@@ -679,6 +679,12 @@ A syntax-highlighted code editor lives beside the agent terminal — the
   file (an Agent files row too), the same **Open In…** submenu as the git
   page's files list: your *Footer apps* that take a file, then *Default
   app* (`xdg-open`).
+- **Markdown preview**: with a `.md` file open, the eye button in the
+  editor's footer swaps the source for the rendered page and back. It draws
+  what is in the editor, unsaved edits included, and follows the file as the
+  agent rewrites it. Front matter shows as a code block, and remote images
+  follow *Preferences → Pull requests → Show embedded images*. Relative links
+  and images stay text. Find and a clicked `path:line` go to the source.
 - **Add to chat** — on a tree or Agent files row, or on a right-clicked
   selection in the editor — types the agent's `@` mention for the file
   (with the selected line range) into the prompt without sending it, so you

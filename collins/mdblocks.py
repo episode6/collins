@@ -286,11 +286,31 @@ def repo_context(repository: str | None, host: str = "github.com", head: str = "
 # -- parsing -----------------------------------------------------------------
 
 
-def parse_blocks(text: str, images: bool = True, refs: RepoContext | None = None) -> list[Block]:
+def split_front_matter(text: str) -> tuple[str, str]:
+    """*text* as (front matter, the rest): the YAML between a ``---`` on the
+    very first line and the next ``---`` or ``...`` line, without the fences;
+    "" when there is none. Only a file has any, never a PR body, and
+    markdown reads it as a rule over a heading. A document that merely opens
+    with a rule is left whole: the first line inside must be a ``key:``."""
+    lines = text.split("\n")
+    if lines[0].rstrip() != "---" or len(lines) < 3 or not _FRONT_KEY_RE.match(lines[1]):
+        return "", text
+    for index in range(2, len(lines)):
+        if lines[index].rstrip() in ("---", "..."):
+            return "\n".join(lines[1:index]), "\n".join(lines[index + 1 :])
+    return "", text
+
+
+def parse_blocks(
+    text: str, images: bool = True, refs: RepoContext | None = None, soft_breaks: bool = True
+) -> list[Block]:
     """*text* as a list of top-level blocks. With *images* off (the
     ``pr_inline_images`` setting) no `ImageRow` is ever made: an image is
     its alt-text link, as the regex renderer draws it. With *refs*, GitHub
     references in plain text link into that repository (`link_refs`).
+    *soft_breaks* keeps a newline inside a paragraph as a line break, as
+    GitHub draws a PR body; off, it is a space, as GitHub draws a file
+    (whose paragraphs are often hard-wrapped at 80 columns).
 
     Raises when markdown-it is unavailable (`available()` says so first)
     or refuses the body — the caller's cue to fall back per body.
@@ -299,7 +319,7 @@ def parse_blocks(text: str, images: bool = True, refs: RepoContext | None = None
     if md is None:
         raise RuntimeError(_import_error or "markdown-it-py unavailable")
     lines = text.split("\n")
-    parser = _Folder(lines, images, refs)
+    parser = _Folder(lines, images, refs, soft_breaks)
     return parser.fold(md.parse(text), 0)
 
 
@@ -416,6 +436,7 @@ _SUMMARY_RE = re.compile(r"<summary\b[^>]*>(.*?)</summary\s*>", re.I | re.S)
 _TAG_RE = re.compile(r"<[^<>]{0,1000}>")
 _OPEN_ATTR_RE = re.compile(r"(?:^|\s)open(?:\s|=|$)", re.I)
 _SPACE_RE = re.compile(r"\s+")
+_FRONT_KEY_RE = re.compile(r"^[A-Za-z_][\w.-]*\s*:(?:\s|$)")
 _ALERT_RE = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$")
 _TASK_RE = re.compile(r"^\[([ xX])\](?: |$)")
 
@@ -437,8 +458,11 @@ def summary_text(raw: str) -> str:
 class _Folder:
     """Folds a markdown-it token stream into blocks, one container at a time."""
 
-    def __init__(self, lines: list[str], images: bool, refs: RepoContext | None = None) -> None:
+    def __init__(
+        self, lines: list[str], images: bool, refs: RepoContext | None = None, soft_breaks: bool = True
+    ) -> None:
         self._lines = lines
+        self._soft_breaks = soft_breaks
         self._images = images
         self._refs = refs
         self._image_budget = MAX_BODY_IMAGES
@@ -521,7 +545,7 @@ class _Folder:
         return (_literal(source) if source.strip() else None), i + 1
 
     def _inline(self, children: list) -> str:
-        return _Inline(children, self._refs).markup()
+        return _Inline(children, self._refs, self._soft_breaks).markup()
 
     def _paragraph(self, inline, blocks: list[Block]) -> None:
         children = list(inline.children or [])
@@ -919,8 +943,11 @@ class _Inline:
     is closed then, so the result is well-formed whatever the input did.
     """
 
-    def __init__(self, children: list, refs: RepoContext | None = None) -> None:
+    def __init__(
+        self, children: list, refs: RepoContext | None = None, soft_breaks: bool = True
+    ) -> None:
         self._children = children
+        self._soft_breaks = soft_breaks
         self._refs = refs
         self._out: list[str] = []
         self._stack: list[tuple[str, str | None]] = []
@@ -939,8 +966,10 @@ class _Inline:
                 self._close(_SIMPLE_CLOSE[kind])
             elif kind == "code_inline":
                 self._out.append(f"<tt>{GLib.markup_escape_text(token.content)}</tt>")
-            elif kind in ("softbreak", "hardbreak"):
+            elif kind == "hardbreak" or (kind == "softbreak" and self._soft_breaks):
                 self._out.append("\n")
+            elif kind == "softbreak":
+                self._out.append(" ")
             elif kind == "link_open":
                 self._link(token, children, i)
             elif kind == "link_close":
@@ -950,7 +979,7 @@ class _Inline:
             elif kind == "html_inline":
                 self._html(token.content)
             elif token.children:
-                self._out.append(_Inline(token.children, self._refs).markup())
+                self._out.append(_Inline(token.children, self._refs, self._soft_breaks).markup())
             elif token.content:
                 self._out.append(GLib.markup_escape_text(token.content))
             i += 1

@@ -3279,6 +3279,10 @@ def _image_row(row: tuple) -> Gtk.Widget:
     return box
 
 
+# Lent out like `body_label`: the editor's Markdown preview (mdpreview.py).
+image_row = _image_row
+
+
 def _heading(text: str) -> Gtk.Label:
     """A column's section heading."""
     label = Gtk.Label(label=text, xalign=0.0)

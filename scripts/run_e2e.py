@@ -129,6 +129,7 @@ CHECK_SECONDS = {
     # Not yet timed on CI: about 5 s on a dev box under the headless shell
     # (a service of its own, a dozen round trips and four debounces).
     "check_editor_save.py": 5.0,
+    "check_editor_preview.py": 5.0,  # not yet timed on CI
     # Not yet timed on CI: about 6 s on a dev box under the headless shell
     # (a service of its own, the listings, the walk and a few debounces).
     "check_filetree.py": 6.0,
