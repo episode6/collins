@@ -107,7 +107,7 @@ from .svgtexture import svg_texture
 from .switcher import QuickSwitcher
 from .taborder import neighbour_tab, tab_order
 from .terminal import TerminalTab
-from .traymodel import TraySession
+from .traymodel import TraySession, session_entry, tabless_sessions
 
 log = logging.getLogger(__name__)
 
@@ -5543,36 +5543,41 @@ class MainWindow(Adw.ApplicationWindow):
         """This window's open session tabs, as the status icon reads them,
         and in the main window the sessions running with no tab in any.
 
-        The app asks every window in turn (see App.tray_view), so the running
-        rows nobody shows are one window's to add. A tab whose session the
-        store hasn't got a row for yet is skipped rather than guessed at — it
-        has no name to show and no busy or unread flag to carry — and a
-        session running with no row at all is not listed either.
+        The app asks every window in turn (see App.tray_view), so the
+        sessions nobody shows are one window's to add
+        (traymodel.tabless_sessions says which those are). A tab whose session
+        the store hasn't got a row for yet is skipped rather than guessed at —
+        it has no name to show and no busy or unread flag to carry.
 
         The badge is not counted here. It is the notification center's number
         (see App._sync_green), counted per green *row* rather than per tab,
         so a tab skipped here — one attached to a /bg fork the store never
         discovered — still badges through the row standing in for it.
         """
-        items = [item for sid in self._pages if (item := self.store.get_item(sid)) is not None]
+        sessions = [
+            session_entry(item)
+            for sid in self._pages
+            if (item := self.store.get_item(sid)) is not None
+        ]
         main_window = getattr(self.get_application(), "_main_window", None)
         if main_window is not None and main_window() is self:
-            items += [
-                item
-                for item in self.store.row_items()
-                if item.running and not self._session_shown_on_device(item.session_id)
-            ]
-        return [
-            TraySession(
-                session_id=item.session_id,
-                project=item.session.project_name,
-                title=item.display_name,
-                busy=item.busy,
-                unread=item.unread,
-                last_active=item.session.mtime,
+            sessions += tabless_sessions(
+                self.store.row_items(),
+                self.store.unresolved_ptys(),
+                shown=self._session_shown_on_device,
+                pty_shown=self._pty_shown_on_device,
+                archived=self.store.row_out_of_sight,
+                project_of=self._project_label_of,
             )
-            for item in items
-        ]
+        return sessions
+
+    @staticmethod
+    def _project_label_of(cwd: str) -> str:
+        """The name of the sidebar header a running "New session" row in *cwd*
+        sits under; the service's home for a pty with no folder, where its
+        spawn landed (SessionSidebar._unshown_ptys)."""
+        cwd = cwd or apilink.service_home() or ""
+        return _("Chats") if chats.is_chat_cwd(cwd) else project_name_for_cwd(cwd)
 
     def _session_shown_on_device(self, session_id: str) -> bool:
         """Whether some window has a tab for this session, asked by its id and

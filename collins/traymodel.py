@@ -40,11 +40,13 @@ where it feeds the center (see App._sync_green), so a menu row and the badge
 read the same answer.
 
 A tab is not what puts a session in the menu: one the service runs with no
-tab has a row like any other, flagged by the service (a `notify_user` message
-or a finished run) and working when the service says so, and a click on it
-opens it (see App.focus_session_id). What is left out is a session that has
-ended and has no tab: its unread notifications are in the badge's number,
-which is the center's, and it has no menu row. No flag outlives the
+tab has a row like any other (`tabless_sessions`), flagged by the service (a
+`notify_user` message or a finished run) and working when the service says so,
+and a click on it opens it (see App.focus_session_id). One that has no id yet
+is a "New session" row under its pty's name, as in the sidebar. What is left
+out, with no tab, is a session that has ended (its unread notifications are in
+the badge's number, which is the center's) and an archived one, running or
+not, whose click would open nothing. No flag outlives the
 *sidebar's* row: archiving clears it (see the store's `_put_away`), so the
 badge can never count a session the user has put out of sight and has no way
 left to clear. Tabs whose session id hasn't resolved yet have no id to jump
@@ -54,6 +56,7 @@ item `Active`, but get no row.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from .i18n import _
@@ -235,6 +238,52 @@ def session_rows(sessions: list[TraySession]) -> list[TraySession]:
     """
     ordered = sorted(sessions, key=lambda s: (-s.last_active, s.session_id))
     return ordered[:SESSION_ROW_CAP]
+
+
+def session_entry(item) -> TraySession:
+    """A row of the store's (`models.SessionItem`) as the icon reads it."""
+    return TraySession(
+        session_id=item.session_id,
+        project=item.session.project_name,
+        title=item.display_name,
+        busy=item.busy,
+        unread=item.unread,
+        last_active=item.session.mtime,
+    )
+
+
+def tabless_sessions(
+    items: Iterable,
+    unresolved: Mapping[int, str],
+    *,
+    shown: Callable[[str], bool],
+    pty_shown: Callable[[int], bool],
+    archived: Callable[[str], bool],
+    project_of: Callable[[str], str],
+) -> list[TraySession]:
+    """The sessions the service runs that no window has a tab for.
+
+    *items* are the store's rows, of which the running ones count, unless a
+    window shows them (*shown*, by session id) or they are *archived*.
+    *unresolved* is the agent ptys whose session has no id yet, each with its
+    directory: a session just started, a thread whose prompt was never sent, an
+    unsandboxed fork for as long as it lives. Each that no window shows
+    (*pty_shown*) is a "New session" of its directory's project (*project_of*),
+    under the ``pty:<id>`` a click on the sidebar's own such row goes by. The
+    service says nothing of its work or its age, so it carries no marker and
+    sorts last.
+    """
+    rows = [
+        session_entry(item)
+        for item in items
+        if item.running and not archived(item.session_id) and not shown(item.session_id)
+    ]
+    rows += [
+        TraySession(session_id=f"pty:{pty}", project=project_of(cwd), title=_("New session"))
+        for pty, cwd in sorted(unresolved.items())
+        if not pty_shown(pty)
+    ]
+    return rows
 
 
 def _numbered(entries: list[MenuEntry]) -> list[MenuEntry]:

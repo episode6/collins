@@ -1812,7 +1812,8 @@ class App(Adw.Application):
         self.store.connect("busy-changed", self._on_busy_changed)
         self.store.connect("archived", self._on_session_archived)
         # A session running with no tab is in the icon's menu and counts: the
-        # tabs' own edges (MainWindow._notify_tray) say nothing of it.
+        # tabs' own edges (MainWindow._notify_tray) say nothing of it. Heard
+        # too for one with no id yet, which has no row in the store.
         self.store.connect("running-changed", lambda *_: self.refresh_status_icon())
         # An update row for a version this launch is running (or newer)
         # is news no longer: the user installed it. Dropped before anything
@@ -3424,12 +3425,11 @@ class App(Adw.Application):
         self._caffeine_mode = None
 
     def _sessions_working(self) -> bool:
-        """Whether any session is working right now: a row the service runs
-        and calls busy, whether or not a window has a tab for it, or a tab
-        with no row to say so (a new thread's placeholder). A /bg agent runs
-        on no pty of the service's, so one with no tab never holds Caffeine
-        Mode on (and never did)."""
-        if any_working(self.store.row_items()):
+        """Whether any session is working right now: a row the service calls
+        busy, whether or not a window has a tab for it (caffeine.any_working
+        says which rows count: no archived one, and none only a /bg agent
+        runs), or a tab with no row to say so (a new thread's placeholder)."""
+        if any_working(self.store.row_items(), self.store.row_out_of_sight):
             return True
         for window in self.get_windows():
             working = getattr(window, "has_working_session", None)

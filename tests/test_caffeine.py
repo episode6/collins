@@ -58,19 +58,35 @@ def test_only_the_exact_key_follows_the_sessions(key):
     assert not follows_activity(key)
 
 
-def _row(running: bool, busy: bool) -> SimpleNamespace:
-    return SimpleNamespace(running=running, busy=busy)
+def _row(running=False, busy=False, background="", session_id="s") -> SimpleNamespace:
+    return SimpleNamespace(running=running, busy=busy, background=background, session_id=session_id)
 
 
-def test_a_row_is_working_while_it_runs_and_is_busy():
-    assert any_working([_row(running=False, busy=False), _row(running=True, busy=True)])
+def test_a_running_busy_row_is_working():
+    assert any_working([_row(), _row(running=True, busy=True)])
+    # ...whatever the agent list says beside the pty that runs it.
+    assert any_working([_row(running=True, busy=True, background="running")])
 
 
-def test_a_row_that_only_runs_or_only_reads_busy_is_not_working():
-    # An idle agent holds nothing, and a busy flag on a row the service does
-    # not run (a /bg agent's) is no run of ours to keep the machine up for.
-    assert not any_working([_row(running=True, busy=False), _row(running=False, busy=True)])
+def test_a_busy_row_nothing_runs_is_working():
+    # The row a fork was made from: the fork's work marks it.
+    assert any_working([_row(busy=True)])
+
+
+@pytest.mark.parametrize("background", ["running", "pending"])
+def test_a_row_only_a_background_agent_runs_is_not_working(background):
+    assert not any_working([_row(busy=True, background=background)])
+
+
+def test_a_running_idle_row_is_not_working():
+    assert not any_working([_row(running=True)])
     assert not any_working([])
+
+
+def test_an_archived_row_is_not_working():
+    rows = [_row(running=True, busy=True, session_id="away")]
+    assert not any_working(rows, archived={"away"}.__contains__)
+    assert any_working([*rows, _row(running=True, busy=True)], archived={"away"}.__contains__)
 
 
 def test_grace_defaults_to_five_minutes():

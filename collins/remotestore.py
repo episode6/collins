@@ -577,6 +577,12 @@ class RemoteStore(GObject.Object):
             or self.forward_state(session) == "moved"
         )
 
+    def row_out_of_sight(self, session_id: str) -> bool:
+        """`is_out_of_sight` of a row, by its id: False for a session with no
+        row, which an archived one has only while the archive is shown."""
+        item = self._items.get(session_id)
+        return item is not None and self.is_out_of_sight(item.session)
+
     def archived_sessions(self) -> list[Session]:
         return [s for s in self.sessions.values() if self.is_out_of_sight(s)]
 

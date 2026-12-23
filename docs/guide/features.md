@@ -1175,9 +1175,11 @@ Collins puts a **status icon** in the top bar, so the sessions can be
 watched — and reached — without the window:
 
 - Its menu **jumps to any running session** by name, whether or not a tab
-  shows it (one with no tab is opened, on the live session), brings a
-  hidden window back (*Show Collins*), opens a new window, or quits — and
-  Quit from here
+  shows it (one with no tab is opened, on the live session). One that has
+  no name yet, such as a new thread whose prompt was never sent, is listed
+  as *New session*; an archived session with no tab is left out even while
+  it runs. The menu also brings a hidden window back (*Show Collins*),
+  opens a new window, or quits — and Quit from here
   really quits, hidden windows and all, without the running-sessions
   question: every session detaches and keeps running in the service,
   whatever *When quitting with running sessions* says. It still asks about
@@ -1204,7 +1206,7 @@ watched — and reached — without the window:
   waiting — idle sessions don't fill it. It's a change of picture,
   not an animation: the tray protocol has none, and re-sending frames would
   cost the desktop a round trip per frame.
-- With no session running and no session tab open the icon goes passive,
+- With no session to list and no session tab open the icon goes passive,
   and the desktop may hide it entirely.
 - It's a StatusNotifierItem — the modern tray protocol — so on GNOME it
   needs an AppIndicator extension (Ubuntu ships one enabled). Preferences →
@@ -1712,7 +1714,8 @@ fills while it's on.
 - **Until idle**, the default, hands the deadline to the sessions instead
   of the clock: as long as any session is working, in a tab or running
   with none — the same barber pole the session list shows — the machine
-  stays awake. Five
+  stays awake. An archived session that still runs with no tab doesn't
+  count. Five
   minutes after the last one stops, Caffeine Mode dozes but stays armed: a
   session picking work back up — tomorrow morning included — takes hold of
   the machine again, until you click the cup off.

@@ -17,7 +17,9 @@ told to:
 - a flag and a new name reach its row, and each of these changes, and its
   end, asks for a repaint of the icon;
 - a tab over its pty that is bound to no session id is not listed beside it;
-- a session that ended is in the menu no more.
+- archived and still at work it is in neither, with the archive shown too;
+- a session that ended is in the menu no more;
+- one that has no id is a "New session" row, whose click attaches its pty.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_presence.py
@@ -52,6 +54,7 @@ os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
 BIN = f"{E2E}/bin"
 REPO = f"{E2E}/repo"
 ASKS = f"{E2E}/asks"  # the words this script leaves for the stub
+NO_ID = f"{E2E}/no-id"  # while this file is there the stub writes no transcript
 
 for path in (f"{E2E}/projects", f"{E2E}/chats", BIN, ASKS, REPO):
     os.makedirs(path, exist_ok=True)
@@ -81,7 +84,10 @@ folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum
 os.makedirs(folder, exist_ok=True)
 sid = argv[argv.index("--resume") + 1] if "--resume" in argv else str(uuid.uuid4())
 now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
-with open(os.path.join(folder, sid + ".jsonl"), "a", encoding="utf-8") as fh:
+transcript = os.path.join(folder, sid + ".jsonl")
+if os.path.exists("@NO_ID@"):  # a thread whose first prompt was never sent
+    transcript = os.devnull
+with open(transcript, "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,
                          "message": {"role": "user", "content": "work with no tab"}}) + "\n")
 sys.stdout.write("❯\u00a0")
@@ -99,7 +105,7 @@ while True:
     time.sleep(0.05)
 """
 with open(f"{BIN}/claude", "w", encoding="utf-8") as fh:
-    fh.write(_SHIM.replace("@ASKS@", ASKS))
+    fh.write(_SHIM.replace("@ASKS@", ASKS).replace("@NO_ID@", NO_ID))
 os.chmod(f"{BIN}/claude", 0o755)
 os.environ["PATH"] = f"{BIN}:{os.environ['PATH']}"
 
@@ -301,6 +307,31 @@ def script():
           page is not None and page.get_child().pty_id == pty)
     check("...and it is one row again", [r[0] for r in rows()] == [sid], rows())
 
+    # -- archived, and still at work --
+    win.activate_action("win.detach-session", GLib.Variant("s", sid))
+    yield from until(lambda: win._page_for(sid) is None)
+    app.store.set_show_archived(True)
+    say("busy")
+    yield from until(lambda: item.busy)
+    app.store.set_archived(sid, True)
+    yield from until(lambda: app.store.row_out_of_sight(sid) and rows() == [], 5)
+    yield 500
+    archived = app.store.get_item(sid)
+    check("archived with the archive shown, the session has a row, runs and works",
+          archived is not None and archived.running and archived.busy, archived)
+    check("...and is not in the menu, nor holds the machine",
+          rows() == [] and app.tray_view().sessions == 0 and not app._sessions_working(), rows())
+    app.store.set_archived(sid, False)
+    yield from until(lambda: rows() and app._sessions_working(), 5)
+    check("...and is back in both when it is restored",
+          [r[0] for r in rows()] == [sid] and app._sessions_working(), rows())
+    app.store.set_show_archived(False)
+    say("idle")
+    yield from until(lambda: not app.store.get_item(sid).busy)
+    item = app.store.get_item(sid)
+    app.activate_action("focus-session", GLib.Variant("s", sid))
+    yield from until(lambda: win._page_for(sid) is not None, 5)
+
     # -- its end --
     win.activate_action("win.detach-session", GLib.Variant("s", sid))
     yield from until(lambda: win._page_for(sid) is None)
@@ -316,6 +347,36 @@ def script():
           rows() == [] and app.tray_view().sessions == 0, rows())
     yield from until(lambda: repainted(lambda v: v.sessions == 0), 5)
     check("...and the icon was told", repainted(lambda v: v.sessions == 0), len(repaints))
+
+    # -- a thread with no id, its prompt never sent --
+    with open(NO_ID, "w", encoding="utf-8"):
+        pass
+    tab = win.start_background_session(REPO)
+    yield from until(lambda: tab.takes_prompt() and app.store.pty_running(tab.pty_id), 20)
+    pty, key = tab.pty_id, f"pty:{tab.pty_id}"
+    view = app.tray_view()
+    check("a thread with no id is counted by its tab, and has no row",
+          tab.session_id is None and rows() == [] and view.sessions == 1, (tab.session_id, rows(), view))
+    win.detach_page(win._page_for_pty(pty))
+    yield from until(lambda: win._page_for_pty(pty) is None)
+    yield 300
+    view = app.tray_view()
+    check("detached, it is a New session row of its project, and keeps the icon active",
+          rows() == [(key, "repo — New session", "")] and view.sessions == 1
+          and view.status == traymodel.STATUS_ACTIVE, (rows(), view))
+    app.activate_action("focus-session", GLib.Variant("s", key))
+    yield from until(lambda: win._page_for_pty(pty) is not None, 5)
+    check("...whose click attaches that pty", win._page_for_pty(pty) is not None)
+    check("...and it has no row again", rows() == [] and app.tray_view().sessions == 1, rows())
+    win.detach_page(win._page_for_pty(pty))
+    yield from until(lambda: win._page_for_pty(pty) is None)
+    yield 300
+    repaints.clear()
+    say("exit")
+    yield from until(lambda: not app.store.pty_running(pty), 60)
+    yield from until(lambda: repainted(lambda v: v.sessions == 0), 5)
+    check("ended, it is gone, and the icon was told",
+          rows() == [] and repainted(lambda v: v.sessions == 0), (rows(), len(repaints)))
 
 
 SCRIPT = script()

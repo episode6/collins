@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from collins import traymodel
@@ -20,6 +22,7 @@ from collins.traymodel import (
     menu_entries,
     session_label,
     status_for,
+    tabless_sessions,
     tooltip_for,
     tray_view,
 )
@@ -370,3 +373,54 @@ def test_tokened_action_without_a_token_or_receiver_stays_bare():
 
     assert traymodel.tokened_action(action, "", list().append) is action
     assert traymodel.tokened_action(action, "token-a", None) is action
+
+
+# -- the sessions running with no tab -----------------------------------------
+
+
+def _item(session_id: str, running: bool = True, busy: bool = False) -> SimpleNamespace:
+    return SimpleNamespace(
+        session_id=session_id,
+        session=SimpleNamespace(project_name="alpha", mtime=7.0),
+        display_name="do the thing",
+        running=running,
+        busy=busy,
+        unread=False,
+    )
+
+
+def _tabless(items=(), unresolved=None, shown=(), pty_shown=(), archived=()) -> list[TraySession]:
+    return tabless_sessions(
+        items,
+        unresolved or {},
+        shown=set(shown).__contains__,
+        pty_shown=set(pty_shown).__contains__,
+        archived=set(archived).__contains__,
+        project_of=lambda cwd: cwd.rsplit("/", 1)[-1],
+    )
+
+
+def test_a_running_session_with_no_tab_is_listed():
+    assert _tabless([_item("s-1", busy=True), _item("ended", running=False)]) == [
+        session("s-1", busy=True, last_active=7.0)
+    ]
+
+
+def test_a_running_session_a_window_shows_is_not_listed_again():
+    # By its id or by its pty: the window's `shown` answers for both.
+    assert _tabless([_item("s-1"), _item("s-2")], shown=["s-1"]) == [session("s-2", last_active=7.0)]
+
+
+def test_an_archived_session_that_still_runs_is_not_listed():
+    assert _tabless([_item("s-1", busy=True)], archived=["s-1"]) == []
+
+
+def test_a_session_with_no_id_is_a_new_session_of_its_directorys_project():
+    rows = _tabless([_item("s-1")], {4: "/home/user/beta", 3: "/home/user/alpha"}, pty_shown=[3])
+    assert rows == [
+        session("s-1", last_active=7.0),
+        TraySession(session_id="pty:4", project="beta", title="New session"),
+    ]
+    view = tray_view(rows[1:])
+    assert (view.status, view.sessions, targets(view.menu)) == (STATUS_ACTIVE, 1, ["pty:4"])
+    assert _tabless(unresolved={3: "/home/user/alpha"}, pty_shown=[3]) == []
