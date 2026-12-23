@@ -1912,8 +1912,12 @@ class Session:
         A search paused for want of a client resumes here, as it does on a
         submit typed here (`arm_resolver`). That one is told before the write;
         this comes after the prompt, so a transcript already there and just
-        written may be this session's and stays in the running."""
+        written may be this session's and stays in the running. One that began
+        before the turn is another's, still at work, if any other is left; by
+        itself it stays, since a `SessionStart` hook's record at the top of
+        this session's own is as old as its launch."""
         self.turn_seen = True
+        self._resolver_attempts = 0  # the transcript is due: no pause right before it
         if self._resolver_source is not None:
             return
         known = self._known_transcripts
@@ -1921,9 +1925,10 @@ class Session:
         if self._resolver_source is None or self.continue_recent:
             return
         since = self.scheduler.time() - TURN_WRITTEN_S
-        self._known_transcripts = {
-            p for p in self._known_transcripts if p in known or self._written_before(p, since)
-        }
+        recent = {p for p in self._known_transcripts - known if not self._written_before(p, since)}
+        # No timestamp yet is one just begun, its first lines carrying none.
+        began = {p for p in recent if (_scan_transcript(p)[2] or since) >= since}
+        self._known_transcripts -= began or recent
 
     @staticmethod
     def _written_before(path: Path, moment: float) -> bool:

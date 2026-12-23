@@ -235,12 +235,20 @@ with `◐` / `◑` (the CLI turns its title with `ConEmuANSI` unset or its own
 progress setting off too). It is told **before the tracker**, which drops a
 fresh spawn's hint while no Enter armed its gate (the startup hold), as a
 phone's prompt never does, and with no client or tracker needed. It re-arms a
-search paused with nobody attached, keeping a transcript written in the last
-`TURN_WRITTEN_S` in the running, since the prompt came first. An idle CLI says
+search paused with nobody attached (and renews the budget of one that runs),
+keeping a transcript written in the last `TURN_WRITTEN_S` in the running, since
+the CLI writes it a few ms before it says so. Of several, one whose first
+record is older than that is left out as another's, still growing; one alone
+never is, nor are several that are all as old: with a `SessionStart` hook
+the session's own begins with a record stamped at the launch. An idle CLI says
 neither (2.1.357, 30 s: one clear, one `✳` title). A CLI that says neither at
 work is not told from an unused one: its box stays empty through a turn, and
 other motion on its screen is a startup's too. The CLI writes no transcript without a prompt (measured on 2.1.357: a plain start, a
 `SessionStart` hook, `-w`, `--name`), but `/effort high` alone makes one.
+A transcript that appeared while a session sat unused is **not** remembered as
+another's: the first input can still bind it, if its writer has no live pty
+here (a `claude` outside Collins, or a session of Collins' own that has ended
+since; `_held_elsewhere` knows live ptys only).
 Two unresolved tabs in one cwd that were both sent something still race;
 callers spawning several sessions serialize per project root. The path is
 resolved once; the CLI moving the transcript on worktree entry is a known,

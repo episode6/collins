@@ -72,7 +72,11 @@ as a sign of something sent were added the same day by the same author, from
 that probe run again for 22 to 30 seconds: with nothing typed one clear and
 no other report, and a title starting with `✳`; after a prompt state 3, and
 `◐` and `◑` in turn at the title's start with and without the two variables.
-No session prompted through Remote Control was observed.
+No session prompted through Remote Control was observed. The sentence on
+several files written just before a turn rests on seven more prompts of that
+probe: the file appeared up to 20 ms before the turn's first sign, and with
+a `SessionStart` hook its first timestamp was the launch's, 23 seconds before
+the prompt's.
 -->
 
 # Session facts
@@ -585,7 +589,11 @@ report of 1 to 4 (the appendix's
 [entry](#f-progress-reports-and-the-two-environment-variables)) or a title
 that starts with a turning glyph, which the CLI sets with its reports off as
 well. An idle CLI sends neither. By then the file may exist, so a search
-rested until the turn has to take one written just before it for a new one. A
+rested until the turn has to take one written just before it for a new one.
+Where several were, one whose first record is older than the turn is another
+session's, still being written; one alone is not ruled out by it, since a
+`SessionStart` hook's record comes first in the file and carries the time of
+the launch. A
 pty a server adopts after its own restart with no id recorded has only time
 to go on: a transcript whose first record postdates the child's start is its own.
 Once bound, the file is watched and every read is a `landed`; a monitor

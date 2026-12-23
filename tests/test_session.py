@@ -1048,6 +1048,70 @@ def test_a_turn_heard_counts_as_sent(resolving):
     assert host.resolved == ["ours"]
 
 
+def _pause(session, host, clock) -> None:
+    """Run the background budget of a search nobody is attached to out."""
+    host.is_mapped = False
+    clock.advance(session_mod.RESOLVER_POLL_MS * (session_mod.RESOLVER_BACKGROUND_TICKS + 1))
+    assert session._resolver_source is None
+
+
+def test_a_turn_on_the_last_tick_renews_the_background_budget(resolving):
+    """Else the search pauses right before the transcript is written, and a
+    window that attaches later takes it for one that was always there."""
+    session, provider, host, clock = resolving
+    session.start_resolver("/proj")
+    host.is_mapped = False
+    clock.advance(session_mod.RESOLVER_POLL_MS * session_mod.RESOLVER_BACKGROUND_TICKS)
+    session.turn_heard()
+    _tick(clock)
+    provider.write("/proj", "ours", mtime=clock.time())
+    host.is_mapped = True
+    session.arm_resolver()  # what an attach does
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
+def _began(path, clock, ago: float) -> None:
+    """*path*'s first record is *ago* seconds old, its last write now."""
+    from datetime import datetime, timezone
+
+    stamp = datetime.fromtimestamp(clock.time() - ago, timezone.utc).isoformat()
+    records = {"type": "mode"}, {"type": "user", "timestamp": stamp}
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    os.utime(path, (clock.time(), clock.time()))
+
+
+@pytest.mark.parametrize("own", ["stamped", "not stamped yet"])
+def test_a_turn_after_a_pause_leaves_a_transcript_that_is_still_growing(resolving, own):
+    """One a `claude` outside Collins began during the pause, written to last."""
+    session, provider, host, clock = resolving
+    session.start_resolver("/proj")
+    _pause(session, host, clock)
+    ours = provider.write("/proj", "ours")
+    if own == "stamped":
+        _began(ours, clock, ago=0)
+    os.utime(ours, (clock.time() - 1, clock.time() - 1))
+    _began(provider.write("/proj", "an-outsiders"), clock, ago=60)
+    session.turn_heard()
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
+@pytest.mark.parametrize("ago", [None, 180], ids=["no readable record", "a hook's record of the launch"])
+def test_a_turn_after_a_pause_takes_the_one_transcript_just_written(resolving, ago):
+    session, provider, host, clock = resolving
+    provider.write("/proj", "from-before", mtime=clock.time() - 500)
+    session.start_resolver("/proj")
+    _pause(session, host, clock)
+    provider.write("/proj", "an-older-pause", mtime=clock.time() - 60)
+    ours = provider.write("/proj", "ours", mtime=clock.time())
+    if ago is not None:
+        _began(ours, clock, ago=ago)
+    session.turn_heard()
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
 @pytest.mark.parametrize(
     "event, turn",
     [
