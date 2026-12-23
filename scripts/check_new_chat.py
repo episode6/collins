@@ -57,7 +57,7 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 # otherwise sit over the window under test.
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
-    fh.write('{"settings": {"welcome_seen": true}}')
+    fh.write('{"settings": {"welcome_seen": true, "gh_welcome_dismissed": true}}')
 # A git checkout, so the screen offers its worktree checkbox.
 subprocess.run(["git", "init", "-q", PROJECT], check=True)
 
@@ -145,6 +145,31 @@ def history_files(draft_id: str) -> list[str]:
         return []
 
 
+def once(ready, then, at_least_ms: int, at_most_ms: int = 15_000) -> None:
+    """Run *then* when *ready* says so, no sooner than *at_least_ms* and no
+    later than *at_most_ms* (its own assertions say what was missing).
+
+    What a Send leads to has two speeds. The prompt is typed when the service
+    knows the agent runs, and it knows from its first look at the shell's
+    processes (the attach's snapshot) or, when the shell had not started
+    `claude` by then, from its next poll of them, 2 s later. The sidebar's
+    row then follows the store's rescan, 2 s behind the transcript. So the
+    row goes about 2.6 s or about 4.4 s after the click."""
+    clicked = GLib.get_monotonic_time()
+
+    def look() -> bool:
+        if not ready() and GLib.get_monotonic_time() - clicked < at_most_ms * 1000:
+            return GLib.SOURCE_CONTINUE
+        then()
+        return GLib.SOURCE_REMOVE
+
+    def begin() -> bool:
+        GLib.timeout_add(50, look)
+        return GLib.SOURCE_REMOVE
+
+    GLib.timeout_add(at_least_ms, begin)
+
+
 i18n.init(AppState().get_setting("language"))
 trust.trust_dir(PROJECT)
 # The service is its own process (PR-1.12b): started here, with this
@@ -169,7 +194,14 @@ def stage() -> bool:
         return GLib.SOURCE_CONTINUE
     state["win"] = win
     win._start_new_session(PROJECT)
-    GLib.timeout_add(800, on_the_screen)
+
+    # The keyboard follows the new tab's first layout: a tenth of a second
+    # after the click, or two seconds on a machine that is busy enough.
+    def focused() -> bool:
+        view = win.tab_view.get_selected_page().get_child()._new_chat
+        return view is not None and view.has_focus_within()
+
+    once(focused, on_the_screen, at_least_ms=800)
     return GLib.SOURCE_REMOVE
 
 
@@ -449,7 +481,12 @@ def after_the_follow() -> bool:
     check("…and spends the draft", draft_id not in saved_drafts(), list(saved_drafts()))
     check("…and its panel history files", history_files(draft_id) == [], history_files(draft_id))
     check("the terminal beside it survives the flip", tab.panel_shells() != [])
-    GLib.timeout_add(4000, after_the_send)
+    sidebar = state["win"].sidebar
+    once(
+        lambda: tab.session_id is not None and draft_id not in sidebar._placeholder_rows,
+        after_the_send,
+        at_least_ms=4000,
+    )
     return GLib.SOURCE_REMOVE
 
 
@@ -611,7 +648,7 @@ def send_before_the_answer() -> bool:
         tab.launch_options,
     )
     check("…and the held set is empty", not win._new_chat_sends_held)
-    GLib.timeout_add(4000, after_the_held_send)
+    once(lambda: "FIRST prompt" in spawn_log(), after_the_held_send, at_least_ms=4000)
     return GLib.SOURCE_REMOVE
 
 
