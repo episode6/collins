@@ -328,12 +328,21 @@ def steps():
         (service_grid(), vte_grid()),
     )
     check("…sent as a resize", len(resizes) > sent_before, resizes[sent_before:])
-    yield from wait(lambda: (second_role() or {}).get("active") is False)
+
+    # The role and the size it leads to are two things the service says, each
+    # true as it is said: the focus moves the role at the grid of the moment,
+    # the tab's resizes come after (one or more, as its allocation settles),
+    # and each is a `pty` event of its own. So the second's last word is what
+    # is waited for: `service_grid` rides the sync channel and is ahead of it.
+    def second_pinned_here() -> bool:
+        role = second_role() or {}
+        return role.get("active") is False and (role.get("cols"), role.get("rows")) == vte_grid()
+
+    yield from wait(second_pinned_here)
     check(
         "the second is told it is pinned, at the tab's grid",
-        (second_role() or {}).get("active") is False
-        and ((second_role() or {}).get("cols"), (second_role() or {}).get("rows")) == vte_grid(),
-        second_role(),
+        second_pinned_here(),
+        (second_role(), vte_grid()),
     )
 
     # -- a key and a click take it too -------------------------------------------------
