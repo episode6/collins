@@ -3861,6 +3861,10 @@ class TerminalTab(Gtk.Box):
         when the records actually differ, so a poll that came back with the
         same answer writes nothing.
 
+        While no client has the session's tab the service saves the list
+        itself (`SessionRecord._save_prs`); with one attached it leaves the
+        writing to the tab.
+
         A fork writes nothing (its tab shares the original's session id and
         would overwrite its list), and neither does a tab whose session isn't
         resolved yet — it has nowhere to write, and its list is re-derived
@@ -3971,6 +3975,18 @@ class TerminalTab(Gtk.Box):
         if not self._auto_open_prs or self.fork or session_id != self.session_id:
             return
         GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._open_attached_pr_page, url)
+
+    def open_owed_pr_pages(self, urls: list[str]) -> None:
+        """Open the pages of the pull requests this session picked up while
+        it had no tab (`prowed.OwedPrPages`; the window hands them over once,
+        as it restores the tab's PRs). Each as `_on_hub_pr_attached` opens
+        one: with the setting on, not in a fork's tab, a beat later and
+        without the keyboard. A page the restored layout already has is
+        shown, not opened a second time."""
+        if not self._auto_open_prs or self.fork:
+            return
+        for url in urls:
+            GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._open_attached_pr_page, url)
 
     def _open_attached_pr_page(self, url: str) -> bool:
         # A tab that closed inside the wait has dropped its hub connections;

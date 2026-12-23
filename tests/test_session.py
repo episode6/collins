@@ -1021,6 +1021,21 @@ def test_attached_and_restored_prs_join_the_tracked_list(rig, tmp_path, monkeypa
     assert session.tracked_prs == {} and session.restored_prs == []
 
 
+def test_a_restore_during_a_read_is_in_what_that_read_lands(rig, tmp_path, monkeypatch):
+    """The host saves what it is handed: a read that began before the restore
+    must not land a list without the restored PRs."""
+    from collins.prstatus import PullRequest, to_records
+
+    monkeypatch.setattr(session_mod, "enrich", lambda pr: pr)
+    session, _term, host, clock = rig
+    link = {"type": "pr-link", "prNumber": 2, "prUrl": "https://github.com/o/r/pull/2"}
+    session.set_transcript_path(_transcript(tmp_path, _reply(), link))
+    session.restore_prs(to_records([PullRequest(url="https://github.com/o/r/pull/1", number=1)]))
+    assert host.landed == []  # the read that began at the path is still out
+    clock.advance(0)
+    assert [pr.number for pr in host.landed[0][0]] == [1, 2]
+
+
 # -- activity -------------------------------------------------------------------------
 
 

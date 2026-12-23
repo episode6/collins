@@ -71,6 +71,7 @@ CHECK_SECONDS = {
     "check_tabless_notifications.py": 60.0,  # measured locally
     "check_tabless_presence.py": 34.0,  # measured locally
     "check_reach_chip.py": 30.0,  # measured locally (three service restarts)
+    "check_tabless_prs.py": 22.0,  # measured locally
     "check_single_tab.py": 32.0,  # measured locally
     "check_single_tab_text.py": 27.0,  # measured locally
     "check_archive_worktree.py": 28.3,

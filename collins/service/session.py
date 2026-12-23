@@ -1685,7 +1685,11 @@ class Session:
         *prs* is what the row shows (the newest MAX_PR_CHIPS, with status);
         *tracked* is everything the session knows about, which is what the
         next collection starts from — None when the update failed and the
-        row is being left alone.
+        row is being left alone. What goes on to the host is read back off
+        the merged list: a restore that arrived while this read was running
+        is in that one and not in *prs*, and the host saves what it is
+        handed, so *prs* itself would drop the restored PRs from the list
+        they were just restored from.
         """
         self._updating = False
         if not self.finish_ledger.armed and self.transcript.loaded:
@@ -1702,15 +1706,19 @@ class Session:
             shown = {pr.url: pr for pr in prs or []}
             self.tracked_prs = {pr.url: shown.get(pr.url, pr) for pr in tracked}
             self._merge_restored()
+            prs = list(self.tracked_prs.values())[-MAX_PR_CHIPS:]
         self.host.transcript_landed(prs or [], lookup_empty)
         return GLib.SOURCE_REMOVE
 
     def restore_prs(self, records: object) -> None:
         """Re-adopt the PRs saved for this session.
 
-        The window calls this (through the tab) once the session is known,
-        and the hub's session-changed calls it again for every list somebody
-        else writes while the tab is open. The transcript's own pr-links come
+        The service calls this before the first read of a session that has
+        an id, and when one gets its id (`ServiceCore.restore_saved_prs`);
+        the window does too (through the tab) once the session is known. The
+        hub's session-changed calls it again for every list somebody else
+        writes: from the tab while there is one, from the service while
+        there is none. The transcript's own pr-links come
         back on the next poll anyway, but a PR a branch lookup found is
         written down nowhere else, and a PR that was already merged shows its
         mark before any `gh` call goes out.

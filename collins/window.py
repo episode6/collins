@@ -87,7 +87,7 @@ from .models import SessionItem
 from .notifycenter import Notification, NotificationCenter, sound_display_name
 from .prefs import PreferencesDialog
 from .providers import SessionOptions, get_provider
-from .prstatus import newest_title
+from .prstatus import from_records, newest_title
 from .quickopen import QuickOpenDialog
 from .remotecli import available_providers, default_provider
 from .remotestate import RemoteState
@@ -2313,12 +2313,21 @@ class MainWindow(Adw.ApplicationWindow):
             # The PRs this session opened, back on the footer row before the
             # first transcript poll (and including any that only a lookup knew).
             tab.restore_prs(self.store.pr_store.records(bound_id))
+            self._open_owed_pr_pages(tab, bound_id)
             # And the images it was shown, which nothing else would recover:
             # the terminal's scrollback starts empty on a resume.
             tab.restore_attachments(self.state.get_session_attachments(bound_id))
             # And the prompt it was in the middle of writing, waiting for the
             # next composer this session opens (see restore_composer_draft).
             tab.restore_composer_draft(self.state.get_session_draft(bound_id))
+
+    def _open_owed_pr_pages(self, tab: TerminalTab, session_id: str) -> None:
+        """The pull requests this session picked up while it had no tab
+        (`App.owed_pr_pages`): their pages open at this first look at it."""
+        owed = getattr(self.get_application(), "owed_pr_pages", None)
+        if owed is not None:
+            saved = [pr.url for pr in from_records(self.store.pr_store.records(session_id))]
+            tab.open_owed_pr_pages(owed.take(session_id, saved))
 
     def _tab_title(self, session: Session) -> str:
         """Tab title with the session's saved emoji prefix (tabs only)."""
@@ -3499,6 +3508,7 @@ class MainWindow(Adw.ApplicationWindow):
         # A `--continue` tab lands on a session that may already have PRs
         # saved; a brand-new one has none, and this is a no-op for it.
         tab.restore_prs(self.store.pr_store.records(session_id))
+        self._open_owed_pr_pages(tab, session_id)
         # The same for its images — and this call does double duty, writing
         # down anything the tab was shown while it still had no id to file it
         # under (see TerminalTab.restore_attachments).

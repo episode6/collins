@@ -7,6 +7,7 @@ departure cancels its cut and changes nothing else, the debug probe is
 refused without the flag and served with it, and `store.flags busy` is
 refused from a client."""
 
+import json
 import os
 import shlex
 import shutil
@@ -3771,3 +3772,233 @@ def test_the_finish_push_delay_is_clamped_and_defaults(tmp_path, monkeypatch, va
         assert delay == seconds and isinstance(delay, float)
     finally:
         core.shutdown()
+
+
+# -- a session's pull requests while it has no tab (the one-session-tab spec, §3.6) -----------
+
+
+_PR_URL = "https://github.com/o/r/pull/%d"
+
+
+def _pr_record(number: int, **more) -> dict:
+    return {"number": number, "url": _PR_URL % number, **more}
+
+
+class _PrRig:
+    """The core with a store, a staged session and no gh, its reads fast.
+    `saved` is what the hub holds for the session, `writes` every write the
+    service's own sessions made to it."""
+
+    def __init__(self, core, server, state, sid, path, cwd):
+        self.core, self.server, self.state = core, server, state
+        self.sid, self.path, self.cwd = sid, path, cwd
+        self.hub = core.store.pr_store
+        self.writes: list = []
+        self.ends = Client()
+        self.client = server.connect(self.ends.on_output, self.ends.on_event, device="laptop")
+        self.client.request({"t": "subscribe"})
+        write = self.hub.set_records
+
+        def spy(session_id, records):
+            if sys._getframe(1).f_code.co_name == "_save_prs":
+                self.writes.append((session_id, [r["number"] for r in records]))
+            write(session_id, records)
+
+        self.hub.set_records = spy
+
+    def start(self, attach=False, fresh=False, **extra):
+        """The session resumed (*fresh*: a new one, with no id yet); no client
+        attached unless *attach*."""
+        if not fresh:
+            extra = {"session": self.sid, "jsonl_path": str(self.path), **extra}
+        self.pty = spawn_agent(self.client, self.cwd, **extra)["pty"]
+        if attach:
+            self.attach()
+        self.record = self.core.sessions[self.pty]
+        self.landings = 0
+        landed = self.record.transcript_landed
+
+        def count(prs, lookup_empty):
+            landed(prs, lookup_empty)
+            self.landings += 1
+
+        self.record.transcript_landed = count
+        return self.record
+
+    def attach(self):
+        self.client.request({"t": "attach", "pty": self.pty, "cols": 80, "rows": 24})
+
+    def detach(self):
+        self.client.request({"t": "detach", "pty": self.pty})
+
+    def link(self, number: int) -> None:
+        """What the CLI writes when a PR's URL shows up in a tool's output."""
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write("\n" + json.dumps({"type": "pr-link", "prNumber": number,
+                                        "prUrl": _PR_URL % number, "prRepository": "o/r"}) + "\n")
+
+    def saved(self) -> list[int]:
+        return [r["number"] for r in self.hub.records(self.sid)]
+
+    def settle(self, reads: int = 3) -> None:
+        """Until *reads* more transcript reads have landed, whatever they found."""
+        upto = self.landings + reads
+        assert pump(10, lambda: self.landings >= upto)
+
+    def news(self) -> list[int]:
+        """The PRs announced as new to this session, in order."""
+        return [int(url.rsplit("/", 1)[1]) for e in self.ends.of("pr") for url in e.get("attached") or []]
+
+
+@pytest.fixture
+def prs(app_state, projects_dir, tmp_path, monkeypatch):
+    from collins import prstatus
+    from collins.service import session as session_mod
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(session_mod, "enrich", prstatus.known)  # what is known, and never gh
+    monkeypatch.setattr(session_mod, "PROMPT_POLL_MS", 30)
+    monkeypatch.setattr(session_mod, "TRANSCRIPT_DEBOUNCE_MS", 10)
+    root, ids = projects_dir
+    state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    store = SessionStore(state)
+    core.start_store(store)
+    store._last_sessions = discover_sessions()
+    store._apply()
+    server = loopback.LoopbackServer(core)
+    stage_cli("exec sleep 300")
+    path = root / "-home-user-alpha" / f"{ids['alpha1']}.jsonl"
+    yield _PrRig(core, server, state, ids["alpha1"], path, tmp_path)
+    server.shutdown()
+    pump(0.3)
+
+
+def test_a_pr_a_session_with_no_tab_picks_up_is_saved_once(prs):
+    prs.start()
+    prs.link(1)
+    assert pump(5, lambda: prs.saved() == [1])
+    prs.settle()  # reads that found the same again
+    assert prs.writes == [(prs.sid, [1])] and prs.news() == [1]
+    prs.link(2)
+    assert pump(5, lambda: prs.saved() == [1, 2])
+    assert prs.news() == [1, 2]
+
+
+def test_a_saved_pr_the_transcript_never_names_is_kept(prs):
+    """An `attach_pr` before the service restarted, a first prompt's, a
+    branch lookup's: on the saved list and nowhere else."""
+    prs.hub.set_records(prs.sid, [_pr_record(7, title="Attached by hand", state="OPEN")])
+    prs.start()
+    prs.settle()
+    assert prs.saved() == [7]  # the transcript names none
+    prs.link(8)
+    assert pump(5, lambda: prs.saved() == [7, 8])
+    assert prs.hub.records(prs.sid)[0]["title"] == "Attached by hand"
+    assert prs.news() == [7, 8]  # 7 as the test saved it, and not again
+
+
+def test_a_saved_prs_title_and_state_outlive_a_read_that_knows_neither(prs):
+    prs.hub.set_records(prs.sid, [_pr_record(8, title="Merged work", state="MERGED")])
+    prs.link(8)
+    prs.start()
+    prs.settle()
+    (record,) = prs.hub.records(prs.sid)
+    assert (record["title"], record["state"]) == ("Merged work", "MERGED")
+
+
+def test_a_pr_somebody_else_saves_while_there_is_no_tab_is_adopted(prs):
+    """The sidebar's sweep or the first-prompt attacher, after the session's
+    tab went: kept by the next save, and on the session's own list, which is
+    what the next tab shows."""
+    from collins import prstatus
+
+    prs.start(attach=True)
+    prs.link(1)
+    prs.settle()
+    prs.detach()
+    assert pump(5, lambda: prs.saved() == [1])
+    prs.hub.attach(prs.sid, [prstatus.from_record(_pr_record(9))])
+    assert pump(5, lambda: [pr.number for pr in prs.record.shown_prs()] == [1, 9])
+    prs.link(2)
+    assert pump(5, lambda: sorted(prs.saved()) == [1, 2, 9])
+    assert prs.news() == [1, 9, 2]
+    prs.attach()
+    assert sorted(r["number"] for r in prs.ends.of("session")[-1]["prs"]) == [1, 2, 9]
+
+
+def test_a_forgotten_list_stays_empty_while_the_session_finds_nothing_new(prs):
+    prs.start()
+    prs.link(1)
+    assert pump(5, lambda: prs.saved() == [1])
+    prs.core.forget_session(prs.sid)
+    prs.settle()
+    assert prs.saved() == [] and prs.sid not in prs.state.session_prs
+
+
+def test_attach_pr_with_no_tab_is_saved(prs):
+    from collins import prstatus
+
+    prs.start()
+    assert prs.record.session.attach_pr(prstatus.parse_pr_url(_PR_URL % 5))
+    assert pump(5, lambda: prs.saved() == [5])
+
+
+def test_a_tab_saves_for_itself_and_the_service_after_it(prs):
+    """One writer at a time: with a client attached the service writes
+    nothing, and what landed under a client that vanished before it saved it
+    is written by the first read after."""
+    prs.start(attach=True)
+    prs.link(1)
+    assert pump(5, lambda: [pr.number for pr in prs.record.shown_prs()] == [1])
+    prs.settle()
+    assert prs.writes == [] and prs.saved() == [] and prs.record._written_prs is None
+    prs.detach()
+    assert pump(5, lambda: prs.saved() == [1])
+    prs.attach()
+    prs.settle()
+    assert prs.record._written_prs is None
+    prs.link(2)
+    prs.settle()
+    assert prs.writes == [(prs.sid, [1])]
+
+
+def test_a_fork_with_no_tab_leaves_its_origins_list_alone(prs):
+    prs.hub.set_records(prs.sid, [_pr_record(7)])
+    prs.start(fork=True)
+    prs.link(8)
+    prs.settle()
+    assert [pr.number for pr in prs.record.shown_prs()] == [8]  # not its origin's 7
+    prs.hub.set_records(prs.sid, [_pr_record(7), _pr_record(9)])
+    prs.settle()
+    assert [pr.number for pr in prs.record.shown_prs()] == [8]
+    assert prs.writes == [] and prs.saved() == [7, 9]
+
+
+def test_a_session_is_given_its_saved_prs_when_it_gets_its_id(prs):
+    """A `--continue`, or a first prompt's PR saved off the scan before the
+    resolver bound the session. Until then there is nowhere to save to."""
+    prs.start(fresh=True)
+    session = prs.record.session
+    prs.hub.set_records(prs.sid, [_pr_record(7, title="From the prompt")])
+    session.request_update()
+    prs.settle(1)
+    assert session.session_id is None and prs.writes == [] and session.restored_prs == []
+    prs.link(8)
+    # As the resolver does it: the transcript, then the id.
+    session.set_transcript_path(str(prs.path))
+    session.session_id = prs.sid
+    prs.record.session_resolved(prs.sid)
+    assert pump(5, lambda: prs.saved() == [7, 8])
+    prs.settle()
+    # Never written without 7 on the way, or it would be announced again.
+    assert all(numbers == [7, 8] for _sid, numbers in prs.writes) and prs.news() == [7, 8]
+
+
+def test_the_list_saved_with_no_tab_is_the_footers_newest_twenty(prs):
+    for number in range(1, 26):
+        prs.link(number)
+    prs.start()
+    assert pump(5, lambda: prs.saved() == list(range(6, 26)))
+    prs.settle()
+    assert len(prs.writes) == 1

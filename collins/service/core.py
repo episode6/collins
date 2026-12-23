@@ -752,6 +752,7 @@ class ServiceCore:
         # The PR hub is the store's own; its events go to the same
         # subscribers (PR-1.11).
         self.prs = prfeed.PrFeed(store.pr_store)
+        store.pr_store.connect("session-changed", self._saved_prs_changed)
         # The marks on each session's diff (PR-1.11, service.diffs).
         self.diffs = diffs_mod.DiffNotes(self.state, self._broadcast, self._get_setting)
         if start:
@@ -1375,6 +1376,42 @@ class ServiceCore:
         for pty in self.ptys.ptys.values():
             if pty.kind == "shell" and getattr(pty, "handle", None) == record.handle:
                 pty.history = session_id
+
+    # -- a session's saved pull requests while it has no tab: the service
+    # restores, adopts and saves them as a tab does while there is one
+
+    def pr_hub(self):
+        """The hub every session's PRs are saved through, None before the
+        store is up."""
+        return self.store.pr_store if self.store is not None else None
+
+    def has_tab(self, session) -> bool:
+        return self._tab_client(session) is not None
+
+    def restore_saved_prs(self, record: hosting.SessionRecord) -> None:
+        """Hand a session the PRs saved for it, before a read of its
+        transcript lands and is saved over them. With a tab attached too: it
+        is the list the tab hands over a moment later (`prs.restore`). Not
+        for a fork, which wears its origin's id. A session adopted from the
+        keeper gets here before the store is built (`service.main` adopts
+        first), so its list is read from the state, where the hub keeps it."""
+        session = record.session
+        session_id = session.session_id
+        if not session_id or session.fork:
+            return
+        hub = self.pr_hub()
+        if hub is not None:
+            session.restore_prs(hub.records(session_id))
+        elif self.state is not None:
+            session.restore_prs(self.state.get_session_prs(session_id))
+
+    def _saved_prs_changed(self, hub, session_id: str) -> None:
+        """A saved list changed: the session it belongs to adopts it while no
+        client has its tab (with one, the tab does)."""
+        for record in self._records():
+            session = record.session
+            if session.session_id == session_id and not session.fork and not self.has_tab(session):
+                record.saved_prs_changed(hub.records(session_id))
 
     def session_transcript_landed(self, record: hosting.SessionRecord) -> None:
         blobs_mod.note_delivered(self, record)

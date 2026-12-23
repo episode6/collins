@@ -143,6 +143,12 @@ downloads of each version, see the
   with `start_session` is a running row, not a tab.
   [What a switch keeps and does not](/guide/features#one-session-a-window).
 
+- **A session's pull requests reach its row without a tab.** A PR that a
+  session opened, or attached with `attach_pr`, while it had no tab showed
+  on its sidebar row only once you opened the session. The row has it right
+  away now, and with *Open new pull requests automatically* on, the PR's
+  page opens the first time you open the session.
+
 - **An unsent prompt outlives its tab.** Text in the composer of a session
   with no ID yet, or of a fork, becomes a **Draft** row when the tab closes,
   you quit or its agent never starts, and a new session's first prompt is back in
