@@ -148,6 +148,14 @@ downloads of each version, see the
   starts the session without one. With no tab on it, as for a sibling
   started with `start_session`, the session was ended before that retry.
 
+- **A slow shell startup no longer ends a session no window shows.** With
+  zsh, a program run by your `.zshrc` could make Collins think Claude Code
+  had come and gone, and a session started with `start_session` was ended
+  before Claude Code was up. Collins now waits for Claude Code itself, also
+  through a startup file that takes longer than half a minute and across a
+  restart of the service. A shell in which it never came up, which could
+  stay behind unseen for good, is closed after that wait.
+
 - **A session's pull requests reach its row without a tab.** A PR that a
   session opened, or attached with `attach_pr`, while it had no tab showed
   on its sidebar row only once you opened the session. The row has it right

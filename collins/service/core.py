@@ -679,7 +679,6 @@ class ServiceCore:
         # as `spawn` starts it, or the footer's model and effort, the PR
         # chips and the agent's files stay blank for the rest of the run.
         record.session.set_transcript_path(transcript)
-        record.cli_ever_ran = True
         if not pty.session and pty.cwd:
             # No id yet (its first prompt not sent when the last service
             # stopped, or sent moments before): the resolver, baselined at
@@ -690,10 +689,18 @@ class ServiceCore:
         running = False
         try:
             running = bool(record.session.has_running_command())
+            # By its name: the foreground may be a startup file's program.
+            record.cli_ever_ran = record.session.agent_is_running()
         except Exception:
             log.exception("session %s: the adopted pty's foreground could not be read", record.handle)
         if running:
             self._cli_running[pty.id] = True
+        else:
+            # A shell alone, or one the last service was still holding for
+            # its CLI: that hold's re-check went with it, and no change
+            # will be heard of a CLI that is not up. A client that comes
+            # back to it takes the re-check off.
+            record.begin_startup_hold("adopted as a shell alone")
         log.info(
             "pty %d: adopted as session %s (%s)", pty.id, pty.session or "unresolved",
             "the CLI runs" if running else "a shell alone",
@@ -3772,18 +3779,28 @@ class ServiceCore:
         re-read by the /proc poll and on a foreground flip): its pty joins
         the table, or leaves it with the table's word (a `pty-exited` with
         ``table: true``; the pty itself lives on, the shell alone), and the
-        item's `running` follows (PR-1.12c review)."""
+        item's `running` follows (PR-1.12c review).
+
+        *running* is any program in the foreground, and zsh runs those of a
+        startup file there. So whether the CLI ever ran (the record's
+        `cli_ever_ran`, which ends the startup hold) is the agent's own
+        recorded word, `agent_running`, and any other program seen is the
+        shell still starting: the hold is counted from it."""
         pty_id = record.pty_id
         if pty_id is None or pty_id not in self.ptys.ptys:
             return
         running = bool(running)
-        if self._cli_running.get(pty_id, False) == running:
+        ran_before = self._cli_running.get(pty_id, False)
+        if running and record.agent_running():
+            record.cli_ever_ran = True  # a shell alone from here on is the CLI's leaving, not a startup
+        elif (running or ran_before) and not record.cli_ever_ran:
+            record.spawned_at = time.monotonic()
+        if ran_before == running:
             return
         if not running:
             ran = self.agent_pty_sessions().get(pty_id)
         self._cli_running[pty_id] = running
         if running:
-            record.cli_ever_ran = True  # a shell alone from here on is the CLI's leaving, not a startup
             self.publish_pty(pty_id)
             return
         if self.activity is not None:
@@ -3794,7 +3811,8 @@ class ServiceCore:
         if self.feed is not None and ran:
             self.feed.refresh_running({ran})
         # The CLI left a pty no client shows (detached, then the agent
-        # quit by itself): the shell alone is closed, not kept for good.
+        # quit by itself): the shell alone is closed, not kept for good. A
+        # startup file's program that left has the hold instead.
         record.close_if_orphan_shell("the CLI left with no client attached")
 
     def publish_pty(self, pty_id: int) -> None:

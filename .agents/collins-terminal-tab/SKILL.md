@@ -407,13 +407,32 @@ than keep it for its life. A pty mid-close is left to its close flow.
 **The startup hold:** `has_running_command` is the pty's foreground group,
 the shell's own until its rc has run and it forks the typed command (bash
 or zsh with a heavy rc: a second or more), so a pty whose CLI has never
-been seen running (`SessionRecord.cli_ever_ran`, set by `cli_changed(True)`)
-is never closed for "no CLI" inside `hosting.ORPHAN_HOLD_S` (30 s) of its
-`spawned_at`: one re-check is scheduled for the hold's end with the same
-guards (nobody shows it, CLI not running, not closing, not exited), an
-attach in the meantime cancels it, and a CLI seen running and then gone
-closes at once. A pty whose master is already gone (`pty.master < 0`) is
-not forced twice.
+been seen up is never closed for "no CLI" inside `hosting.ORPHAN_HOLD_S`
+(30 s), counted from the last sign of its startup (`spawned_at`): its spawn,
+each program of its startup file seen running, a CLI started again.
+"Seen up" (`SessionRecord.cli_ever_ran`) is the agent **found by its name**
+(the recorded `agent_running`, read in `ServiceCore.cli_changed`), never
+"something is in the foreground": zsh runs a `.zshrc`'s programs there, and
+one ending read as a CLI that had come and gone. A sandboxed launch is found
+by the command behind its wrappers' `--`, so from its launcher on. A CLI no
+name finds (a `claude` that execs something else) only has the longer way
+out: `has_running_command` stays the guard before every close, and its shell
+goes one hold after it. `running_command`, the item's `running` and the
+table's rows are still any foreground program's.
+One re-check is scheduled for the hold's end, by the spawn itself
+(`begin_startup_hold`: with nobody attached no detach asks, and a CLI gone
+before anything saw it is no change to hear of), by a relaunch and by the
+adoption of a shell whose CLI is not up (a restarted service has lost the
+last one's timer). It has the same guards (nobody shows it, CLI not running,
+not closing, not exited), an attach cancels it, and a CLI seen up and then
+gone closes at once. A shell that is alone in the foreground can still be
+busy (`_not_alone_yet`): its launch is still to be typed (`Session.
+launch_pending`: a reaped worktree being checked out again), bash's startup
+file runs a program (in the shell's own group), or the CLI is stopped
+(Ctrl+Z). It is looked at again every tenth of the hold and the hold counts
+from the last look that found one. A background job a bash startup file
+leaves behind reads the same and keeps its shell: the cheap mistake. A pty
+whose master is already gone (`pty.master < 0`) is not forced twice.
 **A refused worktree is typed again in the same shell**, so "the CLI has
 gone" is no orphan there, and a `start_session` sibling has nobody attached
 to save it. While `Session.worktree_launch` is on (`_check_worktree_launch`,
@@ -428,8 +447,7 @@ no refusal on the screen (a crash, a bad login), which ends the watch early:
 `start_session` answers "exited on launch" from it, where a watch run to its
 end would let the 12 s deadline say "still running". Any reading of
 `Session.agent_is_running` since the launch was typed counts as seen, the
-host's between two looks too (a foreground flip, the /proc poll), never
-`cli_ever_ran`, which a program of a zsh startup file sets as well. The
+host's between two looks too (a foreground flip, the /proc poll). The
 screen is read before each of the two looks, so a refusal always wins. A
 fetch that raises lands as a failed one: a launch that is never typed starts
 no watch, and nothing would ever turn `worktree_launch` off. A new
