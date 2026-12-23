@@ -625,6 +625,7 @@ class Session:
         self._resolver_armed_at = 0.0  # wall-clock time polling (re)started
         self._baseline_by_created = False  # an adopted session: judge by the first record (N-M2)
         self.fork_resolve = False  # a sandboxed fork: report the new id, don't bind to it
+        self._adopted = False  # taken over from the keeper: may have had input before
 
         # Activity: the per-terminal watches the window's ActivityTracker is
         # fed through (see activity.py) — the echo gate, the spinner, the
@@ -720,8 +721,9 @@ class Session:
 
     # -- writing to the pty ---------------------------------------------------
 
-    def write_text(self, text: str) -> None:
-        """Type *text* into the terminal's child, as keystrokes.
+    def write_text(self, text: str, launch: bool = False) -> None:
+        """Type *text* into the terminal's child, as keystrokes; *launch* is
+        the command that starts the CLI (`PtyPort.had_input`).
 
         Every write the app makes goes through here, so this is where the
         echo gate hears about it (`EchoGate.poked`: the redraw answering
@@ -735,7 +737,7 @@ class Session:
         """
         self.host.input_sent(text)
         self.echo_gate.poked(text)
-        self.pty.write(text.encode())
+        self.pty.write(text.encode(), launch=launch)
 
     # -- the processes behind the terminal -----------------------------------
 
@@ -1885,6 +1887,25 @@ class Session:
         except Exception:  # noqa: BLE001 - a host that cannot answer holds nothing
             return False
 
+    def _nothing_sent(self) -> bool:
+        """Whether this is a new session nobody has sent anything to, which
+        has no transcript: the CLI writes one at the first prompt. So one
+        that appears in its folder is another session's, or that of a
+        `claude` started outside Collins, and taking it would keep its writer
+        from ever getting its id (`_held_elsewhere`).
+
+        A prompt still held counts as sent, and so does a session adopted
+        from the keeper, whose input the last service saw. In doubt the
+        answer is False: the session then resolves by its folder alone, where
+        a wrong True leaves it with no id."""
+        return (
+            self.session_id is None
+            and not self.continue_recent
+            and not self._adopted
+            and self.new_chat_prompt is None
+            and not self.pty.had_input()
+        )
+
     def _resolve_transcript(self) -> bool:
         if not self.host.alive():
             self._resolver_source = None
@@ -1940,6 +1961,8 @@ class Session:
             path = max(cands, key=lambda p: p.stat().st_mtime, default=None)
         except OSError:
             path = None
+        if path is not None and self._nothing_sent():
+            path = None  # not ours: keep looking until something is sent
         if path is not None:
             if self.fork_resolve:
                 # A sandboxed fork: the new conversation's id, reported and
@@ -2255,6 +2278,7 @@ class Session:
         host is up; the plan is this session's to release at its exit, as
         one it wrote itself). Nothing of the transcript resolver runs: a
         session whose id the row did not carry stays unresolved."""
+        self._adopted = True
         self.cwd = cwd
         self.initial_command = None
         self.worktree_launch = False
@@ -2279,7 +2303,7 @@ class Session:
             self._start_freshen(self.cwd)
             return
         if self.initial_command:
-            self.write_text(f"{self.initial_command}\n")
+            self.write_text(f"{self.initial_command}\n", launch=True)
         if self.worktree_launch:
             self.worktree_launch_ticks = 0
             self._worktree_cli_missed = None
@@ -2427,7 +2451,7 @@ class Session:
             )
         )
         self.initial_command = command
-        self.write_text(f"{command}\n")
+        self.write_text(f"{command}\n", launch=True)
         return GLib.SOURCE_REMOVE
 
     def _launch_command(self, cwd: str, session_id: str | None, restart: bool = False) -> str | None:

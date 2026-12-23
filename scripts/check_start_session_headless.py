@@ -9,6 +9,8 @@ run. No `App`, no widget. A parent session is spawned over the link and
 resolved, and then the tool is called as the MCP socket would hand it over,
 from a pid under the parent's shell (the debug API's dispatch):
 
+- a new session in the parent's folder that nobody uses leaves the parent's
+  transcript to the parent;
 - the service spawns the sibling itself, types the prompt into its box
   (bracketed, newlines and all) and answers with the id its resolver binds;
 - the sibling runs on with nobody attached, a second agent pty of the
@@ -162,6 +164,15 @@ def injected() -> str:
 
 try:
     # The parent: spawned and resolved, as a session calling a tool always is.
+    # A new session in the same folder that nobody uses, older than the parent.
+    unused = link.call({"t": "spawn", "kind": "agent", "cwd": TRUSTED, "cols": 97, "rows": 31})["pty"]
+    check(
+        "a session nobody uses comes to its box",
+        e2e_service.wait_until(
+            lambda: link.call({"t": "debug.session.call", "pty": unused, "name": "takes_prompt"})["value"],
+            timeout_s=15,
+        ),
+    )
     parent = link.call({"t": "spawn", "kind": "agent", "cwd": TRUSTED, "cols": 97, "rows": 31})["pty"]
     check(
         "the parent's CLI comes to its box",
@@ -171,11 +182,21 @@ try:
         ),
     )
     link.call({"t": "prompt", "pty": parent, "text": "hello", "focus": False})
+    e2e_service.wait_until(
+        lambda: any(name.endswith(".jsonl") for _d, _s, names in os.walk(f"{E2E}/projects") for name in names),
+        timeout_s=15,
+    )
+    # The unused one looks first, which is how it used to take the transcript.
+    link.call({"t": "debug.session.call", "pty": unused, "name": "_resolve_transcript"})
+    check("the session nobody uses takes no transcript", session_fact(unused, "session_id") is None)
     check(
         "the parent resolves",
         e2e_service.wait_until(lambda: bool(session_fact(parent, "session_id")), timeout_s=15),
     )
     parent_id = session_fact(parent, "session_id")
+    check("...and the unused one still has no id", session_fact(unused, "session_id") is None)
+    link.call({"t": "close", "pty": unused, "mode": "kill"})
+    e2e_service.wait_until(lambda: str(unused) not in {str(pty) for pty in agent_ptys()}, timeout_s=15)
     pid = link.call({"t": "debug.pty", "pty": parent})["child_pid"]
     before = agent_ptys()
 

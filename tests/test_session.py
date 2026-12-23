@@ -137,10 +137,15 @@ class FakeTerminal:
         self.drop_backspaces = 0  # erase keystrokes the "CLI" loses
         self._paste_no = 0
         self.screen_text_extra = ""
+        self.input_seen = False
 
     # -- PtyPort --
 
-    def write(self, data: bytes) -> None:
+    def had_input(self) -> bool:
+        return self.input_seen
+
+    def write(self, data: bytes, launch: bool = False) -> None:
+        self.input_seen = self.input_seen or not launch
         text = data.decode()
         self.writes.append(text)
         i = 0
@@ -840,6 +845,7 @@ def test_a_fresh_session_binds_to_the_transcript_it_writes(resolving):
     session.start_resolver("/proj")
     clock.advance(session_mod.RESOLVER_POLL_MS)
     assert host.resolved == []  # the one already there is somebody else's
+    session.write_text("hello\r")
     path = provider.write("/proj", "new-session")
     clock.advance(session_mod.RESOLVER_POLL_MS)
     assert host.resolved == ["new-session"]
@@ -893,6 +899,7 @@ def test_a_background_tab_pauses_and_resumes_on_map(resolving):
     clock.advance(session_mod.RESOLVER_POLL_MS)
     # Re-arming re-baselines: what appeared during the pause is not ours.
     assert host.resolved == []
+    session.write_text("hello\r")
     provider.write("/proj", "ours")
     clock.advance(session_mod.RESOLVER_POLL_MS)
     assert host.resolved == ["ours"]
@@ -925,8 +932,104 @@ def test_the_resolver_follows_into_a_worktree_but_not_into_its_past(
     armed = clock.wall
     provider.write(worktree, "recycled", mtime=armed - 60)  # an older session's
     session.start_resolver("/proj")
+    session.write_text("hello\r")
     provider.write(worktree, "ours", mtime=armed + 1)  # born in the same tick
     clock.advance(session_mod.RESOLVER_POLL_MS)
+    assert host.resolved == ["ours"]
+
+
+def _tick(clock) -> None:
+    clock.advance(session_mod.RESOLVER_POLL_MS)
+
+
+@pytest.mark.parametrize("unused_first", [True, False])
+def test_an_unused_session_leaves_a_transcript_to_the_one_that_wrote_it(resolving, unused_first):
+    """Two new sessions in one folder, one sent a prompt: its transcript is
+    its own, whichever of the two polls first."""
+    unused, provider, unused_host, clock = resolving
+    term, sender_host = FakeTerminal(), FakeHost()
+    sender = Session(provider=provider, pty=term, screen=term, host=sender_host, scheduler=clock)
+    both = [(unused, unused_host), (sender, sender_host)]
+    for session, host in both:
+        # As the service answers it: the ids the other live ptys run.
+        host.running_session_ids = lambda me=session: {
+            s.session_id for s, _host in both if s is not me and s.session_id
+        }
+    for session, _host in both if unused_first else reversed(both):
+        session.start_resolver("/proj")
+    sender.write_text("hello\r")
+    provider.write("/proj", "the-senders")
+    _tick(clock)
+    _tick(clock)
+    assert sender_host.resolved == ["the-senders"]
+    assert unused_host.resolved == [] and unused.session_id is None
+    # And the unused one binds as ever once it is used.
+    unused.write_text("me too\r")
+    provider.write("/proj", "the-late-ones")
+    _tick(clock)
+    assert unused_host.resolved == ["the-late-ones"]
+
+
+def test_an_unused_session_leaves_an_outside_transcript_alone(resolving):
+    session, provider, host, clock = resolving
+    session.start_resolver("/proj")
+    provider.write("/proj", "typed-in-another-terminal")
+    for _ in range(5):
+        _tick(clock)
+    assert host.resolved == [] and session.transcript_path is None
+    assert clock.pending() == 1  # it goes on looking
+
+
+def test_a_launch_is_no_input(resolving, tmp_path):
+    session, provider, host, clock = resolving
+    session.initial_command = "claude"
+    session.shell_spawned()
+    session.start_resolver(str(tmp_path))
+    session.relaunch_without_worktree()  # the retry types the launch again
+    assert len(session.pty.writes) == 2
+    provider.write(str(tmp_path), "somebody-elses")
+    _tick(clock)
+    assert host.resolved == []
+
+
+def test_a_held_prompt_counts_as_sent(resolving):
+    session, provider, host, clock = resolving
+    session.hold_new_chat_prompt("build the thing")
+    session.start_resolver("/proj")
+    provider.write("/proj", "ours")
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
+def test_an_adopted_session_resolves_with_no_input_seen(resolving):
+    """What it was sent went through the last service."""
+    session, provider, host, clock = resolving
+    session.adopt("/proj")
+    session.start_resolver("/proj", since=clock.wall - 60)
+    provider.write("/proj", "ours", mtime=clock.wall - 30)
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        lambda s: s.inject_prompt("hello"),
+        lambda s: s.inject_prompt_unfocused("hello"),
+        lambda s: s.send_composed("hello", lambda: None),
+        lambda s: s.switch_model("opus"),
+        lambda s: s.switch_effort("high"),
+        lambda s: s.restore_draft("hello"),
+        lambda s: s.write_text("h"),
+    ],
+    ids=["inject", "unfocused", "composer", "model", "effort", "draft", "key"],
+)
+def test_everything_the_session_types_counts_as_sent(resolving, send):
+    session, provider, host, clock = resolving
+    session.start_resolver("/proj")
+    send(session)
+    provider.write("/proj", "ours")
+    _tick(clock)
     assert host.resolved == ["ours"]
 
 

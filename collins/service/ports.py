@@ -32,8 +32,15 @@ from typing import Protocol
 class PtyPort(Protocol):
     """What a Session writes to and asks of a pty."""
 
-    def write(self, data: bytes) -> None:
-        """Send *data* to the child, as if typed."""
+    def write(self, data: bytes, launch: bool = False) -> None:
+        """Send *data* to the child, as if typed. *launch* marks the command
+        that starts the CLI, which `had_input` leaves out."""
+        ...
+
+    def had_input(self) -> bool:
+        """Whether anything but a launch was written to the child, by the
+        session or by a client: a client's keystrokes never pass the
+        session, so only the pty knows."""
         ...
 
     def resize(self, cols: int, rows: int) -> None:

@@ -242,11 +242,12 @@ def steps():
     check("...and types it once, with nothing left in the composer",
           sent().count("wait for me") == 1 and tab.capture_composer_draft() == "",
           (sent(), tab.capture_composer_draft()))
-    # The resolver goes by the folder: of the sessions with no ID in one, the
-    # first to poll takes the newest transcript, whoever wrote it, and its
-    # writer then never gets an ID (`Session._resolve_transcript`; an older
-    # bug, not this check's to hold). So this one has its ID before the restart,
-    # and the two that wait through it are in a folder each.
+    # The resolver goes by the folder: of the sessions with no ID in one that
+    # were sent something, or lived through a restart (the next service cannot
+    # know, `Session._nothing_sent`), the first to poll takes the newest
+    # transcript, whoever wrote it, and its writer then never gets an ID. So
+    # this one has its ID before the restart, and the two that wait through it
+    # are in a folder each.
     yield from until(lambda: tab.session_id is not None)
     check("...and the session has its ID", tab.session_id is not None)
 

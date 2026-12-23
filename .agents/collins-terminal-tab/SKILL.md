@@ -216,7 +216,23 @@ the session's own transcript within a second of creating the worktree, so a
 mtime-less baseline swallowed it. Unmapped tabs pause after ~120 attempts and
 resume on `map`. Resolution fires `session-resolved`, which the window uses to
 replace the sidebar placeholder, re-key notifications, adopt saved PRs and
-attachments. Two unresolved tabs in one cwd race for the same transcript;
+attachments. **A new session nothing was sent to claims no transcript**
+(`Session._nothing_sent`): one that appears in its folder is another
+session's, or that of a `claude` outside Collins. What counts as sent is
+`Pty.had_input`, set in `PtyServer.write`, the one point every road to the
+child but the query replies passes: a client's input frame (attached or not),
+`Session.write_text` (prompts, switches, mentions, cuts, the close's keys) and
+the debug API. Left out are the typed launch (`write_text(…, launch=True)`)
+and what a terminal reports by itself (`ptyserver.somebodys_input`: focus,
+motion, wheel, a button's release, the colour scheme; a click counts, unlike
+for `takes_role`). A held new-chat prompt counts too, and so does a session
+adopted from the keeper. In doubt it counts: that is only the race by folder,
+while a road missed leaves a used session with no id. **One road is missed: a
+prompt that never passes the pty** (the CLI's Remote Control, from claude.ai
+or a phone); such a session gets its id at the first thing typed here. The CLI
+writes no transcript without a prompt (measured on 2.1.357: a plain start, a
+`SessionStart` hook, `-w`, `--name`), but `/effort high` alone makes one.
+Two unresolved tabs in one cwd that were both sent something still race;
 callers spawning several sessions serialize per project root. The path is
 resolved once; the CLI moving the transcript on worktree entry is a known,
 unfixed staleness.
@@ -323,11 +339,14 @@ whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does no
   is a restart that lost it, and the text goes to the stash, where it stays:
   once the id resolves it is that session's draft. It can be stale (typed by
   the old service, unheard), but no test for that is safe, the id least of all.
-- **The resolver can bind another session's transcript** (an older bug, open).
-  `Session._resolve_transcript` takes the newest unclaimed one of the *folder*,
-  so of two sessions with no id there the first to poll gets it, whoever wrote
-  it, and `_held_elsewhere` then refuses it to its writer, which never gets an
-  id while the other lives. A check keeps two such sessions in a folder each,
+- **The resolver can still bind another session's transcript** (an older bug,
+  open for sessions that were sent something; one that was sent nothing claims
+  none). `Session._resolve_transcript` takes the newest unclaimed one of the
+  *folder*, so of two such sessions with no id there the first to poll gets it,
+  whoever wrote it, and `_held_elsewhere` then refuses it to its writer, which
+  never gets an id while the other lives. A transcript a `claude` outside
+  Collins wrote while a session sat unused can be taken the same way at that
+  session's first input. A check keeps two such sessions in a folder each,
   or waits for the first one's id.
 - **Text with no id to file it under becomes a draft when its tab closes**
   (`_keep_orphan_draft`, from `_save_composer_draft`), a detach, a quit and a

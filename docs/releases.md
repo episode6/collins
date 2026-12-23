@@ -182,6 +182,14 @@ downloads of each version, see the
   instead of *Sessions*, and clicking it drops down every known
   connection to switch to, with *Connect to…* below them.
 
+- **A new session nobody used no longer takes another's transcript.** With
+  two new sessions in one folder and a prompt sent to one, the unused one
+  could be bound to the other's conversation, whose own session then stayed
+  a *New session* with no name or pull requests; a `claude` started outside Collins in that
+  folder could be taken the same way. A session is now bound only once
+  something has been sent to it. One prompted first through Claude Code's
+  Remote Control is bound when something is typed in Collins.
+
 - **A spinner while a launch connects to a remote.** Opening Collins on a
   saved ssh connection used to show nothing until the box answered; a
   dialog now names the connection being reached, with a spinner and a

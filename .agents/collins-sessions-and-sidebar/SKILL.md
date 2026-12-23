@@ -696,7 +696,8 @@ dialog opens no folder and runs no `which` of this device's).
 
 ## Footguns
 
-- Two unresolved fresh tabs in one cwd race for the same new transcript;
+- Two unresolved fresh tabs in one cwd that were both sent something race for
+  the same new transcript (one sent nothing claims none);
   serialize spawn→inject→resolve per project root (the `start_session` tool
   does, on the service: `startsession.SessionStarter._chains`).
 - A `claude -w` refusal ("Error creating worktree:") is fatal and silent to

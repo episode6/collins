@@ -81,9 +81,9 @@ def main() -> int:
 
     real_write = core.ptys.write
 
-    def spy_write(pty_id, data, sink=None):
+    def spy_write(pty_id, data, sink=None, launch=False):
         ctx["written"].append((time.monotonic(), bytes(data)))
-        return real_write(pty_id, data, sink=sink)
+        return real_write(pty_id, data, sink=sink, launch=launch)
 
     core.ptys.write = spy_write
 

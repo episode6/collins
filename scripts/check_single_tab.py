@@ -414,6 +414,10 @@ def steps():
     check("the terminal reported a motion and its focus going, by itself",
           b"\x1b[<35;10;5M" in sent and b"\x1b[O" in sent, sent)
     check("...which is nobody using the session", tab.untouched(), (tab.unstarted_thread(), tab._view.touched))
+    # Past the tab: a call through it would count as somebody using the session.
+    ask = {"t": "debug.session.call", "pty": tab.pty_id, "name": "pty.had_input"}
+    check("...nor anything sent to it, as the service counts",
+          app._service_link.call(ask).get("value") is False)
     TOASTS.clear()
     ran = yield from after_a_switch(tab, ends=True)
     check("a switch ends a new session nobody used", ran == gone and shown(win) == [A] and TOASTS == [],

@@ -3617,11 +3617,11 @@ class ServiceCore:
             self._write_spy: dict[int, list[str]] = {}
             real_write = self.ptys.write
 
-            def spy(pty_id, data, sink=None):
+            def spy(pty_id, data, sink=None, launch=False):
                 written = self._write_spy.get(pty_id)
                 if written is not None:
                     written.append(bytes(data).hex())
-                return real_write(pty_id, data, sink=sink)
+                return real_write(pty_id, data, sink=sink, launch=launch)
 
             self.ptys.write = spy
         self._write_spy[pty_id] = []
