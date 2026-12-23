@@ -457,7 +457,7 @@ class PanelDock(Adw.Bin):
         run_in_terminal tool) must not move the keyboard."""
         # No strip is visible under a maximized page: the tab comes back to
         # its row first, so what this shows is something the user can see.
-        self.restore_maximized()
+        self.restore_maximized(focus=focus)
         shell = self.panel_terminal
         if shell is None:
             self._open_panel_terminal(restore_texts, focus=focus)
@@ -510,7 +510,18 @@ class PanelDock(Adw.Bin):
         """Spawn the terminal Ctrl+J binds to, in the strip `_panel_target`
         nominates. Saved panel history opens as one shell per file; the
         oldest is the one the shortcut keeps."""
+        root = None if focus else self.get_root()
+        keep = root.get_focus() if root is not None else None
         strip = self._panel_target()
+        if keep is not None and root.get_focus() is keep:
+            # A new home strip unparents the agent terminal to put it under
+            # a paned, and GTK answers a focus widget's unparenting after
+            # the next frame, by moving the focus to the nearest parent
+            # that takes it: the paned. Setting the focus it already has
+            # withdraws that (gtk_window_root_set_focus), with nothing in
+            # between for a key to land in. Gtk.Root's, not grab_focus,
+            # which selects an entry's text.
+            Gtk.Root.set_focus(root, keep)
         shells = strip.new_shells(restore_texts, focus=focus)
         if not shells:
             return
@@ -597,8 +608,7 @@ class PanelDock(Adw.Bin):
             self._toggle_shell = None  # gone from under us; the binding is free
             return
         strip = rec.strip if rec.strip in self._tree else self._panel_target()
-        target = strip.tab_view
-        view.transfer_page(page, target, min(rec.position, target.get_n_pages()))
+        strip.take_page(view, page, rec.position, focus=focus)
         self._reveal_strip(strip)
         strip.refresh_shell(rec.widget)
         strip.select_widget(rec.widget, focus=focus)
@@ -1339,8 +1349,12 @@ class PanelDock(Adw.Bin):
         page = view.get_nth_page(0) if view.get_n_pages() else None
         if page is None:
             return True
-        home = rec.strip.tab_view if rec.strip in self._tree else self._bounce_view()
-        view.transfer_page(page, home, min(rec.position, home.get_n_pages()))
+        if rec.strip in self._tree:
+            home = rec.strip
+        else:
+            self._bounce_view()  # makes a home strip when every one is gone
+            home = self.strips()[0]
+        home.take_page(view, page, rec.position, focus=focus)
         strip = self._strip_of(rec.widget)
         if strip is not None:
             strip.select_widget(rec.widget, focus=focus)

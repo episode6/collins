@@ -118,13 +118,26 @@ bounces focus that lands under it, and a CAPTURE-phase bare Escape restores
 unless `holds_escape()` (a shell with a running command) says no
 (`panelkeys.escape_restores`, GTK-free).
 
-**Quiet opens need two fixes.** `open_page(..., focus=False)` sets the
-strip's one-shot `_quiet_focus` **and** captures/restores `root.get_focus()`
-around `_split_leaf`, because unparenting the terminal to re-place it under
-a new paned loses the keyboard to the first focusable thing. Any unasked-for
-open (auto-opened PR page, attachments docking itself, `run_in_terminal`)
-must go through `focus=False` on both the fresh-page and already-open
-(`reveal_page`) branches. Don't reinvent a `quiet` flag.
+**Quiet opens need two fixes.** One is the strip's one-shot `_quiet_focus`,
+which keeps a selection from queueing `grab_page_focus`. It has to be up
+round every call that can select, and `Adw.TabView` selects by itself: the
+first page appended to an empty view, whatever `select` says, and any page
+transferred in. So `add_page` holds it round `append`, and a page that was
+lifted out (stowed, maximized) comes back through `PanelStrip.take_page(...,
+focus=)`, never a bare `transfer_page`. The other is the split: unparenting
+the terminal to re-place it under a new paned makes GTK move its focus after
+the next frame. `_open_panel_terminal` withdraws that at once with
+`Gtk.Root.set_focus(root, keep)`, before anything else can take the keyboard;
+not `grab_focus()`, nor `Gtk.Window`'s `set_focus`, which select an entry's
+text so that the next key replaces it. (`open_page` still restores from an
+idle with `grab_focus()`: known, not yet moved over. Known too: a page that
+closes while another has the keyboard, a shell exiting by itself say, hands
+it to the tab Adw selects next to it, through `_on_selected`.) Any
+unasked-for open (auto-opened PR page, attachments docking itself,
+`run_in_terminal`) must go through `focus=False` on both the fresh-page and
+already-open (`reveal_page`) branches. Don't reinvent a `quiet` flag. Only a
+presented window shows any of this: `check_panel_layout.py`'s
+`check_quiet_terminal`, and `check_terminal_tools.py` in the app.
 
 **Schedule unbidden surgery a beat out.** Opening a page from the idle inside
 the footer-chip rebuild cascade segfaulted GTK's Wayland backend;

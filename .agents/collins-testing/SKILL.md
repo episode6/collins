@@ -527,7 +527,13 @@ a tab running a real CLI, kill the foreground process group
   A `SimpleAction` a previous context menu left disabled also no-ops.
 - `widget.has_focus()` is False under a headless compositor even for the
   window's focus widget; assert `root.get_focus() is widget`. Entries report
-  focus on their inner `GtkText`.
+  focus on their inner `GtkText`. So `not page.has_page_focus()` holds there
+  whatever happens (it is `has_focus()`, False in any window that is not
+  active): a "never takes the keyboard" check gives the keyboard to what a
+  user would have it in, keeps `held = win.get_focus()`, and asserts
+  `win.get_focus() is held` afterwards. A dialog left on top hides the same
+  fault in an active window: the gh card did for `check_terminal_tools.py`
+  in CI, refusing the shell's grab.
 - `GLib.idle_add` at default-idle priority never runs under CI's Xvfb (the
   frame clock never idles). Landings that reset gates must be
   `PRIORITY_DEFAULT`; checks must not assert on cosmetic idle settles.

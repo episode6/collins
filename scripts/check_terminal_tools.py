@@ -54,6 +54,9 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 
 _SHIM = r"""#!/usr/bin/env python3
 import sys, time
+if sys.argv[1:2] == ["agents"]:
+    print("[]")
+    sys.exit(0)
 sys.stdout.write("❯ ")  # the CLI's idle prompt: ❯ + no-break space
 sys.stdout.flush()
 while True:
@@ -107,6 +110,14 @@ def found():
     return state["win"], state["caller"]
 
 
+def keyboard_stays(when: str) -> None:
+    """The tools' promise: the keyboard is where the user had it. Read off
+    the window's focus widget: `has_page_focus` below is always False in a
+    window that is not active, as behind a headless compositor."""
+    held, focus = state["held"], state["win"].get_focus()
+    check(f"the keyboard stays with the agent {when}", held is not None and focus is held, focus)
+
+
 def stage() -> bool:
     """Wait for the window, open the session tab whose panel the tools drive."""
     global tries
@@ -122,11 +133,20 @@ def stage() -> bool:
     # foreground: an ordinary session tab on screen, panel closed.
     state["win"] = win
     state["caller"] = win.start_background_session(TRUSTED)
-    GLib.timeout_add(2500, first_run)  # let the caller settle on screen
+    GLib.timeout_add(2500, take_the_keyboard)  # let the caller settle on screen
+    return GLib.SOURCE_REMOVE
+
+
+def take_the_keyboard() -> bool:
+    """As a user has it who is talking to the agent when it runs something."""
+    state["caller"].grab_terminal_focus()
+    GLib.timeout_add(300, first_run)
     return GLib.SOURCE_REMOVE
 
 
 def first_run() -> bool:
+    state["held"] = held = state["win"].get_focus()
+    check("the agent's terminal has the keyboard", held is state["caller"].terminal, held)
     check(
         "read with no panel says so",
         app.tool_client.read_terminal(found(), {})
@@ -134,6 +154,7 @@ def first_run() -> bool:
         app.tool_client.read_terminal(found(), {}),
     )
     got = app.tool_client.run_in_terminal(found(), {"command": "echo collins-agent-was-here"})
+    keyboard_stays("as Terminal 1 opens")
     check("run with no panel opens one", got == (True, "Running in new Terminal 1."), got)
     caller = state["caller"]
     check("the panel came on screen", caller.panel_visible)
@@ -153,13 +174,16 @@ def first_read() -> bool:
     )
     shells = state["caller"].panel_shells()
     check("the revealed shell never took the keyboard", not shells[0].has_page_focus())
+    keyboard_stays("with Terminal 1 on screen")
     got = app.tool_client.run_in_terminal(found(), {"command": "sleep 60", "terminal": 1})
+    keyboard_stays("as Terminal 1 is reused")
     check("an idle terminal named outright is reused", got == (True, "Running in Terminal 1."), got)
     GLib.timeout_add(2500, second_run)  # the sleep takes the foreground
     return GLib.SOURCE_REMOVE
 
 
 def second_run() -> bool:
+    keyboard_stays("with Terminal 1 reused")
     got = app.tool_client.run_in_terminal(found(), {"command": "echo nope", "terminal": 1})
     check(
         "a busy terminal is refused, not typed into",
@@ -172,6 +196,7 @@ def second_run() -> bool:
         got,
     )
     got = app.tool_client.run_in_terminal(found(), {"command": "echo second-terminal"})
+    keyboard_stays("as Terminal 2 opens")
     check("all-busy opens a second tab", got == (True, "Running in new Terminal 2."), got)
     GLib.timeout_add(4000, verify)
     return GLib.SOURCE_REMOVE
@@ -190,6 +215,7 @@ def verify() -> bool:
             f"Terminal {shell.number} never holds the keyboard",
             not shell.has_page_focus(),
         )
+    keyboard_stays("with Terminal 2 on screen")
 
     # A shell that exits (typing `exit`, as a user would) is reset and
     # announced, and the next show spawns a fresh one.
@@ -198,6 +224,7 @@ def verify() -> bool:
     state["exited"] = []
     shell2.connect("shell-exited", lambda *_a: state["exited"].append(True))
     got = app.tool_client.run_in_terminal(found(), {"command": "exit", "terminal": 2})
+    keyboard_stays("as `exit` is typed into Terminal 2")
     check("exit is typed into the idle shell", got == (True, "Running in Terminal 2."), got)
     GLib.timeout_add(3000, after_exit)
     return GLib.SOURCE_REMOVE
@@ -212,7 +239,13 @@ def after_exit() -> bool:
         "the strip closed the dead page",
         all(sh is not shell2 for sh in state["caller"].panel_shells()),
     )
+    # Known, and not this tool's opening of a terminal: a shell that exits
+    # closes its tab, Adw.TabView selects the one beside it, and that shell
+    # takes the keyboard (PanelStrip._on_selected). So the agent is given it
+    # back here for the last run to be judged by.
+    state["caller"].grab_terminal_focus()
     got = app.tool_client.run_in_terminal(found(), {"command": "echo after-exit"})
+    keyboard_stays("as a fresh shell opens")
     check("a later run opens a fresh shell", got[0] and got[1].startswith("Running in new"), got)
     GLib.timeout_add(3500, finish)
     return GLib.SOURCE_REMOVE
@@ -221,6 +254,7 @@ def after_exit() -> bool:
 def finish() -> bool:
     ok, text = app.tool_client.read_terminal(found(), {})
     check("the fresh shell ran the command", "after-exit" in text, text)
+    keyboard_stays("with the fresh shell on screen")
     # Take the shim's process group out before quitting; it never exits on
     # its own. The panel shells die with their pty.
     win = state["win"]

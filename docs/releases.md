@@ -118,6 +118,13 @@ downloads of each version, see the
   dialog now names the connection being reached, with a spinner and a
   **Quit** button, until the window opens.
 
+- **A terminal the agent opens no longer takes the keyboard.** When a
+  session ran a command (`run_in_terminal`) with no terminal open yet, the
+  new terminal took the keyboard from wherever you were typing: the agent,
+  the composer or the sidebar's search. The next keys went to a shell, and
+  Enter ran them. A hidden terminal brought back beside a docked page, and
+  one shown while a page was maximized, did the same.
+
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started
   following its transcript, so its footer showed no model or effort, its
