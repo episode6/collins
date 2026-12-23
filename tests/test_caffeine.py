@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from collins import connection
 from collins.caffeine import (
     ACTIVE_GRACE_S,
     DEFAULT_GRACE_MIN,
@@ -16,6 +17,7 @@ from collins.caffeine import (
     follows_activity,
     format_remaining,
     grace_seconds,
+    link_counts,
     toggle_tooltip,
 )
 
@@ -87,6 +89,26 @@ def test_an_archived_row_is_not_working():
     rows = [_row(running=True, busy=True, session_id="away")]
     assert not any_working(rows, archived={"away"}.__contains__)
     assert any_working([*rows, _row(running=True, busy=True)], archived={"away"}.__contains__)
+
+
+def test_the_rows_count_only_while_the_link_is_up():
+    assert link_counts(None)  # no connection manager: nothing to be down
+    assert link_counts(connection.CONNECTED)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        connection.IDLE,
+        connection.STARTING,
+        connection.WAITING,
+        connection.CONNECTING,
+        connection.LOST,
+        connection.MISMATCH,
+    ],
+)
+def test_with_the_link_down_nothing_counts(state):
+    assert not link_counts(state)
 
 
 def test_grace_defaults_to_five_minutes():

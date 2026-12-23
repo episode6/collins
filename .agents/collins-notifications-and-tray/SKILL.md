@@ -358,10 +358,13 @@ again (`App._present_main_window`); every dialog presents through
 several windows never list one session twice: the store's `running` rows, and
 one `pty:<n>` "New session" row per `store.unresolved_ptys()` entry (an unsent
 thread, an unsandboxed fork for its whole life), as the sidebar has. An
-archived session that still runs is in neither the list nor Caffeine's count
-(`RemoteStore.row_out_of_sight` feeds both), *Show archived sessions* on or
-off: with it off the client has no row to count, and a click on one would open
-nothing. A tab still open on one is listed and counted by the tab. "No tab" is asked
+archived session that still runs is in neither the list nor Caffeine's count,
+with a tab or without, *Show archived sessions* on or off: with it off the
+client has no row to count, and a click on one would open nothing.
+`RemoteStore.row_out_of_sight` is the one predicate, passed to
+`tabless_sessions` and `any_working` and asked of the tabs in `tray_sessions`
+and `has_working_session`; not in `_busy_sessions`, which the header's pole
+reads too. "No tab" is asked
 by the id and by the pty (`_session_shown_on_device`): a sandboxed fork's tab
 is bound to no conversation's id while its row reads `running`. A tab with no
 id yet is a count (`tray_placeholders`), never a row. The repaints come from
@@ -406,7 +409,11 @@ button wording so menu, setting and countdown can't drift), indefinitely, or
 working and releases `caffeine_idle_grace_minutes` after the last stops,
 re-arming when work resumes. `App._sessions_working` is polled once a second:
 any store row that counts (`caffeine.any_working`), tab or no tab, or a
-window's `has_working_session` (a placeholder tab, which has no row). A row
+window's `has_working_session` (a placeholder tab, which has no row). The rows
+are asked only when `App.local`: a remote service's work goes on whether this
+machine sleeps or not, so there only the tabs hold it. While the connection is
+not `connected` neither is asked (`caffeine.link_counts`): `busy` is then the
+last word before the loss, and the grace starts instead. A row
 counts when it is `busy`, not archived, and `running` or not `background`: a
 fork is tracked under its origin's id, so its work marks the origin's row,
 which nothing runs. A /bg agent with no pty of the service's holds nothing; one

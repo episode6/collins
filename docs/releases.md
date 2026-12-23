@@ -126,8 +126,9 @@ downloads of each version, see the
   the machine could go to sleep in the middle of a detached session's run.
   A session at work counts now with or without a tab, and the status icon
   lists and counts the running ones too, one with no name yet as *New
-  session*; picking one that has no tab opens it. An archived session that
-  still runs with no tab is left out of both.
+  session*; picking one that has no tab opens it. An archived session is
+  left out of both, even while it runs. Over a remote connection *Until
+  idle* counts only the sessions in tabs, and with the connection down none.
 
 - **Detaching a tab right after opening it no longer ends the session.** A
   *Detach* in the moment before the window had heard what the session was

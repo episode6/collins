@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 
 from gi.repository import Gio, GObject
@@ -547,6 +548,11 @@ class RemoteStore(GObject.Object):
     def row_items(self) -> list[SessionItem]:
         """The rows, in the list's order (SessionStore's)."""
         return [self.model.get_item(i) for i in range(self.model.get_n_items())]
+
+    def items_unordered(self) -> Iterable[SessionItem]:
+        """The rows in no order, with no list built: for a caller that asks
+        often and only whether some row is so (Caffeine's poll)."""
+        return self._items.values()
 
     def row_ids(self) -> list[str]:
         return list(self._items)

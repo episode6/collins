@@ -79,6 +79,14 @@ def follows_activity(key: str) -> bool:
     return key == WHILE_ACTIVE
 
 
+def link_counts(state: str | None) -> bool:
+    """Whether what the client last heard of the sessions still counts, by its
+    connection's *state* (`ConnectionManager.state`; None with no manager).
+    While the link is down a busy flag is only the last word before the loss,
+    and could hold the machine for the whole outage."""
+    return state is None or state == "connected"
+
+
 def any_working(items: Iterable, archived: Callable[[str], bool] = lambda _id: False) -> bool:
     """Whether any of *items* (the store's rows, `models.SessionItem`) is a
     session at work.

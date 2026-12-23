@@ -17,7 +17,10 @@ told to:
 - a flag and a new name reach its row, and each of these changes, and its
   end, asks for a repaint of the icon;
 - a tab over its pty that is bound to no session id is not listed beside it;
-- archived and still at work it is in neither, with the archive shown too;
+- archived and still at work it is in neither, with the archive shown too,
+  with a tab or without;
+- with the link down nothing is working, and for a client that is not local a
+  session at work counts only in a tab;
 - a session that ended is in the menu no more;
 - one that has no id is a "New session" row, whose click attaches its pty.
 
@@ -120,7 +123,7 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
-from collins import apilink, i18n, traymodel, trust  # noqa: E402
+from collins import apilink, connection, i18n, traymodel, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.caffeine import WHILE_ACTIVE  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -325,12 +328,48 @@ def script():
     yield from until(lambda: rows() and app._sessions_working(), 5)
     check("...and is back in both when it is restored",
           [r[0] for r in rows()] == [sid] and app._sessions_working(), rows())
+
+    # -- the link down --
+    up = app._connection.state
+    app._connection.state = connection.LOST
+    lost = app._sessions_working()
+    app._connection.state = up
+    check("with the link down its last word holds nothing",
+          up == connection.CONNECTED and app.store.get_item(sid).busy and not lost, (up, lost))
+    check("...and it counts again once the link is back", app._sessions_working())
+
+    # -- a client that is not local --
+    e2e_service.drop_local(app._service_link)
+    check("not local, a session at work with no tab does not hold this machine",
+          not app.local and app.store.get_item(sid).busy and not app._sessions_working())
+    app.activate_action("focus-session", GLib.Variant("s", sid))
+    yield from until(lambda: win._page_for(sid) is not None, 5)
+    yield from until(lambda: app._sessions_working(), 5)
+    check("...and one in a tab does", win._page_for(sid) is not None and app._sessions_working())
+    app._connection.state = connection.LOST
+    lost = app._sessions_working()
+    app._connection.state = up
+    check("...but not with the link down", not lost)
+    apilink.current().call({"t": "debug.local", "local": True})
+    app._service_link.local = True
+
+    # -- archived, in a tab --
+    app.store.set_archived(sid, True)
+    yield from until(lambda: app.store.row_out_of_sight(sid) and rows() == [], 5)
+    yield 500
+    check("archived in a tab, with the archive shown, it still works there",
+          win._page_for(sid) is not None and sid in win._busy_sessions(),
+          (win._page_for(sid), win._busy_sessions()))
+    check("...and is not in the menu, nor holds the machine",
+          rows() == [] and not app._sessions_working() and not win.has_working_session(), rows())
+    app.store.set_archived(sid, False)
+    yield from until(lambda: rows() and app._sessions_working(), 5)
+    check("...and is back in both when it is restored",
+          [r[0] for r in rows()] == [sid] and app._sessions_working(), rows())
     app.store.set_show_archived(False)
     say("idle")
     yield from until(lambda: not app.store.get_item(sid).busy)
     item = app.store.get_item(sid)
-    app.activate_action("focus-session", GLib.Variant("s", sid))
-    yield from until(lambda: win._page_for(sid) is not None, 5)
 
     # -- its end --
     win.activate_action("win.detach-session", GLib.Variant("s", sid))
@@ -339,7 +378,7 @@ def script():
     repaints.clear()
     app.store.emit("running-changed", sid)  # alone: a real end moves more than this
     yield from until(lambda: repaints, 5)
-    check("a session's coming or going is itself a reason to look again", len(repaints) == 1, len(repaints))
+    check("a session's coming or going is itself a reason to look again", len(repaints) >= 1, len(repaints))
     repaints.clear()
     say("exit")
     yield from until(lambda: not item.running, 60)

@@ -4430,19 +4430,23 @@ class MainWindow(Adw.ApplicationWindow):
 
     def has_working_session(self) -> bool:
         """Whether any session with a tab in this window is working right
-        now — exactly what puts a barber pole on a row's guide line.
+        now — what puts a barber pole on a row's guide line, archived
+        sessions left out.
 
-        Read live by Caffeine Mode's "while sessions are working" (see the
-        app's _follow_activity) beside the store's rows, which speak for
-        every session the service runs, tab or no tab: what this adds is a
-        tab with no row to be counted by, a new thread's placeholder.
+        Read live by Caffeine Mode's "while sessions are working" and by
+        nothing else (see the app's _sessions_working), beside the store's
+        rows, which speak for sessions with no tab: what this adds is a tab
+        with no row to be counted by, a new thread's placeholder, and over a
+        remote connection, where the rows are not asked, every tab. An
+        archived session is skipped here and not in _busy_sessions, which the
+        header's pole reads too.
 
         What counts as working is entirely the pole's business, which is what
         keeps the two honest: the service's tracker and its plumbing
         baseline (service.tracking) mean a session's own MCP servers don't
         hold the machine awake, while a dev server it left running still does.
         """
-        return bool(self._busy_sessions())
+        return any(not self.store.row_out_of_sight(sid) for sid in self._busy_sessions())
 
     def _busy_sessions(self) -> set[str]:
         """The sessions this window's tabs run that the service calls busy:
@@ -5547,7 +5551,9 @@ class MainWindow(Adw.ApplicationWindow):
         sessions nobody shows are one window's to add
         (traymodel.tabless_sessions says which those are). A tab whose session
         the store hasn't got a row for yet is skipped rather than guessed at —
-        it has no name to show and no busy or unread flag to carry.
+        it has no name to show and no busy or unread flag to carry. An
+        archived session's tab is skipped too: with the archive hidden it has
+        no row, and showing the archive must not bring it into the menu.
 
         The badge is not counted here. It is the notification center's number
         (see App._sync_green), counted per green *row* rather than per tab,
@@ -5557,7 +5563,7 @@ class MainWindow(Adw.ApplicationWindow):
         sessions = [
             session_entry(item)
             for sid in self._pages
-            if (item := self.store.get_item(sid)) is not None
+            if (item := self.store.get_item(sid)) is not None and not self.store.row_out_of_sight(sid)
         ]
         main_window = getattr(self.get_application(), "_main_window", None)
         if main_window is not None and main_window() is self:

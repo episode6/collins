@@ -57,7 +57,14 @@ from . import (
 from .api import protocol
 from .api.client import ProtocolMismatch, SocketLink, default_locale
 from .api.protocol import RequestRefused
-from .caffeine import any_working, duration_seconds, follow_poll, follows_activity, grace_seconds
+from .caffeine import (
+    any_working,
+    duration_seconds,
+    follow_poll,
+    follows_activity,
+    grace_seconds,
+    link_counts,
+)
 from .connection import ConnectionManager, StartCancelled
 from .copylabel import open_uri
 from .i18n import _
@@ -3425,11 +3432,18 @@ class App(Adw.Application):
         self._caffeine_mode = None
 
     def _sessions_working(self) -> bool:
-        """Whether any session is working right now: a row the service calls
-        busy, whether or not a window has a tab for it (caffeine.any_working
-        says which rows count: no archived one, and none only a /bg agent
-        runs), or a tab with no row to say so (a new thread's placeholder)."""
-        if any_working(self.store.row_items(), self.store.row_out_of_sight):
+        """Whether any session is working right now, for keeping this machine
+        awake: one with a tab in some window, and, where the service runs on
+        this machine, any row it calls busy, tab or no tab
+        (caffeine.any_working says which rows count: no archived one, and none
+        only a /bg agent runs). A remote service's work goes on whether this
+        machine sleeps or not, so there only what a window shows counts. With
+        the link down nothing does (caffeine.link_counts): the grace starts,
+        which a service that is only restarting is back well within."""
+        connection = self._connection
+        if not link_counts(connection.state if connection is not None else None):
+            return False
+        if self.local and any_working(self.store.items_unordered(), self.store.row_out_of_sight):
             return True
         for window in self.get_windows():
             working = getattr(window, "has_working_session", None)

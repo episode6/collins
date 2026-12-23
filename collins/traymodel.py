@@ -44,9 +44,9 @@ tab has a row like any other (`tabless_sessions`), flagged by the service (a
 `notify_user` message or a finished run) and working when the service says so,
 and a click on it opens it (see App.focus_session_id). One that has no id yet
 is a "New session" row under its pty's name, as in the sidebar. What is left
-out, with no tab, is a session that has ended (its unread notifications are in
-the badge's number, which is the center's) and an archived one, running or
-not, whose click would open nothing. No flag outlives the
+out is a session that has ended and has no tab (its unread notifications are in
+the badge's number, which is the center's), and an archived one, running or
+not, tab or no tab. No flag outlives the
 *sidebar's* row: archiving clears it (see the store's `_put_away`), so the
 badge can never count a session the user has put out of sight and has no way
 left to clear. Tabs whose session id hasn't resolved yet have no id to jump
