@@ -223,8 +223,8 @@ DEFAULT_SETTINGS = {
     # The command the service runs for a notify_user call or a counted
     # finish when no client is attached (service/notifications.py, split
     # spec section 3.13): an argv template, split with shlex and never
-    # run through a shell, with COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION
-    # and _PROJECT in its environment. "" = nothing runs. Read by
+    # run through a shell, with COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION,
+    # _PROJECT and _URL in its environment. "" = nothing runs. Read by
     # notifications.ServiceNotifications; Preferences -> Service has the row
     # and a Send test button.
     "notify_command": "",

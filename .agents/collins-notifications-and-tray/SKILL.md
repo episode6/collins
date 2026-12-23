@@ -158,8 +158,11 @@ real result would be silent (the review of PR 687). `activity_call
 owed / held (why) / sent / dropped for a client`. The
 run (`run_command`) is `shlex.split` and a `Popen` argv, **never a
 shell and never expanded** (the values are in the environment only:
-`COLLINS_NOTIFY_KIND/_TITLE/_BODY/_SESSION/_PROJECT`, bounded and
-NUL-free by `command_env`) on top of the service's spawn environment
+`COLLINS_NOTIFY_KIND/_TITLE/_BODY/_SESSION/_PROJECT/_URL`, bounded and
+NUL-free by `command_env`; the URL is `remotelink.session_url` of the
+transcript the producer passes, read on the run's thread, empty with no
+`bridge-session` record; the record outlives Remote Control being turned
+off, so a link can be to a page nobody serves) on top of the service's spawn environment
 (`ServiceNotifications(environment=core._spawn_env)`: the login-shell
 overlay less `SPAWN_ENV_STRIPPED`, never `os.environ`), `stdin=DEVNULL`,
 stdout and stderr to /dev/null, waited on the program (`proc.wait`, never a
@@ -174,7 +177,7 @@ cannot test the old command) regardless of clients, on a worker thread: an
 empty or unsplittable command is `invalid`, a run replies `{status}`, one
 that won't start or times out replies `{error}` (one line, at most ARG_TEXT_MAX), never
 both. Its variables are the test values (`KIND=test`, TITLE "Collins test
-notification", BODY "Sent from Preferences", SESSION and PROJECT empty). A test injects `get_setting`, `has_clients`,
+notification", BODY "Sent from Preferences", SESSION, PROJECT and URL empty). A test injects `get_setting`, `has_clients`,
 `run_async`, `run`, `dispatch` and `environment` into the constructor.
 
 The row is the Notifications group's Service half (the group is `mixed`,

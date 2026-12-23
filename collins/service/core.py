@@ -3124,6 +3124,7 @@ class ServiceCore:
                 item.display_name if item is not None else "",
                 item.session.project_name if item is not None else "",
                 english(notifycenter.FINISHED_MSGID),
+                transcript=item.session.jsonl_path if item is not None else None,
             )
 
     def _finish_push_delay(self) -> float:

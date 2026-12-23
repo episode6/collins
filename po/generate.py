@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-04. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 """Generate per-language .po files and compile .mo into the package.
 
 Run from the repo root:  python3 po/generate.py
@@ -2592,8 +2592,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Értesítési parancs',
         'Send test':
             'Próba küldése',
-        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell would split it but run without one; it gets 10 seconds":
-            'A szolgáltatás gépén fut egy üzenetnél vagy befejezett futtatásnál, ha nincs csatlakoztatva Collins-ablak. Az értesítés a COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION és _PROJECT változókban van. A parancsot úgy bontja fel, ahogy egy shell tenné, de shell nélkül futtatja; 10 másodperce van',
+        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT and _URL. The command is split like a shell would split it but run without one; it gets 10 seconds":
+            'A szolgáltatás gépén fut egy üzenetnél vagy befejezett futtatásnál, ha nincs csatlakoztatva Collins-ablak. Az értesítés a COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT és _URL változókban van. A parancsot úgy bontja fel, ahogy egy shell tenné, de shell nélkül futtatja; 10 másodperce van',
         'Exit status {status}':
             'Kilépési kód: {status}',
         'Use this size':
@@ -5326,8 +5326,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Benachrichtigungsbefehl',
         'Send test':
             'Test senden',
-        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell would split it but run without one; it gets 10 seconds":
-            'Läuft auf dem Rechner des Dienstes bei einer Nachricht oder einem beendeten Lauf, wenn kein Collins-Fenster verbunden ist. Die Benachrichtigung steht in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION und _PROJECT. Der Befehl wird wie von einer Shell zerlegt, aber ohne eine ausgeführt; er hat 10 Sekunden',
+        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT and _URL. The command is split like a shell would split it but run without one; it gets 10 seconds":
+            'Läuft auf dem Rechner des Dienstes bei einer Nachricht oder einem beendeten Lauf, wenn kein Collins-Fenster verbunden ist. Die Benachrichtigung steht in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT und _URL. Der Befehl wird wie von einer Shell zerlegt, aber ohne eine ausgeführt; er hat 10 Sekunden',
         'Exit status {status}':
             'Exit-Status {status}',
         'Use this size':
@@ -8058,8 +8058,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Comando de notificación',
         'Send test':
             'Enviar prueba',
-        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell would split it but run without one; it gets 10 seconds":
-            'Se ejecuta en la máquina del servicio por un mensaje o una ejecución terminada cuando no hay ninguna ventana de Collins conectada. La notificación está en COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION y _PROJECT. El comando se divide como lo haría una shell, pero se ejecuta sin ella; tiene 10 segundos',
+        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT and _URL. The command is split like a shell would split it but run without one; it gets 10 seconds":
+            'Se ejecuta en la máquina del servicio por un mensaje o una ejecución terminada cuando no hay ninguna ventana de Collins conectada. La notificación está en COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT y _URL. El comando se divide como lo haría una shell, pero se ejecuta sin ella; tiene 10 segundos',
         'Exit status {status}':
             'Código de salida {status}',
         'Use this size':
@@ -10790,8 +10790,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Commande de notification',
         'Send test':
             'Envoyer un test',
-        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION and _PROJECT. The command is split like a shell would split it but run without one; it gets 10 seconds":
-            "Exécutée sur la machine du service pour un message ou une exécution terminée quand aucune fenêtre Collins n'est rattachée. La notification est dans COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION et _PROJECT. La commande est découpée comme le ferait un shell mais lancée sans shell ; elle dispose de 10 secondes",
+        "Run on the service's machine for a message or a finished run when no Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT and _URL. The command is split like a shell would split it but run without one; it gets 10 seconds":
+            "Exécutée sur la machine du service pour un message ou une exécution terminée quand aucune fenêtre Collins n'est rattachée. La notification est dans COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT et _URL. La commande est découpée comme le ferait un shell mais lancée sans shell ; elle dispose de 10 secondes",
         'Exit status {status}':
             'Code de sortie {status}',
         'Use this size':
@@ -10948,7 +10948,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 _HEADER = (
     "# Modified from the original agent-session-manager\n"
     "# (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett\n"
-    "# fork. Last modified: 2026-11-30. Full change history: git log for this file.\n"
+    "# fork. Last modified: 2026-12-22. Full change history: git log for this file.\n"
     "# Generated by po/generate.py — do not edit by hand.\n"
     'msgid ""\n'
     'msgstr ""\n'

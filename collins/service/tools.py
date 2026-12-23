@@ -658,8 +658,14 @@ class SessionTools:
             args["message"],
             None,
         )
+        item = self.store.get_item(row_id) if self.store is not None and row_id else None
         self.notifications.sink(
-            notifycenter.KIND_MESSAGE, row_id, title, project, args["message"]
+            notifycenter.KIND_MESSAGE,
+            row_id,
+            title,
+            project,
+            args["message"],
+            transcript=item.session.jsonl_path if item is not None else None,
         )
         # A session the store has no row for is named by its pty: no flag.
         if row_id and open_tab_pty(row_id) is None and self.store is not None:

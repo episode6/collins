@@ -3838,6 +3838,8 @@ def test_a_finish_push_runs_the_notify_command_only_with_no_client(
         assert any(e.get("kind") == "finished" for e in ends.of("notify"))
         client.close()
         assert core._subscribers == []
+        with item.session.jsonl_path.open("a") as handle:
+            handle.write('\n{"type": "bridge-session", "bridgeSessionId": "cse_0123456789"}\n')
         core._announce_finished(ids["alpha1"])
         assert runs == []  # the announcement is for clients alone
         core._push_finished(ids["alpha1"])
@@ -3848,6 +3850,7 @@ def test_a_finish_push_runs_the_notify_command_only_with_no_client(
         assert env["COLLINS_NOTIFY_TITLE"] == item.display_name
         assert env["COLLINS_NOTIFY_PROJECT"] == item.session.project_name
         assert env["COLLINS_NOTIFY_BODY"] == "Finished a run"
+        assert env["COLLINS_NOTIFY_URL"] == "https://claude.ai/code/session_0123456789"
         # The spawn environment, as a shell gets it (D27): the probe's flag
         # and the unit's notify socket are not handed on.
         assert "COLLINS_DEBUG_API" not in env and "NOTIFY_SOCKET" not in env and "PATH" in env

@@ -412,7 +412,7 @@ def test_a_refused_write_changes_nothing(service):
 # -- the sink: notify_command (PR-3.4, spec §3.13, §3.24) ------------------------------------------
 
 SCRIPT = """#!/bin/sh
-# Records what it was run with: argv one per line, the five variables, and
+# Records what it was run with: argv one per line, the six variables, and
 # whatever its stdin held (nothing: it is /dev/null).
 {
   for a in "$@"; do printf 'arg=%s\\n' "$a"; done
@@ -421,6 +421,7 @@ SCRIPT = """#!/bin/sh
   printf 'COLLINS_NOTIFY_BODY=%s\\n' "$COLLINS_NOTIFY_BODY"
   printf 'COLLINS_NOTIFY_SESSION=%s\\n' "$COLLINS_NOTIFY_SESSION"
   printf 'COLLINS_NOTIFY_PROJECT=%s\\n' "$COLLINS_NOTIFY_PROJECT"
+  printf 'COLLINS_NOTIFY_URL=%s\\n' "$COLLINS_NOTIFY_URL"
   printf 'stdin=%s\\n' "$(cat)"
 } > "$OUT"
 exit "${EXIT:-0}"
@@ -485,7 +486,7 @@ def test_an_empty_setting_runs_nothing():
         assert svc.sink("message", "s1", "t", "p", "b") is False
 
 
-def test_the_five_variables_stdin_and_argv(script):
+def test_the_six_variables_stdin_and_argv(script):
     path, recorded = script
     svc = sink_service(f"{path} one 'two words'")
     assert svc.sink("finished", "sid-1", "Fix the thing", "collins", "Finished a run")
@@ -497,8 +498,17 @@ def test_the_five_variables_stdin_and_argv(script):
         "COLLINS_NOTIFY_BODY=Finished a run",
         "COLLINS_NOTIFY_SESSION=sid-1",
         "COLLINS_NOTIFY_PROJECT=collins",
+        "COLLINS_NOTIFY_URL=",  # never under Remote Control
         "stdin=",  # /dev/null: EOF at once, the cat did not hang
     ]
+
+
+def test_a_remote_controlled_session_carries_its_claude_ai_page(script, tmp_path):
+    path, recorded = script
+    transcript = tmp_path / "s.jsonl"
+    transcript.write_text('{"type": "bridge-session", "bridgeSessionId": "cse_0123456789"}\n')
+    assert sink_service(str(path)).sink("message", "s1", "t", "p", "b", transcript=transcript)
+    assert "COLLINS_NOTIFY_URL=https://claude.ai/code/session_0123456789" in recorded()
 
 
 def test_the_template_is_shlex_split_and_never_a_shell(script, tmp_path):
@@ -519,7 +529,7 @@ def test_the_values_are_bounded_and_carry_no_nul():
     assert len(env["COLLINS_NOTIFY_TITLE"]) == 1024
     assert "\0" not in env["COLLINS_NOTIFY_BODY"] and len(env["COLLINS_NOTIFY_BODY"]) == 8192
     assert len(env["COLLINS_NOTIFY_SESSION"]) == 256
-    assert set(env) == {f"COLLINS_NOTIFY_{n}" for n in ("KIND", "TITLE", "BODY", "SESSION", "PROJECT")}
+    assert set(env) == {f"COLLINS_NOTIFY_{n}" for n in ("KIND", "TITLE", "BODY", "SESSION", "PROJECT", "URL")}
 
 
 def test_the_timeout_kills_the_command(tmp_path):
@@ -590,6 +600,7 @@ def test_notify_test_runs_the_box_text_with_a_subscriber_attached(script, monkey
         "COLLINS_NOTIFY_BODY=Sent from Preferences",
         "COLLINS_NOTIFY_SESSION=",
         "COLLINS_NOTIFY_PROJECT=",
+        "COLLINS_NOTIFY_URL=",
         "stdin=",
     ]
 
@@ -689,7 +700,7 @@ def test_send_test_hears_the_error_a_refusal_and_no_link(monkeypatch):
 
 def test_the_command_spawns_from_the_services_environment_not_the_processs(tmp_path, monkeypatch):
     """M1: the sink and the test use the environment the service's shells
-    do (`environment`, the core's `_spawn_env`), the five variables on top."""
+    do (`environment`, the core's `_spawn_env`), the six variables on top."""
     dump = tmp_path / "dump.sh"
     dump.write_text('#!/bin/sh\nenv > "$OUT"\n')
     dump.chmod(0o755)

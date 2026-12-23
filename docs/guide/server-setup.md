@@ -306,7 +306,8 @@ script on the box:
 # ~/bin/collins-notify: one push per notification, via ntfy.
 # --data-raw, not -d: the body is the agent's text, and -d reads a file
 # when it starts with @.
-curl -s -H "Title: $COLLINS_NOTIFY_TITLE" --data-raw "$COLLINS_NOTIFY_BODY" \
+# Click opens the session on claude.ai, when it is under Remote Control.
+curl -s -H "Title: $COLLINS_NOTIFY_TITLE" -H "Click: $COLLINS_NOTIFY_URL" --data-raw "$COLLINS_NOTIFY_BODY" \
     https://ntfy.sh/your-topic >/dev/null
 ```
 

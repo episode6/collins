@@ -272,8 +272,9 @@ connects, and nothing more. For a box you leave running, set **Notification
 command** in Preferences → *Service* (`notify_command`): the service runs
 it, on the box, for each of those while no window is attached, with the
 notification in `COLLINS_NOTIFY_KIND` (`message`, `finished`, or `test`),
-`COLLINS_NOTIFY_TITLE`, `COLLINS_NOTIFY_BODY`, `COLLINS_NOTIFY_SESSION` and
-`COLLINS_NOTIFY_PROJECT` (the body and title are the agent's own words:
+`COLLINS_NOTIFY_TITLE`, `COLLINS_NOTIFY_BODY`, `COLLINS_NOTIFY_SESSION`,
+`COLLINS_NOTIFY_PROJECT` and `COLLINS_NOTIFY_URL` (the session's claude.ai
+page when it is under Remote Control, else empty; the body and title are the agent's own words:
 quote them), the same environment your terminals on the box start with
 (your login shell's `PATH`), an empty stdin and a 10 s limit. It is split
 into words and run directly, never through a shell, so the usual shape
