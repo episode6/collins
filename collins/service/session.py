@@ -166,6 +166,7 @@ NEW_CHAT_IDLE_SHELL_TICKS = 20  # ~6s
 # one that worked.
 WORKTREE_LAUNCH_POLL_MS = 500
 WORKTREE_LAUNCH_POLL_TICKS = 30  # ~15s
+WORKTREE_LAUNCH_GONE_TICKS = 2  # looks in a row that miss a CLI seen before: it has left
 # The restart the footer chip's "Restart to apply" runs: the CLI is asked
 # to exit (its Ctrl+C Ctrl+C), nudged again when it hasn't gone, and the
 # session is resumed in the same shell once it has — same rhythm as the
@@ -352,7 +353,8 @@ class SessionHost(Protocol):
       `transcript_landed`'s twin).
     - Things the service itself will do: `spawn_shell` (becomes
       `PtyServer.spawn`) and `shown_prs` (service state: the PRs shown are
-      the ones the service last handed out).
+      the ones the service last handed out), and what it judges a shell
+      alone by: `cli_restarting` and `launch_watch_over`.
     """
 
     def alive(self) -> bool:
@@ -463,6 +465,17 @@ class SessionHost(Protocol):
         before the write lands, so a "\\r" in it is still the last pristine
         instant of a fresh spawn (the window's process baseline snapshots
         there, as it does on a VTE `commit` carrying one)."""
+        ...
+
+    def cli_restarting(self) -> None:
+        """The CLI is about to be started again in this shell (a worktree
+        launch it refused, retried without one): until it is up, a shell
+        with no CLI is a startup and not one the CLI left."""
+        ...
+
+    def launch_watch_over(self, cli_left: bool) -> None:
+        """The watch on a worktree launch ended with nothing to retry;
+        *cli_left*: its CLI was up and has gone."""
         ...
 
     def agent_running(self) -> bool:
@@ -649,6 +662,8 @@ class Session:
         self.initial_command: str | None = None
         self.worktree_launch = False
         self.worktree_launch_ticks = 0
+        # Looks in a row that missed the CLI since one saw it; None until then.
+        self._worktree_cli_missed: int | None = None
         self.new_chat_prompt: str | None = None
         self.new_chat_ticks = 0
         # Whether the launch attached to a running background agent (the
@@ -2257,6 +2272,7 @@ class Session:
             self.write_text(f"{self.initial_command}\n")
         if self.worktree_launch:
             self.worktree_launch_ticks = 0
+            self._worktree_cli_missed = None
             self.scheduler.timeout_add(WORKTREE_LAUNCH_POLL_MS, self._check_worktree_launch)
 
     def _start_freshen(self, cwd: str) -> None:
@@ -2312,19 +2328,39 @@ class Session:
         positive harmless — a screen that merely quotes the error while an
         agent is up (its own scrollback discussing this very code, say) is
         never typed into.
+
+        While the watch runs the shell is this launch's, whoever shows it:
+        the host ends no shell alone under it
+        (`SessionRecord.close_if_orphan_shell`). So every end of the watch
+        tells the host, which asks that question then: the CLI is starting
+        again (`cli_restarting`, by the relaunch), or the watch is over
+        (`launch_watch_over`). A CLI that was up and left with no refusal on
+        the screen (a crash, a quit, a bad login) has nothing to retry, and
+        ends the watch as soon as two looks in a row miss it.
         """
         if not self.host.alive() or not self.worktree_launch:
             return GLib.SOURCE_REMOVE
         self.worktree_launch_ticks += 1
         if self.worktree_launch_ticks > WORKTREE_LAUNCH_POLL_TICKS:
-            self.worktree_launch = False  # long since up; nothing failed
-            return GLib.SOURCE_REMOVE
-        if not self.provider.worktree_launch_failed(self.visible_screen_text()):
-            return GLib.SOURCE_CONTINUE
+            # Long since up; nothing failed.
+            return self._end_worktree_watch(cli_left=False)
         if self.agent_is_running():
+            self._worktree_cli_missed = 0
             return GLib.SOURCE_CONTINUE
+        if self.provider.worktree_launch_failed(self.visible_screen_text()):
+            self.worktree_launch = False
+            self.relaunch_without_worktree()
+            return GLib.SOURCE_REMOVE
+        if self._worktree_cli_missed is None:
+            return GLib.SOURCE_CONTINUE  # not up yet: the shell may still run its rc
+        self._worktree_cli_missed += 1
+        if self._worktree_cli_missed < WORKTREE_LAUNCH_GONE_TICKS:
+            return GLib.SOURCE_CONTINUE
+        return self._end_worktree_watch(cli_left=True)
+
+    def _end_worktree_watch(self, cli_left: bool) -> bool:
         self.worktree_launch = False
-        self.relaunch_without_worktree()
+        self.host.launch_watch_over(cli_left)
         return GLib.SOURCE_REMOVE
 
     def relaunch_without_worktree(self) -> None:
@@ -2335,6 +2371,7 @@ class Session:
         A sandboxed launch that was narrowed to the worktree gets a box
         built again first: the one it has holds the checkout read-only,
         which is no place to start a session in."""
+        self.host.cli_restarting()
         narrowed = self._drop_reserved_worktree()
         self.shells_follow_armed = False  # no worktree to follow into
         if narrowed and self.options is not None and self.options.sandbox:
@@ -2361,6 +2398,7 @@ class Session:
         if not self.host.alive():
             return GLib.SOURCE_REMOVE
         if rebuild:
+            self.host.cli_restarting()  # from now: unmounting the old box took its time
             self.options = self._sandbox_options(self.cwd or str(Path.home()), fresh=True)
             self.host.sandbox_changed()
         command = self.provider.new_command(self.options)

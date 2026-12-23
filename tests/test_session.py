@@ -241,6 +241,7 @@ class FakeHost:
         self.forks: list[str] = []
         self.cwds: list = []
         self.inputs: list[str] = []  # what write_text announced, in order
+        self.launches: list[str] = []  # how a watched launch went on, in order
         self.agent_running_recorded = True  # the host's last recorded reading
 
     def alive(self):
@@ -292,6 +293,12 @@ class FakeHost:
 
     def input_sent(self, text):
         self.inputs.append(text)
+
+    def cli_restarting(self):
+        self.launches.append("restarting")
+
+    def launch_watch_over(self, cli_left):
+        self.launches.append("left" if cli_left else "over")
 
     def painted(self) -> list[str]:
         return [e[1] for e in self.events if e[0] == "paint"]
@@ -1354,6 +1361,69 @@ def test_a_failed_worktree_launch_is_retyped_without_it(launch, tmp_path, agent)
     assert not session.options.worktree
     assert not session.worktree_launch
     assert any("couldn't create a worktree" in line for line in host.painted())
+    assert host.launches == ["restarting"]  # the shell is starting a CLI again
+
+
+def _watched(launch, tmp_path):
+    """A `-w` launch, typed and watched."""
+    from collins.providers import SessionOptions
+
+    session, term, host, clock = launch(options=SessionOptions(worktree=True))
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    clock.advance(0)  # the default branch fetched first
+    assert term.writes == ["claude -w\n"] and session.worktree_launch
+    return session, term, host, clock
+
+
+def test_a_worktree_launch_whose_cli_leaves_for_another_reason_is_watched_no_longer(
+    launch, tmp_path, agent
+):
+    """A crash, a quit, a bad login: no refusal to retry, so the watch says
+    the CLI has left and ends, long before its budget."""
+    session, term, host, clock = _watched(launch, tmp_path)
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)  # seen running
+    agent["running"] = False
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+    assert session.worktree_launch and host.launches == []  # one look is no verdict
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+    assert not session.worktree_launch and host.launches == ["left"]
+    assert term.writes == ["claude -w\n"]  # nothing retyped
+
+
+def test_a_cli_missed_by_one_look_is_still_watched(launch, tmp_path, agent):
+    session, _term, host, clock = _watched(launch, tmp_path)
+    for running in (True, False, True, False):
+        agent["running"] = running
+        clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+    assert session.worktree_launch and host.launches == []
+
+
+def test_a_cli_not_up_yet_has_not_left(launch, tmp_path, agent):
+    """The shell still runs its rc: nothing has been seen running, so
+    nothing has gone, and the watch keeps its whole budget."""
+    agent["running"] = False
+    session, _term, host, clock = _watched(launch, tmp_path)
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS * session_mod.WORKTREE_LAUNCH_POLL_TICKS)
+    assert session.worktree_launch and host.launches == []
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+    assert not session.worktree_launch and host.launches == ["over"]
+
+
+def test_a_sandboxed_fallback_says_it_restarts_again_when_it_types(launch, tmp_path, agent):
+    """Between the refusal and the retry the box is unmounted and built
+    again: the startup starts over when the command is typed."""
+    from collins.providers import SessionOptions
+
+    box_host = FakeSandboxHost(tmp_path)
+    session, term, host, clock = launch(
+        options=SessionOptions(sandbox=True), sandbox_host=lambda: box_host
+    )
+    session.reserved_worktree = str(tmp_path / "wt")
+    session.relaunch_without_worktree()
+    assert host.launches == ["restarting"] and term.writes == []
+    clock.advance(0)
+    assert host.launches == ["restarting", "restarting"] and term.writes
 
 
 def test_an_error_quoted_by_a_running_agent_is_never_typed_over(launch, tmp_path):
@@ -1367,6 +1437,7 @@ def test_an_error_quoted_by_a_running_agent_is_never_typed_over(launch, tmp_path
     clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS * (session_mod.WORKTREE_LAUNCH_POLL_TICKS + 2))
     assert term.writes == ["claude -w\n"]
     assert not session.worktree_launch  # the watch ran out: the launch worked
+    assert host.launches == ["over"]
 
 
 def test_a_worktree_launch_fetches_the_default_branch_before_it_types(

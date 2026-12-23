@@ -413,7 +413,24 @@ is never closed for "no CLI" inside `hosting.ORPHAN_HOLD_S` (30 s) of its
 guards (nobody shows it, CLI not running, not closing, not exited), an
 attach in the meantime cancels it, and a CLI seen running and then gone
 closes at once. A pty whose master is already gone (`pty.master < 0`) is
-not forced twice. The one window left: an attach aimed at a pty being
+not forced twice.
+**A refused worktree is typed again in the same shell**, so "the CLI has
+gone" is no orphan there, and a `start_session` sibling has nobody attached
+to save it. While `Session.worktree_launch` is on (`_check_worktree_launch`,
+every 500 ms for up to 15 s) nothing is closed, and nothing is scheduled
+either: every end of the watch tells the host, which asks again.
+`cli_restarting` (from `relaunch_without_worktree`, and once more when a
+sandboxed launch, its old box unmounted, comes to type) begins the startup
+hold afresh with its re-check scheduled, so a retry that fails too, or has
+no `claude` to type, still ends; `launch_watch_over(cli_left)` asks at
+once. `cli_left` is a CLI the watch saw up and then missed in two looks in
+a row with no refusal on the screen (a crash, a bad login), which ends the
+watch early: `start_session` answers "exited on launch" from it, where a
+watch run to its end would let the 12 s deadline say "still running". A new
+way for the watch to end, or a new flow that types a CLI into a shell one
+has left, has to tell the host too. *Restart to apply* does not: detached
+between the CLI's exit and the resume, its shell is closed and the row
+stays resumable. The one window left: an attach aimed at a pty being
 closed this way is refused and falls back to a resume. The tab's `destroy` also detaches (no longer `release_pty`): a
 window that closes for real leaves its sessions running. **Opening a
 running session attaches** (D31): `open_session` asks `store.pty_for(id)`

@@ -2049,6 +2049,172 @@ def test_an_attach_inside_the_hold_cancels_the_recheck(tmp_path, monkeypatch):
         pump(0.3)
 
 
+def _refused_rig(tmp_path, monkeypatch, refusal, retry="sleep 300", hold_s=600.0):
+    """A `-w` launch nobody shows, as `start_session` leaves its sibling:
+    the staged CLI runs *refusal* when it is asked for a worktree and
+    *retry* when it is not. The watch looks every 50 ms (its budget as many
+    looks as ever), so its shortest real wait is a tenth of a second."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod, "freshen", lambda cwd: ("fetched", "origin/main"))
+    monkeypatch.setattr(session_mod, "WORKTREE_LAUNCH_POLL_MS", 50)
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=hold_s)
+    stage_cli(f'case " $* " in *" -w "*) {refusal};; esac\n{retry}')
+    (tmp_path / ".git").mkdir()
+    pty = spawn_agent(client, tmp_path, worktree=True)["pty"]
+    assert core.sessions[pty].session.worktree_launch
+    return srv, core, client, pty
+
+
+def _tick(core, pty):
+    """The /proc poll's tick, by hand: no tracker here. True once the pty is gone."""
+    record = core.sessions.get(pty)
+    if record is not None:
+        record.refresh_process_facts()
+    return pty not in core.ptys.ptys
+
+
+REFUSAL = "echo 'Error creating worktree: not trusted'; exit 1"
+
+
+def test_a_refused_worktree_nobody_shows_is_retried(tmp_path, monkeypatch):
+    """`start_session` with a worktree the CLI won't cut, no client on the
+    sibling: the CLI is seen running, refuses and leaves, and the shell
+    alone is not an orphan but the retry's shell. It was ended before the
+    retry could be typed, and the caller told "The session exited on
+    launch"."""
+    srv, core, _client, pty = _refused_rig(tmp_path, monkeypatch, f"sleep 0.6; {REFUSAL}")
+    try:
+        record = core.sessions[pty]
+        assert pump(5, lambda: _tick(core, pty) or record.cli_ever_ran)
+        assert record.session.worktree_launch  # seen running before it refused
+        assert pump(5, lambda: _tick(core, pty) or not record.session.worktree_launch)
+        assert pty in core.ptys.ptys, "the shell was ended before the retry"
+        assert pump(5, lambda: _tick(core, pty) or record.session.agent_is_running())
+        assert pty in core.ptys.ptys and not record.session.options.worktree
+        assert not record.pty().attachments
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_the_gap_between_the_refusal_and_the_retry_is_a_startup(tmp_path, monkeypatch):
+    """The retry is decided, the flag is off, and the CLI is not up yet (a
+    sandboxed one's box is being built again): a poll, a detach or a due
+    re-check in that gap finds a shell starting a CLI, not one a CLI left."""
+    from collins.service import session as session_mod
+
+    waiting = []
+    monkeypatch.setattr(
+        session_mod.Session, "_type_without_worktree", lambda self, rebuild: waiting.append(self)
+    )
+    srv, core, client, pty = _refused_rig(tmp_path, monkeypatch, f"sleep 0.6; {REFUSAL}")
+    try:
+        record = core.sessions[pty]
+        record.spawned_at -= 3600  # a first launch that outlived its own hold
+        assert pump(5, lambda: _tick(core, pty) or bool(waiting))
+        assert waiting and not record.session.worktree_launch
+        assert record.close_if_orphan_shell("a late word") is False
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        client.request({"t": "detach", "pty": pty})
+        pump(0.3, lambda: _tick(core, pty))
+        assert pty in core.ptys.ptys, "the shell was ended in the gap"
+        assert record._orphan_recheck is not None  # asked again at the hold's end
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("retry", ["sleep 0.4; exit 1", "exit 1", None])
+def test_a_retry_that_fails_too_is_closed_in_the_end(tmp_path, monkeypatch, retry):
+    """The retry's CLI is seen and leaves; leaves before anything saw it;
+    or is not there to be typed at all. Nobody shows the shell, so nothing
+    but the relaunch's own re-check would ever ask about the last two."""
+    srv, core, _client, pty = _refused_rig(
+        tmp_path, monkeypatch, f"sleep 0.6; {REFUSAL}", retry or "exit 1", hold_s=1.5
+    )
+    try:
+        record = core.sessions[pty]
+        if retry is None:
+            monkeypatch.setattr(record.session.provider, "new_command", lambda options=None: None)
+        assert pump(5, lambda: _tick(core, pty) or not record.session.worktree_launch)
+        assert pty in core.ptys.ptys
+        # No tick from here: what closes it must not need one.
+        assert pump(6, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_cli_that_crashes_in_its_worktree_launch_is_closed(tmp_path, monkeypatch, seen):
+    """No refusal, so nothing to retry: the watch says the CLI has left,
+    and the shell goes at once, hold or no hold, whether or not anything
+    but the watch (a /proc poll, a settle) ever saw that CLI."""
+    srv, core, _client, pty = _refused_rig(
+        tmp_path, monkeypatch, "sleep 0.6; echo 'Invalid API key'; exit 1"
+    )
+    try:
+        if not seen:
+            monkeypatch.setattr(core, "cli_changed", lambda record, running: None)
+        assert pump(5, lambda: _tick(core, pty)), "the shell alone was kept"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_a_worktree_launch_whose_cli_nothing_saw_is_closed_in_the_end(tmp_path, monkeypatch):
+    """A CLI gone before a look or a poll could catch it is no change to
+    hear of, and nobody is attached to detach: the watch's end asks."""
+    srv, core, _client, pty = _refused_rig(tmp_path, monkeypatch, "exit 1", hold_s=1.0)
+    try:
+        monkeypatch.setattr(core, "cli_changed", lambda record, running: None)  # nothing saw it
+        assert pump(6, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_an_attach_after_the_refusal_keeps_the_shell(tmp_path, monkeypatch):
+    """A window shows the retry's shell: its re-check is off, and a retry
+    that failed too is a tab at a shell prompt, the person's to read."""
+    srv, core, client, pty = _refused_rig(
+        tmp_path, monkeypatch, f"sleep 0.6; {REFUSAL}", "exit 1", hold_s=1.5
+    )
+    try:
+        record = core.sessions[pty]
+        assert pump(5, lambda: _tick(core, pty) or not record.session.worktree_launch)
+        assert record._orphan_recheck is not None
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        assert record._orphan_recheck is None
+        pump(2.2, lambda: _tick(core, pty))  # past where the hold would have ended
+        assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_a_close_during_a_worktree_launch_is_the_close_flows(tmp_path, monkeypatch):
+    """The watch's end asks about the shell, and a close flow still owns
+    it; a pty already gone is not asked about at all."""
+    srv, core, _client, pty = _refused_rig(tmp_path, monkeypatch, "sleep 0.6; exit 1")
+    try:
+        record = core.sessions[pty]
+        assert pump(5, lambda: _tick(core, pty) or record.cli_ever_ran)
+        record.session.closing = True
+        assert pump(5, lambda: _tick(core, pty) or not record.session.worktree_launch)
+        assert pty in core.ptys.ptys
+        record.session.closing = False
+        core.ptys.close(pty)
+        assert pump(5, lambda: pty not in core.ptys.ptys)
+        record.cli_restarting()
+        record.launch_watch_over(True)
+        assert record._orphan_recheck is None
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
 def test_a_shown_shell_and_a_closing_one_are_left_alone(server, tmp_path):
     """The rule's edges: a shell alone a client still shows stays (a tab
     at the shell prompt), and a pty mid-close is the close flow's."""
@@ -3378,6 +3544,29 @@ def test_start_session_with_no_client_reports_a_session_that_exited(server, tmp_
     assert pump(3, lambda: answer.resolved)
     ok, text = answer.result()
     assert not ok and text.startswith("The session exited on launch")
+
+
+def test_start_session_reports_a_worktree_launch_that_crashed(server, tmp_path, monkeypatch):
+    """A CLI that dies in its `-w` launch without refusing the worktree is
+    told as an exit, well before the deadline's "still running"."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(session_mod, "freshen", lambda cwd: ("fetched", "origin/main"))
+    monkeypatch.setattr(session_mod, "WORKTREE_LAUNCH_POLL_MS", 50)
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    rig = _starter_rig(server, client, tmp_path, monkeypatch)
+    monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: False)
+    (rig.work / ".git").mkdir()
+    stage_cli("sleep 0.6; echo 'Invalid API key'; exit 1")
+    answer = rig.tools.dispatch(
+        1, "start_session", {"prompt": "go", "cwd": str(rig.work), "worktree": True}
+    )
+    assert _sibling(server, rig).session.worktree_launch
+    assert pump(8, lambda: answer.resolved)
+    ok, text = answer.result()
+    assert not ok and text.startswith("The session exited on launch"), text
 
 
 def test_start_session_with_no_client_gives_up_on_an_id_and_keeps_the_session(

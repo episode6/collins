@@ -273,7 +273,8 @@ class SessionRecord:
         # Whether the CLI has ever been seen owning the terminal
         # (`ServiceCore.cli_changed(True)`), and when the shell was spawned:
         # a pty whose CLI never ran is held for ORPHAN_HOLD_S before it can
-        # be closed as a shell alone (`close_if_orphan_shell`).
+        # be closed as a shell alone (`close_if_orphan_shell`). Both start
+        # over when the session starts its CLI again (`cli_restarting`).
         self.cli_ever_ran = False
         self.spawned_at = time.monotonic()
         self._orphan_recheck: int | None = None  # the hold's one re-check, while scheduled
@@ -861,7 +862,11 @@ class SessionRecord:
         tab was detached. No running row stands for it, nothing attaches to
         it, and only a resume of the same session would ever close it: it
         is closed here instead (PR 605's verification). Not while a close
-        flow owns the pty (`closing`: the poll ends the shell itself).
+        flow owns the pty (`closing`: the poll ends the shell itself), nor
+        while a worktree launch is watched (`worktree_launch`: a CLI that
+        refuses the worktree leaves, and the same shell is typed the launch
+        without it). Every end of that watch asks again (`cli_restarting`,
+        `launch_watch_over`), so nothing is scheduled for it here.
 
         A pty whose CLI has never been seen running (`cli_ever_ran`) is held
         for ORPHAN_HOLD_S from its spawn: the shell is still running its rc
@@ -875,7 +880,7 @@ class SessionRecord:
             return False
         if pty.master < 0:
             return False  # already closing (the master is gone): no second force
-        if self.session.has_running_command():
+        if self.session.has_running_command() or self.session.worktree_launch:
             return False
         if not self.cli_ever_ran:
             left = ORPHAN_HOLD_S - (time.monotonic() - self.spawned_at)
@@ -886,6 +891,25 @@ class SessionRecord:
         log.info("session %s: a shell alone with no client, %s: the pty is ended", self.handle, why)
         self.core.force_close(pty.id)
         return True
+
+    def cli_restarting(self) -> None:
+        """The session is about to start its CLI again in this shell
+        (`Session.relaunch_without_worktree`): the startup hold begins
+        afresh. Its re-check is scheduled here and not left to a detach:
+        with nobody attached none will come, and a CLI that dies too fast
+        to be seen running is no change `cli_changed` would hear of."""
+        self.cli_ever_ran = False
+        self.spawned_at = time.monotonic()
+        if self.pty() is not None:
+            self._schedule_orphan_recheck(ORPHAN_HOLD_S, "the CLI was started again")
+
+    def launch_watch_over(self, cli_left: bool) -> None:
+        """The watch that kept a shell alone from being ended is over: asked
+        now, for what went unasked under it. A CLI the watch saw leave ran,
+        whether or not a poll here caught it."""
+        if cli_left:
+            self.cli_ever_ran = True
+        self.close_if_orphan_shell("its worktree launch is over")
 
     def _schedule_orphan_recheck(self, delay_s: float, why: str) -> None:
         if self._orphan_recheck is not None:
