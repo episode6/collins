@@ -13,7 +13,8 @@ switch once it was sent or cleared:
   one and left as it was;
 - the composer of a session with no id yet;
 - the prompt of a new chat, until the CLI has taken it: the tab goes by itself
-  then. When the CLI never starts the prompt is back in the tab's composer;
+  then. When the CLI never starts the prompt is back in the tab's composer,
+  and a tab that closes with it leaves it as a new chat's draft;
 - a docked composer, whose text comes back in its box.
 
 A real App on a real `collins-service`, a stand-in `claude` (slow to start, or
@@ -26,6 +27,7 @@ failing to, when told) and a stand-in `gh` that posts nothing.
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -396,6 +398,42 @@ def steps():
           (shown(win), tab.capture_composer_draft()))
     check("...and says so, once", TOASTS == [unsent.format("repo")], TOASTS)
     os.remove(f"{E2E}/bin/broken")
+    drafts = set(win.state.get_new_chat_drafts())
+
+    def new_draft() -> tuple:
+        found = {k: v for k, v in win.state.get_new_chat_drafts().items() if k not in drafts}
+        return next(iter(found.items())) if len(found) == 1 else (None, found)
+
+    TOASTS.clear()
+    win.tab_view.close_page(win.tab_view.get_page(tab))
+    yield from until(lambda: tab not in tabs(win))
+    draft_id, draft = new_draft()
+    kept_words = "Your unsent prompt was kept as a draft"
+    check("closed by hand, its prompt is kept as a draft",
+          draft_id is not None and draft.get("text") == "a prompt with no taker" and draft.get("cwd") == REPO
+          and TOASTS == [kept_words], (draft, TOASTS))
+    drafts.add(draft_id)
+
+    # -- and one whose shell ends first --
+    with open(f"{E2E}/bin/slow", "w"):
+        pass
+    tab = yield from new_chat("a prompt cut off")
+    TOASTS.clear()
+    child = apilink.current().call({"t": "pty.info", "pty": tab.pty_id})["child_pid"]
+    check("...which is still waited for", tab.prompt_owed())
+    os.kill(child, signal.SIGKILL)
+    yield from until(lambda: tab not in tabs(win))
+    yield 300
+    draft_id, draft = new_draft()
+    check("a shell that ends with the prompt untyped leaves it as a draft",
+          draft_id is not None and draft.get("text") == "a prompt cut off" and draft.get("cwd") == REPO
+          and draft_id in win.sidebar.row_order() and TOASTS == [kept_words], (draft, TOASTS))
+    win._open_new_chat_draft(draft_id)
+    yield from until(lambda: tabs(win) and win.tab_view.get_selected_page().get_child().is_new_chat)
+    tab = win.tab_view.get_selected_page().get_child()
+    check("...whose row opens it on a new-chat screen", tab.is_new_chat and tab.new_chat_text() == "a prompt cut off")
+    os.remove(f"{E2E}/bin/slow")
+    yield from go(B)
     check("the sessions switched away from all run", runs(pty_a) and runs(pty), store.agent_ptys())
 
 

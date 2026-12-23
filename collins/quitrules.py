@@ -29,6 +29,10 @@ this computer's access lent to its session, or text a person has not sent
 that is kept nowhere else (`TerminalTab.unsent_text`). *unstarted* is no input
 there: a thread whose first prompt was just sent reads as unstarted until
 its transcript appears, and must not be ended by a click on another row.
+*untouched* is (`TerminalTab.untouched`): a new session this tab started and
+nobody sent anything to closes, instead of leaving a CLI at an empty box and
+a "New session" row for each one opened and left. Anything less certain
+detaches.
 """
 
 from __future__ import annotations
@@ -66,6 +70,7 @@ def switch_fate(
     panel_busy: bool,
     lending: bool,
     unsent: bool,
+    untouched: bool,
 ) -> str:
     """What selecting another tab does with this one: `KEEP`, `DETACH` or
     `CLOSE`. *terminal*: a session's tab (a replay is none). *settling*: a
@@ -73,14 +78,15 @@ def switch_fate(
     prompt is not typed yet; it finishes by itself. *editor_dirty*,
     *panel_busy*, *lending* and *unsent* are what a detach would end. A tab
     whose facts have not landed yet has a pty and no `cli_exited`, and
-    detaches. A new-chat screen closes; its draft is saved by the close."""
+    detaches. A new-chat screen closes; its draft is saved by the close, and
+    so does an *untouched* thread, whose session ends as a quit would end it."""
     if settling:
         return KEEP
     if not terminal:
         return CLOSE
     if editor_dirty or panel_busy or lending or unsent:
         return KEEP
-    if new_chat or not has_pty or cli_exited:
+    if new_chat or not has_pty or cli_exited or untouched:
         return CLOSE
     return DETACH
 

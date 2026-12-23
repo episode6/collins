@@ -1979,6 +1979,11 @@ class TerminalTab(Gtk.Box):
         self._composer_revealer: Gtk.Revealer | None = None
         self._composer_page: ComposerPage | None = None  # set while docked
         self._prompt_owed = ""  # a new chat's first prompt, until it is typed
+        self._prompt_handle = ""  # ...and the session it was given to, by handle
+        self._lost_prompt = ""  # the stash a lost one left, until the id resolves
+        # This tab started a new session, with no prompt, and nothing yet says
+        # that somebody used it. One of the things `untouched` asks.
+        self._fresh_spawn = False
         self._composer_enter_sends = True
         self._composer_spell_click = True
         self._composer_font = ""
@@ -2563,6 +2568,7 @@ class TerminalTab(Gtk.Box):
         self._stage.set_visible_child_name("terminal")
         self._prompt_owed = prompt
         self._service_spawn(self._cwd, prompt=prompt)
+        self._prompt_handle = (self.session.handle or "") if prompt else ""
         if self.pty_id is None:
             self._settle_prompt(lost=True)  # refused: nobody will type it
         # Shells open right now, at a launch that will move into a worktree,
@@ -2580,14 +2586,29 @@ class TerminalTab(Gtk.Box):
 
     def _settle_prompt(self, lost: bool = False) -> None:
         """The wait for the prompt is over. *lost*: it was neither typed nor
-        handed back (a refused spawn, a shell that ended first), so it is
-        kept in the stash as the service would have kept it."""
-        prompt, self._prompt_owed = self._prompt_owed, ""
+        handed back (a refused spawn, a shell that ended first, a service
+        restarted before it was typed), so it goes to the stash as the
+        service would have sent it. A shell that ended closes its tab next,
+        and the window makes the stash a draft
+        (`MainWindow._keep_orphan_draft`)."""
+        prompt, self._prompt_owed, self._prompt_handle = self._prompt_owed, "", ""
         if not prompt:
             return
         if lost and not self._composer_stash:
             self._stash_draft(prompt)
+            self._lost_prompt = self._composer_stash
         self.emit("prompt-typed")
+
+    def _drop_stale_prompt(self) -> None:
+        """The session has an id, so a prompt reached it. With nothing sent
+        from this tab that was the one it took for lost, typed by the service
+        before it restarted, and the copy goes. It stays when the person sent
+        something here (another prompt, and this is the only copy), edited
+        it, or has it in a composer."""
+        lost, self._lost_prompt = self._lost_prompt, ""
+        if lost and self._composer_stash == lost and not (self.session.touched or self._view.touched):
+            self._composer_stash = ""
+            self.emit("draft-changed", "")
 
     def unsent_text(self) -> bool:
         """Whether this tab holds something a person wrote and has not sent
@@ -2603,6 +2624,24 @@ class TerminalTab(Gtk.Box):
             return True
         return (self.fork or not self.session_id) and quitrules.has_text(
             [self.capture_composer_draft()]
+        )
+
+    def untouched(self) -> bool:
+        """Whether this tab started a new session that nobody has used: no
+        prompt was handed over with it, nothing a person did went to its
+        terminal from here, no other client ever took it over, and it sits at
+        an empty box with nothing in the composer. A switch ends such a
+        session as a quit does (`MainWindow._make_room`). Any doubt is False:
+        the session is then left running, which costs a row and never
+        somebody's work."""
+        return (
+            self._fresh_spawn
+            and not self.session.touched
+            and not self._view.touched
+            and not self._view.lost_role
+            and self.session.unstarted_thread()
+            and not self.session.busy
+            and not quitrules.has_text([self.capture_composer_draft()])
         )
 
     def _note_new_chat_change(self) -> None:
@@ -2627,6 +2666,7 @@ class TerminalTab(Gtk.Box):
         session types. A refusal is painted where the spawn error goes."""
         view, session = self._view, self.session
         cols, rows = view.grid()
+        fresh = not (session.session_id or session.fork or session.continue_recent or prompt)
         request: dict = {"t": "spawn", "kind": "agent", "cols": cols, "rows": rows}
         request["cwd"] = cwd or str(Path.home())
         request["provider"] = session.provider.id
@@ -2662,6 +2702,7 @@ class TerminalTab(Gtk.Box):
             session.pty = int(reply["pty"])
             session.handle = str(reply.get("handle") or "")
             view.attach(session.pty)
+            self._fresh_spawn = fresh
             self._reach_start()
             self._land_where_the_service_says(request["cwd"], reply.get("cwd"))
             # The shells opened before the spawn (the new-chat screen's)
@@ -2799,8 +2840,17 @@ class TerminalTab(Gtk.Box):
         if event.get("pty") != self.session.pty:
             return
         changed = self.session.apply(event)
-        if "new_chat_prompt" in event and self.session.new_chat_prompt is None:
-            self._settle_prompt()
+        if "new_chat_prompt" in event:
+            # Judged by the session the prompt was given to: after a restart
+            # of the service the first event to say none waits comes from
+            # another one, and with the subscription, before `reattach`.
+            outcome = clientsession.prompt_outcome(
+                held=self.session.new_chat_prompt is not None,
+                handle_before=self._prompt_handle,
+                handle_now=self.session.handle,
+            )
+            if outcome != clientsession.PROMPT_OWED:
+                self._settle_prompt(lost=outcome == clientsession.PROMPT_LOST)
         if not changed:
             return
         if "handle" in changed:
@@ -2823,6 +2873,7 @@ class TerminalTab(Gtk.Box):
         if "finished" in changed:
             self.emit("run-finished")
         if "session_id" in changed and self.session.session_id:
+            self._drop_stale_prompt()
             self.emit("session-resolved", self.session.session_id)
         if "forked" in changed and self.session.forked:
             self.emit("fork-resolved", self.session.forked)
@@ -2931,6 +2982,7 @@ class TerminalTab(Gtk.Box):
         pty = self._view.pty
         if self._client.closed or pty is None or self._view.exited:
             return
+        self._fresh_spawn = False  # another client may have used it meanwhile
         self._client.claim(pty)
         try:
             self._view.attach(pty)
@@ -2938,7 +2990,9 @@ class TerminalTab(Gtk.Box):
         except RequestRefused as refusal:
             if _pty_unknown(refusal):
                 _log.info("pty %s is gone after the reconnect: %s", pty, refusal.msgid)
-                self._on_pty_exited(None)
+                # By the view, as the exit's own event goes: it is what
+                # `pty_id` reads to say this tab shows no pty any more.
+                self._view.on_event({"t": "pty-exited", "pty": pty})
             else:
                 # The link went again under the reattach: the pty stays
                 # claimed for the next `connected`.
@@ -4742,6 +4796,7 @@ class TerminalTab(Gtk.Box):
         return self._agent_is_running()
 
     def _on_drop(self, _target: Gtk.DropTarget, value, _x: float, _y: float) -> bool:
+        self._fresh_spawn = False  # its mention may be typed after an upload
         if isinstance(value, Gdk.Texture):
             return self._drop_texture(value)
         if isinstance(value, Gdk.FileList):
@@ -4999,6 +5054,7 @@ class TerminalTab(Gtk.Box):
         if self._foreign_paste_in_box():
             self.feed_message(_("Composer: the input box holds a paste Collins can't read"))
             return
+        self._fresh_spawn = False  # what is dropped on it may still be on its way
         composer = self._ensure_composer()
         composer.set_text("")
         self._restore_stashed_draft(composer)

@@ -780,7 +780,7 @@ class MainWindow(Adw.ApplicationWindow):
                     tab.release_pty()
             self._close_for_good()
             return False  # tabs drained (or the user insisted) — really close
-        self._last_active_session = self._active_restore_id() or ""
+        self._last_active_session = self.active_tab_entry() or ""
         busy = self._busy_tab_count()
         behavior = "detach" if self._quit_detach else self.state.get_setting("quit_with_running_sessions")
         if busy and not self._quit_requested and not self._quit_asking and behavior == "hide":
@@ -862,40 +862,46 @@ class MainWindow(Adw.ApplicationWindow):
         self.closed_for_good = True
 
     def active_tab_entry(self) -> str | None:
-        """The selected tab as `last_active_session` names it, "" for one that
-        nothing would bring back. None while the window quits: its tabs go
-        one by one, and the quit writes the one that was selected when it
+        """The selected tab as `last_active_session` names it: its
+        `open_tabs` entry, so that a reopen finds the one in the other, else
+        what else could bring it back (`_active_restore_id`: a draft, an
+        ended session), "" for nothing. None while the window quits: its tabs
+        go one by one, and the quit writes the one that was selected when it
         was asked for (_persist_last_session)."""
-        return None if self._quitting else self._active_restore_id() or ""
+        if self._quitting:
+            return None
+        page = self.tab_view.get_selected_page()
+        entry = self._tab_entry(page) if page is not None else None
+        return entry or self._active_restore_id() or ""
+
+    def _tab_entry(self, page: Adw.TabPage) -> str | None:
+        """*page* as an `open_tabs` entry: the session id of a tab showing a
+        live pty, ``pty:<id>`` for one whose session has not resolved (or a
+        fork, whose id is its origin's). None for a tab that is no open
+        session: a new-chat screen, no pty, a shell alone, an unstarted New
+        Thread, a replay, or a page mid-close (the person is ending it). A
+        spawn or attach whose CLI is still coming up is one
+        (`quitrules.records_as_open`)."""
+        tab = page.get_child()
+        if not isinstance(tab, TerminalTab):
+            return None
+        pty = tab.pty_id
+        if not quitrules.records_as_open(
+            has_pty=pty is not None,
+            cli_exited=tab.cli_exited(),
+            unstarted=tab.unstarted_thread(),
+            settling=self._page_settling(page),
+        ):
+            return None
+        if tab.session_id and not tab.fork:
+            return tab.session_id
+        return f"pty:{pty}"
 
     def open_tab_entries(self) -> list[str]:
-        """This window's tabs as `open_tabs` entries, in tab order: the
-        session id of a tab showing a live pty, ``pty:<id>`` for one whose
-        session has not resolved (or a fork, whose id is its origin's).
-        A new-chat screen, an ended session, a chat view and a page mid-close
-        (the person is ending it) have none."""
-        entries: list[str] = []
-        for i in range(self.tab_view.get_n_pages()):
-            page = self.tab_view.get_nth_page(i)
-            tab = page.get_child()
-            if not isinstance(tab, TerminalTab):
-                continue
-            pty = tab.pty_id
-            # No pty, a shell alone, an unstarted New Thread or a page
-            # mid-close: no session to reopen. A spawn or attach whose CLI
-            # is still coming up is one (quitrules.records_as_open).
-            if not quitrules.records_as_open(
-                has_pty=pty is not None,
-                cli_exited=tab.cli_exited(),
-                unstarted=tab.unstarted_thread(),
-                settling=self._page_settling(page),
-            ):
-                continue
-            if tab.session_id and not tab.fork:
-                entries.append(tab.session_id)
-            else:
-                entries.append(f"pty:{pty}")
-        return entries
+        """This window's tabs as `open_tabs` entries, in tab order
+        (`_tab_entry`)."""
+        pages = [self.tab_view.get_nth_page(i) for i in range(self.tab_view.get_n_pages())]
+        return [entry for entry in map(self._tab_entry, pages) if entry is not None]
 
     def _open_tabs_changed(self) -> None:
         """A tab opened, closed, detached, resolved or moved: the device's
@@ -977,10 +983,11 @@ class MainWindow(Adw.ApplicationWindow):
         return None
 
     def _persist_last_session(self, among_visible: bool = False) -> None:
-        """Remember the active tab's session when the last window closes, so
-        the next launch reopens it. A non-session active tab (fork, chat,
-        replay, unresolved new session) clears the memory instead — reopening
-        would restore a tab the user wasn't actually looking at.
+        """Remember the active tab when the last window closes, so the next
+        launch reopens it: `active_tab_entry`, as it was at the first close
+        request. A tab that nothing would bring back (a replay, a shell
+        alone, an empty new-chat screen) clears the memory instead —
+        reopening would restore a tab the user wasn't actually looking at.
 
         `among_visible` is the hide path's variant of the "another window
         remains" guard: a hide that leaves nothing on screen records this
@@ -2009,9 +2016,12 @@ class MainWindow(Adw.ApplicationWindow):
 
         A window shows one session, so one entry comes back: *active*, or
         the first. None does over a tab already here (a reconnect's, attached
-        again). The sessions of the others run on in the service."""
+        again; a new-chat screen being written on), except one whose session
+        is gone and that only waits for an answer about its unsaved files.
+        The sessions of the others run on in the service."""
         if self.SINGLE_SESSION_TAB:
-            if self.tab_view.get_n_pages():
+            pages = [self.tab_view.get_nth_page(i) for i in range(self.tab_view.get_n_pages())]
+            if not all(map(self._shows_dead_session, pages)):
                 return
             entries = [active] if active in entries else entries[:1]
         app = self.get_application()
@@ -2033,8 +2043,18 @@ class MainWindow(Adw.ApplicationWindow):
         self._reopen_active = active
         self._select_reopened(active)
 
+    @staticmethod
+    def _shows_dead_session(page: Adw.TabPage) -> bool:
+        """Whether *page* is a session's tab whose pty is gone."""
+        tab = page.get_child()
+        return isinstance(tab, TerminalTab) and not tab.is_new_chat and tab.pty_id is None
+
     def _select_reopened(self, active: str | None) -> None:
-        page = self._page_for(active) if active else None
+        pty = uistate.open_tab_pty(active) if active else None
+        if pty is not None:
+            page = self._page_for_pty(pty)
+        else:
+            page = self._page_for(active) if active else None
         if page is not None:
             self.tab_view.set_selected_page(page)
 
@@ -2121,6 +2141,13 @@ class MainWindow(Adw.ApplicationWindow):
             # The active tab was a new-chat screen with a kept draft: back
             # onto the screen, then, text and all (see _open_new_chat_draft).
             self._open_new_chat_draft(str(session_id))
+            return
+        pty = uistate.open_tab_pty(session_id)
+        if pty is not None:
+            # A session with no id of its own (unresolved, or a fork): shown
+            # again while the service runs it; there is nothing to resume.
+            if self.store.pty_running(pty) and not self._pty_shown_on_device(pty):
+                self.open_running_pty(pty)
             return
         session = self.store.get_session(session_id)
         if session is not None:
@@ -2891,6 +2918,35 @@ class MainWindow(Adw.ApplicationWindow):
             self.state.remove_new_chat_draft(draft_id)
             panelhistory.delete(draft_id)
         self._refresh_draft_rows()
+
+    def _keep_orphan_draft(self, tab: TerminalTab) -> None:
+        """Text a closing tab holds for a session that has no id to file it
+        under (`_save_composer_draft`: an unresolved session, a fork) is kept
+        as a new chat's draft, with what the tab launched with: a first
+        prompt whose shell ended before it was typed, or a composer's text
+        in a tab closed by hand."""
+        if tab.is_new_chat or not (tab.fork or not tab.session_id):
+            return
+        text = tab.capture_composer_draft()
+        if not tab.start_cwd or not quitrules.has_text([text]):
+            return
+        options = tab.session.options
+        self.state.set_new_chat_draft(
+            newchat.new_draft_id(),
+            newchat.draft_record(
+                cwd=tab.start_cwd,
+                provider=tab.provider.id,
+                text=text,
+                worktree=options.worktree if options else None,
+                layout=None,
+                created=time.time(),
+                model=options.model if options else "",
+                effort=options.effort if options else "",
+                sandbox=options.sandbox if options else None,
+            ),
+        )
+        self._refresh_draft_rows()
+        self.show_toast(_("Your unsent prompt was kept as a draft"))
 
     def _on_new_chat_send(
         self,
@@ -5949,6 +6005,7 @@ class MainWindow(Adw.ApplicationWindow):
                 panel_busy=panel_busy,
                 lending=lending,
                 unsent=unsent,
+                untouched=terminal and tab.untouched(),
             )
             if fate == quitrules.KEEP:
                 if editor_dirty:
@@ -6151,6 +6208,8 @@ class MainWindow(Adw.ApplicationWindow):
             # sidebar's trash button, leaves nothing behind.
             self._save_new_chat_draft(tab, page)
             self._discarding_drafts.discard(page)
+            if not detaching:
+                self._keep_orphan_draft(tab)
         self._remove_placeholder(page)
         self._local_titles.discard(page)
         if isinstance(tab, TerminalTab):

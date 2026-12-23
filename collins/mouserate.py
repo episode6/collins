@@ -40,6 +40,26 @@ def is_plain_motion(code: int) -> bool:
     )
 
 
+# What a terminal says on its own account: where the focus went, and an SGR
+# report (read by `is_passive` with `is_plain_motion`).
+_REPORT_RE = re.compile(rb"\x1b\[(?:[IO]|<(\d{1,5});\d{1,5};\d{1,5}M)")
+
+
+def is_passive(data: bytes) -> bool:
+    """Whether an input frame holds nothing a person did in the terminal: the
+    whole of it is focus reports and motion with no button held. The CLI turns
+    both on by itself, and a click elsewhere in the window sends one. A key, a
+    paste, a press, a release, a drag, the wheel, the older mouse forms, a
+    report cut short and anything not recognised are all something."""
+    pos = 0
+    while pos < len(data):
+        match = _REPORT_RE.match(data, pos)
+        if match is None or (match.group(1) is not None and not is_plain_motion(int(match.group(1)))):
+            return False
+        pos = match.end()
+    return True
+
+
 class MotionCoalescer:
     """Feed it every commit, get back what to send now; `flush()` what it
     is holding. A pending plain-motion report is held until the caller's

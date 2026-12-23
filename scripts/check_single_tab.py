@@ -19,7 +19,12 @@ A real App on a real `collins-service`, with two sessions of a stand-in
 - the open tab and the selected one are on disk right after a switch;
 - sessions opened back to back, before any of their facts can land, are all
   detached and never ended;
-- a tab handed to another window puts that window's tab away.
+- a tab handed to another window puts that window's tab away;
+- a new session nobody used ends with the switch, though its CLI has the
+  terminal report focus and pointer motion by itself. One that was used in any
+  way, is still starting, or is shown by an attach runs on;
+- a fork in front, which has no session id of its own, is what a reopen
+  brings back, not the tab kept beside it.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_single_tab.py
@@ -70,10 +75,11 @@ for minute, sid in enumerate((A, B)):
                              "timestamp": f"2026-12-01T10:0{minute}:00.000Z",
                              "message": {"role": "user", "content": f"session {minute}"}}) + "\n")
 
-# The stand-in: the CLI's box, a transcript for a session that has none, and
-# Ctrl+C to leave by.
+# The stand-in: the CLI's box and what is typed into it, a transcript once a
+# session that has none is sent a prompt, and Ctrl+C to leave by. As the real
+# one in fullscreen it asks for focus reports and every pointer motion.
 _SHIM = r"""#!/usr/bin/env python3
-import json, os, sys, time, tty, uuid
+import json, os, re, sys, time, tty, uuid
 if sys.argv[1:2] == ["agents"]:
     print("[]")
     sys.exit(0)
@@ -81,19 +87,28 @@ if "-p" in sys.argv or "--version" in sys.argv:
     sys.exit(0)
 cwd = os.getcwd()
 folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum() else "-" for c in cwd))
-if "--resume" not in sys.argv:
-    sid = str(uuid.uuid4())
-    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
-    with open(os.path.join(folder, sid + ".jsonl"), "w") as fh:
-        fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,
-                             "message": {"role": "user", "content": "a new session"}}) + "\n")
+unsaved = "--resume" not in sys.argv
+text = ""
 tty.setraw(0)
-sys.stdout.write("\r\x1b[K\u276f\u00a0")
-sys.stdout.flush()
+sys.stdout.write("\x1b[?1004h\x1b[?1003h\x1b[?1006h")
 while True:
+    sys.stdout.write("\r\x1b[K\u276f\u00a0" + text)
+    sys.stdout.flush()
     chunk = os.read(0, 4096)
     if not chunk or b"\x03" in chunk:
         break
+    chunk = re.sub(rb"\x1b\[(?:[IO]|<[0-9;]*[Mm]|20[01]~)", b"", chunk)
+    for char in chunk.decode("utf-8", "replace"):
+        if char == "\x7f":
+            text = text[:-1]
+        elif char != "\r":
+            text += char
+        elif unsaved:
+            unsaved, text, sid = False, "", str(uuid.uuid4())
+            now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+            with open(os.path.join(folder, sid + ".jsonl"), "w") as fh:
+                fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,
+                                     "message": {"role": "user", "content": "a new session"}}) + "\n")
 """
 with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
     fh.write(_SHIM)
@@ -133,7 +148,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
-from gi.repository import GLib  # noqa: E402
+from gi.repository import Gdk, Gio, GLib  # noqa: E402
 
 from collins import apilink, i18n, newchat, trust  # noqa: E402
 from collins.app import App  # noqa: E402
@@ -342,6 +357,184 @@ def steps():
     yield from until(lambda: shown(other) == [B])
     check("a tab handed to a window puts that window's away",
           shown(other) == [B] and shown(win) == [] and runs(pty_a) and runs(pty_b), (shown(win), shown(other)))
+
+    # -- a new session nobody used --
+    def new_session(ready: bool = True):
+        """A new chat's *Empty Session*; its tab, at its empty box unless
+        *ready* is off."""
+        win._launch_new_session(REPO, win._default_provider(), None, False)
+        yield from until(lambda: win.tab_view.get_selected_page().get_child().is_new_chat)
+        tab = win.tab_view.get_selected_page().get_child()
+        tab._new_chat.composer.emit("send-requested", "")
+        yield from until(lambda: tab.pty_id is not None)
+        if ready:
+            yield from until(tab.unstarted_thread)
+        return tab
+
+    def after_a_switch(tab):
+        """A is opened over *tab*; whether its session runs on, and whether
+        the sidebar has a "New session" row for it."""
+        pty = tab.pty_id
+        yield from go(A)
+        yield 300
+        return pty in store.agent_ptys() and runs(pty), f"pty:{pty}" in win.sidebar._unshown_ptys()
+
+    gone, runs_on = (False, False), (True, True)
+
+    win.present()
+    yield from go(A)
+    tab = yield from new_session()
+    sent: list[bytes] = []
+    send_input = tab._client.send_input
+    tab._client.send_input = lambda pty, data: (sent.append(data), send_input(pty, data))[1]
+    tab.grab_terminal_focus()
+    yield from until(lambda: b"\x1b[I" in sent, 3)
+    tab.terminal.emit("commit", "\x1b[<35;10;5M", 11)  # what VTE says of a pointer that moves over it
+    yield 100
+    win.sidebar.child_focus(0)
+    yield from until(lambda: b"\x1b[O" in sent, 3)
+    check("the terminal reported a motion and its focus going, by itself",
+          b"\x1b[<35;10;5M" in sent and b"\x1b[O" in sent, sent)
+    check("...which is nobody using the session", tab.untouched(), (tab.unstarted_thread(), tab._view.touched))
+    TOASTS.clear()
+    ran = yield from after_a_switch(tab)
+    check("a switch ends a new session nobody used", ran == gone and shown(win) == [A] and TOASTS == [],
+          (ran, shown(win), TOASTS))
+
+    tab = win.start_background_session(REPO)
+    win.tab_view.set_selected_page(win.tab_view.get_page(tab))
+    yield from until(tab.unstarted_thread)
+    ran = yield from after_a_switch(tab)
+    check("...one started with no new-chat screen too", ran == gone, ran)
+
+    def types(tab, text: str) -> None:
+        tab.terminal.emit("commit", text, len(text))  # as VTE says a key
+
+    def deletes_it_again(tab) -> None:
+        types(tab, "x")
+        types(tab, "\x7f")
+
+    def drops_a_file(tab) -> None:
+        tab._on_drop(None, Gdk.FileList.new_from_array([Gio.File.new_for_path(NOTES)]), 0, 0)
+
+    def drops_one_still_uploading(tab) -> None:
+        # A remote window's, before the service has the file.
+        from collins import remoteuploads
+        local, upload = remoteuploads.is_local, remoteuploads.upload_files
+        remoteuploads.is_local, remoteuploads.upload_files = lambda: False, lambda *_a, **_k: None
+        try:
+            drops_a_file(tab)
+        finally:
+            remoteuploads.is_local, remoteuploads.upload_files = local, upload
+
+    def opens_the_composer(tab):
+        tab.open_composer()
+        yield from until(tab.composer_open)
+        tab.close_composer()
+        yield from until(lambda: not tab.composer_open())
+
+    kept: list[int] = []
+    for what, use in (
+        ("a key typed into it", lambda tab: types(tab, "x")),
+        ("a key typed and deleted again", deletes_it_again),
+        ("a paste", lambda tab: types(tab, "\x1b[200~some words\x1b[201~")),
+        ("a click in it", lambda tab: types(tab, "\x1b[<0;10;5M")),
+        ("a file dropped on it", drops_a_file),
+        ("a file dropped on it, still on its way", drops_one_still_uploading),
+        ("a model picked from its menu", lambda tab: tab.switch_model("opus")),
+        ("an effort picked from its menu", lambda tab: tab.switch_effort("high")),
+        ("its composer opened and closed", opens_the_composer),
+        ("another device taking its size", lambda tab: tab._view.on_event(
+            {"t": "pty", "pty": tab.pty_id, "active": False, "cols": 80, "rows": 24, "sized_for": "another"})),
+    ):
+        tab = yield from new_session()
+        used = use(tab)
+        if used is not None and hasattr(used, "send"):
+            yield from used
+        pty = tab.pty_id
+        ran = yield from after_a_switch(tab)
+        check(f"with {what} it runs on", ran == runs_on, ran)
+        kept.append(pty)
+
+    tab = yield from new_session(ready=False)
+    kept.append(tab.pty_id)
+    ran = yield from after_a_switch(tab)
+    check("one whose CLI is still starting runs on", ran == runs_on, ran)
+
+    tab = yield from new_session()
+    pty = tab.pty_id
+    kept.append(pty)
+    win.detach_page(win.tab_view.get_page(tab))
+    yield from until(lambda: win.tab_view.get_n_pages() == 0)
+    tab = win.open_running_pty(pty)
+    yield from until(tab.unstarted_thread)
+    ran = yield from after_a_switch(tab)
+    check("one detached and shown again runs on", ran == runs_on, ran)
+    win.detach_page(win._page_for(A))
+    yield from until(lambda: win.tab_view.get_n_pages() == 0)
+    win.open_running_pty(pty, background=True, cwd=REPO)  # `pty.show`, in a window that shows none
+    yield from until(lambda: win._page_for_pty(pty) is not None)
+    tab = win._page_for_pty(pty).get_child()
+    yield from until(tab.unstarted_thread)
+    ran = yield from after_a_switch(tab)
+    check("one another session started, shown here, runs on", ran == runs_on, ran)
+
+    for used in (True, False):
+        tab = yield from new_session()
+        pty = tab.pty_id
+        if used:
+            types(tab, "x")
+            kept.append(pty)
+        win.hand_over_page(win.tab_view.get_page(tab), other)
+        yield from until(lambda: tabs(other) == [tab])
+        yield 200
+        other.open_session(store.get_session(B))
+        yield from until(lambda: shown(other) == [B])
+        yield 300
+        check(f"moved to another window it {'runs on if it was used' if used else 'ends if nobody used it'}",
+              (pty in store.agent_ptys()) == used, store.agent_ptys())
+    check("none of those left running has ended since", all(map(runs, kept)), (kept, store.agent_ptys()))
+    for pty in kept:
+        apilink.current().call({"t": "close", "pty": pty, "mode": "kill"})
+    yield from until(lambda: not set(kept) & set(store.agent_ptys()))
+
+    # -- a fork in front of a kept tab --
+    other.detach_page(other._page_for(B))
+    yield from until(lambda: other.tab_view.get_n_pages() == 0)
+    other.close()  # one window left, whose tabs the record is about
+    yield from go(A)
+    shell = tab_of(win, A).open_panel_shell()
+    yield from until(lambda: shell._view.pty is not None)
+    shell.run_command("sleep 1000")
+    yield from until(tab_of(win, A).panel_has_running_command)
+    win.open_session(store.get_session(A), fork=True)
+    fork = win.tab_view.get_selected_page().get_child()
+    pty = fork.pty_id
+    yield from until(lambda: runs(pty) and fork.has_running_command())
+    yield 500
+    entry = f"pty:{pty}"
+    check("a fork in front beside a kept tab is recorded as the active one",
+          (sorted(on_disk().get_open_tabs()), on_disk().get_setting("last_active_session")) == ([A, entry], entry),
+          (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")))
+    win.detach_page(win.tab_view.get_page(fork))
+    win.detach_page(win._page_for(A))
+    yield from until(lambda: win.tab_view.get_n_pages() == 0)
+    win.reopen_open_tabs([A, entry], active=entry)
+    yield 500
+    check("...and is the one a reopen brings back", [tab.pty_id for tab in tabs(win)] == [pty], shown(win))
+    win.detach_page(win._page_for_pty(pty))
+    yield from until(lambda: win.tab_view.get_n_pages() == 0)
+    win.state.set_setting("restore_last_session", True)
+    win.state.set_setting("last_active_session", entry)
+    win.restore_last_session()
+    yield 500
+    check("...by the reopen-last-session setting too", [tab.pty_id for tab in tabs(win)] == [pty], shown(win))
+    win.detach_page(win._page_for_pty(pty))
+    apilink.current().call({"t": "close", "pty": pty, "mode": "kill"})
+    yield from until(lambda: pty not in store.agent_ptys() and win.tab_view.get_n_pages() == 0)
+    win.restore_last_session()
+    yield 300
+    check("...which opens nothing for one that has ended", win.tab_view.get_n_pages() == 0, shown(win))
 
 
 gen = steps()

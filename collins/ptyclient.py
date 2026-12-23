@@ -70,7 +70,7 @@ from gi.repository import Adw, GLib, Gtk, Vte
 from . import sizerole
 from .api import protocol
 from .i18n import _
-from .mouserate import MOTION_COALESCE_MS, MotionCoalescer
+from .mouserate import MOTION_COALESCE_MS, MotionCoalescer, is_passive
 from .redrawguard import RedrawGuard
 from .sizerole import SizeRole
 
@@ -264,6 +264,11 @@ class ClientTerminal:
         self.grids_withheld = 0  # allocations not sent while pinned, for the checks
         self.dropped_commits = 0  # what the guard swallowed, for the checks
         self._withheld_grid: tuple[int, int] | None = None  # the last grid logged as withheld
+        # Whether anything a person did here ever went to the pty, and whether
+        # another client was ever its active one (`TerminalTab.untouched`).
+        # For good.
+        self.touched = False
+        self.lost_role = False
         terminal.connect("commit", self._on_commit)
         terminal.connect("notify::has-focus", self._on_focus_changed)
         # A click into a pinned terminal takes the size (§3.3): capture
@@ -316,6 +321,8 @@ class ClientTerminal:
 
     def _apply_role(self, message: dict) -> None:
         change = self.role.apply(message)
+        if not self.role.active:
+            self.lost_role = True
         if change != sizerole.UNCHANGED:
             log.info(
                 "pty %s: size role %s (active %s, the pty %sx%s, sized for %r)",
@@ -422,22 +429,28 @@ class ClientTerminal:
                 # The redraw turned focus reporting on; the reset lost the
                 # real state, so say it now.
                 self._focus_reporting = False
-                self.client.send_input(self.pty, FOCUS_IN if self.terminal.has_focus() else FOCUS_OUT)
+                self._send_input(FOCUS_IN if self.terminal.has_focus() else FOCUS_OUT)
             return
         if b"\x1b[<" not in data and self._motion.pending is None:
-            self.client.send_input(self.pty, data)  # nothing pending to keep order behind
+            self._send_input(data)  # nothing pending to keep order behind
             return
         now, pending = self._motion.take(data)
         if now:
-            self.client.send_input(self.pty, now)
+            self._send_input(now)
         if pending and not self._motion_source:
             self._motion_source = GLib.timeout_add(MOTION_COALESCE_MS, self._flush_motion)
+
+    def _send_input(self, data: bytes) -> None:
+        """Every input frame of this terminal leaves here."""
+        if not is_passive(data):
+            self.touched = True
+        self.client.send_input(self.pty, data)
 
     def _flush_motion(self) -> bool:
         self._motion_source = 0
         held = self._motion.flush()
         if held and self.pty is not None and not self._exited:
-            self.client.send_input(self.pty, held)
+            self._send_input(held)
         return GLib.SOURCE_REMOVE
 
     def _cancel_motion(self) -> None:

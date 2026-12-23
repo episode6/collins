@@ -60,7 +60,7 @@ def switched(**facts):
     base = {
         "terminal": True, "settling": False, "new_chat": False, "has_pty": True,
         "cli_exited": False, "editor_dirty": False, "panel_busy": False, "lending": False,
-        "unsent": False,
+        "unsent": False, "untouched": False,
     }
     return switch_fate(**{**base, **facts})
 
@@ -83,6 +83,14 @@ def test_a_switch_never_asks_whether_a_thread_is_unstarted():
 
     assert "unstarted" not in inspect.signature(switch_fate).parameters
     assert switched() == DETACH
+
+
+def test_a_switch_ends_a_new_session_nobody_touched():
+    """Left running it is a CLI at an empty box and a "New session" row for
+    every one opened and left; what the tab holds still keeps it."""
+    assert switched(untouched=True) == CLOSE
+    for held in ("editor_dirty", "panel_busy", "lending", "unsent", "settling"):
+        assert switched(untouched=True, **{held: True}) == KEEP
 
 
 def test_what_only_the_tab_holds_keeps_a_running_session_open():
