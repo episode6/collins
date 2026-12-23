@@ -97,6 +97,15 @@ daemon-reload`, for a pip install. Each recipe installs both units itself,
 service on demand, the service the keeper, and the user enables the
 service for login (`service.md`).
 
+**A module run by its path**: `collins/reachguard.py`, which the *window*
+starts as `[sys.executable, "-I", reachguard.__file__]` (client reach's
+guard). It is package code like any other, so no recipe, `package-data` or
+`verify_wheel_data.py` line names it; it has no console script, and rides
+the one Python tree in `collins-service`, where `verify_package_split.py`'s
+`SERVICE_NEEDS` looks for it. The interpreter is the window's own (a pipx
+venv's too), and `-I` keeps the user's `PYTHONPATH` and site off it, so it
+imports the standard library alone.
+
 **Two packages from one wheel** (spec §3.24, PR-3.7). The wheel stays one;
 every system channel cuts it into `collins-service` (the whole Python
 package — one tree, the window's modules ride along unimported — both

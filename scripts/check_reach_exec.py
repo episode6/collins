@@ -21,6 +21,13 @@ chip's own check). Then, on the service's side:
 - last, the window's quit with a command running: `ReachClient.shutdown`,
   then the connection stopped, as `App.do_shutdown` has them.
 
+Beside them, the guard (`reachguard`, for a window that dies): none before
+Commands is ticked, one from the first command on, none after the quit. **No
+step here kills a window**: this check *is* the window (`App()` runs in its own
+process, and its service dies with it), a second `collins` on the same app id
+only activates the first, and one on another has another service. The kills
+are tests/test_reach_guard.py's, on the real client and the real guard.
+
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_reach_exec.py
 
@@ -283,6 +290,16 @@ def sleeping(seconds: str) -> list[int]:
     return found
 
 
+def process(pid: int) -> tuple[str, int] | None:
+    """*pid*'s state and its parent; None when there is no such process."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+            state, parent = fh.read().rpartition(")")[2].split()[:2]
+    except OSError:
+        return None
+    return state, int(parent)
+
+
 def in_agent(tab, command: str):
     """*command* run by the session's agent, in a `yield from`: what it
     printed and its status, white space gone."""
@@ -325,6 +342,8 @@ def steps():
     check("before anything was allowed it is refused", run.status() == 255, run.said())
     check("…saying what would allow it", run.output() == packed(DISABLED), run.said())
 
+    check("no guard runs yet", app.reach_client._guard_held is None, app.reach_client._guard_held)
+
     # -- the switch on ---------------------------------------------------------------
     offer(origin, True)
     yield from wait(lambda: commands_on(origin))
@@ -348,6 +367,13 @@ def steps():
     run = in_shell(shell, line)
     yield from wait(lambda: sleeping(seconds))
     check("a command is running here", len(sleeping(seconds)) == 1, sleeping(seconds))
+    guard = app.reach_client._guard_held
+    guard_pid = guard.pid if guard is not None else 0
+    check("…a guard beside it, this window's child", (process(guard_pid) or ("", 0))[1] == os.getpid(), guard_pid)
+    with open(f"/proc/{guard_pid}/cmdline", "rb") as fh:
+        argv = [os.fsdecode(arg) for arg in fh.read().split(b"\0")[:-1]]
+    module = os.path.join(os.path.dirname(reachclient.__file__), "reachguard.py")
+    check("…run by its path, isolated", argv == [sys.executable, "-I", module], argv)
     offer(origin, False)
     yield from wait(run.over)
     check("switched off, it ends", run.status() == 255, run.said())
@@ -440,11 +466,14 @@ def steps():
     run = Typed(shell.run_command, lambda: reader.call({"t": "pty.capture", "pty": pty})["text"], line)
     yield from wait(lambda: sleeping(seconds) or run.over())
     check("one more is running", len(sleeping(seconds)) == 1, run.said())
+    held = app.reach_client._guard_held
+    check("…beside the guard there was", held is not None and held.pid == guard_pid, held)
     started = time.monotonic()
     app.reach_client.shutdown()
     took = time.monotonic() - started
     check("the quit's shutdown returns inside the kill bound", took < reachclient.REACH_KILL_S + 1, took)
     check("…with nothing of the command left", sleeping(seconds) == [], sleeping(seconds))
+    check("…nor of the guard", process(guard_pid) is None, process(guard_pid))
     app._connection.stop()
     yield from wait(run.over)
     ended = (run.status(), run.output().endswith(packed(CUT_OFF)))

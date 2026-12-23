@@ -228,7 +228,10 @@ def test_each_group_is_pinned_so_a_site_is_never_filed_silently():
         "connection": 7,
         "sshremote": 12,  # the ssh forward: this device's ssh, its local socket and pid file (PR-3.1)
         "prefs": 1,
-        "reachclient": 1,  # the command a session runs here while the person allows it (client reach)
+        # The command a session runs here while the person allows it (client
+        # reach), and the guard that ends those of a window that died.
+        "reachclient": 2,
+        "reachguard": 1,
         "sidebar": 1,
         "openwith": 5,
         # The launchers handing a URL or a file this device has (PR-3.0 item 7).
@@ -238,7 +241,7 @@ def test_each_group_is_pinned_so_a_site_is_never_filed_silently():
         "attachpanel": 2,
         "lightbox": 2,
     }
-    assert len(DEVICE) == 94
+    assert len(DEVICE) == 96
     # `openwith`'s five device sites are lookups of this device's terminal
     # preference; its launchers are local extras and nowhere else.
     assert {s for s in DEVICE if s.startswith("openwith:")} == {
@@ -303,19 +306,24 @@ def test_the_device_group_names_no_module_that_takes_a_path_of_the_services():
     """`DEVICE` is the device's own: the blob cache, a dropped file being
     uploaded, `ui-state.json`, the export's destination, the desktop entry, the update check, `buildinfo`,
     the service's process, the ssh forward (this device's ssh, its local
-    socket), a command a session was allowed to run here, and which programs this device has. A site in
+    socket), a command a session was allowed to run here and the guard beside it, and which programs this
+    device has. A site in
     any other module belongs in another group, or behind the API."""
     modules = {site.split(":", 1)[0] for site in DEVICE}
     assert modules == {
         "app", "blobcache", "remoteimages", "remoteuploads", "uistate", "window", "desktopentry",
         "updatecheck", "buildinfo", "connection", "prefs", "sidebar", "openwith",
         "copylabel", "terminal", "toolclient", "attachpanel", "lightbox", "sshremote", "reachclient",
+        "reachguard",
     }
     # `reachclient` starts a command for a session, in one function (the
-    # client-reach spec's I-client), and touches no file.
+    # client-reach spec's I-client), and the guard, in another; it touches no
+    # file. The guard starts nothing, and reads when a process started.
     assert {s for s in DEVICE if s.startswith("reachclient:")} == {
         "reachclient:ReachClient._spawn:subprocess.Popen",
+        "reachclient:ReachClient._start_guard:subprocess.Popen",
     }
+    assert {s for s in DEVICE if s.startswith("reachguard:")} == {"reachguard:start_time:open"}
     # The five modules the launchers brought (PR-3.0 item 7, and
     # open_in_browser's) are there for a launcher each and nothing else: a
     # web or mail address, or a file

@@ -194,6 +194,12 @@ DEVICE = frozenset(
         # `reach.open` (`ReachClient._opened`), and never remembered. The one
         # function every such command starts in ----------------------------------------
         "reachclient:ReachClient._spawn:subprocess.Popen",
+        # and the guard beside them (the same section, "A command's life and its
+        # ends", 12): a program of Collins' own that starts nothing, and only
+        # ends what this window listed with it when the window dies (I-client).
+        # Its one file is a listed leader's stat in this device's /proc.
+        "reachclient:ReachClient._start_guard:subprocess.Popen",
+        "reachguard:start_time:open",
         # -- which programs this device has, for the local extras' offers: Ghostty
         # on its PATH (the offer and the launch are LOCAL_EXTRAS' below), the
         # desktop's terminal preference (`xdg-terminals.list`, the alternatives
