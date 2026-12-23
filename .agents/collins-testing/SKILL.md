@@ -384,6 +384,15 @@ must follow the next. The `upgrade` run takes it for real: `stop_service` and
 `scripts/stub_server.py` is a whole Level 0 server, for looking at the window by
 hand; it prints what it refuses.
 
+**The harness owns the service, never the window.** `start_service` replaces
+`connection.spawn_service` in the check's process with a refusal. Without it
+the window's connection manager, which looks again a second after its link
+is lost, spawned the *installed* `collins-service` whenever the check's own was
+gone with the main loop still running: a watchdog's `_stop_all()` did it every
+time, and that service adopted the check's ptys, started a keeper for them and
+outlived the check. A refused start is a failed one to the manager: it retries
+on its backoff and finds the service the check starts next.
+
 **Two checks own the process boundary.** `check_service_survives_client.py`
 starts a session, SIGKILLs the app, starts a second app on the same service
 and opens the running row (the screen compared with `debug.screen`);
@@ -415,6 +424,20 @@ box, locked inside `_start_clone`): even a bare pending-pump can land a fast
 fake clone's finish first, which failed half the first attempts on a fast
 runner. A verdict or anything else that arrives as a reply is waited for on
 the verdict itself: a fixed wait reads the old word on a slow one.
+**Wait for the last word, not the first.** One act can be several events, each
+true as it is sent: *Use this size* moves the role at the grid of the moment
+and the grids follow, one per step of the banner's slide, so
+`check_two_clients.py` read a true but older size when it waited for the role
+alone. Wait for the whole of what is asserted, and never take a `call`'s
+answer (the sync channel) as a sign that the events of the same moment have
+landed. **A prompt typed for a session has two speeds**: `takes_prompt` needs
+the service's recorded `agent_running`, read at the attach and when the
+foreground flips; a read that falls between the shell's fork and the exec of
+`claude` says no, and the next is the 2 s process poll. A row then follows the
+store's 2 s debounce, so Send to row is about 2.6 s or about 4.4 s
+(`check_new_chat.py`'s `once` waits for the row). The keyboard moves into a new
+tab after its first layout, 0.1 s idle and 2 s on a crowded machine, so a
+check that asserts the focus waits for it too.
 
 Copy `scripts/check_new_chat.py`'s preamble rather than retyping it. The
 essentials, all of which are read at import time somewhere in `collins`:
@@ -438,6 +461,13 @@ opens over the window under test, and CI's container has no `gh`, so the
 top makes `grab_focus()` inside anything below return False with every
 ancestor looking healthy (libadwaita shadows the lower dialog by clearing
 `can-focus` on its bin). `win.get_visible_dialog()` names what is on top.
+The card also costs time where nothing asks for the focus: drawing it in
+software GL holds the main loop, so a fixed wait beside it runs out
+(`check_attach_redraw.py` failed two of three CI runs that way). A box with
+`gh` signed in never shows it, so the failure is CI's alone; a `gh` stub on
+PATH that exits 1 brings it back. `tests/test_run_e2e.py` fails on a check
+with an `App()` and no seed; `check_welcome.py` alone has none, replacing
+`ghwelcome.maybe_show` instead.
 Set `"title_model": "none"` too unless the check is about titling, or the
 app spawns headless `claude` runs against your fake sessions.
 
