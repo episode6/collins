@@ -138,7 +138,10 @@ transcript never names are deleted. All three parts exist twice:
 - A session is adopted from the keeper before the store exists, so its restore
   reads `state.get_session_prs`, where the hub keeps the list.
 - `_written_prs` is a guard beside the hub's own: a list `forget_session`
-  emptied is not written back by a read that found nothing new. One forgotten
+  emptied is not written back by a read that found nothing new. It is kept
+  through a transcript reset for the same reason (the next read finds the same
+  links), and an empty landing, a read that failed after one, saves nothing.
+  One forgotten
   while a tab was attached does come back at the first read after the detach.
 
 **Pages owed.** `pr-attached` fires at the save, when a session with no tab
@@ -147,7 +150,9 @@ has nowhere to open a page. `App._note_owed_pr_page` keeps the URL in
 session runs, no window has its tab and `open_pr_panel_on_attach` is on; the
 window takes the session's where it restores a tab's PRs
 (`_open_owed_pr_pages`) and `TerminalTab.open_owed_pr_pages` opens them as
-`_on_hub_pr_attached` does. A subscribe's snapshot carries no `attached`, so
+`_on_hub_pr_attached` does, one a beat (`_PR_PAGE_SETTLE_MS`) after another. A
+tab put away part-way drops the rest; `_put_away` asks the pty client, since a
+timer that holds the tab keeps it from being destroyed and its hub connected. A subscribe's snapshot carries no `attached`, so
 neither a launch nor a reconnect owes pages for old PRs.
 `check_tabless_prs.py` walks it, a service restart included.
 

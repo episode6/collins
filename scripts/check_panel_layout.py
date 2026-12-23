@@ -19,7 +19,8 @@ parent with the next frame, so only a drawn window shows it.
 It ends on the saved records themselves (`saved_records`), in a real App on
 a service of this check's own with a stand-in `claude`: what a session's
 layout and editor state say once its restored pages were closed, once
-nothing was touched, and after a service that lists no pull requests.
+nothing was touched, after a service that lists no pull requests, and for a
+session left before its files have loaded.
 
 This is a script, not a pytest test, on purpose: tests/conftest.py blocks
 the GTK-stack namespaces for the whole suite so local runs reproduce CI
@@ -65,10 +66,11 @@ A = "11111111-aaaa-4aaa-8aaa-111111111111"
 B = "22222222-bbbb-4bbb-8bbb-222222222222"
 PULL = "https://github.com/o/r/pull/1"
 NOTE = f"{REPO}/note.txt"
+OTHER = f"{REPO}/other.txt"
 
 for path in (PROJECT, f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", REPO):
     os.makedirs(path, exist_ok=True)
-for path, text in ((f"{E2E}/claude.json", "{}"), (NOTE, "a note\n")):
+for path, text in ((f"{E2E}/claude.json", "{}"), (NOTE, "one\ntwo\nthree\n"), (OTHER, "other\n")):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
@@ -936,7 +938,7 @@ def saved_records():
     """A session's saved layout and editor state, through the tab that
     restores them and the window that writes them: a generator, stepped by
     the App's own loop."""
-    from collins import apilink, trust
+    from collins import apilink, remotefiles, trust
     from collins.api import protocol
     from collins.app import App
     from collins.connection import CONNECTED
@@ -1025,18 +1027,53 @@ def saved_records():
     check("...and a reopen shows none", kinds(tab) == [], kinds(tab))
 
     print("a saved editor state:")
-    tab.open_in_editor(NOTE)
-    yield from until(lambda: tab._editor._open[NOTE].mtime is not None)
+    tab.open_in_editor(NOTE, cursor=[2, 3])
+    yield from until(lambda: tab._editor._open[NOTE].filled)
     yield from go(B)
     kept = editor()
     check("open, with its file", (json.loads(kept)["open"], json.loads(kept)["files"]) == (True, [NOTE]), kept)
+    check("...and the cursor's place in it", json.loads(kept)["cursors"] == {NOTE: [2, 3]}, kept)
     tab = yield from go(A)
-    yield from until(lambda: tab._editor._open[NOTE].mtime is not None)
+    yield from until(lambda: tab._editor._open[NOTE].filled)
     check("it comes back", tab.editor_visible and tab._editor.open_paths() == [NOTE], tab._editor.open_paths())
     yield from go(B)
     check("left untouched, the saved state is byte for byte what it was", editor() == kept, (kept, editor()))
+
+    # Every read held back: the session is left before its files are there.
+    read, let_go = remotefiles.read, threading.Event()
+
+    def held(path):
+        let_go.wait(60)
+        return read(path)
+
+    remotefiles.read = held
     tab = yield from go(A)
-    yield from until(lambda: tab._editor._open[NOTE].mtime is not None)
+    check("with its load held back, the file is open and empty",
+          tab._editor.open_paths() == [NOTE] and not tab._editor._open[NOTE].filled, tab._editor.open_paths())
+    yield from go(B)
+    check("left before its file has loaded, the saved state is what it was", editor() == kept, (kept, editor()))
+    tab = yield from go(A)
+    tab.open_in_editor(OTHER)
+    yield from go(B)
+    now = json.loads(editor())
+    check("a file with no place of its own yet is saved with none",
+          (now["files"], now["cursors"]) == ([NOTE, OTHER], {NOTE: [2, 3]}), now)
+    let_go.set()
+    remotefiles.read = read
+    tab = yield from go(A)
+    yield from until(lambda: all(opened.filled for opened in tab._editor._open.values()))
+    yield from go(B)
+    now = json.loads(editor())
+    check("loaded, both have theirs", now["cursors"] == {NOTE: [2, 3], OTHER: [0, 0]}, now)
+    os.unlink(OTHER)
+    tab = yield from go(A)
+    yield from until(lambda: tab._editor.open_paths() == [NOTE] and tab._editor._open[NOTE].filled)
+    yield from go(B)
+    now = json.loads(editor())
+    check("a file that fails to load goes with its place", (now["files"], now["cursors"]) == ([NOTE], {NOTE: [2, 3]}), now)
+
+    tab = yield from go(A)
+    yield from until(lambda: tab._editor._open[NOTE].filled)
     tab._editor._tab_view.close_page(tab._editor._pages[NOTE])
     yield from until(lambda: tab._editor.open_paths() == [])
     tab.hide_editor()

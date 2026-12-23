@@ -3987,18 +3987,34 @@ class TerminalTab(Gtk.Box):
         as it restores the tab's PRs). Each as `_on_hub_pr_attached` opens
         one: with the setting on, not in a fork's tab, a beat later and
         without the keyboard. A page the restored layout already has is
-        shown, not opened a second time."""
-        if not self._auto_open_prs or self.fork:
+        shown, not opened a second time.
+
+        One after another, a beat apart and in the order given: each is a
+        page's worth of dock surgery and a `gh` fetch. A tab put away
+        before the last one is up drops the rest: the session was looked
+        at, and its chips name every PR."""
+        if not urls or not self._auto_open_prs or self.fork:
             return
-        for url in urls:
-            GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._open_attached_pr_page, url)
+
+        def open_next(url: str, *rest: str) -> bool:
+            self._open_attached_pr_page(url)
+            if rest and not self._put_away():
+                GLib.timeout_add(_PR_PAGE_SETTLE_MS, open_next, *rest)
+            return GLib.SOURCE_REMOVE
+
+        GLib.timeout_add(_PR_PAGE_SETTLE_MS, open_next, *urls)
+
+    def _put_away(self) -> bool:
+        """Whether the tab was closed or detached: it has let go of its pty,
+        and of the hub once it is destroyed, which a timer still holding it
+        puts off."""
+        return self._pr_store is None or self._client.closed
 
     def _open_attached_pr_page(self, url: str) -> bool:
-        # A tab that closed inside the wait has dropped its hub connections;
-        # its dock is gone and there is nothing left to open a page in.
+        # A tab put away inside the wait has nothing left to open a page in.
         # Quiet on purpose: this open was nobody's click, and the keyboard
         # may be mid-word in the composer or the agent's input box.
-        if self._pr_store is not None:
+        if not self._put_away():
             self.open_pr_page_url(url, focus=False)
         return GLib.SOURCE_REMOVE
 

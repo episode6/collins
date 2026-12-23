@@ -706,8 +706,11 @@ class SessionRecord:
         when the records moved since the last save. That guard is this
         record's, beside the hub's own: a list somebody else emptied
         (`forget_session`) is not written back by the next read of a session
-        that found nothing new. An empty list is nothing to save, as in the
-        tab: a session only ever adds PRs."""
+        that found nothing new. So it outlives a transcript reset too: the
+        read after one finds the same links again, and with the memory gone
+        would write a forgotten list back. An empty list is nothing to save,
+        as in the tab: a session only ever adds PRs, and a read that failed
+        right after a reset lands with none."""
         session = self.session
         hub = self.core.pr_hub()
         if hub is None or not session.session_id or session.fork:
@@ -716,7 +719,7 @@ class SessionRecord:
             self._written_prs = None
             return
         records = prstatus.to_records(prs)
-        if records == (self._written_prs or []):
+        if not records or records == self._written_prs:
             return
         # Before the write: its session-changed comes back through
         # `saved_prs_changed` while `set_records` runs.

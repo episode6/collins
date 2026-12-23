@@ -3936,6 +3936,42 @@ def test_a_forgotten_list_stays_empty_while_the_session_finds_nothing_new(prs):
     assert prs.saved() == [] and prs.sid not in prs.state.session_prs
 
 
+def test_a_forgotten_list_stays_empty_through_a_transcript_reset(prs):
+    """The read after a reset finds the transcript's links again: nothing new
+    to a session whose list was forgotten."""
+    prs.start()
+    prs.link(1)
+    assert pump(5, lambda: prs.saved() == [1])
+    prs.core.forget_session(prs.sid)
+    prs.record.session.set_transcript_path(None)
+    prs.record.session.set_transcript_path(prs.path)
+    prs.settle()
+    assert [pr.number for pr in prs.record.shown_prs()] == [1]
+    assert prs.saved() == []
+
+
+def test_a_read_that_fails_after_a_reset_keeps_the_saved_list(prs, monkeypatch):
+    """It lands with what is shown, which the reset emptied."""
+    prs.start()
+    prs.link(1)
+    assert pump(5, lambda: prs.saved() == [1])
+    session = prs.record.session
+    collect = session._collect_prs
+
+    def broken(found):
+        raise OSError("the transcript could not be read")
+
+    monkeypatch.setattr(session, "_collect_prs", broken)
+    session.set_transcript_path(None)
+    session.set_transcript_path(prs.path)
+    prs.settle()
+    assert prs.record.shown_prs() == []
+    assert prs.saved() == [1] and prs.writes == [(prs.sid, [1])]
+    monkeypatch.setattr(session, "_collect_prs", collect)
+    prs.link(2)
+    assert pump(5, lambda: prs.saved() == [1, 2])
+
+
 def test_attach_pr_with_no_tab_is_saved(prs):
     from collins import prstatus
 

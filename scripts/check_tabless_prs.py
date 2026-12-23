@@ -17,7 +17,9 @@ A real App on a real `collins-service`, with two sessions of a stand-in
   it on later opens nothing for what came in meanwhile;
 - a service restart under a detached session (a real adoption from the keeper,
   a real reconnect) loses no PR, announces none again, owes no page for an old
-  one, and the adopted session's next PR is saved and its page owed.
+  one, and the adopted session's next PR is saved and its page owed;
+- the pages of several PRs open one after another, in order, and a session
+  put away part-way through has the rest dropped.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_prs.py
@@ -124,7 +126,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 from gi.repository import GLib  # noqa: E402
 
-from collins import apilink, i18n, trust  # noqa: E402
+from collins import apilink, i18n, terminal, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.connection import CONNECTED  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -293,6 +295,61 @@ def steps():
     yield from until(lambda: pages(tab))
     yield from beat()
     check("the first look opens the new one's page, and none from before the restart", pages(tab) == [6], pages(tab))
+    tab._dock.close_page(tab._find_pr_page(PULL % 6))
+    yield from until(lambda: pages(tab) == [])
+
+    # -- several at once --
+    def open_watched(after=lambda: None):
+        """A opened, and what its tab opens by itself as it does: (PR number,
+        when, in ms). *after* runs as each page is up."""
+        win.open_session(store.get_session(A))
+        tab = tab_of(A)
+        opened, plain = [], tab.open_pr_page_url
+
+        def watched(url, **kwargs):
+            opened.append((int(url.rsplit("/", 1)[1]), time.monotonic() * 1000))
+            plain(url, **kwargs)
+            after()
+
+        tab.open_pr_page_url = watched
+        return tab, opened
+
+    yield from go(B)
+    for number in (8, 9):
+        link_pr(number)
+        yield from until(lambda n=number: saved()[-1:] == [n])
+    tab, opened = open_watched()
+    yield from until(lambda: len(opened) == 2)
+    yield from beat()
+    check("two PRs picked up open two pages, in the order they came", [n for n, _at in opened] == [8, 9], opened)
+    gap = opened[-1][1] - opened[0][1]
+    check("...a beat apart", gap >= _PR_PAGE_SETTLE_MS * 0.9, gap)
+    for number in (8, 9):
+        tab._dock.close_page(tab._find_pr_page(PULL % number))
+    yield from until(lambda: pages(tab) == [])
+
+    # The second page's beat is made long enough to put the session away in.
+    yield from go(B)
+    for number in (10, 11):
+        link_pr(number)
+        yield from until(lambda n=number: saved()[-1:] == [n])
+    held = 5000
+
+    def hold() -> None:
+        terminal._PR_PAGE_SETTLE_MS = held
+
+    tab, opened = open_watched(hold)
+    yield from until(lambda: opened)
+    terminal._PR_PAGE_SETTLE_MS = _PR_PAGE_SETTLE_MS
+    due = time.monotonic() + held / 1000
+    yield from go(B)
+    check("put away with one page up", tab_of(A) is None and [n for n, _at in opened] == [10]
+          and time.monotonic() < due, opened)
+    yield from until(lambda: time.monotonic() > due + 0.5)
+    check("...it opens no other", [n for n, _at in opened] == [10], opened)
+    tab = yield from go(A)
+    yield from beat()
+    check("...nor at the next look: the one that was up is there", pages(tab) == [10], pages(tab))
 
 
 gen = steps()
