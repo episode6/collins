@@ -1996,10 +1996,10 @@ def test_a_launch_whose_cli_comes_up_inside_the_hold_is_kept(tmp_path, monkeypat
         client.request({"t": "detach", "pty": pty})
         record = core.sessions[pty]
         assert pty in core.ptys.ptys and record._orphan_recheck is not None
-        assert pump(5, lambda: core.ptys.get(pty).has_running_command())
+        # The /proc poll's tick, by hand: no tracker here.
+        assert pump(5, lambda: _cli_up(core, pty))
         pump(1.8)  # past the hold's end and its re-check
         assert pty in core.ptys.ptys and record._orphan_recheck is None
-        record.refresh_process_facts()  # the /proc poll's tick, by hand: no tracker here
         assert record.cli_ever_ran
     finally:
         srv.shutdown()
@@ -2014,19 +2014,19 @@ def test_a_detached_sessions_cli_leaving_by_itself_closes_the_shell(tmp_path, mo
     ever close it."""
     srv, core, client, ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
     try:
-        stage_cli("sleep 2")
+        stage_cli(_until(tmp_path / "gone"))
         pty = spawn_agent(client, tmp_path)["pty"]
         client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
-        assert pump(5, lambda: core.ptys.get(pty).has_running_command())
         # The service's own word on it is the /proc poll's: a settle sees the
         # CLI only when one happens to land after the shell forked it, and a
         # sleeping CLI draws nothing to start another. Read by hand here, as
         # the tracker's tick does, since this core has no tracker.
-        core.sessions[pty].refresh_process_facts()
+        assert pump(5, lambda: _cli_up(core, pty))
         assert core.sessions[pty].cli_ever_ran
         client.request({"t": "detach", "pty": pty})
         pump(0.3)
         assert pty in core.ptys.ptys  # the CLI runs: a detached session, not an orphan
+        (tmp_path / "gone").touch()
         # (The table's `pty-exited` goes to subscribers; this client is none.)
         assert pump(10, lambda: pty not in core.ptys.ptys), "the shell left by the CLI outlived it"
     finally:
@@ -2073,8 +2073,27 @@ def _startup_shell(tmp_path, foreground, then=""):
     return str(shell)
 
 
+def _bash_with_rc(tmp_path, rc):
+    """The real bash, *rc* its `.bashrc`."""
+    (tmp_path / "bashrc").write_text(rc + "\n")
+    shell = tmp_path / "rcbash"
+    shell.write_text(
+        f'#!/bin/sh\nexec /bin/bash --rcfile {shlex.quote(str(tmp_path / "bashrc"))} "$@"\n'
+    )
+    shell.chmod(0o755)
+    return str(shell)
+
+
 def _cli_up(core, pty):
-    return _tick(core, pty) or core.sessions[pty].session.agent_is_running()
+    """The service has the CLI on record, by its name: a forked shell has the
+    foreground a moment before its exec, and is not it yet."""
+    return _tick(core, pty) or core.sessions[pty].cli_ever_ran
+
+
+def _runs_a(pid, name):
+    """*pid* has a child that is *name* by now, past its exec."""
+    argvs = [proctree.process_argv(child) for child in proctree.process_children(pid)]
+    return any(argv and os.path.basename(argv[0]) == name for argv in argvs)
 
 
 @pytest.mark.parametrize("comes_up", [True, False])
@@ -2129,6 +2148,129 @@ def test_a_startup_file_longer_than_the_hold_is_waited_for(tmp_path, monkeypatch
         assert pty in core.ptys.ptys, "ended before its CLI could come up"
         pump(2.5, lambda: _tick(core, pty))
         assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("at", ["work", "wait"])
+def test_a_shell_that_has_not_read_its_launch_is_never_ended(tmp_path, monkeypatch, at):
+    """A `.bashrc` at its own work, or waiting on something that does not
+    answer (no program below the shell, no CPU used): the launch typed at
+    the spawn is still unread, so the shell has not come to its prompt."""
+    from collins.service import hosting
+
+    ended, fifo = tmp_path / "ended", tmp_path / "fifo"
+    os.mkfifo(fifo)
+    rc = f"while [ ! -e {ended} ]; do :; done" if at == "work" else f"read x < {fifo}"
+    srv, core, client, _ends = _orphan_rig(
+        tmp_path, monkeypatch, hold_s=0.5, shell=_bash_with_rc(tmp_path, rc)
+    )
+    try:
+        stage_cli("sleep 300")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        pump(1.5, lambda: _tick(core, pty))
+        assert pty in core.ptys.ptys, "ended before it had read its launch"
+        # How long the CLI takes from here is the machine's to say.
+        monkeypatch.setattr(hosting, "ORPHAN_HOLD_S", 30.0)
+        if at == "work":
+            ended.touch()
+        else:
+            fifo.write_text("\n")
+        assert pump(5, lambda: _cli_up(core, pty))
+        assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("untold", [None, "unread", "input"])
+def test_an_idle_shell_goes_whatever_its_startup_left_running(tmp_path, monkeypatch, untold):
+    """A job a `.bashrc` leaves in the background is no startup: it reads
+    /dev/null, and the launch is read. Where the terminal will not say what
+    is unread, or /proc what a job reads, the shell is kept."""
+    from collins.service import ptyserver
+
+    readlink = os.readlink
+
+    def refused(path, **kw):
+        if str(path).endswith("/fd/0"):
+            raise PermissionError(path)
+        return readlink(path, **kw)
+
+    if untold == "unread":
+        monkeypatch.setattr(ptyserver.Pty, "unread_input", lambda self: None)
+    elif untold == "input":
+        monkeypatch.setattr(os, "readlink", refused)
+    shell = _bash_with_rc(tmp_path, "while :; do sleep 0.05; done &")
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=1.0, shell=shell)
+    try:
+        monkeypatch.setattr(core, "cli_changed", lambda record, running: None)  # nothing saw it
+        stage_cli("exit 1")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        if untold is None:
+            assert pump(8, lambda: pty not in core.ptys.ptys), "kept for a job in the background"
+        else:
+            pump(2.5)
+            assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_a_startup_program_that_took_the_launch_is_not_ended(tmp_path, monkeypatch):
+    """A `tmux` at the end of a `.bashrc`: in the shell's own group, so the
+    foreground reads as the shell's, and with nothing left unread."""
+    program = f"read line; touch {tmp_path}/taken; read more"
+    shell = _bash_with_rc(tmp_path, f"sh -c {shlex.quote(program)}")
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=0.5, shell=shell)
+    try:
+        pty = spawn_agent(client, tmp_path)["pty"]
+        assert pump(5, (tmp_path / "taken").exists)
+        assert core.ptys.get(pty).unread_input() == 0
+        assert not core.ptys.get(pty).has_running_command()
+        pump(1.5, lambda: _tick(core, pty))
+        assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_the_hold_counts_from_the_last_look_that_found_a_startup(tmp_path, monkeypatch):
+    """Between the last of the startup file and the CLI the shell is alone
+    for a moment, its launch just read: a look that falls there finds the
+    hold still running, however long the startup took."""
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=1.0)
+    try:
+        stage_cli(None)
+        pty = spawn_agent(client, tmp_path)["pty"]
+        starting = [True]
+        monkeypatch.setattr(core.sessions[pty], "_not_alone_yet", lambda: starting[0])
+        pump(1.5)
+        starting[0] = False
+        pump(0.5)
+        assert pty in core.ptys.ptys, "ended at the first look that found it alone"
+        assert pump(6, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_a_program_running_at_the_detach_is_asked_about_again(tmp_path, monkeypatch):
+    """Detached under a startup file's program that no poll came round to:
+    its leaving is no change to hear of, so the detach has the shell looked
+    at again."""
+    shell = _startup_shell(tmp_path, foreground=True)
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=1.0, shell=shell)
+    try:
+        monkeypatch.setattr(core, "cli_changed", lambda record, running: None)  # no poll came round
+        stage_cli(None)
+        pty = spawn_agent(client, tmp_path)["pty"]
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        assert pump(5, core.sessions[pty].session.has_running_command)
+        client.request({"t": "detach", "pty": pty})
+        (tmp_path / "ended").touch()
+        assert pump(6, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
     finally:
         srv.shutdown()
         pump(0.3)
@@ -2300,21 +2442,24 @@ def test_a_service_restart_during_the_hold_asks_again(tmp_path, monkeypatch, hel
     that is up is never at risk from it, in the foreground or stopped."""
     shell = _startup_shell(tmp_path, foreground=True) if held == "startup" else "/bin/sh"
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=2.0, shell=shell)
-    stage_cli(None if held == "alone" else "sleep 300")
-    pty = spawn_agent(client, tmp_path)["pty"]
-    session = core.sessions[pty].session
-    if held == "alone":
-        screen = core.ptys.get(pty).screen
-        assert pump(5, lambda: "not found in PATH" in screen.capture_contents())
-    elif held == "startup":
-        assert pump(5, session.has_running_command)
-    else:
-        assert pump(5, session.agent_is_running)
-    if held == "stopped":
-        os.killpg(session.pty.foreground_pgrp(), signal.SIGSTOP)
-        assert pump(5, lambda: not session.has_running_command())
-    fresh = _restarted(core, tmp_path)
+    fresh = None
     try:
+        stage_cli(None if held == "alone" else "sleep 300")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        session = core.sessions[pty].session
+        if held == "alone":
+            screen = core.ptys.get(pty).screen
+            assert pump(5, lambda: "not found in PATH" in screen.capture_contents())
+        elif held == "startup":
+            assert pump(5, session.has_running_command)
+        else:
+            # Its `sleep` past the exec too: stopped before it, the sleep keeps
+            # the CLI waiting in its vfork, which no stop reaches.
+            assert pump(5, lambda: session.agent_pid() and _runs_a(session.agent_pid(), "sleep"))
+        if held == "stopped":
+            os.killpg(session.pty.foreground_pgrp(), signal.SIGSTOP)
+            assert pump(5, lambda: not session.has_running_command())
+        fresh = _restarted(core, tmp_path)
         record = fresh.sessions[pty]
         assert record.cli_ever_ran is (held == "live")
         assert (record._orphan_recheck is not None) is (held in ("alone", "stopped"))
@@ -2329,7 +2474,8 @@ def test_a_service_restart_during_the_hold_asks_again(tmp_path, monkeypatch, hel
         pump(3.0, lambda: _tick(fresh, pty))
         assert pty in fresh.ptys.ptys and record.pty().master >= 0, "an adopted session was ended"
     finally:
-        fresh.shutdown()
+        if fresh is not None:
+            fresh.shutdown()
         srv.shutdown()
         pump(0.8)
 

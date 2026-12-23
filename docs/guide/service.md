@@ -149,11 +149,12 @@ whose `claude` never started, or a detached session whose agent has quit
 on its own — is closed by the service rather than kept: it is no running
 session, and nothing would ever attach to it. A fresh launch is given
 time first: a shell whose `claude` has never been seen running is held for
-30 s from the last sign of its startup (its spawn, or a program of its
-startup file still running) and checked again at the hold's end, so neither
-a slow `.zshrc` nor a detach or a crash of the window right after Send
-closes a healthy launch; attaching cancels the check, and a restart of the
-service begins the hold again. The service refuses to
+30 s from the last sign of its startup (its spawn, or its startup file
+still at work, with the typed command unread) and checked again at the
+hold's end, so neither a slow `.zshrc` nor a detach or a crash of the window
+right after Send closes a healthy launch; attaching cancels the check, and a
+restart of the service begins the hold again. A `claude` stopped with Ctrl+Z
+is kept as well, though no running row shows it. The service refuses to
 spawn a second CLI on a session that is already running ("This session is
 already running in the Collins service"); the window attaches instead.
 

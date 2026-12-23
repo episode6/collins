@@ -154,7 +154,9 @@ downloads of each version, see the
   before Claude Code was up. Collins now waits for Claude Code itself, also
   through a startup file that takes longer than half a minute and across a
   restart of the service. A shell in which it never came up, which could
-  stay behind unseen for good, is closed after that wait.
+  stay behind unseen for good, is closed after that wait. A
+  `start_session` session that needs more than 12 seconds to start is kept,
+  but its prompt is still not typed for it.
 
 - **A session's pull requests reach its row without a tab.** A PR that a
   session opened, or attached with `attach_pr`, while it had no tab showed

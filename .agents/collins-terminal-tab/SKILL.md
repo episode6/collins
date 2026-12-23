@@ -427,12 +427,17 @@ last one's timer). It has the same guards (nobody shows it, CLI not running,
 not closing, not exited), an attach cancels it, and a CLI seen up and then
 gone closes at once. A shell that is alone in the foreground can still be
 busy (`_not_alone_yet`): its launch is still to be typed (`Session.
-launch_pending`: a reaped worktree being checked out again), bash's startup
-file runs a program (in the shell's own group), or the CLI is stopped
-(Ctrl+Z). It is looked at again every tenth of the hold and the hold counts
-from the last look that found one. A background job a bash startup file
-leaves behind reads the same and keeps its shell: the cheap mistake. A pty
-whose master is already gone (`pty.master < 0`) is not forced twice.
+launch_pending`: a reaped worktree being checked out again), or typed and
+**unread** (`Pty.unread_input`, the terminal's own count), which says that
+the shell has not come to its prompt whatever its rc is at: a program (bash
+runs them in the shell's own group), its own work, a wait that uses no CPU
+and has no child. A shell at its prompt has read all there is. Two more are
+no question of that line: a program of the rc that has the terminal, since it
+may have taken the line (a `tmux` in a `.bashrc`; a job in the background
+reads /dev/null and keeps nothing), and a CLI stopped with Ctrl+Z, which
+stays with no row to say so. It is looked at again every tenth of the hold,
+the hold counts from the last look that found one, and what can't be read
+keeps the shell. A pty whose master is already gone (`pty.master < 0`) is not forced twice.
 **A refused worktree is typed again in the same shell**, so "the CLI has
 gone" is no orphan there, and a `start_session` sibling has nobody attached
 to save it. While `Session.worktree_launch` is on (`_check_worktree_launch`,

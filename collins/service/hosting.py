@@ -899,6 +899,8 @@ class SessionRecord:
             return False
         if self.session.has_running_command():
             if not self.cli_ever_ran:
+                # Its leaving is a change to hear of only if a poll came
+                # round while it ran.
                 self._schedule_orphan_recheck(ORPHAN_HOLD_S, why)
             return False
         if not self.cli_ever_ran:
@@ -919,15 +921,23 @@ class SessionRecord:
 
     def _not_alone_yet(self) -> bool:
         """What the foreground cannot tell of a shell at the end of its
-        hold: the launch is still to be typed (a worktree being checked out
-        again); bash's startup file is still running a program (it runs them
-        in its own process group); or the CLI is there, stopped (Ctrl+Z). A
-        startup file's background job reads as the second, which keeps a
-        shell that could go: the cheap mistake of the two."""
-        session = self.session
+        hold. The launch is still to be typed (a worktree being checked out
+        again). Or it is typed and **unread**: the shell has not come to its
+        prompt, whatever its startup file is at (a program, which bash runs
+        in the shell's own process group, its own work, a wait on the
+        network), where one at its prompt has read all there is. Or a program
+        of the startup file has the terminal, and may have taken the launch
+        with it (a `tmux` in a `.bashrc`); a job left in the background reads
+        /dev/null instead, and keeps nothing. Or the CLI is there, stopped
+        (Ctrl+Z). What can't be read keeps the shell: the cheap mistake."""
+        session, pty = self.session, self.pty()
         if session.launch_pending:
             return True
-        shell = session.pty.child_pid()
+        if pty is None:
+            return False
+        if not self.cli_ever_ran and pty.unread_input() != 0:
+            return True
+        shell = pty.child_pid()
         if shell is None:
             return False
         cli = getattr(session.provider, "cli", "") or ""
@@ -937,11 +947,17 @@ class SessionRecord:
                 continue  # gone, or a zombie
             if proctree.argv_is_agent(argv, cli):
                 return True
-            try:
-                if not self.cli_ever_ran and os.getpgid(child) == os.getpgid(shell):
-                    return True
-            except OSError:
+            if self.cli_ever_ran:
                 continue
+            try:
+                if os.getpgid(child) != os.getpgid(shell):
+                    continue
+                if os.readlink(f"/proc/{child}/fd/0") == os.readlink(f"/proc/{shell}/fd/0"):
+                    return True
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # gone meanwhile, or its input closed
+            except OSError:
+                return True  # somebody else's (a `sudo` asking for a password)
         return False
 
     def begin_startup_hold(self, why: str) -> None:
@@ -978,9 +994,6 @@ class SessionRecord:
 
         def recheck() -> bool:
             self._orphan_recheck = None
-            # A look of its own first: what the poll has not come round to
-            # is known before it is judged, and its leaving heard of.
-            self.refresh_process_facts()
             self.close_if_orphan_shell(f"{why}; the startup hold is over")
             return GLib.SOURCE_REMOVE
 

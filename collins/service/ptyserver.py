@@ -232,11 +232,14 @@ off ``/proc``.
 from __future__ import annotations
 
 import errno
+import fcntl
 import json
 import logging
 import os
 import re
 import signal
+import struct
+import termios
 import threading
 from collections import deque
 from collections.abc import Callable
@@ -291,6 +294,9 @@ EOF_AFTER_REAP_MS = 1000
 # Size changes reach the ptys table at most this often.
 RECORD_DEBOUNCE_MS = 1000
 DEFAULT_VTE_VERSION = 8400
+# Linux's TIOCGPTPEER (_IO('T', 0x41)): the pty's other end, opened from its
+# master; `termios` lacks the constant.
+TIOCGPTPEER = 0x5441
 MODEL_SUFFIX = ".model"
 # The keeper (PR-3.6): how often a kept child is asked for its status
 # again after its EOF while it lives on (the reap itself never waits on
@@ -471,6 +477,25 @@ class Pty:
             return os.tcgetpgrp(self.master)
         except OSError:
             return None
+
+    def unread_input(self) -> int | None:
+        """How many bytes written to the pty nothing has read yet, by the
+        terminal's own count (a line still being typed is none while the
+        line discipline holds it); None when it can't be told. The kernel
+        keeps the count on the child's end, so that is opened for the
+        question, never as anybody's controlling terminal."""
+        if self.master < 0 or self._finished:
+            return None
+        try:
+            peer = fcntl.ioctl(self.master, TIOCGPTPEER, os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
+        except OSError:
+            return None
+        try:
+            return struct.unpack("i", fcntl.ioctl(peer, termios.FIONREAD, b"\0" * 4))[0]
+        except OSError:
+            return None
+        finally:
+            os.close(peer)
 
     # -- the shell's own reads (a panel shell, PR-1.8)
 
