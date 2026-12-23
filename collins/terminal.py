@@ -42,6 +42,7 @@ from . import (  # noqa: E402
     panellayout,
     prmenu,
     ptyclient,
+    quitrules,
     reachchip,
     remotediffs,
     remotefiles,
@@ -1773,6 +1774,10 @@ class TerminalTab(Gtk.Box):
         # flags) and calls begin_session.
         "new-chat-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "new-chat-send": (GObject.SignalFlags.RUN_FIRST, None, (str, bool, bool, str, str)),
+        # The prompt the screen's Send left with the service is no longer
+        # waited for: typed, or back in this tab's composer stash (see
+        # prompt_owed).
+        "prompt-typed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         # Emitted (debounced) when the editor panel's divider is moved: the
         # new panel px size, so the window can persist it as the app-wide
         # default. Mirrors panel-size-changed, minus the mode — the editor
@@ -1973,6 +1978,7 @@ class TerminalTab(Gtk.Box):
         self._composer: ComposerView | None = None
         self._composer_revealer: Gtk.Revealer | None = None
         self._composer_page: ComposerPage | None = None  # set while docked
+        self._prompt_owed = ""  # a new chat's first prompt, until it is typed
         self._composer_enter_sends = True
         self._composer_spell_click = True
         self._composer_font = ""
@@ -2555,12 +2561,49 @@ class TerminalTab(Gtk.Box):
         self._rekey_panel_shells()
         self.session.options = options
         self._stage.set_visible_child_name("terminal")
+        self._prompt_owed = prompt
         self._service_spawn(self._cwd, prompt=prompt)
+        if self.pty_id is None:
+            self._settle_prompt(lost=True)  # refused: nobody will type it
         # Shells open right now, at a launch that will move into a worktree,
         # get the offer to move with it once the worktree exists.
         if bool(options and options.worktree) and bool(self._dock.shell_pages()):
             self.session.set_shells_follow_armed(True)
         self.grab_terminal_focus()
+
+    def prompt_owed(self) -> bool:
+        """Whether the new-chat screen's prompt is still to be typed. The
+        service types it once the CLI is at its input box, and hands it back
+        to an attached tab when the CLI never gets there, so a switch leaves
+        this one open until then (`MainWindow._make_room`)."""
+        return bool(self._prompt_owed)
+
+    def _settle_prompt(self, lost: bool = False) -> None:
+        """The wait for the prompt is over. *lost*: it was neither typed nor
+        handed back (a refused spawn, a shell that ended first), so it is
+        kept in the stash as the service would have kept it."""
+        prompt, self._prompt_owed = self._prompt_owed, ""
+        if not prompt:
+            return
+        if lost and not self._composer_stash:
+            self._stash_draft(prompt)
+        self.emit("prompt-typed")
+
+    def unsent_text(self) -> bool:
+        """Whether this tab holds something a person wrote and has not sent
+        that a detach would lose: a comment or a reply on a PR page, a note
+        being written on the git page, or a composer's text while there is
+        no session id to file it under (`MainWindow._save_composer_draft`).
+        A session with an id keeps its composer's text across a detach."""
+        if any(
+            page.unsent() for page in self._dock.pages() if getattr(page, "page_kind", None) == "pr"
+        ):
+            return True
+        if self._git_page is not None and self._git_page.diff_view.unsaved_note():
+            return True
+        return (self.fork or not self.session_id) and quitrules.has_text(
+            [self.capture_composer_draft()]
+        )
 
     def _note_new_chat_change(self) -> None:
         """A dock change that may make (or unmake) the screen a draft."""
@@ -2756,6 +2799,8 @@ class TerminalTab(Gtk.Box):
         if event.get("pty") != self.session.pty:
             return
         changed = self.session.apply(event)
+        if "new_chat_prompt" in event and self.session.new_chat_prompt is None:
+            self._settle_prompt()
         if not changed:
             return
         if "handle" in changed:
@@ -2840,6 +2885,7 @@ class TerminalTab(Gtk.Box):
         self._reach_forget()
         self.session.exit()
         self._cuts.clear()
+        self._settle_prompt(lost=True)
         self.emit("process-exited", -1 if status is None else int(status))
 
     def release_pty(self) -> None:
@@ -5151,8 +5197,17 @@ class TerminalTab(Gtk.Box):
         """
         if self._composer_stash:
             self.emit("draft-changed", self._composer_stash)
-            return
-        self._composer_stash = composerkeys.stashable_draft(draft)
+        else:
+            self._composer_stash = composerkeys.stashable_draft(draft)
+        self._seed_docked_composer()
+
+    def _seed_docked_composer(self) -> None:
+        """A docked composer shows the draft that waits for it: the page a
+        saved layout brought back is built empty, and an open only fronts
+        it. Asked when the page is back and when the draft is, whichever
+        comes second."""
+        if self._composer_page is not None and self._composer_stash:
+            self._restore_stashed_draft(self._composer)
 
     def capture_composer_draft(self) -> str:
         """This tab's unsent prompt, for the window's close-time save.
@@ -5792,8 +5847,9 @@ class TerminalTab(Gtk.Box):
         return self._make_pr_page(known(pr))
 
     def _restore_composer_page(self) -> ComposerPage | None:
-        """A saved layout's docked composer, rebuilt empty. One composer
-        per tab: a duplicate entry (a hand-edited layout file) is refused,
+        """A saved layout's docked composer, rebuilt around the draft that
+        waits for it, if that is known yet (_seed_docked_composer). One
+        composer per tab: a duplicate entry (a hand-edited layout file) is refused,
         which drops it from the restored strip."""
         if self._composer_page is not None or self.composer_open():
             return None
@@ -5802,6 +5858,7 @@ class TerminalTab(Gtk.Box):
         composer.set_docked(True)
         self._composer_page = ComposerPage(composer, on_closed=self._on_composer_page_closed)
         self._sync_composer_overlay_btn()
+        self._seed_docked_composer()
         return self._composer_page
 
     def _restore_attachments_page(self) -> attachpanel.AttachmentsPage | None:

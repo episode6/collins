@@ -850,11 +850,11 @@ class ServiceCore:
         return answer
 
     def show_pty(self, session, pty_id: int, cwd: str) -> bool:
-        """Ask *session*'s active client to open a background tab on agent
-        pty *pty_id*, which the service just started in *cwd* for it
-        (`pty.show`; start_session's sibling). Whether a client was asked:
-        with none attached nothing is, and the pty is a running row in the
-        next window."""
+        """Tell *session*'s active client of agent pty *pty_id*, which the
+        service just started in *cwd* for it (`pty.show`; start_session's
+        sibling); a window opens a tab on it when it shows no other session.
+        Whether a client was told: with none attached nothing is, and the
+        pty is a running row in the next window."""
         client = self._tool_client(session)
         if client is None:
             return False

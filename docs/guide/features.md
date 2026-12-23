@@ -155,7 +155,7 @@ Enter opens, Esc closes.
   last line, *Advanced* takes a discovery command for a server that
   documents one in place of that command, **Connect** forwards the box's socket over `ssh -L` and
   switches: every tab detaches with no question, the sidebar refills with
-  the box's sessions, and the tabs you last had open there come back. A
+  the box's sessions, and the session you last had open there comes back. A
   forward that dies shows *Reconnecting to \<name\>* with ssh's last line
   and reconnects. `collins --connect NAME` does the same from a terminal
   (`local` names this computer); the connection used last is the next
@@ -227,9 +227,32 @@ Enter opens, Esc closes.
   the git page's files list and of the editor's file tree, to open one
   file in them — above a *Default app* row that hands the file to whatever
   your desktop opens that type with (`xdg-open`).
-- A **tab bar** under the header is there for anyone who wants it — the
-  header's pages button toggles it, off by default, since the sidebar and
-  the window title are how Collins expects you to move between sessions.
+- <a id="one-session-a-window"></a>**A window shows one session.** Open
+  another from the sidebar, a notification or the status icon and the one
+  you were looking at is put away: it keeps running in the service as a
+  running row, a turn mid-stream included, and a click brings it back as
+  it stands. Starting a new session or a fork puts the shown one away too,
+  and leaving a new-chat screen closes it, its draft kept when it holds
+  anything. What you typed in the composer is in it again when you return,
+  docked or floating. The terminal panel's shells end, their scrollback
+  kept, as on any detach.
+- **A tab stays open when switching would cost you something**, and a
+  toast says why, once: its **editor has unsaved changes**; a **command is
+  running in its terminal panel**; it **has access to this computer** (the
+  *Commands* box of [Client access](#client-access) is ticked); or it **has
+  text you have not sent**: a comment or a reply on a pull request's page,
+  a note on a diff, or a prompt in the composer of a session with no ID
+  yet or of a fork. Nothing is asked. The tab goes the next time you switch
+  away after that is done. A new session whose first prompt has not reached
+  the agent yet stays as well, until it has, and then goes by itself.
+- **What a switch does not keep**: a half-typed line at a terminal panel's
+  shell prompt, a job left in the background of one (`cmd &`), a title
+  given to a session with no ID yet or to a fork, and the mention of an
+  image that is still uploading.
+- A **tab bar** under the header, for the tabs that stayed, is there for
+  anyone who wants it — the header's pages button toggles it, off by
+  default, since the sidebar and the window title are how Collins expects
+  you to move between sessions.
 - **The model is one click from switching.** The footer's model name is a
   menu: every model your login can use, fetched from the Models API with
   the CLI's own token, the current one marked. Pick another and the
@@ -426,7 +449,9 @@ Enter opens, Esc closes.
   the service).
 - **Detach** (the close dialog, the header and row buttons, the tab menu,
   and the row menu of a session with a tab open)
-  stops looking without ending anything: the tab closes with no question,
+  stops looking without ending anything, and it is what
+  [opening another session](#one-session-a-window) does to the one you
+  leave: the tab closes with no question,
   the session keeps running in the Collins service, and its row becomes a
   **running row** — the yellow line, climbing in yellow stripes while the
   agent works. Opening a running row **attaches** a tab to the session's
@@ -441,8 +466,9 @@ Enter opens, Esc closes.
   running row. **Close** keeps its meaning: the agent is asked to exit.
 - **Quitting leaves the sessions running.** *Quit* closes the window and
   every tab detaches: the agents keep working in the service, and the next
-  launch brings the tabs back — each attached where the service still runs
-  it, resumed where it does not. With **When quitting with running
+  launch brings back the session you had in front of you — attached where
+  the service still runs it, resumed where it does not — with the others
+  as running rows in the sidebar. With **When quitting with running
   sessions** on *Ask*, the dialog says how many sessions keep running and
   offers **Quit**, **Stop Sessions and Quit** (each agent asked to exit
   first, as quitting did before the service) and **Keep Running (Hide
@@ -453,12 +479,11 @@ Enter opens, Esc closes.
   since the panel shells end with their tabs on *Quit* and *Stop Sessions
   and Quit* alike, the dialog says so when a command is running in one
   (only *Keep Running* keeps it). Closing one of several windows
-  says that window closes; its tabs are reopened at the next launch all
-  the same. A tab already closing finishes its close; a tab whose agent
+  says that window closes; its sessions run on. A tab already closing finishes its close; a tab whose agent
   has exited, and a New Thread whose first prompt was never sent, end
   with the window (nothing of theirs is left to keep running, and neither
-  is brought back). A tab whose agent is still starting is kept and comes
-  back like any other. The preference's choices are
+  is brought back). A session whose agent is still starting is detached
+  like any other. The preference's choices are
   *Leave Running* (the default; an install that had *Ask* moves to it
   once), *Ask*, *Stop Sessions* and *Hide Window* (a *Background Session*
   saved by an older version reads as *Leave Running*). **When archiving a
@@ -493,8 +518,8 @@ Enter opens, Esc closes.
   with uncommitted changes on the same commit look the same to it, whatever
   the changes.
 - The window title names the focused session, and the sidebar is
-  **resizable**, its width remembered. The next launch reopens the tabs
-  that were open when Collins quit; with none, it opens with no session —
+  **resizable**, its width remembered. The next launch reopens the session
+  that was in front when Collins quit; with none, it opens with no session —
   or, with **Reopen the last session** on (Preferences → Session
   behavior), with the one you had focused — and the window comes back at
   its last size.
@@ -1291,10 +1316,10 @@ the session, the terminal tools use a shell of the service's own, and
   without your asking.
 - **`start_session(prompt, model?, effort?, permission_mode?, …)`** — spawn a **sibling session**: a new agent
   handed a prompt to begin on, working in parallel while the caller keeps
-  going. The service starts it, and a window that is open gets a
-  background tab on it. It never takes your tab selection or
-  keyboard — it turns up as a new row in the sidebar, rings and flashes if
-  it needs you, and unless told otherwise — `model`, `effort` (`low` …
+  going. The service starts it, and it turns up as a new running row in
+  the sidebar. It never takes the place of the session you are looking at
+  or the keyboard (a window that shows no session opens it), rings and
+  flashes if it needs you, and unless told otherwise — `model`, `effort` (`low` …
   `max`) and `permission_mode` each override — runs on the **model, effort
   level and permission mode its caller is using right now** (one exception: a
   bypass-permissions caller's siblings come up in acceptEdits, so an
@@ -1735,10 +1760,12 @@ fills while it's on.
 Open additional windows from the New Session button's menu or with
 `Ctrl+Shift+N`. Windows share one session list and state, and a session
 only ever runs in one tab: clicking a session another window already has
-open raises that window instead of resuming a copy.
+open raises that window instead of resuming a copy. Each window shows one
+session, so a second window is how to look at two at once.
 
 **Move a running session to a window of its own** from its sidebar row's
-right-click menu: the tab is lifted out and dropped into a fresh window
+right-click menu, when its window has another tab that
+[stayed open](#one-session-a-window): the tab is lifted out and dropped into a fresh window
 live — the agent keeps running, and its scrollback, panel, and editor come
 along.
 

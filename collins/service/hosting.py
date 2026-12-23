@@ -615,7 +615,14 @@ class SessionRecord:
         self._composer("resend")
 
     def stash_draft(self, text: str) -> None:
+        """A prompt nobody took goes back to the active client's composer,
+        and then the fact that none is waiting (`new_chat_prompt`): no
+        output follows a CLI that never came up, so no settle would say it,
+        and a window that keeps the tab until the prompt is in would keep it
+        for good. In that order, so the tab has the text by then."""
         self._composer("stash", text)
+        if self.pty() is not None:
+            self._send_changed(self.launch_facts())
 
     def _composer(self, what: str, text: str | None = None) -> None:
         pty = self.pty()

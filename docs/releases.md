@@ -130,6 +130,22 @@ downloads of each version, see the
   left out of both, even while it runs. Over a remote connection *Until
   idle* counts only the sessions in tabs, and with the connection down none.
 
+- **A window shows one session at a time.** Opening a session puts away the
+  one you were looking at: it keeps running in the service, as a running
+  row in the sidebar, and a click brings it back as it stands. A tab stays
+  open, with a toast that says why, when switching would cost you
+  something: unsaved changes in its editor, a command running in its
+  terminal panel, access to this computer (*Client access*), or text you
+  have not sent (a pull request comment or reply, a note on a diff, a
+  prompt in a session with no ID yet or a fork). A launch, or a reconnect,
+  reopens the session that was in front, and a sibling a session starts
+  with `start_session` is a running row, not a tab.
+  [What a switch keeps and does not](/guide/features#one-session-a-window).
+
+- **A docked composer comes back with its draft in it.** The text used to
+  be held back, under an empty box, until the composer was closed and
+  opened again.
+
 - **Detaching a tab right after opening it no longer ends the session.** A
   *Detach* in the moment before the window had heard what the session was
   doing took it for a shell whose agent had quit, and closed it.

@@ -221,8 +221,8 @@ def fire_tool() -> bool:
     )
 
     # The tool is the service's: called as the MCP socket hands it over,
-    # from a pid under the caller's shell. The window is only asked for a
-    # background tab on each session the service starts.
+    # from a pid under the caller's shell. The window is only told of each
+    # session the service starts, and one that shows a tab opens none on it.
     pid = caller.probe_call("child_pid")
     running = len(e2e_service.core_call("agent_pty_sessions", True))
     first = e2e_service.call_tool(pid, "start_session", {"prompt": PROMPT, "cwd": TRUSTED})
@@ -239,6 +239,7 @@ def fire_tool() -> bool:
 
     state["calls"] = {"first": first, "second": second}
     state["before"] = before
+    state["running"] = running
     GLib.timeout_add(9000, verify)  # both spawn, inject, resolve well within this
     return GLib.SOURCE_REMOVE
 
@@ -268,10 +269,23 @@ def verify() -> bool:
         first[1] + " | " + second[1],
     )
 
-    # Both siblings ended up open, and the user was never moved off the caller.
+    # Both siblings run with no tab (a window shows one session), each a
+    # running row, and the user was never moved off the caller.
+    running = e2e_service.core_call("agent_pty_sessions", True)
     check(
-        "both spawned tabs are open beside the caller",
-        win.tab_view.get_n_pages() == state["before"] + 2,
+        "both siblings run beside the caller",
+        len(running) == state["running"] + 2 and set(ids) <= set(running.values()),
+        running,
+    )
+    items = {sid: win.store.get_item(sid) for sid in ids}
+    check(
+        "…each a running row",
+        all(item is not None and item.running for item in items.values()),
+        items,
+    )
+    check(
+        "the window still shows the caller alone",
+        win.tab_view.get_n_pages() == state["before"],
         win.tab_view.get_n_pages(),
     )
     check(

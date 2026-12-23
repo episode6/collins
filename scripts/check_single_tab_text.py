@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""End-to-end check that a switch between sessions loses nothing typed.
+
+A window shows one session, and selecting another puts the first away
+(check_single_tab.py). Text that has a home comes back with its session; text
+that has none keeps its tab open, says so once, and lets it go at the next
+switch once it was sent or cleared:
+
+- a reply and a comment on a PR page, typed, blanked, and posted;
+- a note being written on the git page, cancelled, blank, or opened on a saved
+  one and left as it was;
+- the composer of a session with no id yet;
+- the prompt of a new chat, until the CLI has taken it: the tab goes by itself
+  then. When the CLI never starts the prompt is back in the tab's composer;
+- a docked composer, whose text comes back in its box.
+
+A real App on a real `collins-service`, a stand-in `claude` (slow to start, or
+failing to, when told) and a stand-in `gh` that posts nothing.
+
+    bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
+        python3 scripts/check_single_tab_text.py
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+E2E = tempfile.mkdtemp(prefix="collins-tabtext-")
+RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
+
+# Isolation first: every one of these is read at import time somewhere below.
+os.environ["SHELL"] = "/bin/bash"
+os.environ["COLLINS_DEBUG_API"] = "1"
+os.environ["COLLINS_APP_ID"] = f"com.episode6.Collins.E2E.{RUN}"
+os.environ["COLLINS_PROJECTS_DIR"] = f"{E2E}/projects"
+os.environ["COLLINS_CLAUDE_CONFIG"] = f"{E2E}/claude.json"
+os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
+os.environ["COLLINS_UPLOADS_DIR"] = f"{E2E}/uploads"
+os.environ["COLLINS_PTY_STATE_DIR"] = f"{E2E}/pty"
+os.environ["XDG_CONFIG_HOME"] = f"{E2E}/config"
+os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
+os.environ["XDG_CACHE_HOME"] = f"{E2E}/cache"
+
+REPO = f"{E2E}/repo"
+PROJECT = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO)
+A = "11111111-aaaa-4aaa-8aaa-111111111111"
+B = "22222222-bbbb-4bbb-8bbb-222222222222"
+NOTES = f"{REPO}/notes.txt"
+
+for path in (PROJECT, f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", REPO):
+    os.makedirs(path, exist_ok=True)
+with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
+    fh.write("{}")
+with open(NOTES, "w", encoding="utf-8") as fh:
+    fh.write("one line\n")
+with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
+    json.dump({"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"},
+               "names": {A: "Session A", B: "Session B"}}, fh)
+for minute, sid in enumerate((A, B)):
+    with open(f"{PROJECT}/{sid}.jsonl", "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": sid,
+                             "timestamp": f"2026-12-01T10:0{minute}:00.000Z",
+                             "message": {"role": "user", "content": f"session {minute}"}}) + "\n")
+
+for args in (["init", "-q"], ["add", "."],
+             ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "first"]):
+    subprocess.run(["git", *args], cwd=REPO, check=True)
+with open(NOTES, "a", encoding="utf-8") as fh:
+    fh.write("a second line\n")
+
+# The stand-in: the CLI's box, everything typed into it logged, a transcript
+# once a first prompt went in, and Ctrl+C to leave by. `slow` beside it holds
+# its box back, `broken` ends it at once.
+_SHIM = r"""#!/usr/bin/env python3
+import json, os, sys, time, tty, uuid
+if sys.argv[1:2] == ["agents"]:
+    print("[]")
+    sys.exit(0)
+if "-p" in sys.argv or "--version" in sys.argv:
+    sys.exit(0)
+here = os.path.dirname(os.path.abspath(__file__))
+if os.path.exists(os.path.join(here, "broken")):
+    sys.exit(1)
+tty.setraw(0)
+if os.path.exists(os.path.join(here, "slow")):
+    time.sleep(3)
+cwd = os.getcwd()
+folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum() else "-" for c in cwd))
+sid = None if "--resume" not in sys.argv else "resumed"
+sys.stdout.write("\r\x1b[K\u276f\u00a0")
+sys.stdout.flush()
+while True:
+    chunk = os.read(0, 4096)
+    if not chunk or b"\x03" in chunk:
+        break
+    with open(os.path.join(here, "typed"), "ab") as fh:
+        fh.write(chunk)
+    os.write(1, chunk.replace(b"\r", b"\r\n"))
+    if b"\r" in chunk and sid is None:
+        sid = str(uuid.uuid4())
+        now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        with open(os.path.join(folder, sid + ".jsonl"), "w") as fh:
+            fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,
+                                 "message": {"role": "user", "content": "a new session"}}) + "\n")
+"""
+# Nothing here may reach the real gh: this one answers that all is well.
+with open(f"{E2E}/bin/gh", "w", encoding="utf-8") as fh:
+    fh.write("#!/bin/sh\ncat >/dev/null 2>&1 </dev/stdin\necho '{}'\n")
+os.chmod(f"{E2E}/bin/gh", 0o755)
+with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
+    fh.write(_SHIM)
+os.chmod(f"{E2E}/bin/claude", 0o755)
+os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import e2e_service  # noqa: E402
+
+PASSED = 0
+FAILED = 0
+
+
+def check(label: str, ok: object, detail: object = "") -> None:
+    global PASSED, FAILED
+    if ok:
+        PASSED += 1
+        print(f"  ok  {label}", flush=True)
+    else:
+        FAILED += 1
+        print(f"FAIL  {label}  {detail!r}", flush=True)
+
+
+def watchdog() -> None:
+    time.sleep(110)
+    print("timed out", file=sys.stderr)
+    e2e_service._stop_all()
+    os._exit(3)
+
+
+threading.Thread(target=watchdog, daemon=True).start()
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Vte", "3.91")
+from gi.repository import GLib  # noqa: E402
+
+from collins import apilink, i18n, prdetail, trust  # noqa: E402
+from collins.app import App  # noqa: E402
+from collins.prstatus import PullRequest  # noqa: E402
+from collins.state import AppState  # noqa: E402
+from collins.window import MainWindow  # noqa: E402
+
+TOASTS: list[str] = []
+_show_toast = MainWindow.show_toast
+
+
+def show_toast(win, text: str) -> None:
+    TOASTS.append(text)
+    _show_toast(win, text)
+
+
+MainWindow.show_toast = show_toast
+
+i18n.init(AppState().get_setting("language"))
+trust.trust_dir(REPO)
+PR_URL = "https://github.com/octo/demo/pull/7"
+THREAD = "PRRT_thread1"
+
+
+def pr_detail() -> prdetail.PullRequestDetail:
+    said = prdetail.PrComment(author="reviewer", created_at="2026-12-01T09:00:00Z", body="Is this right?", url="")
+    thread = prdetail.PrThread(id=THREAD, path="notes.txt", line=1, is_resolved=False, is_outdated=False,
+                               comments=(said,))
+    return prdetail.PullRequestDetail(
+        summary=PullRequest(number=7, url=PR_URL, repository="octo/demo", title="A title", state="OPEN"),
+        body="What it does.", author="me", created_at="2026-12-01T09:00:00Z", base_ref="main",
+        head_ref="topic", base_oid="a", head_oid="b", head_repository="", additions=1, deletions=1,
+        changed_files=0, labels=(), checks=(), timeline=(thread,), files=(), threads=(thread,),
+        viewer_is_author=True,
+    )
+
+
+e2e_service.start_service(stubs={"pr_detail": prdetail.detail_record(pr_detail())})
+app = App()
+
+
+def until(predicate, seconds: float = 10):
+    """Step the script's generator until *predicate* holds; whether it did."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        yield 20
+    return bool(predicate())
+
+
+def tabs(win) -> list:
+    return [win.tab_view.get_nth_page(i).get_child() for i in range(win.tab_view.get_n_pages())]
+
+
+def shown(win) -> list:
+    """The session ids of the window's tabs."""
+    return [tab.session_id for tab in tabs(win)]
+
+
+def tab_of(win, sid: str):
+    page = win._page_for(sid)
+    return page.get_child() if page is not None else None
+
+
+def runs(pty: int | None) -> bool:
+    """Whether the service still runs *pty*'s CLI, asked of the service."""
+    if pty not in app.store.agent_ptys():
+        return False
+    return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
+
+
+def typed() -> str:
+    """Everything the stand-ins were typed."""
+    try:
+        with open(f"{E2E}/bin/typed", encoding="utf-8", newline="") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def steps():
+    yield from until(lambda: app.get_active_window() is not None)
+    win = app.get_active_window()
+    store = app.store
+    yield from until(lambda: store.get_session(A) is not None and store.get_session(B) is not None)
+
+    def go(sid: str, until_alone: bool = True):
+        win.open_session(store.get_session(sid))
+        yield from until(lambda: tab_of(win, sid) is not None and tab_of(win, sid).pty_id is not None)
+        if until_alone:
+            yield from until(lambda: shown(win) == [sid])
+        yield from until(lambda: runs(tab_of(win, sid).pty_id))
+
+    unsent = "“{}” stays open: it has text you have not sent"
+
+    def stays(tab, title: str, what: str):
+        """B is opened, and *tab* stays beside it with one toast."""
+        TOASTS.clear()
+        yield from go(B, until_alone=False)
+        yield from until(lambda: TOASTS)
+        yield 200
+        check(f"{what} keeps the tab", len(tabs(win)) == 2 and tab in tabs(win), shown(win))
+        check("...and it says so, once", TOASTS == [unsent.format(title)], TOASTS)
+
+    def goes(what: str):
+        """B is opened, and is the only tab."""
+        TOASTS.clear()
+        yield from go(B)
+        check(f"{what} keeps nothing", shown(win) == [B] and TOASTS == [], (shown(win), TOASTS))
+
+    def back(tab):
+        win.tab_view.set_selected_page(win.tab_view.get_page(tab))
+        yield from until(lambda: tabs(win) == [tab])
+
+    # -- a PR page --
+    yield from go(A)
+    tab = tab_of(win, A)
+    pty_a = tab.pty_id
+    tab.open_pr_page_url(PR_URL)
+    yield from until(lambda: tab._find_pr_page(PR_URL) is not None and tab._find_pr_page(PR_URL)._thread_cards)
+    page = tab._find_pr_page(PR_URL)
+    reply = page._thread_cards[0][1]._text.get_buffer()
+    reply.set_text("a reply nobody posted")
+    yield from stays(tab, "Session A", "a thread reply")
+    yield from back(tab)
+    check("...the reply still in its box",
+          page._thread_cards[0][1]._text.get_buffer().get_property("text") == "a reply nobody posted")
+    reply = page._thread_cards[0][1]._text.get_buffer()
+    reply.set_text("  \n ")
+    comment = page._composer._text.get_buffer()
+    comment.set_text("a comment nobody posted")
+    yield from stays(tab, "Session A", "a comment")
+    yield from back(tab)
+    page._composer._comment_btn.emit("clicked")
+    yield from until(lambda: comment.get_property("text") == "")
+    check("the comment is posted", comment.get_property("text") == "")
+    yield from goes("a posted comment and a blank reply")
+    check("the session ran on through it all", runs(pty_a), store.agent_ptys())
+
+    # -- a note on the git page --
+    yield from go(A)
+    tab = tab_of(win, A)
+    tab.open_git_page("unstaged")
+    yield from until(lambda: tab._git_page is not None and tab._git_page.diff_view.add_note_at_cursor())
+    view = tab._git_page.diff_view
+    view.set_note_editor_text("half a note")
+    yield from stays(tab, "Session A", "a note being written")
+    yield from back(tab)
+    check("...the note still in its editor", view.editing() and view.unsaved_note())
+    view.cancel_note()
+    yield from goes("a cancelled note")
+    yield from go(A)
+    tab = tab_of(win, A)
+    yield from until(lambda: tab._git_page is not None and tab._git_page.diff_view.add_note_at_cursor())
+    view = tab._git_page.diff_view
+    view.set_note_editor_text(" ")
+    yield from goes("an empty note editor")
+    yield from go(A)
+    tab = tab_of(win, A)
+    yield from until(lambda: tab._git_page is not None and tab._git_page.diff_view.add_note_at_cursor())
+    view = tab._git_page.diff_view
+    view.set_note_editor_text("a whole note\nand why")
+    view.commit_note()
+    check("a saved note opens in its editor", view.edit_first_note() and view.editing() and len(view.notes()) == 1)
+    yield from goes("a saved note opened and left as it was")
+
+    # -- a docked composer, of a session with an id --
+    yield from go(A)
+    tab = tab_of(win, A)
+    yield from until(tab._agent_is_running)
+    tab.open_composer()
+    yield from until(tab.composer_open)
+    tab.dock_composer()
+    tab._composer.set_text("half a prompt, docked")
+    for turn in ("", " a second time"):
+        yield from goes("a docked composer")
+        yield from go(A)
+        tab = tab_of(win, A)
+        yield from until(lambda: tab._composer is not None and tab._composer.peek_text())
+        check(f"its text is back in the docked box{turn}",
+              tab._composer_page is not None and tab._composer.peek_text() == "half a prompt, docked"
+              and tab._composer_stash == "", (tab._composer and tab._composer.peek_text(), tab._composer_stash))
+    tab._composer.set_text("")
+    yield from go(B)
+    yield from go(A)
+    tab = tab_of(win, A)
+    yield from until(lambda: tab._composer_page is not None)
+    check("a box that was emptied comes back empty", tab._composer.peek_text() == "" and tab._composer_stash == "")
+
+    # -- a session with no id yet --
+    def new_chat(prompt: str):
+        """A new chat's screen, sent with *prompt*; its tab."""
+        win._launch_new_session(REPO, win._default_provider(), None, False)
+        yield from until(lambda: win.tab_view.get_selected_page().get_child().is_new_chat)
+        tab = win.tab_view.get_selected_page().get_child()
+        tab._new_chat.composer.emit("send-requested", prompt)
+        yield from until(lambda: tab.pty_id is not None)
+        return tab
+
+    tab = yield from new_chat("")
+    check("an Empty Session waits for no prompt", not tab.prompt_owed())
+    pty = tab.pty_id
+    yield from until(tab._agent_is_running)
+    tab.open_composer()
+    yield from until(tab.composer_open)
+    tab._composer.set_text("words with no session to go to")
+    yield from stays(tab, "repo", "a composer of a session with no id")
+    yield from back(tab)
+    tab._composer.set_text("")
+    yield from goes("an emptied one")
+    check("...and its session runs on", runs(pty), store.agent_ptys())
+
+    # -- a new chat's prompt, on its way --
+    with open(f"{E2E}/bin/slow", "w"):
+        pass
+    tab = yield from new_chat("the first prompt")
+    pty = tab.pty_id
+    TOASTS.clear()
+    win.open_session(store.get_session(B))
+    yield 1000
+    check("a new chat stays while its prompt is not typed, and nothing is said",
+          len(tabs(win)) == 2 and tab.prompt_owed() and "first prompt" not in typed() and TOASTS == [],
+          (shown(win), typed(), TOASTS))
+    yield from until(lambda: shown(win) == [B], 20)
+    check("...and goes by itself once it is", shown(win) == [B] and TOASTS == [], (shown(win), TOASTS))
+    yield from until(lambda: "the first prompt\r" in typed())
+    check("the prompt went in once, and its session runs",
+          typed().count("the first prompt\r") == typed().count("first prompt") == 1 and runs(pty), typed())
+    os.remove(f"{E2E}/bin/slow")
+
+    # -- and one whose CLI never starts --
+    with open(f"{E2E}/bin/broken", "w"):
+        pass
+    tab = yield from new_chat("a prompt with no taker")
+    TOASTS.clear()
+    win.open_session(store.get_session(B))
+    yield from until(lambda: TOASTS, 30)
+    check("a CLI that never starts hands the prompt back to the tab, which stays",
+          tab in tabs(win) and tab.capture_composer_draft() == "a prompt with no taker" and not tab.prompt_owed(),
+          (shown(win), tab.capture_composer_draft()))
+    check("...and says so, once", TOASTS == [unsent.format("repo")], TOASTS)
+    os.remove(f"{E2E}/bin/broken")
+    check("the sessions switched away from all run", runs(pty_a) and runs(pty), store.agent_ptys())
+
+
+gen = steps()
+
+
+def step() -> bool:
+    try:
+        delay = next(gen)
+    except StopIteration:
+        finish()
+        return GLib.SOURCE_REMOVE
+    except Exception as exc:
+        import traceback
+
+        traceback.print_exc()
+        check("the script ran to its end", False, exc)
+        finish()
+        return GLib.SOURCE_REMOVE
+    GLib.timeout_add(delay, step)
+    return GLib.SOURCE_REMOVE
+
+
+def finish() -> None:
+    e2e_service.settle()
+    for pty in list(app.store.agent_ptys()):
+        apilink.current().call({"t": "close", "pty": pty, "mode": "kill"})
+    app.quit()
+
+
+GLib.timeout_add(250, step)
+app.run([])
+shutil.rmtree(E2E, ignore_errors=True)
+print(f"\n{PASSED} passed, {FAILED} failed")
+sys.exit(1 if FAILED or not PASSED else 0)

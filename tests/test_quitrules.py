@@ -1,7 +1,7 @@
 """The quit's GTK-free rules (PR 605's review, should-fixes 2 and 5)."""
 
 from collins import quitrules
-from collins.quitrules import CLOSE, DETACH, KEEP, RELEASE, records_as_open, switch_fate, tab_fate
+from collins.quitrules import CLOSE, DETACH, KEEP, RELEASE, has_text, records_as_open, switch_fate, tab_fate
 
 
 def fate(**facts):
@@ -60,6 +60,7 @@ def switched(**facts):
     base = {
         "terminal": True, "settling": False, "new_chat": False, "has_pty": True,
         "cli_exited": False, "editor_dirty": False, "panel_busy": False, "lending": False,
+        "unsent": False,
     }
     return switch_fate(**{**base, **facts})
 
@@ -88,10 +89,11 @@ def test_what_only_the_tab_holds_keeps_a_running_session_open():
     assert switched(editor_dirty=True) == KEEP
     assert switched(panel_busy=True) == KEEP
     assert switched(lending=True) == KEEP
+    assert switched(unsent=True) == KEEP
 
 
 def test_it_keeps_a_new_chat_and_an_ended_session_too():
-    for held in ("editor_dirty", "panel_busy", "lending"):
+    for held in ("editor_dirty", "panel_busy", "lending", "unsent"):
         assert switched(new_chat=True, has_pty=False, **{held: True}) == KEEP
         assert switched(cli_exited=True, **{held: True}) == KEEP
 
@@ -111,6 +113,12 @@ def test_a_page_that_is_settling_is_left_alone_whatever_it_is():
     assert switched(settling=True, terminal=False) == KEEP
     assert switched(settling=True, new_chat=True, has_pty=False) == KEEP
     assert switched(settling=True, cli_exited=True) == KEEP
+
+
+def test_a_box_has_text_only_when_something_is_in_it():
+    assert not has_text([])
+    assert not has_text(["", "  \n\t ", None, 7, ["text"]])
+    assert has_text(["", " a word "])
 
 
 def test_the_module_is_gtk_free():

@@ -147,8 +147,12 @@ composing over a working agent is the point. (The old
 where a first prompt is written — and `AppState._load` drops a saved copy.)
 
 **Drafts.** `capture_composer_draft` / `restore_composer_draft` round-trip the
-text through `AppState.set_session_draft` on tab close and quit; a floating
-composer's draft is stashed, a docked one's saved with its layout. The key
+text through `AppState.set_session_draft` on tab close, switch and quit; a
+floating composer's draft waits in the stash for the next open, a docked one,
+rebuilt empty by the layout, takes it at once (`_seed_docked_composer`, called
+by whichever of the two restores runs second). A tab with no id, or a fork,
+has nowhere to file a draft, so a switch leaves it open
+(`TerminalTab.unsent_text`). The key
 grammar (`enter_action`: Enter sends unless `composer_enter_sends` is off,
 Shift+Enter is always a newline because it is the terminal's literal-newline
 chord, Ctrl+Enter the alternate send) is integer-keyval GTK-free code.
@@ -199,7 +203,8 @@ before then carries the box's wish, `newchat.worktree_wish`, and the window
 holds the launch for the answer with the screen insensitive; a wish the
 service could not answer launches nothing, `newchat.send_outcome`; see
 `collins-terminal-tab`), then polls `takes_prompt` (`Session._new_chat_prompt_tick`,
-~90 s budget, ~6 s idle-shell cutoff) and types the prompt. With nothing
+~90 s budget, ~6 s idle-shell cutoff) and types the prompt; until it has, or
+has handed it back, `prompt_owed()` keeps the tab through a switch. With nothing
 typed the button reads **Empty Session** and starts the agent bare. Until
 Send the tab is a **draft**: text or a terminal opened beside it
 (`draft_worthy`) is written to `state.new_chat_drafts` under a `draft-` id

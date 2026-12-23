@@ -12,9 +12,11 @@ A real App on a real `collins-service`, with two sessions of a stand-in
   when a session is opened over it;
 - a tab with a command in its terminal panel, an unsaved editor buffer or this
   computer lent to its session stays, says so once, and goes at the next
-  switch after that is over;
+  switch after that is over (check_single_tab_text.py has the tabs that hold
+  text a person has not sent);
 - a reopen brings one tab back, and none over a tab that is there;
 - a session started for another one opens no tab beside it;
+- the open tab and the selected one are on disk right after a switch;
 - sessions opened back to back, before any of their facts can land, are all
   detached and never ended;
 - a tab handed to another window puts that window's tab away.
@@ -186,6 +188,11 @@ def runs(pty: int | None) -> bool:
     return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
 
 
+def on_disk() -> AppState:
+    """What a relaunch would read now."""
+    return AppState()
+
+
 def steps():
     yield from until(lambda: app.get_active_window() is not None)
     win = app.get_active_window()
@@ -208,6 +215,10 @@ def steps():
     check("opening B leaves one tab, B's, selected",
           shown(win) == [B] and win.tab_view.get_selected_page() is win._page_for(B), shown(win))
     check("A runs on in the service", runs(pty_a), store.agent_ptys())
+    yield 400
+    check("the record names B alone, and as the active one",
+          (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")) == ([B], B),
+          (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")))
     yield from until(lambda: store.get_item(A).running)
     check("...as a running row", store.get_item(A).running and store.pty_for(A) == pty_a)
     yield from go(A)
@@ -245,6 +256,10 @@ def steps():
     check("...and says so", TOASTS == [busy_said], TOASTS)
     win._make_room()
     check("...once", TOASTS == [busy_said], TOASTS)
+    yield 400
+    check("with two tabs the record says which is selected",
+          (sorted(on_disk().get_open_tabs()), on_disk().get_setting("last_active_session")) == ([A, B], B),
+          (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")))
     yield from go(A)
     check("selecting the kept tab puts B away", shown(win) == [A] and tab_of(win, A) is tab, shown(win))
     shell._write(b"\x03")

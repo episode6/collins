@@ -2214,16 +2214,21 @@ class AppState:
             return []
         return list(self.ui.service(self.service_id).get("open_tabs") or [])
 
-    def set_open_tabs(self, entries: list[str]) -> None:
-        """Record the open tabs (see get_open_tabs); an unchanged list is
-        not rewritten."""
+    def set_open_tabs(self, entries: list[str], active: str | None = None) -> None:
+        """Record the open tabs (see get_open_tabs) and, in the same write,
+        the one that is selected (*active*, `last_active_session`; "" for a
+        tab nothing would bring back, None to leave the setting alone). What
+        has not changed is not rewritten."""
         if not self.service_id:
             return
         clean = uistate.clean_open_tabs(entries)
         block = self.ui.service(self.service_id)
-        if block.get("open_tabs") == clean:
+        moved = active is not None and self.get_setting("last_active_session") != active
+        if block.get("open_tabs") == clean and not moved:
             return
         block["open_tabs"] = clean
+        if moved:
+            self.settings["last_active_session"] = active
         self._save_ui()
 
     # -- per-session panel layout ------------------------------------------

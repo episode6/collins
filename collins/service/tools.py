@@ -51,9 +51,9 @@ start_session         the service spawns the sibling        the same; the active
                       itself (`startsession.                one, is asked all the same, and with none
                       SessionStarter`: the rules, the       the session runs with nobody attached, a
                       per-root queue, the prompt, the       running row in the next window
-                      reply) and asks the active client
-                      to open a background tab on it
-                      (`pty.show`)
+                      reply) and tells the active client
+                      (`pty.show`), which opens a tab
+                      on it when it shows none
 read_terminal,        that client (the shells' pages)       the session's shell ptys on the pty server,
 run_in_terminal                                             read through the model; one of its own spawned
                                                             when none is idle (one at most, reused; busy

@@ -861,6 +861,13 @@ class MainWindow(Adw.ApplicationWindow):
             app.freeze_open_tabs()
         self.closed_for_good = True
 
+    def active_tab_entry(self) -> str | None:
+        """The selected tab as `last_active_session` names it, "" for one that
+        nothing would bring back. None while the window quits: its tabs go
+        one by one, and the quit writes the one that was selected when it
+        was asked for (_persist_last_session)."""
+        return None if self._quitting else self._active_restore_id() or ""
+
     def open_tab_entries(self) -> list[str]:
         """This window's tabs as `open_tabs` entries, in tab order: the
         session id of a tab showing a live pty, ``pty:<id>`` for one whose
@@ -1981,11 +1988,11 @@ class MainWindow(Adw.ApplicationWindow):
     # -- tabs --------------------------------------------------------------
 
     def reopen_tabs(self) -> None:
-        """A launch's first window: the tabs this device had open on this
-        service come back (`open_tabs`, §3.21) — each attached when the
-        service still runs it, else resumed — with the one that was active
-        selected. With none recorded, the "reopen the last session"
-        setting still reopens the active one alone (restore_last_session)."""
+        """A launch's first window: of the tabs this device had open on this
+        service (`open_tabs`, §3.21) the one that was active comes back,
+        attached when the service still runs it, else resumed. With none
+        recorded, the "reopen the last session" setting still reopens the
+        active one (restore_last_session)."""
         entries = self.state.get_open_tabs()
         if not entries:
             self.restore_last_session()
@@ -2588,7 +2595,8 @@ class MainWindow(Adw.ApplicationWindow):
         """Start a session in a tab that never takes the selection, the focus,
         or the view. Returns the new tab, or None if the folder isn't
         trusted. (The `start_session` tool's sibling is started by the
-        service, which asks for a background tab on it: `open_running_pty`.)
+        service and gets a tab only in a window that shows none:
+        `ToolClient._on_pty_show`.)
 
         Trust is a *refusal* here, not a question: the whole point is that the
         user isn't interrupted, and a modal dialog over their work asking on
@@ -3189,6 +3197,8 @@ class MainWindow(Adw.ApplicationWindow):
         watch(tab, "draft-changed", self._on_tab_draft_changed)
         watch(tab, "new-chat-changed", self._on_new_chat_changed, page)
         watch(tab, "new-chat-send", self._on_new_chat_send, page)
+        # Its first prompt is in: a tab that was waiting for that can go now.
+        watch(tab, "prompt-typed", lambda _tab: self._schedule_make_room())
         # The PR hub: the tab writes its footer list through it and follows
         # everyone else's writes and fetches from it (see prstore).
         tab.set_pr_store(self.store.pr_store)
@@ -3403,8 +3413,13 @@ class MainWindow(Adw.ApplicationWindow):
 
     def show_toast(self, text: str) -> None:
         """A short plain-text message over the sessions panel: a tab's,
-        or the app's (a write the service refused, see remotestate)."""
-        self.sidebar.toast_overlay.add_toast(Adw.Toast(title=GLib.markup_escape_text(text)))
+        or the app's (a write the service refused, see remotestate). The
+        panel is narrow and a toast's own title is one ellipsized line, so
+        the text wraps in a label of its own: its end is often the point."""
+        label = Gtk.Label(
+            label=text, wrap=True, xalign=0.0, max_width_chars=36, css_classes=["heading"]
+        )
+        self.sidebar.toast_overlay.add_toast(Adw.Toast(custom_title=label))
 
     def _on_session_resolved(self, tab: TerminalTab, session_id: str, page: Adw.TabPage) -> None:
         """A fresh tab (new / continue) discovered its session id: bind the tab
@@ -5119,6 +5134,7 @@ class MainWindow(Adw.ApplicationWindow):
             # _on_notify_sheet_toggled).
             if not self._notify_sheet_shown():
                 GLib.idle_add(page.get_child().grab_terminal_focus)
+        self._open_tabs_changed()  # which one is selected is part of the record
         self._schedule_make_room()
 
     def _on_is_active_changed(self, *_args) -> None:
@@ -5918,15 +5934,21 @@ class MainWindow(Adw.ApplicationWindow):
             editor_dirty = terminal and bool(tab.editor_dirty_count())
             panel_busy = terminal and tab.panel_has_running_command()
             lending = terminal and tab.reach_lent()
+            unsent = terminal and tab.unsent_text()
             fate = quitrules.switch_fate(
                 terminal=terminal,
-                settling=self._page_settling(page) or page in self._new_chat_sends_held,
+                settling=(
+                    self._page_settling(page)
+                    or page in self._new_chat_sends_held
+                    or (terminal and tab.prompt_owed())
+                ),
                 new_chat=terminal and tab.is_new_chat,
                 has_pty=terminal and tab.pty_id is not None,
                 cli_exited=terminal and tab.cli_exited(),
                 editor_dirty=editor_dirty,
                 panel_busy=panel_busy,
                 lending=lending,
+                unsent=unsent,
             )
             if fate == quitrules.KEEP:
                 if editor_dirty:
@@ -5935,6 +5957,8 @@ class MainWindow(Adw.ApplicationWindow):
                     reason = _("“{title}” stays open: a command is running in its terminal panel")
                 elif lending:
                     reason = _("“{title}” stays open: it has access to this computer")
+                elif unsent:
+                    reason = _("“{title}” stays open: it has text you have not sent")
                 else:
                     continue  # settling: it goes by itself
                 if page not in self._kept_told:

@@ -2935,7 +2935,9 @@ class App(Adw.Application):
             window = self._main_window()
             entries = self.state.get_open_tabs()
             if window is not None and entries:
-                window.reopen_open_tabs(entries)
+                window.reopen_open_tabs(
+                    entries, active=self.state.get_setting("last_active_session") or None
+                )
         self.persist_open_tabs()
         # A notification clicked while there was no service to ask.
         clicked, self._focus_owed = self._focus_owed, ""
@@ -2971,6 +2973,15 @@ class App(Adw.Application):
                 entries.append(entry)
         return entries
 
+    def _active_tab_entry(self) -> str | None:
+        """What `last_active_session` should say now: the selected tab of the
+        window last used, so that a relaunch after a crash opens that one.
+        None, which leaves the setting alone, with no window to read."""
+        for window in self.get_windows():
+            if isinstance(window, MainWindow) and not window.closed_for_good:
+                return window.active_tab_entry()
+        return None
+
     def persist_open_tabs(self, now: bool = False) -> None:
         """Write `open_tabs` for this service: debounced, or *now*."""
         if self._open_tabs_frozen or getattr(self, "state", None) is None:
@@ -2988,7 +2999,7 @@ class App(Adw.Application):
             GLib.source_remove(self._open_tabs_source)
             self._open_tabs_source = None
         if not self._open_tabs_frozen and getattr(self, "state", None) is not None:
-            self.state.set_open_tabs(self.open_tab_entries())
+            self.state.set_open_tabs(self.open_tab_entries(), active=self._active_tab_entry())
         return GLib.SOURCE_REMOVE
 
     def freeze_open_tabs(self) -> None:

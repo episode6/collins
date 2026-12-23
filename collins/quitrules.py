@@ -25,12 +25,15 @@ shows one session, so selecting a tab puts the window's others away. The
 session of a tab put away runs on in the service, whatever it is doing. A
 tab stays open beside the selected one only while it holds something a
 detach would end: a command in its terminal panel, unsaved editor buffers,
-or this computer's access lent to its session. *unstarted* is no input
+this computer's access lent to its session, or text a person has not sent
+that is kept nowhere else (`TerminalTab.unsent_text`). *unstarted* is no input
 there: a thread whose first prompt was just sent reads as unstarted until
 its transcript appears, and must not be ended by a click on another row.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterable
 
 from .i18n import _
 
@@ -62,23 +65,31 @@ def switch_fate(
     editor_dirty: bool,
     panel_busy: bool,
     lending: bool,
+    unsent: bool,
 ) -> str:
     """What selecting another tab does with this one: `KEEP`, `DETACH` or
     `CLOSE`. *terminal*: a session's tab (a replay is none). *settling*: a
-    close is being asked about or draining, or a new chat's Send is held; it
-    finishes by itself. *editor_dirty*, *panel_busy* and *lending* are what
-    a detach would end. A tab whose facts have not landed yet has a pty and
-    no `cli_exited`, and detaches. A new-chat screen closes; its draft is
-    saved by the close."""
+    close is being asked about or draining, a new chat's Send is held or its
+    prompt is not typed yet; it finishes by itself. *editor_dirty*,
+    *panel_busy*, *lending* and *unsent* are what a detach would end. A tab
+    whose facts have not landed yet has a pty and no `cli_exited`, and
+    detaches. A new-chat screen closes; its draft is saved by the close."""
     if settling:
         return KEEP
     if not terminal:
         return CLOSE
-    if editor_dirty or panel_busy or lending:
+    if editor_dirty or panel_busy or lending or unsent:
         return KEEP
     if new_chat or not has_pty or cli_exited:
         return CLOSE
     return DETACH
+
+
+def has_text(values: Iterable[object]) -> bool:
+    """Whether any of *values* is text with something in it: what a box holds
+    counts as unsent only then, so an empty or whitespace one keeps no tab
+    open."""
+    return any(isinstance(value, str) and bool(value.strip()) for value in values)
 
 
 def records_as_open(*, has_pty: bool, cli_exited: bool, unstarted: bool, settling: bool) -> bool:

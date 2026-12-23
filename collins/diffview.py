@@ -1236,6 +1236,12 @@ class _NoteCard(Gtk.Box):
     def set_text(self, text: str) -> None:
         self._text.get_buffer().set_text(text)
 
+    def unsaved(self) -> bool:
+        """Whether the editor's text is something, and not the saved note's."""
+        saved = diffnotes.join_note_text(self.note.summary, self.note.rationale) if self.note else ""
+        text = self.text().strip()
+        return bool(text) and text != saved.strip()
+
     def commit(self) -> bool:
         """`Ctrl+Enter` / *Save*: hand the text to the view; an empty text
         keeps the editor open (a note needs a summary)."""
@@ -3404,6 +3410,12 @@ class DiffView(Gtk.Box):
         """Whether a note editor is open (the page's letter chords are off
         meanwhile, and Escape is the editor's)."""
         return self._editing is not None and self._editing.get_root() is not None
+
+    def unsaved_note(self) -> bool:
+        """Whether the open note editor holds words the store does not have:
+        a draft with something in it, or a saved note re-worded. An empty
+        editor and a note opened and left as it was hold nothing."""
+        return self.editing() and self._editing.unsaved()
 
     def _open_draft(self, section: _NoteHost, where: tuple[str, int]) -> bool:
         side, line = where

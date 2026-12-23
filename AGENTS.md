@@ -315,9 +315,15 @@ it; the banner reads "Reconnecting to <name>: <ssh's last line>". The
 view, installs every `win.*` action and owns the tab lifecycle: open,
 resolve, close (graceful exit / `/bg` / hide), **detach**, archive, quit and
 **restart service** flows. A tab opened on a running session attaches (`attach`
-plus the `session` snapshot) instead of spawning; `open_tabs` in
-`ui-state.json` is written on every tab change and reopened at launch and
-after a reconnect. The quit dialog's *Quit* detaches every tab;
+plus the `session` snapshot) instead of spawning. **A window shows one
+session tab** (`MainWindow.SINGLE_SESSION_TAB`, False only in checks):
+selecting a page schedules `_make_room`, which detaches or closes the
+window's other tabs by `quitrules.switch_fate`; one that holds what a
+detach would lose (a dirty editor, a busy panel, a lent computer, unsent
+text) stays, with a toast. `open_tabs` in `ui-state.json` is written on
+every tab change, with `last_active_session`, and the active one is
+reopened at launch and after a reconnect that finds no tab. The quit
+dialog's *Quit* detaches every tab;
 `quit_with_running_sessions` defaults to `detach`. There can be several
 windows; a tab can move between them.
 

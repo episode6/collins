@@ -259,7 +259,9 @@ The footer's **Client access** chip decides nothing.
   `exec_=False`: a spawn, a running pty, a reconnect), and **every
   `view.detach` a `_reach_forget` before it**, the pty's exit too. A grant left
   behind outlives its tab. (A panel shell's view has neither: a session is an
-  agent pty.)
+  agent pty.) **So a switch keeps a lending tab open**
+  (`TerminalTab.reach_lent()`: `state(pty)["exec"]`, the grant and not a
+  running command; `MainWindow._make_room`).
 - **Visible** (`_sync_reach_chip`) for a client that is not local, on a hello
   with `reach` **and** `reach-exec`: without the second the popover would hold
   no switch.

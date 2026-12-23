@@ -391,8 +391,10 @@ service sends the caller's active client `pty.show {pty, cwd, handle}`
 `ToolClient._on_pty_show` opens `MainWindow.open_running_pty(pty,
 background=True, cwd=...)` in the caller's window: attached, never
 spawned, taking neither selection, focus nor view, and not waiting for
-the pty's row (which the table gets only once the CLI is up). The tab is
-there so the session is on screen; with no client the sibling runs with nobody attached, a
+the pty's row (which the table gets only once the CLI is up). **Under one
+session tab a window it opens nothing while the window shows a tab**
+(`SINGLE_SESSION_TAB`): the sibling is a running row, and only an empty
+window opens it, in front. With no client the sibling runs with nobody attached, a
 running row in the next window (`_unshown_ptys` while it has no id). On
 the deadline the session is kept, never closed. `tests/test_core.py`'s
 `start_session` tests run it against real ptys;
@@ -536,8 +538,8 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   `claudemodels.EFFORT_LEVELS`; the schema's enum gates an explicit pick),
   types the prompt unfocused, and answers with the new session id once the
   resolver binds it (12 s deadline, an exit fails fast, the session kept
-  on failure). With a window attached it gets a **background tab**
-  (`pty.show`). **The reply reports what happened**
+  on failure). An attached window that shows no tab opens it (`pty.show`);
+  one that shows a session leaves it a running row. **The reply reports what happened**
   (`mcptools.start_session_reply`), read off the `Session` itself: where
   the agent is now (`current_agent_cwd`, live, so a `-w` session bound
   between two ticks of the 2 s cwd poll is still placed right), "isn't a
