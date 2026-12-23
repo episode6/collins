@@ -536,34 +536,32 @@ class PanelDock(Adw.Bin):
 
         GTK answers a focus widget's unparenting after the next frame, by
         moving the focus to the nearest parent that takes it: the new
-        paned. Setting the focus it already has withdraws that
-        (gtk_window_root_set_focus), with nothing in between for a key to
-        land in. Gtk.Root's, not grab_focus, which selects an entry's text.
+        paned. Setting the focus withdraws that (gtk_window_root_set_focus).
 
-        That moves no focus, so it sets no focus child either, and the
-        unparenting cleared the old parent's: the new parents point at
-        nothing, and Tab, which walks down those links, would start from
-        the wrong end (into the shell just opened). So they are set here,
-        from *keep* up to the window, as a real focus change sets them on
-        every ancestor of the widget it lands on (gtk_window's
-        synthesize_focus_change_events): to the window and not only to the
-        dock, because a maximized page comes down from a host above the
-        dock (`set_maximize_host`), which still points at the emptied pane.
-        Only the links that are wrong: a parent that already points the
-        right way is not told again (a viewport would scroll for it).
+        Setting it to the widget that has it already would move nothing,
+        and two things need a real move. The unparenting cleared the old
+        parent's focus child and the new parents have none, so Tab, which
+        walks down those links from the window, would start from the wrong
+        end (into the shell just opened); and a VTE that was realized again
+        has a new input method context, which hears of the keyboard only
+        when the focus comes in. So it goes out and back in, with nothing
+        in between for a key to land in, and GTK sets the links itself, up
+        to the window. Only for a widget that was unparented, which is one
+        with a link missing: an input method composing in any other is not
+        interrupted. Gtk.Root's, not grab_focus or Gtk.Window's, which
+        select an entry's text.
 
-        Nothing when the focus was nowhere or has moved since: the first
-        has no link to mend, the second is somebody's own doing."""
-        if keep is None or root.get_focus() is not keep:
-            return
-        Gtk.Root.set_focus(root, keep)
-        if not keep.is_ancestor(self):
+        Nothing when the focus was nowhere, has moved since (somebody's own
+        doing) or is a widget that has left the window: the last is GTK's
+        to replace, which setting it again would withdraw too."""
+        if keep is None or root.get_focus() is not keep or keep.get_root() is not root:
             return
         child = keep
-        while (parent := child.get_parent()) is not None:
-            if parent.get_focus_child() is not child:
-                parent.set_focus_child(child)
+        while (parent := child.get_parent()) is not None and parent.get_focus_child() is child:
             child = parent
+        if parent is not None:
+            Gtk.Root.set_focus(root, None)
+        Gtk.Root.set_focus(root, keep)
 
     def _panel_target(self):
         """The strip Ctrl+J's terminal opens in: a column split off the
@@ -892,8 +890,8 @@ class PanelDock(Adw.Bin):
         if side not in ("right", "below"):
             side = "right"
         # Suppressing the strip's own grab is not enough to leave the cursor
-        # alone: the split itself moves the focus (see _quiet_focus), so where
-        # it was has to be noted here and put back on the other side.
+        # alone: the split itself moves the focus (see _hold_focus), so where
+        # it was has to be noted here and held on the other side.
         root = None if focus else self.get_root()
         keep = root.get_focus() if root is not None else None
         strip = self._strip_past_terminal("h" if side == "right" else "v")
@@ -904,6 +902,10 @@ class PanelDock(Adw.Bin):
         if strip is None:
             strip = self._new_strip()
             split = self._split_leaf(self._terminal, strip, side)
+            if root is not None:
+                # At once, not from an idle: GTK moves the focus after the
+                # next frame, and an idle can come long after that.
+                self._hold_focus(root, keep)
         strip.add_page(widget, focus=focus)
         if split is not None:
             # Sized only once the page is in: its floor is read off the
@@ -917,28 +919,24 @@ class PanelDock(Adw.Bin):
 
     @staticmethod
     def _quiet_focus(root, keep, opened) -> bool:
-        """Leave the keyboard exactly where the quiet open found it —
-        including nowhere.
+        """Take the keyboard back out of a page that opened quietly, if it
+        got in there all the same: to where the open found it, including
+        nowhere. A window that *had* no focus is handed the first thing GTK
+        finds, which can be the page that has just appeared, and a panel
+        nobody asked for would own the keyboard where nothing did.
 
-        Both halves are needed. A window that *had* a focus loses it to the
-        split: the terminal is unparented to be re-placed under the new
-        paned, an unparented widget takes the keyboard with it, and GTK
-        hands the focus on to the first thing it finds — the page that has
-        just appeared. And a window that had *no* focus is handed the same
-        page for the same reason, which is how a panel nobody asked for
-        ends up owning the keyboard in a window where nothing did; so the
-        focus is dropped again rather than left in it.
+        The split's own move is not this one's to undo: `_hold_focus` has
+        answered that already.
 
         Only ever *out of* the new page: a focus that landed anywhere else
         in the meantime is somebody's own doing and is left alone, as is a
         remembered widget that has since left this window."""
-        if keep is not None:
-            if keep.get_root() is root:
-                keep.grab_focus()
-            return GLib.SOURCE_REMOVE
         landed = root.get_focus()
-        if landed is not None and (landed is opened or landed.is_ancestor(opened)):
-            root.set_focus(None)
+        if landed is None or not (landed is opened or landed.is_ancestor(opened)):
+            return GLib.SOURCE_REMOVE
+        if keep is None or keep.get_root() is root:
+            # Gtk.Root's: Gtk.Window's selects an entry's text.
+            Gtk.Root.set_focus(root, keep)
         return GLib.SOURCE_REMOVE
 
     def room_for_a_column(self) -> bool:
