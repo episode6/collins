@@ -335,7 +335,9 @@ server serves it at Level 1.
 ## The active client (normative)
 
 Several clients may attach to one pty. One of them is **active**: the pty is
-sized to it, and the `tool` events a running agent raises go to it.
+sized to it, and it is the first choice for the `tool` events a running agent
+raises ([which client a tool call goes to](./index#what-a-client-can-leave-out)
+has the whole rule).
 
 - The role belongs to whichever client **typed** into the pty most recently
   (an input

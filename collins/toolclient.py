@@ -7,8 +7,8 @@
 
 The service dispatches every tool call (`service.tools.SessionTools`: the
 identity, the switches, what a sandboxed session is offered, the tools a
-session's own data serves). A tool that needs a person's screen reaches
-the session's active client as a `tool` event; this module is what the
+session's own data serves). A tool that needs the session's tab reaches a
+client that has it as a `tool` event; this module is what the
 client does with it: finds the tab whose `Session` the event's `handle`
 names, runs the tool's half that touches widgets, and answers with a
 `tool-reply` (at once, or when a `mcptools.DeferredResult` it started
@@ -16,7 +16,9 @@ resolves). The halves are the bodies `App._mcp_*` had, taking the same
 ``(window, tab)`` and the service's `sandboxed` reading of the caller:
 
 - `open_in_browser` (this device's default browser, `Gtk.UriLauncher`: the
-  URL names nothing of the service's machine, so it is no local extra),
+  URL names nothing of the service's machine, so it is no local extra; the
+  one tool that needs no tab, so it comes to the active client for a session
+  no window shows and is launched over the main window),
 - `open_in_editor`, `show_image` (the lightbox over the service's blob: the
   path the service resolved, `kind=file`, or the URL it downloaded,
   `kind=remote`; PR-2.7), `notify_user` (the delivery table, with this client's focus;
@@ -281,8 +283,14 @@ class ToolClient:
             self._reply(call_id, False, error)
             return
         found = self.found_for_handle(event.get("handle") or "")
+        if found is None and name == "open_in_browser":
+            # It needs a window and no tab: the service sends it here for a
+            # session no window shows.
+            windows = self._main_windows()
+            found = (windows[0], None) if windows else None
         handler = getattr(self, name, None) if name in mcptools.tool_names() else None
         if found is None or handler is None:
+            # The tab closed after the service chose this client for it.
             self._reply(call_id, False, mcptools.NOT_FROM_TAB_ERROR)
             return
         try:
@@ -618,7 +626,8 @@ class ToolClient:
 
     def open_in_browser(self, found, args: dict, sandboxed: bool = False) -> mcptools.ToolResult:
         """Hand the URL to this device's default browser (`Gtk.UriLauncher`,
-        through the portal where there is one), over the tab's window. The
+        through the portal where there is one), over the tab's window, or
+        the main window when the session has no tab (*found*'s is None). The
         reply waits for the launch so a desktop with no handler is the
         agent's to hear; it says too when this window is not on the
         session's machine (`mcptools.browser_reply`)."""

@@ -2,11 +2,12 @@
 """The session tools on the service (collins.service.tools, spec §3.7,
 PR-1.11): identity by pid, the switches and what a sandboxed session is
 offered (unchanged from App._mcp_tool_offered: §5's third rule), each tool
-with a client attached (a `tool` event to the active client and a reply
-that settles it, at once or at the bound) and with none (§3.7's last
-column)."""
+with the session's tab on a client (a `tool` event to that client and a
+reply that settles it, at once or at the bound) and with none (§3.7's last
+column). Which client the core picks: tests/test_core.py, over real ptys."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -147,10 +148,12 @@ def world(monkeypatch):
     monkeypatch.setattr(proctree, "ancestor_pids", lambda pid: {pid, 1})
     state, store, timers = FakeState(), FakeStore(), Timers()
     sessions = [FakeSession()]
-    holder = {"client": None, "host": None, "reach": {}, "serves": True}
+    # "client" has the session's tab; "screen" is a client showing something
+    # else, which only a tool that needs no tab may reach.
+    holder = {"client": None, "screen": None, "host": None, "reach": {}, "serves": True}
 
-    def send_tool(session, event):
-        client = holder["client"]
+    def send_tool(session, event, tab):
+        client = holder["client"] if tab else holder["client"] or holder["screen"]
         if client is None:
             return None
         client.take(event)
@@ -182,6 +185,13 @@ def world(monkeypatch):
 def attach(world, answer=lambda event: (True, "done")):
     client = Client(world["tools"], answer)
     world["holder"]["client"] = client
+    return client
+
+
+def open_elsewhere(world, answer=lambda event: (True, "done")):
+    """A window that is open and does not show the session."""
+    client = Client(world["tools"], answer)
+    world["holder"]["screen"] = client
     return client
 
 
@@ -371,10 +381,10 @@ def test_attach_pr_lands_on_the_session(world, client):
     assert world["sessions"][0].attached == [url]
 
 
-# -- a UI-bound tool with a client attached --------------------------------------
+# -- a UI-bound tool with the session's tab on a client ---------------------------
 
 
-def test_a_ui_tool_is_an_event_to_the_active_client_settled_by_its_reply(world):
+def test_a_ui_tool_is_an_event_to_the_tabs_client_settled_by_its_reply(world):
     client = attach(world, answer=lambda event: (True, "Opened in the editor."))
     got = world["tools"].dispatch(4242, "open_in_editor", {"path": "a.py"})
     assert got == (True, "Opened in the editor.")  # answered inside the event: settled at once
@@ -423,7 +433,40 @@ def test_the_sandbox_reading_travels_with_the_event(world):
     assert client.events[0]["sandboxed"] is True
 
 
-# -- with no client attached (§3.7's table) ---------------------------------------
+# -- with no tab on any client (§3.7's table) -------------------------------------
+
+
+@pytest.mark.parametrize("name", [n for n in mcptools.tool_names() if n not in tools_mod.SERVICE_TOOLS])
+def test_only_open_in_browser_goes_to_a_window_without_the_sessions_tab(world, tmp_path, name):
+    """A window open on another session is handed no call for this one: the
+    service answers, as it does with no window at all. A browser needs the
+    user's machine and not the tab."""
+    (tmp_path / "shot.png").write_bytes(b"\x89PNG")
+    args = {
+        "open_in_editor": {"path": "a.py"},
+        "show_diff": {"what": "staged"},
+        "annotate_diff": {"notes": [{"file": "a", "line": 1, "summary": "s"}]},
+        "highlight_diff": {"marks": [{"file": "a", "line": 1, "start": 0, "end": 1}]},
+        "show_image": {"path": str(tmp_path / "shot.png")},
+        "notify_user": {"message": "hi"},
+        "run_in_terminal": {"command": "ls"},
+        "open_in_browser": {"url": "https://example.com/"},
+    }.get(name, {})
+    world["tools"].ptys = FakePtys([])
+    alone = world["tools"].dispatch(4242, name, args)
+    window = open_elsewhere(world, answer=lambda event: (False, mcptools.NOT_FROM_TAB_ERROR))
+    beside = world["tools"].dispatch(4242, name, args)
+    if name == "open_in_browser":
+        assert alone == (False, tools_mod.BROWSER_NEEDS_CLIENT)
+        assert [e["name"] for e in window.events] == ["open_in_browser"]
+        return
+    assert window.events == []
+    if isinstance(alone, mcptools.DeferredResult):  # show_diff: queued, both times
+        world["timers"].fire_all()
+        alone, beside = alone.result(), beside.result()
+        assert alone[1].startswith("Queued")
+    assert beside == alone
+    assert mcptools.NOT_FROM_TAB_ERROR not in beside[1]
 
 
 def test_open_in_editor_says_no_client(world):
@@ -501,17 +544,36 @@ def test_show_image_is_recorded_as_an_attachment(world, tmp_path):
     assert world["tools"].dispatch(4242, "show_image", {"path": str(tmp_path / "nope.png")})[0] is False
 
 
-def test_show_diff_is_queued_then_applied_when_a_client_subscribes(world):
+def test_show_diff_is_queued_then_applied_when_a_client_attaches(world):
     got = world["tools"].dispatch(4242, "show_diff", {"what": "staged"})
     assert isinstance(got, mcptools.DeferredResult) and not got.resolved
     assert world["state"].pending == {"sid-1": {"what": "staged"}}
     ((ms, _fn, _a),) = world["timers"].due.values()
     assert ms == int(tools_mod.PENDING_DIFF_WAIT_S * 1000)
+    # A client with no tab of the session's subscribes: nothing to hand it.
+    window = open_elsewhere(world)
+    assert world["tools"].apply_pending_diffs(window) == 0
+    assert window.events == [] and world["state"].pending == {"sid-1": {"what": "staged"}}
     client = attach(world, answer=lambda event: (True, "Shows the staged diff."))
-    assert world["tools"].apply_pending_diffs(client) == 1
+    assert world["tools"].apply_pending_diffs(client, "sid-1") == 1
     assert client.events[0]["name"] == "show_diff" and client.events[0]["arguments"] == {"what": "staged"}
     assert got.resolved and got.result() == (True, "Shows the staged diff.")
     assert world["state"].pending == {} and world["timers"].due == {}
+
+
+def test_an_attach_applies_its_own_sessions_pending_diff_and_no_other(world):
+    world["sessions"].append(FakeSession("sid-2", pids=(4343,)))
+    first = world["tools"].dispatch(4242, "show_diff", {"what": "staged"})
+    second = world["tools"].dispatch(4343, "show_diff", {"what": "branch"})
+    client = attach(world)
+    assert world["tools"].apply_pending_diffs(client, "sid-2") == 1
+    assert [e["session"] for e in client.events] == ["sid-2"]
+    assert second.resolved and not first.resolved
+    assert world["state"].pending == {"sid-1": {"what": "staged"}}
+    assert world["tools"].apply_pending_diffs(client, "sid-2") == 0  # once
+    # With no session named (a subscribe), every one a client is attached to.
+    assert world["tools"].apply_pending_diffs(client) == 1
+    assert first.resolved and world["state"].pending == {}
 
 
 def test_show_diff_with_nobody_coming_answers_queued(world):
@@ -679,9 +741,9 @@ def test_a_sandboxed_sessions_panel_shell_keeps_its_box_policy(world, monkeypatc
 
 
 def test_a_tool_event_crosses_the_loopback_and_its_reply_settles_the_call(tmp_path, monkeypatch):
-    """The whole path: the core picks the active client, the event is
-    validated on its way out, the client's tool-reply comes back as an
-    event and settles the call the dispatcher returned."""
+    """The whole path: the core picks the client with the session's tab, the
+    event is validated on its way out, the client's tool-reply comes back as
+    an event and settles the call the dispatcher returned."""
     import inproc as loopback
 
     from collins.service.core import ServiceCore
@@ -702,9 +764,17 @@ def test_a_tool_event_crosses_the_loopback_and_its_reply_settles_the_call(tmp_pa
     try:
         assert tools.dispatch(4242, "open_in_editor", {"path": "a.py"}) == (False, tools_mod.NO_CLIENT)
         core._subscribers.append(client)  # what a subscribe does
+        # Subscribed is not attached: the session has no tab yet.
+        assert tools.dispatch(4242, "open_in_editor", {"path": "a.py"}) == (False, tools_mod.NO_CLIENT)
+        assert seen == []
+        # What an attach leaves behind (tests/test_core.py does it for real).
+        pty = SimpleNamespace(id=1, active=7, attachments={7: SimpleNamespace(attached=1)})
+        monkeypatch.setattr(core, "sessions", {1: SimpleNamespace(session=session, pty=lambda: pty)})
+        monkeypatch.setattr(core, "_reach_sinks", {1: {7: (object(), client)}})
         assert tools.dispatch(4242, "open_in_editor", {"path": "a.py"}) == (True, "Opened.")
         assert [e["t"] for e in seen] == ["tool"] and seen[0]["handle"] == session.handle
     finally:
+        monkeypatch.undo()  # the stand-in session is nothing a shutdown can end
         server.shutdown()
 
 

@@ -17,7 +17,7 @@ while the page was open) is applied there first, against the diff the
 page has loaded, and sent whole as `diff.set-notes`; the echo is the
 event.
 
-With no client attached the diff tools work on this store (§3.7):
+For a session with no tab on any client the diff tools work on this store (§3.7):
 `annotate_diff`, `highlight_diff` and `clear_diff_marks` land here, and
 `diff_context` answers, from the service's own read of the session's diff
 (`gitops.read_diff` of the load a pending show_diff names, else the
@@ -119,7 +119,7 @@ class DiffNotes:
             self._changed(key, bool(session))
         return protocol.reply(message.id)
 
-    # -- the diff tools with no client attached (§3.7) ---------------------------
+    # -- the diff tools with no tab on any client (§3.7) -------------------------
 
     def _key(self, session) -> tuple[str, bool]:
         return (session.session_id, True) if session.session_id else (session.handle, False)

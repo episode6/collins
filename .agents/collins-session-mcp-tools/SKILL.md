@@ -303,22 +303,43 @@ title follows the name through the state mirror), `attach_pr`
 `start_session` (below) run on the service
 whoever is attached (`service.tools.SERVICE_TOOLS`). Every other
 tool is **UI-bound**: a `tool` event (`call`, `session`, `handle`, `name`,
-`arguments`, and `sandboxed`: the service's reading of the caller) to the
-session's **active client** (`ServiceCore._tool_client`, D20) and a
-`DeferredResult` settled by the client's `tool-reply` or at
-`TOOL_BOUND_S` (14 s, under the shim's 15 s). Over the socket the client
+`arguments`, and `sandboxed`: the service's reading of the caller) to one
+client, and a `DeferredResult` settled by the client's `tool-reply` or at
+`TOOL_BOUND_S` (14 s, under the shim's 15 s). **Which client** is `_forward`'s
+`tab` flag:
+
+- `tab=True` (the default, every tool but one): the tool needs the session's
+  **tab**, so it goes to `ServiceCore._tab_client`: a *subscribed* client
+  attached to the session's agent pty, the pty's active client first, else
+  the one that attached last. Who is attached is read off the pty table
+  through `_reach_sinks`, which holds every agent attach whether or not the
+  client offered reach anything. **A window open on another session is no
+  tab**: with nobody attached the service answers headless, however many
+  windows are subscribed (`scripts/check_tabless_tools.py`).
+- `tab=False` (`open_in_browser`): it needs the user's machine and no tab, so
+  it goes to the **active client** (`_tool_client`, D20: the subscriber whose
+  device the pty is sized for, else the last to subscribe), and the client
+  half runs over the main window (`found = (window, None)`). `pty.show`
+  picks its client the same way.
+
+`client_access` picks nobody: it answers from the relay, whose own rule says
+who serves (`collins-client-reach`). Over the socket the client
 answers inside the event, so a call that finishes at once still returns
 `(ok, text)` at once (`_settled`) — the e2e checks rely on it. The client
 half is `toolclient.ToolClient` (`app.tool_client`): it finds the tab by
 the Session's `handle` (an unresolved session is still found) and runs
 `<tool>(found, args, sandboxed)` with `found = (window, tab)` —
-`_ShowDiff`. **With no
-client attached** each tool does what §3.7 says (`_headless_<tool>`):
-`open_in_editor` replies that no window is open; `show_image` records the
+`_ShowDiff`. `NOT_FROM_TAB_ERROR` from there is only a race now (the tab
+closed after the service chose the client). **With no tab on any client**
+each tool does what §3.7 says (`_headless_<tool>`):
+`open_in_editor` replies that the session is open in no window; `show_image` records the
 attachment; `notify_user` records an unread row in the service's history
 and flags the session; `show_diff` records the session's pending load
-(`state.pending_diffs`), waits up to 10 s for a client to subscribe
-(`apply_pending_diffs`), then answers "queued"; the diff tools work on the
+(`state.pending_diffs`), waits up to 10 s for a client to attach to the
+session, then answers "queued" (`apply_pending_diffs(client, session_id)`
+from `_req_attach`, after the `session` snapshot that names the tab's
+handle, hands over that session's record alone; the call at subscribe time
+finds only sessions that client is already attached to); the diff tools work on the
 service's `diffnotes` store over its own read of the diff (`service/
 diffs.py`); `read_terminal` / `run_in_terminal` reach the session's shell
 ptys on the pty server (`run_in_terminal` opens at most one shell of its
@@ -533,7 +554,8 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   local extra, since a web address names nothing of the service's
   machine). The URL is held to `mcptools.browser_url_refusal` on the
   service (`SessionTools._ui_open_in_browser`, before any client sees
-  it) and again in `ToolClient.open_in_browser`; with no client it is
+  it) and again in `ToolClient.open_in_browser`; it goes to the active client
+  whether or not the session has a tab, and with no client at all it is
   `BROWSER_NEEDS_CLIENT`. The reply waits for the launch and is
   `mcptools.browser_reply(url, apilink.is_local())`: over ssh it says the
   browser is on the user's machine, and that a loopback URL went there.
@@ -667,7 +689,8 @@ in `~/specs/collins/assets/session-instructions/`). Headless only.
 2. Decide where it runs (§3.7): a tool a session's own data serves goes in
    `service.tools.SERVICE_TOOLS` with a `SessionTools._tool_<name>`; a
    UI-bound one gets a `ToolClient.<name>(found, args, sandboxed)` half
-   and a `SessionTools._headless_<name>` for no client attached. Keep
+   and a `SessionTools._headless_<name>` for no tab on any client (one that
+   needs a screen and no tab forwards with `tab=False`). Keep
    decisions in a GTK-free module (as `gitloads` does for `show_diff`).
 3. If it opens or changes panels: `focus=False`, and a beat's delay if it runs
    from inside another cascade.

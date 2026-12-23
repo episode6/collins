@@ -1201,7 +1201,13 @@ watched — and reached — without the window:
 
 Every session Collins starts is offered a small MCP server of Collins' own —
 `collins` in the session's `/mcp` list — so the agent can drive the window it
-is running in:
+is running in. A session that runs with no tab (detached, or with no window
+open at all) keeps its tools: a `notify_user` message goes to the
+notification history and flags the session's row, a `show_image` picture is
+kept with the session's attachments, a `show_diff` opens when you next open
+the session, the terminal tools use a shell of the service's own, and
+`open_in_editor` tells the agent there is no window showing the session.
+`open_in_browser` needs a window, though not one showing the session.
 
 - **`notify_user(message)`** — a notification titled with the session:
   a card inside the window while you're in Collins looking at another

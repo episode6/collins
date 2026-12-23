@@ -12,7 +12,10 @@ and of one without, the chunked round trip under a session's
 directory, and a client that has not proved local reading and watching a
 file outside every root while its write there is refused. `prs`:
 skipped unless `--with-gh`. `sandbox`: a clean refusal of what does not
-exist. `tools`: the blob and upload endpoints. `jobs`: an
+exist. `tools`: the blob and upload endpoints, and which client a tool call
+of the fake's reaches: the one attached to the session and never another
+that is only subscribed, nobody once it has detached, and for
+`open_in_browser` a subscribed client all the same. `jobs`: an
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
 `store.forward` answered. `shells`: a shell pty, `clear`, `panel.key`.
 `composer`: the cut and the draft's restore on the fake's box. `internal`
@@ -309,6 +312,95 @@ def check_tools(run: Run, client: apiclient.Client, notes: list[str]) -> None:
         raise CheckFailed("the connection after a tool-reply for an unknown call")
 
 
+TOOL_ANSWER_S = 16.0  # the 14 s a call may wait for its client, and the way back
+
+
+def check_tool_recipient(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """index.md, "Which client a tool call goes to"."""
+    run.need("tools")
+    if not os.path.isfile(run.options.fake_claude):
+        raise CheckSkipped("no fake claude")
+    # Subscribed after the first and attached to nothing: the window that is
+    # open on something else.
+    other = run.client("conformance-tools-other")
+    other.subscribe()
+    clients = {"attached": client, "other": other}
+    heard: list[tuple[str, apiclient.Event]] = []
+
+    def listen(who: str, one: apiclient.Client):
+        def on_event(event: apiclient.Event) -> None:
+            if event.type == "tool":
+                heard.append((who, event))
+                one.send_event("tool-reply", call=event["call"], ok=True, text=f"kit-answer-{who}")
+
+        one.listeners.append(on_event)
+        return on_event
+
+    listeners = {who: listen(who, one) for who, one in clients.items()}
+    s = spawn_session(run, client, notes)
+
+    def tool(tag: str, name: str, arguments: dict) -> tuple[str, str]:
+        """The fake calls *name*; the (verdict, text) it printed. Read off
+        the capture, which needs no attach."""
+        heard.clear()
+        reply = client.call("prompt", pty=s.pty, text=f"tool {tag} {name} {json.dumps(arguments)}")
+        if not reply.ok:
+            raise CheckFailed(f"prompt: {reply.describe()}")
+        opening = f">> fake-claude tool {tag} "
+        deadline = time.monotonic() + TOOL_ANSWER_S
+        while time.monotonic() < deadline:
+            other.pump(0.05)
+            client.pump(0.05)
+            for line in s.capture().splitlines():
+                if line.startswith(opening):
+                    verdict, _, text = line[len(opening) :].partition(": ")
+                    if verdict == "missing":
+                        raise CheckSkipped(f"the server offers its agents no `{name}`")
+                    return verdict, text
+        raise CheckFailed(f"the agent had no answer to `{name}` within {TOOL_ANSWER_S:g} s")
+
+    def reached() -> list[tuple[str, str]]:
+        return [(who, event.get("name")) for who, event in heard]
+
+    try:
+        if not client.wait_until(lambda: s.facts().get("takes_prompt") is True, 15.0):
+            raise CheckFailed("the fake's box never came up")
+        for name, arguments in (("show_diff", {"what": "unstaged"}), ("open_in_editor", {"path": "kit.txt"})):
+            answer = tool(f"attached-{name}", name, arguments)
+            if reached() != [("attached", name)]:
+                raise CheckFailed(
+                    f"`{name}` with one client attached and another only subscribed reached {reached()}, "
+                    "not the attached one alone"
+                )
+            if answer != ("ok", "kit-answer-attached"):
+                raise CheckFailed(f"the agent did not hear the client's `tool-reply` to `{name}`: {answer}")
+            handle = heard[0][1].get("handle")
+            if handle is not None and handle != s.handle:
+                raise CheckFailed(f"the `tool` event's handle {handle!r} is not the session's {s.handle!r}")
+        reply = client.call("detach", pty=s.pty)
+        if not reply.ok:
+            raise CheckFailed(f"detach: {reply.describe()}")
+        answer = tool("detached", "open_in_editor", {"path": "kit.txt"})
+        if heard:
+            raise CheckFailed(
+                f"`open_in_editor` of a session no client is attached to reached {reached()}; "
+                "the server answers it itself"
+            )
+        notes.append(f"with nobody attached the agent is told: {answer[1]}")
+        answer = tool("browser", "open_in_browser", {"url": "https://example.com/"})
+        if len(heard) != 1:
+            raise CheckFailed(
+                f"`open_in_browser` with nobody attached reached {reached()}, not one subscribed client"
+            )
+        if answer != ("ok", f"kit-answer-{heard[0][0]}"):
+            raise CheckFailed(f"the agent did not hear the client's answer to `open_in_browser`: {answer}")
+    finally:
+        client.call("close", pty=s.pty, mode="kill")
+        for who, one in clients.items():
+            one.listeners.remove(listeners[who])
+        other.close()
+
+
 def check_jobs(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     run.need("jobs")
     reply = client.call_on(client.primary, {"t": "job.start", "kind": "kit-no-such-kind", "args": {}})
@@ -453,6 +545,7 @@ def run_families(run: Run) -> None:
         ("prs", "pr.fetch and pr.detail", check_prs),
         ("sandbox", "a clean refusal of what does not exist", check_sandbox),
         ("tools", "GET /api/blob, PUT /api/upload, diff.set-notes, tool-reply", check_tools),
+        ("tools", "which client a tool call goes to", check_tool_recipient),
         ("jobs", "job.start of an unknown kind is invalid", check_jobs),
         ("usage", "models.defaults", check_usage),
         ("background", "store.forward and close {mode: background} answered", check_background),
