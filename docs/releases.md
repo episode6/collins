@@ -137,10 +137,17 @@ downloads of each version, see the
   something: unsaved changes in its editor, a command running in its
   terminal panel, access to this computer (*Client access*), or text you
   have not sent (a pull request comment or reply, a note on a diff, a
-  prompt in a session with no ID yet or a fork). A launch, or a reconnect,
+  prompt in a session with no ID yet or a fork). A new session nobody used
+  ends when you switch away. A launch, or a reconnect,
   reopens the session that was in front, and a sibling a session starts
   with `start_session` is a running row, not a tab.
   [What a switch keeps and does not](/guide/features#one-session-a-window).
+
+- **An unsent prompt outlives its tab.** Text in the composer of a session
+  with no ID yet, or of a fork, becomes a **Draft** row when the tab closes
+  or its agent never starts, and a new session's first prompt is back in
+  the composer when the service restarts before it was typed. Both used to
+  be lost.
 
 - **A docked composer comes back with its draft in it.** The text used to
   be held back, under an empty box, until the composer was closed and

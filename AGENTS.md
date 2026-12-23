@@ -320,7 +320,8 @@ session tab** (`MainWindow.SINGLE_SESSION_TAB`, False only in checks):
 selecting a page schedules `_make_room`, which detaches or closes the
 window's other tabs by `quitrules.switch_fate`; one that holds what a
 detach would lose (a dirty editor, a busy panel, a lent computer, unsent
-text) stays, with a toast. `open_tabs` in `ui-state.json` is written on
+text) stays, with a toast, and a new session nobody used ends
+(`TerminalTab.untouched`). `open_tabs` in `ui-state.json` is written on
 every tab change, with `last_active_session`, and the active one is
 reopened at launch and after a reconnect that finds no tab. The quit
 dialog's *Quit* detaches every tab;

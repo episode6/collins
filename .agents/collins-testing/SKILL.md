@@ -349,7 +349,7 @@ the keeper too (`_stop_keepers`, by the pid file beside its socket, a
 SIGKILL after a bounded wait), so a check's shims never outlive the
 check; `stop_service(proc)` followed by `start_service()` on the same app
 id is a service restart under the check's sessions
-(`check_service_restart.py`), and `keeper_pid()` says who holds them. A
+(`check_service_restart.py`, `check_service_restart_tabs.py`), and `keeper_pid()` says who holds them. A
 check that wants the keeperless stop sets `COLLINS_KEEPER=none` before
 `start_service()`. A watchdog that leaves through `os._exit` still calls
 `e2e_service._stop_all()` first, as `check_service_restart.py` does.
@@ -501,7 +501,8 @@ tab that is not in front, as a kept one is, sets `MainWindow.SINGLE_SESSION_TAB
 = False`, with a line saying which mechanism it holds. The pass runs in an idle
 after the selection moved, so a tab opened in the background in that same turn
 goes with it, and a switch flipped off in that turn comes too late for it:
-yield first.
+yield first. A session the check started bare and never typed into **ends** at
+the switch: type into it first when it has to run on.
 
 ## The claude shim
 

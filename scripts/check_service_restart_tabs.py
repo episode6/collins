@@ -243,7 +243,9 @@ def steps():
           sent().count("wait for me") == 1 and tab.capture_composer_draft() == "",
           (sent(), tab.capture_composer_draft()))
 
-    # A restart of the service, with two waiting.
+    # A restart of the service, with two waiting. Each in a folder of its own:
+    # sessions with no ID yet in one folder can bind each other's transcript
+    # (the resolver goes by the folder), which this does not cover.
     other = yield from held_prompt("forgotten on the way", REPO_2)
     tab = yield from held_prompt("typed before the word came")
     ptys = {other: other.pty_id, tab: tab.pty_id}

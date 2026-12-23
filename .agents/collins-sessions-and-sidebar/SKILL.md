@@ -332,8 +332,8 @@ Caffeine, the composer's, editor's and git page's looks; `SERVICE_SETTINGS`
 is the rest, and the two must cover `DEFAULT_SETTINGS` exactly —
 `tests/test_state_split.py`), and under `services.<service id>` the
 per-session `panel_layout` and `editor_states` (the `AppState.panel_layouts`
-/ `editor_states` properties read that block), `last_active_session` (a
-setting in the catalogue, stored per service: `uistate.SERVICE_SCOPED_
+/ `editor_states` properties read that block), `last_active_session` (an
+`open_tabs` entry or a draft's id; a setting in the catalogue, stored per service: `uistate.SERVICE_SCOPED_
 SETTINGS`) and `open_tabs`, the tabs this device had open on that
 service (`AppState.get_open_tabs` / `set_open_tabs`; written and read by
 the window, see `collins-terminal-tab`). **Nothing outside `state.py`

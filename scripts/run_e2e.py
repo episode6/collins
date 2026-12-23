@@ -71,7 +71,7 @@ CHECK_SECONDS = {
     "check_tabless_notifications.py": 60.0,  # measured locally
     "check_tabless_presence.py": 34.0,  # measured locally
     "check_reach_chip.py": 30.0,  # measured locally (three service restarts)
-    "check_single_tab.py": 16.0,  # measured locally
+    "check_single_tab.py": 32.0,  # measured locally
     "check_single_tab_text.py": 25.0,  # measured locally
     "check_archive_worktree.py": 28.3,
     "check_pr_refresh_on_finish.py": 18.5,
@@ -112,6 +112,7 @@ CHECK_SECONDS = {
     # headless shell (one app, two sessions, the service stopped and started
     # again under them, the window's reconnect and the sandbox's re-hold).
     "check_service_restart.py": 41.0,
+    "check_service_restart_tabs.py": 25.0,  # measured locally
     "check_composer_spell_click.py": 5.9,
     "check_token_use_prefs.py": 5.3,
     "check_auto_delete.py": 5.2,

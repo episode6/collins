@@ -113,7 +113,8 @@ A tab is a view over a session's terminal on the service.
   session at a time. A tab with unsaved editor changes, a command running
   in its terminal panel, access to this computer or text you have not sent
   stays open instead, and a toast says so; see
-  [One session a window](./features#one-session-a-window).
+  [One session a window](./features#one-session-a-window). A new session
+  nobody used ends instead of being detached.
 - **Close** is unchanged: the agent is asked to exit, with the same
   confirmations. A session you asked to stop (a tab's close, *Stop
   Sessions and Quit*) stops even if its window goes before the agent has
@@ -134,7 +135,10 @@ A tab is a view over a session's terminal on the service.
   `ui-state.json`), and reopens the one in front at the next launch, and
   after a reconnect that finds the window empty: a session the service
   still runs is attached, one that ended meanwhile (a restart, a crash of
-  the service) is resumed with `claude --resume`. The others are running
+  the service) is resumed with `claude --resume`. A session with no ID yet,
+  or a fork, is found again by its terminal for as long as that runs. A tab
+  whose session ended and that stands on a question about unsaved changes
+  does not keep the one in front from coming back. The others are running
   rows for as long as they run.
 - A crash or `kill -9` of the window ends nothing.
 

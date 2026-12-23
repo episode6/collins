@@ -234,7 +234,9 @@ Enter opens, Esc closes.
   it stands. *Open selected* over several rows starts them all and shows the
   last. Starting a new session or a fork puts the shown one away too,
   and leaving a new-chat screen closes it, its draft kept when it holds
-  anything. What you typed in the composer is in it again when you return,
+  anything. A new session nobody used, an *Empty Session* with nothing
+  typed into it, ends when you switch away rather than staying behind as
+  a *New session* row. What you typed in the composer is in it again when you return,
   docked or floating. The terminal panel's shells end, their scrollback
   kept, as on any detach.
 - **A tab stays open when switching would cost you something**, and a
@@ -246,6 +248,13 @@ Enter opens, Esc closes.
   yet or of a fork. Nothing is asked. The tab goes the next time you switch
   away after that is done. A new session whose first prompt has not reached
   the agent yet stays as well, until it has, and then goes by itself.
+- **A prompt that was never sent is not lost with its tab.** When a tab
+  closes on text in the composer of a session with no ID yet or of a fork,
+  because you closed it or because its agent never started, the text
+  becomes a **Draft** row in the sidebar, and a toast says so. When the
+  service restarts before a new session's first prompt was typed, the
+  prompt is back in that tab's composer. A quit that leaves the sessions
+  running makes no such draft.
 - **What a switch does not keep**: a half-typed line at a terminal panel's
   shell prompt, a job left in the background of one (`cmd &`), a title
   given to a session with no ID yet or to a fork, and the mention of an
