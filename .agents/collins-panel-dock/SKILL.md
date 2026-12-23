@@ -142,9 +142,13 @@ pointing at the emptied pane. It sets only the links that are wrong, because
 some classes act on `set_focus_child` even when nothing changes (a viewport
 scrolls, a list moves its cursor).
 
-Known, not yet done: `open_page(focus=False)` still restores from an idle
-with `grab_focus()`, and has the same gap in its links, depending on which
-of GTK's move and the idle comes first; a page that closes while another has
+`open_page(focus=False)` holds it the same way, right after its split. It
+used to put it back from a default idle, which a busy frame clock starves:
+the keys went to the new divider until it ran (CI on `main`, 2026-12-23,
+`check_tabless_prs.py`). The idle that is left, `_quiet_focus`, only takes
+the keyboard back *out of* the page that opened.
+
+Known, not yet done: a page that closes while another has
 the keyboard, a shell exiting by itself say, hands it to the tab Adw selects
 next to it, through `_on_selected`; and after a quiet open the
 `:focus-within` flag may sit on the wrong paned (styling only).
@@ -153,7 +157,8 @@ Any unasked-for open (auto-opened PR page, attachments docking itself,
 `run_in_terminal`) must go through `focus=False` on both the fresh-page and
 already-open (`reveal_page`) branches. Don't reinvent a `quiet` flag. Only a
 presented window shows any of this: `check_panel_layout.py`'s
-`check_quiet_terminal`, and `check_terminal_tools.py` in the app. Assert the
+`check_quiet_terminal` and `check_quiet_page`, and `check_terminal_tools.py`
+in the app. Assert the
 window's `get_focus()` *and* the links (`broken_links` in both); never
 `has_focus()`, which is False in a window that is not active.
 

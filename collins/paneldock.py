@@ -892,8 +892,8 @@ class PanelDock(Adw.Bin):
         if side not in ("right", "below"):
             side = "right"
         # Suppressing the strip's own grab is not enough to leave the cursor
-        # alone: the split itself moves the focus (see _quiet_focus), so where
-        # it was has to be noted here and put back on the other side.
+        # alone: the split itself moves the focus (see _hold_focus), so where
+        # it was has to be noted here and held on the other side.
         root = None if focus else self.get_root()
         keep = root.get_focus() if root is not None else None
         strip = self._strip_past_terminal("h" if side == "right" else "v")
@@ -904,6 +904,10 @@ class PanelDock(Adw.Bin):
         if strip is None:
             strip = self._new_strip()
             split = self._split_leaf(self._terminal, strip, side)
+            if root is not None:
+                # At once, not from an idle: GTK moves the focus after the
+                # next frame, and an idle can come long after that.
+                self._hold_focus(root, keep)
         strip.add_page(widget, focus=focus)
         if split is not None:
             # Sized only once the page is in: its floor is read off the
@@ -917,28 +921,24 @@ class PanelDock(Adw.Bin):
 
     @staticmethod
     def _quiet_focus(root, keep, opened) -> bool:
-        """Leave the keyboard exactly where the quiet open found it —
-        including nowhere.
+        """Take the keyboard back out of a page that opened quietly, if it
+        got in there all the same: to where the open found it, including
+        nowhere. A window that *had* no focus is handed the first thing GTK
+        finds, which can be the page that has just appeared, and a panel
+        nobody asked for would own the keyboard where nothing did.
 
-        Both halves are needed. A window that *had* a focus loses it to the
-        split: the terminal is unparented to be re-placed under the new
-        paned, an unparented widget takes the keyboard with it, and GTK
-        hands the focus on to the first thing it finds — the page that has
-        just appeared. And a window that had *no* focus is handed the same
-        page for the same reason, which is how a panel nobody asked for
-        ends up owning the keyboard in a window where nothing did; so the
-        focus is dropped again rather than left in it.
+        The split's own move is not this one's to undo: `_hold_focus` has
+        answered that already.
 
         Only ever *out of* the new page: a focus that landed anywhere else
         in the meantime is somebody's own doing and is left alone, as is a
         remembered widget that has since left this window."""
-        if keep is not None:
-            if keep.get_root() is root:
-                keep.grab_focus()
-            return GLib.SOURCE_REMOVE
         landed = root.get_focus()
-        if landed is not None and (landed is opened or landed.is_ancestor(opened)):
-            root.set_focus(None)
+        if landed is None or not (landed is opened or landed.is_ancestor(opened)):
+            return GLib.SOURCE_REMOVE
+        if keep is None or keep.get_root() is root:
+            # Gtk.Root's: Gtk.Window's selects an entry's text.
+            Gtk.Root.set_focus(root, keep)
         return GLib.SOURCE_REMOVE
 
     def room_for_a_column(self) -> bool:
