@@ -965,6 +965,48 @@ def check_quiet_page() -> None:
     world.keeps("a keyboard the user moved meanwhile stays where they put it", held)
     world.done()
 
+    # What a VTE hands the keyboard to its input method on: the split realizes
+    # it again, with a new context that knows of no focus.
+    world = Presented()
+    held = world.hold(world.agent)
+    entered = []
+    controller = Gtk.EventControllerFocus()
+    controller.connect("enter", lambda *_a: entered.append(True))
+    world.agent.add_controller(controller)
+    page, starve = opened(world)
+    check("the agent is told it has the keyboard once it is under the divider", len(entered) == 1, entered)
+    GLib.source_remove(starve)
+    world.done()
+
+    class GrabbyPage(FocusPage):
+        """A page that takes the keyboard by itself as it comes on screen."""
+
+        def __init__(self, number):
+            super().__init__(number)
+            self.text.connect("map", lambda text: text.grab_focus())
+
+    for name in ("agent", None):
+        world = Presented()
+        held = world.hold(world.agent if name else None)
+        page = GrabbyPage(1)
+        world.dock.open_page(page, focus=False)
+        settle()
+        check(f"a page that takes the keyboard by itself gives it back to {name or 'nobody'}",
+              world.win.get_focus() is held, world.win.get_focus())
+        world.done()
+
+    world = Presented()
+    gone = Gtk.TextView()
+    world.search.get_parent().append(gone)
+    settle(100)
+    held = world.hold(gone)
+    gone.get_parent().remove(gone)
+    world.dock.open_page(FocusPage(1), focus=False)
+    settle()
+    check("a widget that has left the window is not held on to",
+          held is gone and world.win.get_focus() is not gone, world.win.get_focus())
+    world.done()
+
     world = Presented()
     world.hold(world.agent)
     page = world.with_a_page()

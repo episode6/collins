@@ -197,8 +197,8 @@ downloads of each version, see the
   to its tab row.
 
 - **A page that opens by itself no longer drops what you type.** When a pull
-  request's page or the attachments panel opened on its own beside the
-  terminal, the keyboard could sit on the new divider for a moment, and the
+  request's page or the attachments panel opened on its own in a new column
+  beside the terminal, the keyboard could sit on the new divider for a moment, and the
   keys you typed then went nowhere. It now stays where it was, and text in a
   search field is no longer selected by the opening.
 
