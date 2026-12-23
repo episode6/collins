@@ -1,0 +1,316 @@
+---
+name: collins-client-reach
+description: >-
+  How client reach works in Collins: a session on a remote service running
+  commands on the machine of the window that shows it (the Commands half, all
+  that exists today), and where the network half will go. Covers the relay on
+  the service (service/reach.py), the reach socket a session's programs ask on
+  (service/reachserver.py, reach.sock), collins-client and the environment it
+  is found through (reachexec.py, reach-bin, COLLINS_REACH_SOCKET), the
+  window's end that starts and ends the commands (reachclient.py), the guard
+  process for a window that dies (reachguard.py), the footer's Client access
+  chip (reachchip.py, reachstatus.py), the reach channel, offers, streams,
+  windows and credit. Use when changing any of those modules, adding a
+  view.attach or view.detach to the tab, a refusal reason or a way for a
+  command to end, building PR-R2b, PR-R3 or PR-R4b on top, or debugging
+  "collins-client: not in a Collins session", "the Collins window has not
+  allowed commands", a chip that is missing or a command that outlived its
+  window.
+---
+
+# Client reach
+
+A session runs where the service is. **Client reach** lets the client that
+shows it lend it something of its own machine: commands run there (built), or
+its network (not built). The design and its rulings are
+`~/specs/collins/client-reach.md`; the contract is `docs/api/sessions.md`,
+*Client reach*, whose rules 1 to 12 the spec calls R1 to R12. The page is MIT
+and is what another client or server is written from, so a change of behaviour
+moves the table, the page and the conformance kit with it (AGENTS.md).
+
+```
+window (reachclient)  <-- reach channel -->  ReachRelay  <-- reach.sock -->  collins-client
+  set_session, _spawn     reach.open ...     (reach.py)     ExecEnd, records   in the session
+  guard (reachguard)      0x05 frames                       (reachserver.py)
+```
+
+What must stay true (the spec's invariants, §3.1): **the client decides** (the
+service can switch nothing on; what the person ticked is read again at each
+`reach.open`), everything is **off by default**, every stream **ends** with
+its offer, its attach, its connections and its pty, a **local** client offers
+nothing and shows nothing, nothing here can **stop a session launching**, and
+the service keeps **no bytes** of a stream (its log has a command's `argv[0]`
+and nothing after it, and at the stream's end the time it took and the bytes
+each way as counts).
+
+## What exists, and what does not (the interval)
+
+Commands are whole. The network half is a set of constants until its PRs:
+
+| Surface | Now | Changes in |
+| --- | --- | --- |
+| hello's caps | `reach` always; `reach-exec` while `reach_exec` is on **and** the kernel can pin a caller | never |
+| `service.status`'s `reach` | `core.REACH_UNAVAILABLE`. It speaks of the network alone: never read from it whether commands are served | PR-R3 |
+| the `reach` event | `ready: false`, `reason` `off` or `unavailable` | PR-R3 |
+| `reach.restart` | refused | PR-R3 |
+| a `tcp` stream | the relay has it, and only the debug API asks for one; the window refuses every one (no routes, no code that dials) | PR-R2b, PR-R3 |
+| `reach.sock` | the one op `exec`; `tcp` and `forwarder` get `error` like any unknown op | PR-R3 |
+| the chip | the Commands box alone | PR-R4b |
+| Preferences' *Client network for new sessions* | insensitive, with the service's words under it | PR-R3 |
+
+`ReachRelay.open_exec` never asks `ready`: commands need no namespace, no
+`passt`, no probe.
+
+## The relay (`service/reach.py`)
+
+GTK-free, no Gio, no GLib: every effect is injected, so
+`tests/test_reach_relay.py` runs it on fakes. It joins a client's end to a
+`LocalEnd` and holds all the service's policy.
+
+- **An offer** is per client and per agent pty. It is kept from before the
+  attach (it counts once the client has attached, ranked by when it was
+  *made*), read from the primary alone, and an offer the table refuses
+  **withdraws** (`offer_unread`): a withdrawal must not be lost to a field
+  that did not fit. An offer sent on the sync channel withdraws the same way.
+- **Who serves** (`_serving`) is picked per kind among the attached clients
+  with an offer for the kind, a reach channel open now and, for `exec`, a
+  hello that listed `reach-exec`: the active client if it is one, else the
+  latest offer. A live stream never moves.
+- **`_end` is the one way a stream ends**: forgotten first, so a second end
+  does nothing. `LocalEnd.close(reason)` writes on what it holds after
+  `CLEAN_CLOSES` (`eof`, `exit`) and drops it after everything else.
+- **Credit** goes back only for what the `LocalEnd` has *written on*
+  (`queued` at zero, `on_drained`), a quarter window at a time.
+- **The core's wiring.** `ServiceCore._reach_sinks` says whose sink is whose;
+  attached and active are read off the pty table, not kept twice. The relay
+  is told by `_reach_tell`, which logs and never raises. A sink the pty server
+  drops by itself never passes `_req_detach`: `PtyServer(on_detach=)` covers
+  it. `exec_switched` ends every live command when `reach_exec` goes off.
+- **The event names one device for two kinds.** `snapshot`'s `device` is the
+  network's server when somebody serves the network, else the commands'. With
+  two clients serving, "Served by" beside the Commands box would name the
+  wrong machine. No client offers a network today; PR-R4b has to settle it
+  before it draws both boxes (`client_access`'s `device` is the same field).
+
+## The reach socket (`service/reachserver.py`)
+
+One JSON line in, one out, then records (a type byte, a u32 length, the
+payload). `ExecEnd` is the `LocalEnd` over it.
+
+- **Who asks is the kernel's word**, never the line's. `_reach_caller`: the
+  agent's own process tree, else the one owner of the panel shells in the
+  caller's ancestry (`SessionTools.find_shell_owner`). Never go from a shell to
+  its session by the history key: a fork shares its origin's.
+- **A program that left its shell's process tree is refused** (`session`): a
+  daemon's double fork, `sshfs` (measured, 3.7.3). It is not a bug to work
+  around here.
+- **A caller is pinned** by a pidfd of the process that connected
+  (`SO_PEERPIDFD`), taken at accept and polled *after* the lookup. The caller
+  picks when its line comes, so a bare pid could be another session's by then.
+  `os.pidfd_open(pid)` is no substitute: it pins whoever has the number now.
+- **The kernel floor** (D26). Before Linux 6.5 there is no such pidfd, and
+  then no commands at all: `pins_callers()` False means no socket, no helper,
+  no `reach-exec`, whatever the setting says. A window therefore reads the
+  **cap**, never the `reach_exec` setting. Client network does not depend on it.
+- **At most `CONNECTIONS_MAX` (128) are held**, over all callers, since every
+  box can open them. A full house drops the connection silent the longest,
+  else the one closing the longest, and refuses the newcomer (`limit`) only
+  when all are streams. The oldest goes, not the newest: refusing would let one
+  program that connects and says nothing keep every session out. A stream is
+  never dropped for room.
+- **A shell's owner** (`Pty.owner`) is the agent pty of the session whose
+  `handle` its `spawn` or last `panel.key` named. No handle, no owner: refused.
+  **A `panel.key` with a handle nobody has clears the owner**, and that is
+  meant: the old owner may be a *live* session, and the client has just said the
+  shell is another's (a page dragged to a tab whose session is not known yet).
+  Handles are new after a service restart, so a window names its shells again
+  when the handle moves (`TerminalTab._rekey_panel_shells`).
+- **The socket has a directory of its own, bound into every box whole and
+  read-only** (`mcptools.reach_socket_dir`). `mcp.sock`'s bind is not the
+  model: a file's bind is one inode, so a box the keeper carries over a restart
+  keeps the dead socket (that is so for `mcp.sock` today), and a box can
+  `chmod` a socket bound read-write. A read-only bind still lets it connect.
+  **Never put anything else in that directory**: every box reads it.
+- **Known gap** (spec §7): a socket that failed to *bind* leaves `reach-exec`
+  in the hello, since `reach_exec_allowed` reads the setting and the kernel. The
+  window then shows a box that can run nothing; `client_access` says false.
+
+## The helper (`reachexec.py`) and its environment
+
+`collins-client` is a file `start_reach` writes at each service start, once the
+socket is up (`mcptools.write_reach_bin`), running `reachexec.py` by its path
+with `-I`. Standard library only, nothing of `collins` imported; the socket's
+numbers are copied and held equal by `tests/test_reachexec.py`.
+
+- `ServiceCore._spawn_env` gives **every** pty the directory first on `PATH`
+  and `COLLINS_REACH_SOCKET`, boxes and shells of no session included. Who may
+  use it is the socket's to say. `mcptools.reach_environment` also removes what
+  an outer instance left (`COLLINS_REACH_BIN`), or a service started from a
+  session's shell would hand its sessions the other service's socket.
+- **A refusal reason needs a sentence** in `_REFUSALS`. A test holds the keys
+  to `reach.REFUSALS` and the socket's own three, less the connection-only ones
+  it lists. 255 is for what the helper could not do; everything else is the
+  command's status.
+- It keeps reading the socket when its own output is not read: up to
+  `HOLD_MAX` (4 MiB) at once, then one read per `TRICKLE_S`, because the
+  service gives up on a peer that takes nothing for `WRITE_S` after a clean end.
+  So about 4 MiB may be credited past a reader that has stopped.
+- It never half-closes (end of input is a record) and never sets a standard
+  stream blocking: that flag is the shell's too.
+- The agent hears of it by the `client_access` part of the MCP instructions,
+  sent only where `ServiceCore.reach_bin` is set
+  (`collins-session-mcp-tools`).
+
+## The window's end (`reachclient.py`)
+
+One `ReachClient` per app (`app.reach_client`), over the app's one link, for
+its whole life. It is the trust boundary.
+
+- `set_session(pty, session, net=, exec_=)` records and queues the offer, and
+  never waits. It does nothing for a `local` client or without the family, and
+  **records both as off while the link is down**, whatever was asked. `state`
+  reads it back, `commands` is the in-memory log (50 rows), `forget` is for a
+  tab done with its pty.
+- **Threads.** The reactor owns the pipes, the offers, the channel's open
+  (which blocks up to 10 s) and every start. An end asked for elsewhere sends
+  its `SIGHUP` on the *caller's* thread before it returns, and each `SIGKILL`
+  has a timer of its own: neither may ever wait for the reactor.
+- **`_lock` and `_commands_lock` are never held together**, nor while anything
+  blocks.
+- **`_epoch`** moves when the channel or the link goes; whatever was queued
+  under an older one is dropped. `_link_epoch` moves with the link alone and is
+  what the reopen schedule is held to.
+- **The channel failing alone is not the link's loss** (D23): its streams end,
+  the offers stand, and it is opened again. `link_lost` (the link's `on_down`,
+  on whatever thread closed it) empties every record: a pty's number means
+  nothing on the next connection.
+- **The reopen schedule** (`REACH_RETRY_S`, 2 s then every 10 s) starts over
+  only when a channel that was open for `REACH_STEADY_S` closes (then the next
+  open is at once), when the link goes, or when an offer's open fails with no
+  try waiting. Never because an open *succeeded*: a service that accepts and
+  closes would be asked in a loop. The stamp behind it is set only while
+  `link.reach_open` is true, under `_lock`, since a close can land before
+  `open_reach` has returned.
+- It logs a command's `argv[0]`, never a payload or another argument.
+
+**A command's life.** It starts in `_spawn` and nowhere else, called by
+`_run_command` alone: the grant is read in `_opened`, again after the guard is
+up, and again once the process is in the table (an end that came while it was
+starting found nothing to hang up). It is a process group, and its leader is
+left a zombie until the group has had its last signal, so `killpg` cannot reach
+a stranger. A clean end is the leader exited **and** both outputs at their end.
+What it left in the background then, or moved out of its group with `setsid`,
+is not ended (D24), as with ssh. That the leader exited is a pidfd's word in the
+selector (`_watch_exit`; where there is none, a look every `TICK_S`, 50 ms), and
+its status is read with `waitid(WNOWAIT)` (`_leader_exit`), which leaves the
+zombie.
+
+**A new way to end a command** goes through `_hang_up_locked` (the `SIGHUP`, and
+the `SIGKILL` behind it, always) and is reaped by `_reap_locked`. That is the
+only reap, and it tells the guard first. A stray `popen.poll()`, or a `Popen`
+let go, reaps early and frees the number.
+
+## The guard (`reachguard.py`)
+
+For a window that dies without quitting. It is a process of its own that is
+told what runs, and ends what is still listed when its stdin ends. (In
+`ReachClient`, `_guard_held` is that process; `_guard(...)` is the reactor's
+wrapper that logs an exception, and has nothing to do with it.)
+
+- **When.** One per app process, from the first command to the quit, across
+  lost links, reconnects and a switch of connection. Never before a first
+  command and so never for a local client. No guard, no command: the open is
+  refused `error`.
+- **What it is told, and when.** `+ pid starttime` in the critical section that
+  puts the command in the table; `- pid` always before the reap: in `_finish`
+  before the service hears `exit`, or in `_reap_locked` after the `SIGKILL`.
+  Between the hangup and the kill the group stays listed, so a window that dies
+  in those 2 s still has it ended.
+- **A guard is killed before its pipe is closed.** The end of that pipe *means*
+  "the window died": a guard that was only stopped would read it later and end a
+  living window's commands. `_lose_guard_locked` does both in that order and is
+  the only way to give one up while the window lives; `_dismiss_guard` is the
+  quit's, normally with nothing listed.
+- **The pipe is the window's alone.** Never in a `pass_fds`, never inheritable:
+  whoever else holds it keeps the guard from noticing the death. A program the
+  window forks without an exec would, too.
+- **Lost while commands run**: another is started at once and told of all of
+  them; if none starts, `_see_to_guard` tries on `GUARD_RETRY_S`. That clock is
+  its own, because the channel's (`_retry_at`) is reset with the link.
+- **What it does not cover** (D27, accepted by the user *for now*; one seen in
+  practice goes back to them): (1) the window dies between a command's start and
+  the line that lists it; (2) one act kills guard and window but not the
+  commands; (3) a guard died and the device cannot start another, until it can;
+  (4) after the window died a group emptied and its number was reused, within
+  the guard's 2 s, by a process that led a group and was itself reaped leaving a
+  member.
+
+## The surface (`reachchip.py`, `reachstatus.py`, `terminal.py`)
+
+The footer's **Client access** chip decides nothing.
+
+- **Only the box's own `toggled`, moved by the person, ever turns commands
+  on.** `sync()` draws with that handler blocked, from
+  `ReachClient.state(pty)["exec"]`; a tick made as the link dies reads off
+  again. No setting, no default, no restore passes `exec_=True`.
+- **Every `view.attach` of the tab needs `_reach_start` after it** (it says
+  `exec_=False`: a spawn, a running pty, a reconnect), and **every
+  `view.detach` a `_reach_forget` before it**, the pty's exit too. A grant left
+  behind outlives its tab. (A panel shell's view has neither: a session is an
+  agent pty.)
+- **Visible** (`_sync_reach_chip`) for a client that is not local, on a hello
+  with `reach` **and** `reach-exec`: without the second the popover would hold
+  no switch.
+- **Who serves is the event's word, what is lent is `state`'s.** The event lags
+  the box, so `reachstatus.serving` says nothing against it until `SETTLE_S`
+  after the offer **went out** (`offered_at`), not after the tick: the offer can
+  wait behind a channel that takes 10 s to fail.
+- **When the link goes**, `App._on_connection_lost` empties the records
+  (`link_lost`) and then has every chip say so: `MainWindow.reach_link_lost` →
+  `TerminalTab.reach_link_lost` → `ReachChip.forget`, which drops the last
+  `reach` event and draws again. `_reach_forget` ends in the same `forget`, so
+  no chip names who served a pty that is gone.
+- An offer that changes nothing on the service gets no event, so an open
+  popover re-reads each second. That clock runs from `map` to `unmap`, never on
+  `visible`: a tab closed with its popover open leaves it visible for good.
+- An argv is the session's text: `shown_argv` replaces what does not print, and
+  a label takes it as text, never as markup.
+
+## Testing it
+
+| What | Where |
+| --- | --- |
+| the relay, on fakes | `tests/test_reach_relay.py` |
+| its wiring in the core, and a real program under a session's pty | `tests/test_reach_core.py` (`ASKER`) |
+| the socket's end, on socketpairs | `tests/test_reachserver.py` |
+| the helper | `tests/test_reachexec.py` |
+| the window's end: a fake link and real processes; `Live`, a real service | `tests/test_reach_client.py` |
+| the guard against real deaths | `tests/test_reach_guard.py`, driving `tests/reach_window.py` |
+| the chip's words / the chip | `tests/test_reachstatus.py` / `scripts/check_reach_chip.py` |
+| the whole road, a real box included | `scripts/check_reach_exec.py` |
+| the published rules, from outside | the kit's `client reach` group (`collins-testing`) |
+
+- **No test may depend on the host's kernel.** One that needs commands patches
+  `reachserver.pins_callers` True: `monkeypatch`, or
+  `start_service(stubs={"pins_callers": True})` in a check. That holds for a
+  check that compares a session's MCP *instructions* too (`check_show_diff.py`):
+  the `client_access` part comes and goes with it. The stub can only turn it
+  on; for the other answer hand the service a `COLLINS_E2E_STUBS` module.
+- **A check whose window reconnects becomes local again**, and then has no chip
+  and sends no offers: the reconnect proves itself. Replace `link.prove_local`
+  (`check_reach_chip.py`), or call `e2e_service.drop_local` again after it
+  (`check_reach_exec.py`).
+- **The guard.** For the *order* of what it is told, the `guards` fixture
+  (`FakeGuard`), whose one list also takes the signals and the frames. For a
+  *death*, `reach_window.py`. No e2e check can kill a window: the check is the
+  window. Read `_guard_held` under `_commands_lock`; the reactor may be
+  replacing it.
+- A process a test starts sleeps a number of seconds nothing else uses
+  (`world.nap()`), so it can be found and ended. CI's container reaps no
+  orphans: assert `dead(pid)`, gone or a zombie, of what a killed window left.
+- The debug API's `debug_reach_*` (`collins-testing`) opens a stream with no
+  program behind it; a refusal there is the relay's, not the socket's.
+
+Related skills: `collins-terminal-tab` (the link, the tab), `collins-sandboxed-sessions`
+(the box's binds), `collins-session-mcp-tools` (`client_access`, the
+instructions, the message table), `collins-testing`.

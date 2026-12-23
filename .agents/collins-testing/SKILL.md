@@ -659,7 +659,33 @@ title and icon runs are off in the scratch state. The kit's groups: `level
 `probe` prompt: every query of `terminal.md`'s tables, the redraw, the
 active client, every published scenario's capture and cursor against VTE's
 reading), `sessions` (the fake: takes_prompt, busy's two roads, one
-finished per turn, the bind, switch, die, close), `level 2`, `families`.
+finished per turn, the bind, switch, die, close), `level 2`, `families`,
+`client reach`.
+
+**The `client reach` group** (`kit/checks/reach.py`) holds rules 1 to 11 of
+the sessions page's *Client reach* as far as they need no namespace, with
+two clients on one fake session. `kit/reach.py`'s `ReachEnd` is a client's
+end: it offers, reads the opens, answers with bytes and a status of the
+check's choosing, notes every frame that breaks a rule, and runs nothing.
+What asks is `collins-client`, run inside the session by the fake (its probe
+commands `L`, `S`, `I`, `C`, `U`, `K`: `kit/probe.py`'s `Program`), since the
+page describes that way of asking; the words are informative, so a server
+without the program is skipped, unless `--collins-client` is given, as
+`run_conformance.py` always does: there a missing program is a fail. Without
+`reach-exec` in the hello the command checks are skipped (a kernel before
+6.5, `reach_exec` off), and `--require-cap reach-exec` makes that a fail:
+`run_conformance.py` passes it by the kernel's own version (`required_caps`),
+never by `reachserver.pins_callers`, whose wrong False is what it is there to
+catch. So a run with that stub fails on a new kernel, as it should. A client a
+check needs for a while is `Reach.guest` (or `join` / `leave`), which keeps its
+`ReachEnd` for `check_faults`; a check that changes the server puts it back
+through `cleaned_up`. An offer has no answer and nothing orders one
+client's connections against each other or against another client's, so
+`ReachEnd.offer` waits for a request sent behind it on the primary. The
+`reach` event's counts move at most every 500 ms (rule 10): wait for the event
+that says a thing, never for the next one.
+Not held: `tcp` streams, `ready: true`, a restart that goes through (PR-R3
+adds its check), and rule 12, which binds the client.
 
 **The data** (`conformance/data/`) and its gates: `queries.json` is the
 page's three tables in the page's notation (`tests/test_conformance_data.py`

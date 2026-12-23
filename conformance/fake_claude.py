@@ -37,7 +37,12 @@ raw mode and takes commands, one per line, as the kit types them:
 within half a second; ``W <seq> <hex> <hex>`` writes the first bytes, then
 the second a moment later, and reports the answer (a query cut in two);
 ``B <hex>`` buffers bytes and ``P <seq>`` writes the buffer; ``E <seq>``
-reports the environment; ``Z <seq>`` the terminal's size; ``X`` leaves. Every report is
+reports the environment; ``Z <seq>`` the terminal's size; ``L <seq> <hex>``
+where a program of that name is on ``PATH``; ``X`` leaves. ``S <seq>
+<hex>`` starts a program, as a session's own tools are started, from a JSON
+object (`Child`), with pipes for its streams: its output comes back in
+reports, ``I <seq> <hex>`` writes to its input, ``C <seq>`` ends that,
+``U <seq>`` reads the output it was told to hold, ``K <seq>`` kills it. Every report is
 an ``OSC 777 ; <text> ST`` string, which a server forwards to its clients
 and no terminal draws, so a report never changes the screen the kit is
 about to compare.
@@ -53,14 +58,18 @@ Other invocations the CLI's users make and a server may too: ``--version``,
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
 import termios
+import threading
 import time
 import tty
 import uuid
@@ -103,9 +112,13 @@ def write(text: str | bytes) -> None:
         data = data[sent:]
 
 
+_report_lock = threading.Lock()  # a program's reports come from its own threads
+
+
 def report(text: str) -> None:
     """A probe report nobody draws: a private OSC string."""
-    write(f"{OSC}{REPORT_OSC};{text}{ST}")
+    with _report_lock:
+        write(f"{OSC}{REPORT_OSC};{text}{ST}")
 
 
 def encode_dir(path: str) -> str:
@@ -949,6 +962,102 @@ def read_for(seconds: float) -> bytes:
             out += chunk
 
 
+class Child:
+    """A program the probe runs for the kit, in the pty's process tree.
+
+    *spec*: ``argv``; ``fill`` ([count, length], that many arguments of that
+    many characters after them); ``feed`` (that many bytes of a pattern to
+    its input, and the input's end); ``digest`` (its output as a count and a
+    SHA-256 at its end, not as it comes); ``hold`` (its output left unread
+    until ``release``); ``detached`` (a session of its own). Reports: ``p
+    <seq> out|err <hex>``, ``p <seq> sum-out|sum-err <count> <hash>`` and,
+    once it is over and both outputs are in, ``p <seq> end <status>``. One
+    the system would not start says why and the machine's ``ARG_MAX``, ``p
+    <seq> no-start <errno's name> <bytes>``, and ends 127."""
+
+    PIECE = 4096
+
+    def __init__(self, seq: str, spec: dict) -> None:
+        self.seq = seq
+        self.released = threading.Event()
+        if not spec.get("hold"):
+            self.released.set()
+        count, length = spec.get("fill") or (0, 0)
+        argv = [str(word) for word in spec["argv"]] + ["x" * int(length)] * int(count)
+        self.process: subprocess.Popen | None = None
+        try:
+            self.process = subprocess.Popen(
+                argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                bufsize=0, start_new_session=bool(spec.get("detached")),
+            )  # fmt: skip
+        except OSError as error:
+            self.say(f"err {str(error).encode().hex()}")
+            self.say(f"no-start {errno.errorcode.get(error.errno, '?')} {os.sysconf('SC_ARG_MAX')}")
+            self.say("end 127")
+            return
+        digest = bool(spec.get("digest"))
+        self.readers = [
+            threading.Thread(target=self.read, args=(name, pipe, digest), daemon=True)
+            for name, pipe in (("out", self.process.stdout), ("err", self.process.stderr))
+        ]
+        for reader in self.readers:
+            reader.start()
+        threading.Thread(target=self.wait, daemon=True).start()
+        if spec.get("feed"):
+            threading.Thread(target=self.feed, args=(int(spec["feed"]),), daemon=True).start()
+
+    def say(self, text: str) -> None:
+        report(f"p {self.seq} {text}")
+
+    def read(self, name: str, pipe, digest: bool) -> None:
+        self.released.wait()
+        total, seen = 0, hashlib.sha256()
+        while data := pipe.read(self.PIECE):
+            total += len(data)
+            if digest:
+                seen.update(data)
+            else:
+                self.say(f"{name} {data.hex()}")
+        if digest:
+            self.say(f"sum-{name} {total} {seen.hexdigest()}")
+
+    def wait(self) -> None:
+        status = self.process.wait()
+        for reader in self.readers:
+            reader.join()
+        for pipe in (self.process.stdout, self.process.stderr):
+            pipe.close()
+        self.end_input()
+        self.say(f"end {status if status >= 0 else 128 - status}")
+
+    def feed(self, count: int) -> None:
+        period = bytes(range(251))
+        self.type((period * (count // len(period) + 1))[:count])
+        self.end_input()
+
+    def type(self, data: bytes) -> None:
+        view = memoryview(data)
+        try:
+            while self.process is not None and len(view):
+                view = view[self.process.stdin.write(view) :]
+        except (OSError, ValueError):
+            pass  # it has gone, or its input was ended: its status says the rest
+
+    def end_input(self) -> None:
+        if self.process is not None:
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass
+
+    def release(self) -> None:
+        self.released.set()
+
+    def kill(self) -> None:
+        if self.process is not None:
+            self.process.kill()
+
+
 def probe_loop() -> None:
     """Take commands until ``X``; see the module docstring."""
     saved = None
@@ -960,6 +1069,7 @@ def probe_loop() -> None:
     report("READY")
     buffer = b""
     held = b""
+    children: dict[bytes, Child] = {}
     try:
         while True:
             ready, _, _ = select.select([0], [], [], 60.0)
@@ -1007,6 +1117,21 @@ def probe_loop() -> None:
                     # The pty's size as the probe's own terminal reports it.
                     size = os.get_terminal_size(1)
                     report(f"R {parts[1].decode()} {f'{size.columns}x{size.lines}'.encode().hex()}")
+                elif command == b"L" and len(parts) >= 3:
+                    found = shutil.which(bytes.fromhex(parts[2].decode()).decode()) or ""
+                    report(f"R {parts[1].decode()} {found.encode().hex()}")
+                elif command == b"S" and len(parts) >= 3:
+                    children[parts[1]] = Child(
+                        parts[1].decode(), json.loads(bytes.fromhex(parts[2].decode()))
+                    )
+                elif command == b"I" and len(parts) >= 3 and parts[1] in children:
+                    children[parts[1]].type(bytes.fromhex(parts[2].decode()))
+                elif command == b"C" and len(parts) >= 2 and parts[1] in children:
+                    children[parts[1]].end_input()
+                elif command == b"U" and len(parts) >= 2 and parts[1] in children:
+                    children[parts[1]].release()
+                elif command == b"K" and len(parts) >= 2 and parts[1] in children:
+                    children[parts[1]].kill()
                 else:
                     report(f"? {line.decode('utf-8', 'replace')}")
     finally:

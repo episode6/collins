@@ -23,7 +23,7 @@ if sys.version_info < (3, 12):
     sys.exit("the conformance kit needs Python 3.12 or newer")
 
 from .kit import proto  # noqa: E402
-from .kit.checks import families, level0, level2, sessions, terminal  # noqa: E402
+from .kit.checks import families, level0, level2, reach, sessions, terminal  # noqa: E402
 from .kit.reporter import FAIL, CheckFailed, Reporter, Result  # noqa: E402
 from .kit.runner import Options, Run  # noqa: E402
 
@@ -38,6 +38,7 @@ FAMILIES = (
     "background",
     "shells",
     "composer",
+    "reach",
     "internal",
 )
 
@@ -100,6 +101,19 @@ def parse(argv: list[str]) -> Options:
         help="fail a query answered in another terminal's voice (the page's SHOULD; a note otherwise)",
     )
     parser.add_argument(
+        "--collins-client",
+        action="store_true",
+        help="fail when a session has no `collins-client` to ask for a command with (skipped otherwise)",
+    )
+    parser.add_argument(
+        "--require-cap",
+        action="append",
+        default=[],
+        metavar="CAP",
+        help="fail when the server's hello does not list CAP in `caps` (repeatable); "
+        "otherwise what a server leaves out is skipped",
+    )
+    parser.add_argument(
         "--spawn-budget",
         type=float,
         default=5.0,
@@ -120,6 +134,8 @@ def parse(argv: list[str]) -> Options:
         only=args.only,
         keep_scratch=args.keep_scratch,
         vte_bytes=args.vte_bytes,
+        collins_client=args.collins_client,
+        require_caps=args.require_cap,
         spawn_budget=args.spawn_budget,
     )
     if args.fake_claude:
@@ -150,6 +166,8 @@ def main(argv: list[str] | None = None) -> int:
         if run.hello is None:
             print("no hello: nothing more can be checked", file=sys.stderr)
         else:
+            if options.require_caps:
+                reporter.run("the hello lists what this run requires", check_required, run)
             if options.level >= 1 and _wanted(options, "terminal"):
                 _group(reporter, "terminal", terminal.run_terminal, run)
             if options.level >= 1 and _wanted(options, "sessions"):
@@ -158,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
                 _group(reporter, "level 2", level2.run_level2, run)
             if _wanted(options, "families"):
                 _group(reporter, "families", families.run_families, run)
+            if _wanted(options, "client reach"):
+                _group(reporter, "client reach", reach.run_reach, run)
         reporter.group("the wire")
         reporter.run("every frame the server sent validated", check_violations, run)
     finally:
@@ -187,6 +207,13 @@ def _group(reporter: Reporter, name: str, run_group, run: Run) -> None:
 
 def _wanted(options: Options, group: str) -> bool:
     return not options.only or any(text in group for text in options.only)
+
+
+def check_required(run: Run, notes: list[str]) -> None:
+    missing = [f"`{cap}`" for cap in run.options.require_caps if not run.claims(cap)]
+    if missing:
+        raise CheckFailed(f"`caps` has no {', '.join(missing)} (--require-cap): its checks are skipped below")
+    notes.append(", ".join(run.options.require_caps))
 
 
 def check_violations(run: Run, notes: list[str]) -> None:

@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,19 @@ import uuid
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FAKE = os.path.join(REPO, "conformance", "fake_claude.py")
+
+
+def required_caps(release: str) -> list[str]:
+    """What the hello of a Collins service must list on a machine whose
+    kernel is *release*, so that a service that stops listing one fails this
+    run instead of having its checks skipped. `reach-exec` needs Linux 6.5
+    (docs/api/index.md). The kernel's own version is read and never the
+    service's opinion of it (`reachserver.pins_callers`), which answering
+    False on a kernel that can is the regression to catch; a version nobody
+    can read counts as a new kernel."""
+    match = re.match(r"(\d+)\.(\d+)", release)
+    old = match is not None and (int(match[1]), int(match[2])) < (6, 5)
+    return ["reach"] if old else ["reach", "reach-exec"]
 
 
 def stage(root: str, app_id: str) -> dict:
@@ -151,6 +165,8 @@ def main(argv: list[str]) -> int:
             FAKE,
             "--scratch",
             kit_scratch,
+            "--collins-client",  # Collins puts it on every session's PATH: none there is a fail
+            *(word for cap in required_caps(os.uname().release) for word in ("--require-cap", cap)),
             *kit_args,
         ]
         print(" ".join(command), flush=True)

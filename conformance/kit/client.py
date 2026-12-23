@@ -8,7 +8,8 @@
 
 One `Client` is one `client_id`: a primary connection that carries the
 subscription, every event and every output and input frame, and, when
-asked, a sync channel that answers requests and sends nothing unasked
+asked, a sync channel that answers requests and sends nothing unasked and
+a reach channel that carries reach streams and nothing else
 (docs/api/index.md, Connections). Requests are `call`s answered on the
 connection that asked; everything else the server sends lands in
 `events`, in the per-pty output buffers (live and redraw apart) and in the
@@ -34,6 +35,10 @@ from dataclasses import dataclass, field
 from . import proto, ws
 
 CALL_TIMEOUT_S = 10.0
+# What the reach channel carries, and no other connection does
+# (docs/api/sessions.md, The reach channel); beside them the 0x05 frames.
+REACH_STREAM_EVENTS = frozenset({"reach.open", "reach.result", "reach.credit", "reach.close"})
+BOTH_POLL_S = 0.01  # how long the primary is waited on while a reach channel is open beside it
 
 
 class ClientError(Exception):
@@ -76,7 +81,7 @@ class Event:
     type: str
     fields: dict
     when: float
-    connection: str  # "primary" or "sync"
+    connection: str  # "primary", "sync" or "reach"
 
     def get(self, name, default=None):
         return self.fields.get(name, default)
@@ -185,7 +190,7 @@ class Connection:
 
 
 class Client:
-    """One `client_id` on the service: a primary and, optionally, a sync channel."""
+    """One `client_id` on the service: a primary and, optionally, a sync and a reach channel."""
 
     def __init__(
         self,
@@ -205,6 +210,9 @@ class Client:
         self.ids = itertools.count(1)
         self.primary = Connection(self, "primary", None)
         self.sync: Connection | None = None
+        self.reach: Connection | None = None
+        self.replaced: list[Connection] = []  # reach channels another was opened over
+        self.on_reach_frame = None  # called (connection, header, payload) for a 0x05 frame
         self.events: list[Event] = []
         self.output: dict[int, bytearray] = {}
         self.frames: dict[int, list[OutputFrame]] = {}
@@ -257,12 +265,42 @@ class Client:
         self.sync.hello_reply = reply
         return reply
 
+    def open_reach(self) -> Reply:
+        """Open the reach channel and say hello on it. One already open is left
+        to the server, which replaces it: closing it here would end its
+        streams in the server's place. What the server leaves is closed with
+        the client."""
+        connection = Connection(self, "reach", "reach")
+        connection.connect()
+        reply = self.call_on(connection, self.hello_message(channel="reach"))
+        connection.hello_reply = reply
+        if reply.ok:
+            if self.reach is not None:
+                self.replaced.append(self.reach)
+            self.reach = connection
+        else:
+            connection.close()
+        return reply
+
+    def close_reach(self) -> None:
+        """Close the reach channel and leave the primary."""
+        connection, self.reach = self.reach, None
+        if connection is not None:
+            connection.close()
+
     def close(self) -> None:
+        self.close_reach()
+        for connection in self.replaced:
+            connection.close()
         if self.sync is not None:
             self.sync.close()
         self.primary.close()
 
     def abort(self) -> None:
+        if self.reach is not None:
+            self.reach.ws.abort()
+        for connection in self.replaced:
+            connection.ws.abort()
         if self.sync is not None:
             self.sync.ws.abort()
         self.primary.ws.abort()
@@ -329,6 +367,10 @@ class Client:
             self.violations.append(f"{connection.name}: event {name!r} did not validate: {verdict.msgid}")
         if connection.channel == "sync":
             self.violations.append(f"sync channel carried an unasked {name!r}")
+        if (connection.channel == "reach") != (name in REACH_STREAM_EVENTS):
+            self.violations.append(
+                f"{connection.name}: carried {name!r}, which belongs on another connection"
+            )
         event = Event(str(name), {k: v for k, v in message.items() if k != "t"}, now, connection.name)
         self.events.append(event)
         for listener in list(self.listeners):
@@ -347,6 +389,15 @@ class Client:
             return
         if connection.channel == "sync" and header.tag == p.TAG_OUTPUT:
             self.violations.append("sync channel carried an output frame")
+        if (connection.channel == "reach") != (header.tag == p.TAG_REACH):
+            self.violations.append(
+                f"{connection.name}: carried a frame of tag {header.tag}, which belongs elsewhere"
+            )
+            return
+        if header.tag == p.TAG_REACH:
+            if self.on_reach_frame is not None:
+                self.on_reach_frame(connection, header, data)
+            return
         if header.tag == p.TAG_BLOB:
             connection.blobs.setdefault(header.stream, bytearray()).extend(data)
             return
@@ -369,12 +420,33 @@ class Client:
 
     # -- waiting --------------------------------------------------------------
 
+    def _pump_one(self, timeout: float) -> bool:
+        """Dispatch one message of the primary, or of the reach channel while
+        there is one. False when *timeout* passed with nothing."""
+        if self.reach is None:
+            return self.primary.pump(timeout)
+        deadline = time.monotonic() + timeout
+        while True:
+            took = self.primary.pump(0.0)
+            if self.reach is not None:
+                try:
+                    took = self.reach.pump(0.0) or took
+                except ws.Closed:
+                    self.reach = None  # the server ended it; what it carried is dispatched
+            if took:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            if self.primary.pump(min(remaining, BOTH_POLL_S)):
+                return True
+
     def pump(self, timeout: float = 0.0) -> None:
-        """Dispatch whatever has arrived on the primary within *timeout*."""
+        """Dispatch whatever has arrived on the primary (and the reach channel) within *timeout*."""
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
-            if not self.primary.pump(max(remaining, 0.0)):
+            if not self._pump_one(max(remaining, 0.0)):
                 return
             if remaining <= 0:
                 return
@@ -393,7 +465,7 @@ class Client:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
-            self.primary.pump(min(remaining, 0.5))
+            self._pump_one(min(remaining, 0.5))
 
     def wait_until(self, predicate, timeout: float) -> bool:
         """Pump until *predicate()* holds or *timeout* passes."""
@@ -404,7 +476,7 @@ class Client:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return bool(predicate())
-            self.primary.pump(min(remaining, 0.2))
+            self._pump_one(min(remaining, 0.2))
 
     def wait_output(self, pty: int, needle: bytes, timeout: float, start: int = 0) -> int:
         """Pump until the pty's live output holds *needle* at or after
