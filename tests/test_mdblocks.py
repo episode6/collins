@@ -1170,3 +1170,44 @@ def test_cut_block_leaves_other_blocks_alone():
     for body in ("para", "```\ncode\n```", "> q", "# h", "---"):
         (block,) = parse_blocks(body)
         assert mdblocks.cut_block(block, 1, 1) is None
+
+
+# -- a file's rules (the editor's preview) ---------------------------------------
+
+
+def test_soft_breaks_off_joins_a_hard_wrapped_paragraph():
+    text = "one\ntwo **three\nfour**  \nfive"
+    [kept] = mdblocks.parse_blocks(text)
+    [joined] = mdblocks.parse_blocks(text, soft_breaks=False)
+    assert kept.markup == "one\ntwo <b>three\nfour</b>\nfive"
+    assert joined.markup == "one two <b>three four</b>\nfive"  # a hard break stays
+
+
+def test_soft_breaks_off_reaches_lists_and_leaves_alerts_and_image_rows():
+    text = "- a\n  b\n\n> [!NOTE]\n> c\n> d\n\n![x](https://e.com/x.png)\n![y](https://e.com/y.png)"
+    items, alert, *rows = mdblocks.parse_blocks(text, soft_breaks=False)
+    assert items.items[0].children[0].markup == "a b"
+    assert alert.kind == "note" and alert.children[0].markup == "c d"
+    assert [type(row) for row in rows] == [ImageRow, ImageRow]
+
+
+def test_split_front_matter():
+    split = mdblocks.split_front_matter
+    assert split("---\nname: x\nlist:\n  - y\n---\n# Hi") == ("name: x\nlist:\n  - y", "# Hi")
+    assert split("---\nname: x\n...\nbody") == ("name: x", "body")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "# Hi",
+        "---",
+        "---\n\nA rule, then text\n\n---\n",
+        "---\nname: never closed\n",
+        "\n---\na: b\n---\n",
+        "---\n# a comment first\na: b\n---\n",  # not told from a rule over a heading: left whole
+    ],
+)
+def test_split_front_matter_leaves_a_text_without_any(text):
+    assert mdblocks.split_front_matter(text) == ("", text)

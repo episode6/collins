@@ -15,6 +15,7 @@ import logging
 import threading
 from collections.abc import Callable, Collection
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import gi
 
@@ -52,6 +53,9 @@ from .api.protocol import RequestRefused  # noqa: E402
 from .filetree import FileTree  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 
+if TYPE_CHECKING:  # mdpreview takes GtkSource from here: imported where it is used
+    from .mdpreview import MarkdownPreview
+
 log = logging.getLogger(__name__)
 
 _MAX_RECENT_FILES = 20  # cap on files a session's editor_state remembers
@@ -68,6 +72,9 @@ _TREE_INITIAL_WIDTH = 180
 # bin doesn't report its child's minimum (see __init__), so this is the
 # narrowest the editor column can be dragged — MIN_SPLIT_SIZE's twin.
 _PANE_MIN_WIDTH = 240
+# A shown Markdown preview is drawn again this long after its buffer moved:
+# one redraw for a reload, whose text changes twice (cleared, then filled).
+_PREVIEW_DELAY_MS = 100
 _PANE_MIN_HEIGHT = 120  # the bin wants a floor on both axes, or it warns
 
 
@@ -142,6 +149,12 @@ class _OpenFile:
         self.loading = False
         self.reloading = False  # the load in flight refills a buffer that already showed the file
         self.pending_cursor: list | None = None
+        # The page's two faces: the source view's scroller and, once a
+        # Markdown file has been previewed, its MarkdownPreview.
+        self.stack = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.preview: MarkdownPreview | None = None
+        self.previewing = False
+        self.preview_source = 0  # the queued redraw
 
 
 class EditorPane(Gtk.Box):
@@ -182,6 +195,7 @@ class EditorPane(Gtk.Box):
         self._style_scheme_setting = ""  # "" = follow the app's own light/dark scheme
         self._show_line_numbers = True
         self._font = ""
+        self._inline_images = True  # the pr_inline_images setting, for the Markdown preview
         self._banner_click_id: int | None = None
         self._reroot_asking = False  # the follow-the-working-directory dialog is up
         self._reroot_queued: Path | None = None  # a move that arrived while it was
@@ -741,6 +755,8 @@ class EditorPane(Gtk.Box):
             # is the opened mtime: a rename keeps the inode's.
             self._watch_external_changes(opened)
             page.set_title(("• " if opened.buffer.get_modified() else "") + opened.path.name)
+            if not editorfiles.is_markdown_path(opened.path):
+                self._set_preview(opened, False)
         self._sync_status()
 
     # -- add to chat ---------------------------------------------------------
@@ -937,6 +953,7 @@ class EditorPane(Gtk.Box):
                 # already open (image pages have no buffer and stay put).
                 opened = self._open.get(key)
                 if opened is not None:
+                    self._set_preview(opened, False)  # a line is a place in the source
                     self._apply_cursor(opened, restore_cursor)
             return
         # Defense in depth behind the tree's own symlink filtering: every
@@ -970,7 +987,8 @@ class EditorPane(Gtk.Box):
         self._open[key] = opened
 
         scrolled = Gtk.ScrolledWindow(child=view, vexpand=True, hexpand=True)
-        page = self._tab_view.append(scrolled)
+        opened.stack.add_child(scrolled)
+        page = self._tab_view.append(opened.stack)
         page.set_title(path.name)
         page.set_tooltip(_("{path} (read-only)").format(path=key) if read_only else key)
         if read_only:
@@ -1466,6 +1484,7 @@ class EditorPane(Gtk.Box):
         self._shut = True
         for opened in list(self._open.values()):
             self._unwatch(opened)
+            self._cancel_preview_redraw(opened)
         self._watched.clear()
         self._tree.shutdown()  # the tree's directory watches (PR-2.4)
 
@@ -1778,6 +1797,63 @@ class EditorPane(Gtk.Box):
         self._page_key.pop(page, None)
         if opened is not None:
             self._unwatch(opened)
+            self._cancel_preview_redraw(opened)
+
+    # -- markdown preview ------------------------------------------------------
+
+    def _on_preview_toggled(self, button: Gtk.ToggleButton) -> None:
+        opened = self._active_open()
+        if opened is None or opened.previewing == button.get_active():
+            return  # `_sync_status` putting the button where the file is
+        self._set_preview(opened, button.get_active())
+        self.focus_default()
+
+    def _set_preview(self, opened: _OpenFile, on: bool) -> None:
+        """Show *opened* rendered (a Markdown file's preview, drawn from the
+        buffer, unsaved edits included) or as its source."""
+        if opened.previewing == on:
+            return
+        opened.previewing = on
+        if on:
+            if self._search_bar.get_search_mode():
+                self.hide_search()  # it searches the source
+            if opened.preview is None:
+                from .mdpreview import MarkdownPreview
+
+                opened.preview = MarkdownPreview()
+                opened.stack.add_child(opened.preview)
+            self._draw_preview(opened)
+            opened.stack.set_visible_child(opened.preview)
+        else:
+            self._cancel_preview_redraw(opened)
+            opened.stack.set_visible_child(opened.stack.get_first_child())
+        self._sync_status()
+
+    def _draw_preview(self, opened: _OpenFile) -> None:
+        start, end = opened.buffer.get_bounds()
+        opened.preview.show_markdown(
+            opened.buffer.get_text(start, end, True),
+            self._inline_images,
+            style_scheme(self._style_scheme_setting, self._dark),
+        )
+
+    def _queue_preview_redraw(self, opened: _OpenFile) -> None:
+        """The text under a shown preview moved (the agent rewrote the file,
+        a first read landed): draw it again, once per burst."""
+        if not opened.previewing or opened.preview_source:
+            return
+
+        def redraw() -> bool:
+            opened.preview_source = 0
+            self._draw_preview(opened)
+            return GLib.SOURCE_REMOVE
+
+        opened.preview_source = GLib.timeout_add(_PREVIEW_DELAY_MS, redraw)
+
+    def _cancel_preview_redraw(self, opened: _OpenFile) -> None:
+        if opened.preview_source:
+            GLib.source_remove(opened.preview_source)
+            opened.preview_source = 0
 
     # -- search --------------------------------------------------------------
 
@@ -1809,8 +1885,10 @@ class EditorPane(Gtk.Box):
         return bar
 
     def toggle_search(self) -> None:
-        if self._active_open() is None:
+        opened = self._active_open()
+        if opened is None:
             return
+        self._set_preview(opened, False)  # the find bar walks the source
         if self._search_bar.get_search_mode():
             self.hide_search()
         else:
@@ -1893,6 +1971,11 @@ class EditorPane(Gtk.Box):
         self._status_cursor.add_css_class("caption")
         self._status_cursor.add_css_class("dim-label")
         self._status_cursor.add_css_class("numeric")
+        # A Markdown file's source / rendered switch; hidden for any other.
+        self._preview_btn = Gtk.ToggleButton(icon_name="view-reveal-symbolic", visible=False)
+        self._preview_btn.add_css_class("flat")
+        self._preview_btn.set_tooltip_text(_("Preview Markdown"))
+        self._preview_btn.connect("toggled", self._on_preview_toggled)
         self._save_btn = Gtk.Button(icon_name="document-save-symbolic")
         self._save_btn.add_css_class("flat")
         self._save_btn.set_tooltip_text(_("Save (Ctrl+S)"))
@@ -1908,6 +1991,7 @@ class EditorPane(Gtk.Box):
         row.append(self._status_path)
         row.append(self._status_lang)
         row.append(self._status_cursor)
+        row.append(self._preview_btn)
         row.append(self._save_btn)
         row.append(self._detach_btn)
         self._sync_status()
@@ -1920,6 +2004,8 @@ class EditorPane(Gtk.Box):
 
     def _sync_status(self) -> None:
         opened = self._active_open()
+        self._preview_btn.set_visible(opened is not None and editorfiles.is_markdown_path(opened.path))
+        self._preview_btn.set_active(opened is not None and opened.previewing)
         if opened is None:
             # An image page still names itself in the status row; everything
             # else there (language, cursor, save) is buffer-only.
@@ -1933,7 +2019,9 @@ class EditorPane(Gtk.Box):
         language = opened.buffer.get_language()
         self._status_lang.set_text(language.get_name() if language is not None else _("Plain Text"))
         it = opened.buffer.get_iter_at_mark(opened.buffer.get_insert())
-        self._status_cursor.set_text(f"{it.get_line() + 1}:{it.get_line_offset() + 1}")
+        self._status_cursor.set_text(
+            "" if opened.previewing else f"{it.get_line() + 1}:{it.get_line_offset() + 1}"
+        )
         self._save_btn.set_sensitive(opened.buffer.get_modified())
 
     def _on_buffer_changed(self, buffer: GtkSource.Buffer, opened: _OpenFile) -> None:
@@ -1944,6 +2032,7 @@ class EditorPane(Gtk.Box):
         file's facts (`_fill`); the `gone` branch sets only the modified
         flag, which is not a change."""
         opened.gone_marked = False
+        self._queue_preview_redraw(opened)
 
     def _on_modified_changed(self, buffer: GtkSource.Buffer, opened: _OpenFile) -> None:
         page = self._pages.get(str(opened.path))
@@ -1971,6 +2060,11 @@ class EditorPane(Gtk.Box):
         if not self._style_scheme_setting:
             for opened in self._open.values():
                 self._apply_scheme(opened.buffer)
+                self._restyle_preview(opened)
+
+    def _restyle_preview(self, opened: _OpenFile) -> None:
+        if opened.preview is not None:
+            opened.preview.set_scheme(style_scheme(self._style_scheme_setting, self._dark))
 
     def _apply_scheme(self, buffer: GtkSource.Buffer) -> None:
         scheme = style_scheme(self._style_scheme_setting, self._dark)
@@ -2009,8 +2103,14 @@ class EditorPane(Gtk.Box):
         # The bin judges its breakpoints when it allocates; a changed
         # condition on its own doesn't make it look again.
         self._breakpoint_bin.queue_resize()
+        inline_images = bool(settings.get("pr_inline_images", True))
+        images_moved = inline_images != self._inline_images
+        self._inline_images = inline_images
         for opened in self._open.values():
             self._apply_scheme(opened.buffer)
+            self._restyle_preview(opened)
+            if images_moved:
+                self._queue_preview_redraw(opened)
             opened.view.set_show_line_numbers(self._show_line_numbers)
             self._apply_font(opened)
 
@@ -2069,6 +2169,6 @@ class EditorPane(Gtk.Box):
         # A narrow pane showing the picker has its view hidden; focus can't
         # land there, so the tree takes it even with a file active.
         if opened is not None and self._editors.get_visible():
-            opened.view.grab_focus()
+            (opened.preview if opened.previewing else opened.view).grab_focus()
         else:
             self._tree.grab_focus()

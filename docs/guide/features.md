@@ -715,6 +715,13 @@ A syntax-highlighted code editor lives beside the agent terminal — the
   file (an Agent files row too), the same **Open In…** submenu as the git
   page's files list: your *Footer apps* that take a file, then *Default
   app* (`xdg-open`).
+- **Markdown preview**: with a `.md` file open, the eye button in the
+  editor's footer swaps the source for the rendered page and back. It draws
+  what is in the editor, unsaved edits included, and follows the file as the
+  agent rewrites it. Front matter shows as a code block, and remote images
+  follow *Preferences → Pull requests → Show embedded images*
+  (on, the service fetches whatever address the file names, as it does for a
+  pull request's description). Relative links and images stay text. Find and a clicked `path:line` go to the source.
 - **Add to chat** — on a tree or Agent files row, or on a right-clicked
   selection in the editor — types the agent's `@` mention for the file
   (with the selected line range) into the prompt without sending it, so you

@@ -5,7 +5,7 @@ Usage: python3 capture-docs.py <repo-root> <output.png> --scene NAME
 
 Scenes: main-window, hero, quick-switcher, session-details, mcp-servers,
 preferences, terminal-panel, new-chat, composer, pr-page, editor-panel,
-editor-picker, attachments-panel, notifications, notification-card,
+editor-preview, editor-picker, attachments-panel, notifications, notification-card,
 preferences-notifications, preferences-notify-command, welcome, welcome-cli,
 git-page, git-page-notes, connect-dialog, sized-for, path-picker,
 server-switcher.
@@ -89,6 +89,37 @@ import tempfile
 import time
 import uuid
 
+PREVIEW_MD = """---
+title: Loading spinner
+status: draft
+---
+
+# Loading spinner
+
+The spinner shows while a **dashboard** card
+fetches its data. It is one element, drawn
+in CSS; see [the pattern](https://example.com).
+
+## Usage
+
+```css
+.spinner {
+  animation: spin 0.8s linear infinite;
+}
+```
+
+> [!NOTE]
+> Honour `prefers-reduced-motion`.
+
+- [x] Dark theme
+- [ ] Reduced motion
+
+| Size | Pixels | Where |
+| --- | :-: | --- |
+| `sm` | 16 | Buttons |
+| `lg` | 48 | Empty cards |
+"""
+
 parser = argparse.ArgumentParser()
 parser.add_argument("repo_root")
 parser.add_argument("out_png")
@@ -127,7 +158,7 @@ if args.pr_stack_actions:
 SCENES = (
     "main-window", "hero", "quick-switcher", "session-details", "mcp-servers",
     "preferences", "terminal-panel", "new-chat", "composer", "pr-page",
-    "editor-panel", "editor-picker", "attachments-panel", "notifications",
+    "editor-panel", "editor-preview", "editor-picker", "attachments-panel", "notifications",
     "notification-card", "preferences-notifications", "preferences-service",
     "preferences-search", "preferences-notify-command", "welcome", "welcome-cli",
     "git-page", "git-page-notes", "git-page-commit", "git-page-commit-folded",
@@ -606,6 +637,24 @@ def stage(win) -> list[tuple[int, callable]]:
             (500, lambda: tab._editor.open_file(os.path.join(ALPHA, "src/dashboard/spinner.css"))),
             # The status row prints the file's raw path; the scratch HOME
             # reads as ~ everywhere else in the shot, so make it so here too.
+            (800, lambda: tab._editor._status_path.set_text(
+                tab._editor._status_path.get_text().replace(os.path.expanduser("~"), "~", 1))),
+        ]
+    elif scene == "editor-preview":
+        # A PR shot, not a docs one: a Markdown file under the footer's eye.
+        tab = open_tab(win, U1)
+        readme = os.path.join(ALPHA, "docs/spinner.md")
+
+        def write_readme():
+            os.makedirs(os.path.dirname(readme), exist_ok=True)
+            with open(readme, "w") as fh:
+                fh.write(PREVIEW_MD)
+
+        return [
+            (1500, tab.show_editor),
+            (500, write_readme),
+            (300, lambda: tab._editor.open_file(readme)),
+            (800, lambda: tab._editor._preview_btn.set_active(True)),
             (800, lambda: tab._editor._status_path.set_text(
                 tab._editor._status_path.get_text().replace(os.path.expanduser("~"), "~", 1))),
         ]

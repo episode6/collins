@@ -1417,7 +1417,8 @@ class PreferencesDialog(Adw.Dialog):
                 "Render the images a description or comment embeds, and the "
                 "changed image files, as pictures; click one to open it full "
                 "size. Off, they stay links and patches, and opening a pull "
-                "request downloads nothing"
+                "request downloads nothing. The editor's Markdown preview "
+                "follows this too"
             ),
         )
         self._pr_images_row.set_active(bool(state.get_setting("pr_inline_images")))

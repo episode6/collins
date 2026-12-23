@@ -39,6 +39,11 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **Preview Markdown in the editor.** With a `.md` file open, the eye
+  button in the editor's footer shows it rendered, drawn like a pull
+  request's description: headings, tables, task lists, highlighted code
+  blocks, remote images. It shows unsaved edits and follows the file as
+  the agent rewrites it.
 - **A stacked pull request shows its stack.** A PR that is part of a
   GitHub stack (`gh stack`) gets a rail down the left edge of its page:
   one node per PR of the stack, top first, its own highlighted, each

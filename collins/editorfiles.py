@@ -318,6 +318,12 @@ def is_image_path(path: str | Path) -> bool:
     return Path(path).suffix.lower() in IMAGE_SUFFIXES
 
 
+def is_markdown_path(path: str | Path) -> bool:
+    """Whether *path* names a Markdown file, by suffix: what the editor's
+    footer offers a preview of."""
+    return _SUFFIX_LANGUAGES.get(Path(path).suffix.lower()) == "markdown"
+
+
 LIGHTBOX_WINDOW_FRACTION = 0.85  # the lightbox never grows past this much of the window
 LIGHTBOX_MIN_W = 240  # floors, so a tiny icon doesn't produce a sliver of a
 LIGHTBOX_MIN_H = 240  # dialog the button strip can't fit into
