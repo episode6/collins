@@ -1674,3 +1674,24 @@ def test_a_worktree_that_cannot_be_put_back_falls_back_with_a_warning(
     assert session.cwd == str(tmp_path)
     assert any("no longer exists" in line for line in host.painted())
     assert term.writes[0].endswith(f"cd {tmp_path}\n") and term.writes[-1] == "claude --resume sid\n"
+
+
+def test_a_handle_is_never_another_sessions_in_this_service_or_the_next():
+    """Two of one process differ, and each carries the process's own part,
+    so one a client kept across a restart names nobody."""
+    import re
+
+    from collins.api import protocol
+
+    provider = ClaudeProvider()
+    handles = []
+    for _ in range(2):
+        term = FakeTerminal()
+        session = Session(
+            provider=provider, pty=term, screen=term, host=FakeHost(), scheduler=FakeScheduler()
+        )
+        handles.append(session.handle)
+    parts = [re.fullmatch(r"s-([0-9a-f]{8})-([0-9]+)", handle) for handle in handles]
+    assert all(parts) and handles[0] != handles[1]
+    assert parts[0][1] == parts[1][1] == session_mod._handle_life
+    assert all(protocol._ID_RE.fullmatch(handle) for handle in handles)

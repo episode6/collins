@@ -20,7 +20,8 @@ window and Preferences make as a `store.*` request, plus the CLI's folder
 trust (`trust.*`). PR-1.11 adds the rest, each in a module of its own
 the core routes to: the PR hub's events and every gh call
 (`prfeed`), the notification history (`notifications`), the session
-tools and the MCP socket (`tools`, `start_tools`, `start_mcp`; a
+tools and the MCP socket (`tools`, `start_tools`, `start_mcp`, and
+beside it the client reach socket, `reachserver`, `start_reach`; a
 UI-bound call is a `tool` event to the session's active client,
 `_tool_client`, answered by `tool-reply`), the Sandboxed chip's
 requests (`sandbox`, `start_sandbox`), the diffs' marks (`diffs`),
@@ -186,6 +187,7 @@ from . import (
     prfeed,
     ptyserver,
     reach,
+    reachserver,
     storefeed,
     termstream,
     tokenuse,
@@ -389,6 +391,9 @@ class ServiceCore:
             has_reach=self._reach_has_channel,
             exec_told=self._reach_exec_told,
         )
+        # The socket a session's programs ask for a stream on (start_reach;
+        # None until it is up, and for good when it can't be bound).
+        self.reach_server: reachserver.ReachServer | None = None
         self.jobs = jobs.JobRunner()
         # Git over the API (PR-2.1): every git.* request, the blob GET and
         # the watches, answered off the main loop.
@@ -901,6 +906,7 @@ class ServiceCore:
                 progress=False,
                 history=message.get("history"),
                 ordinal=int(message.get("ordinal") or 0),
+                owner=self._owner_of(message.get("handle")),
             )
         except ptyserver.SpawnError as exc:
             return _spawn_refusal(message, exc)
@@ -915,6 +921,28 @@ class ServiceCore:
         return protocol.reply(message.id, pty=pty_id, cols=pty.cols, rows=pty.rows, cwd=pty.cwd)
 
     # -- the sessions (§3.19)
+
+    def _owner_of(self, handle: str | None) -> int | None:
+        """The live agent pty of the session a client names by *handle*
+        (`Pty.owner`); None for no handle and for one that names nobody."""
+        if not handle:
+            return None
+        for pty_id, record in self.sessions.items():
+            if record.handle == handle and record.pty() is not None:
+                return pty_id
+        return None
+
+    def _pty_of_session(self, session) -> int | None:
+        """The live agent pty *session* (a `service.session.Session`) sits on."""
+        for pty_id, record in self.sessions.items():
+            if record.session is session and record.pty() is not None:
+                return pty_id
+        return None
+
+    def _session_of_pty(self, pty_id: int):
+        """The `Session` on the live agent pty *pty_id*, else None."""
+        record = self.sessions.get(pty_id)
+        return record.session if record is not None and record.pty() is not None else None
 
     def _records(self) -> list[hosting.SessionRecord]:
         return list(self.sessions.values())
@@ -1768,8 +1796,16 @@ class ServiceCore:
         if message.get("handle"):
             # A shell opened before its session was spawned (the new-chat
             # screen's) learns the session it belongs to: `rekey_shells`
-            # re-files it when the session resolves.
+            # re-files it when the session resolves, and the programs in it
+            # act for that session (`_owner_of`). A handle that names nobody
+            # clears the owner, it does not leave the last one: that one may
+            # be a live session, and the client has just said the shell is
+            # another's (a page dragged into the dock of a tab whose session
+            # is not known here yet), so what runs in it would go on acting
+            # for a session the person no longer sees it under. Nobody's
+            # until it is named again is the refusing side.
             pty.handle = message.get("handle")
+            self.ptys.set_owner(pty, self._owner_of(pty.handle))
         return protocol.reply(message.id)
 
     def _on_pty_exit(self, pty: ptyserver.Pty) -> None:
@@ -2291,6 +2327,7 @@ class ServiceCore:
         self.tools = tools_mod.SessionTools(
             get_setting=self._get_setting,
             sessions=sessions or self._sessions_list,
+            session_of_pty=self._session_of_pty,
             sandbox_host=sandbox_host or (lambda: self.sandbox_host),
             send_tool=self._send_tool,
             store=self.store,
@@ -2358,6 +2395,34 @@ class ServiceCore:
         if service is not None:
             service.stop()
             self.mcp_service = None
+
+    def start_reach(self, app_id: str) -> bool:
+        """The socket a program of a session asks for a client's help on
+        (`reachserver.ReachServer`, over `self.reach`). False when it can't
+        be bound, or when this kernel can't pin a caller (`pins_callers`):
+        logged, and the service and every session run without it."""
+        if not reachserver.pins_callers():
+            log.warning("commands on clients need Linux 6.5 or later on this machine: none are served")
+            return False
+        server = reachserver.ReachServer(
+            mcptools.reach_socket_path(app_id), relay=self.reach, find_pty=self._reach_caller
+        )
+        try:
+            server.start()
+        except Exception:  # GLib.Error, OSError
+            log.exception("client reach socket unavailable")
+            return False
+        self.reach_server = server
+        return True
+
+    def _reach_caller(self, pid: int) -> int | None:
+        """The agent pty of the session the process *pid* acts for: the one
+        whose agent it descends from, else the one whose panel shell it does
+        (`SessionTools.find_shell_owner`). None for any other program."""
+        if self.tools is None:
+            return None
+        session = self.tools.find(pid) or self.tools.find_shell_owner(pid)
+        return self._pty_of_session(session) if session is not None else None
 
     def start_sandbox(self, host=None, grants=None, sessions=None) -> None:
         """The Sandboxed chip's requests (service.sandbox) over the core's
@@ -2911,18 +2976,19 @@ class ServiceCore:
     # -- client reach (the `reach` family)
 
     def reach_exec_allowed(self) -> bool:
-        """The service owner's switch for commands on clients (the
-        `reach_exec` setting): read at each hello, for `reach-exec` in the
-        caps, and by the relay at each command."""
-        return self._get_setting("reach_exec") is not False
+        """Whether this service runs commands on clients: the owner's switch
+        (the `reach_exec` setting) and a kernel that can say who is asking
+        (`reachserver.pins_callers`). Read at each hello, for `reach-exec`
+        in the caps, and by the relay at each command."""
+        return self._get_setting("reach_exec") is not False and reachserver.pins_callers()
 
     def reach_status(self) -> str:
         """`service.status`'s `reach`: "available", or why a session cannot
         be launched able to route to a client's network on this machine.
         The launch and its probe are not in this service yet, so it is
         never available: every session launches plainly, `reach.restart`
-        is refused, and the relay's streams are opened only by the debug
-        API."""
+        is refused, and the relay's only streams are commands
+        (`start_reach`) and the debug API's."""
         return REACH_UNAVAILABLE
 
     def _reach_tell(self, edge: str, *args) -> None:
@@ -3249,10 +3315,12 @@ class ServiceCore:
                 plan=plan,
                 progress=False,
                 history=session.session_id,
+                owner=self._pty_of_session(session),
             )
         except (OSError, ValueError):
             log.exception("tools: a shell for run_in_terminal failed to start")
             return None
+        self.ptys.get(pty_id).handle = session.handle
         if plan:
             self._enter_cwd_in_box(pty_id, plan, cwd)
         return pty_id
@@ -3713,6 +3781,13 @@ class ServiceCore:
         # is nobody to tell): a kept session finds its client again
         # through the next service.
         self._reach_tell("stop_all", "gone")
+        # Then the socket they were asked for on: nothing opens another.
+        server, self.reach_server = self.reach_server, None
+        if server is not None:
+            try:
+                server.stop()
+            except Exception:
+                log.exception("stopping the client reach socket failed")
         self._reach_sinks.clear()
         self._debug_reach.clear()
         self._debug_reach_routes.clear()

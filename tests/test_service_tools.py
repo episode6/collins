@@ -554,9 +554,10 @@ def test_a_sandboxed_session_reads_only_its_boxs_shells(world):
 
 
 class _ShellPty(FakePty):
-    def __init__(self, pty_id, history, pid):
+    def __init__(self, pty_id, history, pid, owner=None):
         super().__init__(pty_id, history)
         self._pid = pid
+        self.owner = owner
 
     def child_pid(self):
         return self._pid
@@ -564,34 +565,56 @@ class _ShellPty(FakePty):
 
 def test_a_panel_shells_program_opens_a_browser_as_its_session(world, monkeypatch):
     """The browser opener (browser_shim.py) run in a panel shell: found by
-    the shell's pty, for open_in_browser alone."""
-    chain = {700: {700, 600, 1}, 701: {701, 1}}
-    monkeypatch.setattr(proctree, "ancestor_pids", lambda pid: chain.get(pid, {pid, 1}))
-    world["tools"].ptys = FakePtys([_ShellPty(3, "sid-1", 600), _ShellPty(4, "gone", 601)])
-    client = attach(world, answer=lambda event: (True, "Opened."))
+    the agent pty that owns the shell, for open_in_browser alone."""
+    chains = {
+        700: {700, 600, 1},
+        701: {701, 1},  # in no shell
+        702: {702, 602, 1},  # a shell filed under the session's id, unowned
+        703: {703, 603, 1},  # a shell whose owner is no live pty
+        704: {704, 600, 604, 1},  # a shell inside another session's shell
+        705: {705, 600, 602, 1},  # an unowned shell around an owned one
+        706: {706, 600, 606, 1},  # two of the same session's
+    }
+    monkeypatch.setattr(proctree, "ancestor_pids", lambda pid: chains.get(pid, {pid, 1}))
+    session, other = world["sessions"][0], FakeSession()
     tools = world["tools"]
+    tools.ptys = FakePtys(
+        [
+            _ShellPty(3, None, 600, owner=1),  # a fork's, say: filed under no key
+            _ShellPty(4, "sid-1", 602),
+            _ShellPty(5, "sid-1", 603, owner=99),
+            _ShellPty(6, "sid-1", 604, owner=2),
+            _ShellPty(7, "sid-1", 606, owner=1),
+        ]
+    )
+    tools._session_of_pty = {1: session, 2: other}.get
+    client = attach(world, answer=lambda event: (True, "Opened."))
     assert tools.find(700) is None  # not the agent's
-    assert tools.find_shell_owner(700) is world["sessions"][0]
-    assert tools.find_shell_owner(701) is None
+    assert tools.find_shell_owner(700) is session and tools.find_shell_owner(706) is session
     assert tools.dispatch(700, "open_in_browser", {"url": "https://example.com/"}) == (True, "Opened.")
-    assert client.events[-1]["handle"] == world["sessions"][0].handle
+    assert client.events[-1]["handle"] == session.handle
     # Every other tool stays the agent's own.
     assert tools.dispatch(700, "set_session_title", {"title": "x"}) == (False, mcptools.NOT_FROM_TAB_ERROR)
-    # And a program in no session's shell is refused.
-    assert tools.dispatch(701, "open_in_browser", {"url": "https://example.com/"}) == (
-        False,
-        mcptools.NOT_FROM_TAB_ERROR,
-    )
+    # And a program in no shell, or in one the service cannot place, is refused.
+    for pid in (701, 702, 703, 704, 705):
+        assert tools.find_shell_owner(pid) is None, pid
+        assert tools.dispatch(pid, "open_in_browser", {"url": "https://example.com/"}) == (
+            False,
+            mcptools.NOT_FROM_TAB_ERROR,
+        )
+    assert len(client.events) == 1
 
 
 def test_a_sandboxed_sessions_panel_shell_keeps_its_box_policy(world, monkeypatch):
     monkeypatch.setattr(proctree, "ancestor_pids", lambda pid: {pid, 600, 1})
     world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
     world["holder"]["host"] = FakeHost(overrides={})
-    world["tools"].ptys = FakePtys([_ShellPty(3, "sid-1", 600)])
+    world["tools"].ptys = FakePtys([_ShellPty(3, "sid-1", 600, owner=1)])
+    world["tools"]._session_of_pty = {1: world["sessions"][0]}.get
     attach(world)
-    ok, _text = world["tools"].dispatch(700, "open_in_browser", {"url": "https://example.com/"})
+    ok, text = world["tools"].dispatch(700, "open_in_browser", {"url": "https://example.com/"})
     assert ok is False  # off in a box unless its switches say otherwise
+    assert text != mcptools.NOT_FROM_TAB_ERROR  # found, and held to the policy
 
 
 # -- through the core and the loopback ------------------------------------------------

@@ -75,7 +75,8 @@ annotate_diff, ...    marks written through to the          own read of the sess
 the agent's and panel shells' `BROWSER` and `xdg-open` run
 `collins/browser_shim.py`, which calls it over the same socket. A program
 run under the agent is found as the agent's shim is; one run in a panel
-shell is found by that shell (`find_shell_owner`), for `SHELL_TOOLS` only.
+shell is found by the session that owns the shell (`find_shell_owner`, off
+the shell's `Pty.owner`), for `SHELL_TOOLS` only.
 
 **show_image is resolved on the service** (PR-2.7): a path names a file
 on this machine, so it is resolved here (`resolve_file`) and the event
@@ -181,6 +182,8 @@ class SessionTools:
     *notifications* its `notifications.
     ServiceNotifications` and *diffs* its `diffs.DiffNotes` (each optional:
     a tool that needs a missing one answers as it would with no client).
+    *session_of_pty(pty_id)* is the session on a live agent pty, or None
+    (`ServiceCore._session_of_pty`; unset, no shell is any session's).
     *timeout_add* / *source_remove* are GLib's (a test's fake clock)."""
 
     def __init__(
@@ -188,6 +191,7 @@ class SessionTools:
         *,
         get_setting: Callable[[str], Any],
         sessions: Callable[[], Iterable[Any]],
+        session_of_pty: Callable[[int], Any] = lambda pty_id: None,
         sandbox_host: Callable[[], Any] = lambda: None,
         send_tool: Callable[[Any, dict], Any] = lambda session, event: None,
         store=None,
@@ -205,6 +209,7 @@ class SessionTools:
     ) -> None:
         self._get_setting = get_setting
         self._sessions = sessions
+        self._session_of_pty = session_of_pty
         self._host = sandbox_host
         self._send_tool = send_tool
         self.store = store
@@ -252,25 +257,25 @@ class SessionTools:
 
     def find_shell_owner(self, pid: int):
         """The Session one of whose panel shells *pid* descends from, or
-        None: the ptys of kind shell filed under a live session's id (the
-        `_shell_ptys` rule), each matched by its child's pid in *pid*'s
-        ancestry. Only `SHELL_TOOLS` ask it (`_find_caller`)."""
+        None: the shells whose child is in *pid*'s ancestry, and the session
+        on the agent pty that owns them (`Pty.owner`). Never by the history
+        key, a session id that a fork shares with its origin; None as well
+        when a shell of the ancestry has no owner or two disagree, since
+        the wrong session is worse than none. `SHELL_TOOLS` ask it
+        (`_find_caller`), and the client reach socket
+        (`ServiceCore._reach_caller`)."""
         if self.ptys is None:
             return None
         ancestors = proctree.ancestor_pids(pid)
         owners = set()
         for pty in list(self.ptys.ptys.values()):
-            if pty.kind != "shell" or not pty.history:
+            if pty.kind != "shell":
                 continue
             child = pty.child_pid()
             if child is not None and child in ancestors:
-                owners.add(pty.history)
-        if not owners:
-            return None
-        for session in list(self._sessions()):
-            if session.session_id and session.session_id in owners:
-                return session
-        return None
+                owners.add(pty.owner)
+        owner = owners.pop() if len(owners) == 1 else None
+        return self._session_of_pty(owner) if owner is not None else None
 
     def _find_caller(self, pid: int, tool: str):
         """The session a call from *pid* acts for: the one whose agent it

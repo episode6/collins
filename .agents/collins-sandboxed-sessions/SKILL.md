@@ -59,7 +59,14 @@ Collins additions: the resolved `claude` binary's directory
 directory: for a generated app id that is the runtime dir, where the plan
 files live — every e2e instance runs on such an id), the socket *file*
 read-write (connect needs write on the inode; only the file, never its
-directory), the workspace and the enclosing repository's `.git` and
+directory), the client reach socket's own *directory* whole and
+**read-only** (`Inputs.reach_socket_dir`, `mcptools.reach_socket_dir`,
+whether or not a socket is in it; nothing else may ever be put there).
+The MCP socket's bind is not the model: a file's bind is one inode, so a
+box the keeper carries over a service restart keeps the dead socket,
+where the directory shows it the next one; and a box can `chmod` a socket
+bound read-write, where a read-only bind still lets it connect. Then the
+workspace and the enclosing repository's `.git` and
 `.claude` (a linked worktree's common git dir too; for a launch narrowed
 to its worktree the workspace and `.claude` read-only and the worktree
 on top, below), grants, the two shares

@@ -272,6 +272,7 @@ systemd, or no unit, the service spawns `collins-keeper` itself, detached.
 | The local proof | `local-proof` beside it: 32 random bytes, 0600, minted at each start |
 | With no `$XDG_RUNTIME_DIR` | `~/.local/state/collins/<app id>/` for the three above; a path too long for a Unix socket falls back to a 0700 directory under the temp directory |
 | The session tools' socket | `mcp.sock` beside `api.sock` when `$XDG_RUNTIME_DIR` is set; under the temp directory (`/tmp/collins/<app id>/`) otherwise |
+| The client reach socket | `sock/reach.sock` beside `mcp.sock` (0600, its directory 0700), where a program of a session asks for a command on a client; needs Linux 6.5 or later on the service's machine |
 | Service state | `~/.config/collins/state.json` |
 | This device's state, `open_tabs` | `~/.config/collins/ui-state.json` |
 

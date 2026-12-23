@@ -2,12 +2,19 @@
 """Client reach as the service core wires it (collins.service.core over
 collins.service.reach), against real ptys through the loopback: the attach
 that sends the `reach` event, the offers, a stream opened through the debug
-API (nothing else opens one yet), and every edge the pty table tells the
-relay of: a detach, a client going, a pty's exit, the role moving, the
-service stopping. The relay's own logic is `tests/test_reach_relay.py`'s."""
+API, and every edge the pty table tells the relay of: a detach, a client
+going, a pty's exit, the role moving, the service stopping; and the socket a
+session's programs ask on (`start_reach`), with a real caller. The relay's
+own logic is `tests/test_reach_relay.py`'s, the socket's
+`tests/test_reachserver.py`'s."""
 
+import json
 import os
 import shutil
+import signal
+import socket
+import subprocess
+import sys
 import tempfile
 import time
 
@@ -15,9 +22,10 @@ import inproc as loopback
 import pytest
 from gi.repository import GLib
 
+from collins import mcptools
 from collins.api import protocol
 from collins.service import core as core_mod
-from collins.service import reach
+from collins.service import reach, reachserver
 from collins.service.core import ServiceCore
 
 CAT = "/bin/cat"
@@ -69,6 +77,15 @@ def fake_cli(monkeypatch):
     monkeypatch.setenv("PATH", os.pathsep.join([directory, *rest]))
     yield path
     shutil.rmtree(directory, ignore_errors=True)
+
+
+REAL_PINS_CALLERS = reachserver.pins_callers
+
+
+@pytest.fixture(autouse=True)
+def a_kernel_that_pins(monkeypatch):
+    """Commands allowed whatever kernel the suite runs on (D26)."""
+    monkeypatch.setattr(reachserver, "pins_callers", lambda: True)
 
 
 class Served:
@@ -734,3 +751,398 @@ def test_the_switch_written_by_a_client_ends_the_commands_that_run(app_state, pr
     finally:
         server.shutdown()
         pump(0.3)
+
+
+# ---- the reach socket (start_reach) ------------------------------------------------
+
+APP = "com.example.Reach"
+# A program under the session's shell: it asks once *go* is there, keeps its
+# input open, and leaves what the socket said in *said*.
+ASKER = """
+import json, os, socket, sys, time
+path, go, said = sys.argv[1:4]
+while not os.path.exists(go):
+    time.sleep(0.01)
+s = socket.socket(socket.AF_UNIX)
+s.connect(path)
+s.sendall(json.dumps({"v": 1, "op": "exec", "argv": ["uname", "-a"]}).encode() + b"\\n")
+got = b""
+while True:
+    try:
+        data = s.recv(65536)
+    except ConnectionResetError:
+        data = b""
+    if not data:
+        break
+    got += data
+with open(said + ".new", "wb") as fh:
+    fh.write(got)
+os.rename(said + ".new", said)
+"""
+
+
+@pytest.fixture
+def reach_socket(served, monkeypatch):
+    """The served core with its tools and its socket up, on a runtime
+    directory short enough for one."""
+    runtime = tempfile.mkdtemp(prefix="r-")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", runtime)
+    served.core.start_tools()
+    assert served.core.start_reach(APP) is True
+    path = mcptools.reach_socket_path(APP)
+    assert os.path.exists(path)
+    assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+    if not REAL_PINS_CALLERS():  # an older kernel's callers here are alive: pin them by number
+
+        def peer(connection):
+            pid = reachserver.mcpserver.peer_pid(connection)
+            return pid, os.pidfd_open(pid)
+
+        served.core.reach_server._peer_of = peer
+    yield path
+    if served.core.reach_server is not None:
+        served.core.reach_server.stop()
+    shutil.rmtree(runtime, ignore_errors=True)
+
+
+@pytest.fixture
+def asking(served, reach_socket, monkeypatch, tmp_path):
+    """A session with an `ASKER` two processes under its pty, its client
+    serving commands: (client, pty, let it ask, what it was told)."""
+    (tmp_path / "asker.py").write_text(ASKER)
+    go, said = tmp_path / "go", tmp_path / "said"
+    shell = tmp_path / "shell"
+    asker = f"{sys.executable} {tmp_path}/asker.py {reach_socket} {go} {said}"
+    shell.write_text(f"#!/bin/sh\nsh -c '{asker}; true'\nexec cat\n")
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty, routes=[], exec_=True)
+    return client, pty, go.touch, said
+
+
+def test_a_program_of_the_session_runs_a_command_on_its_client(served, asking):
+    client, pty, ask, said = asking
+    ask()
+    assert pump(10, lambda: opens(client))
+    assert opens(client) == [
+        {"t": "reach.open", "stream": 1, "pty": pty, "kind": "exec", "argv": ["uname", "-a"]}
+    ]
+    client.send_event({"t": "reach.result", "stream": 1, "ok": True})
+    client.reach_frame(1, 0, b"Linux")
+    client.reach_frame(1, protocol.FLAG_REACH_ERR, b"hm")
+    client.send_event({"t": "reach.close", "stream": 1, "reason": "exit", "code": 5})
+    assert pump(10, said.exists)
+    assert said.read_bytes() == b'{"ok":true}\n\x01\0\0\0\x05Linux\x02\0\0\0\x02hm\x04\0\0\0\x01\x05'
+
+
+def test_a_program_of_no_session_is_refused(served, reach_socket):
+    """This process: not under any pty of the service's, though a session
+    of its own user has a client serving commands."""
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty, routes=[], exec_=True)
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(reach_socket)
+        sock.sendall(json.dumps({"v": 1, "op": "exec", "argv": ["true"], "pty": pty}).encode() + b"\n")
+        sock.setblocking(False)
+        got = []
+
+        def answered():
+            try:
+                got.append(sock.recv(4096))
+            except BlockingIOError:
+                return False
+            return True
+
+        assert pump(5, answered)
+    assert got == [b'{"ok":false,"reason":"session"}\n'] and opens(client) == []
+
+
+@pytest.mark.parametrize("stop", ["shutdown", "suspend"])
+def test_the_streams_end_before_the_socket_goes(served, asking, reach_socket, monkeypatch, stop):
+    client, _pty, ask, _said = asking
+    ask()
+    assert pump(10, lambda: opens(client))
+    client.send_event({"t": "reach.result", "stream": 1, "ok": True})
+    assert served.core.reach.stream_count() == 1
+    seen = []
+    server = served.core.reach_server
+    real = server.stop
+    monkeypatch.setattr(
+        server, "stop",
+        lambda: seen.append((served.core.reach.stream_count(), os.path.exists(reach_socket))) or real(),
+    )  # fmt: skip
+    getattr(served.core, stop)()
+    assert seen == [(0, True)]
+    assert not os.path.exists(reach_socket) and served.core.reach_server is None
+    served.core._stop_services()  # and a second stop finds nothing to do
+
+
+def test_a_socket_that_cannot_be_bound_costs_nothing_else(served, monkeypatch, tmp_path, caplog):
+    blocked = tmp_path / "file"
+    blocked.write_text("not a directory")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(blocked))
+    served.core.start_tools()
+    with caplog.at_level("ERROR", logger="collins.service.core"):
+        assert served.core.start_reach(APP) is False
+    assert "client reach socket unavailable" in caplog.text
+    assert served.core.reach_server is None
+    client = served.client("laptop")
+    pty = served.agent(client)
+    assert client.ends.of("reach", pty)
+    served.core._stop_services()
+
+
+def test_a_kernel_that_cannot_pin_serves_no_commands(served, monkeypatch, tmp_path, caplog):
+    """D26: no hello lists `reach-exec`, no socket is bound, and a command
+    asked for all the same is refused, whatever the setting says."""
+    from collins.api.server import ApiServer
+
+    core = served.core
+    api = ApiServer(core, str(tmp_path / "api.sock"))
+    assert core.reach_exec_allowed() is True and protocol.CAP_REACH_EXEC in api._caps()
+    monkeypatch.setattr(reachserver, "pins_callers", lambda: False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    core.start_tools()
+    assert core.reach_exec_allowed() is False and served.settings.get("reach_exec", True) is True
+    with caplog.at_level("WARNING", logger="collins.service.core"):
+        assert core.start_reach(APP) is False
+    assert [entry.levelname for entry in caplog.records] == ["WARNING"] and "Linux 6.5" in caplog.text
+    assert core.reach_server is None and not os.path.exists(mcptools.reach_socket_path(APP))
+    caps = api._caps()
+    assert protocol.CAP_REACH in caps and protocol.CAP_REACH_EXEC not in caps
+    client = served.client("laptop")
+    pty = served.agent(client)
+    offer(client, pty, routes=[], exec_=True)
+    end = reach.BufferEnd()
+    core.reach.open_exec(pty, ["true"], end)
+    assert end.reason == "disabled" and opens(client) == []
+
+
+# ---- whose program it is (client-reach §3.5.4, "The caller") -------------------------
+
+SID = "1f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+
+
+def panel(served, client, handle=None, history=None):
+    """What a tab's panel shell asks for (terminal.PanelTerminal): a shell
+    naming its session by *handle* and its scrollback's file by *history*."""
+    request = {"t": "spawn", "kind": "shell", "cwd": str(served.tmp_path), "cols": 80, "rows": 24}
+    if handle:
+        request["handle"] = handle
+    if history:
+        request["history"] = history
+    return client.request(request)["pty"]
+
+
+def handle_of(served, agent):
+    return served.core.sessions[agent].handle
+
+
+def caller(core, pty):
+    """The agent pty a program in *pty* is found to act for."""
+    return core._reach_caller(core.ptys.get(pty).child_pid())
+
+
+def asked(core, pty):
+    """What a command asked for from *pty*'s program comes to: its end."""
+    end = reach.BufferEnd()
+    core.reach.open_exec(caller(core, pty), ["id"], end)
+    return end
+
+
+def test_an_origins_shell_is_the_origins_with_its_fork_running(served):
+    """A fork runs beside its origin under the origin's id until it has one
+    of its own: each one's shells are its own, and a command goes where the
+    caller's own session was lent one."""
+    core = served.core
+    core.start_tools()
+    a, b = served.client("laptop-A"), served.client("laptop-B")
+    fork = served.agent(a, session=SID, fork=True)  # opened first
+    origin = served.agent(b, session=SID)
+    assert core.sessions[fork].session.session_id == core.sessions[origin].session.session_id == SID
+    origins = panel(served, b, handle_of(served, origin), SID)
+    forks = panel(served, a, handle_of(served, fork))
+    assert caller(core, origins) == origin and caller(core, forks) == fork
+    offer(a, fork, routes=[], exec_=True)
+    assert asked(core, origins).reason == "disabled"
+    assert opens(a) == [] and opens(b) == []
+    asked(core, forks)
+    assert [event["pty"] for event in opens(a)] == [fork] and opens(b) == []
+    # And the other way round.
+    offer(a, fork, routes=[], exec_=False)
+    offer(b, origin, routes=[], exec_=True)
+    assert asked(core, forks).reason == "disabled"
+    assert len(opens(a)) == 1 and opens(b) == []
+    asked(core, origins)
+    assert [event["pty"] for event in opens(b)] == [origin] and len(opens(a)) == 1
+
+
+def test_a_forks_tool_shell_is_the_forks(served):
+    core = served.core
+    core.start_tools()
+    client = served.client("laptop")
+    origin = served.agent(client, session=SID)
+    fork = served.agent(client, session=SID, fork=True)
+    for agent in (fork, origin):
+        shell = core._spawn_tool_shell(core.sessions[agent].session, False)
+        assert caller(core, shell) == agent
+        assert core.ptys.get(shell).handle == handle_of(served, agent)
+
+
+def test_a_forks_and_an_unresolved_sessions_shells_are_owned(served):
+    core = served.core
+    core.start_tools()
+    client = served.client("laptop")
+    fork = served.agent(client, session=SID, fork=True)
+    fresh = served.agent(client)
+    assert core.sessions[fresh].session.session_id is None
+    for agent in (fork, fresh):
+        assert caller(core, panel(served, client, handle_of(served, agent))) == agent
+        assert caller(core, agent) == agent
+
+
+def test_a_shell_with_no_handle_has_no_owner(served):
+    core = served.core
+    core.start_tools()
+    client = served.client("laptop")
+    served.agent(client, session=SID)
+    for shell in (panel(served, client, history=SID), panel(served, client, "s-00000000-1", SID)):
+        assert "owner" not in core.ptys.get(shell).row()
+        assert caller(core, shell) is None
+
+
+def test_panel_key_names_and_renames_the_owner(served, monkeypatch):
+    core = served.core
+    core.start_tools()
+    rows = {}
+    monkeypatch.setattr(core.ptys, "_record", rows.__setitem__)
+    client = served.client("laptop")
+    one, two = served.agent(client, session=SID), served.agent(client)
+    shell = panel(served, client)
+    assert "owner" not in rows[shell]
+
+    def key(**fields):
+        client.request({"t": "panel.key", "pty": shell, "history": SID, **fields})
+        assert rows[shell].get("owner") == core.ptys.get(shell).owner
+        return caller(core, shell)
+
+    assert key(handle=handle_of(served, one)) == one and rows[shell]["owner"] == one
+    assert key(handle=handle_of(served, two)) == two and rows[shell]["owner"] == two
+    assert key() == two  # no handle: it stays
+    assert key(handle="s-00000000-1") is None and "owner" not in rows[shell]
+    # A page of the first's dragged into the dock of a tab whose session is
+    # not known here: nobody's, and not still the first's, which is live.
+    assert key(handle=handle_of(served, one)) == one
+    assert key(handle="s-ffffffff-9") is None
+    assert core._session_of_pty(one) is not None
+
+
+def test_a_shell_whose_agent_pty_is_gone_is_nobodys(served):
+    core = served.core
+    core.start_tools()
+    client = served.client("laptop")
+    agent = served.agent(client, session=SID)
+    handle = handle_of(served, agent)
+    shell = panel(served, client, handle, SID)
+    client.request({"t": "close", "pty": agent, "mode": "kill"})
+    assert pump(5, lambda: agent not in core.ptys.ptys)
+    assert caller(core, shell) is None
+    # The tab goes on in a new pty, and names its shell to it.
+    again = served.agent(client, session=SID)
+    assert caller(core, shell) is None
+    client.request({"t": "panel.key", "pty": shell, "history": SID, "handle": handle})
+    assert caller(core, shell) is None  # the old session's handle
+    client.request({"t": "panel.key", "pty": shell, "history": SID, "handle": handle_of(served, again)})
+    assert caller(core, shell) == again
+
+
+def test_an_adopted_shell_keeps_its_owner(served, tmp_path):
+    """The service restarts under a fork, its origin and a shell of each:
+    the rows and the masters go to a fresh core, which has no `fork` flag to
+    go by."""
+    old = served.core
+    client = served.client("laptop")
+    fork = served.agent(client, session=SID, fork=True)
+    origin = served.agent(client, session=SID)
+    forks = panel(served, client, handle_of(served, fork))
+    origins = panel(served, client, handle_of(served, origin), SID)
+    odd = {panel(served, client, history=SID): owner for owner in (None, True, "1", 0, -1, 1.0)}
+    rows = json.loads(json.dumps(old.ptys.rows()))  # as state.json gives them back
+    for pty, owner in odd.items():
+        rows[str(pty)]["owner"] = owner
+    assert rows[str(forks)]["owner"] == fork and rows[str(origins)]["owner"] == origin
+    del rows[str(next(iter(odd)))]["owner"]  # an older build's
+    held = {pty: (os.dup(old.ptys.get(pty).master), old.ptys.get(pty).pid) for pty in old.ptys.ptys}
+    handles = {record.handle for record in old.sessions.values()}
+    old.ptys.suspend()
+    fresh = ServiceCore(state_dir=tmp_path / "pty-2", get_setting=lambda key: False)
+    try:
+        fresh.start_tools()
+        for pty, (master, pid) in held.items():
+            adopted = fresh.ptys.adopt(pty, master, pid, rows[str(pty)])
+            if adopted.kind == "agent":
+                fresh.adopt_session(adopted)
+        assert not fresh.sessions[fork].session.fork
+        assert caller(fresh, forks) == fork and caller(fresh, origins) == origin
+        for pty in odd:
+            assert fresh.ptys.get(pty).owner is None and caller(fresh, pty) is None
+        # A handle a window kept from the last service names nobody here.
+        assert not handles & {record.handle for record in fresh.sessions.values()}
+        assert [fresh._owner_of(handle) for handle in handles] == [None, None]
+    finally:
+        fresh.shutdown()
+        for _master, pid in held.values():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        pump(0.3)
+
+
+# Connects, and once its input closes is gone, a child of its own keeping the
+# connection: that one asks when *go* is there, and leaves the answer in *said*.
+LEAVER = """
+import os, socket, sys, time
+path, go, said = sys.argv[1:4]
+s = socket.socket(socket.AF_UNIX)
+s.connect(path)
+sys.stdin.read()
+if os.fork():
+    os._exit(0)
+while not os.path.exists(go):
+    time.sleep(0.01)
+s.sendall(b'{"v":1,"op":"exec","argv":["true"]}\\n')
+got = s.recv(4096)
+with open(said + ".new", "wb") as fh:
+    fh.write(got)
+os.rename(said + ".new", said)
+"""
+
+
+@pytest.mark.skipif(not REAL_PINS_CALLERS(), reason="this kernel has no SO_PEERPIDFD")
+def test_a_real_caller_is_pinned(served, asking, reach_socket, monkeypatch, tmp_path):
+    client, pty, ask, said = asking
+    server = served.core.reach_server
+    peers, looked_up = [], []
+    peer_of = server._peer_of
+    monkeypatch.setattr(server, "_peer_of", lambda connection: peers.append(peer_of(connection)) or peers[-1])
+    ask()
+    assert pump(10, lambda: opens(client))  # alive: found, and asked for
+    assert peers[0][0] > 0 and peers[0][1] is not None
+    # One that has left by its first line: were its pid another program's
+    # of the session by then, it still is not that program.
+    monkeypatch.setattr(server, "_find_pty", lambda pid: looked_up.append(pid) or pty)
+    go, answer = tmp_path / "go-2", tmp_path / "said-2"
+    child = subprocess.Popen(
+        [sys.executable, "-c", LEAVER, reach_socket, str(go), str(answer)], stdin=subprocess.PIPE
+    )
+    assert pump(10, lambda: len(peers) == 2)
+    child.stdin.close()
+    child.wait(10)
+    go.touch()
+    assert pump(10, answer.exists)
+    assert answer.read_bytes() == b'{"ok":false,"reason":"session"}\n'
+    assert looked_up == [child.pid] == [peers[1][0]] and len(opens(client)) == 1

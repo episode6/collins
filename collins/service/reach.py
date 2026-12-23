@@ -464,13 +464,13 @@ class ReachRelay:
         """Ask the client serving *pty_id*'s commands to run *argv* and
         join it to *local*. Refused at once when the service's switch is
         off, nobody serves it, or the pty has its fill."""
-        dest = _shown(argv[0]) if isinstance(argv, (list, tuple)) and argv else "(no command)"
+        dest = shown_arg(argv[0]) if isinstance(argv, (list, tuple)) and argv else "(no command)"
         if not self._exec_allowed():
             return self._refuse(local, pty_id, EXEC, dest, None, "disabled")
         client = self._serving(pty_id, EXEC)
         if client is None:
             return self._refuse(local, pty_id, EXEC, dest, None, "disabled")
-        if not _argv_fits(argv):
+        if not argv_fits(argv):
             return self._refuse(local, pty_id, EXEC, dest, client, "error")
         live = self._streams_of(pty_id=pty_id)
         commands = sum(1 for stream in live if stream.kind == EXEC)
@@ -900,14 +900,14 @@ def _device(client: object | None) -> str:
     return device[: protocol.HOST_MAX] if isinstance(device, str) else ""
 
 
-def _shown(arg: object) -> str:
+def shown_arg(arg: object) -> str:
     """A command's first argument as the log carries it: bounded, and with
     nothing that could break a log line."""
     text = arg if isinstance(arg, str) else ""
     return repr(text[:_LOG_ARG_MAX])
 
 
-def _argv_fits(argv: object) -> bool:
+def argv_fits(argv: object) -> bool:
     """Whether *argv* is a command a `reach.open` can carry: a non-empty
     list of at most `REACH_ARGV_MAX` strings without NUL, each at most
     `REACH_ARG_MAX` bytes of UTF-8, the first not empty."""
@@ -926,9 +926,9 @@ def _argv_fits(argv: object) -> bool:
 
 class BufferEnd:
     """A `LocalEnd` that keeps what it is handed in memory: the debug
-    API's, which is how a check opens a stream before any forwarder or
-    helper exists to supply a real one. Never built outside the debug API
-    (a real end writes on and keeps nothing)."""
+    API's, which is how a check opens a stream with no forwarder and no
+    program of a session to supply a real one (`reachserver`'s). Never built
+    outside the debug API (a real end writes on and keeps nothing)."""
 
     def __init__(self) -> None:
         self.queued = 0

@@ -1625,6 +1625,9 @@ def test_paths_live_under_the_runtime_dir(monkeypatch, tmp_path):
     assert mcptools.runtime_dir("org.example.Collins") == str(base)
     assert mcptools.socket_path("org.example.Collins") == str(base / "mcp.sock")
     assert mcptools.config_path("org.example.Collins") == str(base / "mcp.json")
+    # The client reach socket's directory is its own: every box is given it.
+    assert mcptools.reach_socket_dir("org.example.Collins") == str(base / "sock")
+    assert mcptools.reach_socket_path("org.example.Collins") == str(base / "sock" / "reach.sock")
 
 
 def test_paths_fall_back_to_the_system_tempdir(monkeypatch):

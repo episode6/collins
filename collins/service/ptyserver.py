@@ -407,6 +407,11 @@ class Pty:
         # The session the pty belongs to, by its handle: an agent's own, a
         # panel shell's agent (PR-1.12a: how `rekey_shells` finds them).
         self.handle: str | None = None
+        # A panel shell's session, as the id of the agent pty it is a panel
+        # of (None: nobody's): who a program in it acts for
+        # (`SessionTools.find_shell_owner`). A pty and not a session id,
+        # which a fork shares with its origin; and no pty id is used twice.
+        self.owner: int | None = None
         self.state = termstream.TerminalState(cols=cols, rows=rows, vte_version=server.vte_version)
         server.apply_term(self.state)
         self.screen = termscreen.Screen(cols, rows)
@@ -534,6 +539,8 @@ class Pty:
             out["history"] = self.history
             if self.ordinal:
                 out["ordinal"] = self.ordinal
+        if self.kind == _SHELL and self.owner is not None:
+            out["owner"] = self.owner
         return out
 
     @property
@@ -670,11 +677,13 @@ class PtyServer:
         progress: bool = True,
         history: str | None = None,
         ordinal: int = 0,
+        owner: int | None = None,
     ) -> int:
         """Fork `argv` on a new pty; the new pty's id. Raises `SpawnError`
         when the child could not exec. *progress* adds the two progress
         declarations to the environment (`spawn_environment`); *history*
-        and *ordinal* are a panel shell's history file (`Pty.history`)."""
+        and *ordinal* are a panel shell's history file (`Pty.history`),
+        *owner* the agent pty it is a panel of (`Pty.owner`)."""
         if kind not in KINDS:
             raise ValueError(f"kind {kind!r}")
         if not argv:
@@ -684,6 +693,7 @@ class PtyServer:
         pty = Pty(self, pty_id, kind, cwd, cols, rows)
         pty.session, pty.box, pty.plan, pty.options = session, box, plan, options
         pty.history, pty.ordinal = history, ordinal
+        pty.owner = owner if kind == _SHELL else None
         child_env = spawn_environment(env, pty.state.vte_version, progress)
         kept = False
         if self.keeper is not None:
@@ -741,7 +751,7 @@ class PtyServer:
     ) -> Pty:
         """A pty the keeper held across a service restart, made this
         server's: *row* is the pty table's (`Pty.row`: kind, cwd, size,
-        session, box, plan, options, a shell's history), *master* the
+        session, box, plan, options, a shell's history and owner), *master* the
         descriptor the keeper handed over (the server's now), *pid* the
         child, *grid* the pty's size as the keeper read it off the master
         (``TIOCGWINSZ``, the truth; the row's size is a second behind, S2
@@ -768,6 +778,9 @@ class PtyServer:
             ordinal = row.get("ordinal")
             whole = isinstance(ordinal, int) and not isinstance(ordinal, bool) and ordinal > 0
             pty.ordinal = ordinal if whole else 0
+            owner = row.get("owner")
+            whole = isinstance(owner, int) and not isinstance(owner, bool) and owner > 0
+            pty.owner = owner if whole else None
         saved = read_model_file(pty.model_path())
         screen = None
         if saved is not None:
@@ -1114,6 +1127,13 @@ class PtyServer:
                 self._record(pty.id, None if pty._finished else pty.row())
             except Exception:
                 log.exception("pty %d: the state writer failed", pty.id)
+
+    def set_owner(self, pty: Pty, owner: int | None) -> None:
+        """The agent pty the shell *pty* is a panel of from now on, its row
+        written when that moved."""
+        if pty.owner != owner:
+            pty.owner = owner
+            self._record_row(pty)
 
     def _record_row_later(self, pty: Pty) -> None:
         """A size change: one write a second at most."""

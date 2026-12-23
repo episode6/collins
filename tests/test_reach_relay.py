@@ -588,7 +588,7 @@ def test_a_command_that_fits_no_frame_is_refused_at_once(world):
     that was never sent."""
     serving(world)
     argv = ["x" * p.REACH_ARG_MAX] * (p.MAX_FRAME // p.REACH_ARG_MAX + 1)
-    assert len(argv) <= p.REACH_ARGV_MAX and reach._argv_fits(argv)
+    assert len(argv) <= p.REACH_ARGV_MAX and reach.argv_fits(argv)
     end = End()
     world.relay.open_exec(PTY, argv, end)
     assert end.calls == [("refuse", "error")]
@@ -960,6 +960,26 @@ def test_a_commands_exit_carries_its_code(world):
         stream, client, end = open_exec(world)
         world.relay.close(client, stream, "exit", code)
         assert end.calls[-1] == ("close", "exit", None), code
+
+
+def test_a_command_from_the_ask_to_its_exit(world):
+    """What the reach socket's end sees of a command, whole and in order."""
+    client = serving(world)
+    end = End()
+    world.relay.open_exec(PTY, ["sh", "-c", "cat; exit 3"], end)
+    stream = world.opens()[-1][1]["stream"]
+    assert end.calls == [] and not end.detached
+    world.relay.result(client, stream, True)
+    end.on_data(b"typed")
+    end.on_eof()
+    assert world.payload(stream) == b"typed"
+    world.relay.frame(client, stream, 0, b"typed")
+    world.relay.frame(client, stream, p.FLAG_REACH_ERR, b"oops")
+    assert end.calls == [("accept",)]  # both of its inputs' ends said, and still open
+    world.relay.close(client, stream, "exit", 3)
+    assert end.calls == [("accept",), ("close", "exit", 3)] and end.detached
+    assert (bytes(end.out), bytes(end.err)) == (b"typed", b"oops")
+    assert world.relay.stream_count() == 0
 
 
 def test_a_close_before_the_answer_is_a_refusal(world):

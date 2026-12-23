@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-02. Full change history: git log for this file.
+# fork. Last modified: 2026-12-22. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -2745,6 +2745,11 @@ class TerminalTab(Gtk.Box):
         changed = self.session.apply(event)
         if not changed:
             return
+        if "handle" in changed:
+            # A tab opened on a running session learns its handle here, and
+            # every session of a restarted service has a new one: its shells
+            # are named to it again, or their programs are nobody's.
+            self._rekey_panel_shells()
         if "reset" in changed:
             self._on_transcript_reset()
         if "landed" in changed:

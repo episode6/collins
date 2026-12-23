@@ -82,6 +82,7 @@ from __future__ import annotations
 import itertools
 import logging
 import os
+import secrets
 import shlex
 import threading
 import time
@@ -121,7 +122,10 @@ log = logging.getLogger(__name__)
 
 # Every Session's handle: the service's name for a session before (and
 # after) its id resolves -- what a `tool` event names its caller by
-# (PR-1.11). Unique in the process; the service mints them.
+# (PR-1.11). The service mints them, and never one an earlier service of
+# this machine did: a client keeps a handle across a service restart, and a
+# stale one must name nobody (client-reach §3.5.4).
+_handle_life = secrets.token_hex(4)
 _handles = itertools.count(1)
 
 # The transcript tail: how long a burst of file-change events is let settle
@@ -533,7 +537,7 @@ class Session:
         check before the erase). None: every text fits."""
         self.provider = provider
         self.seed_fits = seed_fits
-        self.handle = f"s-{next(_handles)}"
+        self.handle = f"s-{_handle_life}-{next(_handles)}"
         self.pty = pty
         self.screen = screen
         self.host = host
