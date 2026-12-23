@@ -415,9 +415,10 @@ and a `text` saying so.
 **Which client a tool call goes to** depends on what the tool needs:
 
 - `open_in_browser` needs a person's machine and no view of the session, so it
-  goes to a subscribed client whether or not one is attached to the session: the
-  [active client](./terminal#the-active-client-normative) when it is subscribed,
-  else one of the others.
+  goes to a subscribed client whether or not one is attached to the session. One
+  attached to the session's pty comes first, the
+  [active client](./terminal#the-active-client-normative) before another; with
+  none attached it is one of the others.
 - Every other tool that reaches a client (`show_diff`, `open_in_editor`,
   `show_image`, `notify_user`, `run_in_terminal` and so on) needs the session's
   own view, so it goes to a subscribed client that is attached to the session's
@@ -427,7 +428,7 @@ and a `text` saying so.
 
 A server may keep a `show_diff` it could send to nobody and send it to the next
 subscribed client that attaches to the session, after that attach's `session`
-event.
+event, and again to a later attach when the first detached before it answered.
 
 ## A minimal client
 

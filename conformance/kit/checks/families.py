@@ -14,8 +14,8 @@ file outside every root while its write there is refused. `prs`:
 skipped unless `--with-gh`. `sandbox`: a clean refusal of what does not
 exist. `tools`: the blob and upload endpoints, and which client a tool call
 of the fake's reaches: the one attached to the session and never another
-that is only subscribed, nobody once it has detached, and for
-`open_in_browser` a subscribed client all the same. `jobs`: an
+that is only subscribed, nobody once it has detached, or for
+`open_in_browser` a subscribed client then. `jobs`: an
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
 `store.forward` answered. `shells`: a shell pty, `clear`, `panel.key`.
 `composer`: the cut and the draft's restore on the fake's box. `internal`
@@ -365,7 +365,11 @@ def check_tool_recipient(run: Run, client: apiclient.Client, notes: list[str]) -
     try:
         if not client.wait_until(lambda: s.facts().get("takes_prompt") is True, 15.0):
             raise CheckFailed("the fake's box never came up")
-        for name, arguments in (("show_diff", {"what": "unstaged"}), ("open_in_editor", {"path": "kit.txt"})):
+        for name, arguments in (
+            ("show_diff", {"what": "unstaged"}),
+            ("open_in_editor", {"path": "kit.txt"}),
+            ("open_in_browser", {"url": "https://example.com/"}),
+        ):
             answer = tool(f"attached-{name}", name, arguments)
             if reached() != [("attached", name)]:
                 raise CheckFailed(

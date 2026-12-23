@@ -23,11 +23,11 @@ the core routes to: the PR hub's events and every gh call
 tools and the MCP socket (`tools`, `start_tools`, `start_mcp`, and
 beside it the client reach socket, `reachserver`, `start_reach`; a
 UI-bound call is a `tool` event to a client that has the session's tab,
-`_tab_client`, or for one that needs only a screen to its active client,
-`_tool_client`, answered by `tool-reply`), the Sandboxed chip's
-requests (`sandbox`, `start_sandbox`), the diffs' marks (`diffs`),
-token use (`tokenuse`) and the jobs (`jobs`). GLib only; nothing here
-imports GTK.
+`_tab_client`, or for one that needs only a screen to that one or else
+another subscriber, `_tool_client`, answered by `tool-reply`), the
+Sandboxed chip's requests (`sandbox`, `start_sandbox`), the diffs' marks
+(`diffs`), token use (`tokenuse`) and the jobs (`jobs`). GLib only; nothing
+here imports GTK.
 
 **The service decides which keys a client writes** (`state.set`): every
 key of `state.SHARED_KEYS` but the three only the service writes
@@ -2357,6 +2357,7 @@ class ServiceCore:
             session_of_pty=self._session_of_pty,
             sandbox_host=sandbox_host or (lambda: self.sandbox_host),
             send_tool=self._send_tool,
+            tab_client=self._tab_client,
             store=self.store,
             state=self.state,
             ptys=self.ptys,
@@ -3296,11 +3297,13 @@ class ServiceCore:
         return self.reach.snapshot(pty_id)
 
     def _tool_client(self, session) -> Client | None:
-        """The session's active client (D20): of the subscribed clients,
-        the one whose device is the active client of the session's agent
-        pty, else the one that subscribed last. It may not be attached to
-        the session at all: this is who a tool that needs only a screen
-        goes to (and `pty.show`); one that needs the session's tab goes to
+        """A screen for the session (D20): of the subscribed clients, the
+        one whose device the session's agent pty was last sized for, else
+        the one that subscribed last. It goes by the device's name, so it
+        may not be attached to the session at all, and a client with no name
+        is never matched: this is who `pty.show` goes to, and a tool that
+        needs only a screen when no subscriber is attached to the session
+        (`_send_tool`); one that needs the session's tab goes to
         `_tab_client`."""
         if not self._subscribers:
             return None
@@ -3336,9 +3339,12 @@ class ServiceCore:
         return None
 
     def _send_tool(self, session, event: dict, tab: bool = True) -> Client | None:
-        """Hand a `tool` event to a client: the one with the session's tab,
-        or with *tab* false the session's active client. Which took it."""
-        client = self._tab_client(session) if tab else self._tool_client(session)
+        """Hand a `tool` event to a client: the one with the session's tab;
+        with *tab* false that one too when there is one, else any screen
+        (`_tool_client`). Which took it."""
+        client = self._tab_client(session)
+        if client is None and not tab:
+            client = self._tool_client(session)
         if client is None:
             return None
         checked = protocol.validate(dict(event), protocol.SERVICE)

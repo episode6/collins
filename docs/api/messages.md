@@ -2677,7 +2677,7 @@ Family: `usage` · Level 3
 
 ### `tool`
 
-A UI-bound tool call, sent to one client: one attached to the session's pty, or for `open_in_browser` any subscribed one.
+A UI-bound tool call, sent to one client: one attached to the session's pty, or for `open_in_browser` any subscribed one when none is attached.
 
 Family: `tools` · Level 3
 

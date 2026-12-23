@@ -287,10 +287,18 @@ class ToolClient:
             # It needs a window and no tab: the service sends it here for a
             # session no window shows.
             windows = self._main_windows()
-            found = (windows[0], None) if windows else None
+            if not windows:
+                # Only as this app goes: it subscribes before its first
+                # window is built, but in the same turn of the main loop,
+                # and a hidden window still counts. The last window can
+                # close under a call that was already on its way.
+                self._reply(call_id, False, mcptools.BROWSER_NEEDS_CLIENT)
+                return
+            found = (windows[0], None)
         handler = getattr(self, name, None) if name in mcptools.tool_names() else None
         if found is None or handler is None:
-            # The tab closed after the service chose this client for it.
+            # The tab closed after the service chose this client for it (or
+            # a newer service sent a tool this build doesn't know).
             self._reply(call_id, False, mcptools.NOT_FROM_TAB_ERROR)
             return
         try:

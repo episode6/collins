@@ -3236,14 +3236,15 @@ def test_start_session_asks_the_callers_client_for_a_background_tab(server, tmp_
 # -- a session's tools and its tab (one-session-tab spec §3.2) ----------------------------
 
 
-def _tool_window(server, device):
-    """A subscribed client that answers every tool call with its device."""
+def _tool_window(server, device, answers=True):
+    """A subscribed client that answers every tool call with its device,
+    or with *answers* false holds it."""
     ends = Client()
     client = None
 
     def on_event(event):
         ends.on_event(event)
-        if event["t"] == "tool":
+        if event["t"] == "tool" and answers:
             client.send_event({"t": "tool-reply", "call": event["call"], "ok": True, "text": device})
 
     client = server.connect(ends.on_output, on_event, device=device)
@@ -3330,6 +3331,51 @@ def test_open_in_browser_goes_to_a_window_that_shows_another_session(server, tmp
     assert not ok and "no browser of the user's" in text
 
 
+def _browses(server, monkeypatch, pty):
+    """Call open_in_browser for the session on *pty*: who answered."""
+    tools = server.core.tools or server.core.start_tools()
+    monkeypatch.setattr(tools, "find", lambda pid: server.core.sessions[pty].session)
+    return tools.dispatch(1, "open_in_browser", {"url": "https://example.com/"})
+
+
+def test_open_in_browser_prefers_an_attached_client_with_no_device_name(server, tmp_path, monkeypatch):
+    plain, _ends = _tool_window(server, "")
+    desk, desk_ends = _tool_window(server, "desk")  # the last to subscribe, attached to nothing
+    pty = spawn_agent(plain, tmp_path, session=SID_A)["pty"]
+    _attach(plain, pty)
+    assert _browses(server, monkeypatch, pty) == (True, "")
+    assert desk_ends.of("tool") == []
+
+
+def test_open_in_browser_tells_two_windows_of_one_device_apart(server, tmp_path, monkeypatch):
+    shows, _ends = _tool_window(server, "laptop")
+    other, other_ends = _tool_window(server, "laptop")  # the last to subscribe
+    pty = spawn_agent(shows, tmp_path, session=SID_A)["pty"]
+    _attach(shows, pty)
+    assert _browses(server, monkeypatch, pty) == (True, "laptop")
+    assert other_ends.of("tool") == []
+
+
+def test_open_in_browser_goes_to_the_active_of_two_attached_clients(server, tmp_path, monkeypatch):
+    laptop, _ends = _tool_window(server, "laptop")
+    desk, _ends = _tool_window(server, "desk")
+    pty = spawn_agent(laptop, tmp_path, session=SID_A)["pty"]
+    _attach(laptop, pty)
+    _attach(desk, pty)
+    assert _browses(server, monkeypatch, pty) == (True, "laptop")
+    desk.send_event({"t": "focus", "pty": pty, "focused": True})
+    assert _browses(server, monkeypatch, pty) == (True, "desk")
+
+
+def test_open_in_browser_with_nobody_attached_goes_to_the_last_subscriber(server, tmp_path, monkeypatch):
+    _laptop, _ends = _tool_window(server, "laptop")
+    _desk, _ends = _tool_window(server, "desk")
+    script = Client()  # the pty's own client: it never subscribed
+    starter = server.connect(script.on_output, script.on_event, device="script")
+    pty = spawn_agent(starter, tmp_path, session=SID_A)["pty"]
+    assert _browses(server, monkeypatch, pty) == (True, "desk")
+
+
 def test_an_attach_applies_that_sessions_pending_diff(app_state, tmp_path, monkeypatch):
     """A show_diff asked for while the session had no tab lands when its tab
     opens, after the session's facts (they name the handle the client finds
@@ -3340,7 +3386,7 @@ def test_an_attach_applies_that_sessions_pending_diff(app_state, tmp_path, monke
     srv = loopback.LoopbackServer(core)
     try:
         tools = core.start_tools()
-        laptop, ends = _tool_window(srv, "laptop")
+        laptop, ends = _tool_window(srv, "laptop", answers=False)
         first = spawn_agent(laptop, tmp_path, session=SID_A)["pty"]
         second = spawn_agent(laptop, tmp_path, session=SID_B)["pty"]
         shell = laptop.request({"t": "spawn", "kind": "shell", "cwd": str(tmp_path), "cols": 80, "rows": 24})
@@ -3357,10 +3403,24 @@ def test_an_attach_applies_that_sessions_pending_diff(app_state, tmp_path, monke
         assert event["session"] == SID_A and event["arguments"] == {"what": "staged"}
         kinds = [e["t"] for e in ends.events if e.get("handle") == event["handle"]]
         assert kinds.index("session") < kinds.index("tool")
-        assert waiting[first].result() == (True, "laptop") and not waiting[second].resolved
+        # The record stands until the tab answers for it.
+        assert not waiting[first].resolved and set(state.get_pending_diffs()) == {SID_A, SID_B}
+        laptop.send_event({"t": "tool-reply", "call": event["call"], "ok": True, "text": "shown"})
+        assert waiting[first].result() == (True, "shown") and not waiting[second].resolved
         assert set(state.get_pending_diffs()) == {SID_B}
-        _attach(laptop, first)  # handed once
+        _attach(laptop, first)  # shown once
         assert len(ends.of("tool")) == 1
+        # A tab that detaches before it answers never showed it: kept, and
+        # the next attach is handed it. So is a client that goes away.
+        for leave in (lambda: laptop.request({"t": "detach", "pty": second}), laptop.close):
+            _attach(laptop, second)
+            call = ends.of("tool")[-1]["call"]
+            leave()
+            laptop.send_event({"t": "tool-reply", "call": call, "ok": False, "text": "the tab closed"})
+            assert set(state.get_pending_diffs()) == {SID_B}
+        assert len(ends.of("tool")) == 3 and tools._calls == {}
+        assert waiting[second].result()[0] is True and "Queued" in waiting[second].result()[1]
+        laptop, ends = _tool_window(srv, "laptop")
 
         # A hand-over that fails is not the attach's failure (rule 4).
         def broken(client, session_id=None):

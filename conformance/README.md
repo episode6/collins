@@ -136,8 +136,8 @@ round trip under a session's directory, and a file outside every root read
 and watched by a client that has not proved local, its write refused), `prs` (with
 `--with-gh` only), `sandbox` (a clean refusal of what does not exist), `tools`
 (the blob and upload endpoints, and which client a tool call reaches: the
-one attached to the session, none once it has detached, a subscribed one all
-the same for `open_in_browser`), `jobs` (an unknown kind is `invalid`), `usage`
+one attached to the session, none once it has detached, or for
+`open_in_browser` another subscribed one then), `jobs` (an unknown kind is `invalid`), `usage`
 (`models.defaults`), `background` (answered), `shells` (a shell pty, `clear`,
 `panel.key`), `composer` (a cut, a draft restored, a send). `internal` and
 `debug` are Collins' own and are skipped.

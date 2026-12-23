@@ -2405,7 +2405,7 @@ _TABLE: tuple[MessageType, ...] = (
     MessageType(
         "tool",
         "A UI-bound tool call, sent to one client: one attached to the session's pty, or for "
-        "`open_in_browser` any subscribed one.",
+        "`open_in_browser` any subscribed one when none is attached.",
         family=CAP_TOOLS, level=3,
         event=_event(
             SERVICE,
