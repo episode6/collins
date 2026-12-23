@@ -243,6 +243,11 @@ from collins import (  # noqa: E402
 )
 from collins.app import App  # noqa: E402
 from collins.state import AppState  # noqa: E402
+from collins.window import MainWindow  # noqa: E402
+
+# Holds what several sandboxed tabs of one project have each for themselves (a
+# box, grants, tools), and the background tab `pty.show` opens on a sibling.
+MainWindow.SINGLE_SESSION_TAB = False
 
 PASSED = 0
 FAILED = 0

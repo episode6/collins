@@ -367,8 +367,9 @@ while True:
         ],
     }
 
-    def instead(cap: str, win, tab, toasts: list) -> None:
-        """What each family's absence does beyond hiding."""
+    def instead(cap: str, win, tab, toasts: list):
+        """What each family's absence does beyond hiding. The session's tab:
+        *tab*, or the one opened again where another took its place."""
 
         def box_is_empty() -> bool:
             return bool(tab.probe_call("takes_prompt"))
@@ -413,15 +414,21 @@ while True:
                 entry.set_text("not/absolute")
                 check("…which can't go while it names no folder", not dialog.get_response_enabled("open"))
                 entry.set_text(PROJECT)
-                before = win.tab_view.get_n_pages()
                 dialog.emit("response", "open")
                 dialog.force_close()
+
+                def screens() -> list:
+                    pages = [win.tab_view.get_nth_page(i) for i in range(win.tab_view.get_n_pages())]
+                    return [one for one in pages if getattr(one.get_child(), "is_new_chat", False)]
+
+                check("the typed folder opens a session's screen", wait_until(lambda: len(screens()) == 1), screens())
                 check(
-                    "the typed folder opens a session's screen",
-                    wait_until(lambda: win.tab_view.get_n_pages() > before),
+                    "…in place of the session shown, which runs on",
+                    wait_until(lambda: win.tab_view.get_n_pages() == 1)
+                    and win.store.pty_for(SID) is not None,
+                    (win.tab_view.get_n_pages(), win.store.pty_for(SID)),
                 )
-                pages = [win.tab_view.get_nth_page(i) for i in range(win.tab_view.get_n_pages())]
-                page = next(one for one in pages if getattr(one.get_child(), "is_new_chat", False))
+                page = screens()[0]
                 typed_tab = page.get_child()
                 check("…in that folder", typed_tab._cwd == PROJECT, typed_tab._cwd)
                 typed_tab._new_chat.emit("send-requested", "a typed folder's prompt", False, False, "", "")
@@ -437,6 +444,10 @@ while True:
                     return all(win.tab_view.get_nth_page(i).get_child() is not typed_tab for i in pages)
 
                 check("…and that tab closes", wait_until(tab_gone, 15.0))
+                win.open_session(win.store.get_session(SID))
+                tab = win._page_for(SID).get_child()
+                tab.connect("toast", lambda _tab, text: toasts.append(text))
+                check("the session is attached again", wait_until(tab.takes_prompt, 15.0))
             apilink.current().local = True
             win.apply_families()
         elif cap == protocol.CAP_PRS:
@@ -538,6 +549,7 @@ while True:
             win.lookup_action("restart-service").activate(None)
             e2e_service.settle(200)
             check("Restart service asks nothing", win.get_visible_dialog() is None)
+        return tab
 
     def _raises(kind):
         class Raises:
@@ -765,7 +777,8 @@ while True:
             road[:] = [road_began, len(e2e_service.stub_calls())]
         elif family not in ("upgrade", "files-back"):
             for cap in dropped:
-                instead(cap, win, tab, toasts)
+                tab = instead(cap, win, tab, toasts)
+            page = win._page_for(SID)
 
         check("the box is empty on the service", wait_until(lambda: tab.probe_call("takes_prompt")))
         check("a prompt lands", tab.inject_prompt("a prompt", when_empty=True))

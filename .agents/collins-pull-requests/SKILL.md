@@ -193,7 +193,9 @@ lands, and while the stack question is unanswered, the row is still there). Merg
 asks, and so does a merge whose `Confirm.always` is set (one question sets
 it, below: `confirmation` is the one place that knows). `perform(key, pr)` is the `gh` call;
 `comment` / `review` / `reply_in_thread` / `set_thread_resolved` (GraphQL) back
-the page's composer. Never re-draft a PR the user marked ready.
+the page's composer. Never re-draft a PR the user marked ready. A comment or
+a reply not sent yet lives in the page alone, so `PrViewPage.unsent()` keeps the
+session's tab open through a switch (`TerminalTab.unsent_text`).
 
 **The stack's three** (`STACK_MERGE`, `STACK_MERGE_ARCHIVE`,
 `STACK_REBASE`; all need the `gh stack` extension, `PrStack.extension`).

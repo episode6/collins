@@ -140,6 +140,10 @@ Feature-specific traps live in the feature skills; these are the general ones.
 - `Adw.AlertDialog` derives width from heading/body, not the extra child —
   ActionRows in it ellipsize their titles; `set_size_request(440, -1)` on the
   extra child.
+- An `Adw.Toast`'s own title is one ellipsized line. A wrapping
+  `custom_title` label needs `max_width_chars`: the overlay takes the toast's
+  height at its natural width, and without it lines past the second are drawn
+  outside the toast (`MainWindow.show_toast`).
 - `Adw.ComboRow` values get ~130 px; a two-line subtitle leaves ~40 px.
 - `Adw.PreferencesGroup.add()` of a non-row child lands in a box below the
   list.

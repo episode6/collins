@@ -239,8 +239,8 @@ is never obeyed, or a hostile remote would read `~/.ssh/id_ed25519`.
 Nothing is gated on `local` yet. The window's tabs are `open_tabs` (session
 ids, or `pty:<id>` for an unresolved one, in tab order) in the per-service
 block of `ui-state.json`, written on every open, close and reorder, frozen
-while the link is down, reopened at launch and on a reconnect (attached
-where the CLI still runs, else resumed); a shell-only tab is never in it.
+while the link is down; the active one is reopened at launch and on a
+reconnect that finds no tab (attached where the CLI still runs, else resumed); a shell-only tab is never in it.
 
 **A spawn is refused while the session runs.** A `spawn` for a session that
 already has a live agent pty whose CLI runs (not a fork's, nor against a

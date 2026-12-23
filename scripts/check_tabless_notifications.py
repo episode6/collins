@@ -413,6 +413,10 @@ def script():
     if mine is None:
         check("the session has a tab for the last part", False)
         return
+    # Holds what an open tab announces while another is in front, as a kept one
+    # does: two tabs stay open for this part, and the window's rule is back after.
+    yield 300  # the click above has the rule's pass still to run
+    type(win).SINGLE_SESSION_TAB = False
     other = win.tab_view.append(Gtk.Label(label="another tab"))
     for where, selected in (("another tab selected", other), ("the session's tab selected", mine)):
         win.tab_view.set_selected_page(selected)
@@ -443,6 +447,7 @@ def script():
         check(f"with {where}, a finished run is announced {'once' if away else 'by nobody'}",
               [(r.kind, p) for r, p in shown] == ([(notifycenter.KIND_FINISHED, mine)] if away else []),
               shown)
+    type(win).SINGLE_SESSION_TAB = True
 
     # -- a click for a session that went on under another id --
     yield from detach()

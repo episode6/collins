@@ -493,6 +493,16 @@ never showed starts collapsed (`AppState().set_group_expanded("proj:<name>",
 True)` before `App()`), and the Favorites header exists only once something
 is starred.
 
+**A window shows one session tab** (`collins-terminal-tab`), so a check that
+opens a second one loses the first: hold on to the session (its id, its pty in
+`store.agent_ptys()`), not to the tab, and open it again to go on. A probe on
+the tab put away answers "the connection is closed". Only a check about an open
+tab that is not in front, as a kept one is, sets `MainWindow.SINGLE_SESSION_TAB
+= False`, with a line saying which mechanism it holds. The pass runs in an idle
+after the selection moved, so a tab opened in the background in that same turn
+goes with it, and a switch flipped off in that turn comes too late for it:
+yield first.
+
 ## The claude shim
 
 A stub `claude` that the tab spawns and types into must:
