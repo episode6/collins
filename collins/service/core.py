@@ -203,7 +203,7 @@ from . import notifications as notifications_mod
 from . import sandbox as sandbox_mod
 from . import startsession as startsession_mod
 from . import tools as tools_mod
-from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID
+from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID, says_at_work
 
 # The refusal a client translates (§3.14) when it names a transcript the
 # service may not tail: `spawn`'s `jsonl_path`, `transcript.set`, `relocate`.
@@ -1245,6 +1245,12 @@ class ServiceCore:
             record.output_arrived()
 
     def _on_stream_event(self, pty_id: int, event: object) -> None:
+        if says_at_work(event):
+            # Before the tracker, which drops the word while a fresh spawn's
+            # startup is held, and with no tracker running too.
+            record = self.sessions.get(pty_id)
+            if record is not None:
+                record.session.turn_heard()
         if isinstance(event, termstream.Progress):
             record = self.sessions.get(pty_id)
             if record is not None and self.activity is not None:

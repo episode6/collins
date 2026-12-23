@@ -18,6 +18,7 @@ import pytest
 
 from collins.providers import ClaudeProvider
 from collins.service import session as session_mod
+from collins.service import termstream
 from collins.service.session import (
     CUT_SETTLE_MS,
     CUT_SETTLE_TRIES,
@@ -26,6 +27,7 @@ from collins.service.session import (
     PASTE_START,
     PROMPT_SUBMIT_MS,
     Session,
+    says_at_work,
 )
 
 # GLib's priorities (session.py's GLib, so the test needs no gi import of
@@ -980,8 +982,9 @@ def test_an_unused_session_leaves_an_outside_transcript_alone(resolving):
     assert clock.pending() == 1  # it goes on looking
 
 
-def test_a_launch_is_no_input(resolving, tmp_path):
+def test_a_launch_is_no_input(resolving, tmp_path, monkeypatch):
     session, provider, host, clock = resolving
+    monkeypatch.setattr(provider, "new_command", LaunchClaude().new_command)  # with no CLI on the PATH too
     session.initial_command = "claude"
     session.shell_spawned()
     session.start_resolver(str(tmp_path))
@@ -1031,6 +1034,36 @@ def test_everything_the_session_types_counts_as_sent(resolving, send):
     provider.write("/proj", "ours")
     _tick(clock)
     assert host.resolved == ["ours"]
+
+
+def test_a_turn_heard_counts_as_sent(resolving):
+    session, provider, host, clock = resolving
+    session.start_resolver("/proj")
+    provider.write("/proj", "ours")
+    _tick(clock)
+    assert host.resolved == []
+    session.turn_heard()
+    assert not session.unstarted_thread()  # at an empty box all the while
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
+@pytest.mark.parametrize(
+    "event, turn",
+    [
+        (termstream.Progress(3, None), True),
+        (termstream.Progress(1, 40), True),
+        (termstream.Progress(0, None), False),  # an idle CLI's, as it starts
+        (termstream.Title("\u25d0 Claude Code"), True),
+        (termstream.Title("\u25d1 Fix the build"), True),
+        (termstream.Title("\u2733 Claude Code"), False),
+        (termstream.Title("Claude Code"), False),
+        (termstream.Title(""), False),
+        (termstream.Bell(), False),
+    ],
+)
+def test_what_the_cli_says_at_work(event, turn):
+    assert says_at_work(event) is turn
 
 
 def test_unstarted_thread_is_a_fresh_empty_session(resolving):

@@ -67,7 +67,12 @@ The sentences on a session nothing was sent to (the binding property's
 with) were added on 2026-12-23 by the author of that change to the
 service, who had its resolver and pty server open, from a probe of 2.1.357
 on a bare pty in a throwaway home: no file with nothing typed, with or
-without a `SessionStart` hook, with `-w` and with `--name`.
+without a `SessionStart` hook, with `-w` and with `--name`. Those on a turn
+as a sign of something sent were added the same day by the same author, from
+that probe run again for 22 to 30 seconds: with nothing typed one clear and
+no other report, and a title starting with `✳`; after a prompt state 3, and
+`◐` and `◑` in turn at the title's start with and without the two variables.
+No session prompted through Remote Control was observed.
 -->
 
 # Session facts
@@ -535,7 +540,7 @@ one. A move is not a reset: the path changes and the derived facts stand.
   [files](#a-the-transcript-directory-and-its-files) entry says why).
 - for a fresh spawn, bound within 10 seconds of the CLI writing the
   transcript's first record, with a client attached, once the session has
-  been sent something: one that nothing was sent to may stay unbound. A
+  been sent something, by any road: one nothing was sent to may stay unbound. A
   server may slow or stop the search while no client is attached, and a
   client re-arms it
   with `resolver.arm` when it shows the tab again; a server with no such
@@ -574,10 +579,15 @@ written by another session, or by a `claude` the server never started, and
 binding it takes it from its owner. Collins leaves it alone. The keystrokes
 that count are a client's or the server's own, not the typed launch and not
 what a terminal sends by itself (focus and pointer reports, the answers to
-queries). A prompt can reach the CLI by a road the pty never sees (Claude
-Code's Remote Control): such a session stays unbound until something is typed. A pty a server
-adopts after its own restart with no id recorded has only time to go on:
-a transcript whose first record postdates the child's start is its own.
+queries). A prompt can also reach the CLI by a road the pty never sees (Claude
+Code's Remote Control), so a turn counts as something sent too: a progress
+report of 1 to 4 (the appendix's
+[entry](#f-progress-reports-and-the-two-environment-variables)) or a title
+that starts with a turning glyph, which the CLI sets with its reports off as
+well. An idle CLI sends neither. By then the file may exist, so a search
+rested until the turn has to take one written just before it for a new one. A
+pty a server adopts after its own restart with no id recorded has only time
+to go on: a transcript whose first record postdates the child's start is its own.
 Once bound, the file is watched and every read is a `landed`; a monitor
 alone misses writes on some filesystems, so a poll backs it.
 

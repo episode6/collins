@@ -187,8 +187,12 @@ downloads of each version, see the
   could be bound to the other's conversation, whose own session then stayed
   a *New session* with no name or pull requests; a `claude` started outside Collins in that
   folder could be taken the same way. A session is now bound only once
-  something has been sent to it. One prompted first through Claude Code's
-  Remote Control is bound when something is typed in Collins.
+  something has been sent to it, from Collins or through Claude Code's
+  Remote Control.
+
+- **A new session first prompted from a phone is not ended as unused.**
+  Switching to another session in the moment before one prompted through
+  Claude Code's Remote Control had its id could end it.
 
 - **A spinner while a launch connects to a remote.** Opening Collins on a
   saved ssh connection used to show nothing until the box answered; a

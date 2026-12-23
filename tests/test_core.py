@@ -25,6 +25,7 @@ from collins import proctree
 from collins.api import protocol
 from collins.providers import SessionOptions
 from collins.service import core as core_mod
+from collins.service import termstream
 from collins.service.core import ServiceCore
 from collins.sessions import discover_sessions
 from collins.store import SessionStore
@@ -1476,6 +1477,81 @@ def test_two_new_sessions_in_one_folder_and_the_one_sent_a_prompt_gets_its_id(
     assert pump(3, lambda: sender.session_id == sid)
     pump(0.1)
     assert unused.session.session_id is None
+
+
+def _last_fact(ends, pty, name):
+    """What the client was last told of a `session` fact."""
+    return next(e[name] for e in reversed(ends.of("session")) if e.get("pty") == pty and name in e)
+
+
+# What the CLI writes as a turn starts, with and without progress reports.
+TURNS = {"progress": "\\033]9;4;3;\\033\\\\", "title": "\\033]0;◐ Claude Code\\007"}
+IDLE = "\\033]9;4;0;\\033\\\\\\033]0;✳ Claude Code\\007"  # and as it starts
+
+
+@pytest.mark.parametrize("attach", [True, False], ids=["attached", "not attached"])
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "no tracker"])
+@pytest.mark.parametrize("turn", TURNS)
+def test_a_prompt_that_never_passed_the_pty_counts_by_its_turn(
+    server, tmp_path, monkeypatch, turn, tracked, attach
+):
+    """Claude Code's Remote Control: a prompt from a phone, of which the
+    terminal sees only the turn. The session gets its id and reads as used
+    from the turn on, a search that had paused for want of a client
+    included; an unused one beside it still claims nothing."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: True)  # at its box throughout
+    up, prompted = tmp_path / "up", tmp_path / "prompted"
+    stage_cli(
+        f"printf '{IDLE}'; : > '{up}'; while [ ! -e '{prompted}' ]; do sleep 0.05; done; "
+        f"printf '{TURNS[turn]}{IDLE}'; exec sleep 300"
+    )
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    pty, record, projects, cwd = _resolver_rig(server, client, tmp_path, monkeypatch, attach=attach)
+    if not tracked:
+        server.core.activity.stop()
+        server.core.activity = None
+    session = record.session
+    assert pump(5, up.exists)
+    stage_cli("exec sleep 300")
+    unused_pty = spawn_agent(client, cwd)["pty"]
+    client.request({"t": "attach", "pty": unused_pty, "cols": 80, "rows": 24})
+    unused = server.core.sessions[unused_pty].session
+    if attach:
+        pump(0.3)
+    else:
+        assert pump(3, lambda: session._resolver_source is None)  # the budget ran out
+    assert session.unstarted_thread() and session._nothing_sent()
+    sid = "9f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    _write_transcript(projects, cwd, sid)  # written before the turn shows
+    unused._resolve_transcript()
+    prompted.touch()
+    assert pump(5, lambda: not session.unstarted_thread())
+    if attach:  # the window's word for it, sent on its own
+        assert pump(3, lambda: _last_fact(ends, pty, "unstarted") is False)
+    assert pump(5, lambda: session.session_id == sid)
+    assert not server.core.ptys.ptys[pty].had_input
+    pump(0.1)
+    assert unused.session_id is None and unused.unstarted_thread()
+
+
+def test_a_window_that_attaches_after_a_phones_turn_is_told_it_is_used(server, tmp_path, monkeypatch):
+    """Between the turn and the id, which here never comes."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: True)
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    pty, record, _projects, _cwd = _resolver_rig(server, client, tmp_path, monkeypatch, attach=False)
+    assert record.snapshot()["unstarted"] is True
+    server.core._on_stream_event(pty, termstream.Progress(3, None))
+    server.core._on_stream_event(pty, termstream.Progress(0, None))
+    client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert _last_fact(ends, pty, "unstarted") is False
+    assert record.snapshot()["unstarted"] is False and record.session.session_id is None
 
 
 def test_a_newer_cut_ends_the_one_it_supersedes(server, tmp_path):

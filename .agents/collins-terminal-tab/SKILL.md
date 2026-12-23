@@ -227,10 +227,19 @@ and what a terminal reports by itself (`ptyserver.somebodys_input`: focus,
 motion, wheel, a button's release, the colour scheme; a click counts, unlike
 for `takes_role`). A held new-chat prompt counts too, and so does a session
 adopted from the keeper. In doubt it counts: that is only the race by folder,
-while a road missed leaves a used session with no id. **One road is missed: a
-prompt that never passes the pty** (the CLI's Remote Control, from claude.ai
-or a phone); such a session gets its id at the first thing typed here. The CLI
-writes no transcript without a prompt (measured on 2.1.357: a plain start, a
+while a road missed leaves a used session with no id. **A prompt that never
+passes the pty** (the CLI's Remote Control, from claude.ai or a phone) counts
+by its turn: `Session.turn_heard`, told by `ServiceCore._on_stream_event` on
+`says_at_work`, an OSC 9;4 state other than the clear or a title that starts
+with `◐` / `◑` (the CLI turns its title with `ConEmuANSI` unset or its own
+progress setting off too). It is told **before the tracker**, which drops a
+fresh spawn's hint while no Enter armed its gate (the startup hold), as a
+phone's prompt never does, and with no client or tracker needed. It re-arms a
+search paused with nobody attached, keeping a transcript written in the last
+`TURN_WRITTEN_S` in the running, since the prompt came first. An idle CLI says
+neither (2.1.357, 30 s: one clear, one `✳` title). A CLI that says neither at
+work is not told from an unused one: its box stays empty through a turn, and
+other motion on its screen is a startup's too. The CLI writes no transcript without a prompt (measured on 2.1.357: a plain start, a
 `SessionStart` hook, `-w`, `--name`), but `/effort high` alone makes one.
 Two unresolved tabs in one cwd that were both sent something still race;
 callers spawning several sessions serialize per project root. The path is
@@ -377,8 +386,9 @@ click is the confirmation), everything else asks via `_ask_tab_close` (busy
 agent → confirm / exit / detach, honouring `archive_running_session`),
 then `_ask_editor_then_tab_close` for dirty editor buffers (Save / Don't
 Save / Cancel; Cancel aborts the whole action), plus the busy-panel-shell ask.
-An **unstarted thread** (resolver armed, no id, no `--continue`, empty box)
-closes without asking. Any new discard-on-close state must be gated at all
+An **unstarted thread** (resolver armed, no id, no `--continue`, no turn heard,
+empty box) closes without asking, and only such a one is `untouched`, so a
+switch never ends a session a phone has prompted. Any new discard-on-close state must be gated at all
 entry points: `_close_tab_direct`, `_ask_editor_then_tab_close`,
 `_begin_quit_flow`.
 
