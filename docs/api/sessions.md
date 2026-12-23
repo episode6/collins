@@ -74,9 +74,9 @@ no other report, and a title starting with `✳`; after a prompt state 3, and
 `◐` and `◑` in turn at the title's start with and without the two variables.
 No session prompted through Remote Control was observed. The sentence on
 several files written just before a turn rests on seven more prompts of that
-probe: the file appeared up to 20 ms before the turn's first sign, and with
-a `SessionStart` hook its first timestamp was the launch's, 23 seconds before
-the prompt's.
+probe: in four that were timed the file appeared no later than the turn's
+first sign, by 20 ms at most, and in two of the others, with a `SessionStart`
+hook, its first timestamp was the launch's, 23 seconds before the prompt's.
 -->
 
 # Session facts
