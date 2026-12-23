@@ -662,7 +662,8 @@ class Session:
         self.initial_command: str | None = None
         self.worktree_launch = False
         self.worktree_launch_ticks = 0
-        # Looks in a row that missed the CLI since one saw it; None until then.
+        # Looks in a row that missed the CLI since anything saw it
+        # (agent_is_running); None until then, and again at each launch.
         self._worktree_cli_missed: int | None = None
         self.new_chat_prompt: str | None = None
         self.new_chat_ticks = 0
@@ -778,11 +779,20 @@ class Session:
         """Whether the provider's CLI is alive in this terminal right now —
         the same descendant search current_agent_cwd runs, minus its
         shell-cwd fallbacks. False means whatever is at the prompt is not
-        the agent (a plain shell, or something the user launched)."""
+        the agent (a plain shell, or something the user launched).
+
+        A CLI found here has been up since the launch was typed, whoever
+        asked: the watch on a worktree launch counts from it
+        (`_check_worktree_launch`), so one that the host's own reading
+        caught between two looks (a foreground flip, the /proc poll) is
+        known to have come and gone."""
         cli = getattr(self.provider, "cli", "") or ""
-        return any(
+        running = any(
             proctree.agent_descendant_cwd(pid, cli) is not None for pid in self.candidate_pids()
         )
+        if running:
+            self._worktree_cli_missed = 0
+        return running
 
     def agent_pid(self) -> int | None:
         """The agent CLI's own process, found below either candidate pid."""
@@ -2342,7 +2352,9 @@ class Session:
         again (`cli_restarting`, by the relaunch), or the watch is over
         (`launch_watch_over`). A CLI that was up and left with no refusal on
         the screen (a crash, a quit, a bad login) has nothing to retry, and
-        ends the watch as soon as two looks in a row miss it.
+        ends the watch as soon as two looks in a row miss it, whether a look
+        or the host saw it up. The screen is read before each of the two, so
+        a refusal that lands behind the exit is still retried.
         """
         if not self.host.alive() or not self.worktree_launch:
             return GLib.SOURCE_REMOVE
@@ -2351,7 +2363,6 @@ class Session:
             # Long since up; nothing failed.
             return self._end_worktree_watch(cli_left=False)
         if self.agent_is_running():
-            self._worktree_cli_missed = 0
             return GLib.SOURCE_CONTINUE
         if self.provider.worktree_launch_failed(self.visible_screen_text()):
             self.worktree_launch = False

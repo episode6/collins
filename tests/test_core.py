@@ -2049,15 +2049,18 @@ def test_an_attach_inside_the_hold_cancels_the_recheck(tmp_path, monkeypatch):
         pump(0.3)
 
 
-def _refused_rig(tmp_path, monkeypatch, refusal, retry="sleep 300", hold_s=600.0):
+def _refused_rig(
+    tmp_path, monkeypatch, refusal, retry="sleep 300", hold_s=600.0, look_ms=50,
+    fetch=lambda cwd: ("fetched", "origin/main"),
+):
     """A `-w` launch nobody shows, as `start_session` leaves its sibling:
     the staged CLI runs *refusal* when it is asked for a worktree and
-    *retry* when it is not. The watch looks every 50 ms (its budget as many
-    looks as ever), so its shortest real wait is a tenth of a second."""
+    *retry* when it is not. The watch looks every *look_ms* (its budget as
+    many looks as ever): 50 for a quick test, 500 as it really does."""
     from collins.service import session as session_mod
 
-    monkeypatch.setattr(session_mod, "freshen", lambda cwd: ("fetched", "origin/main"))
-    monkeypatch.setattr(session_mod, "WORKTREE_LAUNCH_POLL_MS", 50)
+    monkeypatch.setattr(session_mod, "freshen", fetch)
+    monkeypatch.setattr(session_mod, "WORKTREE_LAUNCH_POLL_MS", look_ms)
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=hold_s)
     stage_cli(f'case " $* " in *" -w "*) {refusal};; esac\n{retry}')
     (tmp_path / ".git").mkdir()
@@ -2074,7 +2077,22 @@ def _tick(core, pty):
     return pty not in core.ptys.ptys
 
 
-REFUSAL = "echo 'Error creating worktree: not trusted'; exit 1"
+# On a row of its own: a /bin/sh slow to start prints its "$ " behind the line
+# already echoed, and an error drawn there is no line the provider looks for.
+REFUSAL = "echo; echo 'Error creating worktree: not trusted'; exit 1"
+
+
+def _until_seen(tmp_path):
+    """A stub's first line, which holds it until `_seen_then_gone` lets go."""
+    return f"while [ ! -e {shlex.quote(str(tmp_path / 'seen'))} ]; do sleep 0.02; done"
+
+
+def _seen_then_gone(record, tmp_path):
+    """The host's own reading (the settle after the typed line) finds the
+    CLI up, which then leaves at once: before the watch's first look, 500 ms
+    in, on any machine that isn't stalled, and never unseen on one that is."""
+    assert pump(5, record.agent_running)
+    (tmp_path / "seen").touch()
 
 
 def test_a_refused_worktree_nobody_shows_is_retried(tmp_path, monkeypatch):
@@ -2158,6 +2176,43 @@ def test_a_cli_that_crashes_in_its_worktree_launch_is_closed(tmp_path, monkeypat
         if not seen:
             monkeypatch.setattr(core, "cli_changed", lambda record, running: None)
         assert pump(5, lambda: _tick(core, pty)), "the shell alone was kept"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("refuses", [False, True])
+def test_a_cli_that_dies_between_two_real_looks(tmp_path, monkeypatch, refuses):
+    """By the watch's real 500 ms looks, a CLI that only the settle after the
+    typed line saw. A crash is closed within two looks, not at the end of the
+    budget; a refusal is retried."""
+    last = REFUSAL if refuses else "echo 'Invalid API key'; exit 1"
+    srv, core, _client, pty = _refused_rig(
+        tmp_path, monkeypatch, f"{_until_seen(tmp_path)}; {last}", look_ms=500
+    )
+    try:
+        record = core.sessions[pty]
+        _seen_then_gone(record, tmp_path)
+        if refuses:
+            assert pump(5, lambda: _tick(core, pty) or not record.session.worktree_launch)
+            assert pump(5, lambda: _tick(core, pty) or record.session.agent_is_running())
+            assert pty in core.ptys.ptys
+        else:
+            assert pump(4, lambda: pty not in core.ptys.ptys), "watched on, for a CLI that had left"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_a_fetch_that_raises_leaves_no_shell_behind(tmp_path, monkeypatch):
+    """The launch is typed all the same, and its watch ends as any other:
+    a CLI that is gone by then leaves a shell that is closed."""
+    def broken(cwd):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    srv, core, _client, pty = _refused_rig(tmp_path, monkeypatch, "exit 1", hold_s=1.0, fetch=broken)
+    try:
+        assert pump(6, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
     finally:
         srv.shutdown()
         pump(0.3)
@@ -3546,25 +3601,28 @@ def test_start_session_with_no_client_reports_a_session_that_exited(server, tmp_
     assert not ok and text.startswith("The session exited on launch")
 
 
-def test_start_session_reports_a_worktree_launch_that_crashed(server, tmp_path, monkeypatch):
+@pytest.mark.parametrize("look_ms", [50, 500])
+def test_start_session_reports_a_worktree_launch_that_crashed(server, tmp_path, monkeypatch, look_ms):
     """A CLI that dies in its `-w` launch without refusing the worktree is
-    told as an exit, well before the deadline's "still running"."""
+    told as an exit, well before the deadline's "still running": seen by
+    the watch, or gone between two of its real looks."""
     from collins.service import session as session_mod
 
     monkeypatch.setenv("SHELL", "/bin/sh")
     monkeypatch.setattr(session_mod, "freshen", lambda cwd: ("fetched", "origin/main"))
-    monkeypatch.setattr(session_mod, "WORKTREE_LAUNCH_POLL_MS", 50)
+    monkeypatch.setattr(session_mod, "WORKTREE_LAUNCH_POLL_MS", look_ms)
     ends = Client()
     client = server.connect(ends.on_output, ends.on_event, device="laptop")
     rig = _starter_rig(server, client, tmp_path, monkeypatch)
     monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: False)
     (rig.work / ".git").mkdir()
-    stage_cli("sleep 0.6; echo 'Invalid API key'; exit 1")
+    stage_cli(f"{_until_seen(tmp_path)}; echo 'Invalid API key'; exit 1")
     answer = rig.tools.dispatch(
         1, "start_session", {"prompt": "go", "cwd": str(rig.work), "worktree": True}
     )
     assert _sibling(server, rig).session.worktree_launch
-    assert pump(8, lambda: answer.resolved)
+    _seen_then_gone(_sibling(server, rig), tmp_path)
+    assert pump(5, lambda: answer.resolved)
     ok, text = answer.result()
     assert not ok and text.startswith("The session exited on launch"), text
 

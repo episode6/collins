@@ -1399,6 +1399,59 @@ def test_a_cli_missed_by_one_look_is_still_watched(launch, tmp_path, agent):
     assert session.worktree_launch and host.launches == []
 
 
+def _seen_and_gone_between_looks(session, clock, agent):
+    """The CLI starts and dies between two looks of the watch; the host's
+    own reading (a foreground flip, a /proc poll) is what saw it."""
+    agent["running"] = False
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS // 5)
+    agent["running"] = True
+    assert session.agent_is_running()
+    agent["running"] = False
+
+
+def test_a_cli_only_the_host_saw_has_left_too(launch, tmp_path, agent):
+    """A crash 250 ms into the launch, by the real 500 ms looks: the watch
+    never saw that CLI, and ran its whole budget while the caller was told
+    the session is still running."""
+    session, term, host, clock = _watched(launch, tmp_path)
+    _seen_and_gone_between_looks(session, clock, agent)
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+    assert session.worktree_launch and host.launches == []  # one look is no verdict
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+    assert not session.worktree_launch and host.launches == ["left"]
+    assert term.writes == ["claude -w\n"]
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_refusal_as_quick_is_still_retried(launch, tmp_path, agent, late):
+    """The same quick exit, for a refusal: on the screen by the first look,
+    or only after it. The retry wins over "the CLI has left"."""
+    session, term, host, clock = _watched(launch, tmp_path)
+    _seen_and_gone_between_looks(session, clock, agent)
+    if late:
+        clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+        assert host.launches == []
+    term.screen_text_extra = "\nError creating worktree: not trusted"
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+    assert term.writes[-1] == "claude\n" and host.launches == ["restarting"]
+
+
+def test_a_cli_seen_before_the_launch_was_typed_is_not_this_launchs(launch, tmp_path, agent):
+    """A `claude` of the shell's startup file, read while the default branch
+    is fetched: the launch typed after it is not up yet, and has not left."""
+    from collins.providers import SessionOptions
+
+    session, term, host, clock = launch(options=SessionOptions(worktree=True))
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    assert session.agent_is_running() and term.writes == []
+    agent["running"] = False
+    clock.advance(0)
+    assert term.writes == ["claude -w\n"]
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS * 4)
+    assert session.worktree_launch and host.launches == []
+
+
 def test_a_cli_not_up_yet_has_not_left(launch, tmp_path, agent):
     """The shell still runs its rc: nothing has been seen running, so
     nothing has gone, and the watch keeps its whole budget."""
@@ -1476,6 +1529,27 @@ def test_a_failed_fetch_warns_and_launches_anyway(launch, tmp_path, freshens):
     )
 
 
+def test_a_fetch_that_raises_is_a_failed_fetch(launch, tmp_path, monkeypatch, caplog):
+    """The launch is typed and watched all the same: with nothing landed the
+    shell stayed bare, and `worktree_launch` on for its life."""
+    from collins.providers import SessionOptions
+
+    def broken(cwd):
+        raise ValueError("bytes nobody expected")
+
+    monkeypatch.setattr(session_mod, "freshen", broken)
+    session, term, host, clock = launch(options=SessionOptions(worktree=True))
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    assert clock.idle_priority("_freshened") == session_mod.GLib.PRIORITY_DEFAULT
+    clock.advance(0)
+    assert term.writes == ["claude -w\n"]
+    assert any("couldn't fetch the default branch (ValueError)" in line for line in host.painted())
+    assert "bytes nobody expected" in caplog.text  # the log has the whole of it
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS * (session_mod.WORKTREE_LAUNCH_POLL_TICKS + 1))
+    assert not session.worktree_launch and host.launches == ["over"]
+
+
 def test_only_a_worktree_launch_fetches(launch, tmp_path, freshens):
     from collins.providers import SessionOptions
 
@@ -1529,27 +1603,6 @@ def test_a_sandboxed_launch_writes_its_plan_and_registers(launch, tmp_path):
 
     box_host = FakeSandboxHost(tmp_path)
     session, term, host, clock = launch(
-def test_a_fetch_that_raises_is_a_failed_fetch(launch, tmp_path, monkeypatch, caplog):
-    """The launch is typed and watched all the same: with nothing landed the
-    shell stayed bare, and `worktree_launch` on for its life."""
-    from collins.providers import SessionOptions
-
-    def broken(cwd):
-        raise ValueError("bytes nobody expected")
-
-    monkeypatch.setattr(session_mod, "freshen", broken)
-    session, term, host, clock = launch(options=SessionOptions(worktree=True))
-    session.spawn(str(tmp_path), None)
-    _spawned(session, term)
-    assert clock.idle_priority("_freshened") == session_mod.GLib.PRIORITY_DEFAULT
-    clock.advance(0)
-    assert term.writes == ["claude -w\n"]
-    assert any("couldn't fetch the default branch (ValueError)" in line for line in host.painted())
-    assert "bytes nobody expected" in caplog.text  # the log has the whole of it
-    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS * (session_mod.WORKTREE_LAUNCH_POLL_TICKS + 1))
-    assert not session.worktree_launch and host.launches == ["over"]
-
-
         options=SessionOptions(sandbox=True), sandbox_host=lambda: box_host
     )
     session.spawn(str(tmp_path), None)

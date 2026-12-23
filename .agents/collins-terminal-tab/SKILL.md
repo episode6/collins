@@ -423,10 +423,16 @@ either: every end of the watch tells the host, which asks again.
 sandboxed launch, its old box unmounted, comes to type) begins the startup
 hold afresh with its re-check scheduled, so a retry that fails too, or has
 no `claude` to type, still ends; `launch_watch_over(cli_left)` asks at
-once. `cli_left` is a CLI the watch saw up and then missed in two looks in
-a row with no refusal on the screen (a crash, a bad login), which ends the
-watch early: `start_session` answers "exited on launch" from it, where a
-watch run to its end would let the 12 s deadline say "still running". A new
+once. `cli_left` is a CLI seen up and then missed in two looks in a row with
+no refusal on the screen (a crash, a bad login), which ends the watch early:
+`start_session` answers "exited on launch" from it, where a watch run to its
+end would let the 12 s deadline say "still running". Any reading of
+`Session.agent_is_running` since the launch was typed counts as seen, the
+host's between two looks too (a foreground flip, the /proc poll), never
+`cli_ever_ran`, which a program of a zsh startup file sets as well. The
+screen is read before each of the two looks, so a refusal always wins. A
+fetch that raises lands as a failed one: a launch that is never typed starts
+no watch, and nothing would ever turn `worktree_launch` off. A new
 way for the watch to end, or a new flow that types a CLI into a shell one
 has left, has to tell the host too. *Restart to apply* does not: detached
 between the CLI's exit and the resume, its shell is closed and the row

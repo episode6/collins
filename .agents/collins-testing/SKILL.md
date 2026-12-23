@@ -561,6 +561,8 @@ A stub `claude` that the tab spawns and types into must:
    command's own tail. Only the length decides, so a scratch name with three
    underscores, dropped from the app id, failed `check_start_session_worktree.py`
    once and every time that length was forced. The `\x1b[K` is what cures it.
+   An error the provider looks for at the start of a line (`Error creating
+   worktree:`) needs its own row for the same reason: print a newline first.
 3. Write a transcript under `COLLINS_PROJECTS_DIR/<encoded cwd>/<uuid>.jsonl`
    so the tab's resolver binds (the directory name is the cwd with every
    non-alphanumeric character replaced by `-`; filenames must be UUID-shaped
