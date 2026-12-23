@@ -24,6 +24,7 @@ import tty
 
 import pytest
 from gi.repository import GLib
+from openfds import open_fds, opened_since
 
 from collins.api.protocol import FLAG_REDRAW, FLAG_REDRAW_END, QUEUE_BYTES
 from collins.service import keeper, ptyserver, termscreen, termstream
@@ -201,19 +202,16 @@ def test_the_child_starts_with_default_signals_and_no_mask(server):
 
 
 def test_a_bad_argv_or_cwd_is_a_spawn_error_with_no_leak(server):
-    def fds():
-        return set(os.listdir("/proc/self/fd"))
-
     spawn_cat(server)
     pump(lambda: True)
-    before = fds()
+    before = open_fds()
     with pytest.raises(ptyserver.SpawnError) as info:
         server.spawn("shell", ["/nonexistent/binary"], os.getcwd())
     assert info.value.errno == 2 and info.value.filename == "/nonexistent/binary"
     with pytest.raises(ptyserver.SpawnError) as info:
         server.spawn("shell", ["cat"], "/nonexistent/dir")
     assert info.value.errno == 2 and info.value.filename == "/nonexistent/dir"
-    assert fds() == before
+    assert opened_since(before) == {}
     assert len(server.ptys) == 1  # neither made it into the table
     assert server.recorder.calls[-1][1] is not None
 
@@ -758,19 +756,16 @@ def test_signal_reaches_the_child(server):
 
 
 def test_no_fd_leaks_after_200_spawns(server):
-    def fds():
-        return len(os.listdir("/proc/self/fd"))
-
     spawn_cat(server)  # warm the loop's own sources up
     pump(lambda: True)
-    baseline = fds()
+    baseline = open_fds()
     done = []
     for batch in range(10):
         ids = [server.spawn("shell", ["true"], os.getcwd()) for _ in range(20)]
         pump(lambda ids=ids: all(i not in server.ptys for i in ids), timeout=10, what=f"batch {batch}")
         done.extend(ids)
     assert len(done) == 200
-    assert fds() == baseline
+    assert opened_since(baseline) == {}
 
 
 # -- the saved model

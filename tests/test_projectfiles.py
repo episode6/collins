@@ -12,6 +12,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from openfds import open_fds, opened_since
 
 from collins import projectfiles
 from collins.projectfiles import (
@@ -797,7 +798,7 @@ def test_the_placeholder_path_never_removes_something_swapped_over_its_placehold
     monkeypatch.setattr(projectfiles, "_rename_noreplace", lambda *a: False)
     (tmp_path / "dest").mkdir()
     (tmp_path / "a.txt").write_text("A")
-    before = _fds()
+    before = open_fds()
     events = _record_calls(monkeypatch)
     real_rename = projectfiles.os.rename
 
@@ -820,7 +821,7 @@ def test_the_placeholder_path_never_removes_something_swapped_over_its_placehold
     after = events[renamed:]
     assert after.index(("lstat", "a.txt")) < after.index(("close", placeholder))  # the undo, then the close
     assert ("unlink", "a.txt") not in after  # the stranger's inode is not the held one
-    assert _fds() == before
+    assert _leaked(before) == {}
 
 
 def test_the_placeholder_path_removes_its_own_placeholder_whatever_was_done_to_it(tmp_path, monkeypatch):
@@ -840,9 +841,9 @@ def test_the_placeholder_path_removes_its_own_placeholder_whatever_was_done_to_i
         raise OSError(errno.EACCES, "Permission denied")
 
     monkeypatch.setattr(projectfiles.os, "rename", touch_then_refuse)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "a.txt")], move=True)
-    assert outcome.error is PasteError.FAILED and _fds() == before
+    assert outcome.error is PasteError.FAILED and _leaked(before) == {}
     assert os.listdir(tmp_path / "dest") == [] and (tmp_path / "a.txt").read_text() == "A"
     assert os.listdir(tmp_path / "elsewhere") == ["theirs"]  # their link is theirs
 
@@ -863,10 +864,10 @@ def test_the_placeholder_path_meeting_another_filesystem_takes_the_copy_path(tmp
     os.chmod(tmp_path / "a.txt", 0o640)
     (tmp_path / "tree" / "sub").mkdir(parents=True)
     (tmp_path / "tree" / "sub" / "f").write_text("f")
-    before = _fds()
+    before = open_fds()
     sources = [str(tmp_path / "a.txt"), str(tmp_path / "tree")]
     outcomes = paste_entries(tmp_path, tmp_path / "dest", sources, move=True)
-    assert [o.error for o in outcomes] == [None, None] and _fds() == before
+    assert [o.error for o in outcomes] == [None, None] and _leaked(before) == {}
     assert (tmp_path / "dest" / "a.txt").read_text() == "A"
     # The copy's mode, not the placeholder's 0600.
     assert stat.S_IMODE(os.stat(tmp_path / "dest" / "a.txt").st_mode) == 0o640
@@ -877,8 +878,11 @@ def test_the_placeholder_path_meeting_another_filesystem_takes_the_copy_path(tmp
 # -- the holds (D47): nothing is named by path again once the hold is lost ---------------
 
 
-def _fds() -> int:
-    return len(os.listdir("/proc/self/fd"))
+def _leaked(before: dict[int, str]) -> dict[int, str]:
+    """What is open on a path and was not in *before*: a hold left open
+    (`projectfiles` opens nothing but paths). Never a count: the process's
+    other descriptors come and go by themselves (tests/openfds.py)."""
+    return opened_since(before, paths=True)
 
 
 def _swap_for_link(path: Path, to: Path) -> None:
@@ -905,9 +909,9 @@ def test_a_destination_swapped_for_a_link_out_after_the_check_is_refused_outside
         return target, error
 
     monkeypatch.setattr(projectfiles, "paste_target", check_then_swap)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(root, root / "dest", [str(root / "a.txt")])
-    assert outcome.error is PasteError.OUTSIDE and os.listdir(outside) == [] and _fds() == before
+    assert outcome.error is PasteError.OUTSIDE and os.listdir(outside) == [] and _leaked(before) == {}
     # The hold is taken once for the whole clipboard: a cut the same.
     (outcome,) = paste_entries(root, root / "dest", [str(root / "a.txt")], move=True)
     assert outcome.error is PasteError.OUTSIDE and (root / "a.txt").exists() and os.listdir(outside) == []
@@ -932,11 +936,11 @@ def test_a_source_whose_parent_is_swapped_for_a_link_out_is_source_outside_with_
             _swap_for_link(root / "sub", outside)  # after the realpath pre-check passed
         return path.startswith(str(root.resolve()))
 
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(root, root / "dest", [str(root / "sub" / "a.txt")], False, allowed)
     assert outcome.error is PasteError.SOURCE_OUTSIDE
     assert asked[1] == str(outside.resolve())  # the held parent's own path, confined
-    assert os.listdir(root / "dest") == [] and canary.read_text() == "canary" and _fds() == before
+    assert os.listdir(root / "dest") == [] and canary.read_text() == "canary" and _leaked(before) == {}
 
 
 def test_a_subdirectory_swapped_for_a_link_out_during_the_walk_is_copied_as_a_link(tmp_path, monkeypatch):
@@ -958,9 +962,9 @@ def test_a_subdirectory_swapped_for_a_link_out_during_the_walk_is_copied_as_a_li
         return real_scandir(fd)
 
     monkeypatch.setattr(projectfiles.os, "scandir", swap_on_first)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(root, root / "dest", [str(root / "tree")])
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     copied = root / "dest" / "tree"
     assert (copied / "top.txt").read_text() == "top"
     assert (copied / "sub").is_symlink() and os.readlink(copied / "sub") == str(outside)
@@ -989,13 +993,13 @@ def test_a_link_planted_inside_the_new_tree_at_a_subdirectorys_name_is_an_error_
             os.symlink(str(outside), "sub", dir_fd=kwargs.get("dir_fd"))
 
     monkeypatch.setattr(projectfiles.os, "mkdir", plant)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(root, root / "dest", [str(root / "tree")])
     # Every directory is made under a temporary name (D53), never the one
     # it lands on, so nothing can be swapped in between its mkdir and its
     # open; the planted link makes the landing `EEXIST`, an error entry.
     assert all(name.startswith(".collins-") for name in made) and len(made) == 2
-    assert outcome.error is PasteError.FAILED and _fds() == before
+    assert outcome.error is PasteError.FAILED and _leaked(before) == {}
     # The banner's words are the entry's: the rule and the name, never a path
     # of the tree or the temporary name (nit 5 of the 2026-10-18 review).
     assert outcome.message == "File exists: sub"
@@ -1026,9 +1030,9 @@ def test_a_source_swapped_before_the_unlink_leaves_the_stranger_and_counts_the_m
         return real_lstat(path, *args, **kwargs)
 
     monkeypatch.setattr(projectfiles.os, "lstat", swap_then_answer)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "a.txt")], move=True)
-    assert outcome.error is None and outcome.target == tmp_path / "dest" / "a.txt" and _fds() == before
+    assert outcome.error is None and outcome.target == tmp_path / "dest" / "a.txt" and _leaked(before) == {}
     assert (tmp_path / "dest" / "a.txt").read_text() == "mine"
     assert (tmp_path / "a.txt").read_text() == "stranger"
 
@@ -1044,7 +1048,7 @@ def test_a_cross_filesystem_file_whose_target_is_swapped_before_the_failing_unli
     _force_copy_path(monkeypatch)
     (tmp_path / "dest").mkdir()
     (tmp_path / "a.txt").write_text("mine")
-    before = _fds()
+    before = open_fds()
     events = _record_calls(monkeypatch)
     recording_unlink = projectfiles.os.unlink
     dest_fd = os.open(tmp_path / "dest", os.O_RDONLY | os.O_DIRECTORY)
@@ -1072,7 +1076,7 @@ def test_a_cross_filesystem_file_whose_target_is_swapped_before_the_failing_unli
     after = events[refused:]
     assert after.index(("lstat", "a.txt")) < after.index(("close", copy))  # the undo, then the close
     assert ("unlink", "a.txt") not in after  # the undo found a stranger and unlinked nothing
-    assert _fds() == before
+    assert _leaked(before) == {}
 
 
 def test_a_source_gone_before_or_at_its_unlink_keeps_the_copy_and_counts_the_move_done(
@@ -1100,11 +1104,11 @@ def test_a_source_gone_before_or_at_its_unlink_keeps_the_copy_and_counts_the_mov
 
     monkeypatch.setattr(projectfiles.os, "lstat", vanish_before_the_check)
     monkeypatch.setattr(projectfiles.os, "unlink", vanish_at_the_unlink)
-    before = _fds()
+    before = open_fds()
     sources = [str(tmp_path / "a.txt"), str(tmp_path / "b.txt")]
     outcomes = paste_entries(tmp_path, tmp_path / "dest", sources, move=True)
     monkeypatch.undo()
-    assert [o.error for o in outcomes] == [None, None] and _fds() == before
+    assert [o.error for o in outcomes] == [None, None] and _leaked(before) == {}
     assert (tmp_path / "dest" / "a.txt").read_text() == "mine"
     assert (tmp_path / "dest" / "b.txt").read_text() == "mine too"
     assert sorted(os.listdir(tmp_path)) == ["dest"]
@@ -1130,10 +1134,10 @@ def test_a_tree_copied_across_whose_source_was_replaced_is_left_and_the_move_don
         return real_lstat(path, dir_fd=dir_fd)
 
     monkeypatch.setattr(projectfiles.os, "lstat", replace_before_the_check)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "tree")], move=True)
     monkeypatch.undo()
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     assert (tmp_path / "dest" / "tree" / "f").read_text() == "f"
     assert (tmp_path / "tree" / "theirs").read_text() == "theirs"
     assert (tmp_path / "aside" / "f").read_text() == "f"
@@ -1163,12 +1167,13 @@ def test_a_link_moved_across_is_pinned_on_both_sides(tmp_path, monkeypatch):
         return real_unlink(path, dir_fd=dir_fd)
 
     monkeypatch.setattr(projectfiles.os, "unlink", refuse_source)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "ln")], move=True)
-    assert outcome.error is PasteError.FAILED and os.listdir(tmp_path / "dest") == [] and _fds() == before
+    assert outcome.error is PasteError.FAILED and _leaked(before) == {}
+    assert os.listdir(tmp_path / "dest") == []
     swap[0] = True
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "ln")], move=True)
-    assert outcome.error is PasteError.FAILED and _fds() == before
+    assert outcome.error is PasteError.FAILED and _leaked(before) == {}
     landed = tmp_path / "dest" / "ln"
     assert not landed.is_symlink() and landed.read_text() == "stranger"
     assert os.readlink(tmp_path / "ln") == "real.txt" and (tmp_path / "real.txt").read_text() == "real"
@@ -1195,10 +1200,10 @@ def test_a_rename_whose_directory_is_swapped_for_a_link_out_is_outside(tmp_path,
         return answer
 
     monkeypatch.setattr(projectfiles, "rename_target", check_then_swap)
-    before = _fds()
+    before = open_fds()
     assert rename_entry(root, root / "sub" / "a.txt", root / "sub" / "b.txt") == (None, RenameError.OUTSIDE)
     assert os.listdir(outside) == ["a.txt"] and (outside / "a.txt").read_text() == "theirs"
-    assert _fds() == before
+    assert _leaked(before) == {}
 
 
 def test_the_held_path_is_the_kernels_and_is_never_resolved_again(tmp_path):
@@ -1265,9 +1270,9 @@ def test_a_destination_removed_after_the_check_is_not_a_dir(tmp_path, monkeypatc
         return fd
 
     monkeypatch.setattr(projectfiles, "_open_dir", open_then_remove)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "a.txt")])
-    assert outcome.error is PasteError.NOT_A_DIR and _fds() == before
+    assert outcome.error is PasteError.NOT_A_DIR and _leaked(before) == {}
     assert (tmp_path / "a.txt").read_text() == "A"
 
 
@@ -1300,7 +1305,7 @@ def test_a_folder_that_can_be_searched_but_not_listed_is_worked_in_as_before(
     (tmp_path / "tree" / "sub" / "f").write_text("f")
     (tmp_path / "tree2").mkdir()
     os.chmod(blind, 0o300)
-    before = _fds()
+    before = open_fds()
     try:
         with pytest.raises(PermissionError):
             os.listdir(blind)  # the premise
@@ -1317,7 +1322,7 @@ def test_a_folder_that_can_be_searched_but_not_listed_is_worked_in_as_before(
         assert outcomes[3].target == blind / "in (copy).txt"  # the next free name, found without a listing
         cut = [str(tmp_path / "cut.txt"), str(tmp_path / "tree2")]
         assert [o.error for o in paste_entries(tmp_path, blind, cut, move=True)] == [None, None]
-        assert _fds() == before
+        assert _leaked(before) == {}
     finally:
         os.chmod(blind, 0o755)
     assert sorted(os.listdir(blind)) == [
@@ -1396,9 +1401,9 @@ def test_a_mkdir_whose_parent_is_swapped_for_a_link_out_is_outside(tmp_path, mon
         return answer
 
     monkeypatch.setattr(projectfiles, "_exists", check_then_swap)
-    before = _fds()
+    before = open_fds()
     assert make_directory(root, root / "sub" / "made") is MkdirError.OUTSIDE
-    assert os.listdir(outside) == [] and _fds() == before
+    assert os.listdir(outside) == [] and _leaked(before) == {}
 
 
 def test_a_target_swapped_for_a_link_out_between_the_bytes_and_the_metadata_touches_nothing_outside(
@@ -1462,22 +1467,22 @@ def test_a_copy_failing_after_bytes_went_leaves_nothing_at_the_destination(tmp_p
         raise OSError(errno.EIO, "Input/output error")
 
     monkeypatch.setattr(projectfiles.os, "sendfile", write_then_fail)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "big.bin")])
     assert outcome.error is PasteError.FAILED and "Input/output" in outcome.message
-    assert os.listdir(tmp_path / "dest") == [] and _fds() == before
+    assert os.listdir(tmp_path / "dest") == [] and _leaked(before) == {}
     # And a cut across filesystems, the same.
     _force_copy_path(monkeypatch)
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "big.bin")], move=True)
     assert outcome.error is PasteError.FAILED and os.listdir(tmp_path / "dest") == []
-    assert (tmp_path / "big.bin").exists() and _fds() == before
+    assert (tmp_path / "big.bin").exists() and _leaked(before) == {}
 
 
 @pytest.mark.parametrize("primitive", ["renameat2", "placeholder", "copy"])
 def test_no_descriptor_is_left_open_on_any_refusal_or_failure(tmp_path, monkeypatch, primitive):
-    """Every hold is closed in a `finally`: the count of open descriptors
-    is the same after each refused or failed copy, move, rename and mkdir,
-    on each of the move's three paths."""
+    """Every hold is closed in a `finally`: no descriptor is left open
+    after any refused or failed copy, move, rename and mkdir, on each of
+    the move's three paths."""
     if os.geteuid() == 0:
         pytest.skip("root writes anywhere")
     if primitive == "placeholder":
@@ -1504,15 +1509,15 @@ def test_no_descriptor_is_left_open_on_any_refusal_or_failure(tmp_path, monkeypa
     os.chmod(locked, 0o555)  # nothing leaves it, nothing lands in it
     os.chmod(closed, 0o555)
     failed, missing = PasteError.FAILED, PasteError.MISSING
-    before = _fds()
+    before = open_fds()
     try:
         # Copies: a FIFO, a device, a file that cannot be read, one that is gone, a tree holding a FIFO.
         sources = [tmp_path / "pipe", "/dev/null", tmp_path / "unreadable.txt", tmp_path / "gone"]
         sources = [str(source) for source in sources]
         assert [o.error for o in paste_entries(tmp_path, dest, sources)] == [failed, failed, failed, missing]
-        assert _fds() == before and os.listdir(dest) == []
+        assert _leaked(before) == {} and os.listdir(dest) == []
         (outcome,) = paste_entries(tmp_path, dest, [str(tmp_path / "tree")])
-        assert outcome.error is failed and "Not a regular file" in outcome.message and _fds() == before
+        assert outcome.error is failed and "Not a regular file" in outcome.message and _leaked(before) == {}
         # The walk finished, so the tree lands short of the FIFO (S1 of the
         # 2026-10-18 review), under its final name and no temporary one.
         assert os.listdir(dest) == ["tree"] and sorted(os.listdir(dest / "tree")) == ["f", "sub"]
@@ -1522,17 +1527,17 @@ def test_no_descriptor_is_left_open_on_any_refusal_or_failure(tmp_path, monkeypa
         into = [str(tmp_path / "ok.txt"), str(tmp_path / "ln"), str(tmp_path / "tree")]
         for move in (False, True):
             assert [o.error for o in paste_entries(tmp_path, closed, into, move)] == [failed] * 3
-            assert _fds() == before and os.listdir(closed) == []
+            assert _leaked(before) == {} and os.listdir(closed) == []
         # Out of a folder that gives nothing up: a file, a link, a tree, cut.
         out = [str(locked / "a.txt"), str(locked / "ln"), str(locked / "folder")]
         assert [o.error for o in paste_entries(tmp_path, dest, out, True)] == [failed] * 3
-        assert _fds() == before
+        assert _leaked(before) == {}
         assert sorted(os.listdir(locked)) == ["a.txt", "folder", "ln", "taken.txt"]
         # A file or a link whose source could not be unlinked is undone; a tree is kept (D46).
         assert os.listdir(dest) == (["folder"] if primitive == "copy" else [])
         # A destination that is gone, a rename onto a taken name and one refused, a mkdir refused.
         (outcome,) = paste_entries(tmp_path, tmp_path / "gone-dest", [str(tmp_path / "ok.txt")])
-        assert outcome.error is PasteError.NOT_A_DIR and _fds() == before
+        assert outcome.error is PasteError.NOT_A_DIR and _leaked(before) == {}
         assert rename_entry(tmp_path, locked / "a.txt", locked / "taken.txt") == (None, RenameError.EXISTS)
         assert rename_entry(tmp_path, tmp_path / "gone", tmp_path / "new") == (None, RenameError.MISSING)
         with pytest.raises(PermissionError):
@@ -1540,7 +1545,7 @@ def test_no_descriptor_is_left_open_on_any_refusal_or_failure(tmp_path, monkeypa
         with pytest.raises(PermissionError):
             make_directory(tmp_path, locked / "made")
         assert make_directory(tmp_path, locked / "folder") is MkdirError.EXISTS
-        assert _fds() == before
+        assert _leaked(before) == {}
         assert sorted(os.listdir(locked)) == ["a.txt", "folder", "ln", "taken.txt"]
     finally:
         os.chmod(locked, 0o755)
@@ -1945,10 +1950,10 @@ def test_a_copied_tree_keeps_what_copytree_kept(tmp_path):
     os.chmod(tree / "pkg" / "deep", 0o500)  # the copy must fill a directory it then makes read-only
     os.chmod(tree / "empty", 0o711)
     (tmp_path / "dest").mkdir()
-    before = _fds()
+    before = open_fds()
     try:
         (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tree)])
-        assert outcome.error is None and _fds() == before
+        assert outcome.error is None and _leaked(before) == {}
         copied = tmp_path / "dest" / "tree"
         assert sorted(os.listdir(os.fsencode(copied))) == sorted(os.listdir(os.fsencode(tree)))
         for index, path in enumerate(entries):
@@ -2016,10 +2021,10 @@ def test_a_tree_copy_is_built_under_a_temporary_name_and_landed_exclusively(tmp_
             os.close(fd)
 
     monkeypatch.setattr(projectfiles.os, "mkdir", stranger_takes_the_name)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(root, root / "d", [str(src)])
     monkeypatch.undo()
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     # Never the final name: the top and the subdirectory each under a temporary one.
     assert len(made) == 2 and all(name.startswith(".collins-") and name != "t" for name in made)
     assert len(set(made)) == 2
@@ -2063,9 +2068,9 @@ def test_a_tree_landing_on_a_taken_name_takes_the_next_without_a_second_copy(tmp
         return real_land(dir_fd, tmp, newname)
 
     monkeypatch.setattr(projectfiles, "_land_in_place", take_the_name_first)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "tree")])
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     assert outcome.target == tmp_path / "dest" / "tree (copy)"
     assert _tree_of(outcome.target) == ["sub", "sub/f:f"]
     assert walks == [str(tmp_path / "dest" / "tree"), str(tmp_path / "dest" / "tree" / "sub")]  # once
@@ -2084,11 +2089,11 @@ def test_a_tree_copy_that_fails_partway_leaves_no_temporary_name(tmp_path, monke
     (tmp_path / "tree" / "sub").mkdir(parents=True)
     (tmp_path / "tree" / "sub" / "f").write_text("f")
     _fail_the_top_landing(monkeypatch)
-    before = _fds()
+    before = open_fds()
     for move in (False, True):
         (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(tmp_path / "tree")], move)
         assert outcome.error is PasteError.FAILED and "Input/output" in outcome.message
-        assert os.listdir(tmp_path / "dest") == [] and _fds() == before
+        assert os.listdir(tmp_path / "dest") == [] and _leaked(before) == {}
         assert (tmp_path / "tree" / "sub" / "f").read_text() == "f"  # a cut's source intact
 
 
@@ -2141,10 +2146,10 @@ def test_a_tree_moved_across_removes_exactly_its_source_through_the_held_descrip
         return ok
 
     monkeypatch.setattr(projectfiles, "_holds", swapping_holds)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "d", [str(src)], move=True)
     monkeypatch.undo()
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     assert _tree_of(tmp_path / "d") == ["tree", "tree/in", "tree/in/mine:mine"]
     assert _tree_of(src) == ["theirs", "theirs/precious:PRECIOUS"]  # the stranger's, intact
     # Ours, moved aside: its contents removed through the held descriptor,
@@ -2161,9 +2166,9 @@ def test_a_tree_moved_across_removes_exactly_its_source(tmp_path, monkeypatch):
     (src / "in" / "deeper" / "f").write_text("f")
     (src / "ln").symlink_to("in")
     (tmp_path / "sibling.txt").write_text("s")
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "d", [str(src)], move=True)
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     assert not os.path.lexists(src)
     assert sorted(os.listdir(tmp_path)) == ["d", "sibling.txt"]
     assert _tree_of(tmp_path / "d") == ["tree", "tree/in", "tree/in/deeper", "tree/in/deeper/f:f", "tree/ln"]
@@ -2256,9 +2261,9 @@ def test_a_recursion_error_fails_one_entry_and_the_others_stand(tmp_path, monkey
 
     monkeypatch.setattr(projectfiles, "_walk", too_deep)
     sources = [str(tmp_path / "a.txt"), str(tmp_path / "tree"), str(tmp_path / "z.txt")]
-    before = _fds()
+    before = open_fds()
     outcomes = paste_entries(tmp_path, tmp_path / "dest", sources)
-    assert [o.error for o in outcomes] == [None, PasteError.FAILED, None] and _fds() == before
+    assert [o.error for o in outcomes] == [None, PasteError.FAILED, None] and _leaked(before) == {}
     assert "recursion" in outcomes[1].message
     assert sorted(os.listdir(tmp_path / "dest")) == ["a.txt", "z.txt"]  # the tree's temporary name gone too
 
@@ -2307,12 +2312,12 @@ def test_a_failed_copy_of_a_tree_with_a_read_only_folder_leaves_nothing(tmp_path
     if shape == "cut":
         _force_copy_path(monkeypatch)
     _fail_the_top_landing(monkeypatch)
-    before = _fds()
+    before = open_fds()
     try:
         for _retry in range(2):
             (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(src)], shape == "cut")
             assert outcome.error is PasteError.FAILED and "Input/output" in outcome.message
-            assert os.listdir(tmp_path / "dest") == [] and _fds() == before
+            assert os.listdir(tmp_path / "dest") == [] and _leaked(before) == {}
         assert (src / "ro" / "f").read_text() == "f"  # a cut's source intact
         assert stat.S_IMODE((src / "ro").stat().st_mode) == 0o555  # and never chmodded
     finally:
@@ -2403,11 +2408,11 @@ def test_a_directory_swapped_onto_the_temporary_name_is_neither_filled_nor_empti
     (victim / "deep" / "precious").write_text("PRECIOUS")
     os.chmod(victim, 0o755)
     made = _swap_onto_the_temporary_name(monkeypatch, victim)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "d", [str(src)])
     monkeypatch.undo()
     assert outcome.error is PasteError.FAILED and "Not the folder this copy made" in outcome.message
-    assert _fds() == before and len(made) == 1  # refused before anything else was made
+    assert _leaked(before) == {} and len(made) == 1  # refused before anything else was made
     assert os.listdir(tmp_path / "d") == made  # nothing landed; the stranger's left where it was put
     swapped = tmp_path / "d" / made[0]
     assert _tree_of(swapped) == ["deep", "deep/precious:PRECIOUS"]
@@ -2431,11 +2436,11 @@ def test_a_directory_swapped_in_below_the_top_is_spared_by_the_undo(tmp_path, mo
     victim.mkdir()
     (victim / "precious").write_text("PRECIOUS")
     made = _swap_onto_the_temporary_name(monkeypatch, victim, at=2)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "d", [str(src)])
     monkeypatch.undo()
     assert outcome.error is PasteError.FAILED and "Not the folder this copy made" in outcome.message
-    assert _fds() == before and len(made) == 2
+    assert _leaked(before) == {} and len(made) == 2
     top, sub = made
     assert _tree_of(tmp_path / "d") == [top, f"{top}/{sub}", f"{top}/{sub}/precious:PRECIOUS"]
 
@@ -2453,10 +2458,10 @@ def test_the_temporary_directory_is_judged_by_emptiness_and_never_by_its_owner(t
     (tmp_path / "t" / "f").write_text("f")
     # Any owner but the service's, as an id-mapped mount would present it.
     monkeypatch.setattr(projectfiles.os, "geteuid", lambda: os.getuid() + 1)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "d", [str(tmp_path / "t")])
     monkeypatch.undo()
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     assert _tree_of(tmp_path / "d") == ["t", "t/f:f"]  # landed, no temporary name left
 
     dir_fd = os.open(tmp_path / "d", os.O_RDONLY | os.O_DIRECTORY)
@@ -2475,7 +2480,7 @@ def test_the_temporary_directory_is_judged_by_emptiness_and_never_by_its_owner(t
         assert (tmp_path / "d" / made[0] / "precious").read_text() == "PRECIOUS"
     finally:
         os.close(dir_fd)
-    assert _fds() == before
+    assert _leaked(before) == {}
 
 
 @pytest.mark.parametrize("depth", ["top", "sub"])
@@ -2501,11 +2506,11 @@ def test_a_temporary_directory_that_cannot_be_opened_is_removed(tmp_path, monkey
         return real_open(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(projectfiles.os, "open", failing_open)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "d", [str(src)])
     monkeypatch.undo()
     assert outcome.error is PasteError.FAILED and "Too many open files" in outcome.message
-    assert _fds() == before
+    assert _leaked(before) == {}
     if depth == "top":
         assert os.listdir(tmp_path / "d") == []
     else:
@@ -2548,9 +2553,9 @@ def test_a_tree_with_an_uncopyable_entry_lands_short_and_the_entry_is_failed(
     os.chmod(src / "sub", 0o750)
     if move:
         _force_copy_path(monkeypatch)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(src)], move)
-    assert outcome.error is PasteError.FAILED and _fds() == before
+    assert outcome.error is PasteError.FAILED and _leaked(before) == {}
     assert "Not a regular file" in outcome.message and "pipe" in outcome.message
     assert os.listdir(tmp_path / "dest") == ["t"]  # landed, no temporary name
     landed = tmp_path / "dest" / "t"
@@ -2572,9 +2577,9 @@ def test_a_tree_copy_still_lands_nowhere_when_it_fails_past_the_walk(tmp_path, m
     (src / "sub").mkdir(parents=True)
     (src / "sub" / "f").write_text("f")
     _fail_the_top_landing(monkeypatch)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(src)])
-    assert outcome.error is PasteError.FAILED and _fds() == before
+    assert outcome.error is PasteError.FAILED and _leaked(before) == {}
     assert os.listdir(tmp_path / "dest") == []
 
 
@@ -2591,14 +2596,14 @@ def test_a_temporary_name_in_the_source_is_never_copied(tmp_path, monkeypatch):
     (src / "f").write_text("f")
     (src / ".collins-short").mkdir()  # not the service's shape: copied like any name
     (src / ".collins-short" / "h").write_text("h")
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(src)])
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     assert sorted(os.listdir(tmp_path / "dest" / "t")) == [".collins-short", "f"]
     _force_copy_path(monkeypatch)
     (tmp_path / "d2").mkdir()
     (outcome,) = paste_entries(tmp_path, tmp_path / "d2", [str(src)], move=True)
-    assert outcome.error is None and _fds() == before
+    assert outcome.error is None and _leaked(before) == {}
     assert sorted(os.listdir(tmp_path / "d2" / "t")) == [".collins-short", "f"]
     assert not src.exists()  # the leftover went with the source
 
@@ -2624,9 +2629,9 @@ def test_another_copys_tree_being_built_in_the_source_is_never_copied(tmp_path, 
             planted.append(other)
 
     monkeypatch.setattr(projectfiles.os, "mkdir", plant_in_the_source)
-    before = _fds()
+    before = open_fds()
     (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(src)])
-    assert outcome.error is None and _fds() == before and planted
+    assert outcome.error is None and _leaked(before) == {} and planted
     assert sorted(os.listdir(tmp_path / "dest" / "t")) == ["f", "sub"]
     assert planted[0].is_dir()  # the other copy's tree untouched in the source
 
@@ -2653,10 +2658,10 @@ def test_the_undo_opens_a_copied_folder_with_no_owner_read_bit(tmp_path, monkeyp
 
     monkeypatch.setattr(projectfiles, "_copy_metadata", as_a_strangers_folder)
     _fail_the_top_landing(monkeypatch)
-    before = _fds()
+    before = open_fds()
     for _retry in range(2):
         (outcome,) = paste_entries(tmp_path, tmp_path / "dest", [str(src)])
-        assert outcome.error is PasteError.FAILED and _fds() == before
+        assert outcome.error is PasteError.FAILED and _leaked(before) == {}
         assert os.listdir(tmp_path / "dest") == []
 
 
