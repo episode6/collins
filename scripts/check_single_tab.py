@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""End-to-end check that a window shows one session at a time.
+
+A real App on a real `collins-service`, with two sessions of a stand-in
+`claude`:
+
+- opening B puts A away: one page, and A runs on in the service as a running
+  row; opening A again attaches the same pty, and B goes the same way;
+- a new-chat screen is the window's one tab too, and leaves a draft behind
+  when a session is opened over it;
+- a tab with a command in its terminal panel, an unsaved editor buffer or this
+  computer lent to its session stays, says so once, and goes at the next
+  switch after that is over;
+- a reopen brings one tab back, and none over a tab that is there;
+- a session started for another one opens no tab beside it;
+- sessions opened back to back, before any of their facts can land, are all
+  detached and never ended;
+- a tab handed to another window puts that window's tab away.
+
+    bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
+        python3 scripts/check_single_tab.py
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+
+E2E = tempfile.mkdtemp(prefix="collins-singletab-")
+RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
+
+# Isolation first: every one of these is read at import time somewhere below.
+os.environ["SHELL"] = "/bin/bash"
+os.environ["COLLINS_DEBUG_API"] = "1"
+os.environ["COLLINS_APP_ID"] = f"com.episode6.Collins.E2E.{RUN}"
+os.environ["COLLINS_PROJECTS_DIR"] = f"{E2E}/projects"
+os.environ["COLLINS_CLAUDE_CONFIG"] = f"{E2E}/claude.json"
+os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
+os.environ["COLLINS_UPLOADS_DIR"] = f"{E2E}/uploads"
+os.environ["COLLINS_PTY_STATE_DIR"] = f"{E2E}/pty"
+os.environ["XDG_CONFIG_HOME"] = f"{E2E}/config"
+os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
+os.environ["XDG_CACHE_HOME"] = f"{E2E}/cache"
+
+REPO = f"{E2E}/repo"
+PROJECT = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO)
+A = "11111111-aaaa-4aaa-8aaa-111111111111"
+B = "22222222-bbbb-4bbb-8bbb-222222222222"
+NOTES = f"{REPO}/notes.txt"
+
+for path in (PROJECT, f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", REPO):
+    os.makedirs(path, exist_ok=True)
+with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
+    fh.write("{}")
+with open(NOTES, "w", encoding="utf-8") as fh:
+    fh.write("one line\n")
+with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
+    json.dump({"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"},
+               "names": {A: "Session A", B: "Session B"}}, fh)
+for minute, sid in enumerate((A, B)):
+    with open(f"{PROJECT}/{sid}.jsonl", "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": sid,
+                             "timestamp": f"2026-12-01T10:0{minute}:00.000Z",
+                             "message": {"role": "user", "content": f"session {minute}"}}) + "\n")
+
+# The stand-in: the CLI's box, a transcript for a session that has none, and
+# Ctrl+C to leave by.
+_SHIM = r"""#!/usr/bin/env python3
+import json, os, sys, time, tty, uuid
+if sys.argv[1:2] == ["agents"]:
+    print("[]")
+    sys.exit(0)
+if "-p" in sys.argv or "--version" in sys.argv:
+    sys.exit(0)
+cwd = os.getcwd()
+folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum() else "-" for c in cwd))
+if "--resume" not in sys.argv:
+    sid = str(uuid.uuid4())
+    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    with open(os.path.join(folder, sid + ".jsonl"), "w") as fh:
+        fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,
+                             "message": {"role": "user", "content": "a new session"}}) + "\n")
+tty.setraw(0)
+sys.stdout.write("\r\x1b[K\u276f\u00a0")
+sys.stdout.flush()
+while True:
+    chunk = os.read(0, 4096)
+    if not chunk or b"\x03" in chunk:
+        break
+"""
+with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
+    fh.write(_SHIM)
+os.chmod(f"{E2E}/bin/claude", 0o755)
+os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import e2e_service  # noqa: E402
+
+PASSED = 0
+FAILED = 0
+
+
+def check(label: str, ok: object, detail: object = "") -> None:
+    global PASSED, FAILED
+    if ok:
+        PASSED += 1
+        print(f"  ok  {label}", flush=True)
+    else:
+        FAILED += 1
+        print(f"FAIL  {label}  {detail!r}", flush=True)
+
+
+def watchdog() -> None:
+    time.sleep(110)
+    print("timed out", file=sys.stderr)
+    e2e_service._stop_all()
+    os._exit(3)
+
+
+threading.Thread(target=watchdog, daemon=True).start()
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Vte", "3.91")
+from gi.repository import GLib  # noqa: E402
+
+from collins import apilink, i18n, newchat, trust  # noqa: E402
+from collins.app import App  # noqa: E402
+from collins.state import AppState  # noqa: E402
+from collins.window import MainWindow  # noqa: E402
+
+TOASTS: list[str] = []
+_show_toast = MainWindow.show_toast
+
+
+def show_toast(win, text: str) -> None:
+    TOASTS.append(text)
+    _show_toast(win, text)
+
+
+MainWindow.show_toast = show_toast
+
+i18n.init(AppState().get_setting("language"))
+trust.trust_dir(REPO)
+e2e_service.start_service()
+app = App()
+
+
+def until(predicate, seconds: float = 10):
+    """Step the script's generator until *predicate* holds; whether it did."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        yield 20
+    return bool(predicate())
+
+
+def tabs(win) -> list:
+    return [win.tab_view.get_nth_page(i).get_child() for i in range(win.tab_view.get_n_pages())]
+
+
+def shown(win) -> list:
+    """The session ids of the window's tabs."""
+    return [tab.session_id for tab in tabs(win)]
+
+
+def tab_of(win, sid: str):
+    page = win._page_for(sid)
+    return page.get_child() if page is not None else None
+
+
+def runs(pty: int | None) -> bool:
+    """Whether the service still runs *pty*'s CLI, asked of the service."""
+    if pty not in app.store.agent_ptys():
+        return False
+    return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
+
+
+def steps():
+    yield from until(lambda: app.get_active_window() is not None)
+    win = app.get_active_window()
+    store = app.store
+    yield from until(lambda: store.get_session(A) is not None and store.get_session(B) is not None)
+
+    def go(sid: str, until_alone: bool = True):
+        win.open_session(store.get_session(sid))
+        yield from until(lambda: tab_of(win, sid) is not None and tab_of(win, sid).pty_id is not None)
+        if until_alone:
+            yield from until(lambda: shown(win) == [sid])
+        yield from until(lambda: runs(tab_of(win, sid).pty_id))
+
+    # -- a switch, and back --
+    yield from go(A)
+    pty_a = tab_of(win, A).pty_id
+    check("A opens in the window's one tab", shown(win) == [A] and runs(pty_a), shown(win))
+    yield from go(B)
+    pty_b = tab_of(win, B).pty_id
+    check("opening B leaves one tab, B's, selected",
+          shown(win) == [B] and win.tab_view.get_selected_page() is win._page_for(B), shown(win))
+    check("A runs on in the service", runs(pty_a), store.agent_ptys())
+    yield from until(lambda: store.get_item(A).running)
+    check("...as a running row", store.get_item(A).running and store.pty_for(A) == pty_a)
+    yield from go(A)
+    check("opening A again attaches the pty it had", tab_of(win, A).pty_id == pty_a,
+          (tab_of(win, A).pty_id, pty_a))
+    check("...with no second spawn, and B running on",
+          sorted(store.agent_ptys()) == sorted([pty_a, pty_b]) and runs(pty_b), store.agent_ptys())
+    check("nothing was said", TOASTS == [] and win.get_visible_dialog() is None, TOASTS)
+
+    # -- a new-chat screen --
+    win._launch_new_session(REPO, win._default_provider(), None, False)
+    yield from until(lambda: win.tab_view.get_n_pages() == 1 and tabs(win)[0].is_new_chat)
+    check("a new chat puts the session away", len(tabs(win)) == 1 and tabs(win)[0].is_new_chat and runs(pty_a),
+          shown(win))
+    draft_id = win._placeholder_pages[win.tab_view.get_selected_page()]
+    tabs(win)[0]._new_chat.set_text("half a first prompt")
+    yield from go(B)
+    check("opening a session puts the screen away", shown(win) == [B], shown(win))
+    draft = win.state.get_new_chat_draft(draft_id) or {}
+    check("...its text kept as a draft with a row",
+          newchat.is_draft_id(draft_id) and draft.get("text") == "half a first prompt"
+          and draft_id in win.sidebar.row_order(), (draft, win.sidebar.row_order()))
+
+    # -- a command in the terminal panel --
+    yield from go(A)
+    tab = tab_of(win, A)
+    shell = tab.open_panel_shell()
+    yield from until(lambda: shell._view.pty is not None)
+    shell.run_command("sleep 1000")
+    yield from until(tab.panel_has_running_command)
+    yield from go(B, until_alone=False)
+    yield from until(lambda: TOASTS)
+    check("a tab with a command in its panel stays beside B", sorted(shown(win)) == [A, B], shown(win))
+    busy_said = "“Session A” stays open: a command is running in its terminal panel"
+    check("...and says so", TOASTS == [busy_said], TOASTS)
+    win._make_room()
+    check("...once", TOASTS == [busy_said], TOASTS)
+    yield from go(A)
+    check("selecting the kept tab puts B away", shown(win) == [A] and tab_of(win, A) is tab, shown(win))
+    shell._write(b"\x03")
+    yield from until(lambda: not tab.panel_has_running_command())
+
+    # -- an unsaved editor buffer --
+    tab.open_in_editor(NOTES)
+    yield from until(lambda: tab._editor.open_paths() == [NOTES])
+    opened = next(iter(tab._editor._open.values()))
+    yield from until(opened.view.get_editable)
+    opened.buffer.insert(opened.buffer.get_end_iter(), "typed\n")
+    yield from until(lambda: tab.editor_dirty_count() == 1)
+    TOASTS.clear()
+    yield from go(B, until_alone=False)
+    yield from until(lambda: TOASTS)
+    check("a tab with an unsaved file stays beside B", sorted(shown(win)) == [A, B], shown(win))
+    check("...and says so", TOASTS == ["“Session A” stays open: its editor has unsaved changes"], TOASTS)
+    yield from go(A)
+    tab.editor_save()
+    yield from until(lambda: tab.editor_dirty_count() == 0)
+    TOASTS.clear()
+    yield from go(B)
+    check("saved, it goes at the next switch", shown(win) == [B] and TOASTS == [] and runs(pty_a), shown(win))
+
+    # -- this computer lent to the session --
+    e2e_service.drop_local(app._service_link)
+    win.apply_families()
+    yield from go(A)
+    tab = tab_of(win, A)
+    check("a session lent nothing", not tab.reach_lent())
+    app.reach_client.set_session(pty_a, A, exec_=True)  # the Commands box
+    check("...and lent this computer, with no command running",
+          tab.reach_lent() and app.reach_client.commands(pty_a) == [])
+    yield from go(B, until_alone=False)
+    yield from until(lambda: TOASTS)
+    check("a tab whose session is lent this computer stays beside B", sorted(shown(win)) == [A, B], shown(win))
+    check("...and says so", TOASTS == ["“Session A” stays open: it has access to this computer"], TOASTS)
+    yield from go(A)
+    app.reach_client.set_session(pty_a, A, exec_=False)
+    TOASTS.clear()
+    yield from go(B)
+    check("no longer lent, it goes", shown(win) == [B] and TOASTS == [] and runs(pty_a), shown(win))
+    apilink.current().call({"t": "debug.local", "local": True})
+    app._service_link.local = True
+
+    # -- a session another one started --
+    count = win.tab_view.get_n_pages()
+    app.tool_client._on_pty_show({"t": "pty.show", "pty": pty_a, "cwd": REPO,
+                                   "handle": tab_of(win, B).session.handle})
+    yield 300
+    check("a session started for this one opens no tab", win.tab_view.get_n_pages() == count == 1, shown(win))
+
+    # -- back to back --
+    for sid in (A, B, A, B, A):
+        win.open_session(store.get_session(sid))
+        while GLib.MainContext.default().iteration(False):
+            pass
+    yield from until(lambda: shown(win) == [A])
+    yield 500
+    check("sessions opened back to back end in one tab", shown(win) == [A], shown(win))
+    check("...and none of them ended", runs(pty_a) and runs(pty_b), store.agent_ptys())
+
+    # -- a reopen --
+    win.reopen_open_tabs([A, B], active=B)
+    yield 300
+    check("a reopen adds nothing over a tab that is there", shown(win) == [A], shown(win))
+    win.detach_page(win._page_for(A))
+    yield from until(lambda: win.tab_view.get_n_pages() == 0)
+    win.reopen_open_tabs([A, B], active=B)
+    yield from until(lambda: shown(win) == [B])
+    yield 300
+    check("over an empty window it brings back the active one alone", shown(win) == [B], shown(win))
+
+    # -- another window --
+    other = app.open_new_window()
+    other.open_session(store.get_session(A))
+    yield from until(lambda: shown(other) == [A] and runs(pty_a))
+    check("each window has its own tab", shown(win) == [B] and shown(other) == [A], (shown(win), shown(other)))
+    win.hand_over_page(win._page_for(B), other)
+    yield from until(lambda: shown(other) == [B])
+    check("a tab handed to a window puts that window's away",
+          shown(other) == [B] and shown(win) == [] and runs(pty_a) and runs(pty_b), (shown(win), shown(other)))
+
+
+gen = steps()
+
+
+def step() -> bool:
+    try:
+        delay = next(gen)
+    except StopIteration:
+        finish()
+        return GLib.SOURCE_REMOVE
+    except Exception as exc:
+        import traceback
+
+        traceback.print_exc()
+        check("the script ran to its end", False, exc)
+        finish()
+        return GLib.SOURCE_REMOVE
+    GLib.timeout_add(delay, step)
+    return GLib.SOURCE_REMOVE
+
+
+def finish() -> None:
+    e2e_service.settle()
+    for pty in list(app.store.agent_ptys()):
+        apilink.current().call({"t": "close", "pty": pty, "mode": "kill"})
+    app.quit()
+
+
+GLib.timeout_add(250, step)
+app.run([])
+shutil.rmtree(E2E, ignore_errors=True)
+print(f"\n{PASSED} passed, {FAILED} failed")
+sys.exit(1 if FAILED or not PASSED else 0)

@@ -280,6 +280,11 @@ def session_window(
 
 
 class MainWindow(Adw.ApplicationWindow):
+    # A window shows one session: selecting a tab puts the others away
+    # (_make_room). Only an e2e check turns this off, to hold what still
+    # takes several tabs.
+    SINGLE_SESSION_TAB = True
+
     def __init__(self, state: RemoteState, store: RemoteStore, **kwargs) -> None:
         super().__init__(**kwargs)
         # The app's mirrors of the service's state and store (see
@@ -343,6 +348,11 @@ class MainWindow(Adw.ApplicationWindow):
         # Pages closing as a *Detach* (§3.21): no ask, no graceful exit, the
         # pty left running on the service (see detach_page).
         self._detached_pages: set[Adw.TabPage] = set()
+        # The pass that puts the other tabs away after a switch, while one
+        # is due (_schedule_make_room), and the kept tabs already explained
+        # in a toast since they were last selected.
+        self._make_room_source = 0
+        self._kept_told: set[Adw.TabPage] = set()
         # This window closed for real (a quit, its own close): its tabs are
         # no longer among the device's open tabs (App.persist_open_tabs).
         self.closed_for_good = False
@@ -1988,7 +1998,15 @@ class MainWindow(Adw.ApplicationWindow):
         resumed when not); ``pty:<id>`` is attached when the service still
         runs it and dropped when it does not (an unresolved session with no
         id has nothing to resume). A session the store has not scanned yet
-        waits for its first refresh."""
+        waits for its first refresh.
+
+        A window shows one session, so one entry comes back: *active*, or
+        the first. None does over a tab already here (a reconnect's, attached
+        again). The sessions of the others run on in the service."""
+        if self.SINGLE_SESSION_TAB:
+            if self.tab_view.get_n_pages():
+                return
+            entries = [active] if active in entries else entries[:1]
         app = self.get_application()
         waiting: list[str] = []
         for entry in entries:
@@ -3784,6 +3802,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._cancel_new_chat_save(page)
         self._call_off_new_chat_send(page)
         self._discarding_drafts.discard(page)
+        self._kept_told.discard(page)
         self._notify_tray()
         self._open_tabs_changed()
 
@@ -5100,6 +5119,7 @@ class MainWindow(Adw.ApplicationWindow):
             # _on_notify_sheet_toggled).
             if not self._notify_sheet_shown():
                 GLib.idle_add(page.get_child().grab_terminal_focus)
+        self._schedule_make_room()
 
     def _on_is_active_changed(self, *_args) -> None:
         """Window (re)focused: re-check the selected tab's PR statuses.
@@ -5869,6 +5889,65 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._ask_save_editors([tab], go)
         return True
+
+    def _schedule_make_room(self) -> None:
+        """A tab was selected: put the window's others away from the main
+        loop. Never inline, since the open that moved the selection is still
+        wiring its page."""
+        if not self.SINGLE_SESSION_TAB or self._make_room_source:
+            return
+        self._make_room_source = GLib.idle_add(
+            self._make_room, priority=GLib.PRIORITY_DEFAULT
+        )
+
+    def _make_room(self) -> bool:
+        """A window shows one session: every tab but the selected one
+        detaches, or closes when it has nothing running, with no question
+        (`quitrules.switch_fate`). A tab holding what a detach would end
+        stays open, said once in a toast until it is selected again."""
+        self._make_room_source = 0
+        selected = self.tab_view.get_selected_page()
+        if selected is None or self._quitting or self.closed_for_good:
+            return GLib.SOURCE_REMOVE
+        for page in [self.tab_view.get_nth_page(i) for i in range(self.tab_view.get_n_pages())]:
+            if page is selected:
+                self._kept_told.discard(page)
+                continue
+            tab = page.get_child()
+            terminal = isinstance(tab, TerminalTab)
+            editor_dirty = terminal and bool(tab.editor_dirty_count())
+            panel_busy = terminal and tab.panel_has_running_command()
+            lending = terminal and tab.reach_lent()
+            fate = quitrules.switch_fate(
+                terminal=terminal,
+                settling=self._page_settling(page) or page in self._new_chat_sends_held,
+                new_chat=terminal and tab.is_new_chat,
+                has_pty=terminal and tab.pty_id is not None,
+                cli_exited=terminal and tab.cli_exited(),
+                editor_dirty=editor_dirty,
+                panel_busy=panel_busy,
+                lending=lending,
+            )
+            if fate == quitrules.KEEP:
+                if editor_dirty:
+                    reason = _("“{title}” stays open: its editor has unsaved changes")
+                elif panel_busy:
+                    reason = _("“{title}” stays open: a command is running in its terminal panel")
+                elif lending:
+                    reason = _("“{title}” stays open: it has access to this computer")
+                else:
+                    continue  # settling: it goes by itself
+                if page not in self._kept_told:
+                    self._kept_told.add(page)
+                    title = self._base_titles.get(page) or page.get_title()
+                    self.show_toast(reason.format(title=title))
+                continue
+            if fate == quitrules.DETACH:
+                self._detached_pages.add(page)
+            elif terminal:
+                self._confirmed_closes.add(page)
+            self.tab_view.close_page(page)
+        return GLib.SOURCE_REMOVE
 
     def detach_all_tabs(self) -> None:
         """A switch of connections (§3.24, D2: `App.switch_connection`):

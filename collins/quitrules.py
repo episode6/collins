@@ -19,6 +19,15 @@ The rules, from §3.10 "closing a tab ends it; quitting ends nothing":
   in the service and a "New session" row for every thread opened and
   abandoned (should-fix 2). It is never recorded as an open tab.
 - Everything else detaches and is recorded, in tab order.
+
+**A switch asks too** (`switch_fate`, `MainWindow._make_room`): a window
+shows one session, so selecting a tab puts the window's others away. The
+session of a tab put away runs on in the service, whatever it is doing. A
+tab stays open beside the selected one only while it holds something a
+detach would end: a command in its terminal panel, unsaved editor buffers,
+or this computer's access lent to its session. *unstarted* is no input
+there: a thread whose first prompt was just sent reads as unstarted until
+its transcript appears, and must not be ended by a click on another row.
 """
 
 from __future__ import annotations
@@ -27,6 +36,8 @@ from .i18n import _
 
 RELEASE = "release"  # the pty ends with the tab (TerminalTab.release_pty)
 DETACH = "detach"  # the pty runs on in the service (TerminalTab.detach_pty)
+KEEP = "keep"  # the tab stays open beside the one switched to
+CLOSE = "close"  # the tab closes, and what it showed ends with it
 
 
 def tab_fate(*, behavior: str, has_pty: bool, cli_exited: bool, unstarted: bool) -> str | None:
@@ -38,6 +49,35 @@ def tab_fate(*, behavior: str, has_pty: bool, cli_exited: bool, unstarted: bool)
         return None
     if behavior == "exit" or cli_exited or unstarted:
         return RELEASE
+    return DETACH
+
+
+def switch_fate(
+    *,
+    terminal: bool,
+    settling: bool,
+    new_chat: bool,
+    has_pty: bool,
+    cli_exited: bool,
+    editor_dirty: bool,
+    panel_busy: bool,
+    lending: bool,
+) -> str:
+    """What selecting another tab does with this one: `KEEP`, `DETACH` or
+    `CLOSE`. *terminal*: a session's tab (a replay is none). *settling*: a
+    close is being asked about or draining, or a new chat's Send is held; it
+    finishes by itself. *editor_dirty*, *panel_busy* and *lending* are what
+    a detach would end. A tab whose facts have not landed yet has a pty and
+    no `cli_exited`, and detaches. A new-chat screen closes; its draft is
+    saved by the close."""
+    if settling:
+        return KEEP
+    if not terminal:
+        return CLOSE
+    if editor_dirty or panel_busy or lending:
+        return KEEP
+    if new_chat or not has_pty or cli_exited:
+        return CLOSE
     return DETACH
 
 

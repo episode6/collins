@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -3591,6 +3591,18 @@ class TerminalTab(Gtk.Box):
         if client is not None and pty is not None:
             client.forget(pty)
         self._reach_chip.forget()
+
+    def reach_lent(self) -> bool:
+        """Whether this tab's session has access to this computer now: an
+        offer of this device's is on for its pty (the Commands box is
+        ticked), whether or not a command is running. A detach would end it
+        (`_reach_forget`), so a switch away keeps the tab
+        (`quitrules.switch_fate`)."""
+        client, pty = _reach_client(), self.pty_id
+        if client is None or pty is None:
+            return False
+        lent = client.state(pty)
+        return bool(lent["exec"] or lent["net"])
 
     def reach_link_lost(self) -> None:
         """The connection went, and what was lent over it."""
