@@ -239,7 +239,10 @@ file busy"); and after seeing a process fact with your own read
 (`has_running_command()`), call `record.refresh_process_facts()` before
 asserting what the service made of it (`cli_ever_ran`, a `pty` row): a
 core with no tracker has no /proc poll, and a settle only sees the CLI
-when one happens to land after the shell forked it.
+when one happens to land after the shell forked it. `cli_ever_ran` is the
+CLI found by its name, so stage one that keeps it (`stage_cli("sleep 300")`,
+a `sh …/claude` with a child): one that `exec`s a `sleep` is known, or not,
+by whether a read fell in its first millisecond.
 **Never compare how many descriptors the process has open.** The whole
 suite is one process: a socket or an eventfd an earlier test left in a
 reference cycle is closed whenever Python collects it, which can be inside

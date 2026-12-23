@@ -468,9 +468,10 @@ class SessionHost(Protocol):
         ...
 
     def cli_restarting(self) -> None:
-        """The CLI is about to be started again in this shell (a worktree
-        launch it refused, retried without one): until it is up, a shell
-        with no CLI is a startup and not one the CLI left."""
+        """The CLI is about to be started in this shell, which has been up a
+        while (a worktree launch it refused, retried without one; a resume
+        that waited for its worktree): until it is up, a shell with no CLI
+        is a startup and not one the CLI left."""
         ...
 
     def launch_watch_over(self, cli_left: bool) -> None:
@@ -759,6 +760,13 @@ class Session:
         if child is not None:
             pids.append(child)
         return pids
+
+    @property
+    def launch_pending(self) -> bool:
+        """The shell is up and the agent command is still to be typed into
+        it: a reaped worktree is being checked out again (`_recreated`), or
+        the default branch fetched for a new one (`_freshened`)."""
+        return self._recreating is not None or self._freshening
 
     def has_running_command(self) -> bool:
         """True when something other than the spawned shell owns the
@@ -2176,6 +2184,7 @@ class Session:
         if target != worktree:
             self.write_text(shell_command(f"cd {shlex.quote(target)}\n"))
         self.cwd = target
+        self.host.cli_restarting()  # the checkout may have outlived the startup hold
         self._type_launch(target, session_id)
         return GLib.SOURCE_REMOVE
 

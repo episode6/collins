@@ -32,11 +32,12 @@ from __future__ import annotations
 
 import itertools
 import logging
+import os
 import time
 from collections.abc import Callable
 from typing import Any
 
-from .. import attachrecords, prstatus
+from .. import attachrecords, proctree, prstatus
 from ..api import protocol
 from ..providers import EnteredPrompt, options_record
 from . import ptyserver
@@ -270,11 +271,14 @@ class SessionRecord:
         # (the forced close) is awaited; cleared with that answer or the
         # service's own force (`close_budget`, `client_detached`).
         self.budget_spent = False
-        # Whether the CLI has ever been seen owning the terminal
-        # (`ServiceCore.cli_changed(True)`), and when the shell was spawned:
-        # a pty whose CLI never ran is held for ORPHAN_HOLD_S before it can
-        # be closed as a shell alone (`close_if_orphan_shell`). Both start
-        # over when the session starts its CLI again (`cli_restarting`).
+        # Whether the CLI itself has ever been seen up, found by its name
+        # and never by "something is in the foreground" (`ServiceCore.
+        # cli_changed`), and when the shell was last known to be starting
+        # (its spawn, then each program of its startup file seen running):
+        # a pty whose CLI never ran is held for ORPHAN_HOLD_S from there
+        # before it can be closed as a shell alone (`close_if_orphan_shell`).
+        # Both start over when the session starts its CLI again
+        # (`cli_restarting`).
         self.cli_ever_ran = False
         self.spawned_at = time.monotonic()
         self._orphan_recheck: int | None = None  # the hold's one re-check, while scheduled
@@ -560,10 +564,15 @@ class SessionRecord:
         # session (`refresh_process_facts`: a sandboxed launch's
         # `agent_running` turns true under it), so a settle never walks
         # /proc on its own account (a command streaming output would have
-        # it walk twenty times a second). On a flip the walk goes first, so
-        # the box read below consults the agent's recorded presence.
+        # it walk twenty times a second). Under a program that is not the
+        # CLI, as far as anybody saw, they are asked too: a startup file's
+        # last one can give way to the CLI between two settles, which is no
+        # flip, and a CLI that then dies before the poll was never seen. The
+        # walk stops at a program that is no agent, so it costs two reads.
+        # On a flip the walk goes first, so the box read below consults the
+        # agent's recorded presence.
         running = bool(self.session.has_running_command())
-        if running != self._sent.get("running_command"):
+        if running != self._sent.get("running_command") or (running and not self.cli_ever_ran):
             self._send_changed({**self.process_facts(), "running_command": running})
         self._send_changed({**self.box_facts(), **self.launch_facts()})
 
@@ -774,7 +783,10 @@ class SessionRecord:
         for line in self._pending_paints:
             self.core.ptys.paint(pty.id, line)
         self._pending_paints = []
-        self.spawned_at = time.monotonic()
+        # An attach takes the re-check off. With nobody attached (a
+        # `start_session` sibling) no detach will ask, and a CLI that never
+        # came up, or was gone before anything saw it, is no change to hear of.
+        self.begin_startup_hold("nobody has shown it since its spawn")
         self.session.shell_spawned()
         self.session.start_cwd_poll()
         self.refresh_facts()
@@ -868,11 +880,14 @@ class SessionRecord:
         without it). Every end of that watch asks again (`cli_restarting`,
         `launch_watch_over`), so nothing is scheduled for it here.
 
-        A pty whose CLI has never been seen running (`cli_ever_ran`) is held
-        for ORPHAN_HOLD_S from its spawn: the shell is still running its rc
-        and has not forked the typed command, so "no CLI" says nothing yet.
-        One re-check is scheduled for the hold's end, with the same guards;
-        an attach in the meantime cancels it (`client_attached`). A CLI seen
+        A pty whose CLI has never been seen up (`cli_ever_ran`) is held for
+        ORPHAN_HOLD_S from the last sign of its startup: the shell is still
+        running its rc and has not forked the typed command, so "no CLI"
+        says nothing yet. One re-check is scheduled for the hold's end, with
+        the same guards; an attach in the meantime cancels it
+        (`client_attached`). A program in the foreground that is not the CLI
+        is a startup file's (zsh gives each the foreground) or a CLI nothing
+        finds by name: never closed under, and asked about again. A CLI seen
         running and then gone is closed at once. Returns whether it was
         closed."""
         pty = self.pty()
@@ -880,28 +895,88 @@ class SessionRecord:
             return False
         if pty.master < 0:
             return False  # already closing (the master is gone): no second force
-        if self.session.has_running_command() or self.session.worktree_launch:
+        if self.session.worktree_launch:
+            return False
+        if self.session.has_running_command():
+            if not self.cli_ever_ran:
+                # Its leaving is a change to hear of only if a poll came
+                # round while it ran.
+                self._schedule_orphan_recheck(ORPHAN_HOLD_S, why)
             return False
         if not self.cli_ever_ran:
             left = ORPHAN_HOLD_S - (time.monotonic() - self.spawned_at)
             if left > 0:
                 self._schedule_orphan_recheck(left, why)
                 return False
+        if self._not_alone_yet():
+            # Another sign of the startup, one no poll tells of: the hold
+            # counts from the last look that found it.
+            self.spawned_at = time.monotonic()
+            self._schedule_orphan_recheck(ORPHAN_HOLD_S / 10, why)
+            return False
         self._cancel_orphan_recheck()
         log.info("session %s: a shell alone with no client, %s: the pty is ended", self.handle, why)
         self.core.force_close(pty.id)
         return True
 
-    def cli_restarting(self) -> None:
-        """The session is about to start its CLI again in this shell
-        (`Session.relaunch_without_worktree`): the startup hold begins
-        afresh. Its re-check is scheduled here and not left to a detach:
-        with nobody attached none will come, and a CLI that dies too fast
-        to be seen running is no change `cli_changed` would hear of."""
-        self.cli_ever_ran = False
+    def _not_alone_yet(self) -> bool:
+        """What the foreground cannot tell of a shell at the end of its
+        hold. The launch is still to be typed (a worktree being checked out
+        again). Or it is typed and **unread**: the shell has not come to its
+        prompt, whatever its startup file is at (a program, which bash runs
+        in the shell's own process group, its own work, a wait on the
+        network), where one at its prompt has read all there is. Or a program
+        of the startup file has the terminal, and may have taken the launch
+        with it (a `tmux` in a `.bashrc`); a job left in the background reads
+        /dev/null instead, and keeps nothing. Or the CLI is there, stopped
+        (Ctrl+Z). What can't be read keeps the shell: the cheap mistake."""
+        session, pty = self.session, self.pty()
+        if session.launch_pending:
+            return True
+        if pty is None:
+            return False
+        if not self.cli_ever_ran and pty.unread_input() != 0:
+            return True
+        shell = pty.child_pid()
+        if shell is None:
+            return False
+        cli = getattr(session.provider, "cli", "") or ""
+        for child in proctree.process_children(shell):
+            argv = proctree.process_argv(child)
+            if argv is None:
+                continue  # gone, or a zombie
+            if proctree.argv_is_agent(argv, cli):
+                return True
+            if self.cli_ever_ran:
+                continue
+            try:
+                if os.getpgid(child) != os.getpgid(shell):
+                    continue
+                if os.readlink(f"/proc/{child}/fd/0") == os.readlink(f"/proc/{shell}/fd/0"):
+                    return True
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # gone meanwhile, or its input closed
+            except OSError:
+                return True  # somebody else's (a `sudo` asking for a password)
+        return False
+
+    def begin_startup_hold(self, why: str) -> None:
+        """The shell is starting, from now, with its re-check scheduled:
+        at its spawn, at a CLI started again and at the adoption of a shell
+        whose CLI is not up."""
         self.spawned_at = time.monotonic()
         if self.pty() is not None:
-            self._schedule_orphan_recheck(ORPHAN_HOLD_S, "the CLI was started again")
+            self._schedule_orphan_recheck(ORPHAN_HOLD_S, why)
+
+    def cli_restarting(self) -> None:
+        """The session is about to start its CLI in a shell that is up
+        already (`Session.relaunch_without_worktree`, `Session._recreated`):
+        the startup hold begins afresh. Its re-check is scheduled here and
+        not left to a detach: with nobody attached none will come, and a CLI
+        that dies too fast to be seen running is no change `cli_changed`
+        would hear of."""
+        self.cli_ever_ran = False
+        self.begin_startup_hold("the CLI was started again")
 
     def launch_watch_over(self, cli_left: bool) -> None:
         """The watch that kept a shell alone from being ended is over: asked
@@ -1013,12 +1088,13 @@ class SessionRecord:
 
 _UNSENT = object()
 
-# How long a pty whose CLI has never been seen running is held before it can
-# be closed as a shell alone: the shell's rc runs first (bash or zsh with a
-# heavy one takes a second or more), and until it forks the typed command
-# `has_running_command` is the shell's own group, so a detach or a client
-# crash right after a new-chat Send must not read as "the CLI never came up"
-# and lose the first prompt riding on the command line.
+# How long a pty whose CLI has never been seen up is held before it can be
+# closed as a shell alone, counted from the last sign of its startup: the
+# shell's rc runs first (bash or zsh with a heavy one takes a second or
+# more), and until it forks the typed command `has_running_command` is the
+# shell's own group, so a detach or a client crash right after a new-chat
+# Send must not read as "the CLI never came up" and lose the first prompt
+# riding on the command line.
 ORPHAN_HOLD_S = 30.0
 
 
