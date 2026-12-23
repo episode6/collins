@@ -224,7 +224,10 @@ def runs(pty: int | None) -> bool:
     """Whether the service still runs *pty*'s CLI, asked of the service."""
     if pty not in app.store.agent_ptys():
         return False
-    return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
+    try:
+        return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
+    except apilink.RequestRefused:
+        return False  # gone there, and the word of it still on its way here
 
 
 def typed() -> str:
@@ -440,9 +443,13 @@ def steps():
     def composed(window, text: str):
         """A session with no id in *window*, *text* in its composer; its tab."""
         tab = yield from new_chat("", window)
-        yield from until(tab.unstarted_thread)
+        yield from until(lambda: tab.unstarted_thread() and not tab._view.guarded)
         tab.open_composer()
         yield from until(tab.composer_open)
+        # The open lifts what the CLI's box holds, and proves it empty after:
+        # nothing is typed there meanwhile.
+        yield from until(lambda: tab.probe("cut_seq") and not tab.probe("cut_settling")
+                         and tab.probe("cut_pending") is None)
         tab._composer.set_text(text)
         return tab
 

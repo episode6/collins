@@ -90,6 +90,8 @@ folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum
 unsaved = "--resume" not in sys.argv
 text = ""
 tty.setraw(0)
+while os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "slow")):
+    time.sleep(0.05)
 sys.stdout.write("\x1b[?1004h\x1b[?1003h\x1b[?1006h")
 while True:
     sys.stdout.write("\r\x1b[K\u276f\u00a0" + text)
@@ -200,7 +202,10 @@ def runs(pty: int | None) -> bool:
     """Whether the service still runs *pty*'s CLI, asked of the service."""
     if pty not in app.store.agent_ptys():
         return False
-    return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
+    try:
+        return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
+    except apilink.RequestRefused:
+        return False  # gone there, and the word of it still on its way here
 
 
 def on_disk() -> AppState:
@@ -368,19 +373,29 @@ def steps():
         tab._new_chat.composer.emit("send-requested", "")
         yield from until(lambda: tab.pty_id is not None)
         if ready:
-            yield from until(tab.unstarted_thread)
+            # What is typed before the first redraw is through goes nowhere
+            # (`ptyclient`'s guard), so it is no use of the session.
+            yield from until(lambda: tab.unstarted_thread() and not tab._view.guarded)
         return tab
 
-    def after_a_switch(tab):
+    def after_a_switch(tab, ends: bool = False):
         """A is opened over *tab*; whether its session runs on, and whether
         the sidebar has a row for it: a "New session" one, or the session's
-        own once a prompt gave it an id."""
+        own once a prompt gave it an id. *ends*: one that is ending is waited
+        for, the service having to say so."""
         pty = tab.pty_id
         yield from go(A)
-        yield 300
-        rows = win.sidebar.row_order()
-        sid = (store.agent_ptys().get(pty) or {}).get("session")
-        return pty in store.agent_ptys() and runs(pty), f"pty:{pty}" in rows or (bool(sid) and sid in rows)
+
+        def now() -> tuple[bool, bool]:
+            rows = win.sidebar.row_order()
+            sid = (store.agent_ptys().get(pty) or {}).get("session")
+            return pty in store.agent_ptys() and runs(pty), f"pty:{pty}" in rows or (bool(sid) and sid in rows)
+
+        if ends:
+            yield from until(lambda: now() == gone)
+        else:
+            yield 300
+        return now()
 
     gone, runs_on = (False, False), (True, True)
 
@@ -400,14 +415,14 @@ def steps():
           b"\x1b[<35;10;5M" in sent and b"\x1b[O" in sent, sent)
     check("...which is nobody using the session", tab.untouched(), (tab.unstarted_thread(), tab._view.touched))
     TOASTS.clear()
-    ran = yield from after_a_switch(tab)
+    ran = yield from after_a_switch(tab, ends=True)
     check("a switch ends a new session nobody used", ran == gone and shown(win) == [A] and TOASTS == [],
           (ran, shown(win), TOASTS))
 
     tab = win.start_background_session(REPO)
     win.tab_view.set_selected_page(win.tab_view.get_page(tab))
     yield from until(tab.unstarted_thread)
-    ran = yield from after_a_switch(tab)
+    ran = yield from after_a_switch(tab, ends=True)
     check("...one started with no new-chat screen too", ran == gone, ran)
 
     def types(tab, text: str) -> None:
@@ -459,9 +474,13 @@ def steps():
         check(f"with {what} it runs on", ran == runs_on, ran)
         kept.append(pty)
 
+    with open(f"{E2E}/bin/slow", "w"):  # a stand-in shows no box while this exists
+        pass
     tab = yield from new_session(ready=False)
+    yield from until(tab._agent_is_running)
     kept.append(tab.pty_id)
     ran = yield from after_a_switch(tab)
+    os.remove(f"{E2E}/bin/slow")
     check("one whose CLI is still starting runs on", ran == runs_on, ran)
 
     tab = yield from new_session()
@@ -493,7 +512,10 @@ def steps():
         yield 200
         other.open_session(store.get_session(B))
         yield from until(lambda: shown(other) == [B])
-        yield 300
+        if used:
+            yield 300
+        else:
+            yield from until(lambda: pty not in store.agent_ptys())
         check(f"moved to another window it {'runs on if it was used' if used else 'ends if nobody used it'}",
               (pty in store.agent_ptys()) == used, store.agent_ptys())
     check("none of those left running has ended since", all(map(runs, kept)), (kept, store.agent_ptys()))
