@@ -144,6 +144,7 @@ CLIENT_HELPERS = (
     "linkpatterns",
     "openwith",
     "projecticons",
+    "reachclient",
     "remotegit",
     "remoteicons",
     "remoteimages",

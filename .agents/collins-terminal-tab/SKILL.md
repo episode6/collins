@@ -886,7 +886,8 @@ panel shell's) client is an `api.client.PtyClient` from
 output frames and events of the ptys it spawned or attached. Tests and
 harness checks reach the link through `scripts/e2e_service.py`.
 
-**Two connections, one rule** (D26). The link has a **primary** WebSocket
+**Two connections, one rule** (D26; a third, client reach's, is below). The
+link has a **primary** WebSocket
 (the subscription, every event, output and input frames, `send`) and a
 **sync channel** (`call`, which blocks its calling thread, the main thread
 included, on a `threading.Event` for up to 10 s, then `gone`). Both are
@@ -898,13 +899,60 @@ would wait on itself), and never expect an event to have landed when a
 so read the fact the reply carries, not a mirror. `subscribe` is the one
 call sent on the primary, and the main thread drains the landing queue while
 it waits, so the mirrors are full when it returns. A lost link fails every
-pending call `gone` and calls `on_lost` once.
+pending call `gone` and calls `on_lost` once. Every `close` of the link (a
+loss's, a reconnect's leading one, a switch's, the quit's) first calls
+`on_down` on the thread that closes, which may be the I/O thread: for what
+must end with the connection whether or not the main loop is busy. It must
+not block and must not call the link.
+
+**The reach channel, and the commands a session runs here** (client reach;
+`~/specs/collins/client-reach.md` §3.4.3 and §3.4.4). A third WebSocket,
+opened by `open_reach()` once something is offered, and the one that can
+fail alone: a failed open answers False, a close by the service calls
+`on_reach_closed`, and the primary and sync channel stay up either way.
+What it brings (`on_reach_event`, `on_reach_frame`) is handed over on the
+I/O thread and never landed; `send_reach_event` / `send_reach_frame`
+answer False when it is not open. An open is held to the connection it
+started on (the link's generation), and the channel is installed as its
+hello is answered, on the I/O thread, since a `reach.open` can be the next
+frame. `reachclient.ReachClient` (`app.reach_client`) is the other end:
+`set_session(pty, session, net=, exec_=)` says what this device lends (it
+never waits; it does nothing for a `local` client or without the `reach`
+family, and records both as off while the link is down), `state(pty)` reads
+it back, `commands(pty)` is the in-memory log (50 rows), `forget(pty)` is
+for a tab that closed or detached. The offer stands until it is changed:
+a surface shows who serves by the `reach` event on the tab's `PtyClient`,
+not by `state`. Rules to keep when changing it:
+
+- A command starts in `_spawn` and nowhere else, and only `_run_command`
+  calls it: after `_opened` read the pty's grant, and with the grant looked
+  at again once the process is in the table (an end asked for while it was
+  starting found nothing to hang up).
+- Whatever ends a command goes through `_hang_up_locked`: `SIGHUP` to the
+  group, a `SIGKILL` `REACH_KILL_S` later on a timer, always. The reactor
+  can sit in `open_reach` for 10 s, so no kill may wait for it.
+- A pidfd in the selector says the leader exited (a 50 ms tick where there is
+  none), and its exit is read with `waitid(WNOWAIT)`; it is reaped only after
+  the group's last signal, or at a clean end. Reaping it earlier (a
+  `popen.poll()`, a `Popen` object let go) frees the number `killpg` uses.
+- Everything off the channel is stamped with an epoch as it arrives, moved
+  by a channel that closed and a link that went: a queued `reach.open` from
+  before either starts nothing.
+- The reopen schedule (`REACH_RETRY_S`) starts over only when a channel that
+  was open for `REACH_STEADY_S` closes (then it is opened again at once), when
+  the link goes, or when an offer's open fails with no try waiting; never
+  because an open succeeded, or a service that accepts and closes would be
+  asked in a loop. The stamp behind that is set only while `link.reach_open`
+  is true, under `_lock`: a close can land before `open_reach` has returned.
+- It logs `argv[0]` and byte counts, never a payload or another argument.
 
 `TerminalTab.reattach()` and `PanelTerminal.reattach()` are what the
 manager's reconnect calls (a redraw from the service's model; a pty the
 service lost reads as the shell's exit, and the tab shows "ended" and offers
 resume). `save_panel_history` is the `panel.history` request.
-`App.do_shutdown` closes the link and ends nothing on the service.
+`App.do_shutdown` closes the link and ends nothing on the service (the
+commands running *here* for a session it ends first:
+`reach_client.shutdown()`).
 
 **One backend.** A session tab has the service's pty server only, spec §3.4:
 

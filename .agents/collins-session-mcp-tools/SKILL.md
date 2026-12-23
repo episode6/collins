@@ -209,7 +209,8 @@ import it. It holds:
   `channel_opened` and by `client_gone(offers=False)`), and
   `reach_exec` whether the client's primary hello listed `reach-exec`
   (only such a client is asked to run a command, and its later channels'
-  hellos never list what its primary's did not).
+  hellos never list what its primary's did not). The window's end of the
+  channel is `reachclient.ReachClient` (`collins-terminal-tab`).
 - **Versioning is additive.** `PROTOCOL` and `MIN_PROTOCOL` (both 1,
   pinned) bound what a peer speaks; the window is at most two wide, so an
   upgraded client still talks to a service with running agents.

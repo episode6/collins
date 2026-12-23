@@ -186,6 +186,14 @@ DEVICE = frozenset(
         "sshremote:sweep_orphans:os.listdir",
         "sshremote:write_pid_file:os.open",
         "prefs:PreferencesDialog._on_restart:subprocess.Popen",
+        # -- a command a session runs on this device (client reach,
+        # `~/specs/collins/client-reach.md` §3.4.3): the second deliberate
+        # exception to "the client runs no program on the service's behalf". It
+        # rests on the spec's invariant I-client: only while the person has
+        # Commands ticked at this window for that pty, checked again at each
+        # `reach.open` (`ReachClient._opened`), and never remembered. The one
+        # function every such command starts in ----------------------------------------
+        "reachclient:ReachClient._spawn:subprocess.Popen",
         # -- which programs this device has, for the local extras' offers: Ghostty
         # on its PATH (the offer and the launch are LOCAL_EXTRAS' below), the
         # desktop's terminal preference (`xdg-terminals.list`, the alternatives

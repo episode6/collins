@@ -1,0 +1,1015 @@
+# Original to the ghackett fork of agent-session-manager
+# (https://github.com/r4nd3l/agent-session-manager, GPL-3.0): this file has no
+# upstream version, so it carries no modification notice. Licensed GPL-3.0
+# with the rest of the project.
+
+"""Client reach, the window's half: what this device lends a session, and
+the commands it runs for one (the `reach` family; the contract is
+docs/api/sessions.md's "Client reach", the design
+`~/specs/collins/client-reach.md` §3.4.3, whose "A command's life and its
+ends" is the rule book for everything below that starts or ends a process).
+
+`ReachClient` is one per app, over the app's one `api.client.SocketLink`.
+It holds what a person switched on per pty, sends the offers, and serves
+the streams the service then opens on the reach channel. **This is the
+trust boundary**: a remote service asks, and only what the person ticked at
+this window, for that pty, checked again at each `reach.open`, lets a
+command start. Nothing is written to disk, and nothing is switched on
+across a disconnect.
+
+What is served today is commands (`exec`). A `tcp` open is checked like one
+and always refused: there are no routes yet, and no code here that dials.
+
+**Threads.** One daemon thread, the reactor, reads and writes every
+command's pipes, starts the commands, sends the offers and opens the reach
+channel (which blocks: `SocketLink.open_reach`). The main loop and the
+link's I/O thread only record and queue. The exception is the end of a
+command asked for from outside the reactor (a switch turned off, a tab
+closed, the channel or the link down, the quit): its `SIGHUP` goes out on
+the caller's own thread before the call returns, and the `SIGKILL` behind
+it has a timer of its own, so neither ever waits for a reactor that is
+inside a connect.
+
+**The channel is opened again** when it closes alone while an offer needs
+it: at once if it had been open for `REACH_STEADY_S`, else on the same
+schedule as an open that failed (`REACH_RETRY_S`), so that a service that
+accepts and closes is not asked in a loop.
+
+**A command is its process group**, whose id is the leader's pid. The
+leader is left a zombie until the group has had its last signal: while it is
+one the kernel gives its number to nobody, so no signal can reach a
+stranger. A command ends cleanly when its leader has exited and both its
+pipes are at their end; what it left running in the background by then is
+not this module's (as after `ssh host command`). Any other end is a
+`SIGHUP` to the group at once and a `SIGKILL` `REACH_KILL_S` later, always.
+
+**Locks.** `_lock` guards the records, the logs, the epochs and the schedule;
+`_commands_lock` the table of processes. Neither is held while the other is
+taken, or while anything blocks.
+
+GTK-free, and it imports no GLib: tests/test_reach_client.py runs it on a
+fake link and real processes.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import logging
+import os
+import queue
+import selectors
+import signal
+import subprocess
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+
+from . import apilink
+from .api import protocol
+
+log = logging.getLogger(__name__)
+
+# From a group's SIGHUP to its SIGKILL.
+REACH_KILL_S = 2.0
+# When a reach channel that did not open, or closed young, is tried again,
+# for as long as an offer needs it: after the first of these, then every one
+# of the last. An open that succeeds does not start this over; a channel that
+# stayed open for `REACH_STEADY_S` does as it closes, and is opened again at
+# once. So a service that closes every channel it accepts is asked for one
+# about every 10 s, not in a loop.
+REACH_RETRY_S = (2.0, 10.0)
+REACH_STEADY_S = 10.0
+# How often a command whose kill has yet to be reaped is looked at, and one
+# whose leader still runs where the kernel has no pidfd to wait on. Nothing
+# ticks otherwise.
+TICK_S = 0.05
+# How often `shutdown` looks at what it hung up, and how long it waits for
+# the reactor.
+SHUTDOWN_POLL_S = 0.02
+SHUTDOWN_JOIN_S = 1.0
+_LOG_ARG_MAX = 200
+# How much of an argv its row of the log keeps, in characters: an open may
+# carry megabytes, and a row stays until the link goes.
+_ROW_ARGV_MAX = 2000
+
+
+class _Record:
+    """What this device offers one pty's session, as the person last said."""
+
+    __slots__ = ("session_id", "net", "grant", "routes")
+
+    def __init__(self) -> None:
+        self.session_id: str | None = None
+        self.net = False
+        # Commands: None is off. On, an object made when it was switched on,
+        # so that a command being started can tell "still on" from "off and
+        # on again since".
+        self.grant: object | None = None
+        self.routes: list[str] = []
+
+
+class _Command:
+    """One process group this device runs for a stream. Its fields after
+    `popen` are guarded by `ReachClient._commands_lock`."""
+
+    __slots__ = ("pid", "pty", "stream", "popen", "row", "hung_up_at", "killed", "finished", "timer")
+
+    def __init__(self, popen: subprocess.Popen, pty: int, stream: int, row: dict) -> None:
+        self.pid = popen.pid
+        self.pty = pty
+        self.stream = stream
+        self.popen = popen  # held until it is reaped: a dropped Popen reaps its child
+        self.row = row  # its line of the pty's log
+        self.hung_up_at: float | None = None  # ended: SIGHUP went out then
+        self.killed = False  # ... and the SIGKILL has too: it may be reaped
+        self.finished = False  # it ended cleanly: never signalled any more
+        self.timer: threading.Timer | None = None
+
+
+class _ExitWatch:
+    """A pidfd of the child *pid*, which reads ready once it has exited
+    (reaped or not; what it exited with is `_leader_exit`'s to read). The
+    parts of a pipe's file object the reactor uses. Raises as `pidfd_open`."""
+
+    __slots__ = ("_fd", "closed")
+
+    def __init__(self, pid: int) -> None:
+        self._fd = os.pidfd_open(pid)
+        self.closed = False
+
+    def fileno(self) -> int:
+        return self._fd
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            os.close(self._fd)
+
+
+class _Stream:
+    """One `exec` stream (the reactor's alone)."""
+
+    __slots__ = (
+        "id", "epoch", "command", "stdin", "outputs", "exit_watch", "exit_code", "sent", "window", "held",
+        "held_bytes", "stdin_eof", "received", "credited", "taken",
+    )  # fmt: skip
+
+    def __init__(self, stream: int, epoch: int, command: _Command) -> None:
+        self.id = stream
+        self.epoch = epoch
+        self.command = command
+        popen = command.popen
+        self.stdin = popen.stdin  # None once closed
+        # The command's outputs still open, each with the flag its bytes carry.
+        self.outputs = {popen.stdout: 0, popen.stderr: protocol.FLAG_REACH_ERR}
+        self.exit_watch: _ExitWatch | None = None  # the leader's pidfd, until it says the leader exited
+        self.exit_code: int | None = None  # the leader exited, with this
+        self.sent = 0  # bytes sent to the service: the next frame's offset
+        self.window = protocol.REACH_WINDOW  # what the service still takes
+        self.held: deque[bytes] = deque()  # the service's bytes not yet written to stdin
+        self.held_bytes = 0
+        self.stdin_eof = False
+        self.received = 0
+        self.credited = 0
+        self.taken = 0  # of `received`: written on to the command (or dropped, its stdin closed)
+
+
+class ReachClient:
+    """See the module docstring. *link* is the app's `SocketLink`;
+    *is_local()* and *has_family(cap)* are `apilink`'s, injected; *routes()*
+    is the subnets this device offers when a session's network is on (none
+    until something supplies them)."""
+
+    def __init__(
+        self,
+        link,
+        *,
+        is_local: Callable[[], bool],
+        has_family: Callable[[str], bool],
+        routes: Callable[[], list[str]] = lambda: [],
+        log_size: int = 50,
+    ) -> None:
+        self._link = link
+        self._is_local = is_local
+        self._has_family = has_family
+        self._routes = routes
+        self._log_size = log_size
+        self._lock = threading.Lock()
+        self._records: dict[int, _Record] = {}
+        self._logs: dict[int, deque[dict]] = {}
+        # What an event or a frame off the reach channel is stamped with as
+        # it arrives; moved when the channel closes and when the link goes,
+        # so nothing queued before either is acted on after it.
+        self._epoch = 0
+        # Moved when the link goes alone: what a retry is held to.
+        self._link_epoch = 0
+        self._retry_at: float | None = None
+        self._retry_step = 0
+        # When the reach channel that is open was opened (monotonic).
+        self._opened_at: float | None = None
+        self._stopped = False
+        self._commands_lock = threading.Lock()
+        self._commands: dict[int, _Command] = {}
+        # The reactor: started by the first thing queued to it.
+        self._jobs: queue.SimpleQueue = queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+        self._wake_lock = threading.Lock()
+        self._wake_fds: tuple[int, int] | None = None
+        self._selector: selectors.BaseSelector | None = None
+        self._streams: dict[int, _Stream] = {}
+        link.on_reach_event = self.on_event
+        link.on_reach_frame = self.on_frame
+        link.on_reach_closed = self.reach_closed
+        link.on_down = self.link_lost
+
+    # ---- the window's side (the main loop) -----------------------------------
+
+    def set_session(
+        self, pty_id: int, session_id: str | None, *, net: bool | None = None, exec_: bool | None = None
+    ) -> None:
+        """What this device offers *pty_id*'s session from now on: *net* its
+        network, *exec_* its machine; None leaves one as it was. The offer
+        goes out behind this call, which never waits. Commands switched off
+        are hung up before it returns. Nothing at all happens for a client on
+        the service's own machine or a service without the family; and with
+        the link down both read off, whatever was asked."""
+        if not self._has_family(protocol.CAP_REACH) or self._is_local():
+            return
+        routes = self._current_routes() if net or (net is None and self.state(pty_id)["net"]) else []
+        with self._lock:
+            if self._stopped:
+                return
+            record = self._records.setdefault(pty_id, _Record())
+            record.session_id = session_id
+            connected = self._link.connected
+            if net is not None:
+                record.net = net is True
+            if exec_ is False or not connected:
+                record.grant = None
+            elif exec_ is True and record.grant is None:
+                record.grant = object()
+            if not connected:
+                record.net = False
+            record.routes = routes if record.net else []
+            commands = record.grant is not None
+            offer = (pty_id, record, record.net, list(record.routes), commands)
+            epoch = self._link_epoch
+        if not commands:
+            self._hang_up(pty_id)
+        if connected:
+            self._queue(lambda: self._offer(epoch, *offer))
+
+    def state(self, pty_id: int) -> dict:
+        """What this device offers *pty_id*'s session now."""
+        with self._lock:
+            record = self._records.get(pty_id)
+            if record is None:
+                return {"net": False, "exec": False, "routes": []}
+            return {"net": record.net, "exec": record.grant is not None, "routes": list(record.routes)}
+
+    def commands(self, pty_id: int) -> list[dict]:
+        """The commands run for *pty_id*'s session, oldest first: when, the
+        argv (a long one cut, `_kept_argv`), and the exit status (None while
+        it runs). In memory only."""
+        with self._lock:
+            return [{**row, "argv": list(row["argv"])} for row in self._logs.get(pty_id, ())]
+
+    def forget(self, pty_id: int) -> None:
+        """The pty's tab closed or detached: what it was offered is off, its
+        log goes and its commands end. Sends nothing (the detach is what
+        tells the service)."""
+        with self._lock:
+            self._records.pop(pty_id, None)
+            self._logs.pop(pty_id, None)
+        self._hang_up(pty_id)
+
+    def link_lost(self) -> None:
+        """The connection to the service is over: every command ends, and
+        every record held by pty goes, since a pty's number means nothing on
+        the next connection. Any thread, any number of times; never blocks.
+        The link's `on_down`, so it runs where the loss is found."""
+        with self._lock:
+            self._records.clear()
+            self._logs.clear()
+            self._epoch += 1
+            self._link_epoch += 1
+            self._retry_at = None
+            self._retry_step = 0
+            self._opened_at = None
+        self._hang_up(None)
+
+    def shutdown(self) -> None:
+        """The app is quitting: `link_lost`, then stay until every command
+        has ended, which takes `REACH_KILL_S` at most (and no time to speak
+        of unless one ignores the hangup): nobody will be here later to send
+        the kill. Then the reactor stops. A second call does nothing."""
+        with self._lock:
+            if self._stopped:
+                return
+            self._stopped = True
+        self.link_lost()
+        while any(self._still_dying()):
+            time.sleep(SHUTDOWN_POLL_S)
+        self._kill_everything()
+        with self._wake_lock:
+            thread = self._thread
+        if thread is not None:
+            self._jobs.put(None)
+            self._wake()
+            thread.join(SHUTDOWN_JOIN_S)
+            # A command whose start was under way when the records went is
+            # hung up by the reactor itself; its kill is due here too.
+            self._kill_everything()
+
+    # ---- the link's side (its I/O thread) ------------------------------------
+
+    def on_event(self, event: dict) -> None:
+        """A `reach.open`, `reach.credit` or `reach.close` off the channel."""
+        handler = {
+            "reach.open": self._opened,
+            "reach.credit": self._credited,
+            "reach.close": self._closed,
+        }.get(event.get("t"))
+        if handler is not None:
+            self._queue_stamped(lambda epoch: handler(epoch, event))
+
+    def on_frame(self, stream: int, flags: int, data: bytes) -> None:
+        """A `TAG_REACH` frame off the channel."""
+        self._queue_stamped(lambda epoch: self._frame(epoch, stream, flags, data))
+
+    def reach_closed(self) -> None:
+        """The reach channel closed by itself, the link still up (D23): its
+        streams are over, the offers stand, and it is opened again, at
+        once or on the schedule (`_channel_closed`). Every
+        command there is came over it (the next channel is not asked for
+        yet), and is hung up here: the reactor may be inside an open."""
+        with self._lock:
+            if self._stopped:
+                return
+            self._epoch += 1
+            link_epoch = self._link_epoch
+            opened_at, self._opened_at = self._opened_at, None
+        steady = opened_at is not None and time.monotonic() - opened_at >= REACH_STEADY_S
+        self._hang_up(None)
+        self._queue(lambda: self._channel_closed(link_epoch, steady))
+
+    def _queue_stamped(self, job: Callable[[int], None]) -> None:
+        with self._lock:
+            if self._stopped:
+                return
+            epoch = self._epoch
+        self._queue(lambda: job(epoch))
+
+    # ---- the one place a command starts --------------------------------------
+
+    @staticmethod
+    def _spawn(argv: list[str]) -> subprocess.Popen:
+        """Start *argv* as this device's user: no shell, no terminal, in the
+        home folder, with the window's environment, as the leader of a
+        session and so of a process group of its own. Raises what `Popen`
+        does. Every command goes through here, and only `_run_command`,
+        which has checked that the person allows it, calls it."""
+        return subprocess.Popen(
+            argv,
+            bufsize=0,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=os.path.expanduser("~"),
+            start_new_session=True,
+            close_fds=True,
+        )
+
+    # ---- the commands' ends (any thread) -------------------------------------
+
+    def _hang_up(self, pty_id: int | None) -> None:
+        """End every command of *pty_id* (of every pty when None) from
+        outside the reactor: SIGHUP now, on this thread; the reactor then
+        lets go of the streams."""
+        with self._commands_lock:
+            doomed = [c for c in self._commands.values() if pty_id is None or c.pty == pty_id]
+            for command in doomed:
+                self._hang_up_locked(command)
+        if doomed:
+            self._wake()
+
+    def _hang_up_locked(self, command: _Command) -> None:
+        """SIGHUP to the group, and a SIGKILL behind it whatever comes of
+        the first: a leader that dies of the hangup can leave members that
+        ignored it. Ending a command twice does nothing the second time."""
+        if command.hung_up_at is not None or command.finished:
+            return
+        command.hung_up_at = time.monotonic()
+        _signal_group(command.pid, signal.SIGHUP)
+        timer = threading.Timer(REACH_KILL_S, self._kill, (command,))
+        timer.daemon = True
+        try:
+            timer.start()
+        except RuntimeError:  # no thread to be had: the grace is what goes, not the kill
+            self._kill_locked(command)
+        else:
+            command.timer = timer
+
+    def _kill(self, command: _Command) -> None:
+        with self._commands_lock:
+            self._kill_locked(command)
+        self._wake()
+
+    @staticmethod
+    def _kill_locked(command: _Command) -> None:
+        if command.killed or command.finished:
+            return
+        # Before `killed` is set nothing reaps the leader, so the group's
+        # number is still its own.
+        _signal_group(command.pid, signal.SIGKILL)
+        command.killed = True
+
+    def _reap_locked(self, command: _Command) -> bool:
+        """Reap a leader whose group has had its last signal, without
+        waiting for it. True when it is gone from the table."""
+        status = command.popen.poll()
+        if status is None:
+            return False
+        self._commands.pop(command.pid, None)
+        command.row["code"] = _exit_status(status)
+        return True
+
+    def _still_dying(self) -> list[_Command]:
+        """The hung-up commands whose leader still runs inside its grace."""
+        now = time.monotonic()
+        with self._commands_lock:
+            return [
+                command
+                for command in self._commands.values()
+                if command.hung_up_at is not None
+                and not command.killed
+                and now - command.hung_up_at < REACH_KILL_S
+                and _leader_exit(command.pid) is None
+            ]
+
+    def _kill_everything(self) -> None:
+        """The quit's last word: SIGKILL to every group that has not had
+        one, its leader gone or not, and the leaders reaped."""
+        with self._commands_lock:
+            for command in self._commands.values():
+                self._hang_up_locked(command)
+                self._kill_locked(command)
+                if command.timer is not None:
+                    command.timer.cancel()
+        deadline = time.monotonic() + SHUTDOWN_JOIN_S
+        while True:
+            with self._commands_lock:
+                for command in [c for c in self._commands.values() if c.killed or c.finished]:
+                    self._reap_locked(command)
+                left = bool(self._commands)
+            if not left or time.monotonic() >= deadline:
+                return
+            time.sleep(SHUTDOWN_POLL_S / 4)
+
+    # ---- the reactor: its loop -----------------------------------------------
+
+    def _queue(self, job: Callable[[], None]) -> None:
+        """Run *job* on the reactor, behind everything queued before it."""
+        self._jobs.put(job)
+        with self._wake_lock:
+            if self._thread is None:
+                read, write = os.pipe()
+                os.set_blocking(read, False)
+                os.set_blocking(write, False)
+                self._wake_fds = (read, write)
+                self._thread = threading.Thread(
+                    target=self._run, args=(read,), name="collins-reach", daemon=True
+                )
+                self._thread.start()
+        self._wake()
+
+    def _wake(self) -> None:
+        with self._wake_lock:
+            if self._wake_fds is not None:
+                try:
+                    os.write(self._wake_fds[1], b"\0")
+                except BlockingIOError:
+                    pass  # it is awake already
+
+    def _run(self, wake_fd: int) -> None:
+        self._selector = selectors.DefaultSelector()
+        self._selector.register(wake_fd, selectors.EVENT_READ, None)
+        running = True
+        try:
+            while running:
+                try:
+                    running = self._turn(wake_fd)
+                except Exception:
+                    # Whatever it was, no command runs on unwatched.
+                    log.exception("reach client: the reactor failed; ending its commands")
+                    for stream in list(self._streams.values()):
+                        self._guard(self._end, stream)
+                    time.sleep(TICK_S)  # one that keeps failing does not spin
+        finally:
+            for stream in list(self._streams.values()):
+                self._guard(self._end, stream)
+            with self._wake_lock:
+                fds, self._wake_fds = self._wake_fds, None
+                for fd in fds or ():
+                    os.close(fd)
+            self._selector.close()
+
+    def _turn(self, wake_fd: int) -> bool:
+        """One turn of the loop. False when the reactor is to stop."""
+        ready = self._selector.select(self._patience())
+        # The ends asked for from outside first: nothing more is read from,
+        # written to or sent for a command that was hung up.
+        self._drop_hung_up()
+        for key, _mask in ready:
+            if key.data is None:
+                try:
+                    while os.read(wake_fd, 4096):
+                        pass
+                except BlockingIOError:
+                    pass
+                continue
+            stream, move = key.data
+            pipe = key.fileobj
+            if self._streams.get(stream.id) is stream and not pipe.closed:
+                if pipe in self._selector.get_map():  # (this turn may have stopped watching it)
+                    self._step(stream, move, pipe)
+        while True:
+            try:
+                job = self._jobs.get_nowait()
+            except queue.Empty:
+                break
+            if job is None:
+                return False
+            self._guard(job)
+        self._look_at_leaders()
+        self._reap()
+        self._guard(self._retry)
+        return True
+
+    def _patience(self) -> float | None:
+        """How long the loop may sleep: a tick while there is a process that
+        has to be looked at, until the channel's next try, or until it is
+        woken."""
+        waits = []
+        with self._commands_lock:
+            if any(command.killed or command.finished for command in self._commands.values()):
+                waits.append(TICK_S)
+        if any(s.exit_code is None and s.exit_watch is None for s in self._streams.values()):
+            waits.append(TICK_S)
+        with self._lock:
+            if self._retry_at is not None:
+                waits.append(max(0.0, self._retry_at - time.monotonic()))
+        return min(waits) if waits else None
+
+    def _guard(self, call: Callable, *args) -> None:
+        try:
+            call(*args)
+        except Exception:
+            log.exception("reach client: %s failed", getattr(call, "__qualname__", call))
+
+    def _step(self, stream: _Stream, move: Callable, *args) -> None:
+        """One thing done for *stream*; what it did not expect ends it."""
+        try:
+            move(stream, *args)
+        except Exception:
+            log.exception("reach client: stream %s failed", stream.id)
+            self._end(stream, "error")
+
+    # ---- the reactor: offers and the channel ---------------------------------
+
+    def _current_routes(self) -> list[str]:
+        try:
+            return list(self._routes())
+        except Exception:
+            log.exception("reach client: this device's networks could not be read")
+            return []
+
+    def _offer(
+        self, epoch: int, pty_id: int, record: _Record, net: bool, routes: list[str], exec_: bool
+    ) -> None:
+        """Send an offer, the channel its streams would come on opened
+        first. One that fails to open costs the offer nothing: the service
+        keeps it, and serves nobody by it until the channel is there. An
+        offer for a pty forgotten since, or for a link that went, is not
+        sent: the detach it would follow has taken it back already."""
+        if not apilink.has(protocol.CAP_REACH) or not self._stands(pty_id, record):
+            return
+        if (net or exec_) and not self._open_channel():
+            self._retry_later(epoch, first=True)
+        if self._stands(pty_id, record):  # (the open can have outlived either)
+            self._link.send_event(
+                {"t": "reach.offer", "pty": pty_id, "net": net, "routes": routes, "exec": exec_}
+            )
+
+    def _open_channel(self) -> bool:
+        """`SocketLink.open_reach`, with the time it opened noted. Never
+        raises: an offer waits behind it, and a retry is owed for a False."""
+        opened = False
+        try:
+            opened = self._link.open_reach()
+            with self._lock:
+                # It can have closed before this line: then `reach_closed`
+                # found no stamp (it closed young) and none is left for the
+                # next one. The link reads closed before it says so, so
+                # whichever of the two takes the lock first, no stamp
+                # outlives its channel.
+                if opened and self._opened_at is None and self._link.reach_open:
+                    self._opened_at = time.monotonic()
+        except Exception:
+            log.exception("reach client: opening the reach channel failed")
+        return opened
+
+    def _stands(self, pty_id: int, record: _Record) -> bool:
+        with self._lock:
+            return self._records.get(pty_id) is record
+
+    def _retry_later(self, epoch: int, first: bool) -> None:
+        with self._lock:
+            if epoch != self._link_epoch or (first and self._retry_at is not None):
+                return
+            if first:
+                self._retry_step = 0
+            self._schedule_locked()
+
+    def _schedule_locked(self) -> None:
+        """The next try, after the schedule's next delay."""
+        wait = REACH_RETRY_S[min(self._retry_step, len(REACH_RETRY_S) - 1)]
+        self._retry_step += 1
+        self._retry_at = time.monotonic() + wait
+
+    def _retry(self) -> None:
+        with self._lock:
+            if self._retry_at is None or time.monotonic() < self._retry_at:
+                return
+            self._retry_at = None
+        self._reopen(first=False)
+
+    def _reopen(self, first: bool) -> None:
+        """Open the channel if an offer needs it; on a failure, later."""
+        with self._lock:
+            epoch = self._link_epoch
+            needed = any(record.net or record.grant is not None for record in self._records.values())
+        if needed and self._link.connected and not self._open_channel():
+            self._retry_later(epoch, first)
+
+    def _channel_closed(self, link_epoch: int, steady: bool) -> None:
+        """End the streams of a channel that closed alone and see to the
+        next. One that was *steady* starts the schedule over, its first try
+        now; one that closed young counts as a try that failed."""
+        with self._lock:
+            epoch = self._epoch
+        for stream in list(self._streams.values()):
+            if stream.epoch != epoch:
+                self._guard(self._end, stream)
+        with self._lock:
+            if link_epoch != self._link_epoch:
+                return  # the link went as well: the next one has its own schedule
+            if steady:
+                self._retry_at = None  # whatever was scheduled
+                self._retry_step = 0
+            elif self._retry_at is None:
+                self._schedule_locked()
+        if steady:
+            self._reopen(first=True)
+
+    # ---- the reactor: a stream's life ----------------------------------------
+
+    def _opened(self, epoch: int, event: dict) -> None:
+        """`reach.open`: the person's switches are read here, at this
+        moment, and nowhere else is anything started."""
+        stream, pty_id = event.get("stream"), event.get("pty")
+        with self._lock:
+            if epoch != self._epoch:
+                return  # its channel is gone, and the service's stream with it
+            record = self._records.get(pty_id)
+            net = record is not None and record.net
+            routes = list(record.routes) if record is not None else []
+            grant = record.grant if record is not None else None
+        known = self._streams.get(stream)
+        if known is not None and (known.epoch != epoch or known.command.hung_up_at is not None):
+            self._end(known)  # over already, and its number another connection's now
+            known = None
+        if known is not None:
+            log.warning("reach client: a reach.open for stream %s, which is live: dropped", stream)
+        elif event.get("kind") == protocol.REACH_TCP:
+            # (No route is offered yet, so none of these can be dialled.)
+            inside = net and _inside(event.get("host"), routes)
+            self._refuse(stream, "error" if inside else "policy" if net else "disabled")
+        elif event.get("kind") != protocol.REACH_EXEC:
+            self._refuse(stream, "error")
+        elif grant is None:
+            self._refuse(stream, "disabled")
+        elif not _is_argv(event.get("argv")):
+            self._refuse(stream, "error")
+        else:
+            self._run_command(epoch, stream, pty_id, grant, list(event["argv"]))
+
+    def _run_command(self, epoch: int, stream_id: int, pty_id: int, grant: object, argv: list[str]) -> None:
+        shown = repr(argv[0][:_LOG_ARG_MAX])
+        try:
+            popen = self._spawn(argv)
+        except Exception as exc:  # OSError, ValueError (a NUL, a surrogate), anything: no command
+            log.warning("reach client: pty %s: %s did not start: %s", pty_id, shown, type(exc).__name__)
+            self._refuse(stream_id, "error")
+            return
+        row = {"at": time.time(), "argv": _kept_argv(argv), "code": None}
+        command = _Command(popen, pty_id, stream_id, row)
+        with self._commands_lock:
+            self._commands[command.pid] = command
+        stream = _Stream(stream_id, epoch, command)
+        self._streams[stream_id] = stream
+        # In the table now, so an end asked for from outside finds it; one
+        # asked for while it was starting is found here.
+        with self._lock:
+            record = self._records.get(pty_id)
+            allowed = record is not None and record.grant is grant and epoch == self._epoch
+            if allowed:
+                self._logs.setdefault(pty_id, deque(maxlen=self._log_size)).append(row)
+        if not allowed:
+            self._end(stream)
+            return
+        log.info("reach client: stream %s: pty %s runs %s (pid %s)", stream_id, pty_id, shown, popen.pid)
+        self._step(stream, self._begin)
+
+    def _begin(self, stream: _Stream) -> None:
+        for pipe in (stream.stdin, *stream.outputs):
+            os.set_blocking(pipe.fileno(), False)
+        stream.exit_watch = _watch_exit(stream.command.pid)
+        if stream.exit_watch is not None:
+            self._selector.register(stream.exit_watch, selectors.EVENT_READ, (stream, self._leader_exited))
+        if not self._send_result(stream.id, True):
+            self._end(stream)
+            return
+        self._watch_outputs(stream)
+
+    def _refuse(self, stream: int, reason: str) -> None:
+        log.info("reach client: stream %s refused: %s", stream, reason)
+        self._send_result(stream, False, reason)
+
+    def _send_result(self, stream: int, ok: bool, reason: str = "") -> bool:
+        if not apilink.has(protocol.CAP_REACH):
+            return False
+        return self._link.send_reach_event(
+            {"t": "reach.result", "stream": stream, "ok": ok, "reason": reason}
+        )
+
+    def _of(self, epoch: int, stream: object) -> _Stream | None:
+        """The live stream an event or a frame stamped *epoch* names; one
+        whose command was hung up is live no more."""
+        found = self._streams.get(stream)
+        if found is None or found.epoch != epoch or found.command.hung_up_at is not None:
+            return None
+        return found
+
+    # -- the command's output, to the service
+
+    def _watch_outputs(self, stream: _Stream) -> None:
+        """Read the command's outputs while the service's window has room,
+        and leave them in their pipes, which stops the command, while not."""
+        watched = self._selector.get_map()
+        for pipe in stream.outputs:
+            if stream.window > 0 and pipe not in watched:
+                self._selector.register(pipe, selectors.EVENT_READ, (stream, self._read_output))
+            elif stream.window <= 0 and pipe in watched:
+                self._selector.unregister(pipe)
+
+    def _read_output(self, stream: _Stream, pipe) -> None:
+        room = min(protocol.REACH_FRAME_MAX, stream.window)
+        if room <= 0:
+            return  # its other output took the last of the window this turn
+        try:
+            data = os.read(pipe.fileno(), room)
+        except BlockingIOError:
+            return
+        if not data:
+            self._selector.unregister(pipe)
+            pipe.close()
+            del stream.outputs[pipe]
+            return  # (`_look_at_leaders` ends the stream once the leader has exited)
+        offset = stream.sent
+        stream.sent += len(data)
+        stream.window -= len(data)
+        flags = stream.outputs[pipe]
+        if not self._link.send_reach_frame(stream.id, flags, offset, data):
+            self._end(stream)
+            return
+        self._watch_outputs(stream)
+
+    def _credited(self, epoch: int, event: dict) -> None:
+        stream = self._of(epoch, event.get("stream"))
+        if stream is not None:
+            stream.window = min(protocol.REACH_WINDOW, stream.window + event.get("bytes", 0))
+            self._step(stream, self._watch_outputs)
+
+    # -- the service's bytes, to the command's stdin
+
+    def _frame(self, epoch: int, stream_id: int, flags: int, data: bytes) -> None:
+        stream = self._of(epoch, stream_id)
+        if stream is not None:
+            self._step(stream, self._take, flags, data)
+
+    def _take(self, stream: _Stream, flags: int, data: bytes) -> None:
+        if stream.stdin_eof or len(data) > protocol.REACH_FRAME_MAX:
+            self._end(stream, "error")
+            return
+        if stream.received - stream.credited + len(data) > protocol.REACH_WINDOW:
+            self._end(stream, "window")
+            return
+        stream.received += len(data)
+        if data:
+            stream.held.append(data)
+            stream.held_bytes += len(data)
+        if flags & protocol.FLAG_REACH_EOF:
+            stream.stdin_eof = True
+        self._write_stdin(stream)
+
+    def _write_stdin(self, stream: _Stream, _pipe=None) -> None:
+        while stream.held and stream.stdin is not None:
+            try:
+                written = os.write(stream.stdin.fileno(), stream.held[0])
+            except BlockingIOError:
+                break
+            except BrokenPipeError:
+                self._close_stdin(stream)  # the command reads no more; it may well run on
+                break
+            if written == len(stream.held[0]):
+                stream.held.popleft()
+            else:
+                stream.held[0] = stream.held[0][written:]
+            stream.held_bytes -= written
+        if stream.stdin is None:
+            # Nobody will read these: dropped, and credited like the rest,
+            # so that the session's side is not left stuck on its window.
+            stream.held.clear()
+            stream.held_bytes = 0
+        elif stream.stdin_eof and not stream.held:
+            self._close_stdin(stream)
+        if stream.stdin is not None:
+            watched = stream.stdin in self._selector.get_map()
+            if stream.held and not watched:
+                self._selector.register(stream.stdin, selectors.EVENT_WRITE, (stream, self._write_stdin))
+            elif watched and not stream.held:
+                self._selector.unregister(stream.stdin)
+        stream.taken = stream.received - stream.held_bytes
+        owed = stream.taken - stream.credited
+        if owed >= protocol.REACH_WINDOW // 4:
+            stream.credited = stream.taken
+            if not self._send_credit(stream.id, owed):
+                self._end(stream)
+
+    def _close_stdin(self, stream: _Stream) -> None:
+        if stream.stdin in self._selector.get_map():
+            self._selector.unregister(stream.stdin)
+        stream.stdin.close()
+        stream.stdin = None
+
+    def _send_credit(self, stream: int, n: int) -> bool:
+        if not apilink.has(protocol.CAP_REACH):
+            return False
+        return self._link.send_reach_event({"t": "reach.credit", "stream": stream, "bytes": n})
+
+    # -- its ends
+
+    def _closed(self, epoch: int, event: dict) -> None:
+        """`reach.close` from the service: whatever its reason, the command
+        is over."""
+        stream = self._of(epoch, event.get("stream"))
+        if stream is not None:
+            log.info("reach client: stream %s closed by the service: %s", stream.id, event.get("reason"))
+            self._end(stream)
+
+    def _drop_hung_up(self) -> None:
+        """Let go of the streams whose command was ended from outside."""
+        for stream in list(self._streams.values()):
+            if stream.command.hung_up_at is not None:
+                self._drop(stream)
+
+    def _end(self, stream: _Stream, reason: str | None = None) -> None:
+        """End *stream* and its command: the hangup first, then the pipes,
+        then the service is told, when *reason* gives it something to hear
+        (it knows of an end it caused, and cannot be told of a channel's)."""
+        with self._commands_lock:
+            self._hang_up_locked(stream.command)
+        self._drop(stream)
+        if reason is not None:
+            self._send_close(stream.id, reason)
+
+    def _drop(self, stream: _Stream) -> None:
+        """Forget *stream* for the wire, its pipes closed."""
+        if self._streams.get(stream.id) is stream:
+            del self._streams[stream.id]
+        for pipe in (stream.stdin, stream.exit_watch, *stream.outputs):
+            if pipe is not None:
+                if pipe in self._selector.get_map():
+                    self._selector.unregister(pipe)
+                pipe.close()
+        stream.stdin = stream.exit_watch = None
+        stream.outputs.clear()
+        stream.held.clear()
+
+    def _send_close(self, stream: int, reason: str, code: int | None = None) -> bool:
+        if not apilink.has(protocol.CAP_REACH):
+            return False
+        message = {"t": "reach.close", "stream": stream, "reason": reason}
+        if code is not None:
+            message["code"] = code
+        return self._link.send_reach_event(message)
+
+    def _leader_exited(self, stream: _Stream, watch) -> None:
+        """The pidfd's one word: `_look_at_leaders` reads the exit now."""
+        self._selector.unregister(watch)
+        watch.close()
+        stream.exit_watch = None
+
+    def _look_at_leaders(self) -> None:
+        """Which commands' leaders have exited, seen without reaping them;
+        a command that has, with both its outputs at their end, is done."""
+        for stream in list(self._streams.values()):
+            if stream.exit_code is None and stream.exit_watch is None:
+                stream.exit_code = _leader_exit(stream.command.pid)
+            if stream.exit_code is not None and not stream.outputs:
+                self._step(stream, self._finish)
+
+    def _finish(self, stream: _Stream) -> None:
+        """The clean end: the service hears the exit status, nothing is
+        signalled, and the leader is reaped behind that word."""
+        command = stream.command
+        with self._commands_lock:
+            if command.hung_up_at is not None:
+                return  # ended from outside this instant: that end stands
+            command.finished = True
+        self._drop(stream)
+        self._send_close(stream.id, "exit", stream.exit_code)
+        with self._commands_lock:
+            self._reap_locked(command)
+        log.info("reach client: stream %s: exit %s", stream.id, stream.exit_code)
+
+    def _reap(self) -> None:
+        with self._commands_lock:
+            for command in [c for c in self._commands.values() if c.killed or c.finished]:
+                self._reap_locked(command)
+
+
+# ---- helpers ------------------------------------------------------------------
+
+
+def _signal_group(pid: int, number: int) -> None:
+    try:
+        os.killpg(pid, number)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _leader_exit(pid: int) -> int | None:
+    """The exit status of a child that has exited, which is left a zombie;
+    None while it runs."""
+    try:
+        info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:
+        return 255  # somebody else reaped it: how it ended is lost
+    if info is None:
+        return None
+    return info.si_status if info.si_code == os.CLD_EXITED else 128 + info.si_status
+
+
+def _watch_exit(pid: int) -> _ExitWatch | None:
+    """None where there is no pidfd to be had: the reactor looks every
+    `TICK_S` instead."""
+    try:
+        return _ExitWatch(pid)
+    except (AttributeError, OSError):  # not Linux; an old kernel, or no fd left
+        return None
+
+
+def _kept_argv(argv: list[str]) -> list[str]:
+    """What a log row keeps of *argv*: all of it, or its first
+    `_ROW_ARGV_MAX` characters with an ellipsis where it was cut."""
+    kept: list[str] = []
+    room = _ROW_ARGV_MAX
+    for arg in argv:
+        if room <= 0:
+            kept.append("\u2026")
+            break
+        kept.append(arg if len(arg) <= room else arg[:room] + "\u2026")
+        room -= len(arg) + 1
+    return kept
+
+
+def _exit_status(returncode: int) -> int:
+    """A `Popen.returncode` as the wire has it: 128 plus the signal's number
+    for a process a signal ended."""
+    return returncode if returncode >= 0 else 128 - returncode
+
+
+def _is_argv(argv: object) -> bool:
+    return isinstance(argv, list) and bool(argv) and all(isinstance(a, str) for a in argv) and bool(argv[0])
+
+
+def _inside(host: object, routes: list[str]) -> bool:
+    """Whether *host*, a literal IPv4 address, is inside one of *routes*."""
+    try:
+        address = ipaddress.IPv4Address(host) if isinstance(host, str) else None
+        return address is not None and any(address in ipaddress.IPv4Network(route) for route in routes)
+    except ValueError:
+        return False
