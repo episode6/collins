@@ -324,7 +324,9 @@ editor's Save Changes? only → the page goes into `_detached_pages` and
 `close_page` → `_on_close_page` skips every ask and the graceful close and
 calls `TerminalTab.detach_pty()` (a `detach`, the client closed) instead of
 `release_pty()` (`detach_page` refuses a page mid-close, `_page_settling`,
-and closes a tab whose CLI has exited instead; the row menu asks
+and closes a tab whose CLI has exited instead: by `cli_exited()`, since
+`has_running_command()` is False too until an attach's first facts land, and
+a close there ends the session; the row menu asks
 `can_detach_session`); the panel shells still end (their history written by the
 service). On the service, a shell alone nobody shows is closed
 (`SessionRecord.close_if_orphan_shell`, from `client_detached` on the last

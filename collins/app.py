@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -1591,6 +1591,9 @@ class App(Adw.Application):
     def __init__(self) -> None:
         # COLLINS_APP_ID lets a demo instance run alongside the real one (for screenshots).
         super().__init__(application_id=os.environ.get("COLLINS_APP_ID") or APP_ID)
+        # The session of a click that came with no service to ask, gone to on
+        # the next connect (`focus_session_id`).
+        self._focus_owed = ""
         # A pip/pipx install runs no post-install script, so there is nothing
         # to put Collins in the app grid the way data/install.sh and the
         # packages do. Registering the flag here (rather than reading sys.argv)
@@ -1923,11 +1926,14 @@ class App(Adw.Application):
         the row and its announcement can't disagree about whether there was
         one: the announcement rides the row into being, and the flag that
         raised the row is what the card and the banner speak for. A session
-        no window has a tab for (a bare sidebar row) has nothing to open and
-        is announced by nobody; its row still counts."""
+        no window has a tab for (it runs detached) is announced by the main
+        window; a click on it opens the session."""
         for window in self.get_windows():
             if isinstance(window, MainWindow) and window.announce_finished(session_id):
                 return
+        window = self._main_window()
+        if window is not None:
+            window.announce_finished_unshown(session_id)
 
     def _on_store_refreshed(self, _store, _order_changed: bool) -> None:
         """The list was rescanned: a session whose item went away without its
@@ -2645,6 +2651,7 @@ class App(Adw.Application):
             if isinstance(window, MainWindow):
                 window.sidebar.sync_server_title()  # the header's switcher names it
         self._switched = True  # the next connect is another machine's: see _on_connected
+        self._focus_owed = ""  # an id of the old service's
         reason = (
             _("Switching to this computer") if connection.is_local
             else _("Switching to {name}").format(name=connection.name)
@@ -2701,6 +2708,7 @@ class App(Adw.Application):
         # the one subscribe fills it too.
         self.notification_center = RemoteNotifications(link)
         self.notification_center.on_finished.append(self._on_run_finished)
+        self.notification_center.on_posted.append(self._on_row_posted)
         # And the copy of the marks on each session's diff (remotediffs).
         remotediffs.mirror_for(link)
         # Git goes over the link too (PR-2.1, §3.23): gitinfo reads the
@@ -2725,6 +2733,8 @@ class App(Adw.Application):
             if self._connection is not None:
                 self._connection.lost(_(connection.SUBSCRIPTION_REFUSED))
             return
+        # The history is in: a row that arrives from here on is news.
+        self.notification_center.resynced()
         self._refresh_service_status()
 
     def _note_families(self) -> None:
@@ -2902,6 +2912,7 @@ class App(Adw.Application):
             # The last window quit and froze open_tabs; this reconnect
             # landed before the shutdown: nothing to reopen, nothing to
             # write over the quit's list.
+            self._focus_owed = ""
             return
         self._open_tabs_frozen = False
         owed, self._launch_owed = getattr(self, "_launch_owed", None), None
@@ -2914,6 +2925,10 @@ class App(Adw.Application):
             if window is not None and entries:
                 window.reopen_open_tabs(entries)
         self.persist_open_tabs()
+        # A notification clicked while there was no service to ask.
+        clicked, self._focus_owed = self._focus_owed, ""
+        if clicked:
+            self.focus_session_id(clicked)
 
     # -- the device's open tabs (§3.21) -------------------------------------------
 
@@ -3183,10 +3198,24 @@ class App(Adw.Application):
     def _on_run_finished(self, session_id: str) -> None:
         """The service counted a finish for *session_id* (D29): the window
         holding its tab re-reads the pull requests and owes the green its
-        announcement — the flag the service sets next raises it."""
+        announcement — the flag the service sets next raises it. With no
+        window holding one the main window owes it."""
         for window in self.get_windows():
             if isinstance(window, MainWindow) and window.run_finished(session_id):
                 return
+        window = self._main_window()
+        if window is not None:
+            window.run_finished_unshown(session_id)
+
+    def _on_row_posted(self, row: notifycenter.Notification) -> None:
+        """The service posted *row*, a message or a bell of a session with no
+        tab (RemoteNotifications.on_posted): the main window announces it. A
+        session some window has a tab for is announced from its tab."""
+        if session_window(self, row.session_id) is not None:
+            return
+        window = self._main_window()
+        if window is not None:
+            window.announce_posted(row)
 
     def _show_refused_write(self, text: str) -> None:
         """A write the service refused, already reverted in the mirror:
@@ -3491,7 +3520,16 @@ class App(Adw.Application):
         return next((w for w in self.get_windows() if isinstance(w, MainWindow)), None)
 
     def _on_focus_session(self, _action, param: GLib.Variant) -> None:
-        session_id = param.get_string()
+        self.focus_session_id(param.get_string())
+
+    def focus_session_id(self, session_id: str) -> bool:
+        """Go to the session a notification, a desktop notification or a
+        status icon row names: the one road for all of them. The tab it has
+        is raised, in whichever window; with none the session is opened in
+        the main window as a click on its sidebar row would (attached when
+        it runs, resumed when it ended; `notifycenter.click_target` says
+        which ids open what). True when a tab was raised or opened; the
+        window is presented either way."""
         # The notification came from one specific tab, which may not be in the
         # window that happens to be active — go to the window that has it.
         window = session_window(self, session_id) if session_id else None
@@ -3499,14 +3537,31 @@ class App(Adw.Application):
             # focus_session presents the window itself; go first so a tray
             # token is spent on this raise and not left for a later one.
             self._present(window)
-            window.focus_session(session_id)
-            return
+            return window.focus_session(session_id)
         window = self._main_window()
         if window is None:
-            return
+            return False
         self._present(window)
-        if session_id:
-            window.focus_session(session_id)
+        connected = self._connection is None or self._connection.state == "connected"
+        placeholder = (
+            uistate.open_tab_pty(session_id) is not None or notifycenter.is_client_local(session_id)
+        )
+        session = self.store.get_session(session_id) if connected and not placeholder else None
+        target = notifycenter.click_target(
+            session_id,
+            connected=connected,
+            placeholder=placeholder,
+            known=session is not None,
+            archived=self.state.is_archived(session_id),
+        )
+        if target == notifycenter.GO_OWE:
+            self._focus_owed = session_id  # `_on_connected` goes there
+        elif target == notifycenter.GO_PLACEHOLDER:
+            return window._open_placeholder(session_id)
+        elif target == notifycenter.GO_OPEN:
+            window.open_session(session)
+            return session_window(self, session_id) is not None
+        return False
 
     def do_activate(self) -> None:
         if getattr(self, "_mismatch_asking", False) or getattr(self, "state", None) is None:

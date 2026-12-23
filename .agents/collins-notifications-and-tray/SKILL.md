@@ -29,8 +29,9 @@ coalesces a bell, replaces an update), `remove`, `clear`, `set_green`
 which sends the `finished:<session>` notify event), `rekey_session`, and the reads (`seen`, told
 to every other client), applied here first. Listeners hear one `changed`
 per write. On a reconnect `reset()` empties the rows but announces
-nothing until `App._on_connected` calls `resynced()` after the subscribe
-snapshot has landed: announcing the emptied rows made the app withdraw
+nothing until `App` calls `resynced()` after the subscribe
+snapshot has landed (the first connect's too: it is also what makes the
+mirror live, below): announcing the emptied rows made the app withdraw
 every standing desktop notification (its "no unread row left" rule),
 which the snapshot never re-sent; held, the one `changed` sees the whole
 history and only a row read elsewhere meanwhile comes down. A row the
@@ -49,6 +50,55 @@ update's body. A record from before has its body read as its msgid.
 `notify_user` from a session with no tab on any client is recorded unread
 with its session flagged (`service/tools.py`), whether or not a window is
 open on another session, and goes to the command sink when none is.
+
+**A session with no tab** (one-session-tab spec §3.3) reaches the person
+through three roads, each ending in `MainWindow._deliver(None, …,
+notification=row)` with a focus that is never `selected`:
+
+- *Rows the service posts.* `RemoteNotifications.on_posted` hears a row that
+  is new to the mirror, unread, a message or a bell, and names a session;
+  and a bell row again each time its `count` rises (a bell rings each time,
+  as a tab's does). Never a row of a snapshot (`_live`, False from `reset()`
+  to `resynced()`), one that changed in any other way, one under a client's
+  own name for a tab (`is_client_local`: a draft, `placeholder-N`), or this
+  client's own post. Its own is told by counting echoes (`_own`: the sync
+  channel's reply names the row before the main loop lands its event, and
+  each event uses one up) or by `_posting`, for a link that delivers inside
+  the call. `App._on_row_posted` gives it to the main window's `announce_posted`
+  only when **no window has a tab** for the session: a tab announced its own.
+- *Finished runs.* With no tab in any window the main window takes the
+  finish (`run_finished_unshown` marks the greens owed) and the green row's
+  announcement (`announce_finished_unshown`), under the same gates.
+- *Bells.* A `termstream.Bell` on an agent pty with no attachment is posted
+  by the service (`ServiceCore._on_bell`), in a window's own words
+  (`BELL_MSGID`), so the center coalesces the two; no unread flag, no command
+  sink, once per main-loop turn (a row is a write to state.json). An attached
+  pty posts nothing: its client's VTE rings. It is a row even with
+  *Bells from other sessions* off (that setting is the device's: it decides
+  the card and the sound).
+
+**The id such a row is filed under** is its sidebar row's
+(`ServiceCore._row_id`, for the bell and for `notify_user`): the forked
+conversation's for a fork that knows it (only a sandboxed one ever does), a
+resolved session's own, else `pty:<id>`, never a fork's origin. A `pty:` row
+sets no unread flag and is never rekeyed; opening its pty reads it
+(`_open_placeholder`).
+
+**A click goes through `App.focus_session_id`**, whatever was clicked (a
+card, a history row, a desktop notification, the status icon): the tab is
+raised, or with none `notifycenter.click_target` decides. A session the store
+knows is opened as its sidebar row is (attached when it runs, resumed when it
+ended), a `pty:` or draft id takes the window's placeholder road, an archived
+or unknown one presents the window and opens nothing, and a click with no
+service to ask waits for the next connect (`_focus_owed`).
+
+**Several clients**: every connected client announces a session it has no tab
+for, by its own focus, also while another client shows it. Nothing the
+service knows says that somebody is looking, and a missed permission bell is
+worse than a second ring.
+
+`scripts/check_tabless_notifications.py` holds all of it. Its stub submits a
+prompt first: a fresh spawn's progress hint is no turn until one was.
 
 **The command sink** (`notify_command`, PR-3.4, spec §3.13/§3.24). A
 `SERVICE_SETTINGS` string, default `""`: an argv template.

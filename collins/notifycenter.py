@@ -78,6 +78,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
+from . import newchat
 from .i18n import N_, _, english
 
 # What raised the notification. A `finished` row is synthetic — the green
@@ -339,6 +340,39 @@ def green_id(session_id: str) -> str:
 
 def is_green_id(notification_id: str) -> bool:
     return notification_id.startswith(GREEN_PREFIX)
+
+
+def is_client_local(session_id: str) -> bool:
+    """Whether a row's session id is a client's own name for one of its tabs
+    (a new chat's draft, a tab still waiting on its id): it means nothing to
+    another client. ``pty:<id>`` is the service's name and is no such id."""
+    return newchat.is_draft_id(session_id) or session_id.startswith("placeholder-")
+
+
+# What a click on a notification (or a status icon row) does when no window
+# has a tab for the session it names (App.focus_session_id).
+GO_NOWHERE = "nowhere"  # the window is presented, nothing opens
+GO_OWE = "owe"  # asked again once the service is there
+GO_PLACEHOLDER = "placeholder"  # the window's own road: a pty attached, a kept draft
+GO_OPEN = "open"  # as a click on its sidebar row: attached, or resumed
+
+
+def click_target(
+    session_id: str, *, connected: bool, placeholder: bool, known: bool, archived: bool
+) -> str:
+    """Where a click on *session_id* goes with no tab to raise. *placeholder*
+    is an id that is no session's (``pty:<id>``, a draft, a placeholder);
+    *known* and *archived* are the store's word for a session's. An ended
+    session is known, so it resumes, as its row does."""
+    if not session_id:
+        return GO_NOWHERE
+    if not connected:
+        return GO_OWE
+    if placeholder:
+        return GO_PLACEHOLDER
+    if not known or archived:
+        return GO_NOWHERE
+    return GO_OPEN
 
 
 # An update row's id is its version, prefixed, the way a synthetic row's is

@@ -378,6 +378,8 @@ class ServiceCore:
         # Every agent pty's attach is in it, offer or no offer, which is
         # what `_tab_client` reads too.
         self._reach_sinks: dict[int, dict[int, tuple[object, Client]]] = {}
+        # The agent ptys whose bell is about to be posted (`_on_bell`).
+        self._bells: set[int] = set()
         self._reach_attaching: int | None = None
         self._debug_reach: dict[int, reach.BufferEnd] = {}
         self._debug_reach_routes: dict[int, list[list[str]]] = {}
@@ -1237,8 +1239,54 @@ class ServiceCore:
             record = self.sessions.get(pty_id)
             if record is not None and self.activity is not None:
                 self.activity.on_progress(record, event)
+        elif isinstance(event, termstream.Bell):
+            self._on_bell(pty_id)
         if self._stream_listener is not None:
             self._stream_listener(pty_id, event)
+
+    def _on_bell(self, pty_id: int) -> None:
+        """A BEL on a pty. With a client attached the client rings (its own
+        VTE's bell, the delivery table's answer); an agent's pty nobody is
+        attached to has its bell posted here, or a session waiting on a
+        permission prompt would say so to nobody. Once per main-loop turn, as
+        VTE rings once for what it was fed at once: a row is a write to
+        state.json, and a burst of BELs is one bell."""
+        record, pty = self.sessions.get(pty_id), self.ptys.ptys.get(pty_id)
+        if record is None or pty is None or pty.attachments or self.notifications is None:
+            return
+        if pty_id not in self._bells:
+            self._bells.add(pty_id)
+            GLib.idle_add(self._post_bell, record, pty_id, priority=GLib.PRIORITY_DEFAULT)
+
+    def _post_bell(self, record: hosting.SessionRecord, pty_id: int) -> bool:
+        """The bell row of a session with no tab: the words and the kind a
+        window's own bell row has, so the center coalesces the two. No unread
+        flag and no notify_command, as for a window's."""
+        self._bells.discard(pty_id)
+        if self.notifications is not None:
+            row_id = self._row_id(record)
+            title, project = tools_mod.session_identity(self.store, record.session, row_id)
+            self.notifications.post(
+                notifycenter.KIND_BELL, row_id, title, project, notifycenter.BELL_MSGID, None
+            )
+        return GLib.SOURCE_REMOVE
+
+    @staticmethod
+    def _row_id(record: hosting.SessionRecord) -> str:
+        """The id of the sidebar row *record*'s session has, which its
+        notifications are filed under: the conversation a fork made once it
+        is known, a resolved session's own, else ``pty:<id>``, the running
+        row a client shows for an agent pty with no session. Never a fork's
+        origin: that would flag, and a click would open, another session."""
+        session = record.session
+        own = record.forked if session.fork else session.session_id
+        return own or f"pty:{record.pty_id}"
+
+    def _row_id_of_session(self, session) -> str:
+        """`_row_id` by the session (the tools hold no record)."""
+        pty_id = self._pty_of_session(session)
+        record = self.sessions.get(pty_id) if pty_id is not None else None
+        return self._row_id(record) if record is not None else session.session_id or ""
 
     def session_resolved(self, record: hosting.SessionRecord, session_id: str) -> None:
         """The resolver bound a session: its pty's row names it, its box is
@@ -2358,6 +2406,7 @@ class ServiceCore:
             sandbox_host=sandbox_host or (lambda: self.sandbox_host),
             send_tool=self._send_tool,
             tab_client=self._tab_client,
+            row_id=self._row_id_of_session,
             store=self.store,
             state=self.state,
             ptys=self.ptys,

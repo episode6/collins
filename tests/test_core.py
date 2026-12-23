@@ -3000,6 +3000,120 @@ def test_a_finish_push_runs_the_notify_command_only_with_no_client(
         pump(0.3)
 
 
+@pytest.fixture
+def ringing(app_state, projects_dir, tmp_path, monkeypatch):
+    """A core with a store and its notifications, an agent of a listed
+    session on a pty whose shell is `cat` (what is typed comes back), and a
+    window subscribed but attached to nothing. `ring` types BELs."""
+    monkeypatch.setenv("SHELL", CAT)
+    _root, ids = projects_dir
+    service_state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=service_state, state_dir=tmp_path / "pty")
+    store = SessionStore(service_state)
+    core.start_store(store)
+    store._last_sessions = discover_sessions()
+    store._apply()
+    srv = loopback.LoopbackServer(core)
+    ends = Client()
+    client = srv.connect(ends.on_output, ends.on_event, device="laptop")
+    client.request({"t": "subscribe"})
+    heard = []
+    core._stream_listener = lambda pty, event: heard.append((pty, type(event).__name__))
+
+    def spawn(session=ids["alpha1"], **extra):
+        reply = client.request({
+            "t": "spawn", "kind": "agent", "cwd": str(tmp_path), "cols": 80, "rows": 24,
+            **({"session": session} if session else {}), **extra,
+        })
+        return reply["pty"]
+
+    def ring(pty, bells=1):
+        """*bells* BELs off the pty, heard by the core and landed."""
+        due = heard.count((pty, "Bell")) + bells
+        client.send_input(pty, b"\x07" * bells + b"\n")
+        assert pump(3, lambda: heard.count((pty, "Bell")) >= due)
+        pump(0.05)
+
+    def rows():
+        return [r for r in core.notifications.center.rows() if r.kind == "bell"]
+
+    yield SimpleNamespace(
+        core=core, store=store, srv=srv, client=client, ends=ends, ids=ids, spawn=spawn, ring=ring, rows=rows
+    )
+    srv.shutdown()
+    pump(0.3)
+
+
+def test_a_bell_of_a_session_with_no_tab_is_a_row_of_its_own(ringing):
+    """A BEL off an agent's pty nobody is attached to is posted by the
+    service, as a window's bell row is: its words, one row while it is
+    unread, no flag and no notify_command."""
+    sink = []
+    ringing.core.notifications.sink = lambda *args: sink.append(args)
+    pty = ringing.spawn()
+    sid, item = ringing.ids["alpha1"], ringing.store.get_item(ringing.ids["alpha1"])
+    ringing.ring(pty)
+    (row,) = ringing.rows()
+    assert (row.session_id, row.title, row.project) == (sid, item.display_name, item.session.project_name)
+    assert row.msgid == "Rang the bell" and row.args == {} and not row.read and row.count == 1
+    (event,) = [e for e in ringing.ends.of("notify") if e["kind"] == "bell"]
+    assert event["session"] == sid and event["msgid"] == "Rang the bell"
+    ringing.ring(pty)
+    assert [r.id for r in ringing.rows()] == [row.id] and ringing.rows()[0].count == 2
+    assert not item.unread and sink == []
+
+
+def test_an_attached_ptys_bell_is_its_clients(ringing):
+    pty = ringing.spawn()
+    _attach(ringing.client, pty)
+    ringing.ring(pty)
+    assert ringing.rows() == []
+    ringing.client.request({"t": "detach", "pty": pty})
+    ringing.ring(pty)
+    assert len(ringing.rows()) == 1
+
+
+def test_a_burst_of_bells_is_one_bell(ringing):
+    """Every row is a write to state.json: what is read at once rings once,
+    as a VTE fed it would."""
+    posted = []
+    real = ringing.core.notifications.post
+    ringing.core.notifications.post = lambda *a, **kw: posted.append(a) or real(*a, **kw)
+    ringing.ring(ringing.spawn(), bells=500)
+    assert 1 <= len(posted) < 20 and len(ringing.rows()) == 1
+
+
+@pytest.mark.parametrize("kind", ["plain", "fork", "known fork", "unresolved"])
+def test_a_bell_and_a_message_are_filed_under_the_sessions_own_row(ringing, monkeypatch, kind):
+    """The id its sidebar row has: never a fork's origin, and the running
+    row's ``pty:<id>`` where the session has no id of its own, which is
+    announced and flags nothing."""
+    ids, core = ringing.ids, ringing.core
+    pty = ringing.spawn(session=None if kind == "unresolved" else ids["alpha1"], fork="fork" in kind)
+    if kind == "known fork":
+        core.session_forked(core.sessions[pty], ids["alpha2"])
+    due = {"plain": ids["alpha1"], "known fork": ids["alpha2"]}.get(kind, f"pty:{pty}")
+    sunk = []
+    core.notifications.sink = lambda _kind, session, *_rest: sunk.append(session)
+    tools = core.start_tools()
+    monkeypatch.setattr(tools, "find", lambda pid: core.sessions[pty].session)
+    assert tools.dispatch(1, "notify_user", {"message": "Done"})[0]
+    ringing.ring(pty)
+    posted = [(r.kind, r.session_id) for r in core.notifications.center.rows() if r.kind != "finished"]
+    assert posted == [("bell", due), ("message", due)] and sunk == [due]
+    flagged = {sid for sid in (ids["alpha1"], ids["alpha2"]) if ringing.store.get_item(sid).unread}
+    assert flagged == ({due} if not due.startswith("pty:") else set())
+
+
+def test_a_shells_bell_is_not_posted(ringing, tmp_path):
+    ringing.ring(
+        ringing.client.request(
+            {"t": "spawn", "kind": "shell", "cwd": str(tmp_path), "cols": 80, "rows": 24}
+        )["pty"]
+    )
+    assert ringing.rows() == []
+
+
 def test_notify_test_is_served_with_a_client_attached(app_state, tmp_path):
     """`notify.test` runs the command it carries whether or not anyone is
     subscribed (the saved setting is empty here), and the reply carries the

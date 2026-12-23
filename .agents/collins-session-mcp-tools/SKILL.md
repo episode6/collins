@@ -338,7 +338,8 @@ answers `BROWSER_NEEDS_CLIENT`. **With no tab on any client**
 each tool does what §3.7 says (`_headless_<tool>`):
 `open_in_editor` replies that the session is open in no window; `show_image` records the
 attachment; `notify_user` records an unread row in the service's history
-and flags the session; `show_diff` records the session's pending load
+and flags the session (an open window announces the row:
+`collins-notifications-and-tray`, *A session with no tab*); `show_diff` records the session's pending load
 (`state.pending_diffs`), waits up to 10 s for a client to attach to the
 session, then answers "queued" (`apply_pending_diffs(client, session_id)`
 from `_req_attach`, after the `session` snapshot that names the tab's

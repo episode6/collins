@@ -430,6 +430,14 @@ A server may keep a `show_diff` it could send to nobody and send it to the next
 subscribed client that attaches to the session, after that attach's `session`
 event, and again to a later attach when the first detached before it answered.
 
+A server may also post notifications of its own for a session no client shows:
+the message of a `notify_user` it answered itself, and a row of kind `bell` when
+the session's agent pty rings (a `BEL` in its output) with no client attached to
+it. They reach every subscribed client as `notify` events, like any other row,
+and what to show for one is the client's to decide. Such a row's `session` is
+`pty:<pty id>` while the agent on the pty has no session id the server knows
+(a fresh session, a fork): it names the pty to attach to.
+
 ## A minimal client
 
 This starts an agent, waits until its input box will take a prompt, sends one,

@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from collins import notifycenter
+from collins import newchat, notifycenter
 from collins.api import protocol
 from collins.api.protocol import RequestRefused
 from collins.apilink import Link
@@ -145,6 +145,191 @@ def test_a_placeholders_rows_are_rekeyed(service):
     mirror.post(mirror.make(KIND_MESSAGE, "placeholder-3", "t", "p", "early"))
     assert mirror.rekey_session("placeholder-3", "sid") == 1
     assert mirror.rows()[0].session_id == "sid"
+
+
+# -- the rows somebody else posted (on_posted) ------------------------------
+
+
+def announced(service):
+    """A mirror past its snapshot, and the rows `on_posted` heard."""
+    link, mirror = connect(service)
+    heard = []
+    mirror.on_posted.append(heard.append)
+    mirror.resynced()
+    return link, mirror, heard
+
+
+def bell_from_the_service(service, session="s1"):
+    return service.post(KIND_BELL, session, "t", "p", notifycenter.BELL_MSGID, None)
+
+
+def test_a_message_and_a_bell_the_service_posts_are_announced_once(service):
+    _link, mirror, heard = announced(service)
+    message = service.post(KIND_MESSAGE, "s1", "Fix it", "proj", "Done!", None)
+    bell = bell_from_the_service(service)
+    assert [row.id for row in heard] == [message.id, bell.id]
+    assert heard[0] is mirror.get(message.id)  # the mirror's own row: what a card holds
+    assert (heard[0].title, heard[0].project, heard[0].body) == ("Fix it", "proj", "Done!")
+
+
+def test_the_row_is_in_the_history_when_it_is_announced(service):
+    _link, mirror = connect(service)
+    seen = []
+    changed = []
+    mirror.connect(lambda: changed.append(1))
+    mirror.on_posted.append(lambda row: seen.append((mirror.get(row.id) is row, len(changed))))
+    mirror.resynced()
+    service.post(KIND_MESSAGE, "s1", "t", "p", "Done!", None)
+    assert seen == [(True, 1)]
+
+
+def test_a_row_of_a_snapshot_is_never_announced(service):
+    service.post(KIND_MESSAGE, "s1", "t", "p", "before", None)
+    link = Link_(service)
+    mirror = RemoteNotifications(link)
+    heard = []
+    mirror.on_posted.append(heard.append)
+    service.subscribe(link, link.deliver)
+    assert len(mirror.rows()) == 1 and heard == []
+    mirror.resynced()
+    # A reconnect: what the service posted meanwhile comes in the snapshot.
+    service.unsubscribe(link)
+    mirror.reset()
+    service.post(KIND_MESSAGE, "s1", "t", "p", "while away", None)
+    service.subscribe(link, link.deliver)
+    assert len(mirror.rows()) == 2 and heard == []
+    mirror.resynced()
+    assert heard == []
+    after = service.post(KIND_MESSAGE, "s1", "t", "p", "after", None)
+    assert [row.id for row in heard] == [after.id]
+
+
+def test_a_read_row_an_update_and_a_row_with_no_session_are_not_announced(service):
+    _link, mirror, heard = announced(service)
+    service.post(KIND_MESSAGE, "s1", "t", "p", "seen", None, read=True)
+    service.post(KIND_UPDATE, "s1", "t", "p", "newer", None, key="update:9.9.9")
+    service.post(KIND_MESSAGE, "", "t", "p", "whose?", None)
+    service.center.set_green("s1", True, title="t", project="p")
+    assert len(mirror.rows()) == 4 and heard == []
+
+
+def test_a_row_posted_here_is_not_announced(service):
+    """A link that delivers inside the call: the event beats the reply."""
+    _link, mirror, heard = announced(service)
+    mirror.post(mirror.make(KIND_MESSAGE, "s1", "t", "p", "mine"))
+    mirror.post(mirror.make(KIND_BELL, "s1", "t", "p", "Rang the bell", msgid=notifycenter.BELL_MSGID))
+    assert len(mirror.rows()) == 2 and heard == []
+    theirs = service.post(KIND_MESSAGE, "s1", "t", "p", "theirs", None)
+    assert [row.id for row in heard] == [theirs.id]
+
+
+class Late(Link_):
+    """The socket's order: a call's reply comes back while the events wait
+    for the main loop (`land`)."""
+
+    def __init__(self, service):
+        super().__init__(service)
+        self.waiting = []
+
+    def deliver(self, event):
+        self.waiting.append(event)
+
+    def land(self):
+        waiting, self.waiting = self.waiting, []
+        for event in waiting:
+            super().deliver(event)
+
+
+@pytest.fixture
+def late(service):
+    link = Late(service)
+    mirror = RemoteNotifications(link)
+    heard = []
+    mirror.on_posted.append(heard.append)
+    service.subscribe(link, link.deliver)
+    mirror.resynced()
+    return link, mirror, heard
+
+
+def test_an_echo_that_lands_after_the_reply_is_not_announced(service, late):
+    link, mirror, heard = late
+    mirror.post(mirror.make(KIND_MESSAGE, "s1", "t", "p", "mine"))
+    link.land()
+    assert len(mirror.rows()) == 1 and heard == []
+
+
+def test_an_echo_whose_row_is_gone_already_is_not_announced(service, late):
+    link, mirror, heard = late
+    row = mirror.post(mirror.make(KIND_MESSAGE, "s1", "t", "p", "mine"))
+    assert mirror.remove(row.id)
+    link.land()
+    assert mirror.rows() == [] and heard == []
+
+
+def test_a_bell_of_ours_that_joins_a_row_still_to_land_leaves_theirs_the_one_announced(service, late):
+    """Two bells, one of them ours: one is announced, whichever event says so."""
+    link, mirror, heard = late
+    theirs = bell_from_the_service(service)
+    ours = mirror.post(mirror.make(KIND_BELL, "s1", "t", "p", "Rang", msgid=notifycenter.BELL_MSGID))
+    assert ours.id == theirs.id
+    link.land()
+    assert [(r.id, r.count) for r in mirror.rows()] == [(theirs.id, 2)]
+    assert [row.id for row in heard] == [theirs.id]
+
+
+def test_our_bells_that_join_one_row_before_any_echo_are_not_announced(service, late):
+    link, mirror, heard = late
+    for _ in range(3):
+        mirror.post(mirror.make(KIND_BELL, "s1", "t", "p", "Rang", msgid=notifycenter.BELL_MSGID))
+    link.land()
+    assert mirror.rows()[0].count == 3 and heard == []
+    bell_from_the_service(service)
+    link.land()
+    assert len(heard) == 1
+
+
+def test_a_foreign_row_waiting_behind_a_post_of_ours_is_announced(service, late):
+    link, mirror, heard = late
+    theirs = service.post(KIND_MESSAGE, "s2", "t", "p", "theirs", None)
+    mirror.post(mirror.make(KIND_MESSAGE, "s1", "t", "p", "mine"))
+    link.land()
+    assert [row.id for row in heard] == [theirs.id]
+
+
+def test_a_bell_that_joins_a_row_rings_again(service):
+    _link, mirror, heard = announced(service)
+    first = bell_from_the_service(service)
+    bell_from_the_service(service)
+    assert mirror.rows()[0].count == 2
+    assert [row.id for row in heard] == [first.id, first.id]
+    assert heard[1] is mirror.get(first.id)  # the row the first card holds
+    mirror.mark_read(first.id)
+    assert len(heard) == 2
+    bell_from_the_service(service)  # the first was read: this one is another row
+    assert len(heard) == 3
+
+
+def test_a_row_that_changed_any_other_way_is_not_announced(service):
+    _link, mirror, heard = announced(service)
+    row = service.post(KIND_MESSAGE, "s1", "t", "p", "Done", None)
+    assert len(heard) == 1
+    service.center.rekey_session("s1", "s2")
+    assert mirror.get(row.id).session_id == "s2" and len(heard) == 1
+    service.center.mark_read(row.id)
+    assert mirror.get(row.id).read and len(heard) == 1
+
+
+@pytest.mark.parametrize("session", ["placeholder-3", newchat.new_draft_id()])
+def test_a_row_under_another_clients_name_for_its_tab_is_not_announced(service, session):
+    _link, mirror, heard = announced(service)
+    service.post(KIND_MESSAGE, session, "t", "p", "Done", None)
+    assert len(mirror.rows()) == 1 and heard == []
+
+
+def test_a_row_under_a_ptys_name_is_announced(service):
+    _link, _mirror, heard = announced(service)
+    service.post(KIND_MESSAGE, "pty:3", "", "p", "Done", None)
+    assert [row.session_id for row in heard] == ["pty:3"]
 
 
 def test_an_update_keeps_its_fixed_id_and_replaces_the_last(service):

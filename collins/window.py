@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -2774,7 +2774,12 @@ class MainWindow(Adw.ApplicationWindow):
         if pty is not None:
             # A running "New session" row: the fresh session the service
             # runs with no tab here, shown by attaching (§3.21).
-            return self.open_running_pty(pty) is not None
+            if self.open_running_pty(pty) is None:
+                return False
+            # What it said with no tab is filed under its pty; the tab reads
+            # rows by a name of its own (_clear_unread).
+            self.notify_center.mark_session_read(placeholder_id)
+            return True
         if newchat.is_draft_id(placeholder_id):
             return self._open_new_chat_draft(placeholder_id)  # a kept draft with no tab: reopen it
         return False
@@ -4515,6 +4520,14 @@ class MainWindow(Adw.ApplicationWindow):
             self._announce_owed.add(row_id)
         return True
 
+    def run_finished_unshown(self, session_id: str) -> None:
+        """`run_finished` for a session no window has a tab for, which the
+        app asks of its main window: the rows' greens are owed their
+        announcement here. Its pull requests are not re-read (that is the
+        tab's: TerminalTab.note_run_finished)."""
+        for row_id in self.store.rows_representing(session_id):
+            self._announce_owed.add(row_id)
+
     def _on_session_finished(self, session_id: str) -> None:
         """A run's output stopped coming on its own: flag its rows unread, and
         re-read what GitHub says about the pull requests it was working on.
@@ -4570,15 +4583,22 @@ class MainWindow(Adw.ApplicationWindow):
         self._announce_finished(page, session_id)
         return True
 
-    def _announce_finished(self, page: Adw.TabPage, key: str) -> None:
-        """The synthetic row under *key* is up, standing for *page*'s tab:
-        send it out. With the *Announce finished runs* setting on, that is
-        the way a `notify_user` message goes — a card and the sound while
-        the user is elsewhere in Collins, a desktop notification while no
-        window is active, nothing at all for the selected tab (see
-        notifycenter.delivery with announce_finished_runs). Off, which is
-        the default, this is nothing: the row's flag and the synthetic row
-        in the history are the whole of a finish, and the docs promise
+    def announce_finished_unshown(self, session_id: str) -> None:
+        """`announce_finished` for a session no window has a tab for, which
+        the app asks of its main window."""
+        self._announce_finished(None, session_id)
+
+    def _announce_finished(self, page: Adw.TabPage | None, key: str) -> None:
+        """The synthetic row under *key* is up, standing for *page*'s tab,
+        or with no page for a session that runs without one (its row was
+        named from the store's item): send it out. With the *Announce
+        finished runs* setting on, that is the way a `notify_user`
+        message goes — a card and the sound while the user is elsewhere
+        in Collins, a desktop notification while no window is active,
+        nothing at all for the selected tab (see notifycenter.delivery
+        with announce_finished_runs). Off, which is the default, this is
+        nothing: the row's flag and the synthetic row in the history are
+        the whole of a finish, and the docs promise
         nothing is guessed from a quiet terminal.
 
         This is the synthetic row's own edge, from wherever the green was
@@ -5159,7 +5179,7 @@ class MainWindow(Adw.ApplicationWindow):
         deliveries = notifycenter.delivery(notifycenter.KIND_MESSAGE, self._focus_state(page))
         return self._deliver(page, notifycenter.KIND_MESSAGE, message, deliveries)
 
-    def _focus_state(self, page: Adw.TabPage) -> str:
+    def _focus_state(self, page: Adw.TabPage | None) -> str:
         """Where the user is relative to *page* — notifycenter.focus_state's
         answer: `selected` when this window is the active one and the page
         is its selected tab, `elsewhere` when some Collins window is active
@@ -5167,11 +5187,25 @@ class MainWindow(Adw.ApplicationWindow):
         Gtk.Window.is_active on every main window the app has — hidden
         windows included, which are never active, so a tab in one is
         `elsewhere` while another window has the focus and `unfocused`
-        otherwise."""
+        otherwise. With no page (a session no window has a tab for) nobody
+        can be looking at it: never `selected`."""
         any_active = any(window.is_active() for window in self._main_windows())
+        if page is None:
+            return notifycenter.focus_state(any_active, False, False)
         return notifycenter.focus_state(
             any_active, self.is_active(), self.tab_view.get_selected_page() is page
         )
+
+    def announce_posted(self, row: Notification) -> None:
+        """The service posted *row* for a session no window has a tab for (a
+        `notify_user` message it answered itself, or a bell off the
+        session's pty): send it out the way a tab's own goes. The row is in
+        the history already, and a message's session flagged; with *Bells
+        from other sessions* off a bell is that row and nothing more."""
+        if row.kind == notifycenter.KIND_BELL and not self.state.get_setting("bell_notifications"):
+            return
+        deliveries = notifycenter.delivery(row.kind, self._focus_state(None))
+        self._deliver(None, row.kind, row.body, deliveries, notification=row)
 
     def _main_windows(self) -> list[MainWindow]:
         """Every main window the app has, this one first — or just this
@@ -5200,6 +5234,12 @@ class MainWindow(Adw.ApplicationWindow):
 
         One act per name. The flash and the beep need no page (a bell from
         a tab this window doesn't hold flashes the header and nothing else).
+        A session with no tab has no page either, and its *notification* row
+        stands in for one (`announce_posted`, `_announce_finished`): the row
+        was flagged by the service, the card and the desktop notification
+        are named and keyed by the row, and a click on either opens the
+        session (`_open_card`, App.focus_session_id). With neither a page
+        nor a row there is nothing left to say after the flash and the beep.
         The row goes into the center first, so the card that follows holds
         the row the center will find when it is clicked — unless the caller
         hands the row in as *notification*: a `finished` run's synthetic
@@ -5222,11 +5262,16 @@ class MainWindow(Adw.ApplicationWindow):
             display = self.get_display()
             if display is not None:
                 display.beep()
-        if page is None:
+        if page is None and notification is None:
             return deliveries
-        if notifycenter.DELIVER_FLAG in deliveries:
-            self._flag_unread(page)
-        key, title, project = self._notification_identity(page)
+        if page is None:
+            # The words of a card with no title, for a session the service
+            # had not discovered yet.
+            key, title, project = "", _("Untitled session"), ""
+        else:
+            if notifycenter.DELIVER_FLAG in deliveries:
+                self._flag_unread(page)
+            key, title, project = self._notification_identity(page)
         if notification is not None:
             key, title = notification.session_id or key, notification.title or title
         elif deliveries & {notifycenter.DELIVER_ROW, notifycenter.DELIVER_ROW_READ}:
@@ -5266,17 +5311,22 @@ class MainWindow(Adw.ApplicationWindow):
         is, but the check is cheap and the answer never wrong)."""
         return next((w for w in self._main_windows() if w.is_active()), self)
 
-    def _send_desktop_notification(self, page: Adw.TabPage, key: str, title: str, body: str) -> None:
+    def _send_desktop_notification(
+        self, page: Adw.TabPage | None, key: str, title: str, body: str
+    ) -> None:
         """The desktop notification of old (see notify_session for what its
-        id, action and icon are for). Nothing without an application to
-        send through — a window under test."""
+        id, action and icon are for). With no *page*, *key* is the id of the
+        session it is about, which its click opens. Nothing without an
+        application to send through — a window under test."""
         app = self.get_application()
         if app is None:
             return
-        session_id = self._session_id_of(page) or ""
+        session_id = key if page is None else self._session_id_of(page) or ""
         notification = Gio.Notification.new(title)
         notification.set_body(body)
-        notification.set_icon(self._notification_icon(page.get_child(), session_id))
+        notification.set_icon(
+            self._notification_icon(page.get_child() if page is not None else None, session_id)
+        )
         notification.set_default_action_and_target(
             "app.focus-session", GLib.Variant("s", session_id)
         )
@@ -5317,7 +5367,7 @@ class MainWindow(Adw.ApplicationWindow):
         """Whether *page* is one of this window's tabs right now."""
         return any(self.tab_view.get_nth_page(i) is page for i in range(self.tab_view.get_n_pages()))
 
-    def _notification_icon(self, tab: Gtk.Widget, session_id: str) -> Gio.Icon:
+    def _notification_icon(self, tab: Gtk.Widget | None, session_id: str) -> Gio.Icon:
         """The icon a session's notification wears: the project's own
         project-icon.svg where it ships one, else the app icon.
 
@@ -5406,10 +5456,10 @@ class MainWindow(Adw.ApplicationWindow):
         sheet's call, made on what this returns: True when something was
         opened, False when the click went nowhere.
 
-        A session id goes through the app's focus-session action, which
-        knows which window the tab is in and presents it; it landed when
-        some window has the tab (a row whose session has no tab open lands
-        on the active window, as a desktop notification's click does today).
+        A session id takes the road a desktop notification's click takes
+        (App.focus_session_id): the window its tab is in is presented, and a
+        session with no tab is opened. An archived session's click, or one
+        for an id nothing knows any more, lands on the window alone.
         A synthetic row for a tab still waiting on its id is keyed by the
         placeholder the sidebar knows it by (see notifycenter.Notification),
         and every window's sheet shows the one list, so the tab may be in
@@ -5438,9 +5488,7 @@ class MainWindow(Adw.ApplicationWindow):
                 return self._open_placeholder(session_id)
         if app is None:
             return bool(session_id) and self.focus_session(session_id)
-        landed = not session_id or session_window(app, session_id) is not None
-        app.activate_action("focus-session", GLib.Variant("s", session_id))
-        return landed
+        return app.focus_session_id(session_id)
 
     def _notification_texture(self, notification: Notification, size: int = 16) -> Gdk.Texture | None:
         """The project icon a row (or a card's tile) wears: the same
@@ -5778,9 +5826,11 @@ class MainWindow(Adw.ApplicationWindow):
             # its end; a Detach now would leave its keystrokes going into a
             # pty the person was told keeps running (PR-1.12c review).
             return False
-        if not tab.has_running_command():
+        if tab.cli_exited():
             # The CLI has exited and the shell sits there alone: nothing to
             # leave running. The page closes as it would (nothing to ask).
+            # Not `has_running_command`: that is False too until an attach's
+            # first facts land, and a close there would end the session.
             self.tab_view.close_page(page)
             return False
 

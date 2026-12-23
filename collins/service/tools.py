@@ -64,8 +64,10 @@ show_image            the lightbox, recorded too: a path    recorded as an attac
                       first (the client shows it over
                       `kind=remote`)
 notify_user           the client's delivery table; the      recorded in the history, the row unread and
-                      row is the service's (notify.post)    the session flagged; the `notify_command`
-                                                            sink too when no client is subscribed
+                      row is the service's (notify.post)    the session flagged; a subscribed client
+                                                            announces the row by its own delivery table,
+                                                            and with none it is the `notify_command`
+                                                            sink's
 open_in_editor        the editor                            refused: the session isn't open in a window
 open_in_browser       that client's default browser (the    another client's (it needs no tab); with
                       URL checked here first, and again     no client subscribed to the service at all,
@@ -124,6 +126,7 @@ from .. import attachrecords, editorfiles, mcptools, notifycenter, proctree, rem
 from ..api import protocol
 from ..prstatus import parse_pr_url
 from ..shellinput import shell_command
+from ..uistate import open_tab_pty
 from . import diffs as diffs_mod
 
 log = logging.getLogger(__name__)
@@ -198,8 +201,10 @@ class SessionTools:
     (*tab* true: one that has the session's tab; false: that one, else any
     subscribed one) and answers which client took it (None: there is no such
     client); *tab_client(session)* is the client that has the session's tab
-    now, or None (`ServiceCore._tab_client`); *store* is the service's
-    SessionStore, *state* its AppState, *ptys* its PtyServer, *session_starter* its start_session,
+    now, or None (`ServiceCore._tab_client`); *row_id(session)* is the id of
+    its sidebar row, which its message is filed under (`ServiceCore._row_id`);
+    *store* is the service's SessionStore, *state* its AppState, *ptys* its
+    PtyServer, *session_starter* its start_session,
     *notifications* its `notifications.
     ServiceNotifications` and *diffs* its `diffs.DiffNotes` (each optional:
     a tool that needs a missing one answers as it would with no client).
@@ -218,6 +223,7 @@ class SessionTools:
         sandbox_host: Callable[[], Any] = lambda: None,
         send_tool: Callable[[Any, dict, bool], Any] = lambda session, event, tab: None,
         tab_client: Callable[[Any], Any] = lambda session: None,
+        row_id: Callable[[Any], str] = lambda session: session.session_id or "",
         store=None,
         state=None,
         ptys=None,
@@ -239,6 +245,7 @@ class SessionTools:
         self._host = sandbox_host
         self._send_tool = send_tool
         self._tab_client = tab_client
+        self._row_id = row_id
         self.store = store
         self.state = state
         self.ptys = ptys
@@ -641,32 +648,23 @@ class SessionTools:
         client is subscribed)."""
         if self.notifications is None:
             return False, "Collins couldn't post a notification"
-        title, project = self._identity(session)
+        row_id = self._row_id(session)
+        title, project = session_identity(self.store, session, row_id)
         self.notifications.post(
             notifycenter.KIND_MESSAGE,
-            session.session_id or "",
+            row_id,
             title,
             project,
             args["message"],
             None,
         )
         self.notifications.sink(
-            notifycenter.KIND_MESSAGE, session.session_id or "", title, project, args["message"]
+            notifycenter.KIND_MESSAGE, row_id, title, project, args["message"]
         )
-        if session.session_id and self.store is not None:
-            self.store.set_unread(session.session_id, True)
+        # A session the store has no row for is named by its pty: no flag.
+        if row_id and open_tab_pty(row_id) is None and self.store is not None:
+            self.store.set_unread(row_id, True)
         return True, NOTIFY_RECORDED
-
-    def _identity(self, session) -> tuple[str, str]:
-        item = None
-        if self.store is not None and session.session_id:
-            item = self.store.get_item(session.session_id)
-        if item is not None:
-            return item.display_name, item.session.project_name
-        from ..sessions import project_name_for_cwd
-
-        cwd = session.current_agent_cwd()
-        return "", project_name_for_cwd(cwd) if cwd else ""
 
     def _headless_show_diff(self, session, args: dict, sandboxed: bool = False):
         """The session's pending load (``pending_diffs``), applied when a
@@ -916,6 +914,20 @@ def _settle_into(result: mcptools.ToolResult, deferred: mcptools.DeferredResult)
         result.watch(deferred.resolve)
     else:
         deferred.resolve(*result)
+
+
+def session_identity(store, session, session_id: str | None) -> tuple[str, str]:
+    """What a row the service posts for *session* is titled and filed under:
+    the name and the project of *session_id*'s row in *store*, else no title
+    (each client has its own word for one) and the project of the directory
+    the agent is in."""
+    item = store.get_item(session_id) if store is not None and session_id else None
+    if item is not None:
+        return item.display_name, item.session.project_name
+    from ..sessions import project_name_for_cwd
+
+    cwd = session.current_agent_cwd()
+    return "", project_name_for_cwd(cwd) if cwd else ""
 
 
 def resolve_file(session, raw: str) -> str | None:

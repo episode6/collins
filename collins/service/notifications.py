@@ -28,8 +28,10 @@ taken down (`notify.green`: the window decides green — unread and not
 working, `traymodel.session_marker` — from the row's `unread` and `busy`,
 which are the service's verdicts), a
 placeholder's rows filed under the session it resolved to
-(`notify.rekey`). A producer on this side (`post`) is the `notify_user`
-tool of a session with no tab on any client. The command sink for when no client is
+(`notify.rekey`). The producers on this side (`post`) are the `notify_user`
+tool of a session with no tab on any client and the bell of an agent's pty
+nobody is attached to (`ServiceCore._on_bell`); a client announces their rows
+by its own rules (`remotenotify`, `on_posted`). The command sink for when no client is
 attached is `notify_command` (the sink, below).
 
 **The sink.** `notify_command` (a service setting, default empty) is an
