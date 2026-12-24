@@ -10,6 +10,7 @@ display. The children are `cat` in raw mode, `printf` and `sh -c`."""
 
 from __future__ import annotations
 
+import ctypes
 import fcntl
 import json
 import os
@@ -27,6 +28,7 @@ import pytest
 from gi.repository import GLib
 from openfds import open_fds, opened_since
 
+from collins import proctree
 from collins.api.protocol import FLAG_REDRAW, FLAG_REDRAW_END, QUEUE_BYTES
 from collins.service import keeper, ptyserver, termscreen, termstream
 
@@ -769,10 +771,9 @@ def test_a_job_that_ignores_sighup_is_stopping_until_it_is_killed(server, monkey
     pump(lambda: pty not in server.ptys, what="the pty to leave the table")
     (entry,) = server.stopping()
     assert entry.pty_id == pty and entry.cwd == os.getcwd()
-    os.killpg(job, 0)
+    assert proctree.group_lives(job)
     pump(lambda: server.stopping() == [], timeout=4, what="the job's end")
-    with pytest.raises(ProcessLookupError):
-        os.killpg(job, 0)
+    assert not proctree.group_lives(job)
 
 
 def test_a_job_that_died_of_the_hang_up_is_not_stopping(server):
@@ -780,6 +781,45 @@ def test_a_job_that_died_of_the_hang_up_is_not_stopping(server):
     server.close(pty)
     pump(lambda: pty not in server.ptys, what="the pty to leave the table")
     pump(lambda: server.stopping() == [], timeout=1, what="the job's end")
+
+
+@pytest.fixture
+def unreaped():
+    """This process as the one its orphans go to, and which reaps none of them
+    while the test runs: what a container without an init does."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4
+    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        pytest.fail(f"no subreaper: {os.strerror(ctypes.get_errno())}")
+    jobs: list[int] = []
+    yield jobs
+    libc.prctl(36, 0, 0, 0, 0)
+    for job in jobs:
+        try:
+            os.killpg(job, signal.SIGKILL)
+            while True:
+                os.waitpid(-job, 0)
+        except (ProcessLookupError, ChildProcessError):
+            pass
+
+
+@pytest.mark.parametrize("ignores", [False, True], ids=["hung-up", "killed"])
+def test_a_job_nobody_reaps_is_over_when_it_is_dead(server, monkeypatch, unreaped, ignores):
+    """Its zombies hold the group's number for good, and write nothing: over
+    once it is dead, and never while it lives. The entry's own time is put
+    out of reach, so nothing but the look can drop it."""
+    monkeypatch.setattr(ptyserver, "CLOSE_GRACE_MS", 600)
+    trap = "trap '' HUP; " if ignores else ""
+    pty, job = _agent_with_job(server, f"{trap}echo UP; while :; do sleep 0.1; done")
+    unreaped.append(job)
+    server.close(pty)
+    server._stopping[job] = ptyserver.Stopping(pty, os.getcwd(), time.monotonic() + 3600)
+    pump(lambda: pty not in server.ptys, what="the pty to leave the table")
+    if ignores:
+        assert [entry.pty_id for entry in server.stopping()] == [pty]
+    pump(lambda: server.stopping() == [], what="the job's end")
+    os.killpg(job, 0)  # the number still answers: zombies, not a group gone
+    assert not proctree.group_lives(job)
 
 
 def test_a_stopping_job_is_given_up_on_past_its_time(server):

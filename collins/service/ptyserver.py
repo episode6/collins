@@ -1771,18 +1771,15 @@ class PtyServer:
         GLib.timeout_add(CLOSE_GRACE_MS, kill)
 
     def stopping(self) -> list[Stopping]:
-        """The foreground jobs a close hung up that still live. One past its
-        time is dropped though its number answers: the group was killed a
-        second before, and what has the number now is somebody else's."""
+        """The foreground jobs a close hung up that still live
+        (`proctree.group_lives`: one nobody reaps is over all the same). One
+        past its time is dropped though its number answers: the group was
+        killed a second before, and what has the number now is somebody
+        else's."""
         now = time.monotonic()
         for pgrp, entry in list(self._stopping.items()):
-            try:
-                if now < entry.until:
-                    os.killpg(pgrp, 0)
-                    continue
-            except (ProcessLookupError, PermissionError):
-                pass
-            del self._stopping[pgrp]
+            if now >= entry.until or not proctree.group_lives(pgrp):
+                del self._stopping[pgrp]
         return list(self._stopping.values())
 
     def _signal_group(self, pty: Pty, sig: int) -> None:

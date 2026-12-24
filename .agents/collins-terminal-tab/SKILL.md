@@ -1547,8 +1547,12 @@ The `Session` is the service's (spec §3.19). The pieces:
   `{"t": "pty-exited", "pty", "status"}` (the exit code, or minus the
   signal), the row removed. `close()` is SIGHUP to the process group plus
   the master closed, and SIGKILL after `CLOSE_GRACE_MS` (5 s) for a child
-  that ignored it; `shutdown()` closes every pty, waits a bounded time
-  for the saves in flight, then finishes each on the spot (status
+  that ignored it. The foreground job is a group of its own, hung up and
+  killed on its own timer, and can outlive the pty's row: `stopping()`
+  lists those still up, asked by `proctree.group_lives` and never a bare
+  `killpg(pgrp, 0)`, which a zombie answers (a container whose first
+  process is no init keeps them for good). `shutdown()` closes every pty,
+  waits a bounded time for the saves in flight, then finishes each on the spot (status
   unknown: the reap no longer lands on a stopping service), its row
   recorded gone and its model file removed with it; that is the stop of
   a service with no keeper (`COLLINS_KEEPER=none`), which ends every

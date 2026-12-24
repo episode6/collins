@@ -487,3 +487,104 @@ def test_the_supervisor_of_a_ready_session_is_walked_through(tmp_path):
     finally:
         os.killpg(proc.pid, signal.SIGKILL)
         proc.wait(timeout=5)
+
+
+def _until(ready, what):
+    deadline = time.monotonic() + 10
+    while not ready():
+        if time.monotonic() > deadline:
+            pytest.fail(f"timed out waiting for {what}")
+        time.sleep(0.01)
+
+
+def _state(pid):
+    with open(f"/proc/{pid}/stat") as fh:
+        return fh.read().rpartition(")")[2].split()[0]
+
+
+@pytest.fixture
+def group():
+    """Runs python code as the leader of a group of its own, which nobody
+    reaps before the test is over."""
+    procs = []
+
+    def run(code):
+        proc = subprocess.Popen(
+            [sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, start_new_session=True
+        )
+        procs.append(proc)
+        return proc
+
+    yield run
+    for proc in procs:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait(10)
+        proc.stdout.close()
+
+
+def test_a_group_of_zombies_is_dead_though_its_number_answers(group):
+    leader = group("import time; time.sleep(60)").pid
+    assert proctree.group_lives(leader)
+    os.kill(leader, signal.SIGKILL)
+    _until(lambda: _state(leader) == "Z", "the zombie")
+    os.killpg(leader, 0)
+    assert not proctree.group_lives(leader)
+
+
+def test_a_group_lives_by_any_member_that_does(group):
+    """The leader a zombie, its child still up."""
+    proc = group(
+        "import subprocess, sys; p = subprocess.Popen(['sleep', '60'], stdout=subprocess.DEVNULL);"
+        "print(p.pid, flush=True)"
+    )
+    child = int(proc.stdout.readline())
+    _until(lambda: _state(proc.pid) == "Z", "the leader's end")
+    assert proctree.group_lives(proc.pid)
+    os.kill(child, signal.SIGKILL)
+    _until(lambda: not proctree.group_lives(proc.pid), "the group's end")
+
+
+def test_a_leader_whose_other_threads_go_on_is_alive(group):
+    """/proc calls it a zombie, while the process runs and writes."""
+    proc = group(
+        "import ctypes, threading, time;"
+        "threading.Thread(target=time.sleep, args=(60,)).start();"
+        "print('up', flush=True);"
+        "ctypes.CDLL(None).syscall(60 if __import__('os').uname().machine == 'x86_64' else 93, 0)"
+    )
+    proc.stdout.readline()
+    _until(lambda: _state(proc.pid) == "Z", "the main thread's end")
+    assert proctree.group_lives(proc.pid)
+
+
+def test_a_group_proc_does_not_tell_of_is_taken_at_the_kernels_word(group, monkeypatch):
+    leader = group("import time; time.sleep(60)").pid
+    os.kill(leader, signal.SIGKILL)
+    _until(lambda: _state(leader) == "Z", "the zombie")
+
+    def unreadable(pid, pgrp):
+        raise PermissionError(13, "hidden")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(proctree, "_group_member", unreadable)
+        assert proctree.group_lives(leader)
+    with monkeypatch.context() as patched:
+        patched.setattr(proctree, "_group_member", lambda pid, pgrp: None)  # nobody shown
+        assert proctree.group_lives(leader)
+    assert not proctree.group_lives(leader)
+
+
+def test_a_group_is_called_dead_on_two_looks(monkeypatch):
+    """A member can start another behind the first look, and end."""
+    looks = iter([True, False])
+    monkeypatch.setattr(proctree, "_only_zombies_in", lambda pgrp: next(looks))
+    assert proctree.group_lives(os.getpgrp())
+
+
+def test_a_group_that_is_gone_is_dead():
+    proc = subprocess.Popen(["true"], start_new_session=True)
+    proc.wait(10)
+    assert not proctree.group_lives(proc.pid)
