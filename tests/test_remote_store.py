@@ -413,7 +413,10 @@ def _sleeping_cli(tmp_path, monkeypatch) -> None:
     directory = tmp_path / "cli-bin"
     directory.mkdir(exist_ok=True)
     cli = directory / "claude"
-    cli.write_text('#!/bin/sh\nif [ "$1" = agents ]; then echo "[]"; exit 0; fi\nexec sleep 300\n')
+    cli.write_text(
+        '#!/bin/sh\nif [ "$1" = agents ]; then echo "[]"; exit 0; fi\n'
+        'if [ "$1" = --help ]; then exit 0; fi\nexec sleep 300\n'
+    )
     cli.chmod(0o755)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ.get('PATH', '')}")
 

@@ -1,8 +1,9 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-08-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 import json
+import os
 import sys
 import uuid
 
@@ -142,6 +143,23 @@ def app_state(tmp_path, monkeypatch):
     # the real user's state dir.
     monkeypatch.setattr(panelhistory_mod, "_HISTORY_DIR", tmp_path / "panel_history")
     return state_mod
+
+
+@pytest.fixture(autouse=True)
+def _ask_no_real_cli_for_its_help(monkeypatch, tmp_path_factory):
+    """A fresh launch asks its `claude` for `--help` (ClaudeProvider.
+    supports_session_id). Only one a test staged under pytest's own temporary
+    directory is ever run: a dev box's own reads as a CLI that takes no
+    session id, so the suite says the same there as on CI, which has none."""
+    import collins.providers as providers_mod
+
+    ask = providers_mod._help_lists_session_id
+    staged = os.path.realpath(tmp_path_factory.getbasetemp()) + os.sep
+    monkeypatch.setattr(
+        providers_mod,
+        "_help_lists_session_id",
+        lambda cli: os.path.realpath(cli).startswith(staged) and ask(cli),
+    )
 
 
 @pytest.fixture(autouse=True)

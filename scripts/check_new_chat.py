@@ -64,6 +64,9 @@ subprocess.run(["git", "init", "-q", PROJECT], check=True)
 
 _SHIM = r'''#!/usr/bin/env python3
 import os, re, sys, time, tty, uuid, pathlib
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
 tty.setraw(0)  # as the CLI does: the submitting Return arrives as a bare \r
 log = os.environ.get("SPAWN_LOG")
 if log:
@@ -86,6 +89,8 @@ enc = re.sub(r"[^A-Za-z0-9]", "-", cwd)
 proj = pathlib.Path(os.environ["COLLINS_PROJECTS_DIR"]) / enc
 proj.mkdir(parents=True, exist_ok=True)
 sid = str(uuid.uuid4())
+if "--session-id" in sys.argv:
+    sid = sys.argv[sys.argv.index("--session-id") + 1]
 (proj / (sid + ".jsonl")).write_text('{"type":"summary","cwd":"%s"}\n' % cwd)
 sys.stdout.write("\nworking\n")
 sys.stdout.flush()

@@ -58,6 +58,8 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 
 _SHIM = r"""#!/usr/bin/env python3
 import sys, time
+if "--help" in sys.argv:
+    sys.exit(0)
 sys.stdout.write("❯ ")  # the CLI's idle prompt: ❯ + no-break space
 sys.stdout.flush()
 while True:

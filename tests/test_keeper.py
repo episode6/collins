@@ -665,7 +665,7 @@ def test_a_session_adopted_with_no_client_keeps_and_grows_its_saved_prs(tmp_path
     live.env["SHELL"] = "/bin/sh"
     tools = tmp_path / "bin"
     tools.mkdir()
-    claude = '[ "$1" = agents ] && { echo "[]"; exit 0; }\nexec sleep 300'
+    claude = '[ "$1" = agents ] && { echo "[]"; exit 0; }\n[ "$1" = --help ] && exit 0\nexec sleep 300'
     for name, body in (("claude", claude), ("gh", "exit 1")):
         (tools / name).write_text(f"#!/bin/sh\n{body}\n")
         (tools / name).chmod(0o755)

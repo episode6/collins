@@ -52,6 +52,12 @@ class LiveService:
             "XDG_RUNTIME_DIR": self.runtime,
             "PYTHONPATH": str(REPO),
             "SHELL": "/bin/cat",
+            # The service asks the `claude` it finds for its --help as it
+            # starts, and for its background agents: never a dev box's own.
+            "PATH": os.pathsep.join(
+                d for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d and not os.path.exists(os.path.join(d, "claude"))
+            ),
         }
         self.env.pop("COLLINS_E2E_STUBS", None)
         if keeper:

@@ -1,11 +1,13 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
+import json
 import os
 import shutil
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -980,6 +982,205 @@ def test_new_command_names_the_worktree_it_was_given(monkeypatch):
         ), bad
     unflagged = SessionOptions(worktree_name="calm-heron-3f9a")
     assert claude.new_command(unflagged) == "/usr/bin/claude --mcp-config /run/mcp.json"
+
+
+def test_new_command_types_the_session_id_it_was_given(monkeypatch):
+    """Behind the options' flags and ahead of `--mcp-config`: `-w` keeps the
+    name that follows it, and with none it is followed by a flag, never by
+    the id."""
+    import sys
+
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
+    monkeypatch.setattr(providers, "MCP_CONFIG_PATH", "/run/mcp.json")
+    claude = ClaudeProvider()
+    sid = "0f0e8d1c-1111-4222-8333-123456789abc"
+    flags = f"--session-id {sid} --mcp-config /run/mcp.json"
+    assert claude.new_command(session_id=sid) == f"/usr/bin/claude {flags}"
+    assert claude.new_command(SessionOptions(model="haiku"), session_id=sid) == (
+        f"/usr/bin/claude --model haiku {flags}"
+    )
+    assert claude.new_command(SessionOptions(worktree=True), session_id=sid) == (
+        f"/usr/bin/claude {WT} -w {flags}"
+    )
+    named = SessionOptions(worktree=True, worktree_name="calm-heron-3f9a")
+    assert claude.new_command(named, session_id=sid) == (
+        f"/usr/bin/claude {WT} -w calm-heron-3f9a {flags}"
+    )
+    boxed = SessionOptions(sandbox=True, sandbox_plan="/run/plan.json")
+    assert claude.new_command(boxed, session_id=sid) == (
+        f"{sys.executable} {providers.sandboxrun_path()} /run/plan.json -- /usr/bin/claude {flags}"
+    )
+
+
+def test_a_provider_whose_cli_takes_no_session_id_types_none(monkeypatch):
+    class OtherAgent(Provider):
+        cli = "other"
+
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
+    assert not OtherAgent().supports_session_id()
+    assert OtherAgent().new_command(session_id="abc") == "/usr/bin/other"
+
+
+@pytest.fixture
+def helped(tmp_path, monkeypatch):
+    """A `claude` on a PATH of its own, answering `--help` as staged and
+    counting the times it was asked."""
+    cli, asked = tmp_path / "bin" / "claude", tmp_path / "asked"
+    cli.parent.mkdir()
+    monkeypatch.setattr(providers, "_SESSION_ID_SUPPORT", {})
+    monkeypatch.setattr(providers, "_SESSION_ID_UNREAD", {})
+    monkeypatch.setattr(ClaudeProvider, "cli_path", lambda self: str(cli) if cli.exists() else None)
+
+    def stage(body: str) -> None:
+        fresh = cli.with_suffix(".new")
+        fresh.write_text(f'#!/bin/sh\necho "$*" >> {asked}\n{body}\n')
+        fresh.chmod(0o755)
+        fresh.replace(cli)
+
+    stage.path = cli
+    stage.asked = lambda: asked.read_text().split() if asked.exists() else []
+    return stage
+
+
+def test_a_cli_that_lists_the_flag_takes_a_session_id(helped):
+    helped("echo '  --session-id <uuid>  Use a specific session ID'")
+    assert ClaudeProvider().supports_session_id()
+    assert helped.asked() == ["--help"]
+    assert ClaudeProvider().supports_session_id()  # remembered, for every provider object
+    assert helped.asked() == ["--help"]
+
+
+def test_a_cli_that_updated_itself_is_asked_again(helped, monkeypatch):
+    monkeypatch.setattr(providers, "HELP_RETRY_S", 0)  # a "not listed" that was read is no failure
+    helped("echo '  --resume [id]'")
+    assert not ClaudeProvider().supports_session_id()
+    assert not ClaudeProvider().supports_session_id()
+    assert len(helped.asked()) == 1
+    helped("echo '  --session-id <uuid>'")
+    assert ClaudeProvider().supports_session_id()
+    assert len(helped.asked()) == 2
+
+
+def test_a_cli_behind_a_link_is_asked_again_when_the_link_moves(helped, tmp_path):
+    """The native installer's launcher: a symlink its update points anew."""
+    old, new = tmp_path / "1.0", tmp_path / "2.0-longer"
+    old.write_text("#!/bin/sh\necho none\n")
+    new.write_text("#!/bin/sh\necho '  --session-id <uuid>'\n")
+    for path in (old, new):
+        path.chmod(0o755)
+    helped.path.symlink_to(old)
+    assert not ClaudeProvider().supports_session_id()
+    helped.path.unlink()
+    helped.path.symlink_to(new)
+    assert ClaudeProvider().supports_session_id()
+
+
+@pytest.mark.parametrize("body", ["exec sleep 30", "echo --session-id; exit 1"])
+def test_a_cli_whose_help_fails_takes_no_session_id(helped, monkeypatch, caplog, body):
+    """For HELP_RETRY_S, so a launch waits for it once in a while and not every
+    time; then it is asked again."""
+    clock = [1000.0]
+    monkeypatch.setattr(providers, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    # The same file throughout, failing while `failing` is there.
+    failing = helped.path.with_name("failing")
+    failing.touch()
+    helped(f"if [ -e {failing} ]; then {body}; fi; echo ' --session-id <uuid>'")
+    monkeypatch.setattr(providers, "_HELP_TIMEOUT_S", 0.3)
+
+    def warned():
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    assert not ClaudeProvider().supports_session_id()
+    clock[0] += providers.HELP_RETRY_S - 1
+    assert not ClaudeProvider().supports_session_id()
+    assert len(helped.asked()) == 1
+    clock[0] += 1
+    assert not ClaudeProvider().supports_session_id()  # asked again, and no better
+    assert len(helped.asked()) == 2
+    assert len(warned()) == 1 and str(helped.path) in warned()[0]
+    failing.unlink()
+    clock[0] += providers.HELP_RETRY_S - 1
+    assert not ClaudeProvider().supports_session_id()
+    clock[0] += 1
+    assert ClaudeProvider().supports_session_id()
+    clock[0] += providers.HELP_RETRY_S * 10
+    assert ClaudeProvider().supports_session_id()
+    assert len(helped.asked()) == 3
+
+
+def test_no_cli_takes_no_session_id(helped):
+    assert not ClaudeProvider().supports_session_id()
+    helped("exit 0")
+    helped.path.chmod(0o644)  # nothing to run
+    assert not ClaudeProvider().supports_session_id()
+
+
+def test_a_transcript_is_found_by_its_id(projects_dir):
+    root, ids = projects_dir
+    claude = ClaudeProvider()
+    assert claude.transcript_for_id("/home/user/alpha", ids["alpha1"]) == (
+        root / "-home-user-alpha" / f"{ids['alpha1']}.jsonl"
+    )
+    assert claude.transcript_for_id("/home/user/beta", ids["alpha1"]) is None
+    assert claude.transcript_for_id("/home/user/nowhere", ids["alpha1"]) is None
+    assert claude.transcript_for_id("", ids["alpha1"]) is None
+    assert claude.transcript_for_id("/home/user/alpha", "not-a-session") is None
+    named = root / "-home-user-alpha" / f"{ids['alpha1']}\n.jsonl"
+    named.write_text("{}")
+    assert claude.transcript_for_id("/home/user/alpha", ids["alpha1"] + "\n") is None
+
+
+A, B, C = (f"0f0e8d1c-1111-4222-8333-{n:012d}" for n in range(3))
+
+
+def _link(origin, via="clear"):
+    return {"type": "claude_code_session", "id": origin, "via": via}
+
+
+def _derived(*links, **over):
+    return json.dumps({"type": "derived-from", "v": 1, "sessionId": C, "sessions": list(links), **over})
+
+
+@pytest.mark.parametrize(
+    ("lines", "origins"),
+    [
+        (["{}", "{}", _derived(_link(A))], [A]),  # 2.1.358's, its two first lines before it
+        (["{}", "{}", _derived(_link(B), _link(A))], [B, A]),
+        ([_derived(_link(B), _link(A, via="fork"), _link(C))], [B]),
+        ([_derived(_link(A, via="fork"))], []),
+        ([_derived({"id": A})], []),
+        ([_derived("no link", _link(A))], []),
+        ([_derived(_link(B), _link("../../x"), _link(A))], [B]),
+        ([_derived(_link(A.upper()))], []),
+        ([_derived(_link(A + "\n"))], []),
+        ([_derived(_link(7))], []),
+        ([_derived(sessions=_link(A))], []),
+        ([_derived(sessions=None)], []),
+        ([_derived(*[_link(A)] * 64)], [A] * 64),
+        ([_derived(*[_link(A)] * 65)], []),
+        (["{}", '{"type": "user"}'], []),
+        ([], []),
+        (["{}"] * 7 + [_derived(_link(A))], [A]),
+        (["{}"] * 8 + [_derived(_link(A))], []),
+        (["not json", '["derived-from"]', "", _derived(_link(A))], [A]),
+        (["\udcff", _derived(_link(A))], [A]),
+        ([_derived(_link(A))[:-2]], []),
+        (["[" * 60000, _derived(_link(A))], [A]),
+        (['"' + "x" * 70000 + '"', _derived(_link(A))], []),  # past what is read
+    ],
+)
+def test_the_sessions_a_transcript_was_cleared_from(tmp_path, lines, origins):
+    path = tmp_path / f"{C}.jsonl"
+    path.write_text("".join(line + "\n" for line in lines), errors="surrogateescape")
+    assert ClaudeProvider().transcript_origins(path) == origins
+
+
+def test_a_transcript_that_cannot_be_read_names_no_origins(tmp_path):
+    claude = ClaudeProvider()
+    assert claude.transcript_origins(tmp_path / "gone.jsonl") == []
+    assert claude.transcript_origins(tmp_path) == []
+    os.mkfifo(tmp_path / "pipe.jsonl")
+    assert claude.transcript_origins(tmp_path / "pipe.jsonl") == []  # and is not waited for
 
 
 def test_sandbox_prefix_names_the_launcher_by_file(monkeypatch):

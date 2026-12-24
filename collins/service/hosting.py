@@ -792,6 +792,9 @@ class SessionRecord:
     def turn_counted(self) -> None:
         self.refresh_facts()
 
+    def minted(self, session_id: str | None) -> None:
+        self.core.session_minted(self, session_id)
+
     def session_resolved(self, session_id: str) -> None:
         self.core.session_resolved(self, session_id)
         self.core.restore_saved_prs(self)

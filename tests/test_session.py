@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 
 import pytest
 
@@ -254,6 +255,7 @@ class FakeHost:
         self.landed: list[tuple] = []
         self.resolved: list[str] = []
         self.forks: list[str] = []
+        self.minted_ids: list[str | None] = []  # what each launch's id was, in order
         self.cwds: list = []
         self.inputs: list[str] = []  # what write_text announced, in order
         self.launches: list[str] = []  # how a watched launch went on, in order
@@ -303,6 +305,9 @@ class FakeHost:
 
     def session_resolved(self, session_id):
         self.resolved.append(session_id)
+
+    def minted(self, session_id):
+        self.minted_ids.append(session_id)
 
     def fork_resolved(self, session_id):
         self.forks.append(session_id)
@@ -839,7 +844,12 @@ def test_a_folded_paste_back_is_recorded_and_cut_back_whole(rig):
 
 class DirClaude(ClaudeProvider):
     """Claude Code with its transcripts read from plain directories: one per
-    cwd, under *root*, named as the CLI names them."""
+    cwd, under *root*, named as the CLI names them. A CLI that takes no
+    `--session-id`, so its sessions are bound by folder (MintingClaude below
+    is one that does)."""
+
+    def supports_session_id(self):
+        return False
 
     def __init__(self, root) -> None:
         self.root = root
@@ -1278,6 +1288,415 @@ def test_unstarted_thread_is_a_fresh_empty_session(resolving):
     assert not session.unstarted_thread()
 
 
+# -- a session launched with an id of Collins' choosing ---------------------------------
+
+
+class MintingClaude(DirClaude):
+    """A CLI that takes `--session-id`: the real command line, no PATH."""
+
+    lists_the_flag = True
+
+    def cli_path(self):
+        return "claude"
+
+    def supports_session_id(self):
+        return self.lists_the_flag
+
+    def transcript_for_id(self, cwd, session_id):
+        path = self._dir(cwd) / f"{session_id}.jsonl"
+        return path if path.is_file() else None
+
+
+@pytest.fixture
+def minting(agent, tmp_path, monkeypatch):
+    """Fresh sessions launched in one folder by a CLI that takes the flag:
+    `make()` answers one that has been spawned, its command typed and its
+    search begun, as ServiceCore does it."""
+    provider = MintingClaude(tmp_path / "transcripts")
+    clock = FakeScheduler()
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    monkeypatch.setattr(session_mod.proctree, "process_cwd", lambda pid: None)
+    monkeypatch.setattr(session_mod, "freshen", lambda cwd: ("fetched", "origin/main"))
+    monkeypatch.setattr(
+        session_mod.proctree, "agent_descendant_cwd",
+        lambda pid, cli: agent.get("cwd", str(folder)) if agent["running"] else None,
+    )
+
+    def make(**kwargs):
+        term, host = FakeTerminal(), FakeHost()
+        host.spawn_shell = lambda cwd, env: session.shell_spawned()
+        host.sandbox_changed = lambda: None
+        session = Session(
+            provider=provider, pty=term, screen=term, host=host, scheduler=clock,
+            cwd=str(folder), **kwargs,
+        )
+        session.spawn(str(folder), kwargs.get("session_id"))
+        clock.advance(0)
+        if kwargs.get("session_id") is None:
+            session.start_resolver(str(folder))
+        return session, host
+
+    make.provider, make.clock, make.folder, make.agent = provider, clock, str(folder), agent
+    return make
+
+
+def _typed_id(command: str) -> str:
+    """The id on a typed launch, which has to be a UUID."""
+    words = command.split()
+    found = words[words.index("--session-id") + 1]
+    assert str(uuid.UUID(found)) == found
+    return found
+
+
+def test_fresh_launch_types_a_minted_id(minting):
+    session, host = minting()
+    assert session.pty.writes == [f"claude --session-id {session.minted_id}\n"]
+    assert _typed_id(session.pty.writes[0]) == session.minted_id
+    assert host.minted_ids == [session.minted_id]
+    other, _host = minting()
+    assert other.minted_id != session.minted_id
+    # Known to nobody yet: the session has no id until its transcript exists.
+    assert session.session_id is None and host.resolved == []
+
+
+@pytest.mark.parametrize("sent", [True, False])
+def test_minted_session_binds_only_its_own_transcript(minting, sent):
+    """Whatever else appears in the folder, before its own or after it, and
+    whether or not anything was seen to be sent."""
+    provider, clock = minting.provider, minting.clock
+    provider.write(minting.folder, str(uuid.uuid4()))
+    session, host = minting()
+    if sent:
+        session.write_text("hello\r")
+    provider.write(minting.folder, str(uuid.uuid4()), mtime=clock.wall + 60)
+    for _ in range(4):
+        _tick(clock)
+    assert host.resolved == [] and session.session_id is None and session.transcript_path is None
+    own = provider.write(minting.folder, session.minted_id, mtime=clock.wall)
+    provider.write(minting.folder, str(uuid.uuid4()), mtime=clock.wall + 120)
+    _tick(clock)
+    assert host.resolved == [session.minted_id] == [session.session_id]
+    assert session.transcript_path == str(own)
+
+
+@pytest.mark.parametrize("idle_first", [True, False])
+@pytest.mark.parametrize("both_at_once", [True, False])
+def test_two_fresh_sessions_one_folder_each_bind_their_own(minting, idle_first, both_at_once):
+    """An idle session beside a sender, then both sending; and both prompts
+    inside one poll, the later one's transcript the newer. Whichever polls
+    first."""
+    provider, clock = minting.provider, minting.clock
+    first, first_host = minting()
+    second, second_host = minting()
+    idle, sender = (first, second) if idle_first else (second, first)
+    hosts = {first: first_host, second: second_host}
+    for me, host in hosts.items():
+        host.running_session_ids = lambda me=me: {
+            s.session_id for s in hosts if s is not me and s.session_id
+        }
+    sender.write_text("hello\r")
+    provider.write(minting.folder, sender.minted_id, mtime=clock.wall)
+    if not both_at_once:
+        _tick(clock)
+        assert hosts[sender].resolved == [sender.minted_id]
+        assert hosts[idle].resolved == []
+    idle.write_text("me too\r")
+    provider.write(minting.folder, idle.minted_id, mtime=clock.wall + 1)
+    _tick(clock)
+    assert hosts[sender].resolved == [sender.minted_id]
+    assert hosts[idle].resolved == [idle.minted_id]
+
+
+def test_minted_session_ignores_an_outside_transcript(minting):
+    """A `claude` in another terminal: no pty of the service holds its id, and
+    this session has been sent a prompt."""
+    session, host = minting()
+    session.write_text("hello\r")
+    session.turn_heard()
+    minting.provider.write(minting.folder, str(uuid.uuid4()), mtime=minting.clock.wall + 5)
+    for _ in range(session_mod.RESOLVER_BACKGROUND_TICKS):
+        _tick(minting.clock)
+    assert host.resolved == [] and session.transcript_path is None
+
+
+def test_minted_worktree_launch_binds_in_the_worktree_dir(minting):
+    from collins.providers import SessionOptions
+
+    provider, clock = minting.provider, minting.clock
+    worktree = f"{minting.folder}/.claude/worktrees/w1"
+    provider.write(worktree, str(uuid.uuid4()), mtime=clock.wall + 600)  # recycled, and newer
+    session, host = minting(options=SessionOptions(worktree=True))
+    words = session.pty.writes[0].split()
+    assert words[words.index("-w") + 1] == "--session-id"  # not taken for the worktree's name
+    minting.agent["cwd"] = worktree
+    session.write_text("hello\r")
+    _tick(clock)
+    assert host.resolved == []
+    own = provider.write(worktree, session.minted_id, mtime=clock.wall)
+    _tick(clock)
+    assert host.resolved == [session.minted_id]
+    assert session.transcript_path == str(own)
+
+
+def test_a_transcript_the_cli_moved_out_of_its_worktree_is_still_found(minting):
+    """The CLI removes an unchanged worktree as it exits and files the
+    transcript under the launch directory, by the same name."""
+    from collins.providers import SessionOptions
+
+    session, host = minting(options=SessionOptions(worktree=True))
+    minting.agent["cwd"] = f"{minting.folder}/.claude/worktrees/w1"
+    session.write_text("hello\r")
+    minting.provider.write(minting.folder, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [session.minted_id]
+
+
+def _refuse_worktree(minting, session) -> None:
+    minting.agent["running"] = False
+    session.screen.screen_text_extra = "\nError creating worktree: not trusted"
+    minting.clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS)
+    minting.agent["running"] = True
+
+
+def test_retype_mints_a_new_id(minting):
+    """The CLI refuses an id whose session it has begun, and a launch that
+    failed may have begun one."""
+    from collins.providers import SessionOptions
+
+    provider, clock = minting.provider, minting.clock
+    session, host = minting(options=SessionOptions(worktree=True))
+    first = session.minted_id
+    _refuse_worktree(minting, session)
+    second = _typed_id(session.pty.writes[-1])
+    assert "-w" not in session.pty.writes[-1].split()
+    assert second != first and session.minted_id == second
+    assert host.minted_ids == [first, second]
+    session.write_text("hello\r")
+    provider.write(minting.folder, first)
+    _tick(clock)
+    assert host.resolved == []
+    provider.write(minting.folder, second)
+    _tick(clock)
+    assert host.resolved == [second]
+
+
+def test_a_retype_without_the_flag_goes_back_to_the_folder(minting):
+    """The CLI was replaced between the two launches. What the folder held by
+    then is another session's: the search was armed leaving nothing out."""
+    from collins.providers import SessionOptions
+
+    provider, clock = minting.provider, minting.clock
+    provider.write(minting.folder, "an-old-one", mtime=clock.wall + 600)
+    session, host = minting(options=SessionOptions(worktree=True))
+    provider.lists_the_flag = False
+    _refuse_worktree(minting, session)
+    assert session.pty.writes[-1] == "claude\n"
+    assert session.minted_id is None and host.minted_ids[-1] is None
+    session.write_text("hello\r")
+    _tick(clock)
+    assert host.resolved == []
+    provider.write(minting.folder, "ours", mtime=clock.wall)
+    _tick(clock)
+    assert host.resolved == ["ours"]
+
+
+def test_cli_without_the_flag_uses_the_folder_rule(minting):
+    minting.provider.lists_the_flag = False
+    session, host = minting()
+    assert session.pty.writes == ["claude\n"]
+    assert session.minted_id is None and host.minted_ids == []
+    session.write_text("hello\r")
+    minting.provider.write(minting.folder, "ours")
+    _tick(minting.clock)
+    assert host.resolved == ["ours"]
+
+
+def test_a_launch_with_no_cli_has_no_id(minting, monkeypatch):
+    monkeypatch.setattr(MintingClaude, "cli_path", lambda self: None)
+    session, host = minting()
+    assert session.pty.writes == [] and session.minted_id is None and host.minted_ids == []
+
+
+def test_continue_types_no_id(minting):
+    session, _host = minting(continue_recent=True)
+    assert session.pty.writes == ["claude --continue\n"]
+    assert session.minted_id is None
+
+
+@pytest.mark.parametrize("fork", [False, True])
+def test_a_resume_types_no_id(minting, monkeypatch, fork):
+    monkeypatch.setattr(ClaudeProvider, "background_agents", lambda self, include_finished=False: [])
+    session, _host = minting(session_id="abc", fork=fork)
+    assert session.pty.writes == ["claude --resume abc" + " --fork-session" * fork + "\n"]
+    assert session.minted_id is None
+
+
+@pytest.mark.parametrize("wake", ["shown", "prompt", "turn"])
+def test_a_minted_search_that_paused_takes_what_came_meanwhile(minting, wake):
+    """Nothing new in the folder is left out by the pause: the name decides."""
+    session, host = minting()
+    _pause(session, host, minting.clock)
+    minting.provider.write(minting.folder, session.minted_id)
+    {
+        "shown": session.arm_resolver, "prompt": session.rebaseline_resolver, "turn": session.turn_heard,
+    }[wake]()
+    _tick(minting.clock)
+    assert host.resolved == [session.minted_id]
+
+
+def _cleared(minting, name, *origins, lines=2, mtime=None):
+    """The transcript a `/clear` begins, as 2.1.358 writes it: the record of
+    what it was cleared from, the latest first, is the third line."""
+    path = minting.provider.write(minting.folder, name)
+    records = [{"type": "mode"}, {"type": "session-owner"}]
+    if origins:
+        links = [{"type": "claude_code_session", "id": o, "via": "clear"} for o in origins]
+        records.append({"type": "derived-from", "v": 1, "sessionId": name, "sessions": links})
+    records += [{"type": "user"}] * lines
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    os.utime(path, (mtime or minting.clock.wall,) * 2)
+    return path
+
+
+def test_a_session_cleared_before_its_first_prompt_binds_its_successor(minting):
+    session, host = minting()
+    session.write_text("/clear\r")
+    after = str(uuid.uuid4())
+    path = _cleared(minting, after, session.minted_id)
+    _cleared(minting, str(uuid.uuid4()), mtime=minting.clock.wall + 60)
+    _cleared(minting, str(uuid.uuid4()), str(uuid.uuid4()), mtime=minting.clock.wall + 90)
+    _tick(minting.clock)
+    assert host.resolved == [after] == [session.session_id]
+    assert session.transcript_path == str(path)
+
+
+@pytest.mark.parametrize("first_newer", [True, False])
+def test_the_later_of_two_clears_wins(minting, first_newer):
+    session, host = minting()
+    session.write_text("/clear\r/clear\r")
+    one, two = str(uuid.uuid4()), str(uuid.uuid4())
+    _cleared(minting, one, session.minted_id, mtime=minting.clock.wall + 60 * first_newer)
+    _cleared(minting, two, one, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [two]
+
+
+def test_the_minted_file_wins_over_a_successor(minting):
+    session, host = minting()
+    session.write_text("hello\r")
+    _cleared(minting, str(uuid.uuid4()), session.minted_id, mtime=minting.clock.wall + 60)
+    minting.provider.write(minting.folder, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [session.minted_id]
+
+
+def test_no_successor_is_looked_for_while_nothing_was_sent(minting, monkeypatch):
+    read = []
+    origins = MintingClaude.transcript_origins
+    monkeypatch.setattr(
+        MintingClaude, "transcript_origins", lambda self, path: read.append(path) or origins(self, path)
+    )
+    session, host = minting()
+    after = str(uuid.uuid4())
+    _cleared(minting, after, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [] and read == []
+    session.write_text("x")
+    _tick(minting.clock)
+    assert host.resolved == [after]
+
+
+def test_a_successor_held_by_another_pty_is_not_bound(minting):
+    session, host = minting()
+    session.write_text("/clear\r")
+    after = str(uuid.uuid4())
+    held = {after}
+    host.running_session_ids = lambda: held
+    _cleared(minting, after, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == []
+    held.clear()  # that pty is gone
+    _tick(minting.clock)
+    assert host.resolved == [after]
+
+
+def test_two_successors_of_one_rank_bind_neither(minting, caplog):
+    session, host = minting()
+    session.write_text("/clear\r")
+    one, two = str(uuid.uuid4()), str(uuid.uuid4())
+    for name in (one, two):
+        _cleared(minting, name, session.minted_id)
+    _tick(minting.clock)
+    _tick(minting.clock)
+    assert host.resolved == [] and session.transcript_path is None
+    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [
+        f"session {session.handle}: 2 transcripts say they go on from {session.minted_id}; none is bound"
+    ]
+    three = str(uuid.uuid4())
+    _cleared(minting, three, two, session.minted_id)  # cleared once more: that says which
+    _tick(minting.clock)
+    assert host.resolved == [three]
+
+
+def test_a_file_is_read_for_its_origins_once(minting, monkeypatch):
+    """Once the lines its record would be among are there; until then the CLI
+    may still be writing it."""
+    read = []
+    origins = MintingClaude.transcript_origins
+    monkeypatch.setattr(
+        MintingClaude, "transcript_origins", lambda self, path: read.append(path.stem) or origins(self, path)
+    )
+    session, host = minting()
+    whole, begun = str(uuid.uuid4()), str(uuid.uuid4())
+    _cleared(minting, whole)
+    _cleared(minting, begun, lines=0)
+    session.write_text("/clear\r")
+    for _ in range(3):
+        _tick(minting.clock)
+    assert read.count(whole) == 1 and read.count(begun) == 3
+    _cleared(minting, begun, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [begun] and read.count(whole) == 1
+
+
+def test_the_wait_warning_counts_a_turn_seen(minting, caplog):
+    """A prompt that came by Remote Control: nothing went through the pty."""
+    session, _host = minting()
+    session.turn_heard()
+    assert not session.echo_gate.armed
+    for _ in range(int(session_mod.MINTED_WAIT_WARN_S * 1000 / session_mod.RESOLVER_POLL_MS) + 2):
+        minting.clock.wall += session_mod.RESOLVER_POLL_MS / 1000
+        _tick(minting.clock)
+    told = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(told) == 1 and session.minted_id in told[0]
+
+
+def test_a_minted_session_that_never_sees_its_file_says_so_once(minting, caplog):
+    session, host = minting()
+    ticks = int(session_mod.MINTED_WAIT_WARN_S * 1000 / session_mod.RESOLVER_POLL_MS)
+
+    def told() -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    def wait(polls: int) -> None:
+        for _ in range(polls):
+            minting.clock.wall += session_mod.RESOLVER_POLL_MS / 1000
+            _tick(minting.clock)
+
+    wait(ticks * 2)
+    assert told() == []  # nothing was submitted: there is nothing to wait for
+    session.write_text("hello\r")
+    wait(ticks)
+    assert told() == []
+    wait(ticks * 2)
+    assert len(told()) == 1 and session.minted_id in told()[0]
+    # Late is not lost: it goes on looking.
+    minting.provider.write(minting.folder, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [session.minted_id]
+
+
 # -- the transcript tail --------------------------------------------------------------
 
 
@@ -1521,9 +1940,13 @@ def test_a_move_settles_once(rig, tmp_path):
 
 
 class LaunchClaude(ClaudeProvider):
-    """Claude Code with commands that don't depend on PATH."""
+    """Claude Code with commands that don't depend on PATH, and no
+    `--session-id`."""
 
-    def new_command(self, options=None):
+    def supports_session_id(self):
+        return False
+
+    def new_command(self, options=None, session_id=None):
         flags = " -w" if options is not None and options.worktree else ""
         return "claude" + flags
 

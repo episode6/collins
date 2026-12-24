@@ -206,8 +206,57 @@ visible terminal or use 120x40). A never-selected tab never realizes; VTE still 
 but rings no audible bell.
 
 **The transcript resolver.** A fresh tab has no session id until the CLI
-writes the transcript after the first prompt. `_start_transcript_resolver`
-polls every 1.5 s for a **new** transcript in the launch cwd, baselining the
+writes the transcript after the first prompt; the resolver
+(`Session.start_resolver`) polls for it every 1.5 s.
+
+**A fresh session is launched with an id Collins minted**
+(`Session.minted_id`, typed as `claude --session-id <uuid>`), and the
+resolver binds the transcript of that name, or the one a `/clear` made in its
+place, and no other, however many appear beside it (`_minted_transcript`:
+`Provider.transcript_for_id` in the launch cwd, then in the agent's own, where a
+`-w` writes it). Its rules:
+
+- `minted_id` is set only when it is on the command line of the CLI the pty
+  runs. `_fresh_command` is the one place that mints it, for `_launch_command`
+  and for the retype after a refused worktree (`_type_without_worktree`), and
+  **every command built gets a new one**: the CLI refuses an id that has a
+  transcript. A resume, a fork, `--continue` and an attach type none and leave
+  it None.
+- It is no fact of the session. `session_id`, the `session` event and the rows
+  stay without an id until the file exists, so "has no id yet" still means "no
+  transcript". `SessionHost.minted` tells the host, on a first launch before
+  there is a pty.
+- **A `/clear` before the first prompt** moves the CLI to an id of its own, and
+  the named file is never written. The new file's third line, a `derived-from`
+  record, lists the sessions it was cleared from; `_minted_successor` binds the
+  file whose list holds `minted_id`, under that file's id. The named file wins
+  when it exists, of several clears the last wins, two files of one rank bind
+  neither, and nothing is read until something was sent. Each other transcript of
+  the folder is read once, at most 64 KiB of it (`_not_successors`,
+  `Provider.transcript_origins`). The record is undocumented: a CLI that stops
+  writing it leaves such a session without an id. So does a `/resume` picked
+  before the first prompt, whose file names nothing (as before the flag).
+- While it is set nothing falls back to the folder. A file that never comes is
+  one warning in the log, 60 s after a submit or a turn heard (`_minted_wait`),
+  and a session that stays without an id.
+- Whether the CLI takes the flag is `Provider.supports_session_id`: `claude
+  --help` read once per binary (its path, mtime and size, so a self-update is
+  asked again). A failure, or 2 s without an answer, is a no for `HELP_RETRY_S`
+  (60 s) and one warning, then it is asked again. The service asks as it starts,
+  on a thread (`ServiceCore.ask_cli_ahead`), so a launch seldom waits. So
+  **every stand-in for `claude` is run with `--help`, at the service's start and
+  before it is launched** (`collins-testing`).
+
+Measured on 2.1.357: the flag on a fresh launch, with `-w` and with
+`--resume --fork-session` names the transcript; beside `--continue` or
+`--resume` alone, or with an id already used, the CLI refuses to start. On
+2.1.358: the same naming inside the sandbox's box, and what `/clear` and
+`/resume` do.
+
+**Without an id of Collins' (a CLI without the flag, `--continue`, a
+sandboxed fork, a session adopted from the keeper) the folder decides**, by
+the rules from here to the end of this section. The search is for a **new**
+transcript in the launch cwd, baselining the
 ones that already exist (a `--continue` tab instead adopts the newest). It
 follows the agent into a `claude -w` worktree when both sides share a project
 root (`sessions.worktree_shares_project`) and baselines that worktree's
@@ -260,7 +309,7 @@ A transcript that appeared while a session sat unused is **not** remembered as
 another's: the first input can still bind it, if its writer has no live pty
 here (a `claude` outside Collins, or a session of Collins' own that has ended
 since; `_held_elsewhere` knows live ptys only).
-Two unresolved tabs in one cwd that were both sent something still race;
+Two such tabs in one cwd that were both sent something still race;
 callers spawning several sessions serialize per project root. The path is
 resolved once; the CLI moving the transcript on worktree entry is a known,
 unfixed staleness.
@@ -367,14 +416,15 @@ whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does no
   is a restart that lost it, and the text goes to the stash, where it stays:
   once the id resolves it is that session's draft. It can be stale (typed by
   the old service, unheard), but no test for that is safe, the id least of all.
-- **The resolver can still bind another session's transcript** (an older bug,
-  open for sessions that were sent something; one that was sent nothing claims
-  none). `Session._resolve_transcript` takes the newest unclaimed one of the
+- **With no minted id the resolver can still bind another session's
+  transcript** (a CLI without `--session-id`, `--continue`, a sandboxed fork, an
+  adopted session; open for those that were sent something; one that was sent
+  nothing claims none). `Session._resolve_transcript` takes the newest unclaimed one of the
   *folder*, so of two such sessions with no id there the first to poll gets it,
   whoever wrote it, and `_held_elsewhere` then refuses it to its writer, which
   never gets an id while the other lives. A transcript a `claude` outside
   Collins wrote while a session sat unused can be taken the same way at that
-  session's first input. A check keeps two such sessions in a folder each,
+  session's first input. A check whose shim has no `--session-id` keeps two such sessions in a folder each,
   or waits for the first one's id.
 - **Text with no id to file it under becomes a draft when its tab closes**
   (`_keep_orphan_draft`, from `_save_composer_draft`), a detach, a quit and a

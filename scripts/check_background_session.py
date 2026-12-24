@@ -61,6 +61,7 @@ with open(SHIM, "w", encoding="utf-8") as fh:
     # left running by a check that dies before it can stop anything.
     fh.write(
         '#!/bin/bash\n[ "$1" = agents ] && { echo "[]"; exit 0; }\n'
+        '[ "$1" = --help ] && exit 0\n'
         'echo "CHILD_SIZE=$(stty size)"\nsleep infinity\n'
     )
 os.chmod(SHIM, 0o755)

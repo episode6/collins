@@ -9,6 +9,7 @@ refused from a client."""
 
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -69,10 +70,12 @@ def pump(seconds=0.5, until=None):
 _CLI: dict = {}
 
 
-def stage_cli(body: str | None = "exit 0") -> str:
+def stage_cli(body: str | None = "exit 0", lists: str = "") -> str:
     """Make the staged `claude` run *body* (a line of sh) for anything but
-    `agents`, which answers no background agent at once; None takes it
-    away (no `claude` on the PATH at all: a CLI that never comes up)."""
+    `agents`, which answers no background agent at once, and `--help`, which
+    says *lists* (nothing: a CLI that takes no `--session-id`, so its sessions
+    are bound by folder); None takes it away (no `claude` on the PATH at all: a
+    CLI that never comes up)."""
     path = _CLI["path"]
     if body is None:
         if os.path.exists(path):
@@ -87,25 +90,29 @@ def stage_cli(body: str | None = "exit 0") -> str:
     # the earlier CLI is seen running.
     staged = path + ".new"
     with open(staged, "w", encoding="utf-8") as fh:
-        fh.write(f'#!/bin/sh\nif [ "$1" = agents ]; then echo "[]"; exit 0; fi\n{body}\n')
+        fh.write(f'#!/bin/sh\nif [ "$1" = agents ]; then echo "[]"; exit 0; fi\n'
+                 f'if [ "$1" = --help ]; then echo "{lists}"; exit 0; fi\n{body}\n')
     os.chmod(staged, 0o755)
     os.replace(staged, path)
     return path
 
 
 @pytest.fixture(autouse=True)
-def fake_cli(monkeypatch):
+def fake_cli(monkeypatch, tmp_path_factory):
     """A `claude` on the PATH the service looks it up on (the process's,
     in a test: no search base installed), the only one there (a dev box's
-    own is taken off), in a short directory of its own so the typed command
-    fits one row; it exits at once unless a test stages a body
-    (`stage_cli`)."""
+    own is taken off), by a short path so the typed command fits one row: a
+    link to a directory under pytest's own, where a staged CLI has to be to be
+    asked for its `--help` (conftest). It exits at once unless a test stages
+    a body (`stage_cli`)."""
     from collins import clisetup
 
     monkeypatch.setattr(clisetup, "_search_base", None)
-    directory = tempfile.mkdtemp(prefix="c-")
+    short = tempfile.mkdtemp(prefix="c-")
+    directory = os.path.join(short, "b")
+    os.symlink(tmp_path_factory.mktemp("cli"), directory)
     _CLI["path"] = os.path.join(directory, "claude")
-    _CLI["mark"] = os.path.basename(directory) + "/claude"
+    _CLI["mark"] = os.path.basename(short) + "/b/claude"
     stage_cli()
     rest = [
         d for d in os.environ.get("PATH", "").split(os.pathsep)
@@ -113,7 +120,7 @@ def fake_cli(monkeypatch):
     ]
     monkeypatch.setenv("PATH", os.pathsep.join([directory, *rest]))
     yield _CLI["path"]
-    shutil.rmtree(directory, ignore_errors=True)
+    shutil.rmtree(short, ignore_errors=True)
 
 
 @pytest.fixture
@@ -1480,6 +1487,72 @@ def test_two_new_sessions_in_one_folder_and_the_one_sent_a_prompt_gets_its_id(
     assert unused.session.session_id is None
 
 
+def test_two_new_sessions_launched_with_ids_each_get_their_own_transcript(
+    server, tmp_path, monkeypatch
+):
+    """The whole road, a shell and a CLI that takes `--session-id` in it: the
+    second of two sessions in one folder is prompted first, and no client is
+    told an id before the file is there."""
+    from collins import sessions as sessions_mod
+    from collins.service import session as session_mod
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(session_mod, "RESOLVER_POLL_MS", 20)
+    projects, work = tmp_path / "projects", tmp_path / "work"
+    work.mkdir()
+    folder = projects / re.sub(r"[^A-Za-z0-9]", "-", str(work))
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(sessions_mod, "CLAUDE_PROJECTS_DIR", projects)
+    stage_cli(
+        'for word; do [ "$last" = --session-id ] && sid=$word; last=$word; done\n'
+        f'echo "it is up"; read line; echo "{{}}" > {shlex.quote(str(folder))}/$sid.jsonl; exec sleep 300',
+        lists="--session-id <uuid>",
+    )
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    ptys = [spawn_agent(client, work)["pty"] for _ in range(2)]
+    first, second = (server.core.sessions[pty].session for pty in ptys)
+    wanted = [first.minted_id, second.minted_id]
+    assert None not in wanted and wanted[0] != wanted[1]
+    for pty in ptys:
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        screen = server.core.ptys.get(pty).screen
+        assert pump(5, lambda screen=screen: "it is up" in screen.capture_contents())
+    client.send_input(ptys[1], b"hello\r")
+    assert pump(5, lambda: second.session_id == wanted[1])
+    client.send_input(ptys[0], b"x")  # sent something, and submitted nothing
+    pump(0.2)
+    assert first.session_id is None and _last_fact(ends, ptys[0], "session") is None
+    client.send_input(ptys[0], b"\r")
+    assert pump(5, lambda: first.session_id == wanted[0])
+    assert pump(2, lambda: _last_fact(ends, ptys[0], "session") == wanted[0])
+
+
+def test_the_cli_is_asked_for_its_flags_ahead_and_off_the_main_loop(server, monkeypatch, caplog):
+    """`supports_session_id` waits for `claude --help`: a thread does, and a
+    failure there is a line in the log."""
+    from collins import providers
+
+    asked, go, done = [], threading.Event(), threading.Event()
+
+    def ask(self):
+        asked.append(threading.current_thread())
+        go.wait(5)
+        done.set()
+        raise RuntimeError("no such CLI")
+
+    monkeypatch.setattr(providers.ClaudeProvider, "supports_session_id", ask)
+    server.core.ask_cli_ahead()  # answers while the CLI does not
+    assert not done.is_set()
+    go.set()
+    assert done.wait(5)
+    asked[0].join(5)
+    assert len(asked) == 1 and asked[0] is not threading.main_thread() and asked[0].daemon
+    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [
+        "could not ask the CLI for its flags ahead of a launch"
+    ]
+
+
 def _last_fact(ends, pty, name):
     """What the client was last told of a `session` fact."""
     return next(e[name] for e in reversed(ends.of("session")) if e.get("pty") == pty and name in e)
@@ -2492,7 +2565,7 @@ def test_a_cli_nothing_finds_by_name_is_never_ended_while_it_runs(tmp_path, monk
     hold after it."""
     from collins.providers import ClaudeProvider
 
-    monkeypatch.setattr(ClaudeProvider, "new_command", lambda self, options=None: "sleep 300")
+    monkeypatch.setattr(ClaudeProvider, "new_command", lambda self, options=None, **_id: "sleep 300")
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=1.0)
     try:
         pty = spawn_agent(client, tmp_path)["pty"]
@@ -2524,7 +2597,7 @@ def test_a_sandboxed_cli_is_known_from_its_wrapper_on(tmp_path, monkeypatch):
         json.dumps({"version": 1, "bwrap_args": ["--unshare-user"], "unsetenv": [], "setenv": {}})
     )
     line = shlex.join([sys.executable, sandboxrun.__file__, str(plan), "--", stage_cli("exit 1")])
-    monkeypatch.setattr(ClaudeProvider, "new_command", lambda self, options=None: line)
+    monkeypatch.setattr(ClaudeProvider, "new_command", lambda self, options=None, **_id: line)
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
     try:
         pty = spawn_agent(client, tmp_path)["pty"]
@@ -2843,7 +2916,7 @@ def test_a_retry_that_fails_too_is_closed_in_the_end(tmp_path, monkeypatch, retr
     try:
         record = core.sessions[pty]
         if retry is None:
-            monkeypatch.setattr(record.session.provider, "new_command", lambda options=None: None)
+            monkeypatch.setattr(record.session.provider, "new_command", lambda options=None, **_id: None)
         assert pump(5, lambda: _tick(core, pty) or not record.session.worktree_launch)
         assert pty in core.ptys.ptys
         # No tick from here: what closes it must not need one.
@@ -4443,6 +4516,8 @@ _BOX_CLI = r'''#!/usr/bin/env python3
 import json, os, re, sys, termios, time, tty, uuid
 if sys.argv[1:2] == ["agents"]:
     print("[]"); sys.exit()
+if "--help" in sys.argv:  # an old CLI: it takes no id for a new session
+    sys.exit()
 %(first)s
 tty.setraw(0, termios.TCSANOW)  # keeps what was typed ahead
 sys.stdout.write("\r\x1b[K\u276f\u00a0"); sys.stdout.flush()

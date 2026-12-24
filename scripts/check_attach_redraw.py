@@ -69,6 +69,8 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 # re-wraps it, which §3.3 names as the one place the two differ.
 _SHIM = r"""#!/usr/bin/env python3
 import os, sys, tty
+if "--help" in sys.argv:
+    sys.exit(0)
 tty.setraw(0)
 text = ""
 def draw():

@@ -80,6 +80,19 @@ several files written just before a turn rests on seven more prompts of that
 probe: in four that were timed the file appeared no later than the turn's
 first sign, by 20 ms at most, and in two of the others, with a `SessionStart`
 hook, its first timestamp was the launch's, 23 seconds before the prompt's.
+The sentences on a new session launched with an id of the server's (the
+paragraph on the session's id, the end of the first sentence and the paragraph
+on `--session-id` under what a reading contends with, the appendix's row for the
+flag and the paragraph after its table) were added on 2026-12-24 by the author
+of that change to the service, who had its session module and its provider open,
+from six one-line turns of 2.1.357 and one of 2.1.358 (that one inside a
+bubblewrap sandbox), each in a throwaway home, and from 2.1.358's --help. Those
+on a session that leaves that id (the third paragraph of what a reading contends
+with, the appendix's `derived-from` record, the clause on `/clear` in its files
+entry and the last paragraph on `--session-id`) were added the same day by the
+same author, with the same modules open, from an observation of 2.1.358 reported
+to that author, not made by them: three launches in a throwaway home, one
+one-line turn in all.
 -->
 
 # Session facts
@@ -131,8 +144,9 @@ screen (what the CLI has drawn), the server's process table (what runs on
 the pty) and the transcript (what the CLI has recorded). Each fact says
 which.
 
-The session's **id** is the one Claude Code mints: the file name of its
-transcript, less the `.jsonl` suffix. Until the CLI writes that file, which
+The session's **id** is the one Claude Code files it under: the file name of
+its transcript, less the `.jsonl` suffix. The CLI mints it, or takes it from the
+command line (the appendix's [entry](#j-the-command-line)). Until the CLI writes that file, which
 happens at the first submit, the session has no id, so a
 fresh spawn is known by the `handle` the spawn reply names until the server
 binds it to an id (`session` below). A resumed session has its id from the
@@ -564,10 +578,30 @@ one. A move is not a reset: the path changes and the derived facts stand.
   one); a move sends the new path and no `reset`, and a file truncated in
   place is re-read, its facts sent as ordinary changes.
 
-**What a reading contends with** (informative). The CLI mints the id and
-writes the file only after the first submit (the appendix's
-[files](#a-the-transcript-directory-and-its-files) entry), so no server
-knows it at spawn; what it knows is the directory, from the working
+**What a reading contends with** (informative). The CLI writes the file only
+after the first submit (the appendix's
+[files](#a-the-transcript-directory-and-its-files) entry), and names it by an
+id of its own unless it was launched with one.
+
+A server can launch it with one: a new session takes `--session-id <uuid>`, and
+its transcript has that name (the appendix's [entry](#j-the-command-line)).
+Such a server knows the file from the spawn on and binds that one alone, however
+many others appear beside it, so for that session it needs neither exclusion of
+the required properties, and nothing below about whose a file is. The id is
+still no fact of the session until the file exists: a client is told it at the
+bind, as ever. The flag names a new session only, so an older CLI without it
+and a `--continue` are read as follows.
+
+A session launched so can leave its id before it has a file: a `/clear` typed
+ahead of any prompt starts a new one, and the file named at the launch never
+comes. The new file says what it was cleared from (`derived-from`, in the
+appendix's [records](#b-the-records)), so such a server can take, in place of
+the file of that name, one whose record names the id through clears alone, and
+the session's id is then that file's. A `/resume` there leaves nothing to go by:
+the session goes on in the file of the conversation that was picked, which says
+nothing of the id. Collins leaves such a session without an id.
+
+Without the flag a server knows the directory, from the working
 directory and the encoding rule, and that is where the file will appear.
 That directory usually holds older sessions, and two fresh spawns in one
 directory would claim the same file: the two exclusions in the required
@@ -1032,9 +1066,11 @@ else is known of the session, and because a copy of a transcript made for
 a fork carries the original's ids inside while its name is the fork's.
 
 No file exists before the first prompt is submitted: a CLI started and left
-at its empty box writes nothing. A file holding metadata records only, which
-some launches leave without a prompt (a `-w` launch's worktree agent among
-them), is not a conversation and a list should skip it. A session that enters a worktree (`claude -w`, or a worktree the CLI
+at its empty box writes nothing. (A `/clear` counts: the session it begins has
+its file at once, before any prompt. Seen on 2.1.358.) A file holding metadata
+records only, which some launches leave without a prompt (a `-w` launch's
+worktree agent among them), is not a conversation and a list should skip it. A
+session that enters a worktree (`claude -w`, or a worktree the CLI
 re-enters on resume) has its transcript moved to the worktree's own
 directory, `<repo>/.claude/worktrees/<name>` encoded as above, at that
 moment.
@@ -1096,6 +1132,14 @@ reads:
   last of any of them wins. (No transcript on hand, and they span 2.1.285
   to 2.1.316, holds a `custom-title` or an `agent-name` record; the
   2.1.316 program carries both record names.)
+- **A session begun by `/clear`** says so in a `derived-from` record, its file's
+  third line, after a `mode` and a `session-owner` record and ahead of every
+  message:
+  `{"type":"derived-from","v":1,"sessionId":"<new>","sessions":[{"type":"claude_code_session","id":"<old>","via":"clear"}]}`.
+  After a second `/clear` the record of the third file lists the whole chain,
+  the latest first. The files left behind are not written to say so. (Seen on
+  2.1.358, with nothing prompted before the `/clear`, when the old session has
+  no file at all.)
 - **`worktree-state`** records (`worktreeSession`) name the worktree a
   session ran in; **`pr-link`** records (`prNumber`, `prRepository`,
   `prUrl`) name a pull request the session opened or was pointed at;
@@ -1328,6 +1372,7 @@ The forms a server uses, all documented by the CLI's own help:
 | --- | --- |
 | a new session | `claude` |
 | resume a session | `claude --resume <id>` |
+| a new session under an id of the server's choosing | `claude --session-id <uuid>` |
 | resume as a new session (a fork) | `claude --resume <id> --fork-session` |
 | pick up the directory's latest session | `claude --continue` |
 | a new session in a fresh worktree | `claude -w` or `claude --worktree <name>` |
@@ -1335,6 +1380,21 @@ The forms a server uses, all documented by the CLI's own help:
 | the server's MCP server, and nothing else | `--mcp-config <file>` and `--strict-mcp-config` |
 | open a background agent | `claude attach <id>` |
 | a headless run | `claude -p <prompt>` with `--tools ""` to run no tools |
+
+With `--session-id` the transcript is `<uuid>.jsonl`, in the directory any
+new session's is and, as ever, only once a prompt was submitted. It goes with
+`-w` too, and with `--resume <id> --fork-session`, where it names the fork.
+It is refused, with an error and nothing written, beside `--continue` or
+`--resume` alone, and for an id that has a transcript already, whether or not its
+session still runs. (All of this confirmed on 2.1.357, the naming also on
+2.1.358, there inside a sandbox.) A release without the flag does not name it in
+`claude --help`, which is where a server can look before it types it.
+
+The id is the one the session starts with, not one it is sure to keep. A
+`/clear` moves the CLI to a new id, whose file it writes at once, and a
+`/resume` to the id of the conversation picked, whose file it appends to. Done
+before anything was prompted, either leaves no file under the id of the launch,
+then or later. (Seen on 2.1.358.)
 
 A headless `-p` run does not ask for folder trust; Collins runs its title
 and icon generation that way, from a scratch directory of its own, so that

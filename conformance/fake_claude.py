@@ -26,8 +26,9 @@ prompt is a three-second turn with a reply and the records a turn leaves;
 ``long N`` an N-second turn; ``menu`` a menu that takes the keys until
 Enter, marked as the appendix says a menu is (the mark and an ordinary
 space); ``/model X`` and ``/effort X`` the CLI's local commands with their
-two records; ``!cmd`` a shell command, its output as the
-reply; ``tool TAG NAME JSON`` a session tool called through the MCP servers
+two records; ``/clear`` a new session under an id the fake makes up, in a file
+begun at once whose ``derived-from`` record names the ones cleared; ``!cmd`` a
+shell command, its output as the reply; ``tool TAG NAME JSON`` a session tool called through the MCP servers
 that ``--mcp-config`` names, the answer printed as one line opening
 ``>> fake-claude tool TAG`` once the turn is over (below); ``probe`` the
 terminal probe (below); ``replay OFFSET FILE`` a recorded stream written to
@@ -62,8 +63,13 @@ the handoff: the fake prints that it got it and leaves. A clean exit writes
 nothing to the transcript; ``--save-on-exit`` makes it save its state on
 the way out, as the CLI does.
 
+A new session is filed under the id ``--session-id`` names, or one the fake
+makes up. With the prompt (or the ``/clear``) that writes the transcript's first
+record the fake reports the name it gave the file, as ``transcript <id>`` (a
+report nobody draws, above), so that the kit can hold a server's binding to it.
+
 Other invocations the CLI's users make and a server may too: ``--version``,
-``agents --json`` (an empty list), ``-p PROMPT`` (one line, exit 0).
+``--help``, ``agents --json`` (an empty list), ``-p PROMPT`` (one line, exit 0).
 """
 
 from __future__ import annotations
@@ -102,6 +108,20 @@ SPINNER = ("✢", "✶", "✻", "✽")  # ✢ ✶ ✻ ✽
 DEFAULT_MODEL = "claude-fake-5"
 DEFAULT_EFFORT = "high"
 DEFAULT_PERMISSION = "default"
+HELP = """Usage: claude [options] [command] [prompt]
+
+Options:
+  -c, --continue                 continue the directory's latest session
+  --effort <level>               the session's effort level
+  --fork-session                 with --resume, continue as a new session
+  --mcp-config <file>            MCP servers to start
+  --model <model>                the session's model
+  --permission-mode <mode>       the session's permission mode
+  -p, --print                    a headless run
+  --resume <id>                  resume a session
+  --session-id <uuid>            the id a new session is filed under
+  -v, --version                  the version
+  -w, --worktree [name]          a new session in a fresh worktree"""
 VERSION = "0.0.0 (fake-claude, the Collins conformance kit)"
 TURN_S = 3.0
 IDLE_REPAINTS_S = (5.0, 7.0, 9.0)  # after a turn's end, as the CLI repaints an idle screen
@@ -155,6 +175,7 @@ class Transcript:
         self.path = path or os.path.join(self.directory, session_id + ".jsonl")
         self.last_uuid: str | None = None
         self.started = os.path.exists(self.path)
+        self.cleared_from: list[str] = []  # the sessions `/clear` left, the latest first
 
     def _append(self, record: dict) -> None:
         os.makedirs(self.directory, exist_ok=True)
@@ -168,6 +189,26 @@ class Transcript:
         self._append(
             {"type": "permission-mode", "permissionMode": permission_mode, "sessionId": self.session_id}
         )
+
+    def after_clear(self) -> Transcript:
+        """The session a `/clear` begins here: a new id, its file there at
+        once, the third line naming every session cleared to get to it."""
+        new = Transcript(self.cwd, str(uuid.uuid4()))
+        new.cleared_from = [self.session_id, *self.cleared_from]
+        new._append({"type": "mode", "mode": "normal", "sessionId": new.session_id})
+        new._append({"type": "session-owner", "sessionId": new.session_id})
+        new._append(
+            {
+                "type": "derived-from",
+                "v": 1,
+                "sessionId": new.session_id,
+                "sessions": [
+                    {"type": "claude_code_session", "id": old, "via": "clear"} for old in new.cleared_from
+                ],
+            }
+        )
+        new.started = True
+        return new
 
     def _stamp(self) -> str:
         return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z"
@@ -535,7 +576,7 @@ class Fake:
                     return Transcript(self.cwd, files[-1][: -len(".jsonl")])
             except OSError:
                 pass
-        return Transcript(self.cwd, str(uuid.uuid4()))
+        return Transcript(self.cwd, args.get("session_id") or str(uuid.uuid4()))
 
     # -- terminal plumbing --------------------------------------------------------
 
@@ -656,7 +697,10 @@ class Fake:
         self.turn_text = text
         self.in_turn = True
         self.repaints.clear()
+        new_file = not self.transcript.started
         self.transcript.user(text, self.permission_mode)
+        if new_file:
+            report(f"transcript {self.transcript.session_id}")
         self.box.clear()
         self.hint = RESTING_HINT
         self.draw_box()
@@ -703,6 +747,13 @@ class Fake:
         head = words[0].lower()
         if head in ("/model", "/effort"):
             self.local_command(head, " ".join(words[1:]))
+            return
+        if head == "/clear":
+            self.transcript = self.transcript.after_clear()
+            report(f"transcript {self.transcript.session_id}")
+            self.box.clear()
+            self.hint = RESTING_HINT
+            self.draw_all(">> fake-claude cleared the session")
             return
         if head == "/exit":
             self.box.clear()
@@ -1261,7 +1312,7 @@ def parse_args(argv: list[str]) -> dict:
     while index < len(argv):
         arg = argv[index]
         if arg in ("--model", "--effort", "--permission-mode", "--resume", "--mcp-config", "--tools",
-                   "--worktree",
+                   "--worktree", "--session-id",
                    "--add-dir", "--settings", "--append-system-prompt", "-p", "--print"):  # fmt: skip
             key = arg.lstrip("-").replace("-", "_")
             if key == "p":
@@ -1278,6 +1329,8 @@ def parse_args(argv: list[str]) -> dict:
             args["worktree"] = ""
         elif arg == "--version" or arg == "-v":
             args["version"] = True
+        elif arg == "--help" or arg == "-h":
+            args["help"] = True
         elif arg == "--probe":
             args["probe"] = True
         elif arg == "--save-on-exit":
@@ -1294,6 +1347,9 @@ def main(argv: list[str]) -> int:
     args = parse_args(argv)
     if args.get("version"):
         print(VERSION)
+        return 0
+    if args.get("help"):
+        print(HELP)
         return 0
     if args["positional"][:1] == ["agents"]:
         print("[]")

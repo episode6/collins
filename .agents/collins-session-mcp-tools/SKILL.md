@@ -430,7 +430,8 @@ draft is a
 an attached window and loses the text where there is none**. A window shows one
 it did not write through `Sidebar.sync_drafts`.
 
-**What keeps siblings' ids apart is one rule: no two sessions of a root that
+**What keeps siblings' ids apart**, where the CLI takes no `--session-id` (with
+it each is bound by name), **is one rule: no two sessions of a root that
 were sent their prompt and have no id** (`SessionStarter.may_send`, for at most
 `DEADLINE_MS` after the typing), with the resolver's own two (one nothing was
 typed into claims nothing; a late one takes its baseline again right before the
@@ -594,8 +595,9 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   couldn't be created" from the flag the session dropped after the CLI
   refused (`check_start_session_worktree.py` holds the poll off and pins
   each). Spawns **serialize per project root** on the service
-  (`SessionStarter._chains`) so two siblings can't claim each other's
-  transcript. The
+  (`SessionStarter._chains`) so two siblings of a CLI without `--session-id`
+  can't claim each other's transcript (with it each has its own by name:
+  `collins-terminal-tab`). The
   sibling is sandboxed whenever
   its parent is (`mcptools.sibling_sandboxed` — never an unsandboxed
   sibling from a sandboxed parent), else per the project's default

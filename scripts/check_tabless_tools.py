@@ -93,6 +93,9 @@ with open(SHOT, "wb") as fh:  # one pixel
 # JSON-RPC request and its reply line written back as `<n>.res`.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys, time, uuid
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
 
 argv = sys.argv[1:]
 if argv[:1] == ["agents"]:
@@ -103,6 +106,8 @@ cwd = os.getcwd()
 folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum() else "-" for c in cwd))
 os.makedirs(folder, exist_ok=True)
 sid = str(uuid.uuid4())
+if "--session-id" in sys.argv:
+    sid = sys.argv[sys.argv.index("--session-id") + 1]
 now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
 with open(os.path.join(folder, sid + ".jsonl"), "w", encoding="utf-8") as fh:
     fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,

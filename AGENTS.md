@@ -171,7 +171,7 @@ GTK-free, fake-port tested in `tests/test_session.py`) is the logic behind a
 tab: the launch (command, sandbox plan, worktree checks, restart), reading
 and writing the CLI's input box (`takes_prompt`, prompts, switches, the
 composer's cut), the transcript tail and the resolver that binds a freshly
-spawned session to the id the CLI mints, the cwd poll, and the close flows'
+spawned session to the id Collins launched it with, the cwd poll, and the close flows'
 keystrokes and polls. `ServiceCore.sessions` holds one per live agent pty,
 built by `spawn` and hosted by `service/hosting.py`'s `SessionRecord` (its
 host, its two ports `service/ports.py` over the pty and screen model, the

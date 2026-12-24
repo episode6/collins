@@ -82,7 +82,7 @@ import os, sys, tty
 if sys.argv[1:2] == ["agents"]:
     print("[]")
     sys.exit(0)
-if "-p" in sys.argv or "--version" in sys.argv:
+if "-p" in sys.argv or "--version" in sys.argv or "--help" in sys.argv:
     sys.exit(0)
 tty.setraw(0)
 sys.stdout.write("\r\x1b[K\u276f\u00a0")

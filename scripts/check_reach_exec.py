@@ -112,6 +112,9 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 # with no terminal of its own, in the agent's process tree.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys, time, tty, uuid
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
 if sys.argv[1:2] == ["agents"]:
     print("[]")
     sys.exit(0)
@@ -122,6 +125,8 @@ encoded = "".join(c if c.isalnum() else "-" for c in cwd)
 folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], encoded)
 os.makedirs(folder, exist_ok=True)
 sid = str(uuid.uuid4())
+if "--session-id" in sys.argv:
+    sid = sys.argv[sys.argv.index("--session-id") + 1]
 now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
 with open(os.path.join(folder, sid + ".jsonl"), "w") as fh:
     fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,

@@ -558,6 +558,13 @@ the switch: type into it first when it has to run on.
 
 A stub `claude` that the tab spawns and types into must:
 
+0. Answer `--help` first of all, and leave: the service runs it as it starts,
+   and before a fresh launch if it has no answer yet, with no terminal, to see
+   whether the CLI takes `--session-id` (`Provider.supports_session_id`; in the
+   unit suite only one staged under pytest's base temp is ever asked,
+   `tests/conftest.py`). A stub that sleeps there holds a launch for 2 s, one that logs its argv logs a run the check
+   doesn't expect. Print `--session-id` when the stub writes a transcript (see
+   3); print nothing and it is an old CLI, whose session is bound by its folder.
 1. `tty.setraw(0)` before reading stdin — `inject_prompt` sends text and a
    lone `\r`; cooked mode turns it into `\n` and a loop waiting for `\r` never
    ends. The real CLI raw-modes stdin too (even `claude agents --json` does,
@@ -584,7 +591,15 @@ A stub `claude` that the tab spawns and types into must:
 3. Write a transcript under `COLLINS_PROJECTS_DIR/<encoded cwd>/<uuid>.jsonl`
    so the tab's resolver binds (the directory name is the cwd with every
    non-alphanumeric character replaced by `-`; filenames must be UUID-shaped
-   and the file must carry `cwd`, `timestamp` and a user message).
+   and the file must carry `cwd`, `timestamp` and a user message). **The uuid is
+   the one after `--session-id` on its command line**, or the session never gets
+   its id; a uuid of the stub's own is for an old CLI:
+
+   ```python
+   sid = str(uuid.uuid4())
+   if "--session-id" in sys.argv:
+       sid = sys.argv[sys.argv.index("--session-id") + 1]
+   ```
    The real CLI writes it at the first prompt, and **a new session nothing was
    sent to is given none** (`Session._nothing_sent`). A stand-in that writes
    its own as it starts needs a key from the check first:

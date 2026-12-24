@@ -622,6 +622,32 @@ def test_start_sigterm_records_resume_and_removes_the_socket(tmp_path):
         shutil.rmtree(live.runtime, ignore_errors=True)
 
 
+def test_a_starting_service_asks_the_cli_for_its_help(tmp_path):
+    """On a thread of its own, the CLI taking longer than the start waits."""
+    import shutil
+    import time
+
+    from liveservice import LiveService
+
+    live = LiveService(tmp_path, app_id="com.example.Ahead")
+    programs, asked = tmp_path / "bin", tmp_path / "asked"
+    programs.mkdir()
+    (programs / "claude").write_text(
+        f'#!/bin/sh\necho "$*" >> {asked}\n[ "$1" = --help ] && exec sleep 30\necho "[]"\n'
+    )
+    (programs / "claude").chmod(0o755)
+    live.env["PATH"] = f"{programs}:{live.env['PATH']}"
+    try:
+        live.start()
+        deadline = time.monotonic() + 10
+        while "--help" not in (asked.read_text() if asked.exists() else ""):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+    finally:
+        live.stop()
+        shutil.rmtree(live.runtime, ignore_errors=True)
+
+
 def test_a_sigterm_as_soon_as_the_socket_answers_runs_the_stop_sequence(tmp_path):
     """The socket and the proof are how anyone finds a service, so its
     SIGTERM handling is in place before either exists. The service is held

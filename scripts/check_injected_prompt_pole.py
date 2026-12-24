@@ -63,11 +63,16 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 # submit, then hold an OSC 9;4 busy hint for WORK_S seconds and clear it.
 _SHIM = r'''#!/usr/bin/env python3
 import os, pathlib, re, sys, time, tty, uuid
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
 cwd = os.getcwd()
 enc = re.sub(r"[^A-Za-z0-9]", "-", cwd)
 proj = pathlib.Path(os.environ["COLLINS_PROJECTS_DIR"]) / enc
 proj.mkdir(parents=True, exist_ok=True)
 sid = str(uuid.uuid4())
+if "--session-id" in sys.argv:
+    sid = sys.argv[sys.argv.index("--session-id") + 1]
 (proj / (sid + ".jsonl")).write_text('{"type":"summary","cwd":"%s"}\n' % cwd)
 tty.setraw(0)
 sys.stdout.write("Welcome\r\n❯ ")  # the CLI's idle prompt: marker + no-break space, cursor after it
