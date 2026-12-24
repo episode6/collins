@@ -419,6 +419,13 @@ def start_session(argv: list[str], space: Namespace) -> int:
         finally:
             os._exit(127)
 
+    # A hangup of the terminal, and a signal sent to the whole group, reach the
+    # session twice: from the kernel, and from here. Accepted: the end of a
+    # plain launch hangs the CLI up more than once too (the service signals the
+    # group and closes the pty, and the shell hangs its jobs up as it leaves),
+    # and without this a signal sent to this process alone, which is the job's
+    # pid, would not reach the session. Python tells a handler nothing of who
+    # sent it.
     def hand_on(signum: int, _frame: object) -> None:
         try:
             os.kill(session, signum)
