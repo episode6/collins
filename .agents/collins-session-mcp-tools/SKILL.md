@@ -417,7 +417,11 @@ hear `STOPPED` and not the shim's "Collins is not running", which reads as
 the new-chat Send types a draft as keystrokes, outside the box a sandboxed
 caller is in (`hold_new_chat_prompt` cleans again, `state.json` being
 untrusted). A late box somebody has typed in (`Pty.had_input`) must
-stay empty 2 s first: an empty box is also what a turn draws. The draft is a
+stay empty 2 s first (`TOUCHED_MS`), counted from the look that first finds they
+have (`_touched`): an empty box is also what a turn draws, and the box may have
+been empty for long before, the prompt waiting for `may_send`. **An error of our
+own with the session up** (`_Spawn._broke`) files the prompt too, before the
+answer as after it, unless it was typed; the caller hears `NOT_SENT`. The draft is a
 `new_chat_drafts` entry, **not `SessionHost.stash_draft`, which is an event to
 an attached window and loses the text where there is none**. A window shows one
 it did not write through `Sidebar.sync_drafts`.

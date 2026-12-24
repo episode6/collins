@@ -473,8 +473,9 @@ def steps():
         # turn's progress reports are all there is of it, and here it is over
         # before the switch, so the row's busy mark is not what keeps it.
         with open(f"/proc/{tab.session.child_pid()}/fd/1", "wb", buffering=0) as screen:
-            screen.write(b"\x1b]9;4;3;\x1b\\\x1b]9;4;0;\x1b\\")
-        yield from until(lambda: not tab.unstarted_thread())
+            screen.write(b"\x1b]9;4;3;\x1b\\")
+            yield from until(lambda: not tab.unstarted_thread())  # it stands: no blip
+            screen.write(b"\x1b]9;4;0;\x1b\\")
 
     kept: list[int] = []
     for what, use in (

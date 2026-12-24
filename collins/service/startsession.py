@@ -100,6 +100,11 @@ STOPPED = (
     "Collins is stopping, so the prompt was not sent. It is kept as a draft in "
     "the sidebar; do not start the session again."
 )
+NOT_SENT = (
+    "The session was started, but an internal error in Collins kept its prompt "
+    "from being sent. The prompt is kept as a draft in the sidebar; do not start "
+    "the session again."
+)
 FAILED = "Collins couldn't start the session: {reason}"
 
 
@@ -134,6 +139,7 @@ class _Spawn:
         # How long, by the poll: since the deadline, since the prompt was
         # typed, the box empty at every look, the shell idle at every look.
         self._late_ms = self._sent_ms = self._empty_ms = self._idle_ms = 0
+        self._touched = False  # a look found that somebody has typed in it
 
     @property
     def _late(self) -> bool:
@@ -148,8 +154,12 @@ class _Spawn:
             self._begin()
         except Exception:
             log.exception("start_session: the spawn in %s failed", self._cwd)
-            self._starter.drop_box(self._options)
-            self._finish(False, FAILED.format(reason="an internal error"))
+            if self._record is None:
+                self._starter.drop_box(self._options)
+                self._finish(False, FAILED.format(reason="an internal error"))
+            else:
+                self._broke()
+                self._stop()
 
     def _begin(self) -> None:
         cwd, options = self._cwd, self._options
@@ -216,13 +226,20 @@ class _Spawn:
         except Exception:
             log.exception("start_session: the poll of the new session failed")
             going = False
-            if self._late:
-                self._keep_prompt("an internal error")
-            self._answer(False, FAILED.format(reason="an internal error"))
+            self._broke()
         if not going:
             self._source = 0
             self._stop()
         return going
+
+    def _broke(self) -> None:
+        """An error of our own, with the session up: it lives on, so a prompt
+        not typed yet is kept, whether or not its caller has been answered."""
+        if self._held:
+            self._keep_prompt("an internal error")
+            self._answer(False, NOT_SENT)
+        else:
+            self._answer(False, FAILED.format(reason="an internal error"))
 
     def _poll(self) -> bool:
         """One look at the session; False once there is nothing left to
@@ -293,12 +310,19 @@ class _Spawn:
 
     def _box_is_free(self, session) -> bool:
         """Whether the prompt can be typed now: the box is empty, and in a
-        late session somebody has typed in it has been for a while."""
+        late session somebody has typed in it has been for a while. That while
+        begins at the look that first finds they have: the box may have been
+        empty for long before, the prompt waiting on a sibling's id, and what
+        they paste and send between two looks is never seen in it."""
+        touched = session.pty.had_input()
+        if touched and not self._touched:
+            self._touched = True
+            self._empty_ms = 0
         if (self._late and session.closing) or not session.takes_prompt():
             self._empty_ms = 0
             return False
         self._empty_ms += POLL_MS
-        return not (self._late and session.pty.had_input()) or self._empty_ms > TOUCHED_MS
+        return not (self._late and touched) or self._empty_ms > TOUCHED_MS
 
     def _keep_prompt(self, why: str) -> None:
         """The prompt will not be typed: it becomes a new chat's draft in

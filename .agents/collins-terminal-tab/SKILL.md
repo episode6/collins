@@ -229,10 +229,20 @@ for `takes_role`). A held new-chat prompt counts too, and so does a session
 adopted from the keeper. In doubt it counts: that is only the race by folder,
 while a road missed leaves a used session with no id. **A prompt that never
 passes the pty** (the CLI's Remote Control, from claude.ai or a phone) counts
-by its turn: `Session.turn_heard`, told by `ServiceCore._on_stream_event` on
-`says_at_work`, an OSC 9;4 state other than the clear or a title that starts
+by its turn: `Session.turn_heard`, from `Session.stream_said`, which
+`ServiceCore._on_stream_event` hands every event, on `says_at_work`, an OSC 9;4
+state other than the clear or a title that starts
 with `◐` / `◑` (the CLI turns its title with `ConEmuANSI` unset or its own
-progress setting off too). It is told **before the tracker**, which drops a
+progress setting off too). **While nothing was sent the sign has to stand**:
+it is a turn only if it still does `TURN_PERSISTS_MS` (1 s) after it was first
+seen, since a starting CLI's report can blip with no prompt (none seen on
+2.1.288 or 2.1.357, but the tracker's startup hold exists for it). One taken
+back by then is forgotten and the next gets its own look, so a turn whose
+report flutters as it starts still counts; one shorter than that does not. In
+a session that was sent something the first sign counts at once. A check that
+fakes a phone's turn leaves the report standing until the turn is seen, then
+clears it. `SessionHost.turn_counted` sends the facts, as no output will. The
+event is told **before the tracker**, which drops a
 fresh spawn's hint while no Enter armed its gate (the startup hold), as a
 phone's prompt never does, and with no client or tracker needed. It re-arms a
 search paused with nobody attached (and renews the budget of one that runs),
@@ -458,7 +468,13 @@ One re-check is scheduled for the hold's end, by the spawn itself
 (`begin_startup_hold`: with nobody attached no detach asks, and a CLI gone
 before anything saw it is no change to hear of), by a relaunch and by the
 adoption of a shell whose CLI is not up (a restarted service has lost the
-last one's timer). It has the same guards (nobody shows it, CLI not running,
+last one's timer). **An adopted shell's hold is `ADOPTED_HOLD_S`, a day**
+(`begin_adopted_hold`): it can be one a window was showing after its CLI had
+exited, with a job in it, and that window may be long in coming back (the
+backoff, a slow forward, a laptop asleep). Ending work is the worst outcome,
+an idle shell kept the cheap one. An attach ends that hold, so from the next
+detach on it is a shell like any other. The re-check has the same guards
+(nobody shows it, CLI not running,
 not closing, not exited), an attach cancels it, and a CLI seen up and then
 gone closes at once. A shell that is alone in the foreground can still be
 busy (`_not_alone_yet`): its launch is still to be typed (`Session.
@@ -472,7 +488,9 @@ may have taken the line (a `tmux` in a `.bashrc`; a job in the background
 reads /dev/null and keeps nothing), and a CLI stopped with Ctrl+Z, which
 stays with no row to say so. It is looked at again every tenth of the hold,
 the hold counts from the last look that found one, and what can't be read
-keeps the shell. A pty whose master is already gone (`pty.master < 0`) is not forced twice.
+keeps the shell. A shell kept for good is asked about for good, so a re-check
+passes on the reason it was given and adds nothing to it. A pty whose master is
+already gone (`pty.master < 0`) is not forced twice.
 **A refused worktree is typed again in the same shell**, so "the CLI has
 gone" is no orphan there, and a `start_session` sibling has nobody attached
 to save it. While `Session.worktree_launch` is on (`_check_worktree_launch`,

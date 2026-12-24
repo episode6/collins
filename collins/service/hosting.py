@@ -295,6 +295,9 @@ class SessionRecord:
         # (`cli_restarting`).
         self.cli_ever_ran = False
         self.spawned_at = time.monotonic()
+        # Whether that hold is ADOPTED_HOLD_S instead: a shell taken over from
+        # the last service, until a client shows it.
+        self._adopted_hold = False
         self._orphan_recheck: int | None = None  # the hold's one re-check, while scheduled
         self.on_settled: Callable[[SessionRecord], None] | None = None  # the tracker's hook
         self.session = Session(
@@ -782,6 +785,9 @@ class SessionRecord:
             if sid and pty_id != self.pty_id
         }
 
+    def turn_counted(self) -> None:
+        self.refresh_facts()
+
     def session_resolved(self, session_id: str) -> None:
         self.core.session_resolved(self, session_id)
         self.core.restore_saved_prs(self)
@@ -896,7 +902,7 @@ class SessionRecord:
             return
         self.close_if_orphan_shell("the last client detached")
 
-    def close_if_orphan_shell(self, why: str) -> bool:
+    def close_if_orphan_shell(self, why: str, held: bool = False) -> bool:
         """A shell alone with no client showing it is nothing the service
         keeps: the CLI never came up (no `claude` on PATH, a bad
         `claude_cli_path`, a sandbox launch that failed) and the tab was
@@ -918,8 +924,10 @@ class SessionRecord:
         (`client_attached`). A program in the foreground that is not the CLI
         is a startup file's (zsh gives each the foreground) or a CLI nothing
         finds by name: never closed under, and asked about again. A CLI seen
-        running and then gone is closed at once. Returns whether it was
-        closed."""
+        running and then gone is closed at once. *why* is who asked first, and
+        *held* that this is the re-check of it: a shell kept for good is asked
+        about for good, so nothing is added to the words. Returns whether it
+        was closed."""
         pty = self.pty()
         if pty is None or pty.attachments or self.session.closing or self.exited:
             return False
@@ -934,7 +942,8 @@ class SessionRecord:
                 self._schedule_orphan_recheck(ORPHAN_HOLD_S, why)
             return False
         if not self.cli_ever_ran:
-            left = ORPHAN_HOLD_S - (time.monotonic() - self.spawned_at)
+            hold_s = ADOPTED_HOLD_S if self._adopted_hold else ORPHAN_HOLD_S
+            left = hold_s - (time.monotonic() - self.spawned_at)
             if left > 0:
                 self._schedule_orphan_recheck(left, why)
                 return False
@@ -945,7 +954,10 @@ class SessionRecord:
             self._schedule_orphan_recheck(ORPHAN_HOLD_S / 10, why)
             return False
         self._cancel_orphan_recheck()
-        log.info("session %s: a shell alone with no client, %s: the pty is ended", self.handle, why)
+        log.info(
+            "session %s: a shell alone with no client, %s%s: the pty is ended",
+            self.handle, why, "; the startup hold is over" if held else "",
+        )
         self.core.force_close(pty.id)
         return True
 
@@ -992,11 +1004,21 @@ class SessionRecord:
 
     def begin_startup_hold(self, why: str) -> None:
         """The shell is starting, from now, with its re-check scheduled:
-        at its spawn, at a CLI started again and at the adoption of a shell
-        whose CLI is not up."""
+        at its spawn and at a CLI started again."""
         self.spawned_at = time.monotonic()
+        self._adopted_hold = False
+        self._cancel_orphan_recheck()  # an earlier hold's, which may be the longer
         if self.pty() is not None:
             self._schedule_orphan_recheck(ORPHAN_HOLD_S, why)
+
+    def begin_adopted_hold(self) -> None:
+        """The shell was taken over from the last service with its CLI not up:
+        held from now for ADOPTED_HOLD_S. A window may have been showing it,
+        and is on its way back; its attach ends this hold
+        (`client_attached`), and from there on it is a shell like any other."""
+        self.spawned_at = time.monotonic()
+        self._adopted_hold = True
+        self._schedule_orphan_recheck(ADOPTED_HOLD_S, "adopted as a shell alone")
 
     def cli_restarting(self) -> None:
         """The session is about to start its CLI in a shell that is up
@@ -1024,7 +1046,7 @@ class SessionRecord:
 
         def recheck() -> bool:
             self._orphan_recheck = None
-            self.close_if_orphan_shell(f"{why}; the startup hold is over")
+            self.close_if_orphan_shell(why, held=True)
             return GLib.SOURCE_REMOVE
 
         self._orphan_recheck = GLib.timeout_add(int(delay_s * 1000) + 50, recheck)
@@ -1105,8 +1127,10 @@ class SessionRecord:
         own refresh does, so a second attach inside a settle starves no one
         and they all hold one series. A resolver paused for want of a client
         resumes (`mapped`). A shell alone's startup hold
-        (`close_if_orphan_shell`) is off: somebody shows it again."""
+        (`close_if_orphan_shell`) is off: somebody shows it again. So is an
+        adopted one's longer hold: the client it was for has had its chance."""
         self._cancel_orphan_recheck()
+        self._adopted_hold = False
         self.send_to(sink, self.snapshot())
         self.session.arm_resolver()
 
@@ -1126,6 +1150,13 @@ _UNSENT = object()
 # Send must not read as "the CLI never came up" and lose the first prompt
 # riding on the command line.
 ORPHAN_HOLD_S = 30.0
+# The same for a shell adopted from the keeper with its CLI not up. It may be
+# one a window was showing after its CLI had exited, with a job or a stopped
+# program in it, and nothing here tells it from one whose CLI never came. So it
+# is kept for as long as that window can take to come back: a reconnect is a
+# minute, a laptop that slept through the restart is back in the morning. Work
+# ended in a shell is lost, and an idle shell kept a day costs next to nothing.
+ADOPTED_HOLD_S = 24 * 60 * 60.0
 
 
 def sandbox_plan_of(records: Callable[[], list], box: str) -> str | None:

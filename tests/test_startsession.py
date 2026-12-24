@@ -21,6 +21,7 @@ from collins.service.startsession import (
     GIVE_UP_MS,
     HOLD_MS,
     NO_ID,
+    NOT_SENT,
     POLL_MS,
     STILL_STARTING,
     STOPPED,
@@ -237,6 +238,29 @@ def test_a_late_prompt_waits_for_what_a_person_types(rig):
     assert session.typed == ["do it"] and rig.drafts() == []
 
 
+def test_the_wait_for_a_person_begins_when_they_type(rig):
+    """The box was empty all the while a sibling's id was waited for. A person
+    who then pastes and sends their own between two looks leaves it as empty,
+    and the wait for their turn to be heard of is still to come."""
+    sibling = _late(rig)
+    rig.call("ours")
+    rig.clock.advance(DEADLINE_MS)
+    ours = rig.session(1)
+    sibling.box = True
+    rig.clock.advance(POLL_MS)
+    assert sibling.typed == ["do it"]
+    ours.box = True
+    rig.clock.advance(2 * TOUCHED_MS)
+    assert ours.typed == []  # the sibling has no id yet
+    ours.touched = True
+    sibling.session_id = "abc"
+    rig.clock.advance(TOUCHED_MS)
+    assert ours.typed == []
+    ours.turn_seen = True
+    rig.clock.advance(60_000)
+    assert ours.typed == [] and [draft["text"] for draft in rig.drafts()] == ["ours"]
+
+
 @pytest.mark.parametrize("sign", ["turn_seen", "session_id"])
 def test_a_person_who_sent_their_own_keeps_the_session(rig, sign):
     """The box is empty through a turn. Theirs is known by the turn or the
@@ -375,6 +399,53 @@ def test_a_late_poll_that_fails_leaves_a_draft(rig, caplog):
     rig.clock.advance(60_000)
     assert len(rig.drafts()) == 1 and rig.clock.sources == {}
     assert "the box moved" in caplog.text
+
+
+def test_a_poll_that_fails_before_the_answer_leaves_a_draft_too(rig):
+    """The session lives on, with no prompt: the caller hears where it is."""
+    answer = rig.call()
+
+    def broken():
+        raise RuntimeError("the box moved")
+
+    rig.session().takes_prompt = broken
+    rig.clock.advance(60_000)
+    assert answer.result() == (False, NOT_SENT)
+    assert [draft["text"] for draft in rig.drafts()] == ["do it"] and rig.clock.sources == {}
+
+
+def test_a_start_that_fails_with_the_session_up_leaves_a_draft(rig, monkeypatch):
+    dropped = []
+    monkeypatch.setattr(rig.starter, "drop_box", dropped.append)
+
+    def broken(_parent, pty, _cwd):
+        rig.core.shown.append(pty)
+        raise RuntimeError("no window")
+
+    monkeypatch.setattr(rig.core, "show_pty", broken)
+    answer = rig.call()
+    assert answer.result() == (False, NOT_SENT)
+    assert len(rig.drafts()) == 1 and rig.clock.sources == {}
+    assert dropped == []  # the session is in it
+    assert rig.starter._chains == {}
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_poll_that_fails_with_the_prompt_typed_leaves_no_draft(rig, monkeypatch, late):
+    answer = rig.call()
+    if late:
+        rig.clock.advance(DEADLINE_MS)
+
+    def broken(_spawn):
+        raise RuntimeError("no such root")
+
+    monkeypatch.setattr(rig.starter, "sent", broken)
+    rig.session().box = True
+    rig.clock.advance(60_000)
+    assert rig.session().typed == ["do it"] and rig.drafts() == []
+    assert rig.clock.sources == {}
+    if not late:
+        assert answer.result()[0] is False and "internal error" in answer.result()[1]
 
 
 @pytest.mark.parametrize("how", ["ends", "stops"])

@@ -147,6 +147,10 @@ RESOLVER_BACKGROUND_TICKS = 120
 # How long before the CLI said it was at work its prompt's transcript may have
 # been written last (`turn_heard`). The CLI does both as it takes the prompt.
 TURN_WRITTEN_S = 10.0
+# How long the CLI must go on saying that it is at work before a session nothing
+# was sent to counts as prompted (`Session.stream_said`): longer than the blip
+# of a CLI that is only starting, shorter than any turn worth the name.
+TURN_PERSISTS_MS = 1000
 # What the CLI's title starts with while it works, turning; an idle one's
 # starts with none of them.
 TITLE_SPINNER = frozenset("◐◓◑◒")
@@ -445,6 +449,12 @@ class SessionHost(Protocol):
         a branch lookup that found nothing."""
         ...
 
+    def turn_counted(self) -> None:
+        """A session nothing was sent to turned out to be at work on a turn,
+        some time after the output that said so: its facts have moved with no
+        output to settle."""
+        ...
+
     def session_resolved(self, session_id: str) -> None:
         """The resolver bound a fresh session to the id the CLI minted."""
         ...
@@ -659,6 +669,8 @@ class Session:
         self.fork_resolve = False  # a sandboxed fork: report the new id, don't bind to it
         self._adopted = False  # taken over from the keeper: may have had input before
         self.turn_seen = False  # the CLI announced a turn, whoever prompted it (turn_heard)
+        self._work_signs: set[type] = set()  # what stands of its words for one (stream_said)
+        self._turn_check: int | None = None  # the look at whether they still do, while one is due
 
         # Activity: the per-terminal watches the window's ActivityTracker is
         # fed through (see activity.py) — the echo gate, the spinner, the
@@ -1964,9 +1976,37 @@ class Session:
         except Exception:  # noqa: BLE001 - a host that cannot answer holds nothing
             return False
 
+    def stream_said(self, event: object) -> None:
+        """An event of the pty's stream. The CLI's word that it is at work
+        (`says_at_work`) is a turn, at once in a session that was sent
+        something. In one nothing was sent to (`_nothing_sent`) it is one only
+        if it still stands TURN_PERSISTS_MS later: a CLI that is starting may
+        say so for a moment with no prompt at all, where a turn holds its
+        progress state and its spinner for as long as it lasts. A word taken
+        back by then is forgotten, and the next one is looked at afresh."""
+        if not isinstance(event, (termstream.Progress, termstream.Title)):
+            return
+        if not says_at_work(event):
+            self._work_signs.discard(type(event))
+            return
+        self._work_signs.add(type(event))
+        if not self._nothing_sent():
+            self.turn_heard()
+        elif self._turn_check is None:
+            self._turn_check = self.scheduler.timeout_add(TURN_PERSISTS_MS, self._check_turn)
+
+    def _check_turn(self) -> bool:
+        self._turn_check = None
+        if not self.host.alive() or not self.has_running_command():
+            self._work_signs.clear()  # left standing by a CLI that is gone: no turn
+        elif self._work_signs:
+            self.turn_heard()
+            self.host.turn_counted()
+        return GLib.SOURCE_REMOVE
+
     def turn_heard(self) -> None:
-        """The CLI said it is at work (`says_at_work`), which an unused one
-        never does: somebody prompted it, maybe by a road the pty never sees
+        """The CLI is at work on a turn (`stream_said`), which an unused one
+        never is: somebody prompted it, maybe by a road the pty never sees
         (Claude Code's Remote Control, from claude.ai or a phone). For good:
         the session is no unused one any more, to the resolver and to a
         window (`unstarted_thread`).

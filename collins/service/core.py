@@ -203,7 +203,7 @@ from . import notifications as notifications_mod
 from . import sandbox as sandbox_mod
 from . import startsession as startsession_mod
 from . import tools as tools_mod
-from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID, says_at_work
+from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID
 
 # The refusal a client translates (§3.14) when it names a transcript the
 # service may not tail: `spawn`'s `jsonl_path`, `transcript.set`, `relocate`.
@@ -695,12 +695,13 @@ class ServiceCore:
             log.exception("session %s: the adopted pty's foreground could not be read", record.handle)
         if running:
             self._cli_running[pty.id] = True
-        else:
+        if not record.cli_ever_ran:
             # A shell alone, or one the last service was still holding for
             # its CLI: that hold's re-check went with it, and no change
-            # will be heard of a CLI that is not up. A client that comes
-            # back to it takes the re-check off.
-            record.begin_startup_hold("adopted as a shell alone")
+            # will be heard of a CLI that is not up. Or a window showed it,
+            # its CLI long gone, with somebody's work in it: the hold is as
+            # long as a window may take to come back, which takes it off.
+            record.begin_adopted_hold()
         log.info(
             "pty %d: adopted as session %s (%s)", pty.id, pty.session or "unresolved",
             "the CLI runs" if running else "a shell alone",
@@ -1252,14 +1253,12 @@ class ServiceCore:
             record.output_arrived()
 
     def _on_stream_event(self, pty_id: int, event: object) -> None:
-        if says_at_work(event):
-            # Before the tracker, which drops the word while a fresh spawn's
-            # startup is held, and with no tracker running too.
-            record = self.sessions.get(pty_id)
-            if record is not None:
-                record.session.turn_heard()
+        record = self.sessions.get(pty_id)
+        if record is not None:
+            # Before the tracker, which drops the CLI's word that it is at work
+            # while a fresh spawn's startup is held, and with none running too.
+            record.session.stream_said(event)
         if isinstance(event, termstream.Progress):
-            record = self.sessions.get(pty_id)
             if record is not None and self.activity is not None:
                 self.activity.on_progress(record, event)
         elif isinstance(event, termstream.Bell):
