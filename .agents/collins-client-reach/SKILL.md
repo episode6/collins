@@ -255,8 +255,13 @@ The footer's **Client access** chip decides nothing.
   on.** `sync()` draws with that handler blocked, from
   `ReachClient.state(pty)["exec"]`; a tick made as the link dies reads off
   again. No setting, no default, no restore passes `exec_=True`.
+- **A tick on the new-chat screen waits for its pty.** With no pty and
+  `is_new_chat`, the box sets `ReachChip._ahead`; the spawn's `_reach_start`
+  spends it (`take_ahead`, once, only while the chip shows), so the offer goes
+  out before the service types the prompt. It is in memory alone: `forget`
+  (the link lost, a refused spawn) drops it, and a draft never carries it.
 - **Every `view.attach` of the tab needs `_reach_start` after it** (it says
-  `exec_=False`: a spawn, a running pty, a reconnect), and **every
+  `exec_=False`: a running pty, a reconnect, a spawn but for the tick above), and **every
   `view.detach` a `_reach_forget` before it**, the pty's exit too. A grant left
   behind outlives its tab. (A panel shell's view has neither: a session is an
   agent pty.) **So a switch keeps a lending tab open**

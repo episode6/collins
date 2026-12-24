@@ -18,6 +18,8 @@ A window on a real service, with a session of a stand-in `claude`:
   detaches or closes takes its grant with it, one opened on a running session
   starts with none, and after a reconnect the box is unticked and the service
   is told so;
+- **a tick on the new-chat screen** is the session's that Send starts, before
+  its first prompt is typed, and goes with a lost connection;
 - **another client's offer** shows as "Served by" with its name;
 - **Preferences**: *Client network for new sessions* takes no choice, with the
   service's reason under it, and keeps the value it has.
@@ -437,6 +439,41 @@ def steps():
     win.tab_view.close_page(page)
     yield from wait(lambda: ending not in tabs_of(win))
     other.shutdown()
+
+    # -- ticked on the new-chat screen, for the session Send starts ------------------------------
+    win._start_new_session(PROJECT)
+    yield from wait(lambda: win.tab_view.get_selected_page().get_child().is_new_chat)
+    fresh = win.tab_view.get_selected_page().get_child()
+    fresh_chip = fresh._reach_chip
+    check("the new-chat screen has the chip", fresh.is_new_chat and fresh_chip.get_visible())
+    check("…its box there to be ticked, and not", fresh_chip._box.get_sensitive() and not fresh_chip._box.get_active())
+    sent = len(offers)
+    tick(fresh_chip, True)
+    check("a tick there holds", fresh_chip._box.get_active() and fresh_chip._label.get_visible())
+    check("…and offers nothing yet", offers[sent:] == [] and fresh.pty_id is None, offers[sent:])
+    win.reach_link_lost()
+    check("a lost connection takes it back", not fresh_chip._box.get_active() and not fresh_chip._label.get_visible())
+    tick(fresh_chip, True)
+    tick(fresh_chip, False)
+    check("…and so does the person", not fresh_chip._box.get_active())
+    tick(fresh_chip, True)
+    fresh._new_chat.emit("send-requested", "the first prompt", False, False, "", "")
+    yield from wait(lambda: fresh.pty_id is not None)
+    fresh_pty = fresh.pty_id
+    check("Send lends it to the session", lent(fresh_pty) and fresh_chip._box.get_active())
+    check("…before the prompt is typed", fresh.prompt_owed())
+    yield from wait(lambda: event_says(fresh_chip, True, device))
+    check("…and the service says this device serves", event_says(fresh_chip, True, device), fresh_chip._event)
+    mine = [offer["exec"] for offer in offers[sent:] if offer["pty"] == fresh_pty]
+    check("…on the one offer sent", mine == [True], mine)
+    check("the tick is spent", not fresh_chip.take_ahead())
+    tick(fresh_chip, False)
+    check("it unticks as any does", not lent(fresh_pty) and not fresh_chip._box.get_active())
+    yield from wait(lambda: not fresh.prompt_owed())
+    page = page_of(win, fresh)
+    win._confirmed_closes.add(page)
+    win.tab_view.close_page(page)
+    yield from wait(lambda: fresh not in tabs_of(win))
 
     # -- Preferences -------------------------------------------------------------------------
     word = link.call({"t": "service.status"})["reach"]

@@ -150,11 +150,54 @@ class K:
 
 def test_only_the_boxs_own_handler_turns_commands_on() -> None:
     """The window grants a session this device in one place, the handler of
-    the box the person ticks; every other call says off (D3, I-client)."""
+    the box the person ticks; every other call says off (D3, I-client), but for
+    the first attach of a session started from the new-chat screen, which says
+    what the person ticked there (`ReachChip.take_ahead`)."""
     calls = []
     for path in sorted(Path(reachstatus.__file__).parent.rglob("*.py")):
         calls += _set_session_calls(ast.parse(path.read_text(encoding="utf-8")), path.stem)
     assert sorted(calls) == [
         ("reachchip", "_on_toggled", "box.get_active()"),
-        ("terminal", "_reach_start", "False"),
+        ("terminal", "_reach_start", "exec_"),
+    ]
+
+
+def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
+    """`_reach_start` says off unless it is handed `take_ahead`, once, by the
+    spawn; and what that answers is set by the box's own handler alone."""
+    package = Path(reachstatus.__file__).parent
+    terminal = ast.parse((package / "terminal.py").read_text(encoding="utf-8"))
+    start = next(n for n in ast.walk(terminal) if isinstance(n, ast.FunctionDef) and n.name == "_reach_start")
+    assert [ast.unparse(default) for default in start.args.defaults] == ["False"]
+    handed = [
+        (function.name, [ast.unparse(arg) for arg in (*call.args, *(k.value for k in call.keywords))])
+        for function in ast.walk(terminal)
+        if isinstance(function, ast.FunctionDef)
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == "self._reach_start"
+    ]
+    assert sorted(handed) == [
+        ("_service_attach", []),
+        ("_service_spawn", ["ahead"]),
+        ("reattach", []),
+    ]
+    assert [
+        ast.unparse(node.value)
+        for node in ast.walk(terminal)
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "ahead"
+    ] == ["self._reach_chip.take_ahead()"]
+    sets = []
+    for path in sorted(package.rglob("*.py")):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            for node in ast.walk(function):
+                stored = isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
+                if stored and node.attr == "_ahead":
+                    sets.append((path.stem, function.name))
+    assert sorted(sets) == [
+        ("reachchip", "__init__"),
+        ("reachchip", "_on_toggled"),
+        ("reachchip", "forget"),
+        ("reachchip", "take_ahead"),
     ]
