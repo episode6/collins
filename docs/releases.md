@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -47,6 +47,9 @@ downloads of each version, see the
   not pulse). The pole in the sidebar header runs for every working session too, tab
   or no tab. A session you switch away from keeps its green line until you go
   back to it.
+- **Stop any running session from the sidebar.** The stop button is on
+  every running session's row, not only on one with a tab open: a session
+  you switched away from can be ended without opening it.
 - **Detach is what closing a tab does by default.** Opening another session
   already leaves the one you were on running, so the *Detach* buttons (the
   header's, the sidebar rows') and menu items are gone, and *Detach

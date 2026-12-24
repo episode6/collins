@@ -399,6 +399,12 @@ attaches the CLI's own background agents. A `"background"` stored by an
 older build reads as `detach` (quit: migrated in `migrate_device_settings`;
 archive: read so in `_archive_now` and Preferences).
 
+The sidebar row's stop button is `MainWindow._stop_session`: a tab in any
+window closes through `_close_session_tab`; a session with none is ended by
+`_stop_pty` (`close {mode: "exit"}` on its pty, `kill` after
+`CLOSE_BUDGET_S`), as is a tabless "New session" row. `_close_session_tab`
+itself leaves a tabless session running: bulk archives go through it.
+
 `_on_close_page` is the single entry: pages in `_close_ok` are blanket consent
 (the header Exit button and the sidebar row's stop button pre-add there — the
 click is the confirmation), everything else asks via `_ask_tab_close` (busy

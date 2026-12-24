@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 
 # Features
@@ -446,9 +446,10 @@ Enter opens, Esc closes.
   `Ctrl+C` `Ctrl+C`, which works from whatever the agent happens to be
   showing) in the background first — or, the dialog's default,
   **detaches the session** instead, leaving it running in the Collins
-  service to re-attach to later (archiving keeps *Exit Session* the default). While a session is focused, the header's stop button (and
-  the same one on its sidebar row) exits it directly, skipping the
-  dialog. Collins never sends the CLI's `/bg`: a background agent you
+  service to re-attach to later (archiving keeps *Exit Session* the default). While a session is focused, the header's stop button
+  exits it directly, skipping the dialog. The same button is on the sidebar
+  row of **every running session**, one with no tab included, so a session
+  can be stopped without opening it. Collins never sends the CLI's `/bg`: a background agent you
   started yourself still shows as a running row, and opening it attaches.
 - **Closing the window doesn't have to end anything.** The close-window
   dialog's third answer, **Keep Running (Hide Window)**, hides the window
