@@ -154,6 +154,9 @@ _DIAL_REASONS = {
     errno.EHOSTUNREACH: "unreachable",
     errno.ENETUNREACH: "unreachable",
 }
+# An address no device has (TEST-NET-1): a kernel that binds it binds anything,
+# and cannot be asked which addresses are its own.
+_NOBODYS = "192.0.2.1"
 _KINDS = frozenset({"net", "exec"})
 _LOG_ARG_MAX = 200
 # How much of an argv its row of the log keeps, in characters: an open may
@@ -384,6 +387,7 @@ class ReachClient:
         # The next try for a guard; None unless a command runs without one.
         self._guard_retry_at: float | None = None
         self._guard_retry_step = 0
+        self._told_unsure = False  # the log has it that this device cannot tell its own addresses
         link.on_reach_event = self.on_event
         link.on_reach_frame = self.on_frame
         link.on_reach_closed = self.reach_closed
@@ -1551,12 +1555,32 @@ class ReachClient:
             routes = list(record.routes)
         return _inside(host, [ipaddress.IPv4Network(route) for route in routes])
 
+    @staticmethod
+    def _is_own(host: str) -> bool | None:
+        """Whether *host* is an address of this device, on any interface, a
+        broadcast address of its networks included: what a socket can be bound
+        to. Asked of the kernel each time, since addresses move with the
+        network; nothing is sent. None when it cannot be told. (Not to be had
+        from the connected socket: one to a second address of this device
+        leaves from the first.)"""
+        for address in (_NOBODYS, host):
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                    probe.bind((address, 0))
+            except OSError as exc:
+                if exc.errno != errno.EADDRNOTAVAIL:
+                    return None
+            else:
+                return True if address == host else None
+        return False
+
     def _dial(self, epoch: int, stream_id: int, pty_id: int, host: str, port: int) -> None:
         """Dial *host*, which `_may_dial` gave: the one place this device
         connects anywhere for a session. The socket is in the table before that
         is asked for the last time, so a network switched off meanwhile was
         either read here or finds the socket there, and one it has cut is
-        not dialled."""
+        not dialled. Nor is this device itself, whatever subnet its address is
+        in: what listens here is lent by nobody (D35)."""
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         except OSError as exc:  # no descriptor left
@@ -1570,17 +1594,32 @@ class ReachClient:
         self._streams[stream_id] = stream
         allowed = self._may_dial(epoch, pty_id, host) == host
         failed: int | None = None
+        own: bool | None = False
         try:
             sock.setblocking(False)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with self._commands_lock:
                 if allowed and not connection.cut:
-                    failed = sock.connect_ex((host, port))
+                    own = self._is_own(host)
+                    if own is False:
+                        failed = sock.connect_ex((host, port))
         except Exception as exc:  # a port that is none
             log.warning("reach client: stream %s: not dialled: %s", stream_id, type(exc).__name__)
             self._not_dialled(stream, "error")
             return
-        if failed is None:
+        if own is None:
+            if not self._told_unsure:
+                self._told_unsure = True
+                log.warning(
+                    "reach client: this device cannot tell which addresses are its own"
+                    " (net.ipv4.ip_nonlocal_bind?): it dials none for a session"
+                )
+            log.info("reach client: stream %s: pty %s: %s not dialled", stream_id, pty_id, host)
+            self._not_dialled(stream, "error")
+        elif own:
+            log.info("reach client: stream %s: pty %s: %s is this device's own", stream_id, pty_id, host)
+            self._not_dialled(stream, "policy")
+        elif failed is None:
             self._end(stream)  # the service hears of that end from the offer that made it
         elif failed not in (0, errno.EINPROGRESS):
             self._not_dialled(stream, _DIAL_REASONS.get(failed, "error"))

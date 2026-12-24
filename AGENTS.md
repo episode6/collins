@@ -470,7 +470,10 @@ an address is dialled (`_dial`, the one place that connects) only while the
 network is on for that pty and the address, parsed and never resolved, is
 inside the routes **last offered**, read at that moment (`_may_dial`) and once
 more with the socket already in the table, so nothing leaves after
-`set_session(net=False)` has returned. The routes are `reachroutes`'
+`set_session(net=False)` has returned, and never when it is an address of this
+device itself (`_is_own`, asked of the kernel by a bind, in the same step as the
+connect: refused `policy`; a kernel that cannot tell dials nothing, `error`).
+The routes are `reachroutes`'
 (GTK-free): the device setting `reach_routes`, else the private networks this
 device is on by Ethernet or Wi-Fi (`ip -json`, no VPN, bridge or gateway),
 read on the reactor, once a second at most (`_current_routes`), cleaned by the
