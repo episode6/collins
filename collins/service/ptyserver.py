@@ -443,7 +443,7 @@ class Pty:
         # Whether anything but the typed launch and the terminals' own
         # reports was ever written here (`PtyServer.write`): with none, a
         # new session's CLI has no prompt (`Session._nothing_sent`).
-        self.had_input = False
+        self.inputs = 0
         self.state = termstream.TerminalState(cols=cols, rows=rows, vte_version=server.vte_version)
         server.apply_term(self.state)
         self.screen = termscreen.Screen(cols, rows)
@@ -492,6 +492,10 @@ class Pty:
 
     def resize(self, cols: int, rows: int) -> None:
         self.server.resize(self.id, cols, rows)
+
+    @property
+    def had_input(self) -> bool:
+        return self.inputs > 0
 
     def child_pid(self) -> int | None:
         return None if self._reaped else self.pid
@@ -1286,11 +1290,11 @@ class PtyServer:
         not only the focus and mouse reports a VTE commits on its own).
 
         Every road to the child but the query replies ends here, so this is
-        where `Pty.had_input` is counted. *launch* is the session typing the
+        where `Pty.inputs` is counted. *launch* is the session typing the
         command that starts its CLI, which is no input to it."""
         pty = self.get(pty_id)
         if not launch and (sink is None or somebodys_input(data)):
-            pty.had_input = True
+            pty.inputs += 1
         if sink is not None and takes_role(data):
             self._activate(pty, id(sink))
         self._enqueue_input(pty, bytes(data))

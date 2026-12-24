@@ -23,6 +23,7 @@ from collins.service.startsession import (
     NO_ID,
     NOT_SENT,
     POLL_MS,
+    SENT_NO_ID,
     STILL_STARTING,
     STOPPED,
     TOUCHED_MS,
@@ -78,11 +79,18 @@ class FakeSession:
         self.typed: list[str] = []
         self.rebaselined = 0
         self.painted: list[str] = []
-        self.pty = SimpleNamespace(had_input=lambda: self.touched)
+        self.pending = False  # its CLI says it is at work: maybe a turn
+        # `touched` is a count where it matters how often: True is once
+        self.pty = SimpleNamespace(
+            had_input=lambda: bool(self.touched), input_count=lambda: int(self.touched)
+        )
         self.host = SimpleNamespace(paint=self.painted.append)
 
     def takes_prompt(self):
         return self.box
+
+    def turn_pending(self):
+        return self.pending
 
     def shell_is_idle(self):
         return self.idle
@@ -238,7 +246,8 @@ def test_a_late_prompt_waits_for_what_a_person_types(rig):
     assert session.typed == ["do it"] and rig.drafts() == []
 
 
-def test_the_wait_for_a_person_begins_when_they_type(rig):
+@pytest.mark.parametrize("before", [0, 1], ids=["the first", "a later one"])
+def test_the_wait_for_a_person_begins_when_they_type(rig, before):
     """The box was empty all the while a sibling's id was waited for. A person
     who then pastes and sends their own between two looks leaves it as empty,
     and the wait for their turn to be heard of is still to come."""
@@ -250,9 +259,10 @@ def test_the_wait_for_a_person_begins_when_they_type(rig):
     rig.clock.advance(POLL_MS)
     assert sibling.typed == ["do it"]
     ours.box = True
+    ours.touched = before  # a key erased again, long ago
     rig.clock.advance(2 * TOUCHED_MS)
     assert ours.typed == []  # the sibling has no id yet
-    ours.touched = True
+    ours.touched = before + 1
     sibling.session_id = "abc"
     rig.clock.advance(TOUCHED_MS)
     assert ours.typed == []
@@ -418,16 +428,49 @@ def test_a_start_that_fails_with_the_session_up_leaves_a_draft(rig, monkeypatch)
     dropped = []
     monkeypatch.setattr(rig.starter, "drop_box", dropped.append)
 
-    def broken(_parent, pty, _cwd):
-        rig.core.shown.append(pty)
-        raise RuntimeError("no window")
+    def broken(_spawn):
+        raise RuntimeError("no such root")
 
-    monkeypatch.setattr(rig.core, "show_pty", broken)
+    monkeypatch.setattr(rig.starter, "looking", broken)
     answer = rig.call()
     assert answer.result() == (False, NOT_SENT)
     assert len(rig.drafts()) == 1 and rig.clock.sources == {}
     assert dropped == []  # the session is in it
     assert rig.starter._chains == {}
+
+
+def test_a_window_that_cannot_be_told_costs_no_prompt(rig, monkeypatch, caplog):
+    def broken(_parent, pty, _cwd):
+        rig.core.shown.append(pty)
+        raise RuntimeError("no window")
+
+    monkeypatch.setattr(rig.core, "show_pty", broken)
+    rig.call()
+    rig.session().box = True
+    rig.clock.advance(POLL_MS)
+    assert rig.session().typed == ["do it"] and rig.drafts() == []
+    assert "no window" in caplog.text
+
+
+def test_a_late_prompt_waits_while_a_phones_turn_may_have_begun(rig):
+    """It draws an empty box, and no key of it was typed here."""
+    session = _late(rig)
+    session.pending = session.box = True
+    rig.clock.advance(POLL_MS)
+    assert session.typed == []
+    session.pending = False
+    session.turn_seen = True
+    rig.clock.advance(60_000)
+    assert session.typed == [] and len(rig.drafts()) == 1
+
+
+def test_a_late_prompt_goes_once_a_blip_is_over(rig):
+    session = _late(rig)
+    session.pending = session.box = True
+    rig.clock.advance(POLL_MS)
+    session.pending = False
+    rig.clock.advance(POLL_MS)
+    assert session.typed == ["do it"] and rig.drafts() == []
 
 
 @pytest.mark.parametrize("late", [False, True])
@@ -445,7 +488,7 @@ def test_a_poll_that_fails_with_the_prompt_typed_leaves_no_draft(rig, monkeypatc
     assert rig.session().typed == ["do it"] and rig.drafts() == []
     assert rig.clock.sources == {}
     if not late:
-        assert answer.result()[0] is False and "internal error" in answer.result()[1]
+        assert answer.result() == (False, SENT_NO_ID)
 
 
 @pytest.mark.parametrize("how", ["ends", "stops"])

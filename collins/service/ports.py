@@ -43,6 +43,11 @@ class PtyPort(Protocol):
         session, so only the pty knows."""
         ...
 
+    def input_count(self) -> int:
+        """How many writes `had_input` has counted: whether somebody has typed
+        since a look is told by it having moved."""
+        ...
+
     def unread_input(self) -> int | None:
         """How many bytes written to the child nothing has read yet, None
         when it can't be told (`Pty.unread_input`)."""

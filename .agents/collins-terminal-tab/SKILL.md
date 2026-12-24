@@ -219,8 +219,9 @@ replace the sidebar placeholder, re-key notifications, adopt saved PRs and
 attachments. **A new session nothing was sent to claims no transcript**
 (`Session._nothing_sent`): one that appears in its folder is another
 session's, or that of a `claude` outside Collins. What counts as sent is
-`Pty.had_input`, set in `PtyServer.write`, the one point every road to the
-child but the query replies passes: a client's input frame (attached or not),
+`Pty.had_input` (`Pty.inputs`, counted in `PtyServer.write`), the one point
+every road to the child but the query replies passes: a client's input frame
+(attached or not),
 `Session.write_text` (prompts, switches, mentions, cuts, the close's keys) and
 the debug API. Left out are the typed launch (`write_text(…, launch=True)`)
 and what a terminal reports by itself (`ptyserver.somebodys_input`: focus,

@@ -285,6 +285,7 @@ downloads of each version, see the
   and any job running in it when the service restarted and the window took
   more than half a minute to reconnect. The shell now waits a day for a
   window to come back.
+
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started
   following its transcript, so its footer showed no model or effort, its

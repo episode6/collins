@@ -1983,7 +1983,9 @@ class Session:
         if it still stands TURN_PERSISTS_MS later: a CLI that is starting may
         say so for a moment with no prompt at all, where a turn holds its
         progress state and its spinner for as long as it lasts. A word taken
-        back by then is forgotten, and the next one is looked at afresh."""
+        back by then is forgotten, and one after that gets a look of its own;
+        one that comes while a look is due is judged by that look, so that a
+        report that flutters as a turn starts is still found standing."""
         if not isinstance(event, (termstream.Progress, termstream.Title)):
             return
         if not says_at_work(event):
@@ -1994,6 +1996,11 @@ class Session:
             self.turn_heard()
         elif self._turn_check is None:
             self._turn_check = self.scheduler.timeout_add(TURN_PERSISTS_MS, self._check_turn)
+
+    def turn_pending(self) -> bool:
+        """Whether the CLI says it is at work and it is not known yet if that is
+        a turn (`stream_said`): TURN_PERSISTS_MS at most."""
+        return self._turn_check is not None and bool(self._work_signs)
 
     def _check_turn(self) -> bool:
         self._turn_check = None

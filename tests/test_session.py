@@ -148,6 +148,9 @@ class FakeTerminal:
     def had_input(self) -> bool:
         return self.input_seen
 
+    def input_count(self) -> int:
+        return len(self.writes)
+
     def unread_input(self) -> int | None:
         return self.unread
 
@@ -1104,6 +1107,7 @@ def test_a_blip_of_the_cli_is_no_turn(unused, blips):
         session.stream_said(idle)
         clock.advance(TURN_PERSISTS_MS)
     assert not session.turn_seen and session.unstarted_thread() and session._nothing_sent()
+    assert not session.turn_pending()
     assert host.turns_counted == 0
 
 
@@ -1111,7 +1115,7 @@ def test_a_word_that_stands_is_a_turn(unused):
     session, host, clock, at_work, idle = unused
     session.stream_said(at_work)
     clock.advance(TURN_PERSISTS_MS - 1)
-    assert not session.turn_seen
+    assert not session.turn_seen and session.turn_pending()
     clock.advance(1)
     assert session.turn_seen and not session.unstarted_thread()
     assert host.turns_counted == 1  # no output to settle: the facts are sent on this

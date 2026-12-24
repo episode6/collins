@@ -95,6 +95,10 @@ class RecordPtyPort:
         pty = self._pty()
         return pty is None or pty.had_input  # with no pty to ask, in doubt: yes
 
+    def input_count(self) -> int:
+        pty = self._pty()
+        return 0 if pty is None else pty.inputs
+
     def unread_input(self) -> int | None:
         pty = self._pty()
         return None if pty is None else pty.unread_input()
