@@ -503,7 +503,9 @@ Enter opens, Esc closes.
   *Leave Running* (the default; an install that had *Ask* moves to it
   once), *Ask*, *Stop Sessions* and *Hide Window* (a *Background Session*
   saved by an older version reads as *Leave Running*). **When archiving a
-  running session** offers *Ask*, *Exit Session* and *Detach Session*.
+  running session** offers *Ask*, *Exit Session* and *Detach Session*; the
+  row of a session that is exiting stays, greyed out, until it has stopped,
+  then slides away.
 - **Restart service** (the main menu) restarts the Collins service after
   saying what the restart means: how many sessions run, how many of them
   are working, and that they **keep running through it** — a small

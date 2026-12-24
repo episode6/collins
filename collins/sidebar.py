@@ -130,9 +130,8 @@ _INTERRUPTED_CSS = "interrupted"
 # app.py), so the slide finishes before the ground moves under it.
 _ARCHIVE_COLLAPSE_MS = 260
 # ...and when the whole ghost-out has played: the collapse above plus its
-# 200ms min-height/border transition. What the window waits before landing a
-# tabless archive (see _archive_session there) — with no tab to shut down
-# there is no natural delay, and an archive landing sooner rebuilds the list
+# 200ms min-height/border transition. What the window waits before landing an
+# archive (see _land_archive there): one landing sooner rebuilds the list
 # right over the animation's first frames.
 ARCHIVE_GHOST_MS = _ARCHIVE_COLLAPSE_MS + 200
 
@@ -768,6 +767,8 @@ class SessionRow(Gtk.ListBoxRow):
         archive_btn.connect("clicked", self._on_archive_clicked)
         self._archive_btn = archive_btn
         self._sync_archive_btn()
+        # An archive is on its way: the row takes no clicks (set_archive_held).
+        self._archive_held = False
         # Timeout for the ghost-out's second phase (see begin_archiving).
         self._archive_collapse: int | None = None
 
@@ -1182,19 +1183,25 @@ class SessionRow(Gtk.ListBoxRow):
             button.set_visible(False)
 
     def _on_sensitive_changed(self, item: SessionItem, _pspec) -> None:
-        self.set_sensitive(not (item.syncing or item.backgrounding))
+        self.set_sensitive(not (self._archive_held or item.syncing or item.backgrounding))
+
+    def set_archive_held(self, held: bool) -> None:
+        """Grey the row out while the session it is archiving still shuts
+        down: it stays in the list until the session has stopped, and must
+        not answer clicks meanwhile."""
+        self._archive_held = held
+        self._on_sensitive_changed(self.item, None)
 
     def begin_archiving(self, settled: bool = False) -> None:
-        """Ghost the row out ahead of its archive actually landing.
+        """Ghost the row out just ahead of its archive landing.
 
-        Archiving a session whose tab is open first shuts that tab down, which
-        can take seconds — so the row acknowledges the click now: it slides out
+        The session has stopped by now (a row waits for that greyed out, see
+        set_archive_held): the row slides out
         of the panel (the .archiving class, a CSS transition), and once the
         slide has finished the emptied slot closes up (.archiving-gone plus
         hiding the content box, so the row's height is all animatable
         min-height and border). The zero-height row then waits in the list for
-        the rebuild that really removes it — or for restore_archiving, if
-        closing the tab is cancelled.
+        the rebuild that really removes it — or for restore_archiving.
 
         `settled` is for a rebuild that lands mid-wait (see _rebuild_rows): the
         replacement widget takes both classes before it is ever mapped, so it
@@ -1204,7 +1211,7 @@ class SessionRow(Gtk.ListBoxRow):
             return
         self.add_css_class("archiving")
         # An invisible row shouldn't answer clicks or offer tooltips.
-        self.set_sensitive(False)
+        self.set_archive_held(True)
         if settled:
             self._collapse_archiving()
         else:
@@ -1228,7 +1235,7 @@ class SessionRow(Gtk.ListBoxRow):
         self.remove_css_class("archiving")
         self.remove_css_class("archiving-gone")
         self.get_child().set_visible(True)
-        self.set_sensitive(True)
+        self.set_archive_held(False)
 
     def _on_status_changed(self, item: SessionItem, _pspec) -> None:
         # The row itself carries the status: a running session keeps its title
@@ -1394,6 +1401,9 @@ class SessionSidebar(Gtk.Box):
         # deliberately in-memory only — a refresh restoring a ghost early is an
         # accepted cosmetic miss, not state worth persisting.
         self._archiving: set[str] = set()
+        # Sessions whose archive waits for them to stop: rows still in place,
+        # greyed out (see hold_for_archive).
+        self._archive_held: set[str] = set()
         self._rows: dict[str, SessionRow] = {}
         # The right-click menu that is up and what it is about (_popup_menu).
         self._row_menu: tuple[Gtk.Popover, tuple] | None = None
@@ -1986,6 +1996,9 @@ class SessionSidebar(Gtk.Box):
         }
         for sid in self._archiving:
             self._rows[sid].begin_archiving(settled=True)
+        for sid in self._archive_held - self._archiving:
+            if sid in self._rows:
+                self._rows[sid].set_archive_held(True)
         self._update_collapse_button()
         # A rebuild inside the flash window replaced the flashing row with a
         # fresh widget that never got the CSS class — and bells often ride in
@@ -2229,12 +2242,11 @@ class SessionSidebar(Gtk.Box):
             self._scroll_row_into_view(session_id)
 
     def begin_archiving(self, session_id: str) -> None:
-        """Slide a session's row out ahead of its archive landing.
+        """Slide a session's row out just ahead of its archive landing.
 
-        Called by the window as it starts an archive (see _archive_session
-        there), which can take seconds when a tab has to shut down first: the
-        row answers now, and the id is remembered so a rebuild in the waiting
-        window re-ghosts the replacement row instead of popping it back.
+        Called by the window once the session has stopped (see _land_archive
+        there). The id is remembered so a rebuild while the slide plays
+        re-ghosts the replacement row instead of popping it back.
         """
         row = self._rows.get(session_id)
         if row is None:
@@ -2242,10 +2254,29 @@ class SessionSidebar(Gtk.Box):
         self._archiving.add(session_id)
         row.begin_archiving()
 
+    def hold_for_archive(self, session_id: str) -> None:
+        """Grey a session's row out while the session shuts down for its
+        archive; it leaves the list with begin_archiving, once that is done.
+        Remembered, so a rebuild meanwhile greys the replacement row too."""
+        self._archive_held.add(session_id)
+        row = self._rows.get(session_id)
+        if row is not None:
+            row.set_archive_held(True)
+
+    def release_archive_hold(self, session_id: str) -> None:
+        """The archive lands now. A row still in place ("show archived") is
+        an ordinary one again; one that has slid out stays a ghost until the
+        rebuild takes it."""
+        self._archive_held.discard(session_id)
+        row = self._rows.get(session_id)
+        if row is not None and session_id not in self._archiving:
+            row.set_archive_held(False)
+
     def clear_archiving(self, session_id: str) -> None:
         """The archive was cancelled (its tab-close dialog declined): whatever
         stage of ghosting the row reached, bring it back."""
         self._archiving.discard(session_id)
+        self._archive_held.discard(session_id)
         row = self._rows.get(session_id)
         if row is not None:
             row.restore_archiving()
