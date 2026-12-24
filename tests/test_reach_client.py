@@ -1707,6 +1707,7 @@ class Lan:
         lan = self
         self.dialled = []
         self.fails = None  # what the next connects answer instead of being made
+        self.before_recv = lambda: None
         self.narrow = False  # the kernel holds next to nothing for the next ones
 
         class Dialler(socket.socket):
@@ -1715,6 +1716,10 @@ class Lan:
                 if lan.narrow:
                     self.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
                 return super().connect_ex(("127.0.0.1", address[1])) if lan.fails is None else lan.fails
+
+            def recv(self, size):
+                lan.before_recv()
+                return super().recv(size)
 
         own = types.SimpleNamespace(**vars(socket))
         own.socket = Dialler
@@ -2121,6 +2126,22 @@ def test_every_end_gives_up_a_dial_under_way(net, lan, how):
     finish(net, how)
     assert wait_for(lambda: connection.closed and not net.client._connections and not net.client._streams)
     assert net.link.events("reach.result") == []
+
+
+def test_a_cut_between_the_look_and_the_read_is_not_told_as_the_devices_end(net, lan):
+    peer = connect(net, lan)
+
+    def off():
+        lan.before_recv = lambda: None
+        thread = threading.Thread(target=net.client.set_session, args=(PTY, "s"), kwargs={"net": False})
+        thread.start()
+        thread.join(WAIT_S)
+
+    lan.before_recv = off
+    peer.sendall(b"too late")
+    assert wait_for(lambda: not net.client._connections)
+    net.settle()
+    assert net.link.frames() == [] and net.link.events("reach.close") == []
 
 
 def test_commands_and_the_network_end_apart(net, lan):
