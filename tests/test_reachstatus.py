@@ -159,7 +159,42 @@ def test_only_the_boxs_own_handler_turns_commands_on() -> None:
     assert sorted(calls) == [
         ("reachchip", "_on_toggled", "box.get_active()"),
         ("terminal", "_reach_start", "exec_"),
+        ("window", "_stop_client_access", "False"),
     ]
+
+
+def test_what_a_rows_mark_says() -> None:
+    off = {"net": False, "exec": False, "routes": []}
+    assert reachstatus.lent_sentences(off) == ""
+    assert reachstatus.lent_sentences({**off, "exec": True}) == "This session can run commands on this device"
+    net = {**off, "net": True, "routes": ["192.168.1.0/24", "10.0.0.0/8"]}
+    reach = "This session can reach 192.168.1.0/24, 10.0.0.0/8 through this device"
+    assert reachstatus.lent_sentences(net) == reach
+    both = reachstatus.lent_sentences({**net, "exec": True})
+    assert both.split("\n") == [reach, "This session can run commands on this device"]
+
+
+def test_only_the_end_of_a_pty_ends_what_it_is_lent() -> None:
+    """A tab forgets what it lent at its pty's exit and at the close that ends
+    it, never at a detach (D29); and a child's inheritance, the one record
+    nobody ticked, is asked for by the app's `reach` listener alone."""
+    package = Path(reachstatus.__file__).parent
+    terminal = ast.parse((package / "terminal.py").read_text(encoding="utf-8"))
+    forgets = [
+        function.name
+        for function in ast.walk(terminal)
+        if isinstance(function, ast.FunctionDef)
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == "self._reach_forget"
+    ]
+    assert sorted(forgets) == ["_on_pty_exited", "release_pty"]
+    named = {
+        path.stem: count
+        for path in sorted(package.rglob("*.py"))
+        if (count := path.read_text(encoding="utf-8").count(".child_started"))
+    }
+    assert named == {"app": 1}
+    assert 'link.on("reach", self.reach_client.child_started)' in (package / "app.py").read_text("utf-8")
 
 
 def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:

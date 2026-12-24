@@ -2,7 +2,7 @@
 
 """The words of client reach the window shows, with no widget in them.
 
-Two things, both GTK-free (`tests/test_reachstatus.py`):
+Three things, all GTK-free (`tests/test_reachstatus.py`):
 
 - **the service's word on routing** (`service.status`'s `reach`): whether a
   session can be launched there able to route to a client's network. The app
@@ -13,6 +13,8 @@ Two things, both GTK-free (`tests/test_reachstatus.py`):
   and the rows of what ran here (`ReachClient.commands`). Whether this device
   lends itself is `ReachClient.state`'s to say and never the event's; who
   serves is the event's and never the state's.
+- **what a sidebar row says** of a session this device lends something, a tab
+  open on it or not: the mark's colour and its tooltip.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping
 
+from .i18n import _
 from .sizerole import device_label
 
 log = logging.getLogger(__name__)
@@ -78,6 +81,24 @@ def reset() -> None:
     global _word
     _word = None
     _listeners.clear()
+
+
+# -- what a session is lent, in the sidebar -------------------------------------
+
+# The mark's CSS class by what is lent (`models.SessionItem.lent`).
+LENT_CLASSES = {"exec": "warning", "net": "accent"}
+
+
+def lent_sentences(state: Mapping) -> str:
+    """What a session may do here now, off its record (`ReachClient.state`):
+    a sentence for each of the two that is on, "" with neither."""
+    lines = []
+    if state["net"]:
+        networks = ", ".join(state["routes"])
+        lines.append(_("This session can reach {networks} through this device").format(networks=networks))
+    if state["exec"]:
+        lines.append(_("This session can run commands on this device"))
+    return "\n".join(lines)
 
 
 # -- one session's commands ----------------------------------------------------

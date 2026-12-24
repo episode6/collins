@@ -54,6 +54,7 @@ from . import (
     panelhistory,
     pkgrepos,
     quitrules,
+    reachstatus,
     remotefiles,
     remoteicons,
     sandboxstatus,
@@ -607,6 +608,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar.live_cwd = self._session_live_cwd
         self.sidebar.has_tab = self._session_has_tab
         self.sidebar.pty_shown = self._pty_shown_on_device
+        self.sidebar.lent_tooltip = self._lent_tooltip
         # The sidebar can't see which instance it is in; the window can, and
         # only a debug one gets the developer items in the hamburger menu.
         if _debug_build(self):
@@ -1147,6 +1149,36 @@ class MainWindow(Adw.ApplicationWindow):
             if isinstance(tab, TerminalTab):
                 tab.reach_link_lost()
 
+    def sync_lent(self) -> None:
+        """What this device lends some session moved (`ReachClient.on_change`,
+        the store's rows told already): the sidebar's rows for sessions with
+        no id yet, which have no item to hear it from, and the open tabs'
+        chips."""
+        self.sidebar.sync_lent()
+        for index in range(self.tab_view.get_n_pages()):
+            tab = self.tab_view.get_nth_page(index).get_child()
+            if isinstance(tab, TerminalTab):
+                tab.sync_reach()
+
+    def _lent_tooltip(self, row_id: str) -> str:
+        """What a sidebar row's mark says the session may do here."""
+        client = getattr(self.get_application(), "reach_client", None)
+        if client is None:
+            return ""
+        states = [client.state(pty) for pty in self.store.lent_ptys(row_id)]
+        return "\n".join(dict.fromkeys(filter(None, map(reachstatus.lent_sentences, states))))
+
+    def _stop_client_access(self, row_id: str) -> None:
+        """A row's *Stop Client Access*: everything this device lends the
+        session is taken back, whether or not a tab shows it, and a command
+        it runs here ends."""
+        client = getattr(self.get_application(), "reach_client", None)
+        if client is None:
+            return
+        table = self.store.agent_ptys()
+        for pty in self.store.lent_ptys(row_id):
+            client.set_session(pty, table.get(pty, {}).get("session"), net=False, exec_=False)
+
     def sync_legacy_banner(self) -> None:
         """Say so when the last hello is a pre-family Collins service's, which
         a package upgrade leaves running (spec D18): every family stays hidden,
@@ -1587,12 +1619,14 @@ class MainWindow(Adw.ApplicationWindow):
             for w in (app.get_windows() if app is not None else [])
         )
         first_notice = not self.state.get_setting("quit_notice_shown")
+        reach_client = getattr(app, "reach_client", None)
         heading = quitrules.quit_heading(self._agent_busy_count(), self._panel_busy())
         body = quitrules.quit_body(
             other_windows=other_windows,
             panel_busy=self._panel_busy(),
             tray_present=bool(getattr(app, "tray_host_present", False)),
             first_notice=first_notice,
+            lent=len(reach_client.lent()) if reach_client is not None else 0,
         )
         if first_notice:
             # Once per device: the icon going is no sign the agents did.
@@ -1754,6 +1788,7 @@ class MainWindow(Adw.ApplicationWindow):
             "export-session": self._on_export_session,
             "session-details": self._on_session_details,
             "stop-session": lambda _a, p: self._stop_session(p.get_string()),
+            "stop-client-access": lambda _a, p: self._stop_client_access(p.get_string()),
             "archive-session": self._on_archive_session,
             # Archive, never restore: what a landed "Merge and archive" asks
             # for (see archive_session), which the sidebar's toggle can't be.
@@ -6075,7 +6110,6 @@ class MainWindow(Adw.ApplicationWindow):
             terminal = isinstance(tab, TerminalTab)
             editor_dirty = terminal and bool(tab.editor_dirty_count())
             panel_busy = terminal and tab.panel_has_running_command()
-            lending = terminal and tab.reach_lent()
             unsent = terminal and tab.unsent_text()
             fate = quitrules.switch_fate(
                 terminal=terminal,
@@ -6089,7 +6123,6 @@ class MainWindow(Adw.ApplicationWindow):
                 cli_exited=terminal and tab.cli_exited(),
                 editor_dirty=editor_dirty,
                 panel_busy=panel_busy,
-                lending=lending,
                 unsent=unsent,
                 untouched=terminal and tab.untouched(),
             )
@@ -6098,8 +6131,6 @@ class MainWindow(Adw.ApplicationWindow):
                     reason = _("“{title}” stays open: its editor has unsaved changes")
                 elif panel_busy:
                     reason = _("“{title}” stays open: a command is running in its terminal panel")
-                elif lending:
-                    reason = _("“{title}” stays open: it has access to this computer")
                 elif unsent:
                     reason = _("“{title}” stays open: it has text you have not sent")
                 else:

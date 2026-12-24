@@ -186,6 +186,24 @@ def checks(win) -> None:
     finally:
         del win.state.is_project_archived
 
+    # A session with no id yet: its menu stands for as long as it is lent something.
+    lent = ["exec"]
+    win.store.lent_word = lambda _row_id: lent[0]
+    sidebar.add_placeholder("pty:7", REPO, "")
+    try:
+        menu = opened(lambda: sidebar.show_running_pty_menu(sidebar._placeholder_rows["pty:7"], 40, 10))
+        row = sidebar._placeholder_rows["pty:7"]
+        sidebar._rebuild_rows()
+        wait(300)
+        check("no id yet: the rows were rebuilt", sidebar._placeholder_rows["pty:7"] is not row)
+        check("no id yet: its menu is still up", menu.get_mapped())
+        lent[0] = ""
+        sidebar._rebuild_rows()
+        check("no id yet, lent nothing more: its menu closed", wait_until(lambda: not menu.get_mapped()))
+    finally:
+        del win.store.lent_word
+        sidebar.remove_placeholder("pty:7")
+
     # Gone in the very turn its menu was built, before the menu popped.
     before = len(popped)
     sidebar.show_row_menu(sidebar._rows[SESSIONS[2]], 40, 10)

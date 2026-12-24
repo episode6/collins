@@ -77,12 +77,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from gi.repository import Gio, GObject
 
-from . import apilink, chats
+from . import apilink, chats, uistate
 from .api import protocol
 from .api.protocol import RequestRefused
 from .models import SessionItem
@@ -204,6 +204,9 @@ class RemoteStore(GObject.Object):
         # (App.keep_open_tabs): kept while their sessions run here, dropped
         # when a table exit names one, cleared with the rest on a reset.
         self.kept_open_tabs: list[str] = []
+        # What this device lends each agent pty (client reach): pty id ->
+        # "exec" or "net" (`set_lent`).
+        self._lent: dict[int, str] = {}
         link.on("item", self._on_item)
         link.on("pty", self._on_pty)
         link.on("pty-exited", self._on_pty_exited)
@@ -237,6 +240,7 @@ class RemoteStore(GObject.Object):
         self._agent_ptys.clear()
         for session_id in gone:
             self._sync_running(session_id)
+        self._sync_lent()
 
     # -- events ---------------------------------------------------------------------
 
@@ -331,6 +335,7 @@ class RemoteStore(GObject.Object):
         if order_changed:
             self.model.splice(0, self.model.get_n_items(), items)
         self.applied = True
+        self._sync_lent()
         self.emit("refreshed", order_changed)
 
     def _on_pty(self, event: dict) -> None:
@@ -346,6 +351,7 @@ class RemoteStore(GObject.Object):
         if old is not None and old.get("session") and old["session"] != session_id:
             self._sync_running(old["session"])
         self._sync_running(session_id or "")
+        self._sync_lent()
 
     def _on_pty_exited(self, event: dict) -> None:
         """An agent pty's child exited: its row leaves the table (the
@@ -365,6 +371,7 @@ class RemoteStore(GObject.Object):
                 if fields is not None:
                     fields["running"] = False
             self._sync_running(session_id)
+            self._sync_lent()
 
     def _sync_running(self, session_id: str) -> None:
         """Put a row's `running` in line with what the service said of it
@@ -512,6 +519,40 @@ class RemoteStore(GObject.Object):
             for pty, row in self._agent_ptys.items()
             if not row.get("session")
         }
+
+    # -- what this device lends them (client reach) -----------------------------------
+
+    def set_lent(self, words: Mapping[int, str]) -> None:
+        """What this device lends each agent pty now, whole
+        (`ReachClient.lent`, set by the app): each row's `lent` follows, here
+        and as the pty table and the rows move."""
+        self._lent = dict(words)
+        self._sync_lent()
+
+    def _sync_lent(self) -> None:
+        for session_id, item in self._items.items():
+            word = self.lent_word(session_id)
+            if item.lent != word:
+                item.lent = word
+
+    def lent_ptys(self, row_id: str) -> list[int]:
+        """The agent ptys behind a row that this device lends something: a
+        session's, or one its forward chain continued under; ``pty:<id>``
+        (a session with no id yet) is that pty."""
+        if not self._lent:
+            return []
+        pty = uistate.open_tab_pty(row_id)
+        if pty is not None:
+            return [pty] if pty in self._lent else []
+        chain = {row_id, *self.state.forward_chain(row_id)}
+        return [
+            pty for pty in sorted(self._lent) if self._agent_ptys.get(pty, {}).get("session") in chain
+        ]
+
+    def lent_word(self, row_id: str) -> str:
+        """What a row's session is lent: "exec", "net" or ""."""
+        words = {self._lent[pty] for pty in self.lent_ptys(row_id)}
+        return "exec" if "exec" in words else "net" if words else ""
 
     # -- lookups ----------------------------------------------------------------------
 

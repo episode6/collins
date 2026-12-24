@@ -121,6 +121,7 @@ class MenuEntry:
     target: str = ""
     marker: str = ""
     separator: bool = False
+    enabled: bool = True  # False for a line that only says something
 
 
 @dataclass(frozen=True)
@@ -303,12 +304,15 @@ def _numbered(entries: list[MenuEntry]) -> list[MenuEntry]:
             target=entry.target,
             marker=entry.marker,
             separator=entry.separator,
+            enabled=entry.enabled,
         )
         for index, entry in enumerate(kept, start=1)
     ]
 
 
-def menu_entries(sessions: list[TraySession], hidden_windows: bool = False) -> list[MenuEntry]:
+def menu_entries(
+    sessions: list[TraySession], hidden_windows: bool = False, lent: int = 0
+) -> list[MenuEntry]:
     """The whole menu, top to bottom.
 
     Kept flat on purpose: a submenu in a tray menu is a usability tax, and
@@ -318,14 +322,25 @@ def menu_entries(sessions: list[TraySession], hidden_windows: bool = False) -> l
     the window comes to this menu to get it back, and "(Hidden)" is the
     confirmation that Collins went to the panel rather than away; with
     everything on screen the row is a plain raise and keeps its plain name.
+
+    `lent` is how many sessions have access to this computer (client reach):
+    one line under the first says so while there are any, and does nothing. It
+    is what still says it with every window closed to the panel.
     """
     entries = [
         MenuEntry(
             label=_("Show Collins (Hidden)") if hidden_windows else _("Show Collins"),
             action=ACTION_SHOW,
         ),
-        MenuEntry(separator=True),
     ]
+    if lent > 0:
+        entries.append(
+            MenuEntry(
+                label=_count_phrase(lent, "Client access: 1 session", "Client access: {n} sessions"),
+                enabled=False,
+            )
+        )
+    entries.append(MenuEntry(separator=True))
     for session in session_rows(sessions):
         entries.append(
             MenuEntry(
@@ -351,6 +366,7 @@ def tray_view(
     unread: int = 0,
     name: str = APP_NAME,
     hidden_windows: bool = False,
+    lent: int = 0,
 ) -> TrayView:
     """Everything the item exports, from the sessions (the open tabs and
     those running with none, each once) and the notification center's count.
@@ -373,17 +389,21 @@ def tray_view(
     two things a count can't say: the first menu row names the hidden state,
     and the item stays Active while the icon is the only way back (see
     status_for).
+
+    `lent` is how many sessions have access to this computer, for the menu's
+    line about it; the item stays Active for one that is in no list (an
+    archived session that still runs).
     """
     placeholders = max(placeholders, 0)
     unread = max(unread, 0)
     open_count = len(sessions) + placeholders
     working = sum(1 for session in sessions if session.busy)
     return TrayView(
-        status=status_for(open_count, unread, hidden_windows),
+        status=status_for(max(open_count, lent), unread, hidden_windows),
         badge=badge_text(unread),
         artwork=artwork_for(working, unread),
         tooltip=tooltip_for(open_count, working, unread, name=name),
-        menu=menu_entries(sessions, hidden_windows),
+        menu=menu_entries(sessions, hidden_windows, lent),
         sessions=open_count,
         working=working,
         unread=unread,

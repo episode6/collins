@@ -2227,6 +2227,7 @@ class App(Adw.Application):
             self.notification_center.unread_count(),
             name=self._tray_name(),
             hidden_windows=hidden_windows,
+            lent=len(self.reach_client.lent()) if self.reach_client is not None else 0,
         )
 
     def refresh_status_icon(self) -> None:
@@ -2710,6 +2711,15 @@ class App(Adw.Application):
         # The PR hub too is mirrored (remoteprs): the service keeps it, gh runs
         # there, and the same subscribe fills the copy.
         self.store = RemoteStore(link, self.state, pr_store=RemotePrStore(link))
+        # What is lent outlives the tab, so it is followed here and not by a
+        # tab: each change (on whatever thread) lands on the rows, the status
+        # icon and the chips; a session a lent one started is lent the same;
+        # and a pty that ends with no tab here takes its record with it.
+        self.reach_client.on_change(
+            lambda _pty: GLib.idle_add(self._sync_lent, priority=GLib.PRIORITY_DEFAULT)
+        )
+        link.on("reach", self.reach_client.child_started)
+        link.on("pty-exited", self._on_lent_pty_exited)
         # The PR pages owed to sessions with no tab, until they are opened.
         self.owed_pr_pages = OwedPrPages()
         self.store.pr_store.connect("pr-attached", self._note_owed_pr_page)
@@ -2746,6 +2756,31 @@ class App(Adw.Application):
         # The history is in: a row that arrives from here on is news.
         self.notification_center.resynced()
         self._refresh_service_status()
+
+    def _sync_lent(self) -> bool:
+        """What this device lends some session moved (client reach)."""
+        self.store.set_lent(self.reach_client.lent())
+        for window in self.get_windows():
+            if isinstance(window, MainWindow):
+                window.sync_lent()
+        self.refresh_status_icon()
+        return GLib.SOURCE_REMOVE
+
+    def _on_lent_pty_exited(self, event: dict) -> None:
+        """An agent pty is over, shown in a tab here or not: so is what it
+        was lent. A table row that leaves with no status may be only the CLI
+        gone from a shell that lives on (`ServiceCore.cli_changed`), or an
+        exit whose status nobody knows: the service is asked which."""
+        pty = event["pty"]
+        if event.get("status") is not None:
+            self.reach_client.forget(pty)
+        elif self.reach_client.has(pty):
+
+            def refused(refusal: RequestRefused) -> None:
+                if refusal.msgid.startswith(protocol.PTY_GONE_MSGID):
+                    self.reach_client.forget(pty)
+
+            self._service_link.send({"t": "pty.info", "pty": pty}, on_refused=refused)
 
     def _note_owed_pr_page(self, _hub, session_id: str, url: str) -> None:
         """A pull request joined a session: with a tab here the tab opens its

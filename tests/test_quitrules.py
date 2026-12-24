@@ -59,7 +59,7 @@ def test_a_tab_with_no_pty_or_mid_close_is_nothing_to_the_quit():
 def switched(**facts):
     base = {
         "terminal": True, "settling": False, "new_chat": False, "has_pty": True,
-        "cli_exited": False, "editor_dirty": False, "panel_busy": False, "lending": False,
+        "cli_exited": False, "editor_dirty": False, "panel_busy": False,
         "unsent": False, "untouched": False,
     }
     return switch_fate(**{**base, **facts})
@@ -89,19 +89,25 @@ def test_a_switch_ends_a_new_session_nobody_touched():
     """Left running it is a CLI at an empty box and a "New session" row for
     every one opened and left; what the tab holds still keeps it."""
     assert switched(untouched=True) == CLOSE
-    for held in ("editor_dirty", "panel_busy", "lending", "unsent", "settling"):
+    for held in ("editor_dirty", "panel_busy", "unsent", "settling"):
         assert switched(untouched=True, **{held: True}) == KEEP
 
 
 def test_what_only_the_tab_holds_keeps_a_running_session_open():
     assert switched(editor_dirty=True) == KEEP
     assert switched(panel_busy=True) == KEEP
-    assert switched(lending=True) == KEEP
     assert switched(unsent=True) == KEEP
 
 
+def test_what_a_session_is_lent_is_no_reason_to_keep_its_tab():
+    """Client access outlives the tab, so the rule does not even ask."""
+    import inspect
+
+    assert "lending" not in inspect.signature(switch_fate).parameters
+
+
 def test_it_keeps_a_new_chat_and_an_ended_session_too():
-    for held in ("editor_dirty", "panel_busy", "lending", "unsent"):
+    for held in ("editor_dirty", "panel_busy", "unsent"):
         assert switched(new_chat=True, has_pty=False, **{held: True}) == KEEP
         assert switched(cli_exited=True, **{held: True}) == KEEP
 
@@ -188,6 +194,21 @@ def test_the_bodys_optional_sentences():
     assert body.index("Without a status icon") < body.index("status icon leaves")
     base = quit_body(other_windows=False, panel_busy=False, tray_present=True, first_notice=False)
     assert "Without a status icon" not in base and "leaves with the window" not in base
+
+
+def test_the_body_says_what_access_a_quit_ends():
+    from collins.quitrules import quit_body
+
+    facts = {"panel_busy": False, "tray_present": True, "first_notice": False}
+    quiet = quit_body(other_windows=False, **facts)
+    assert "access" not in quiet and quit_body(other_windows=False, lent=0, **facts) == quiet
+    one = quit_body(other_windows=False, lent=1, **facts)
+    assert "Quitting ends the access 1 session has to this computer." in one
+    many = quit_body(other_windows=False, lent=3, **facts)
+    assert "Quitting ends the access 3 sessions have to this computer." in many
+    assert many.index("Quitting ends") < many.index("Keep Running hides")
+    # With other windows open Collins goes on, and so does the access.
+    assert "access" not in quit_body(other_windows=True, lent=3, **facts)
 
 
 def test_mismatch_over_a_forward_never_offers_restart():

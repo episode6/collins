@@ -464,6 +464,43 @@ def test_a_fresh_spawn_is_an_unresolved_running_pty(world, tmp_path, monkeypatch
     assert _pump(8, lambda: remote.unresolved_ptys() == {})
 
 
+def test_what_is_lent_follows_the_pty_table_to_its_row(world):
+    """`set_lent` speaks of ptys and a row of sessions: the mark comes when
+    the pty is known to be the session's, whichever is told first, and goes
+    with either."""
+    _store, remote, state, ids, link = world
+    item, other = remote.get_item(ids["alpha1"]), remote.get_item(ids["alpha2"])
+    table = {"t": "pty", "pty": 41, "kind": "agent", "cwd": "/w", "table": True}
+    remote.set_lent({41: "exec", 42: "net"})
+    assert item.lent == other.lent == ""
+    link.dispatch(table)  # a session with no id yet: its running row is `pty:41`
+    assert remote.lent_word("pty:41") == "exec" and remote.lent_ptys("pty:41") == [41]
+    assert remote.lent_word("pty:43") == "" and item.lent == ""
+    link.dispatch({**table, "session": ids["alpha1"]})
+    assert (item.lent, other.lent) == ("exec", "")
+    assert remote.lent_ptys(ids["alpha1"]) == [41]
+    link.dispatch({**table, "pty": 42, "session": ids["alpha2"]})
+    assert other.lent == "net"
+    remote.set_lent({41: "net"})
+    assert (item.lent, other.lent) == ("net", "")
+    remote.set_lent({41: "exec"})
+    link.dispatch({"t": "pty-exited", "pty": 41, "status": 0, "table": True})
+    assert item.lent == "" and remote.lent_ptys(ids["alpha1"]) == []
+    link.dispatch({**table, "session": ids["alpha1"]})
+    assert item.lent == "exec"
+    remote.reset()  # the link went, and the table with it
+    assert item.lent == ""
+
+
+def test_what_a_continued_session_is_lent_shows_on_the_row_that_stands_for_it(world):
+    _store, remote, state, ids, link = world
+    new = ids["alpha2"]
+    state.forward_chain = lambda sid: [sid, new] if sid == ids["alpha1"] else [sid]
+    link.dispatch({"t": "pty", "pty": 41, "kind": "agent", "cwd": "/w", "table": True, "session": new})
+    remote.set_lent({41: "exec"})
+    assert remote.lent_ptys(ids["alpha1"]) == [41] and remote.get_item(ids["alpha1"]).lent == "exec"
+
+
 def test_the_running_field_alone_marks_the_row(world):
     """An `item` event's `running`, with no row of the pty table to go by
     (the order the service's two words may land in)."""

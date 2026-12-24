@@ -43,6 +43,8 @@ from . import (
     openwithrows,
     pkgrepos,
     prmenu,
+    reachchip,
+    reachstatus,
     remoteicons,
     remoteprs,
     sandboxstatus,
@@ -90,6 +92,7 @@ log = logging.getLogger(__name__)
 _GHOSTTY = shutil.which("ghostty")
 _ELLIPSIZE_END = 3  # Pango.EllipsizeMode.END
 _ELLIPSIZE_START = 1  # Pango.EllipsizeMode.START
+_LENT_ICON_PX = 12  # the client access mark's, the size it has in the footer
 
 # Row treatment per session status: every running session wears one class (see
 # row.session-child.running in app.py), read or unread, in a tab or with none
@@ -483,6 +486,34 @@ def _arrive_by_slide(row: Gtk.ListBoxRow, body: Gtk.Widget) -> None:
     GLib.idle_add(start)
 
 
+class LentMark(Gtk.Image):
+    """A row's word that this device lends its session something (client
+    reach): the footer chip's icon, in the chip's colours. It is what says so
+    while no tab shows the session, so it stands for as long as access does."""
+
+    def __init__(self, tooltip: Callable[[], str]) -> None:
+        super().__init__(icon_name=reachchip.ICON, visible=False, valign=Gtk.Align.CENTER)
+        self.set_pixel_size(_LENT_ICON_PX)
+        self.set_margin_start(4)
+        self.set_has_tooltip(True)
+        self.connect("query-tooltip", self._on_query_tooltip, tooltip)
+
+    def show_word(self, word: str) -> None:
+        """*word* is `SessionItem.lent`: "exec", "net" or ""."""
+        for name, css in reachstatus.LENT_CLASSES.items():
+            if name == word:
+                self.add_css_class(css)
+            else:
+                self.remove_css_class(css)
+        self.set_visible(bool(word))
+
+    @staticmethod
+    def _on_query_tooltip(_image, _x, _y, _keyboard, tooltip: Gtk.Tooltip, words) -> bool:
+        text = words()
+        tooltip.set_text(text)
+        return bool(text)
+
+
 class PlaceholderRow(Gtk.ListBoxRow):
     """Transient stand-in for a just-opened tab whose session id is still
     unknown (no transcript on disk yet). Swapped for a real SessionRow once
@@ -557,6 +588,17 @@ class PlaceholderRow(Gtk.ListBoxRow):
         box.append(title)
         if draft and label:
             self.set_tooltip_text(label)
+        # A session running with no id yet can be lent something too, one a
+        # lent session started above all: marked, and stoppable, here.
+        self.lent_mark = LentMark(lambda: sidebar.lent_tooltip(placeholder_id))
+        box.append(self.lent_mark)
+        if running:
+            self.lent_mark.show_word(sidebar.store.lent_word(placeholder_id))
+            right_click = Gtk.GestureClick(button=3)
+            right_click.connect(
+                "pressed", lambda _g, _n, x, y: sidebar.show_running_pty_menu(self, x, y)
+            )
+            self.add_controller(right_click)
 
         # There is no session to archive yet, so the slot the archive button
         # occupies closes the tab instead (through the usual busy-tab
@@ -743,6 +785,9 @@ class SessionRow(Gtk.ListBoxRow):
         top.append(name_label)
         self._name_label = name_label
 
+        self._lent_mark = LentMark(lambda: sidebar.lent_tooltip(item.session_id))
+        top.append(self._lent_mark)
+
         time_label = Gtk.Label(valign=Gtk.Align.CENTER)
         time_label.set_margin_start(8)  # keep the timestamp off a long title
         time_label.add_css_class("dim-label")
@@ -890,6 +935,8 @@ class SessionRow(Gtk.ListBoxRow):
         self._busy_handler = item.connect("notify::busy", self._on_busy_changed)
         self._running_handler = item.connect("notify::running", self._on_status_changed)
         self._unread_handler = item.connect("notify::unread", self._on_unread_changed)
+        self._lent_handler = item.connect("notify::lent", self._on_lent_changed)
+        self._on_lent_changed(item, None)
         self._on_status_changed(item, None)
         self._on_state_changed(item, None)
         self._on_busy_changed(item, None)
@@ -1146,6 +1193,9 @@ class SessionRow(Gtk.ListBoxRow):
         if self._unread_handler is not None:
             self.item.disconnect(self._unread_handler)
             self._unread_handler = None
+        if self._lent_handler is not None:
+            self.item.disconnect(self._lent_handler)
+            self._lent_handler = None
         if self._syncing_handler is not None:
             self.item.disconnect(self._syncing_handler)
             self._syncing_handler = None
@@ -1287,6 +1337,9 @@ class SessionRow(Gtk.ListBoxRow):
             self.add_css_class(_INTERRUPTED_CSS)
         else:
             self.remove_css_class(_INTERRUPTED_CSS)
+
+    def _on_lent_changed(self, item: SessionItem, _pspec) -> None:
+        self._lent_mark.show_word(item.lent)
 
     def _on_right_click(self, _gesture, _n_press: int, x: float, y: float) -> None:
         """The session's menu — unless the click was on the PR mark, which
@@ -1466,6 +1519,8 @@ class SessionSidebar(Gtk.Box):
         # whether a fresh session the service runs with no id yet gets a
         # running "New session" row (§3.21). Replaced by the window.
         self.pty_shown: Callable[[int], bool] = lambda _pty: False
+        # What a row's client access mark says, by row id (set by the window).
+        self.lent_tooltip: Callable[[str], str] = lambda _row_id: ""
         # The running rows of the last rebuild: "pty:<id>" -> cwd.
         self._running_ptys: dict[str, str] = {}
         self._listed_drafts: dict[str, str] = {}  # the kept drafts the rows were built from, as they read
@@ -2545,6 +2600,14 @@ class SessionSidebar(Gtk.Box):
             self._rebuild_rows()
             self._invalidate()
 
+    def sync_lent(self) -> None:
+        """What this device lends moved: the running "New session" rows say
+        so by hand (a session's row hears its item)."""
+        for pid in self._running_ptys:
+            row = self._placeholder_rows.get(pid)
+            if row is not None:
+                row.lent_mark.show_word(self.store.lent_word(pid))
+
     def refresh_drafts(self) -> None:
         """The kept new-chat drafts changed (one written, relabelled, sent
         or discarded): rebuild, so the rows say what the state says."""
@@ -2845,6 +2908,9 @@ class SessionSidebar(Gtk.Box):
             # over to a fresh one instead — the agent keeps running, its
             # terminal is only reparented.
             open_section.append_item(item(_("Move to new window"), "move-session-new-window"))
+        # What this device lends it, taken back from here with no tab open.
+        if row.item.lent:
+            open_section.append_item(item(_("Stop Client Access"), "stop-client-access"))
         # The local extras (§3.12): Ghostty, the "Open In…" apps and the
         # file manager's Reveal run on this device, on the service's paths.
         # A window that is not on the service's machine (`apilink.is_local`,
@@ -2956,6 +3022,20 @@ class SessionSidebar(Gtk.Box):
         menu.append_section(None, edit_section)
         menu.append_section(None, danger_section)
         self._popup_menu(menu, row, x, y, rows)
+
+    def show_running_pty_menu(self, row: PlaceholderRow, x: float, y: float) -> None:
+        """A running session with no id yet has one thing to offer: the end
+        of what this device lends it."""
+        if not self.store.lent_word(row.placeholder_id):
+            return
+        x, y = self._from_row(row, x, y)
+        stop = Gio.MenuItem.new(_("Stop Client Access"), None)
+        stop.set_action_and_target_value(
+            "win.stop-client-access", GLib.Variant("s", row.placeholder_id)
+        )
+        menu = Gio.Menu()
+        menu.append_item(stop)
+        self._popup_menu(menu, row, x, y)
 
     def show_group_menu(self, row: GroupHeaderRow, x: float, y: float) -> None:
         x, y = self._from_row(row, x, y)
@@ -3234,7 +3314,7 @@ class SessionSidebar(Gtk.Box):
     def _popup_menu(
         self,
         menu: Gio.Menu,
-        row: SessionRow | GroupHeaderRow,
+        row: SessionRow | PlaceholderRow | GroupHeaderRow,
         x: float,
         y: float,
         custom_rows: list[Gtk.Widget] | None = None,
@@ -3251,13 +3331,17 @@ class SessionSidebar(Gtk.Box):
         popover.connect("closed", self._on_row_menu_closed)
         contextmenu.popup_at(popover, self, x, y)
 
-    def _menu_subject(self, row: SessionRow | GroupHeaderRow) -> tuple:
+    def _menu_subject(self, row: SessionRow | PlaceholderRow | GroupHeaderRow) -> tuple:
         """What *row*'s menu is about: which kind of row, its key, and the
-        states the menu's toggles were worded for (archived, favorite)."""
+        states the menu's toggles were worded for (archived, favorite), or for
+        a session with no id yet whether it is lent anything, which is all its
+        menu is about."""
         state = self.store.state
         if isinstance(row, GroupHeaderRow):
             kind, name = row.group_key
             return ("group", row.group_key, kind == "proj" and state.is_project_archived(name))
+        if isinstance(row, PlaceholderRow):
+            return ("placeholder", row.placeholder_id, bool(self.store.lent_word(row.placeholder_id)))
         session_id = row.item.session_id
         return ("session", session_id, state.is_archived(session_id), state.is_favorite(session_id))
 
@@ -3271,7 +3355,7 @@ class SessionSidebar(Gtk.Box):
         if self._row_menu is None:
             return
         popover, subject = self._row_menu
-        rows = self._header_rows if subject[0] == "group" else self._rows
+        rows = {"group": self._header_rows, "placeholder": self._placeholder_rows}.get(subject[0], self._rows)
         row = rows.get(subject[1])
         if row is not None and self._menu_subject(row) == subject:
             return

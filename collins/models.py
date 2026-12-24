@@ -65,6 +65,11 @@ class SessionItem(GObject.Object):
     # drawn as one with a tab is, the pole while busy — and opening it attaches to the
     # pty instead of resuming the session in a second one.
     running = GObject.Property(type=bool, default=False)
+    # What this device lends the row's session (client reach): "exec" when it
+    # may run commands here, "net" for this device's network alone, "" for
+    # nothing. This device's own word and never an `item` field: the app sets
+    # it off `ReachClient.lent` (RemoteStore.set_lent).
+    lent = GObject.Property(type=str, default="")
 
     def __init__(self, session: Session) -> None:
         super().__init__()
