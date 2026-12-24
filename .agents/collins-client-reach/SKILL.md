@@ -7,12 +7,13 @@ description: >-
   the service (service/reach.py), the reach socket a session's programs ask on
   (service/reachserver.py, reach.sock), collins-client and the environment it
   is found through (reachexec.py, reach-bin, COLLINS_REACH_SOCKET), the
-  window's end that starts and ends the commands (reachclient.py), the guard
+  window's end that starts and ends the commands and dials the connections
+  (reachclient.py), which networks it lends (reachroutes.py), the guard
   process for a window that dies (reachguard.py), the footer's Client access
   chip (reachchip.py, reachstatus.py), the reach channel, offers, streams,
   windows and credit. Use when changing any of those modules, adding a
   view.attach or view.detach to the tab, a refusal reason or a way for a
-  command to end, building PR-R2b, PR-R3 or PR-R4b on top, or debugging
+  stream to end, building PR-R3 or PR-R4b on top, or debugging
   "collins-client: not in a Collins session", "the Collins window has not
   allowed commands", a chip that is missing or a command that outlived its
   window.
@@ -22,7 +23,8 @@ description: >-
 
 A session runs where the service is. **Client reach** lets the client that
 shows it lend it something of its own machine: commands run there (built), or
-its network (not built). The design and its rulings are
+its network (the two ends of a stream are built, nothing switches it on). The
+design and its rulings are
 `~/specs/collins/client-reach.md`; the contract is `docs/api/sessions.md`,
 *Client reach*, whose rules 1 to 12 the spec calls R1 to R12. The page is MIT
 and is what another client or server is written from, so a change of behaviour
@@ -45,7 +47,8 @@ each way as counts).
 
 ## What exists, and what does not (the interval)
 
-Commands are whole. The network half is a set of constants until its PRs:
+Commands are whole. The network half is two ends with nothing between them and
+nobody to switch it on, until its PRs:
 
 | Surface | Now | Changes in |
 | --- | --- | --- |
@@ -53,7 +56,9 @@ Commands are whole. The network half is a set of constants until its PRs:
 | `service.status`'s `reach` | `core.REACH_UNAVAILABLE`. It speaks of the network alone: never read from it whether commands are served | PR-R3 |
 | the `reach` event | `ready: false`, `reason` `off` or `unavailable` | PR-R3 |
 | `reach.restart` | refused | PR-R3 |
-| a `tcp` stream | the relay has it, and only the debug API asks for one; the window refuses every one (no routes, no code that dials) | PR-R2b, PR-R3 |
+| a `tcp` stream | the relay has it, and only the debug API asks for one; the window dials it, for a pty whose network is on, which only a test can say (`set_session(net=True)`) | PR-R3, PR-R4b |
+| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none. A change re-offers nothing: a live session keeps the routes of its last offer | PR-R4b |
+| `reach_net` (`AppState.set_reach_net`) | a record in `ui-state.json` nobody writes or reads; its entries keep keys this version does not know | PR-R4b |
 | `reach.sock` | the one op `exec`; `tcp` and `forwarder` get `error` like any unknown op | PR-R3 |
 | the chip | the Commands box alone | PR-R4b |
 | Preferences' *Client network for new sessions* | insensitive, with the service's words under it | PR-R3 |
@@ -227,7 +232,8 @@ its whole life. It is the trust boundary.
   closes would be asked in a loop. The stamp behind it is set only while
   `link.reach_open` is true, under `_lock`, since a close can land before
   `open_reach` has returned.
-- It logs a command's `argv[0]`, never a payload or another argument.
+- It logs a command's `argv[0]` and a connection's address, never a payload or
+  another argument.
 
 **A command's life.** It starts in `_spawn` and nowhere else, called by
 `_run_command` alone: the grant is read in `_opened`, again after the guard is
@@ -245,6 +251,39 @@ zombie.
 the `SIGKILL` behind it, always) and is reaped by `_reap_locked`. That is the
 only reap, and it tells the guard first. A stray `popen.poll()`, or a `Popen`
 let go, reaps early and frees the number.
+
+**A connection's life.** `_dial` is the one place that connects, on the reactor.
+What it dials is the address `_may_dial` parsed, written out again, never the
+event's text, inside the routes of the pty's **last offer** (`record.routes`,
+set in `_offer` just before the offer goes out, emptied the moment the network
+goes off).
+
+- **The check and the dial cannot be split by another thread.** The
+  `_Connection` is in `_connections` before `_may_dial` is asked the last time,
+  and `connect_ex` runs under `_commands_lock` unless it was cut. So a
+  `set_session(net=False)` either is seen by the check or finds the entry, and
+  when it has returned nothing leaves this device. Keep that order.
+- **Every end from outside goes through `_hang_up(pty, kinds)`**, which cuts the
+  connections of `net` (`shutdown`, on the asking thread) as it hangs up the
+  commands of `exec`: the switch, the lender's cascade, `forget`, the link, the
+  channel. **Only the reactor closes a socket** (`_drop`): a number closed on
+  another thread could be another file's by the time the selector looks at it.
+- **A clean close by the service is not the end of the bytes** (R8). `reach.close`
+  with `eof` moves the stream to `_flushing`: its number is free on the wire, so
+  no credit, frame or close may be sent for it, and its socket closes once what
+  is held is written, or after `FLUSH_S` without progress. An end from outside
+  cuts that short too, so the flush and `link_lost` never both close it.
+- Nothing is watched for a socket that waits on the service alone. One whose far
+  end hung up reads ready for ever.
+- `ip` runs on the reactor, twice, 2 s each at worst, for each offer of the
+  network and never for one of commands alone.
+
+**`reachroutes.py`** keeps a route only if it is private, with no gateway, over
+a device that is up, reads `ether` and has no `info_kind` (every software device
+says one). It errs toward nothing: a VPN's route lent back would send the
+service's neighbours' traffic through this device. `parse_routes` is
+`service.reach.clean_routes` by another name, held equal by a test. A list the
+person typed never falls back to the detection, not even one with nothing usable.
 
 ## The guard (`reachguard.py`)
 
@@ -349,7 +388,8 @@ The footer's **Client access** chip decides nothing.
 | its wiring in the core, and a real program under a session's pty | `tests/test_reach_core.py` (`ASKER`) |
 | the socket's end, on socketpairs | `tests/test_reachserver.py` |
 | the helper | `tests/test_reachexec.py` |
-| the window's end: a fake link and real processes; `Live`, a real service | `tests/test_reach_client.py` |
+| the window's end: a fake link, real processes and sockets; `Live`, a real service | `tests/test_reach_client.py` (`Lan` maps the lent subnet to 127.0.0.1, which no offer may name) |
+| which networks are lent, on canned `ip` output | `tests/test_reach_routes.py` |
 | the guard against real deaths | `tests/test_reach_guard.py`, driving `tests/reach_window.py` |
 | the chip's words / the chip | `tests/test_reachstatus.py` / `scripts/check_reach_chip.py` |
 | the whole road, a real box included | `scripts/check_reach_exec.py` |

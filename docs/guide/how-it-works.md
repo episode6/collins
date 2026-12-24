@@ -432,6 +432,8 @@ collins/
 ├── state.py          # app-side persistence
 ├── terminal.py       # VTE terminal tab + its panels' wiring
 ├── reachchip.py      # the footer's Client access chip: what this device lends a session
+├── reachclient.py    # what a session is lent: the commands run here, the connections dialled here
+├── reachroutes.py    # which networks this device lends: the person's list, or the ones it is on
 ├── composer.py       # the prompt composer text box
 ├── newchat.py        # the new-chat screen's state: drafts, picks, launch
 ├── newchatview.py    # the new-chat screen itself
