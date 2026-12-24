@@ -2113,6 +2113,8 @@ class Session:
             # whatever else appears in the folder is another's, however long
             # this one waits.
             path = self._minted_transcript() or self._minted_successor()
+            if path is not None and self._adopted and self._held_elsewhere(path):
+                path = None  # the id was read out of state.json, not made here
             if path is None:
                 self._minted_wait()
                 return self._resolver_wait()

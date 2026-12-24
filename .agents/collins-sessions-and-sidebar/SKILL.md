@@ -408,7 +408,9 @@ rows of the pty table the subscription carries (`pty` events with
 `pty-exited` with `table: true`; `api.client` routes a table event to the
 mirrors only, never to a view). `RemoteStore` keeps the table
 (`agent_ptys`, `pty_for(session)` through the forward chain,
-`unresolved_ptys`, `pty_running`) and emits `running-changed`. A fork's
+`unresolved_ptys`, `pty_running`) and emits `running-changed`. A pty whose
+session is not bound yet has no session in it: the id its CLI was launched with
+is in the service's own row alone (`minted` in `state.json`). A fork's
 pty names the forked id once a sandboxed fork's resolver found it, else
 nothing (`ServiceCore.agent_pty_sessions`), and a fork's spawn is never
 refused for its origin's pty, nor the origin's for a fork's. Only a pty
@@ -701,8 +703,9 @@ dialog opens no folder and runs no `which` of this device's).
 - A fresh session is launched with an id Collins minted (`claude
   --session-id`) and binds the transcript of that name alone (or the one a
   `/clear` before its first prompt began, which names it), so two in one cwd
-  don't race. With a CLI without the flag, a `--continue`, a sandboxed fork or an
-  adopted session the folder decides: two unresolved tabs in one cwd that were
+  don't race, nor after a service restart, which finds that id in the pty's row.
+  With a CLI without the flag, a `--continue` or a sandboxed fork the folder
+  decides: two unresolved tabs in one cwd that were
   both sent something race for the same new transcript (one sent nothing claims
   none); serialize spawn→inject→resolve per project root (the `start_session`
   tool does, on the service: `startsession.SessionStarter._chains`).

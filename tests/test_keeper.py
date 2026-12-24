@@ -648,6 +648,78 @@ def test_a_service_restart_keeps_the_shell_and_the_next_service_adopts_it(tmp_pa
         _shutil.rmtree(live.runtime, ignore_errors=True)
 
 
+def test_two_unbound_sessions_in_one_folder_keep_their_ids_through_two_restarts(tmp_path):
+    """Two new sessions of one folder, neither sent anything yet, through a
+    restart of the service and another: each row says all along which id its
+    CLI was launched with, and each session gets its own transcript, the
+    second to start being the first to be prompted."""
+    import shutil as _shutil
+
+    from liveservice import LiveService
+
+    from collins.api.client import SocketLink
+
+    live = LiveService(tmp_path, app_id="com.example.KeeperIds", keeper=True)
+    live.env["SHELL"] = "/bin/sh"
+    tools, cwd = tmp_path / "bin", tmp_path / "work"
+    tools.mkdir()
+    cwd.mkdir()
+    folder = tmp_path / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
+    folder.mkdir()
+    (tools / "claude").write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = agents ] && { echo "[]"; exit 0; }\n'
+        '[ "$1" = --help ] && { echo "  --session-id <uuid>"; exit 0; }\n'
+        'for word; do [ "$last" = --session-id ] && sid=$word; last=$word; done\n'
+        f'echo "$sid" >> "{tmp_path}/up"\n'
+        f'read line; echo "{{}}" > "{folder}/$sid.jsonl"\n'
+        "sleep 300\n"
+    )
+    (tools / "claude").chmod(0o755)
+    live.env["PATH"] = f"{tools}:{live.env['PATH']}"
+
+    def row(pty: int) -> dict:
+        return live.state()["ptys"][live.app_id][str(pty)]
+
+    def up() -> list[str]:
+        return (tmp_path / "up").read_text().split() if (tmp_path / "up").exists() else []
+
+    link, children = None, []
+    try:
+        live.start()
+        link = SocketLink(live.socket, app_id=live.app_id, device="a")
+        link.connect()
+        client = link.pty_client(lambda *a: None, lambda e: None)
+        spawn = {"t": "spawn", "kind": "agent", "cwd": str(cwd), "cols": 80, "rows": 24}
+        ptys = [client.request(spawn)["pty"] for _ in range(2)]
+        children = [row(pty)["pid"] for pty in ptys]
+        ids = [row(pty)["minted"] for pty in ptys]
+        pump(lambda: sorted(up()) == sorted(ids), timeout=10, what="both CLIs")
+        for _ in range(2):
+            link.shutdown()
+            assert live.stop(signal.SIGTERM) == 0
+            live.proc = None
+            live.start()
+            assert [row(pty).get("minted") for pty in ptys] == ids
+            assert [row(pty)["pid"] for pty in ptys] == children
+            link = SocketLink(live.socket, app_id=live.app_id, device="a")
+            link.connect()
+        client = link.pty_client(lambda *a: None, lambda e: None)
+        for pty, sid in reversed(list(zip(ptys, ids, strict=True))):
+            client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+            link.send_input(pty, b"hello\r")
+            pump(lambda pty=pty: "session" in row(pty), timeout=10, what="the bind")
+            assert row(pty)["session"] == sid
+        assert all("minted" not in row(pty) for pty in ptys)
+    finally:
+        if link is not None:
+            link.shutdown()
+        live.close()
+        for child in children:
+            kill_child(child)
+        _shutil.rmtree(live.runtime, ignore_errors=True)
+
+
 def test_a_session_adopted_with_no_client_keeps_and_grows_its_saved_prs(tmp_path):
     """The one-session-tab spec, §3.6, across a real restart: a session's
     saved PRs (one its transcript never names) are restored to the adopted

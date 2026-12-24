@@ -257,8 +257,9 @@ downloads of each version, see the
   began in its place. The launch line in the shell's history now carries that
   one-off ID, so it cannot be run a second time once its session has a
   conversation. A new session in which another conversation is picked with
-  `/resume` before anything is sent gets no row of its own, as before. (A Claude
-  Code too old for `--session-id` works as before.)
+  `/resume` before anything is sent gets no row of its own, as before. One caught
+  by a restart of the service before its first reply keeps its own conversation
+  too. (A Claude Code too old for `--session-id` works as before.)
 
 - **A new session first prompted from a phone is not ended as unused.**
   Switching to another session in the moment before one prompted through

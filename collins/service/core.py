@@ -653,9 +653,10 @@ class ServiceCore:
 
     def adopt_session(self, pty: ptyserver.Pty) -> hosting.SessionRecord:
         """The `SessionRecord` of an adopted agent pty: built from the row
-        (its session id, cwd, options, box and plan) with nothing typed,
-        the transcript found by the id and tailed, and registered as a running
-        session when its CLI owns the terminal."""
+        (its session id, or the one it was launched with, cwd, options, box
+        and plan) with nothing typed, the transcript found by the id and
+        tailed, and registered as a running session when its CLI owns the
+        terminal."""
         provider = providers.get_provider("claude")
         options = providers.options_from_record(pty.options)
         transcript = self._transcript_for(provider, pty.session, pty.cwd)
@@ -681,11 +682,18 @@ class ServiceCore:
         record.session.set_transcript_path(transcript)
         if not pty.session and pty.cwd:
             # No id yet (its first prompt not sent when the last service
-            # stopped, or sent moments before): the resolver, baselined at
-            # the child's start rather than now, so its own transcript is
-            # not swallowed (S6 of the review of PR 629).
-            since = keeper_mod.process_start_wall(pty.pid) if pty.pid else None
-            record.session.start_resolver(pty.cwd, since=since)
+            # stopped, or sent moments before).
+            if pty.minted:
+                # Its row says which id its CLI was launched with: the
+                # transcript is known by name, whenever it was written.
+                record.session.minted_id = pty.minted
+                record.session.start_resolver(pty.cwd)
+            else:
+                # The resolver, baselined at the child's start rather than
+                # now, so its own transcript is not swallowed (S6 of the
+                # review of PR 629).
+                since = keeper_mod.process_start_wall(pty.pid) if pty.pid else None
+                record.session.start_resolver(pty.cwd, since=since)
         running = False
         try:
             running = bool(record.session.has_running_command())
@@ -1246,6 +1254,8 @@ class ServiceCore:
                 plan=session.sandbox_plan_path,
                 options=providers.options_record(session.options),
                 progress=session.progress_env,
+                # Minted with the command, before there was a pty.
+                minted=session.minted_id if session.session_id is None else None,
             )
         except ptyserver.SpawnError as exc:
             record.spawn_error = exc
@@ -1360,9 +1370,18 @@ class ServiceCore:
 
     def session_minted(self, record: hosting.SessionRecord, session_id: str | None) -> None:
         """A fresh session's command carries an id of this service's choosing
-        (`Session.minted_id`; None: typed again without one). No client is
-        told: the session has no id until its transcript exists."""
+        (`Session.minted_id`; None: typed again without one), which its pty's
+        row says before the command is typed, for the service after a restart
+        to bind the session by. On a first launch there is no pty yet and the
+        spawn writes it (`spawn_agent_pty`). No client is told: the session
+        has no id until its transcript exists."""
         log.info("session %s: launched with id %s", record.handle, session_id or "of the CLI's own")
+        pty = record.pty()
+        if pty is None or pty.session:
+            return
+        if (session_id or "") != pty.minted:
+            pty.minted = session_id or ""
+            self.ptys._record_row(pty)
 
     def session_resolved(self, record: hosting.SessionRecord, session_id: str) -> None:
         """The resolver bound a session: its pty's row names it, its box is
@@ -1371,6 +1390,7 @@ class ServiceCore:
         pty = record.pty()
         if pty is not None:
             pty.session = session_id
+            pty.minted = ""  # the row names the session from here
             self.ptys._record_row(pty)
         session = record.session
         if session.sandboxed and self.state is not None:
