@@ -2926,9 +2926,7 @@ class ServiceCore:
         options = record.session.options if record is not None else None
         if options is None or not options.reach or not options.reach_config:
             return False
-        return proctree.is_reach_holder(
-            pid, pty.child_pid(), providers.reachrun_path(), options.reach_config
-        )
+        return proctree.is_reach_holder(pid, pty.child_pid(), options.reach_config)
 
     def _reach_forwarder(self, pty_id: int, forwarder) -> None:
         """The forwarder of *pty_id* came (or, None, went): `ready` is

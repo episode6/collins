@@ -513,7 +513,7 @@ def test_only_a_pty_launched_able_to_route_has_a_holder(able, places, monkeypatc
     plain, ready = able.agent(client), able.agent(client, reach=True)
     assert able.core._reach_holder(ready, 777) is True
     config = session_of(able, ready).options.reach_config
-    assert config and places == [(777, able.core.ptys.get(ready).pid, reachrun.__file__, config)]
+    assert config and places == [(777, able.core.ptys.get(ready).pid, config)]
     for pty in (plain, able.shell(client), 4242):
         assert able.core._reach_holder(pty, 777) is False
     # Asked for, and launched plainly: here, or for want of its config.
@@ -590,7 +590,7 @@ def test_an_adopted_session_has_as_long_for_its_forwarder(able, places, monkeypa
         assert list(fresh._reach_watch._waiting) == [ready]
         # Who may be a forwarder goes by the row.
         assert [fresh._reach_holder(pty, 777) for pty in (ready, unable, plain)] == [True, False, False]
-        assert places == [(777, held[ready][1], reachrun.__file__, path)]
+        assert places == [(777, held[ready][1], path)]
         assert os.path.exists(path)
         fresh._reach_forwarder(ready, types.SimpleNamespace(set_routes=lambda routes: None))
         assert fresh._reach_watch._waiting == {} and fresh.reach.snapshot(ready)["ready"]

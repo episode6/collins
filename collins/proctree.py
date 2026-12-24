@@ -158,7 +158,8 @@ def _names_the_cli(path: str, cli: str) -> bool:
 # Collins' own launchers, each a script with the command it starts behind a
 # `--`: the sandbox's, and the one of a session that can use a client's
 # network, whose supervisor stays between the shell and the CLI.
-_LAUNCHERS = ("sandboxrun.py", "reachrun.py")
+_REACH_LAUNCHER = "reachrun.py"
+_LAUNCHERS = ("sandboxrun.py", _REACH_LAUNCHER)
 
 
 def _is_sandbox_launch(argv: list[str]) -> bool:
@@ -211,7 +212,6 @@ def process_argv(pid: int) -> list[str] | None:
 def is_reach_holder(
     pid: int,
     shell: int | None,
-    launcher: str,
     config: str,
     *,
     ppid_of: Callable[[int], int | None] = process_ppid,
@@ -221,7 +221,10 @@ def is_reach_holder(
     """Whether *pid* stands where a launch able to route to a client's network
     puts its forwarder (`reachrun.py`'s drawing): the child of pasta, which is
     the child of the supervisor that the line typed in *shell* started, by its
-    argv the *launcher* on this launch's *config*.
+    argv the launcher on this launch's *config*. The launcher goes by its file's
+    name alone: an upgrade may have moved the file since a session that is still
+    running was launched, and the config's path, made for this launch, is what
+    tells its supervisor from any other.
 
     Exactly three steps, because what the session runs is under the same
     supervisor: the session itself is its other child, so its programs are
@@ -230,14 +233,16 @@ def is_reach_holder(
     plain launch has become the command, and a CLI run again by hand never was
     one, so neither has the argv. What can't be read is no holder.
     """
-    if not shell or shell <= 1 or not launcher or not config:
+    if not shell or shell <= 1 or not config:
         return False
     pasta = ppid_of(pid)
     supervisor = ppid_of(pasta) if pasta else None
     if not supervisor or ppid_of(supervisor) != shell:
         return False
     argv = argv_of(supervisor)
-    return argv is not None and argv[1:4] == [launcher, config, "--"] and session_of(pasta) == (pasta, 0)
+    if argv is None or argv[2:4] != [config, "--"] or os.path.basename(argv[1]) != _REACH_LAUNCHER:
+        return False
+    return session_of(pasta) == (pasta, 0)
 
 
 def process_cmdline(pid: int) -> str | None:

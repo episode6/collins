@@ -138,8 +138,9 @@ payload). `ExecEnd` is the `LocalEnd` over it.
   `proctree.is_reach_holder`). Three steps from the pty's shell, no more and no
   fewer: child of pasta (a session leader with no terminal, which tells it from
   the supervisor's other child, the session), child of this launch's supervisor
-  (its argv names `reachrun.py` and the `reach_config` in the session's
-  options), child of the shell. What can't be read is no holder. So no program
+  (its argv names the `reach_config` in the session's options, and `reachrun.py`
+  by the file's name alone, since an upgrade may have moved the file under a
+  session that runs on), child of the shell. What can't be read is no holder. So no program
   of a session, boxed or not, is its forwarder, puts it out, or opens a
   connection past its check of the destination; and a launch that fell back, a
   CLI typed again by hand and a plain session have none. Anything between those
