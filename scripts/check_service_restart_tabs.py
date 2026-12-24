@@ -50,12 +50,10 @@ PROJECT = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO)
 A = "11111111-aaaa-4aaa-8aaa-111111111111"
 B = "22222222-bbbb-4bbb-8bbb-222222222222"
 NOTES = f"{REPO}/notes.txt"
-REPO_2 = f"{E2E}/repo-2"
-PROJECT_2 = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO_2)
 HOLD = f"{E2E}/hold"  # a stand-in started while this exists shows no box until it goes
 SENT_LOG = f"{E2E}/sent.log"  # every prompt a stand-in was sent
 
-for path in (PROJECT, f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", REPO, PROJECT_2, REPO_2):
+for path in (PROJECT, f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", REPO):
     os.makedirs(path, exist_ok=True)
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
@@ -164,7 +162,6 @@ from collins.state import AppState  # noqa: E402
 
 i18n.init(AppState().get_setting("language"))
 trust.trust_dir(REPO)
-trust.trust_dir(REPO_2)
 service = e2e_service.start_service()
 app = App()
 
@@ -204,6 +201,16 @@ def sent() -> list[str]:
         return []
 
 
+def said(sid: str | None) -> str:
+    """The prompt the transcript of *sid* was begun with, the stand-in's only
+    record."""
+    try:
+        with open(f"{PROJECT}/{sid}.jsonl", encoding="utf-8") as fh:
+            return json.loads(fh.readline())["message"]["content"]
+    except (OSError, ValueError, KeyError) as exc:
+        return f"({exc!r})"
+
+
 def steps():
     global service
     yield from until(lambda: app.get_active_window() is not None)
@@ -220,11 +227,11 @@ def steps():
         service = e2e_service.start_service(**how)
         yield from reconnected()
 
-    def held_prompt(words: str, cwd: str = REPO):
+    def held_prompt(words: str):
         """A new chat sent *words* to a CLI that does not show its box yet."""
         with open(HOLD, "w", encoding="utf-8"):
             pass
-        win._launch_new_session(cwd, win._default_provider(), None, False)
+        win._launch_new_session(REPO, win._default_provider(), None, False)
         yield from until(lambda: win.tab_view.get_selected_page().get_child().is_new_chat)
         tab = win.tab_view.get_selected_page().get_child()
         tab._new_chat.composer.emit("send-requested", words)
@@ -247,17 +254,13 @@ def steps():
     check("...and types it once, with nothing left in the composer",
           sent().count("wait for me") == 1 and tab.capture_composer_draft() == "",
           (sent(), tab.capture_composer_draft()))
-    # The resolver goes by the folder: of the sessions with no ID in one that
-    # were sent something, or lived through a restart (the next service cannot
-    # know, `Session._nothing_sent`), the first to poll takes the newest
-    # transcript, whoever wrote it, and its writer then never gets an ID. So
-    # this one has its ID before the restart, and the two that wait through it
-    # are in a folder each.
+    # The two below, with no ID yet through the restart, share this one's folder
+    # on purpose.
     yield from until(lambda: tab.session_id is not None)
     check("...and the session has its ID", tab.session_id is not None)
 
     # A restart of the service, with two waiting.
-    other = yield from held_prompt("forgotten on the way", REPO_2)
+    other = yield from held_prompt("forgotten on the way")
     tab = yield from held_prompt("typed before the word came")
     ptys = {other: other.pty_id, tab: tab.pty_id}
     words = {other: "forgotten on the way", tab: "typed before the word came"}
@@ -286,6 +289,8 @@ def steps():
           sid is not None and tab.capture_composer_draft() == words[tab]
           and app.state.get_session_draft(sid) == words[tab],
           (sid, tab.capture_composer_draft(), app.state.get_session_draft(sid or "")))
+    check("...the one its own CLI wrote, and the other in its folder still has none",
+          said(sid) == words[tab] and other.session_id is None, (sid, said(sid), other.session_id))
     yield from until(lambda: app.store.get_session(B) is not None)
     win.open_session(app.store.get_session(B))
     yield from until(lambda: tab not in tabs(win) and tab_of(win, B) is not None)
@@ -303,6 +308,9 @@ def steps():
           other.session_id is not None and "something else" in sent()
           and other.capture_composer_draft() == words[other],
           (other.session_id, sent(), other.capture_composer_draft()))
+    check("...under the ID of its own transcript",
+          said(other.session_id) == "something else" and other.session_id != sid,
+          (other.session_id, said(other.session_id), sid))
 
     # -- no keeper: the sessions end with the service -----------------------------------
     for page in [win.tab_view.get_nth_page(i) for i in range(win.tab_view.get_n_pages())]:

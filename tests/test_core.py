@@ -1528,6 +1528,122 @@ def test_two_new_sessions_launched_with_ids_each_get_their_own_transcript(
     assert pump(2, lambda: _last_fact(ends, ptys[0], "session") == wanted[0])
 
 
+# -- the pty's row and the id a session was launched with -------------------------------
+
+
+@pytest.fixture
+def rows(server):
+    """Every row the state writer is handed, in order, as (pty, row)."""
+    written: list[tuple[int, dict | None]] = []
+    server.core.ptys._record = lambda pty, row: written.append((pty, row and dict(row)))
+    return written
+
+
+def _of(rows, pty):
+    return [row for wrote, row in rows if wrote == pty]
+
+
+def test_a_fresh_spawns_row_carries_the_minted_id_from_its_first_write(server, rows, tmp_path):
+    """The id was minted with the command, before there was a pty."""
+    stage_cli("exec sleep 300", lists="--session-id <uuid>")
+    client = server.connect(lambda *a: None, lambda e: None)
+    pty = spawn_agent(client, tmp_path)["pty"]
+    session = server.core.sessions[pty].session
+    assert session.minted_id is not None
+    first = _of(rows, pty)[0]
+    assert first["minted"] == session.minted_id and "session" not in first
+
+
+def test_the_row_loses_minted_at_the_bind(server, rows, tmp_path, monkeypatch):
+    stage_cli("exec sleep 300", lists="--session-id <uuid>")
+    client = server.connect(lambda *a: None, lambda e: None)
+    pty, record, projects, cwd = _resolver_rig(server, client, tmp_path, monkeypatch, attach=True)
+    sid = record.session.minted_id
+    _write_transcript(projects, cwd, sid)
+    assert pump(3, lambda: record.session.session_id == sid)
+    written = _of(rows, pty)
+    assert written[-1]["session"] == sid and "minted" not in written[-1]
+    assert [r for r in written if "session" in r and "minted" in r] == []
+    # From the first write to the bind there is always one of the two.
+    assert all("session" in r or r.get("minted") == sid for r in written)
+
+
+def test_session_minted_on_a_live_pty_rewrites_the_row(server, rows, tmp_path):
+    """The retype's road: the CLI of a live pty is started again. The row
+    comes out the same whichever is first, the id or the pty."""
+    core = server.core
+    client = server.connect(lambda *a: None, lambda e: None)
+    pty = spawn_agent(client, tmp_path)["pty"]  # a CLI without the flag: no id yet
+    record = core.sessions[pty]
+    assert "minted" not in _of(rows, pty)[-1]
+    one, two = (f"{n}f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0" for n in (1, 2))
+    for sid in (one, two):
+        core.session_minted(record, sid)
+        assert _of(rows, pty)[-1]["minted"] == sid
+    count = len(rows)
+    core.session_minted(record, two)  # as the spawn has it already: nothing to write
+    assert len(rows) == count
+    core.session_minted(record, None)
+    assert "minted" not in _of(rows, pty)[-1] and len(rows) == count + 1
+
+    core.ptys.get(pty).session = "bound"
+    core.session_minted(record, one)
+    assert len(rows) == count + 1 and core.ptys.get(pty).minted == ""
+    core.session_minted(SimpleNamespace(handle="s-0", pty=lambda: None), one)  # nothing spawned yet
+    assert len(rows) == count + 1
+
+
+@pytest.mark.parametrize(
+    "how",
+    [
+        {"session": "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"},
+        {"session": "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0", "fork": True},
+        {"continue_recent": True},
+    ],
+    ids=["resume", "fork", "continue"],
+)
+def test_a_resume_a_fork_and_a_continue_write_no_minted(server, rows, tmp_path, how):
+    stage_cli("exec sleep 300", lists="--session-id <uuid>")
+    client = server.connect(lambda *a: None, lambda e: None)
+    pty = spawn_agent(client, tmp_path, **how)["pty"]
+    assert "--session-id" not in server.core.sessions[pty].session.initial_command
+    assert _of(rows, pty) and all("minted" not in row for row in _of(rows, pty))
+
+
+def test_no_client_is_told_a_minted_id(app_state, projects_dir, tmp_path, monkeypatch):
+    """A subscriber with the pty attached hears of a running session with no
+    id. The one it will have is in the command it was launched with, as the
+    terminal shows it, and in the pty table of the state (`ptys`, the
+    `internal` family's); no field gives it as the session's."""
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    stage_cli('echo "it is up"; exec sleep 300', lists="--session-id <uuid>")
+    core, state = _core_with_state(app_state, tmp_path)
+    core.start_store(SessionStore(state))
+    server = loopback.LoopbackServer(core)
+    try:
+        ends = Client()
+        client = server.connect(ends.on_output, ends.on_event, device="laptop")
+        client.request({"t": "subscribe"})
+        pty = spawn_agent(client, tmp_path)["pty"]
+        record = core.sessions[pty]
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        assert pump(5, lambda: "it is up" in core.ptys.get(pty).screen.capture_contents())
+        record.refresh_process_facts()
+        assert pump(3, lambda: core.table_row(pty) is not None)
+        sid = record.session.minted_id
+        assert sid and state.get_ptys(core.app_id)[pty]["minted"] == sid
+        assert "minted" not in core.table_row(pty) and "session" not in core.table_row(pty)
+        assert _last_fact(ends, pty, "session") is None
+        assert ends.of("session") and ends.of("pty")
+        told = [e for kind in ("session", "pty", "item") for e in ends.of(kind)]
+        carrying = {name for event in told for name, value in event.items() if sid in json.dumps(value)}
+        assert carrying == {"initial_command"}
+        assert sid not in json.dumps(client.request({"t": "pty.info", "pty": pty}))
+    finally:
+        server.shutdown()
+        pump(0.3)
+
+
 def test_the_cli_is_asked_for_its_flags_ahead_and_off_the_main_loop(server, monkeypatch, caplog):
     """`supports_session_id` waits for `claude --help`: a thread does, and a
     failure there is a line in the log."""

@@ -185,7 +185,8 @@ never reused across restarts: the next id is persisted beside the table
 two ptys ever share a model file.
 
 The `ptys` table in `state.json` (§3.8) holds a row per live pty (kind,
-session, cwd, pid, options, box, plan, size), written through the
+session, or the id its CLI was launched with until there is one, cwd, pid,
+options, box, plan, size), written through the
 ``record`` callable the server is built with (`AppState.set_pty` /
 `remove_pty`, wired in PR-1.7; a test needs no `AppState`): a spawn and an
 exit are written at once, size changes coalesced to one write a second.
@@ -310,6 +311,9 @@ REPAINT_STEP_MS = 150
 _AGENT = "agent"
 _SHELL = "shell"
 KINDS = frozenset({_AGENT, _SHELL})
+# An id a row may carry as `minted`: a whole lower-case UUID, as `uuid4()`
+# makes one and the transcripts are named. The row is read off `state.json`.
+_MINTED_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 
 # What a client's VTE commits on its own rather than a person typing: focus
@@ -427,6 +431,11 @@ class Pty:
         self.box: str | None = None
         self.plan: str | None = None
         self.options: dict | None = None
+        # The id the command last built for this pty starts the CLI with
+        # (`Session.minted_id`), so the name its transcript will have; "" with
+        # none. In the row until the session is bound, for the next service
+        # to find the transcript by.
+        self.minted: str = ""
         # A panel shell's history: the key its file is under (a session id,
         # a new-chat draft id; None while the tab has none, or once its page
         # closed for good) and its ordinal (panelhistory's).
@@ -570,8 +579,9 @@ class Pty:
     # -- reads
 
     def row(self) -> dict:
-        """The pty table's row (§3.8), as `state.json` and the `pty` event
-        carry it."""
+        """The pty table's row (§3.8), as `state.json` carries it. The `pty`
+        event names its own fields (`ServiceCore.table_row`), and `minted`
+        is none of them."""
         out: dict[str, Any] = {
             "kind": self.kind,
             "cwd": self.cwd,
@@ -582,6 +592,8 @@ class Pty:
             out["pid"] = self.pid
         if self.session:
             out["session"] = self.session
+        if self.minted and not self.session and self.kind != _SHELL:
+            out["minted"] = self.minted
         if self.box:
             out["box"] = self.box
         if self.plan:
@@ -733,12 +745,14 @@ class PtyServer:
         history: str | None = None,
         ordinal: int = 0,
         owner: int | None = None,
+        minted: str | None = None,
     ) -> int:
         """Fork `argv` on a new pty; the new pty's id. Raises `SpawnError`
         when the child could not exec. *progress* adds the two progress
         declarations to the environment (`spawn_environment`); *history*
         and *ordinal* are a panel shell's history file (`Pty.history`),
-        *owner* the agent pty it is a panel of (`Pty.owner`)."""
+        *owner* the agent pty it is a panel of (`Pty.owner`); *minted* is an
+        agent's `Pty.minted`, in its row from the first write."""
         if kind not in KINDS:
             raise ValueError(f"kind {kind!r}")
         if not argv:
@@ -747,6 +761,7 @@ class PtyServer:
         pty_id = self._next_id
         pty = Pty(self, pty_id, kind, cwd, cols, rows)
         pty.session, pty.box, pty.plan, pty.options = session, box, plan, options
+        pty.minted = minted or ""
         pty.history, pty.ordinal = history, ordinal
         pty.owner = owner if kind == _SHELL else None
         child_env = spawn_environment(env, pty.state.vte_version, progress)
@@ -806,11 +821,12 @@ class PtyServer:
     ) -> Pty:
         """A pty the keeper held across a service restart, made this
         server's: *row* is the pty table's (`Pty.row`: kind, cwd, size,
-        session, box, plan, options, a shell's history and owner), *master* the
-        descriptor the keeper handed over (the server's now), *pid* the
-        child, *grid* the pty's size as the keeper read it off the master
-        (``TIOCGWINSZ``, the truth; the row's size is a second behind, S2
-        of the review of PR 629). The saved model is loaded, else a fresh
+        session or the id it was launched with, box, plan, options, a
+        shell's history and owner), *master* the descriptor the keeper
+        handed over (the server's now), *pid* the child, *grid* the pty's
+        size as the keeper read it off the master (``TIOCGWINSZ``, the
+        truth; the row's size is a second behind, S2 of the review of
+        PR 629). The saved model is loaded, else a fresh
         one at that grid; the read loop is installed; nothing is written to
         the child (`repaint` is the caller's, once every pty is adopted).
         With *alive* False the child is already gone: the pty is finished
@@ -827,6 +843,12 @@ class PtyServer:
         pty.box = row.get("box") if isinstance(row.get("box"), str) else None
         pty.plan = row.get("plan") if isinstance(row.get("plan"), str) else None
         pty.options = row.get("options") if isinstance(row.get("options"), dict) else None
+        if kind != _SHELL and not pty.session:
+            # Here and not in the session's adoption: the row is written back
+            # below, and a second restart before the bind needs it as well.
+            minted = row.get("minted")
+            if isinstance(minted, str) and _MINTED_RE.fullmatch(minted):
+                pty.minted = minted
         if kind == _SHELL:
             history = row.get("history")
             pty.history = history if isinstance(history, str) and history else None

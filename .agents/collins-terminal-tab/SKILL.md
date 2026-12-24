@@ -226,6 +226,17 @@ place, and no other, however many appear beside it (`_minted_transcript`:
   stay without an id until the file exists, so "has no id yet" still means "no
   transcript". `SessionHost.minted` tells the host, on a first launch before
   there is a pty.
+- **The pty's row carries it until the bind** (`Pty.minted`, `minted` in
+  `state.json`'s `ptys`), so that a restarted service binds by name too. The row
+  is written before the command is typed: a first launch's by the spawn
+  (`ServiceCore.spawn_agent_pty`), a retype's by `ServiceCore.session_minted`,
+  which takes the key away when the new command has no id. `session_resolved`
+  puts `session` in its place in one write; no row has both, and no shell's has
+  it. `PtyServer.adopt` reads it, a whole lower-case UUID or nothing, and writes
+  it back for the restart after that one; `adopt_session` hands it to the
+  session as its `minted_id`, and the rules here hold from there. One is added:
+  the id came out of a file, so an adopted session never binds it while another
+  live pty holds it. No event has the key.
 - **A `/clear` before the first prompt** moves the CLI to an id of its own, and
   the named file is never written. The new file's third line, a `derived-from`
   record, lists the sessions it was cleared from; `_minted_successor` binds the
@@ -254,7 +265,7 @@ Measured on 2.1.357: the flag on a fresh launch, with `-w` and with
 `/resume` do.
 
 **Without an id of Collins' (a CLI without the flag, `--continue`, a
-sandboxed fork, a session adopted from the keeper) the folder decides**, by
+sandboxed fork, an adopted session whose row has none) the folder decides**, by
 the rules from here to the end of this section. The search is for a **new**
 transcript in the launch cwd, baselining the
 ones that already exist (a `--continue` tab instead adopts the newest). It
@@ -417,9 +428,9 @@ whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does no
   once the id resolves it is that session's draft. It can be stale (typed by
   the old service, unheard), but no test for that is safe, the id least of all.
 - **With no minted id the resolver can still bind another session's
-  transcript** (a CLI without `--session-id`, `--continue`, a sandboxed fork, an
-  adopted session; open for those that were sent something; one that was sent
-  nothing claims none). `Session._resolve_transcript` takes the newest unclaimed one of the
+  transcript** (a CLI without `--session-id`, `--continue`, a sandboxed fork, a
+  session adopted with none in its row; open for those that were sent something;
+  one that was sent nothing claims none). `Session._resolve_transcript` takes the newest unclaimed one of the
   *folder*, so of two such sessions with no id there the first to poll gets it,
   whoever wrote it, and `_held_elsewhere` then refuses it to its writer, which
   never gets an id while the other lives. A transcript a `claude` outside
@@ -1505,7 +1516,8 @@ The `Session` is the service's (spec §3.19). The pieces:
   else a fresh one; `repaint`: a resize of one row and back,
   `REPAINT_STEP_MS` apart), builds a `SessionRecord` over an agent's
   (`adopt_session`, `Session.adopt`: nothing typed, the transcript found
-  by the id and tailed with `set_transcript_path` as a spawn's is, since
+  by the id, or waited for under the row's `minted`, and tailed with
+  `set_transcript_path` as a spawn's is, since
   the constructor's `jsonl_path` only aims the parser and starts no
   monitor, poll or read; running when the CLI owns the terminal) and drops the rows
   the keeper has no pty for. A kept child's exit is the master's EOF plus
@@ -1623,8 +1635,9 @@ The `Session` is the service's (spec §3.19). The pieces:
   service adopts a live pty with (PR-3.6).
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable
   (`AppState.set_pty`) keeps a row per live pty in
-  `state.json` (§3.8): kind, session, cwd, pid, cols, rows, box, plan,
-  options. A spawn and an exit are written at once; size changes are
+  `state.json` (§3.8): kind, session (or `minted` until there is one),
+  cwd, pid, cols, rows, box, plan, options. A spawn, a bind and an exit are
+  written at once; size changes are
   coalesced to one write a second.
 - **Testing.** `tests/test_ptyserver.py` runs real children (`cat` put in
   raw mode from the master side, `sh -c`, `true`) under the default GLib

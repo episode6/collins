@@ -92,7 +92,11 @@ with, the appendix's `derived-from` record, the clause on `/clear` in its files
 entry and the last paragraph on `--session-id`) were added the same day by the
 same author, with the same modules open, from an observation of 2.1.358 reported
 to that author, not made by them: three launches in a throwaway home, one
-one-line turn in all.
+one-line turn in all. The sentence on a server that kept such an id across its
+own restart (at the end of what a reading contends with) was added that day by
+the author of that change to the service, who had its core, its pty server and
+its session module open; it says what follows from the name, and nothing was
+observed for it.
 -->
 
 # Session facts
@@ -637,6 +641,9 @@ session's, still being written; one alone is not ruled out by it, since a
 the launch. A
 pty a server adopts after its own restart with no id recorded has only time
 to go on: a transcript whose first record postdates the child's start is its own.
+One that launched the session with an id of its own choosing and kept that id
+across the restart binds by the name instead, as it would have had it not
+restarted.
 Once bound, the file is watched and every read is a `landed`; a monitor
 alone misses writes on some filesystems, so a poll backs it.
 

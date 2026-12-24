@@ -1481,6 +1481,28 @@ def test_retype_mints_a_new_id(minting):
     assert host.resolved == [second]
 
 
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_retype_tells_the_host_before_it_types(minting, flag):
+    """The pty's row is written as the host hears it: a service that stops
+    between the two leaves a row that names what was typed, or more."""
+    from collins.providers import SessionOptions
+
+    session, host = minting(options=SessionOptions(worktree=True))
+    first = session.minted_id
+    order: list = []
+    write = session.pty.write
+    session.pty.write = lambda data, **kw: (order.append(("typed", data.decode())), write(data, **kw))
+    host.minted = lambda sid: order.append(("minted", sid))
+    minting.provider.lists_the_flag = flag
+    _refuse_worktree(minting, session)
+    command = session.pty.writes[-1]
+    assert order == [("minted", session.minted_id), ("typed", command)]
+    if flag:
+        assert session.minted_id == _typed_id(command) != first
+    else:
+        assert session.minted_id is None and "--session-id" not in command
+
+
 def test_a_retype_without_the_flag_goes_back_to_the_folder(minting):
     """The CLI was replaced between the two launches. What the folder held by
     then is another session's: the search was armed leaving nothing out."""
