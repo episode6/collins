@@ -197,6 +197,20 @@ def test_a_change_on_the_service_reaches_the_mirror_with_its_newcomers(hub):
     assert signals == []
 
 
+def test_a_refresh_keeps_what_the_service_added_while_it_ran(hub):
+    """The window's landings write through the mirror: a `pr` event between
+    the ask and the answer is on the list they are laid over."""
+    _feed, wire, mirror, signals = connect(hub)
+    asked = mirror.prs("s0")
+    hub.attach("s0", [prstatus.PullRequest(number=2, url=URL2)])
+    signals.clear()
+    mirror.refresh("s0", asked, [prstatus.PullRequest(number=1, url=URL1, title="One")])
+    for side in (mirror, hub):
+        assert [(pr.number, pr.title) for pr in side.prs("s0")] == [(1, "One"), (2, None)]
+    assert signals == [("changed", "s0")]  # the title; nothing announced again
+    assert wire.calls == ["pr.set"]
+
+
 def test_a_refused_write_reverts_and_says_so(hub):
     _feed, wire, mirror, signals = connect(hub)
     signals.clear()

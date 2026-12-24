@@ -206,6 +206,7 @@ downloads of each version, see the
   button) wrote the lists it had started from over the current ones. A PR a
   session picked up meanwhile left the sidebar row, or was taken for new a
   second time and opened its page again.
+
 - **A closed panel or editor stays closed.** With a session's last panel page
   closed, or its editor's files closed and the editor hidden, the old
   arrangement could stay saved and be back each time you opened the session.

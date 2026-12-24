@@ -123,11 +123,13 @@ Two halves, one owner:
 can join the session meanwhile. `refresh(session_id, asked, prs)`
 (`prstore.merge_refreshed`; both hubs have it) lays the answer over the list as
 it is now: what joined since stays, what was forgotten stays gone, what the
-fetch found by itself goes last. The sweep (`_prs_swept`) and a row's menu
-(`_pr_menu_refreshed`) used to write back the list they had asked about: the
-newcomer was dropped, and with a tab open the next read brought it back as
-`pr-attached` a second time, page and all. `check_tabless_prs.py` holds a sweep
-back until a PR is saved. The merge is the window's, on its mirror, so a PR the
+fetch found by itself goes last. The sweep (`_prs_swept`) used to write back the
+list it had asked about: the newcomer was dropped, and with a tab open the next
+read brought it back as `pr-attached` a second time, page and all. A row's menu
+(`_pr_menu_refreshed`) did the same only from a row a rebuild had taken out: one
+in the list drops its answer when the list moves (`_on_hub_session_changed`
+bumps `_pr_fetch`), and `do_unroot` disconnects that. `check_tabless_prs.py`
+holds both back until a PR is saved. The merge is the window's, on its mirror, so a PR the
 service saves within a socket hop of the landing can still be lost.
 
 **Who saves what a session finds.** A `Session` on the service collects the

@@ -15,8 +15,9 @@ A real App on a real `collins-service`, with two sessions of a stand-in
   and closed after it came back that way, it stays closed;
 - with *Open new pull requests automatically* off nothing opens, and turning
   it on later opens nothing for what came in meanwhile;
-- a sweep of every session's PRs that lands after a new one was saved neither
-  drops it nor has it announced again;
+- a sweep of every session's PRs that lands after a new one was saved, or a
+  row's own refresh whose row was rebuilt meanwhile, neither drops it nor has
+  it announced again;
 - a service restart under a detached session (a real adoption from the keeper,
   a real reconnect) loses no PR, announces none again, owes no page for an old
   one, and the adopted session's next PR is saved and its page owed;
@@ -280,37 +281,63 @@ def steps():
     # The launch's own sweep does this by itself on a slow machine: it asks
     # about the list as it was, and lands after the list has moved. Held
     # here until PR 12 is saved, with PR 4's page closed long since.
-    yield from until(lambda: not win.sidebar._pr_sweep)
-    asked, let_go = threading.Event(), threading.Event()
-    real_sweep = remoteprs.sweep
-
-    def held_sweep(targets):
-        targets = list(targets)
-        asked.set()
-        let_go.wait(20)
-        return real_sweep(targets)
-
     yield from go(B)
-    remoteprs.sweep = held_sweep
+    yield from until(lambda: win._launch_sweep_done and not win.sidebar._pr_sweep)
+    asked, let_go = threading.Event(), threading.Event()
+    real_sweep, real_resync = remoteprs.sweep, remoteprs.resync
+
+    def held(real):
+        """*real*, holding its answer back until it is let go."""
+        def fetch(arg):
+            asked.set()
+            let_go.wait(20)
+            return real(arg)
+        return fetch
+
+    news = len(attached)
+    remoteprs.sweep = held(real_sweep)
     win.sidebar.refresh_pull_requests()
     yield from until(asked.is_set)
+    check("a sweep is held back", asked.is_set() and win.sidebar._pr_sweep)
     link_pr(12)
     yield from until(lambda: saved() == [7, 1, 2, 3, 4, 12])
     lists: list[list[int]] = []  # every list A's was, from here on
     watching = store.pr_store.connect("session-changed", lambda _h, sid: lists.append(saved()) if sid == A else None)
-    news = len(attached)
     let_go.set()
     yield from until(lambda: not win.sidebar._pr_sweep)
     remoteprs.sweep = real_sweep
     yield 1500  # a read of A's transcript, which would bring a dropped PR back
-    store.pr_store.disconnect(watching)
     check("a PR that came in during a sweep stays on the list",
           saved() == [7, 1, 2, 3, 4, 12] and all(12 in now for now in lists), (saved(), lists))
-    check("...and is not announced again", attached[news:] == [], attached[news:])
+
+    # A row's menu asks too. A row in the list drops its answer once the list
+    # has moved, but one a rebuild took out no longer hears that it did.
+    asked.clear()
+    let_go.clear()
+    row, landed = win.sidebar._rows[A], []
+    land = row._pr_menu_refreshed
+    row._pr_menu_refreshed = lambda *args: (land(*args), landed.append(True))[0]
+    remoteprs.resync = held(real_resync)
+    row._refresh_prs()
+    yield from until(asked.is_set)
+    win.sidebar._rebuild_rows()
+    check("a row's own refresh is held back, the row rebuilt meanwhile",
+          asked.is_set() and not landed and win.sidebar._rows[A] is not row and row.get_root() is None)
+    link_pr(13)
+    yield from until(lambda: saved() == [7, 1, 2, 3, 4, 12, 13])
+    lists.clear()
+    let_go.set()
+    yield from until(lambda: landed)
+    remoteprs.resync = real_resync
+    yield 1500
+    store.pr_store.disconnect(watching)
+    check("a PR that came in during it stays on the list",
+          landed and saved() == [7, 1, 2, 3, 4, 12, 13] and all(13 in now for now in lists), (saved(), lists))
+    check("...and both were announced once", attached[news:] == [PULL % 12, PULL % 13], attached[news:])
     tab = yield from go(A)
-    yield from until(lambda: pages(tab))
+    yield from until(lambda: len(pages(tab)) == 2)
     yield from beat()
-    check("...its page the one that opens", pages(tab) == [12], pages(tab))
+    check("...their pages the ones that open", sorted(pages(tab)) == [12, 13], pages(tab))
     for number in pages(tab):
         tab._dock.close_page(tab._find_pr_page(PULL % number))
     yield from until(lambda: pages(tab) == [])
@@ -318,7 +345,7 @@ def steps():
     # -- a service restart, with no tab on A --
     yield from go(B)
     link_pr(5)
-    yield from until(lambda: saved() == [7, 1, 2, 3, 4, 12, 5])
+    yield from until(lambda: saved() == [7, 1, 2, 3, 4, 12, 13, 5])
     before = len(attached)
     e2e_service.stop_service(service)
     yield from until(lambda: app._connection.state != CONNECTED)
@@ -326,10 +353,10 @@ def steps():
     yield from until(lambda: app._connection.state == CONNECTED and link_answers(), 30)
     yield from until(lambda: store.pty_for(A) == pty and store.get_item(A).running)
     check("the restarted service runs A still, with no tab", store.pty_for(A) == pty and tab_of(A) is None)
-    check("...with every PR it had", saved() == [7, 1, 2, 3, 4, 12, 5], saved())
+    check("...with every PR it had", saved() == [7, 1, 2, 3, 4, 12, 13, 5], saved())
     link_pr(6)
     yield from until(lambda: saved()[-1:] == [6])
-    check("...and the next one it links to joins them", saved() == [7, 1, 2, 3, 4, 12, 5, 6], saved())
+    check("...and the next one it links to joins them", saved() == [7, 1, 2, 3, 4, 12, 13, 5, 6], saved())
     check("nothing that was there is announced again", attached[before:] == [PULL % 6], attached[before:])
     tab = yield from go(A)
     yield from until(lambda: pages(tab))
