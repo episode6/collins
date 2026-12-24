@@ -3,9 +3,12 @@
 """The fake's box: drawn as the appendix of docs/api/sessions.md describes it."""
 
 import importlib.util
+import json
 import os
 import re
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FAKE = os.path.join(os.path.dirname(HERE), "fake_claude.py")
@@ -139,6 +142,35 @@ class TranscriptPathTests(unittest.TestCase):
         self.assertEqual(f._open_transcript().session_id, wanted)
         f.args = fake.parse_args(["--mcp-config", "/run/mcp.json"])
         self.assertNotEqual(f._open_transcript().session_id, wanted)
+
+    def test_a_clear_begins_a_file_that_names_the_sessions_cleared(self):
+        launched = "0f0e8d1c-1111-4222-8333-123456789abc"
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(
+            fake, "transcript_dir", lambda cwd: os.path.join(home, fake.encode_dir(cwd))
+        ):
+            first = fake.Transcript("/home/me/src/app", launched)
+            second = first.after_clear()
+            third = second.after_clear()
+            self.assertFalse(os.path.exists(first.path))
+            for new, cleared in ((second, [launched]), (third, [second.session_id, launched])):
+                new.user("hello", "default")
+                with open(new.path, encoding="utf-8") as handle:
+                    records = [json.loads(line) for line in handle]
+                self.assertEqual(
+                    [r["type"] for r in records], ["mode", "session-owner", "derived-from", "user"]
+                )
+                self.assertEqual(
+                    records[2],
+                    {
+                        "type": "derived-from",
+                        "v": 1,
+                        "sessionId": new.session_id,
+                        "sessions": [
+                            {"type": "claude_code_session", "id": old, "via": "clear"} for old in cleared
+                        ],
+                    },
+                )
+            self.assertEqual(len({launched, second.session_id, third.session_id}), 3)
 
     def test_the_help_names_the_session_id_flag(self):
         self.assertTrue(fake.parse_args(["--help"]).get("help"))

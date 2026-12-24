@@ -812,6 +812,7 @@ class Service:
         # re-hold read them.
         core.adopt_ptys()
         core.start_store()
+        core.ask_cli_ahead()  # now that claude is looked up on its final PATH
         core.start_activity()
         core.start_sandbox_host(self.app_id)
         # PR-1.12d: the background agents (the poller, the handoffs, the

@@ -5,7 +5,6 @@
 import json
 import os
 import sys
-import tempfile
 import uuid
 
 import pytest
@@ -147,15 +146,15 @@ def app_state(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _ask_no_real_cli_for_its_help(monkeypatch):
+def _ask_no_real_cli_for_its_help(monkeypatch, tmp_path_factory):
     """A fresh launch asks its `claude` for `--help` (ClaudeProvider.
-    supports_session_id). Only one a test staged is ever run: a dev box's own
-    reads as a CLI that takes no session id, so the suite says the same there
-    as on CI, which has none."""
+    supports_session_id). Only one a test staged under pytest's own temporary
+    directory is ever run: a dev box's own reads as a CLI that takes no
+    session id, so the suite says the same there as on CI, which has none."""
     import collins.providers as providers_mod
 
     ask = providers_mod._help_lists_session_id
-    staged = os.path.realpath(tempfile.gettempdir()) + os.sep
+    staged = os.path.realpath(tmp_path_factory.getbasetemp()) + os.sep
     monkeypatch.setattr(
         providers_mod,
         "_help_lists_session_id",

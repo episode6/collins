@@ -211,9 +211,10 @@ writes the transcript after the first prompt; the resolver
 
 **A fresh session is launched with an id Collins minted**
 (`Session.minted_id`, typed as `claude --session-id <uuid>`), and the
-resolver binds the transcript of that name and no other, however many appear
-beside it (`_minted_transcript`: `Provider.transcript_for_id` in the launch
-cwd, then in the agent's own, where a `-w` writes it). Its rules:
+resolver binds the transcript of that name, or the one a `/clear` made in its
+place, and no other, however many appear beside it (`_minted_transcript`:
+`Provider.transcript_for_id` in the launch cwd, then in the agent's own, where a
+`-w` writes it). Its rules:
 
 - `minted_id` is set only when it is on the command line of the CLI the pty
   runs. `_fresh_command` is the one place that mints it, for `_launch_command`
@@ -225,19 +226,32 @@ cwd, then in the agent's own, where a `-w` writes it). Its rules:
   stay without an id until the file exists, so "has no id yet" still means "no
   transcript". `SessionHost.minted` tells the host, on a first launch before
   there is a pty.
+- **A `/clear` before the first prompt** moves the CLI to an id of its own, and
+  the named file is never written. The new file's third line, a `derived-from`
+  record, lists the sessions it was cleared from; `_minted_successor` binds the
+  file whose list holds `minted_id`, under that file's id. The named file wins
+  when it exists, of several clears the last wins, two files of one rank bind
+  neither, and nothing is read until something was sent. Each other transcript of
+  the folder is read once, at most 64 KiB of it (`_not_successors`,
+  `Provider.transcript_origins`). The record is undocumented: a CLI that stops
+  writing it leaves such a session without an id. So does a `/resume` picked
+  before the first prompt, whose file names nothing (as before the flag).
 - While it is set nothing falls back to the folder. A file that never comes is
-  one warning in the log, 60 s after a submit (`_minted_wait`), and a session
-  that stays without an id.
+  one warning in the log, 60 s after a submit or a turn heard (`_minted_wait`),
+  and a session that stays without an id.
 - Whether the CLI takes the flag is `Provider.supports_session_id`: `claude
   --help` read once per binary (its path, mtime and size, so a self-update is
-  asked again), a failure or 2 s without an answer being a no. So **every
-  stand-in for `claude` is run with `--help` before it is launched**
-  (`collins-testing`).
+  asked again). A failure, or 2 s without an answer, is a no for `HELP_RETRY_S`
+  (60 s) and one warning, then it is asked again. The service asks as it starts,
+  on a thread (`ServiceCore.ask_cli_ahead`), so a launch seldom waits. So
+  **every stand-in for `claude` is run with `--help`, at the service's start and
+  before it is launched** (`collins-testing`).
 
 Measured on 2.1.357: the flag on a fresh launch, with `-w` and with
 `--resume --fork-session` names the transcript; beside `--continue` or
 `--resume` alone, or with an id already used, the CLI refuses to start. On
-2.1.358: the same naming inside the sandbox's box.
+2.1.358: the same naming inside the sandbox's box, and what `/clear` and
+`/resume` do.
 
 **Without an id of Collins' (a CLI without the flag, `--continue`, a
 sandboxed fork, a session adopted from the keeper) the folder decides**, by

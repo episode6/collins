@@ -699,7 +699,8 @@ dialog opens no folder and runs no `which` of this device's).
 ## Footguns
 
 - A fresh session is launched with an id Collins minted (`claude
-  --session-id`) and binds the transcript of that name alone, so two in one cwd
+  --session-id`) and binds the transcript of that name alone (or the one a
+  `/clear` before its first prompt began, which names it), so two in one cwd
   don't race. With a CLI without the flag, a `--continue`, a sandboxed fork or an
   adopted session the folder decides: two unresolved tabs in one cwd that were
   both sent something race for the same new transcript (one sent nothing claims

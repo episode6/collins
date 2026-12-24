@@ -766,6 +766,20 @@ class ServiceCore:
         if start:
             store.start()
 
+    def ask_cli_ahead(self) -> None:
+        """Ask the `claude` on the PATH whether it takes `--session-id`, on a
+        thread, so the first launch after a login finds the answer
+        (`Provider.supports_session_id`) and doesn't wait for a cold CLI on
+        the main loop. Nothing waits for it either."""
+
+        def work() -> None:
+            try:
+                providers.get_provider("claude").supports_session_id()
+            except Exception:  # noqa: BLE001 - the first launch asks for itself
+                log.warning("could not ask the CLI for its flags ahead of a launch", exc_info=True)
+
+        threading.Thread(target=work, name="cli-help", daemon=True).start()
+
     # -- clients
 
     def client_connected(self, client: Client) -> None:

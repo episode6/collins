@@ -98,18 +98,21 @@ def stage_cli(body: str | None = "exit 0", lists: str = "") -> str:
 
 
 @pytest.fixture(autouse=True)
-def fake_cli(monkeypatch):
+def fake_cli(monkeypatch, tmp_path_factory):
     """A `claude` on the PATH the service looks it up on (the process's,
     in a test: no search base installed), the only one there (a dev box's
-    own is taken off), in a short directory of its own so the typed command
-    fits one row; it exits at once unless a test stages a body
-    (`stage_cli`)."""
+    own is taken off), by a short path so the typed command fits one row: a
+    link to a directory under pytest's own, where a staged CLI has to be to be
+    asked for its `--help` (conftest). It exits at once unless a test stages
+    a body (`stage_cli`)."""
     from collins import clisetup
 
     monkeypatch.setattr(clisetup, "_search_base", None)
-    directory = tempfile.mkdtemp(prefix="c-")
+    short = tempfile.mkdtemp(prefix="c-")
+    directory = os.path.join(short, "b")
+    os.symlink(tmp_path_factory.mktemp("cli"), directory)
     _CLI["path"] = os.path.join(directory, "claude")
-    _CLI["mark"] = os.path.basename(directory) + "/claude"
+    _CLI["mark"] = os.path.basename(short) + "/b/claude"
     stage_cli()
     rest = [
         d for d in os.environ.get("PATH", "").split(os.pathsep)
@@ -117,7 +120,7 @@ def fake_cli(monkeypatch):
     ]
     monkeypatch.setenv("PATH", os.pathsep.join([directory, *rest]))
     yield _CLI["path"]
-    shutil.rmtree(directory, ignore_errors=True)
+    shutil.rmtree(short, ignore_errors=True)
 
 
 @pytest.fixture
@@ -1523,6 +1526,31 @@ def test_two_new_sessions_launched_with_ids_each_get_their_own_transcript(
     client.send_input(ptys[0], b"\r")
     assert pump(5, lambda: first.session_id == wanted[0])
     assert pump(2, lambda: _last_fact(ends, ptys[0], "session") == wanted[0])
+
+
+def test_the_cli_is_asked_for_its_flags_ahead_and_off_the_main_loop(server, monkeypatch, caplog):
+    """`supports_session_id` waits for `claude --help`: a thread does, and a
+    failure there is a line in the log."""
+    from collins import providers
+
+    asked, go, done = [], threading.Event(), threading.Event()
+
+    def ask(self):
+        asked.append(threading.current_thread())
+        go.wait(5)
+        done.set()
+        raise RuntimeError("no such CLI")
+
+    monkeypatch.setattr(providers.ClaudeProvider, "supports_session_id", ask)
+    server.core.ask_cli_ahead()  # answers while the CLI does not
+    assert not done.is_set()
+    go.set()
+    assert done.wait(5)
+    asked[0].join(5)
+    assert len(asked) == 1 and asked[0] is not threading.main_thread() and asked[0].daemon
+    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [
+        "could not ask the CLI for its flags ahead of a launch"
+    ]
 
 
 def _last_fact(ends, pty, name):

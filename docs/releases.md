@@ -253,8 +253,12 @@ downloads of each version, see the
 
 - **A new session can no longer take another session's conversation when two
   start in one folder.** Each is started with an ID of its own and takes only
-  the conversation of that name. (A Claude Code too old for `--session-id`
-  works as before.)
+  the conversation of that name, or the one a `/clear` before the first prompt
+  began in its place. The launch line in the shell's history now carries that
+  one-off ID, so it cannot be run a second time once its session has a
+  conversation. A new session in which another conversation is picked with
+  `/resume` before anything is sent gets no row of its own, as before. (A Claude
+  Code too old for `--session-id` works as before.)
 
 - **A new session first prompted from a phone is not ended as unused.**
   Switching to another session in the moment before one prompted through

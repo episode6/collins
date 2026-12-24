@@ -151,9 +151,13 @@ RESOLVER_BACKGROUND_TICKS = 120
 # been written last (`turn_heard`). The CLI does both as it takes the prompt.
 TURN_WRITTEN_S = 10.0
 # How long after its first submit a session launched with an id of Collins'
-# choosing may wait for the transcript of that name before the log says so
+# choosing may wait for its transcript before the log says so
 # (`Session._minted_wait`).
 MINTED_WAIT_WARN_S = 60.0
+# How much of a transcript has to be there for a file that names no session it
+# was cleared from to be one that never will (`Session._head_written`).
+ORIGINS_HEAD_LINES = 4
+ORIGINS_HEAD_BYTES = 64 * 1024
 # How long the CLI must go on saying that it is at work before a session nothing
 # was sent to counts as prompted (`Session.stream_said`): longer than the blip
 # of a CLI that is only starting, shorter than any turn worth the name.
@@ -675,12 +679,15 @@ class Session:
         # writes its transcript, which this polls for. `minted_id` is the id
         # this service put on the command line of the CLI the pty runs
         # (`claude --session-id`), so the name its transcript will have: with
-        # one, the resolver binds that file and no other. None with a CLI
-        # that takes no id, and for a resume, a fork and a --continue, which
-        # are given none.
+        # one, the resolver binds that file, or the one a `/clear` made in its
+        # place (`_minted_successor`), and no other. None with a CLI that
+        # takes no id, and for a resume, a fork and a --continue, which are
+        # given none.
         self.minted_id: str | None = None
-        self._minted_wait_since: float | None = None  # its first submit, as the poll saw it
+        self._not_successors: set[Path] = set()  # transcripts read, and not made from minted_id
+        self._minted_wait_since: float | None = None  # its first submit or turn, as the poll saw it
         self._minted_wait_told = False  # the log has it (_minted_wait)
+        self._minted_tie_told = False  # and that two files claim to follow it
         self._resolver_source: int | None = None
         self._resolver_attempts = 0
         self.resolver_cwd: str | None = None  # set iff this session resolves its own transcript
@@ -2102,14 +2109,15 @@ class Session:
             return GLib.SOURCE_REMOVE
         if self.minted_id is not None and not self.fork_resolve:
             # Collins chose this session's id, so its transcript is known by
-            # name: whatever else appears in the folder is another's, however
-            # long this one waits.
-            path = self._minted_transcript()
+            # name, or names it (a CLI cleared before its first prompt):
+            # whatever else appears in the folder is another's, however long
+            # this one waits.
+            path = self._minted_transcript() or self._minted_successor()
             if path is None:
                 self._minted_wait()
                 return self._resolver_wait()
             self.set_transcript_path(str(path))
-            self.session_id = self.minted_id
+            self.session_id = self.provider.session_id_for_transcript(path)
             self.host.session_resolved(self.session_id)
             self._resolver_source = None
             return GLib.SOURCE_REMOVE
@@ -2184,22 +2192,75 @@ class Session:
             return GLib.SOURCE_REMOVE
         return self._resolver_wait()
 
+    def _minted_dirs(self) -> list[str]:
+        """Where a session launched with `minted_id` may be filed: under the
+        launch directory, else under the agent's own, where a `claude -w`
+        writes it."""
+        return [cwd for cwd in dict.fromkeys((self.resolver_cwd, self.current_agent_cwd())) if cwd]
+
     def _minted_transcript(self) -> Path | None:
-        """The transcript named by `minted_id`: under the launch directory,
-        else under the agent's own, where a `claude -w` writes it."""
-        live = self.current_agent_cwd()
-        for cwd in dict.fromkeys((self.resolver_cwd, live)):
-            path = self.provider.transcript_for_id(cwd, self.minted_id) if cwd else None
+        """The transcript named by `minted_id`."""
+        for cwd in self._minted_dirs():
+            path = self.provider.transcript_for_id(cwd, self.minted_id)
             if path is not None:
                 return path
         return None
 
+    def _minted_successor(self) -> Path | None:
+        """The transcript of a session that was cleared before its first
+        prompt: the CLI then goes on under an id of its own, never writes the
+        file named by `minted_id`, and the new file's `derived-from` record
+        names it (`Provider.transcript_origins`). Of several clears the last
+        one's, whose record names `minted_id` furthest back. Each other
+        transcript is read once."""
+        if self._nothing_sent():
+            return None  # nobody has typed a /clear
+        ranked: dict[int, list[Path]] = {}
+        for cwd in self._minted_dirs():
+            for path in self.provider.transcripts_for_cwd(cwd):
+                if path in self._not_successors:
+                    continue
+                # Asked ahead of the read: the record is there once four
+                # lines are, and may arrive between the two.
+                complete = self._head_written(path)
+                origins = self.provider.transcript_origins(path)
+                if self.minted_id in origins:
+                    if not self._held_elsewhere(path):
+                        ranked.setdefault(origins.index(self.minted_id), []).append(path)
+                elif complete:
+                    self._not_successors.add(path)
+        if not ranked:
+            return None
+        best = ranked[max(ranked)]
+        if len(best) == 1:
+            return best[0]
+        if not self._minted_tie_told:
+            self._minted_tie_told = True
+            log.warning(
+                "session %s: %d transcripts say they go on from %s; none is bound",
+                self.handle, len(best), self.minted_id,
+            )
+        return None
+
+    @staticmethod
+    def _head_written(path: Path) -> bool:
+        """Whether *path* holds the lines its `derived-from` record, the
+        third, would be among."""
+        try:
+            if not path.is_file():
+                return False
+            with path.open("rb") as handle:
+                head = handle.read(ORIGINS_HEAD_BYTES)
+        except OSError:
+            return False
+        return head.count(b"\n") >= ORIGINS_HEAD_LINES or len(head) == ORIGINS_HEAD_BYTES
+
     def _minted_wait(self) -> None:
-        """Say once in the log that a prompt was submitted MINTED_WAIT_WARN_S
-        ago and no transcript has the session's name. Nothing else is done
-        about it: binding by the folder instead is the mistake the id is
-        there to prevent."""
-        if self._minted_wait_told or not self.echo_gate.armed:
+        """Say once in the log that a prompt was submitted, or a turn heard,
+        MINTED_WAIT_WARN_S ago and no transcript has the session's name or
+        says it goes on from it. Nothing else is done about it: binding by
+        the folder instead is the mistake the id is there to prevent."""
+        if self._minted_wait_told or not (self.echo_gate.armed or self.turn_seen):
             return
         now = self.scheduler.time()
         if self._minted_wait_since is None:
@@ -2207,8 +2268,9 @@ class Session:
         elif now - self._minted_wait_since >= MINTED_WAIT_WARN_S:
             self._minted_wait_told = True
             log.warning(
-                "session %s: launched with --session-id %s, but %d s after a submit no "
-                "transcript has that name; it stays without an id",
+                "session %s: launched with --session-id %s, but %d s after its first prompt no "
+                "transcript has that name and none says it was cleared from it; it stays "
+                "without an id",
                 self.handle, self.minted_id, MINTED_WAIT_WARN_S,
             )
 

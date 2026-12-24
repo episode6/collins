@@ -551,10 +551,11 @@ the switch: type into it first when it has to run on.
 
 A stub `claude` that the tab spawns and types into must:
 
-0. Answer `--help` first of all, and leave: the service runs it before the
-   first fresh launch, with no terminal, to see whether the CLI takes
-   `--session-id` (`Provider.supports_session_id`). A stub that sleeps there
-   holds the whole service for 2 s, one that logs its argv logs a run the check
+0. Answer `--help` first of all, and leave: the service runs it as it starts,
+   and before a fresh launch if it has no answer yet, with no terminal, to see
+   whether the CLI takes `--session-id` (`Provider.supports_session_id`; in the
+   unit suite only one staged under pytest's base temp is ever asked,
+   `tests/conftest.py`). A stub that sleeps there holds a launch for 2 s, one that logs its argv logs a run the check
    doesn't expect. Print `--session-id` when the stub writes a transcript (see
    3); print nothing and it is an old CLI, whose session is bound by its folder.
 1. `tty.setraw(0)` before reading stdin — `inject_prompt` sends text and a

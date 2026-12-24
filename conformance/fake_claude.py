@@ -26,8 +26,9 @@ prompt is a three-second turn with a reply and the records a turn leaves;
 ``long N`` an N-second turn; ``menu`` a menu that takes the keys until
 Enter, marked as the appendix says a menu is (the mark and an ordinary
 space); ``/model X`` and ``/effort X`` the CLI's local commands with their
-two records; ``!cmd`` a shell command, its output as the
-reply; ``tool TAG NAME JSON`` a session tool called through the MCP servers
+two records; ``/clear`` a new session under an id the fake makes up, in a file
+begun at once whose ``derived-from`` record names the ones cleared; ``!cmd`` a
+shell command, its output as the reply; ``tool TAG NAME JSON`` a session tool called through the MCP servers
 that ``--mcp-config`` names, the answer printed as one line opening
 ``>> fake-claude tool TAG`` once the turn is over (below); ``probe`` the
 terminal probe (below); ``replay OFFSET FILE`` a recorded stream written to
@@ -63,9 +64,9 @@ nothing to the transcript; ``--save-on-exit`` makes it save its state on
 the way out, as the CLI does.
 
 A new session is filed under the id ``--session-id`` names, or one the fake
-makes up. With the prompt that writes the transcript's first record the fake
-reports the name it gave the file, as ``transcript <id>`` (a report nobody
-draws, above), so that the kit can hold a server's binding to it.
+makes up. With the prompt (or the ``/clear``) that writes the transcript's first
+record the fake reports the name it gave the file, as ``transcript <id>`` (a
+report nobody draws, above), so that the kit can hold a server's binding to it.
 
 Other invocations the CLI's users make and a server may too: ``--version``,
 ``--help``, ``agents --json`` (an empty list), ``-p PROMPT`` (one line, exit 0).
@@ -174,6 +175,7 @@ class Transcript:
         self.path = path or os.path.join(self.directory, session_id + ".jsonl")
         self.last_uuid: str | None = None
         self.started = os.path.exists(self.path)
+        self.cleared_from: list[str] = []  # the sessions `/clear` left, the latest first
 
     def _append(self, record: dict) -> None:
         os.makedirs(self.directory, exist_ok=True)
@@ -187,6 +189,26 @@ class Transcript:
         self._append(
             {"type": "permission-mode", "permissionMode": permission_mode, "sessionId": self.session_id}
         )
+
+    def after_clear(self) -> Transcript:
+        """The session a `/clear` begins here: a new id, its file there at
+        once, the third line naming every session cleared to get to it."""
+        new = Transcript(self.cwd, str(uuid.uuid4()))
+        new.cleared_from = [self.session_id, *self.cleared_from]
+        new._append({"type": "mode", "mode": "normal", "sessionId": new.session_id})
+        new._append({"type": "session-owner", "sessionId": new.session_id})
+        new._append(
+            {
+                "type": "derived-from",
+                "v": 1,
+                "sessionId": new.session_id,
+                "sessions": [
+                    {"type": "claude_code_session", "id": old, "via": "clear"} for old in new.cleared_from
+                ],
+            }
+        )
+        new.started = True
+        return new
 
     def _stamp(self) -> str:
         return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z"
@@ -725,6 +747,13 @@ class Fake:
         head = words[0].lower()
         if head in ("/model", "/effort"):
             self.local_command(head, " ".join(words[1:]))
+            return
+        if head == "/clear":
+            self.transcript = self.transcript.after_clear()
+            report(f"transcript {self.transcript.session_id}")
+            self.box.clear()
+            self.hint = RESTING_HINT
+            self.draw_all(">> fake-claude cleared the session")
             return
         if head == "/exit":
             self.box.clear()

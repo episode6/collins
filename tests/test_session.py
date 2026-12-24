@@ -1545,6 +1545,133 @@ def test_a_minted_search_that_paused_takes_what_came_meanwhile(minting, wake):
     assert host.resolved == [session.minted_id]
 
 
+def _cleared(minting, name, *origins, lines=2, mtime=None):
+    """The transcript a `/clear` begins, as 2.1.358 writes it: the record of
+    what it was cleared from, the latest first, is the third line."""
+    path = minting.provider.write(minting.folder, name)
+    records = [{"type": "mode"}, {"type": "session-owner"}]
+    if origins:
+        links = [{"type": "claude_code_session", "id": o, "via": "clear"} for o in origins]
+        records.append({"type": "derived-from", "v": 1, "sessionId": name, "sessions": links})
+    records += [{"type": "user"}] * lines
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    os.utime(path, (mtime or minting.clock.wall,) * 2)
+    return path
+
+
+def test_a_session_cleared_before_its_first_prompt_binds_its_successor(minting):
+    session, host = minting()
+    session.write_text("/clear\r")
+    after = str(uuid.uuid4())
+    path = _cleared(minting, after, session.minted_id)
+    _cleared(minting, str(uuid.uuid4()), mtime=minting.clock.wall + 60)
+    _cleared(minting, str(uuid.uuid4()), str(uuid.uuid4()), mtime=minting.clock.wall + 90)
+    _tick(minting.clock)
+    assert host.resolved == [after] == [session.session_id]
+    assert session.transcript_path == str(path)
+
+
+@pytest.mark.parametrize("first_newer", [True, False])
+def test_the_later_of_two_clears_wins(minting, first_newer):
+    session, host = minting()
+    session.write_text("/clear\r/clear\r")
+    one, two = str(uuid.uuid4()), str(uuid.uuid4())
+    _cleared(minting, one, session.minted_id, mtime=minting.clock.wall + 60 * first_newer)
+    _cleared(minting, two, one, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [two]
+
+
+def test_the_minted_file_wins_over_a_successor(minting):
+    session, host = minting()
+    session.write_text("hello\r")
+    _cleared(minting, str(uuid.uuid4()), session.minted_id, mtime=minting.clock.wall + 60)
+    minting.provider.write(minting.folder, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [session.minted_id]
+
+
+def test_no_successor_is_looked_for_while_nothing_was_sent(minting, monkeypatch):
+    read = []
+    origins = MintingClaude.transcript_origins
+    monkeypatch.setattr(
+        MintingClaude, "transcript_origins", lambda self, path: read.append(path) or origins(self, path)
+    )
+    session, host = minting()
+    after = str(uuid.uuid4())
+    _cleared(minting, after, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [] and read == []
+    session.write_text("x")
+    _tick(minting.clock)
+    assert host.resolved == [after]
+
+
+def test_a_successor_held_by_another_pty_is_not_bound(minting):
+    session, host = minting()
+    session.write_text("/clear\r")
+    after = str(uuid.uuid4())
+    held = {after}
+    host.running_session_ids = lambda: held
+    _cleared(minting, after, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == []
+    held.clear()  # that pty is gone
+    _tick(minting.clock)
+    assert host.resolved == [after]
+
+
+def test_two_successors_of_one_rank_bind_neither(minting, caplog):
+    session, host = minting()
+    session.write_text("/clear\r")
+    one, two = str(uuid.uuid4()), str(uuid.uuid4())
+    for name in (one, two):
+        _cleared(minting, name, session.minted_id)
+    _tick(minting.clock)
+    _tick(minting.clock)
+    assert host.resolved == [] and session.transcript_path is None
+    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [
+        f"session {session.handle}: 2 transcripts say they go on from {session.minted_id}; none is bound"
+    ]
+    three = str(uuid.uuid4())
+    _cleared(minting, three, two, session.minted_id)  # cleared once more: that says which
+    _tick(minting.clock)
+    assert host.resolved == [three]
+
+
+def test_a_file_is_read_for_its_origins_once(minting, monkeypatch):
+    """Once the lines its record would be among are there; until then the CLI
+    may still be writing it."""
+    read = []
+    origins = MintingClaude.transcript_origins
+    monkeypatch.setattr(
+        MintingClaude, "transcript_origins", lambda self, path: read.append(path.stem) or origins(self, path)
+    )
+    session, host = minting()
+    whole, begun = str(uuid.uuid4()), str(uuid.uuid4())
+    _cleared(minting, whole)
+    _cleared(minting, begun, lines=0)
+    session.write_text("/clear\r")
+    for _ in range(3):
+        _tick(minting.clock)
+    assert read.count(whole) == 1 and read.count(begun) == 3
+    _cleared(minting, begun, session.minted_id)
+    _tick(minting.clock)
+    assert host.resolved == [begun] and read.count(whole) == 1
+
+
+def test_the_wait_warning_counts_a_turn_seen(minting, caplog):
+    """A prompt that came by Remote Control: nothing went through the pty."""
+    session, _host = minting()
+    session.turn_heard()
+    assert not session.echo_gate.armed
+    for _ in range(int(session_mod.MINTED_WAIT_WARN_S * 1000 / session_mod.RESOLVER_POLL_MS) + 2):
+        minting.clock.wall += session_mod.RESOLVER_POLL_MS / 1000
+        _tick(minting.clock)
+    told = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(told) == 1 and session.minted_id in told[0]
+
+
 def test_a_minted_session_that_never_sees_its_file_says_so_once(minting, caplog):
     session, host = minting()
     ticks = int(session_mod.MINTED_WAIT_WARN_S * 1000 / session_mod.RESOLVER_POLL_MS)
