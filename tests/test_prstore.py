@@ -10,7 +10,7 @@ update every other one.
 import pytest
 
 from collins import prstatus
-from collins.prstore import PrStore
+from collins.prstore import PrStore, merge_written
 
 URL = "https://github.com/episode6/collins/pull/55"
 OTHER_URL = "https://github.com/episode6/collins/pull/56"
@@ -276,3 +276,48 @@ def test_a_refresh_adds_what_it_found_and_brings_nothing_back(store, attached):
     store.set_prs(SESSION, [])  # forgotten during the next one
     store.refresh(SESSION, [_pr(1), _pr(3)], [_pr(1, "One"), _pr(3, "Three")])
     assert store.prs(SESSION) == []
+
+
+# -- a write from somebody who had not heard of everything --------------------
+
+
+def _records(*numbers, title=None):
+    return prstatus.to_records([_pr(number, title) for number in numbers])
+
+
+def _urls(*numbers):
+    return [_pr(number).url for number in numbers]
+
+
+def test_what_joined_since_the_writer_looked_stays_and_goes_last():
+    merged = merge_written(_records(1, 2), _urls(1), _records(1, 3, title="New"))
+    assert merged == _records(1, 3, title="New") + _records(2)
+
+
+def test_what_left_since_the_writer_looked_is_not_brought_back():
+    assert merge_written([], _urls(1, 2), _records(1, 2)) == []
+    assert merge_written(_records(2), _urls(1, 2), _records(1, 2, 3)) == _records(2, 3)
+
+
+def test_what_the_writer_dropped_is_dropped():
+    assert merge_written(_records(1, 2, 3), _urls(1, 2, 3), _records(2, 3)) == _records(2, 3)
+
+
+def test_the_writer_s_order_and_records_win():
+    written = _records(2, 1, title="Newer")
+    assert merge_written(_records(1, 2, title="Older"), _urls(1, 2), written) == written
+    # One both of them added is the writer's, once.
+    mine = _records(1, 2, title="Mine")
+    assert merge_written(_records(1, 2), _urls(1), mine) == mine
+
+
+def test_an_empty_base_only_adds():
+    assert merge_written(_records(1), [], _records(2)) == _records(2, 1)
+    assert merge_written(_records(1), [], []) == _records(1)
+
+
+def test_a_record_with_no_usable_url_passes_through_a_write_and_never_joins():
+    odd = [{"number": 9, "url": "https://example.com/pull/9"}, {"number": 9}, "no record"]
+    written = [odd[0], *_records(1), odd[1]]
+    assert merge_written(_records(1), _urls(1), written) == written
+    assert merge_written([*odd, *_records(1, 2)], _urls(1), _records(1)) == _records(1, 2)

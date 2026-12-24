@@ -200,11 +200,13 @@ each taken from the code the message replaces:
   its ``status-changed``: a PR's fetched status by URL, as the fetch
   cache's entry; the subscribe snapshot sends one for every status held,
   after the `pr` events. Every write and every `gh` call is a request on the
-  service's machine: `pr.set` (a session's list, wholesale), `pr.fetch`
-  (re-read the statuses of some URLs), `pr.sweep` (the sidebar's sweep),
-  `pr.detail` and `pr.threads` (the PR page's data, `prdetail`'s, as JSON
-  objects), `pr.blob` (an image in the Files view: the gates checked and
-  the URL of its blob GET answered, ``GET /api/blob?kind=pr``, PR-2.2: its
+  service's machine: `pr.set` (a session's list: as a change to the one
+  the writer started from when it names that one's URLs as `base`,
+  wholesale when it does not), `pr.fetch` (re-read the statuses of some
+  URLs), `pr.sweep` (the sidebar's sweep), `pr.detail` and `pr.threads`
+  (the PR page's data, `prdetail`'s, as JSON objects), `pr.blob` (an image in
+  the Files view: the gates checked and the URL of its blob GET
+  answered, ``GET /api/blob?kind=pr``, PR-2.2: its
   reply's `file` became `url`, the one non-additive change of Phase 2 so
   far, made without a `PROTOCOL` bump because no release has shipped the
   split — no service or client of another build speaks `pr.blob`) and
@@ -2127,9 +2129,19 @@ _TABLE: tuple[MessageType, ...] = (
     ),
     MessageType(
         "pr.set",
-        "Replace a session's saved pull requests.",
+        "Write a session's saved pull requests: with `base`, as a change to the list "
+        "the writer started from; without it, in place of the saved list.",
         family=CAP_PRS, level=3,
-        request=_request({"session": _req(_ID), "prs": _req(_PR_RECORDS)}),
+        request=_request(
+            {
+                "session": _req(_ID),
+                "prs": _req(_PR_RECORDS),
+                # The URLs of the list the writer started from. With it the
+                # service keeps what joined the saved list since and leaves
+                # out what left it; absent, `prs` replaces the list.
+                "base": Field(K_LIST, high=PRS_MAX, item=Field(K_URL)),
+            }
+        ),
     ),
     MessageType(
         "pr.fetch",

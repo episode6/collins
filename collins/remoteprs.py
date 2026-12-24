@@ -17,7 +17,12 @@ dropped here without a request or a signal, and an event that brings the
 list the mirror already has (the echo of its own write) emits nothing, so
 the subscribers that write back what they adopted still start no
 carousel. Writes are optimistic: the list and its signals here first, then
-`pr.set`; a refusal puts the old list back and says so again.
+`pr.set`; a refusal puts the old list back and says so again. Requests and
+events ride two connections, so a write can cross an event on its way here:
+it carries the URLs of the list it started from (`base`), and the service
+merges it (`prstore.merge_written`) rather than drop what this end had not
+heard of. The `pr` event after a merged write is then no echo, and the
+mirror adopts it.
 
 **The gh calls** (`perform`, `comment`, `review`, `reply_in_thread`,
 `set_thread_resolved`, `fetch_detail`, `fetch_threads`, `fetch_blob`,
@@ -44,7 +49,7 @@ from .api import protocol
 from .api.protocol import RequestRefused
 from .i18n import N_, _, translate
 from .prstatus import PullRequest
-from .prstore import merge_refreshed
+from .prstore import merge_refreshed, record_urls
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +71,10 @@ class RemotePrStore(GObject.Object):
         super().__init__()
         self._link = link
         self._records: dict[str, list] = {}
+        # session id -> the URLs its list has held here, so that a PR is
+        # announced once: an event sent before a write made here lacks the
+        # write's newcomer, and the one after names it as new.
+        self._seen: dict[str, set[str]] = {}
         link.on("pr", self._on_pr)
         link.on("pr-status", self._on_status)
 
@@ -76,11 +85,11 @@ class RemotePrStore(GObject.Object):
         records = [r for r in event.get("prs") or [] if isinstance(r, dict)]
         if records == self._records.get(session_id, []):
             return  # the echo of a write made here, or nothing new
-        had = {pr.url for pr in prstatus.from_records(self._records.get(session_id, []))}
+        seen = set(self._seen.get(session_id, ()))
         self._store(session_id, records)
         self.emit("session-changed", session_id)
         for url in event.get("attached") or []:
-            if url not in had:
+            if url not in seen:
                 self.emit("pr-attached", session_id, url)
 
     def _on_status(self, event: dict) -> None:
@@ -91,8 +100,10 @@ class RemotePrStore(GObject.Object):
     def _store(self, session_id: str, records: list) -> None:
         if records:
             self._records[session_id] = list(records)
+            self._seen.setdefault(session_id, set()).update(record_urls(records))
         else:
             self._records.pop(session_id, None)
+            self._seen.pop(session_id, None)  # forgotten: attached again, a PR is news
 
     def reset(self) -> None:
         """The link was lost and is back (spec §3.20): the records are the
@@ -106,6 +117,7 @@ class RemotePrStore(GObject.Object):
         `App._switch_now`)."""
         sessions = list(self._records)
         self._records.clear()
+        self._seen.clear()
         for session_id in sessions:
             self.emit("session-changed", session_id)
 
@@ -123,14 +135,15 @@ class RemotePrStore(GObject.Object):
         if not session_id or records == self._records.get(session_id, []):
             return
         old = self.records(session_id)
-        had = {pr.url for pr in prstatus.from_records(old)}
-        fresh = list(dict.fromkeys(pr.url for pr in prstatus.from_records(records) if pr.url not in had))
+        seen = self._seen.get(session_id, ())
+        fresh = [url for url in record_urls(records) if url not in seen]
         self._store(session_id, list(records))
         self.emit("session-changed", session_id)
         for url in fresh:
             self.emit("pr-attached", session_id, url)
+        base = record_urls(old)[: protocol.PRS_MAX]  # one left out counts as joined, and is kept
         try:
-            self._link.call({"t": "pr.set", "session": session_id, "prs": list(records)})
+            self._link.call({"t": "pr.set", "session": session_id, "prs": list(records), "base": base})
         except RequestRefused as refusal:
             log.warning("prs: the service refused %s's list: %s", session_id, refusal.msgid)
             if self._records.get(session_id, []) == list(records):

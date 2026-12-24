@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 name: CI
 
@@ -232,9 +232,9 @@ jobs:
   # published pages (docs/api/) honest when the service changes (server-side
   # spec §3.6 (6), §3.9). scripts/run_conformance.py stages a scratch tree,
   # installs the kit's fake claude as the service's `claude`, starts a
-  # keeperless service of the checkout and runs the kit against it; `prs` and
-  # `sandbox` are left out (no gh and no bubblewrap on the runner). The kit's
-  # own unit tests run first. Needs no display: the kit has no GTK, and the
+  # keeperless service of the checkout and runs the kit against it; `sandbox`
+  # is left out (no bubblewrap on the runner), and of `prs` the check that
+  # needs gh skips itself. The kit's own unit tests run first. Needs no display: the kit has no GTK, and the
   # service never did.
   conformance:
     needs: image
@@ -245,7 +245,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 -m unittest discover -s conformance/tests -t .
-      - run: python3 scripts/run_conformance.py --skip-family prs --skip-family sandbox --replay --vte-bytes --json conformance-results.json
+      - run: python3 scripts/run_conformance.py --skip-family sandbox --replay --vte-bytes --json conformance-results.json
       - uses: actions/upload-artifact@v7
         if: always()
         with:

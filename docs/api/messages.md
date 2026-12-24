@@ -2121,7 +2121,7 @@ Family: `prs` · Level 3
 
 ### `pr.set`
 
-Replace a session's saved pull requests.
+Write a session's saved pull requests: with `base`, as a change to the list the writer started from; without it, in place of the saved list.
 
 Family: `prs` · Level 3
 
@@ -2133,6 +2133,7 @@ Family: `prs` · Level 3
 | --- | --- | --- |
 | `session` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | required |
 | `prs` | list of at most 100 items of: JSON object (bounded: see [Free JSON](./index#free-json)) | required |
+| `base` | list of at most 100 items of: http(s) URL, at most 4,096 characters | optional |
 
 **Reply fields (on `ok: true`)**
 

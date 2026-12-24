@@ -46,7 +46,11 @@ mirror, `remoteprs.RemotePrStore`: the same three signals and methods, the
 **equality guard on both sides** (an identical write sends nothing and
 signals nothing; an event that brings the list the mirror holds — the
 echo of its own write — emits nothing), writes optimistic (`pr.set`) and
-reverted on a refusal; a `pr-status` is absorbed into `prstatus`'s cache
+reverted on a refusal (the event after a write the service merged, below, is
+no echo: the mirror adopts it). The mirror's `_seen` is the URLs each
+session's list has held, and `pr-attached` is only for one not in it: an event
+that crossed a write lacks the write's newcomer, and the next names it as new.
+An emptied list and a `reset` clear it. A `pr-status` is absorbed into `prstatus`'s cache
 (`absorb_entry`; an entry already cached changes nothing, so nothing loops) and
 re-emitted. **The subscribe snapshot replays every status the service holds**
 (`PrFeed.subscribe`), after the `pr` events: the ones sent while a link was
@@ -129,8 +133,20 @@ read brought it back as `pr-attached` a second time, page and all. A row's menu
 (`_pr_menu_refreshed`) did the same only from a row a rebuild had taken out: one
 in the list drops its answer when the list moves (`_on_hub_session_changed`
 bumps `_pr_fetch`), and `do_unroot` disconnects that. `check_tabless_prs.py`
-holds both back until a PR is saved. The merge is the window's, on its mirror, so a PR the
-service saves within a socket hop of the landing can still be lost.
+holds both back until a PR is saved.
+
+**Every write from the window carries `base`**, the URLs of the mirror's list
+at the write, and the service merges (`PrFeed.set_records` →
+`prstore.merge_written`): a saved PR in neither `base` nor the write joined
+since and stays, last; one of `base` no longer saved left (a forgotten session)
+and is not written back; the rest is the writer's, and over `PRS_MAX` the
+newest are kept. `call` and events ride two sockets, so a `pr.set` can be
+answered before an event sent ahead of it lands, and any of the three writers
+(the sweep, a row's menu, the tab's save) then replaced a list it had not seen.
+The two merges cover different gaps: `merge_refreshed` the seconds of the
+fetch, `merge_written` the hop. Without `base` (a window from before it, another
+client) the write replaces, and a service from before it drops the field and
+replaces too, until it is restarted.
 
 **Who saves what a session finds.** A `Session` on the service collects the
 PRs (`_collect_prs`: restored, the transcript's links, `attached_prs`, a
@@ -773,6 +789,14 @@ alphabet.
 
 ## Footguns
 
+- Never send a `pr.set` from the window other than through
+  `RemotePrStore.set_records`, and never build its `base` from anything but
+  the mirror's list at the write: a URL in `base` that the writer had not seen
+  reads as a PR it dropped on purpose.
+- A `base` with one URL the protocol does not take would have the whole write
+  refused and reverted. `prstatus._FETCHABLE` ends in `$` and has no bound, so
+  `from_record` passes a trailing newline and any length: `prstore.record_urls`
+  leaves those out.
 - Redirecting `XDG_CONFIG_HOME` does **not** reliably hide gh's credentials
   (keyring); force `ghsetup.check` in captures of the notice — in the
   service's process (an e2e stub), since the check runs there.

@@ -381,6 +381,21 @@ The sequence the Collins window follows, which any client can:
    service's own requests sit beside them: `service.status`, which every
    server answers, and `service.restart`.
 
+A session's pull request list has several writers: the service itself and
+every client. Its records name their pull request by `url` and carry its
+`number`, oldest first. A `pr.set` without `base` replaces the saved list. A
+client that builds what it writes from the copy its `pr` events gave it sends
+the URLs of that copy as `base`, since the list can have moved without the news
+having arrived yet, and the service then takes the write as a change to that
+copy. A saved pull request that is neither in `base` nor in the write
+joined since: it stays, after the ones written. One in `base` that is no
+longer saved left since: it is not written back. Everything else is the
+client's: the order, the records, and the pull requests of `base` it left out,
+which go. An empty `base` therefore only adds. The reply says nothing of the
+result. The `pr` event that follows a change carries the list as saved, to
+the writer too, and it may differ from what was sent; `attached` names the
+ones that were not on the saved list before, never one the service kept.
+
 An event a client does not understand is dropped, one of a type it does
 not know included. A server sends an event to every client it concerns
 without asking what that client supports: the `reach` event goes to every

@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -213,7 +213,10 @@ downloads of each version, see the
   every session's pull requests (at launch, and the sidebar's refresh
   button) wrote the lists it had started from over the current ones. A PR a
   session picked up meanwhile left the sidebar row, or was taken for new a
-  second time and opened its page again.
+  second time and opened its page again. The same could happen to a PR saved
+  in the instant a refresh or an open tab wrote its list; the service now
+  merges such a write. That part needs a `collins-service` of this version, so
+  after an upgrade it starts with the service's next restart.
 
 - **A closed panel or editor stays closed.** With a session's last panel page
   closed, or its editor's files closed and the editor hidden, the old

@@ -863,7 +863,11 @@ SAMPLES = {
         "url": "https://github.com/o/r/pull/1",
         "status": {"state": "open", "checks": {"pass": 3}},
     },
-    ("pr.set", p.REQUEST): {"session": ID, "prs": [PR_RECORD]},
+    ("pr.set", p.REQUEST): {
+        "session": ID,
+        "prs": [PR_RECORD],
+        "base": ["https://github.com/o/r/pull/1"],
+    },
     ("pr.fetch", p.REQUEST): {"urls": ["https://github.com/o/r/pull/1"], "invalidate": True},
     ("pr.sweep", p.REQUEST): {
         "targets": [{"session": ID, "prs": [PR_RECORD], "cwd": "/home/u/project"}],

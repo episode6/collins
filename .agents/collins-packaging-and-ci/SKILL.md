@@ -216,10 +216,11 @@ name the main-branch ruleset requires, `packaging` (`python3 -m build
 full; unsigned, checks the upload set exists), `rpm` (Fedora image: SRPM,
 rpmlint, rebuild with `%check` = desktop-file + AppStream validation, `dnf
 install`, path assertions), `conformance` (the full image: the kit's own
-unit tests, then `scripts/run_conformance.py --skip-family prs --skip-family
-sandbox`, the kit against a scratch service of the checkout with
-`COLLINS_KEEPER=none` and the fake claude as its `claude`; no gh and no
-bubblewrap on the runner, so those two families are left out), `verify-versions`, `docs` (bare runner, Node 22:
+unit tests, then `scripts/run_conformance.py --skip-family sandbox`, the
+kit against a scratch service of the checkout with `COLLINS_KEEPER=none` and
+the fake claude as its `claude`; no bubblewrap on the runner, so that family
+is left out, and no gh, so the one `prs` check that calls it skips itself),
+`verify-versions`, `docs` (bare runner, Node 22:
 `npm run docs:build` in `docs/`, the same build `docs.yml` deploys from —
 here so a broken page fails the PR, since the deploy only runs on push to
 main and its red run appears in no PR's checks).

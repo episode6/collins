@@ -13,7 +13,7 @@ subprocess, with its exit status as this script's. It is what the
 `conformance` CI job runs; on a dev machine:
 
     python3 scripts/run_conformance.py                     # every level and family the service lists
-    python3 scripts/run_conformance.py --skip-family prs   # the CI job's shape, no gh and no bubblewrap
+    python3 scripts/run_conformance.py --skip-family sandbox   # the CI job's shape, no bubblewrap
     python3 scripts/run_conformance.py --service-only      # start a service, print its socket, wait
 
 Everything after the script's own options goes to the kit (`python3 -m
