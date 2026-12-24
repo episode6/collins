@@ -259,12 +259,14 @@ UNNAMED_WRITER_MSGID = N_(
 UNNAMED_YOUNG_S = 5.0
 UNNAMED_SLACK_S = 2.0
 WORKTREE_IN_USE_MSGID = N_("A session is still running in this worktree")
-# The one row about sessions archived while they ran (note_archived_running).
+# The row about sessions archived while they ran (note_archived_running).
 ARCHIVED_RUNNING_MSGID = N_("Archived sessions still running: {n} ({names})")
 ARCHIVED_RUNNING_MORE_MSGID = N_("Archived sessions still running: {n} ({names} and {more} more)")
 # How long the one look for sessions archived while they ran waits for the
-# first reading of the agent list, and how much of a name its row carries.
+# first reading of the agent list, how often it asks for one that is late, and
+# how much of a name its row carries.
 ARCHIVED_RUNNING_WAIT_S = 30
+ARCHIVED_RUNNING_LATE_S = 10
 ARCHIVED_RUNNING_NAME_MAX = 80
 # How long a job's thread waits for its main-loop landing (the repair's
 # forward, the worktree ask's sharing verdict) before reporting anyway.
@@ -555,6 +557,8 @@ class ServiceCore:
         self._stopping_facts: dict[int, _AgentFacts] = {}
         # The one look for sessions archived while they ran, while it waits.
         self._archived_look = 0
+        # Those it has told of in this run: its two halves can name the same.
+        self._archived_told: set[str] = set()
         # The plan files the adopted ptys launched from (PR-3.6): what the
         # start-up sweep of plan files keeps.
         self._adopted_plans: set[str] = set()
@@ -2578,9 +2582,10 @@ class ServiceCore:
         it. A restore starts nothing.
 
         A session whose running CLI no fact names (a fork, one that was
-        cleared: `unnamed_writer`) is archived all the same and ends nothing:
-        evidence is enough to refuse a trash, never to end somebody's work.
-        This is the one place that decides it."""
+        cleared: `unnamed_writer`) is archived all the same, and that CLI is
+        never ended by a session's archive: evidence is enough to refuse a
+        trash, never to end somebody's work. This is the one place that decides
+        it. A project's archive does end it (`_req_store_archive_project`)."""
         sessions = list(message.get("sessions"))
         if message.get("archived"):
             self.store.archive_many(sessions)
@@ -2590,7 +2595,10 @@ class ServiceCore:
         return protocol.reply(message.id)
 
     def _req_store_archive_project(self, message: protocol.Message, client: Client) -> dict:
-        """As `store.archive`, for every session of the project."""
+        """As `store.archive`, for every session of the project, and for the
+        agent ptys that run in the project with no session anybody knows: the
+        gesture names the project, so ending those is no guess
+        (`project_ptys`)."""
         project, archived = message.get("project"), bool(message.get("archived"))
         self.store.set_project_archived(project, archived)
         if archived:
@@ -3426,17 +3434,25 @@ class ServiceCore:
             self._sweep_source = GLib.timeout_add_seconds(SWEEP_POLL_S, self._sweep_tick)
         self.check_gh()
 
+    def _agents_read(self) -> bool:
+        """Whether a reading of the CLI's agent list has landed in this run."""
+        return self.background is not None and self.background.poller.read_once
+
     def _watch_archived_running(self) -> None:
-        """Have `note_archived_running` run once, on the first start of a
-        version that stops what is archived: when the store's first scan and
-        the first reading of the agent list are in, or the scan and
-        `ARCHIVED_RUNNING_WAIT_S`."""
-        if self.state is None or self.store is None or self.state.archived_running_notified:
+        """Have `note_archived_running` look, on the first start of a version
+        that stops what is archived: once the store's first scan is in, and the
+        first reading of the agent list or `ARCHIVED_RUNNING_WAIT_S`. A list
+        that has not been read by then is looked at when it is, if it is in
+        this run. With a keeper nobody can read there is no look in this run:
+        it would find nothing, and be the only one."""
+        if self.state is None or self.store is None or self.keeper_unread:
+            return
+        if all(self.state.archived_running_notified.values()):
             return
         deadline = time.monotonic() + ARCHIVED_RUNNING_WAIT_S
 
         def look() -> bool:
-            read = self.background is not None and self.background.poller.read_once
+            read = self._agents_read()
             if not self.store.applied or not (read or time.monotonic() >= deadline):
                 return GLib.SOURCE_CONTINUE
             self._archived_look = 0
@@ -3444,6 +3460,8 @@ class ServiceCore:
                 self.note_archived_running()
             except Exception:  # never let housekeeping take the service down
                 log.warning("the look for archived sessions that run failed", exc_info=True)
+            if not read and self.background is not None and not self.keeper_unread:
+                self._archived_look = GLib.timeout_add_seconds(ARCHIVED_RUNNING_LATE_S, look)
             return GLib.SOURCE_REMOVE
 
         self._archived_look = GLib.timeout_add(500, look)
@@ -3458,19 +3476,24 @@ class ServiceCore:
             flags["background"] = self.background.row_background(session_id)
         return flags
 
-    def archived_running(self) -> list[str]:
+    def archived_running(self, ptys: bool = True, agents: bool = True) -> list[str]:
         """The sessions put away (archived, or their project is) that run: an
-        agent pty whose CLI runs, or a background agent. Each by the row that
-        stands for it: its own where the store lists it, else the archived one
-        it went on from. One with a row still in the list is not among them,
-        whatever became of the ids it had before."""
+        agent pty whose CLI runs (*ptys*), or a background agent (*agents*).
+        Each by the row that stands for it: its own where the store lists it,
+        else the archived one it went on from. One with a row still in the list
+        is not among them, whatever became of the ids it had before."""
         store, state = self.store, self.state
-        running = {
-            record.session.session_id
-            for record in self._records()
-            if not record.session.fork and record.session.session_id and record.session.has_running_command()
-        } | self.running_sessions()
-        if self.background is not None:
+        running: set[str] = set()
+        if ptys:
+            running |= self.running_sessions()
+            running.update(
+                record.session.session_id
+                for record in self._records()
+                if not record.session.fork
+                and record.session.session_id
+                and record.session.has_running_command()
+            )
+        if agents and self.background is not None:
             running |= set(self.background.background_ids)
         found = []
         for session in store.all_sessions():
@@ -3484,13 +3507,27 @@ class ServiceCore:
     def note_archived_running(self) -> None:
         """Say, once in this state file's life, that sessions are archived and
         run on: an earlier version left them so, and nothing here ends what no
-        gesture named. One row of the notification history, which a window
-        turns into the question whether to stop them. A look that finds none is
-        the one look all the same."""
-        if self.state is None or self.state.archived_running_notified:
+        gesture named. A row of the notification history, which a window turns
+        into the question whether to stop them. A look that finds none is the
+        one look all the same, and is spent only on what it could see: the ptys
+        at once, the background agents when their list has been read (with a row
+        of their own then, for those the first did not have), and neither while
+        a keeper nobody can read holds the ptys."""
+        if self.state is None or self.keeper_unread:
             return
-        found = self.archived_running()
-        self.state.set_archived_running_notified()
+        looked = self.state.archived_running_notified
+        due = [half for half in ("ptys", "agents") if not looked[half]]
+        if not self._agents_read() and "agents" in due:
+            due.remove("agents")
+        if not due:
+            return
+        found = [
+            sid
+            for sid in self.archived_running(ptys="ptys" in due, agents="agents" in due)
+            if sid not in self._archived_told
+        ]
+        self._archived_told.update(found)
+        self.state.set_archived_running_notified(*due)
         if not found or self.notifications is None:
             return
         names = [

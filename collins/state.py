@@ -864,6 +864,14 @@ def _clean_new_chat_drafts(raw: object) -> dict[str, dict]:
     return out
 
 
+def _clean_looks(value: object) -> dict[str, bool]:
+    """Which halves of the one look for archived sessions that run are made
+    (ServiceCore.note_archived_running). A plain true, as it was first stored,
+    is both."""
+    looks = value if isinstance(value, dict) else dict.fromkeys(("ptys", "agents"), value)
+    return {half: looks.get(half) is True for half in ("ptys", "agents")}
+
+
 def _clean_ptys(raw: object) -> dict[str, dict[str, dict]]:
     """The pty table by app id (PR-3.6's ruling on M4 of the review of PR
     629): ``{<app id>: {<pty id>: row}}``. The flat table a service before
@@ -1180,7 +1188,7 @@ class AppState:
         # while they ran by a version that left them running, and told of them
         # (ServiceCore.note_archived_running). The service's alone: no client
         # is sent it.
-        self.archived_running_notified = False
+        self.archived_running_notified = _clean_looks(None)
         # The marks on each session's diff (split-service spec §3.8,
         # PR-1.11): session id -> {"notes": [...], "highlights": [...]},
         # diffnotes.mark_record each; written by the service's
@@ -1359,7 +1367,7 @@ class AppState:
             k: v for k, v in (data.get("pending_detaches") or {}).items() if isinstance(v, dict)
         }
         self.resume_on_start = _clean_set(data.get("resume_on_start"))
-        self.archived_running_notified = data.get("archived_running_notified") is True
+        self.archived_running_notified = _clean_looks(data.get("archived_running_notified"))
         self.diff_notes = {
             k: v for k, v in (data.get("diff_notes") or {}).items() if isinstance(v, dict)
         }
@@ -2140,10 +2148,12 @@ class AppState:
     def get_resume_on_start(self) -> list[str]:
         return list(self.resume_on_start)
 
-    def set_archived_running_notified(self) -> None:
-        """The one look for sessions archived while they ran is made."""
-        if not self.archived_running_notified:
-            self.archived_running_notified = True
+    def set_archived_running_notified(self, *halves: str) -> None:
+        """The one look for sessions archived while they ran is made, at these
+        *halves* of what runs ("ptys", "agents")."""
+        looks = {**self.archived_running_notified, **dict.fromkeys(halves, True)}
+        if looks != self.archived_running_notified:
+            self.archived_running_notified = looks
             self.save()
 
     # -- the diffs' marks and pending loads (§3.8, PR-1.11)

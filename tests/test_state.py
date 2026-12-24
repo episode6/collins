@@ -249,10 +249,28 @@ def test_a_stored_never_ask_stays(app_state):
 
 def test_the_look_for_archived_sessions_that_run_is_remembered(app_state):
     state = app_state.AppState(migrate=True, device=False)
-    assert state.archived_running_notified is False
-    state.set_archived_running_notified()
-    assert app_state.AppState(migrate=True, device=False).archived_running_notified is True
+    assert state.archived_running_notified == {"ptys": False, "agents": False}
+    state.set_archived_running_notified("ptys")
+    fresh = app_state.AppState(migrate=True, device=False)
+    assert fresh.archived_running_notified == {"ptys": True, "agents": False}
+    fresh.set_archived_running_notified("agents")
+    fresh = app_state.AppState(migrate=True, device=False)
+    assert fresh.archived_running_notified == {"ptys": True, "agents": True}
     assert "archived_running_notified" not in app_state.SHARED_KEYS
+
+
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        (True, (True, True)),
+        (False, (False, False)),
+        (None, (False, False)),
+        ({"ptys": True}, (True, False)),
+        ({"ptys": 1, "agents": "yes", "more": True}, (False, False)),
+    ],
+)
+def test_the_looks_are_read_whatever_was_stored(app_state, stored, read):
+    assert app_state._clean_looks(stored) == dict(zip(("ptys", "agents"), read, strict=True))
 
 
 def test_a_rows_own_chain_stops_at_the_first_id_with_a_row(app_state):

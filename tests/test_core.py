@@ -6340,7 +6340,7 @@ def test_archived_sessions_that_run_are_told_of_once(away):
     assert row.session_id == "" and row.args["n"] == 2
     assert set(row.args["names"].split(", ")) == {"First", "Second"} and "more" not in row.args
     assert row.body.startswith("Archived sessions still running: 2 (")
-    assert away.state.archived_running_notified
+    assert away.state.archived_running_notified == {"ptys": True, "agents": False}
     assert _stays(away, *ptys, visible)
     away.core.notifications.center.clear()
     away.core.note_archived_running()
@@ -6351,7 +6351,7 @@ def test_with_none_the_look_is_made_and_nothing_is_said(away, app_state):
     pty = away.run(away.ids["alpha1"])
     away.core.note_archived_running()
     assert _archived_rows(away) == []
-    assert app_state.AppState(migrate=True, device=False).archived_running_notified
+    assert app_state.AppState(migrate=True, device=False).archived_running_notified["ptys"]
     away.state.set_archived(away.ids["alpha1"], True)
     away.core.note_archived_running()
     assert _archived_rows(away) == [] and _stays(away, pty, seconds=0.2)
@@ -6381,6 +6381,86 @@ def test_more_than_three_names_are_counted(away):
     (row,) = _archived_rows(away)
     assert row.args["n"] == 5 and row.args["more"] == 2 and row.args["names"].count(", ") == 2
     assert "and 2 more" in row.body
+
+
+def _agents(away, *ids, read=True):
+    """The background agents as the CLI's list has them, *read* or not yet."""
+    poller = SimpleNamespace(read_once=read, background_ids=set(ids) if read else set())
+    away.core.background = SimpleNamespace(
+        poller=poller, background_ids=poller.background_ids, stop=lambda: None
+    )
+
+
+def test_a_look_under_an_unread_keeper_is_not_the_one_look(away, monkeypatch):
+    """It could see nothing, so nothing is written and the next start looks."""
+    monkeypatch.setattr(core_mod, "ARCHIVED_RUNNING_WAIT_S", 0)
+    sid = away.ids["alpha1"]
+    pty = away.run(sid)
+    away.state.set_archived(sid, True)
+    away.core.mark_keeper_unread("a test")
+    away.core._watch_archived_running()
+    assert not away.core._archived_look
+    away.core.note_archived_running()
+    assert not any(away.state.archived_running_notified.values()) and _archived_rows(away) == []
+    away.core.keeper_unread = False  # the next start, its keeper read
+    away.core._watch_archived_running()
+    assert pump(3, lambda: len(_archived_rows(away)) == 1)
+    assert away.state.archived_running_notified["ptys"] and _stays(away, pty, seconds=0.2)
+
+
+def test_agents_whose_list_is_read_late_get_a_row_of_their_own(away, monkeypatch):
+    monkeypatch.setattr(core_mod, "ARCHIVED_RUNNING_WAIT_S", 0)
+    monkeypatch.setattr(core_mod, "ARCHIVED_RUNNING_LATE_S", 1)
+    on_pty, agent = away.ids["alpha1"], away.ids["beta1"]
+    away.state.set_name(on_pty, "On a pty")
+    away.state.set_name(agent, "An agent")
+    away.run(on_pty)
+    for sid in (on_pty, agent):
+        away.state.set_archived(sid, True)
+    _agents(away, read=False)
+    away.core._watch_archived_running()
+    assert pump(3, lambda: _archived_rows(away))
+    assert [row.args["names"] for row in _archived_rows(away)] == ["On a pty"]
+    assert away.state.archived_running_notified == {"ptys": True, "agents": False}
+    pump(1.5)
+    assert len(_archived_rows(away)) == 1 and away.core._archived_look
+    # The first is in this list too (attached to its agent): it was named.
+    _agents(away, agent, on_pty)
+    assert pump(3, lambda: len(_archived_rows(away)) == 2)
+    assert {row.args["names"] for row in _archived_rows(away)} == {"On a pty", "An agent"}
+    assert away.state.archived_running_notified == {"ptys": True, "agents": True}
+    assert not away.core._archived_look
+    # The next start has nothing left to look at.
+    away.core._archived_told.clear()
+    away.core._watch_archived_running()
+    away.core.note_archived_running()
+    assert not away.core._archived_look and len(_archived_rows(away)) == 2
+    away.core.background = None
+
+
+def test_a_start_after_an_unread_list_looks_at_the_agents_alone(away):
+    on_pty, agent = away.ids["alpha1"], away.ids["beta1"]
+    away.state.set_name(agent, "An agent")
+    away.state.set_archived_running_notified("ptys")
+    away.run(on_pty)
+    for sid in (on_pty, agent):
+        away.state.set_archived(sid, True)
+    _agents(away, agent)
+    away.core.note_archived_running()
+    (row,) = _archived_rows(away)
+    assert row.args == {"n": 1, "names": "An agent"}
+    away.core.background = None
+
+
+def test_a_look_stored_as_a_plain_true_is_both_halves(away, app_state):
+    away.state.archived_running_notified = app_state._clean_looks(True)
+    away.run(away.ids["alpha1"])
+    away.state.set_archived(away.ids["alpha1"], True)
+    _agents(away, away.ids["alpha1"])
+    away.core._watch_archived_running()
+    away.core.note_archived_running()
+    assert not away.core._archived_look and _archived_rows(away) == []
+    away.core.background = None
 
 
 def test_the_look_waits_for_the_first_reading_of_the_agents(away, monkeypatch):
@@ -6434,7 +6514,7 @@ def test_a_service_start_over_archived_running_sessions_ends_nothing(away, tmp_p
         fresh.start_activity()
         fresh.start_background(fetch_ids=set, fetch_busy=set, watch_dirs=lambda: [])
         fresh._watch_archived_running()
-        assert pump(3, lambda: away.state.archived_running_notified)
+        assert pump(3, lambda: all(away.state.archived_running_notified.values()))
         rows = [r for r in fresh.notifications.center.rows() if r.kind == "archived-running"]
         assert len(rows) == 1 and rows[0].args["n"] == 1
         pump(1)
