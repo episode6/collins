@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -847,11 +847,11 @@ row.session-child.arriving > revealer > box {
 }
 
 /* A row on its way to the archive (see SessionRow.begin_archiving): the
-   archive itself can take seconds when the session's tab has to shut its
-   agent down first, so the row answers the click at once by sliding out of
-   the panel to the left as it fades. The translation doesn't measure the
-   panel; it only has to outrun the fade, and past 440px the row is gone at
-   any plausible panel width. ease-in, not ease: leaving accelerates. */
+   session has stopped, and the row slides out of the panel to the left as
+   it fades, the archive landing once that has played. The translation
+   doesn't measure the panel; it only has to outrun the fade, and past 440px
+   the row is gone at any plausible panel width. ease-in, not ease: leaving
+   accelerates. */
 row.session-child.archiving {
   transform: translateX(-440px);
   opacity: 0;

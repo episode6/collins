@@ -310,6 +310,9 @@ class MainWindow(Adw.ApplicationWindow):
         # Archive requested for an open session: applied only once its tab
         # really closes (page -> session id).
         self._archive_on_close: dict[Adw.TabPage, str] = {}
+        # Archives whose row is sliding out (_land_archive), by session id:
+        # the timeout that lands each, and what it runs.
+        self._landing_archives: dict[str, tuple[int, Callable[[], bool]]] = {}
         # Sessions whose archive is waiting on the "trash the worktree?"
         # dialog (see _set_archived), and the worktree-state records of the
         # ones whose answer was Trash, keyed by session id, for
@@ -832,6 +835,7 @@ class MainWindow(Adw.ApplicationWindow):
         and, for the last window, no write follows (§3.21)."""
         if self.closed_for_good:
             return
+        self._flush_landing_archives()
         app = self.get_application()
         others = [
             w for w in (app.get_windows() if app is not None else [])
@@ -6195,8 +6199,8 @@ class MainWindow(Adw.ApplicationWindow):
                     self._ask_editor_then_tab_close(page, tab)
                 return True
             # Every ask that could still cancel this close is behind us: a
-            # close carrying an archive starts its row's slide out here, not
-            # under a dialog that might yet keep the session.
+            # close carrying an archive greys its row out here, not under a
+            # dialog that might yet keep the session.
             self._archive_confirmed(page)
             if agent_busy:  # confirmed: start a graceful exit in the background
                 self._graceful_close(page)
@@ -6217,21 +6221,15 @@ class MainWindow(Adw.ApplicationWindow):
                 tab.release_pty()  # the tab's pty goes with it
         self._close_asking.discard(page)
         self._close_ok.discard(page)
-        # Ghosting again just before the archive lands is a no-op for the
-        # closes that came through the gate above, and the backstop for any
-        # that skipped it (a pre-confirmed re-entry): the ghost then bridges
-        # the moment between the archive below and the rebuild removing the
-        # row, instead of the row popping out mid-list.
+        # A no-op for the closes that came through the gate above, and the
+        # backstop for any that skipped it (a pre-confirmed re-entry).
         self._archive_confirmed(page)
         archive_session_id = self._archive_on_close.pop(page, None)
         if archive_session_id:
-            self.store.set_archived(archive_session_id, True)
-            self._offer_undo([archive_session_id])
             # The tab is closing and, unless it was detached (the session
             # runs on in the service, in its worktree), the session has
-            # stopped.
-            if not detaching:
-                self._settle_archived_worktree(archive_session_id)
+            # stopped: only now does its row slide out.
+            self._land_archive(archive_session_id, settle=not detaching, stopped=True)
         self._base_titles.pop(page, None)
         self._pending_resolved.pop(page, None)
         if isinstance(tab, TerminalTab):
@@ -6793,15 +6791,11 @@ class MainWindow(Adw.ApplicationWindow):
         still have cancelled it is behind us — even though the archive itself
         only lands once the tab really closes.
 
-        Two things follow from that, and both belong to this moment rather
-        than to the close: the row starts sliding out (see _archive_session
-        and the sidebar's begin_archiving), and the session's unread flag
-        comes off with it (why that matters is SessionStore._put_away's
-        docstring; this is the one path that can't wait for it). The flag
-        can't wait for the archive because the row doesn't: a running session
-        gets a graceful exit first, which takes seconds — longer for an agent
-        that won't drain — and for all of it the row is ghosted out of the
-        list while the badge still counts the session behind it.
+        A running session gets a graceful exit first, which takes seconds —
+        longer for an agent that won't drain. The row stays in the list for
+        all of it, greyed out: it slides away only once the session has
+        stopped (_land_archive), so a row that is gone means a session that
+        is. The unread flag comes off now, the person being done with it.
 
         Idempotent — the close flow re-enters _on_close_page while a graceful
         exit drains, and both the row and the flag ignore a second ask.
@@ -6810,8 +6804,42 @@ class MainWindow(Adw.ApplicationWindow):
         if session_id is None:
             return
         self.store.set_unread(session_id, False)
-        if not self.store.show_archived:
-            self.sidebar.begin_archiving(session_id)
+        self.sidebar.hold_for_archive(session_id)
+
+    def _land_archive(self, session_id: str, settle: bool = True, stopped: bool = False) -> None:
+        """Archive a session that has nothing left to wait for: its row
+        slides out, and the archive itself lands when the slide has played —
+        landing it now would rebuild the list right over the animation's
+        first frames. The row is insensitive meanwhile, so nothing can
+        double-book it. At once, with no slide, when the row is to stay
+        ("show archived") or the window is quitting and won't be there.
+
+        *settle* is off for a tab that was detached: the session runs on in
+        its worktree. *stopped* says its tab has just closed on it (see
+        _settle_archived_worktree)."""
+        if session_id in self._landing_archives:
+            return
+
+        def land() -> bool:
+            self._landing_archives.pop(session_id, None)
+            self.sidebar.release_archive_hold(session_id)
+            self.store.set_archived(session_id, True)
+            self._offer_undo([session_id])
+            if settle:
+                self._settle_archived_worktree(session_id, stopped=stopped)
+            return GLib.SOURCE_REMOVE
+
+        if self.store.show_archived or self._quitting:
+            land()
+            return
+        self.sidebar.begin_archiving(session_id)
+        self._landing_archives[session_id] = (GLib.timeout_add(ARCHIVE_GHOST_MS, land), land)
+
+    def _flush_landing_archives(self) -> None:
+        """The window is going: land what still waits on its row's slide."""
+        for source, land in list(self._landing_archives.values()):
+            GLib.source_remove(source)
+            land()
 
     def _archive_cancelled(self, page: Adw.TabPage) -> None:
         """A close that was carrying an archive got declined: forget the
@@ -6841,6 +6869,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._set_archived(session_id, not self.state.is_archived(session_id))
 
     def _set_archived(self, session_id: str, archived: bool) -> None:
+        if archived and self._archive_under_way(session_id):
+            return  # its session is still stopping, or its row sliding out
         if archived and self.state.get_setting("archive_worktree") == "ask":
             # The worktree question comes first: it has a Cancel, and a
             # cancelled archive must leave the session exactly where it is —
@@ -6851,6 +6881,14 @@ class MainWindow(Adw.ApplicationWindow):
             self._ask_worktree_then_archive(session_id)
             return
         self._archive_now(session_id, archived)
+
+    def _archive_under_way(self, session_id: str) -> bool:
+        """Whether an archive of this session is past every question and only
+        waits for the session to stop, or for its row's slide."""
+        return session_id in self._landing_archives or any(
+            sid == session_id and page in self._closing_pages
+            for page, sid in self._archive_on_close.items()
+        )
 
     def _ask_worktree_then_archive(self, session_id: str) -> None:
         """The archive_worktree setting is "ask": before anything is put away,
@@ -6946,10 +6984,10 @@ class MainWindow(Adw.ApplicationWindow):
             # Close the tab through the normal close-page flow, so a busy tab
             # still gets its confirmation dialog — and archive the session
             # only once the tab really closes: cancelling the dialog keeps it
-            # visible. The row's slide-out (_archive_confirmed) waits for
-            # that flow too: it starts from _on_close_page once every ask that
-            # could still cancel the close is behind it, never under a dialog
-            # still deciding.
+            # visible. The row's slide-out waits for the same moment (see
+            # _land_archive): until the session has stopped the row stays,
+            # greyed out once no ask can cancel the close any more
+            # (_archive_confirmed).
             self._archive_on_close[page] = session_id
             behavior = self.state.get_setting("archive_running_session")
             if behavior == "exit":
@@ -6984,34 +7022,17 @@ class MainWindow(Adw.ApplicationWindow):
             # "ask": the dialog offers the alternatives.
             self.tab_view.close_page(page)
             return
-        # Tabless: no dialog can interpose, so the row slides out right away
-        # (only when archiving will actually remove it from the list — with
-        # "show archived" on it stays, as an ordinary archived row). The
-        # archive itself then waits for the animation: with no tab to shut
-        # down there is no natural delay, and landing it now would rebuild
-        # the list right over the slide's first frames. The row is already
-        # insensitive, so nothing can double-book it while it waits.
-        if archived and not self.store.show_archived:
-            self.sidebar.begin_archiving(session_id)
-
-            def land() -> bool:
-                self.store.set_archived(session_id, True)
-                self._offer_undo([session_id])
-                self._settle_archived_worktree(session_id)
-                return GLib.SOURCE_REMOVE
-
-            GLib.timeout_add(ARCHIVE_GHOST_MS, land)
-            return
-        self.store.set_archived(session_id, archived)
         if archived:
-            self._offer_undo([session_id])
-            self._settle_archived_worktree(session_id)
-        else:
-            # Restored by hand: whatever Undo still held for this session is
-            # already done, and offering to "undo" it again would be noise.
-            self._drop_undo([session_id])
+            # Tabless: no dialog can interpose and there is no tab to shut
+            # down, so the row slides out right away.
+            self._land_archive(session_id)
+            return
+        self.store.set_archived(session_id, False)
+        # Restored by hand: whatever Undo still held for this session is
+        # already done, and offering to "undo" it again would be noise.
+        self._drop_undo([session_id])
 
-    def _settle_archived_worktree(self, session_id: str) -> None:
+    def _settle_archived_worktree(self, session_id: str, stopped: bool = False) -> None:
         """An archive of one session just landed and the session has stopped
         — it had no tab, or its tab has closed: what the archive_worktree
         setting says happens to the git worktree the session still occupies.
@@ -7026,7 +7047,9 @@ class MainWindow(Adw.ApplicationWindow):
         worktree back (_trashed_worktrees). Neither while the session runs
         on as a background agent, nor while another tab or background agent
         is working in that worktree: a session that shares one — a fork, a
-        /bg handoff still listed — hasn't stopped using it.
+        /bg handoff still listed — hasn't stopped using it. *stopped* is for
+        a session whose tab just closed: the row can still read as running
+        for the moment the service takes to reap a forced close.
 
         Only single archives come here: bulk archives (select mode, a whole
         project) would ask once per worktree, and leave them all alone
@@ -7042,7 +7065,11 @@ class MainWindow(Adw.ApplicationWindow):
         session = self.store.get_session(session_id)
         if session is None or self._is_detached(session_id):
             return
-        if self._page_for(session_id) is None and any(item.running for item in self._items_for(session_id)):
+        if (
+            not stopped
+            and self._page_for(session_id) is None
+            and any(item.running for item in self._items_for(session_id))
+        ):
             return  # running on in the Collins service with no tab: not stopped
 
         def land(state: dict) -> bool:

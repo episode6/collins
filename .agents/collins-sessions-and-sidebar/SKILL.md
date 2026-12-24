@@ -385,7 +385,11 @@ a tab whose session has no transcript yet), `NewThreadRow` (an empty group's
 offer). Rows bind to `SessionItem`; the list rebuilds only on
 `order_changed`. Rows arrive with a `Gtk.Revealer` slide (placeholders, Undo
 restores, New Thread offers) and leave with a CSS `transform: translateX`
-ghost (`.archiving`).
+ghost (`.archiving`). An archive's row leaves only once the session has
+stopped: `MainWindow._archive_confirmed` greys it out while the tab's
+graceful exit drains (`hold_for_archive`), the tab's final close slides it
+out, and `_land_archive` archives when the slide has played (at once in a
+quit or with "show archived" on; a closing window flushes what waits).
 
 **Row menus outlive the rows.** A rebuild (`_rebuild_rows`, an archive
 landing among its causes) destroys every row, and a popover parented on one

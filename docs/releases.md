@@ -44,6 +44,10 @@ downloads of each version, see the
   its *Max width* into the free space around it, so the conversation keeps
   the width it had, and shrinks back when the panel closes. With no space to
   spare nothing moves.
+- **An archived session's row leaves once the session has stopped.**
+  Archiving a running session used to slide its row out of the sidebar at
+  once, while the agent was still shutting down behind it. The row now
+  stays, greyed out, until the session has exited, and slides away then.
 - **A running session looks the same with or without a tab.** The yellow
   guide line and yellow barber pole of a detached session are gone: every
   running row has a full-strength title and a grey guide line, the blue

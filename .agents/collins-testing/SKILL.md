@@ -419,7 +419,8 @@ without yielding to the main loop in between, or allow for the wait.
 **Two checks own the process boundary.** `check_service_survives_client.py`
 starts a session, SIGKILLs the app, starts a second app on the same service
 and opens the running row (the screen compared with `debug.screen`);
-`check_detach_reopen.py` covers detach, the running row, reopen on attach,
+`check_archive_running.py` holds an archived row in place until its CLI has
+exited; `check_detach_reopen.py` covers detach, the running row, reopen on attach,
 *Stop Sessions* (`service.status.ptys` empty) and `open_tabs` surviving a
 relaunch. A check that needs the service's own files finds them where
 `api.server` says: `api.sock`, `service.lock` and `local-proof` under

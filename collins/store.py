@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """SessionStore: the single source of truth between disk and UI.
 
@@ -680,10 +680,8 @@ class SessionStore(GObject.Object):
         archive lands can never be taken off again: no row shows it, and
         nothing can clear a flag on an item that no longer exists. The status
         icon goes on counting it for as long as the session's *tab* outlives
-        its row — which archiving arranges routinely, since a session that is
-        still running gets a graceful exit that can take seconds, and the row
-        ghosts out the moment the archive is certain (see the window's
-        `_archive_confirmed`). That badge is then stuck: it counts a session
+        its row, as one archived from another window's list or in bulk does.
+        That badge is then stuck: it counts a session
         with nowhere left to click.
 
         So the flag comes off here, while the item is still there to take it
