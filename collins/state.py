@@ -408,11 +408,11 @@ DEFAULT_SETTINGS = {
     "window_height": 800,
     "window_maximized": False,
     "last_active_session": "",  # session in the active tab when the last window closed
-    # Whether a launch reopens last_active_session. Off by default: launching
-    # into an old session resumes it, and a resume the user didn't ask for is
-    # a surprise. The id above is recorded either way, so switching this on
+    # Whether a launch reopens last_active_session when no open tabs
+    # are recorded (`open_tabs`, which reopen whatever this says). On by
+    # default; the id above is recorded either way, so switching this back on
     # works from the very next launch.
-    "restore_last_session": False,
+    "restore_last_session": True,
     "editor_width": 0,  # last-set editor panel width in px (0 = default fraction)
     "editor_style_scheme": "",  # GtkSource style scheme id; "" = follow the app's light/dark scheme
     "editor_font": "",  # empty = system monospace
