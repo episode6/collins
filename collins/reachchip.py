@@ -10,9 +10,15 @@ this device, as the person at it. It takes effect at once, with no dialog,
 and it is never remembered: a tab starts with it off, and so does every
 connection (client-reach spec D3).
 
+On the new-chat screen there is no session to lend to yet, so a tick there is
+the person's word for the one Send starts: held here, in the tab's memory
+alone, spent by the first attach of its pty (`take_ahead`), before the first
+prompt is typed, and dropped with the screen or the connection.
+
 The chip draws and decides nothing. The box shows what
 `reachclient.ReachClient.state` says of this tab's pty and nothing else, read
-again after every toggle, so it is never ticked for commands that are off;
+again after every toggle, so it is never ticked for commands that are off
+(before there is a pty, it shows the tick that waits for one);
 who serves the session is the service's word, the last `reach` event
 (`reachstatus.serving`); and what ran here is `ReachClient.commands`.
 """
@@ -50,18 +56,22 @@ def user_name() -> str:
 class ReachChip(Gtk.MenuButton):
     """See the module docstring. *pty* is the agent pty of the tab (None with
     none to lend to), *session* its session's id, *client* the app's
-    `ReachClient` (None with no app behind the tab)."""
+    `ReachClient` (None with no app behind the tab), *upcoming* whether the tab
+    is a new-chat screen, whose Send starts the session a tick is for."""
 
     def __init__(
         self,
         pty: Callable[[], int | None],
         session: Callable[[], str | None],
         client: Callable[[], object | None],
+        upcoming: Callable[[], bool] = lambda: False,
     ) -> None:
         super().__init__()
         self._pty = pty
         self._session = session
         self._client = client
+        self._upcoming = upcoming
+        self._ahead = False  # ticked on the new-chat screen, for its session
         self._event: dict | None = None
         self._rows: list | None = None
         self._ticker = 0
@@ -121,17 +131,27 @@ class ReachChip(Gtk.MenuButton):
         is lent and nobody is known to serve. (`ReachClient` has dropped its
         records already.)"""
         self._event = None
+        self._ahead = False
         self.sync()
+
+    def take_ahead(self) -> bool:
+        """Whether the person ticked the box on the new-chat screen, for the
+        session just started. Good once, and only while the chip shows: a
+        tick nobody can see or take back grants nothing."""
+        ahead, self._ahead = self._ahead and self.get_visible(), False
+        return ahead
 
     # -- the drawing ------------------------------------------------------------
 
     def _lends(self) -> bool:
         pty, client = self._pty(), self._client()
-        return pty is not None and client is not None and client.state(pty)["exec"] is True
+        if pty is None:
+            return self._ahead and self._upcoming()
+        return client is not None and client.state(pty)["exec"] is True
 
     def _can_lend(self) -> bool:
         return (
-            self._pty() is not None
+            (self._pty() is not None or self._upcoming())
             and self._client() is not None
             and bool(getattr(apilink.current(), "connected", False))
         )
@@ -142,9 +162,13 @@ class ReachChip(Gtk.MenuButton):
         self._label.set_visible(lends)
         self._face.remove_css_class("dim-label" if lends else "warning")
         self._face.add_css_class("warning" if lends else "dim-label")
-        self.set_tooltip_text(
-            _("This session can run commands on this device") if lends else _("Client access")
-        )
+        if not lends:
+            tooltip = _("Client access")
+        elif self._pty() is None:
+            tooltip = _("This session can run commands on this device once it starts")
+        else:
+            tooltip = _("This session can run commands on this device")
+        self.set_tooltip_text(tooltip)
         self._box.handler_block(self._toggled)
         self._box.set_active(lends)
         self._box.handler_unblock(self._toggled)
@@ -187,6 +211,8 @@ class ReachChip(Gtk.MenuButton):
         pty, client = self._pty(), self._client()
         if pty is not None and client is not None:
             client.set_session(pty, self._session(), exec_=box.get_active())
+        elif self._can_lend():
+            self._ahead = box.get_active()
         self.sync()
 
     # -- the clock of an open popover -------------------------------------------

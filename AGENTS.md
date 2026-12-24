@@ -523,7 +523,9 @@ box; it shows for a client that is not local, on a hello that lists `reach`
 `ReachClient.state`'s word and nothing else's, read again after every
 toggle; who serves is the last `reach` event's. The tab calls
 `set_session(…, exec_=False)` after every attach (`_reach_start`: a spawn, a
-running pty, a reconnect; commands are never remembered) and `forget` when
+running pty, a reconnect; commands are never remembered; the one exception
+is a spawn from the new-chat screen whose box the person had ticked,
+`ReachChip.take_ahead`, held in the tab's memory and good once) and `forget` when
 it closes, detaches or its pty exits (`_reach_forget`): **only the box's own
 `toggled`, by the person, ever turns commands on**. Preferences' *Client
 network for new sessions* is insensitive with the service's own words under

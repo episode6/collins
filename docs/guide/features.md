@@ -1810,6 +1810,10 @@ session's footer, a small laptop, lends it one thing: **Commands**. Tick the
 box in its popover and the session can run commands on your computer; the
 chip then reads *Client access* in the warning colour.
 
+On the new-chat screen the box can be ticked before there is a session: the one
+*Send* starts has the access from its first prompt on. A draft you come back to
+starts with it off.
+
 Ticking it grants the session your user account on this device: any command,
 with no question before each one, for as long as the box is ticked. It is
 never remembered. Every tab starts with it off, and it is off again after

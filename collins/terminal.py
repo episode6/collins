@@ -2573,6 +2573,7 @@ class TerminalTab(Gtk.Box):
         self._prompt_handle = (self.session.handle or "") if prompt else ""
         if self.pty_id is None:
             self._settle_prompt(lost=True)  # refused: nobody will type it
+            self._reach_chip.forget()  # nor is there a session to lend to
         # Shells open right now, at a launch that will move into a worktree,
         # get the offer to move with it once the worktree exists.
         if bool(options and options.worktree) and bool(self._dock.shell_pages()):
@@ -2696,7 +2697,8 @@ class TerminalTab(Gtk.Box):
             session.handle = str(reply.get("handle") or "")
             view.attach(session.pty)
             self._fresh_spawn = fresh
-            self._reach_start()
+            # The new-chat screen's tick, before the service types the prompt.
+            self._reach_start(exec_=self._reach_chip.take_ahead())
             self._land_where_the_service_says(request["cwd"], reply.get("cwd"))
             # The shells opened before the spawn (the new-chat screen's)
             # learn the session they belong to, so the service re-files
@@ -3212,7 +3214,10 @@ class TerminalTab(Gtk.Box):
         # What this device lends the session (reachchip): its Commands box,
         # for a client that is not on the service's machine (_sync_reach_chip).
         self._reach_chip = reachchip.ReachChip(
-            pty=lambda: self.pty_id, session=self._reach_session, client=_reach_client
+            pty=lambda: self.pty_id,
+            session=self._reach_session,
+            client=_reach_client,
+            upcoming=lambda: self.is_new_chat,
         )
         self._reach_chip.set_visible(False)
         self._model_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
@@ -3666,13 +3671,15 @@ class TerminalTab(Gtk.Box):
         it is lent: a fork's own, never its origin's."""
         return (self.session.forked or None) if self.fork else self.session_id
 
-    def _reach_start(self) -> None:
+    def _reach_start(self, exec_: bool = False) -> None:
         """This tab has just attached its pty, first or again after a
         reconnect: it lends the session nothing until the person says so on
-        this connection (D3), and the service is told so."""
+        this connection (D3), and the service is told so. *exec_* is that
+        word given ahead, on the new-chat screen this pty was spawned from
+        (`ReachChip.take_ahead`), and nothing else's."""
         client, pty = _reach_client(), self.pty_id
         if client is not None and pty is not None:
-            client.set_session(pty, self._reach_session(), exec_=False)
+            client.set_session(pty, self._reach_session(), exec_=exec_)
         self._reach_chip.sync()
 
     def _reach_forget(self) -> None:

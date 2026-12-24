@@ -115,7 +115,8 @@ downloads of each version, see the
   (`collins-client adb devices`, `rsync -e 'collins-client --ssh' …`).
   It is off for every tab and after every reconnect, and unticking it ends
   what is running, as does a window that closes, crashes or is killed. The
-  popover lists what ran.
+  popover lists what ran. Ticked on the new-chat screen, it is on from the
+  first prompt.
   [Client access](/guide/features#client-access) has the details. *Client
   network for new sessions* is unavailable, with the reason under it, on a
   service that cannot launch such a session.
