@@ -46,6 +46,9 @@ The data (every key optional)::
                 `implementation`, and `service.restart` is still served
     pins_callers  true: commands on a client are allowed whatever kernel the
                 check runs on (reachserver.pins_callers, Linux 6.5)
+    reach_probe  what the machine answers when asked whether it can launch a
+                session able to route (`reach.probe`): "available", or why not.
+                With no tools behind it: a launch asked for falls back
     refuse_subscribe  how many of the first `subscribe`s to refuse `unknown`: a
                 server whose first subscribe fails, which is the Reconnecting
                 banner and no failed startup (spec D6)
@@ -233,6 +236,13 @@ def apply() -> None:
         from collins.service import reachserver
 
         reachserver.pins_callers = lambda: True
+    if data.get("reach_probe"):
+        from collins.service import reach
+
+        reach.MachineProbe._ask = lambda self: (
+            setattr(self, "_answer", reach.Probed(str(data["reach_probe"]))),
+            self._landed.set(),
+        )
     if data.get("refuse_subscribe"):
         _refuse_subscribe(int(data["refuse_subscribe"]))
     if "gh_json" in data:
