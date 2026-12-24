@@ -68,6 +68,9 @@ downloads of each version, see the
   unsent prompt and its composer opens again with the text in it. The saved
   copy now stays until the prompt is sent or goes back into the agent's
   input box.
+- **Opening a session no longer takes the keyboard back.** On a slow machine
+  the terminal took the keyboard a moment after its session opened, also
+  from a search you had gone to meanwhile.
 - **Preview Markdown in the editor.** With a `.md` file open, the eye
   button in the editor's footer shows it rendered, drawn like a pull
   request's description: headings, tables, task lists, highlighted code

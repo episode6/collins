@@ -398,6 +398,9 @@ because the open that moved the selection is still wiring its page.
 every page but the selected one: `DETACH` (`_detached_pages`), `CLOSE`
 (`_confirmed_closes`: a new-chat screen, whose draft the close keeps, a tab
 whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does nothing in a quit.
+The keyboard follows the selection through `_focus_terminal_soon`, at
+`PRIORITY_DEFAULT` too: at an idle's own priority the grab lands when the drawing
+pauses, on a slow machine after the user has gone to the sidebar's search.
 
 - **It asks nothing, so what a detach would lose keeps the tab**, with one
   toast per page until it has been selected again (`_kept_told`), the reason

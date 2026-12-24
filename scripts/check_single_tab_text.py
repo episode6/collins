@@ -377,6 +377,10 @@ def steps():
     yield from until(lambda: pty not in store.agent_ptys())
     with open(f"{E2E}/bin/slow", "w", encoding="utf-8"):
         pass
+    # A machine slow to draw: nothing at an idle's priority runs until the
+    # user has gone to the search.
+    drawing = [True]
+    GLib.idle_add(lambda: drawing[0], priority=GLib.PRIORITY_DEFAULT_IDLE - 1)
     win.open_session(store.get_session(A))
     yield from until(lambda: tab_of(win, A) is not None and tab_of(win, A)._agent_is_running())
     tab = tab_of(win, A)
@@ -385,6 +389,9 @@ def steps():
     win.sidebar.search_btn.set_active(True)
     win.sidebar.search_entry.grab_focus()
     held = win.get_focus()
+    drawing[0] = False
+    yield 200
+    check("...and the search keeps the keyboard it was given", win.get_focus() is held, win.get_focus())
     os.remove(f"{E2E}/bin/slow")
     yield from until(tab.composer_open)
     yield 300
