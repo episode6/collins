@@ -237,6 +237,11 @@ downloads of each version, see the
   merges such a write. That part needs a `collins-service` of this version, so
   after an upgrade it starts with the service's next restart.
 
+- **A pull request page comes back at once.** Switching to another session
+  and back loaded the PR page from nothing each time. Collins now keeps what
+  each page last read and shows it straight away, reading it again in the
+  background only when it is more than a minute old or the PR has moved.
+
 - **A closed panel or editor stays closed.** With a session's last panel page
   closed, or its editor's files closed and the editor hidden, the old
   arrangement could stay saved and be back each time you opened the session.

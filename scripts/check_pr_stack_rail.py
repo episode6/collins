@@ -1333,6 +1333,7 @@ def step_narrow() -> bool:
     # comes out 10 px short of it, a Wayland one exactly), then the stack
     # lands on the same page.
     e2e_service.update_stubs(pr_detail=prdetail.detail_record(detail(None, known=True, url=MIXED_URL)))
+    remoteprs.forget_details()  # or it would draw what the page before it read
     state["capture"] = capture_start()
     # libadwaita's windows are 360 px at the least: a fixed 40 px strut
     # beside the page leaves it exactly its own 320.
@@ -1401,6 +1402,28 @@ def step_narrow_loaded() -> bool:
     prstatus.absorb_entry(MIXED_URL, {"state": "OPEN", "checks": {"passed": 0, "failed": 3, "pending": 0}})
     HUB.emit("status-changed", MIXED_URL)
     check("…and whose mark follows the page's own status", node.drawn.failed == 3, node.drawn)
+    win.destroy()
+    # The page opened again, as a switch back to its session does: the stack
+    # comes from the kept detail, drawn as the page is mapped.
+    win = Adw.ApplicationWindow(application=app, default_width=NARROW_WINDOW, default_height=NARROW_HEIGHT)
+    page = make_page(PullRequest(number=PR_NUMBER, url=PR_URL, repository=REPO))
+    # After the page's own handler, on the same turn: nothing was fetched yet.
+    page.connect("map", lambda page: state.setdefault("kept_nodes", len(page._rail.nodes())))
+    win.set_content(page)
+    win.present()
+    state["narrow"] = (win, page)
+    return later(step_reopened, 800)
+
+
+def step_reopened() -> bool:
+    win, page = state["narrow"]
+    rail = page._rail
+    check("a page opened again has its rail at once", state.get("kept_nodes") == 20, state.get("kept_nodes"))
+    node = node_for(rail, PR_NUMBER)
+    adj = rail._scroller.get_vadjustment()
+    top = top_of(node, rail._scroller)
+    check("…scrolled to its own node", adj.get_value() > 0 and 0 <= top < adj.get_page_size(),
+          (top, adj.get_value(), adj.get_page_size()))
     win.destroy()
     # The click: a neighbour's page opens beside this one, in the dock. Its
     # own fetch answers nothing (the stub answers every URL alike), so it

@@ -339,6 +339,11 @@ Enter opens, Esc closes.
   first paragraph — or the first items of a list, the first rows of a
   table — behind *Show more*. Without the parser installed the page falls
   back to its plainer built-in renderer.
+- **A PR page comes back at once.** What a page last read is kept while
+  Collins runs, so switching back to a session shows its PR page as it was
+  instead of loading it again. It is read again in the background once it
+  is a minute old, or sooner when the PR moved: its checks or state
+  changed, you acted on it, or the session finished a run.
 - **The Files view is the git page's diff.** A PR page's *Files* view draws
   the PR's patch with the same native view as the [git page](#git-page) — a
   card per file, a syntax-highlighted view per hunk, split or stacked as

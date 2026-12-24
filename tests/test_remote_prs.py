@@ -574,6 +574,128 @@ def status_cache():
     prstatus._inflight.clear()
 
 
+# -- the details kept -------------------------------------------------------------
+
+
+@pytest.fixture
+def details(wired, status_cache, monkeypatch):
+    """Nothing kept, a clock of the test's, and a service that answers every
+    detail with the one staged under its URL."""
+    remoteprs.forget_details()
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(remoteprs, "_now", lambda: clock["now"])
+    monkeypatch.setattr(prdetail, "fetch", lambda url: _detail())
+    yield clock
+    remoteprs.forget_details()
+
+
+def test_a_detail_read_is_kept_and_current_for_a_minute(details):
+    assert remoteprs.cached_detail(URL1) is None
+    assert not remoteprs.detail_is_current(URL1)
+    detail = remoteprs.fetch_detail(URL1)
+    assert remoteprs.cached_detail(URL1) is detail
+    details["now"] += remoteprs.DETAIL_FRESH_S - 1
+    assert remoteprs.detail_is_current(URL1)
+    details["now"] += 1
+    assert not remoteprs.detail_is_current(URL1)
+    assert remoteprs.cached_detail(URL1) is detail  # old, and still shown
+
+
+def test_a_url_in_another_case_is_the_same_pr(details):
+    detail = remoteprs.fetch_detail(URL1)
+    other = URL1.replace("/o/r/", "/O/R/")
+    assert remoteprs.cached_detail(other) is detail
+    remoteprs.details_moved([other])
+    assert not remoteprs.detail_is_current(URL1)
+
+
+def test_a_failed_read_keeps_the_detail_there_is(details, monkeypatch):
+    detail = remoteprs.fetch_detail(URL1)
+    monkeypatch.setattr(prdetail, "fetch", lambda url: None)
+    assert remoteprs.fetch_detail(URL1) is None
+    assert remoteprs.cached_detail(URL1) is detail
+
+
+def test_a_status_that_says_otherwise_makes_a_detail_out_of_date(details):
+    detail = remoteprs.fetch_detail(URL1)
+    prstatus.absorb_entry(URL1, {**_entry(1), "state": "MERGED"})
+    assert prstatus.known(detail.summary).state == "MERGED"
+    assert not remoteprs.detail_is_current(URL1)
+
+
+def test_the_status_of_the_same_reply_leaves_a_detail_current(details, monkeypatch):
+    """Through gh's own reply, its status absorbed and its summary over the
+    wire: the two must compare equal, or no detail would ever be current."""
+    data = {
+        "title": "One", "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "headRefOid": "a" * 40,
+        "statusCheckRollup": [
+            {"name": "ci", "conclusion": "SUCCESS"}, {"name": "e2e", "status": "IN_PROGRESS"},
+        ],
+        "comments": [{"author": {"login": "claude"}, "viewerDidAuthor": False, "body": "hi",
+                      "createdAt": "2026-01-01T00:00:00Z"}],
+        "commits": [{"oid": "a" * 40, "committedDate": "2026-01-02T00:00:00Z"}],
+    }
+
+    def fetch(url):
+        prstatus.absorb(url, data)
+        return prdetail.parse_detail(url, data, None)
+
+    monkeypatch.setattr(prdetail, "fetch", fetch)
+    assert remoteprs.fetch_detail(URL1).summary.title == "One"
+    assert prstatus.status_entry(URL1) is not None
+    assert remoteprs.detail_is_current(URL1)
+
+
+def test_an_action_makes_a_detail_out_of_date_failed_or_not(details, monkeypatch):
+    from collins import practions
+
+    pr = prstatus.PullRequest(number=1, url=URL1, repository="o/r")
+    for answer in (None, "not mergeable"):
+        monkeypatch.setattr(practions, "perform", lambda key, pr, answer=answer: answer)
+        details["now"] += 1
+        remoteprs.fetch_detail(URL1)
+        remoteprs.fetch_detail(URL2)
+        assert remoteprs.detail_is_current(URL1)
+        remoteprs.perform(practions.MERGE, pr)
+        assert not remoteprs.detail_is_current(URL1)
+        assert remoteprs.detail_is_current(URL2)
+        remoteprs.perform(practions.STACK_MERGE, pr)  # moves its neighbours too
+        assert not remoteprs.detail_is_current(URL2)
+
+
+def test_a_read_asked_for_before_the_pr_moved_is_not_current(details, monkeypatch):
+    def fetch(url):
+        details["now"] += 2
+        remoteprs.details_moved([url])  # while gh was answering
+        details["now"] += 2
+        return _detail()
+
+    monkeypatch.setattr(prdetail, "fetch", fetch)
+    remoteprs.fetch_detail(URL1)
+    assert remoteprs.cached_detail(URL1) is not None
+    assert not remoteprs.detail_is_current(URL1)
+
+
+def test_a_read_of_the_service_left_behind_is_not_kept(details, monkeypatch):
+    def fetch(url):
+        remoteprs.forget_details()  # the window switched service meanwhile
+        return _detail()
+
+    monkeypatch.setattr(prdetail, "fetch", fetch)
+    remoteprs.fetch_detail(URL1)
+    assert remoteprs.cached_detail(URL1) is None
+
+
+def test_the_least_recently_used_detail_goes_first(details):
+    urls = [f"https://github.com/o/r/pull/{n}" for n in range(1, remoteprs.DETAILS_KEPT + 1)]
+    for url in urls:
+        remoteprs.fetch_detail(url)
+    assert remoteprs.cached_detail(urls[0]) is not None  # looked at again
+    remoteprs.fetch_detail("https://github.com/o/r/pull/999")
+    assert remoteprs.cached_detail(urls[0]) is not None
+    assert remoteprs.cached_detail(urls[1]) is None
+
+
 def _stacked_detail():
     stack = prstack.PrStack(9, "main", (
         prstack.StackEntry(1, URL1, "Fix", "OPEN"),

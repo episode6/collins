@@ -13,9 +13,12 @@ right-click on either tab opens that view's github.com
 twin in the browser (`_VIEW_GITHUB_PATHS`) — the escape hatch for whatever
 the native page doesn't render. The data is `prdetail.fetch`'s reply, fetched on a
 worker thread on first show, on the Refresh button, and (throttled) whenever
-the page comes back into view; the widgets here only ever render what that
-GTK-free layer parsed and bounded. Failures keep the last-loaded content
-under an inline banner — stale beats blank, as everywhere in the PR stack.
+the page comes back into view. The last reply for each PR outlives its page
+(`remoteprs.cached_detail`), so a page opened again, as every switch back to
+its session does, draws that at once and asks only if it is out of date; the
+widgets here only ever render what that GTK-free layer parsed and bounded.
+Failures keep the last-loaded content under an inline banner — stale beats
+blank, as everywhere in the PR stack.
 
 A landed fetch patches the page rather than rebuilding it (`_Slots`): every
 card, check row, file section and list row is keyed, and one the new reply
@@ -143,6 +146,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -307,6 +311,9 @@ class PrViewPage(Adw.Bin):
         self._pr = pr
         self._host_factory = host_factory
         self._detail: prdetail.PullRequestDetail | None = None
+        # The last reply drawn, as `remoteprs` keeps it: a kept one that is
+        # not this is another page's newer read (see `_on_map`).
+        self._drawn: prdetail.PullRequestDetail | None = None
         self._fetching = False
         # A forced read that arrived while one was already in flight, waiting
         # to be re-issued: the fetch in flight was dispatched before whatever
@@ -568,7 +575,7 @@ class PrViewPage(Adw.Bin):
         # strip appearing, this tab being selected, and the session tab
         # coming back to the front — exactly the moments a stale page would
         # otherwise be looked at.
-        self.connect("map", lambda *_a: self._fetch())
+        self.connect("map", self._on_map)
 
     def _link_switcher_tabs(self, switcher: Adw.ViewSwitcher) -> None:
         """Each tab opens its github.com twin on a right-click (see
@@ -733,6 +740,24 @@ class PrViewPage(Adw.Bin):
         )
         self._scroll_to(self._scroller, target)
 
+    def _on_map(self, *_args) -> None:
+        """The page came into view: show the newest detail any page of this
+        PR has read, and read it again unless that one is still current.
+
+        The kept copy goes up even when it is out of date (stale beats
+        blank): the read that follows patches in what changed."""
+        if not self._fetching:
+            detail = remoteprs.cached_detail(self.pr_url)
+            current = detail is not None and remoteprs.detail_is_current(self.pr_url)
+            if detail is not None and detail is not self._drawn:
+                # Under this page's own URL: the reader of the kept one may
+                # have written the repository in another case.
+                summary = replace(known(detail.summary), url=self.pr_url)
+                self._show_detail(detail, summary, reveal=current)
+            if current:
+                return
+        self._fetch()
+
     def _fetch(self, force: bool = False) -> None:
         """Load the PR off the main loop. Unforced calls (map events) are
         throttled once something is loaded, so flipping between tabs doesn't
@@ -799,19 +824,26 @@ class PrViewPage(Adw.Bin):
                 self._show_empty()
                 self._files_placeholder(_("Nothing loaded yet."))
             return GLib.SOURCE_REMOVE
+        self._show_detail(detail, detail.summary)
+        return GLib.SOURCE_REMOVE
+
+    def _show_detail(
+        self, detail: prdetail.PullRequestDetail, summary: PullRequest, reveal: bool = True
+    ) -> None:
+        """Draw *detail*, the header off *summary*. *reveal* False leaves a
+        waiting `reveal_unresolved` to the read that is about to follow."""
         self._banner.set_reveal_child(False)
-        self._detail = detail
-        self._pr = detail.summary
+        self._detail = self._drawn = detail
+        self._pr = summary
         self._sync_header()
         self._sync_conversation()
         self._sync_files()
         self._sync_stack()
         self.emit("title-changed")
-        if self._pending_reveal:
+        if self._pending_reveal and reveal:
             # The deep link arrived before the page had anything to land on.
             self._pending_reveal = False
             self.reveal_unresolved()
-        return GLib.SOURCE_REMOVE
 
     # -- header ---------------------------------------------------------------
 
