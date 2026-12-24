@@ -178,20 +178,26 @@ def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
     ]
     assert sorted(handed) == [
         ("_service_attach", []),
-        ("_service_spawn", ["self._reach_chip.take_ahead()"]),
+        ("_service_spawn", ["ahead"]),
         ("reattach", []),
     ]
-    chip = ast.parse((package / "reachchip.py").read_text(encoding="utf-8"))
-    sets = [
-        (function.name, ast.unparse(node.value))
-        for function in ast.walk(chip)
-        if isinstance(function, ast.FunctionDef)
-        for node in ast.walk(function)
-        if isinstance(node, ast.Assign) and "self._ahead" in ast.unparse(node.targets[0])
-    ]
+    assert [
+        ast.unparse(node.value)
+        for node in ast.walk(terminal)
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "ahead"
+    ] == ["self._reach_chip.take_ahead()"]
+    sets = []
+    for path in sorted(package.rglob("*.py")):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            for node in ast.walk(function):
+                stored = isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
+                if stored and node.attr == "_ahead":
+                    sets.append((path.stem, function.name))
     assert sorted(sets) == [
-        ("__init__", "False"),
-        ("_on_toggled", "box.get_active()"),
-        ("forget", "False"),
-        ("take_ahead", "(self._ahead and self.get_visible(), False)"),
+        ("reachchip", "__init__"),
+        ("reachchip", "_on_toggled"),
+        ("reachchip", "forget"),
+        ("reachchip", "take_ahead"),
     ]

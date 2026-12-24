@@ -2691,14 +2691,18 @@ class TerminalTab(Gtk.Box):
                 request["sandbox_box"] = options.sandbox_box
             if options.sandbox_plan:
                 request["sandbox_plan"] = options.sandbox_plan
+        # The new-chat screen's tick, spent however the spawn ends: it was for
+        # the session this starts, never for one found running already.
+        ahead = self._reach_chip.take_ahead()
         try:
             reply = self._client.request(request)
             session.pty = int(reply["pty"])
             session.handle = str(reply.get("handle") or "")
             view.attach(session.pty)
             self._fresh_spawn = fresh
-            # The new-chat screen's tick, before the service types the prompt.
-            self._reach_start(exec_=self._reach_chip.take_ahead())
+            # Sent behind this call. The prompt waits for the CLI's start-up,
+            # not for the offer, which a slow reach channel can hold up.
+            self._reach_start(exec_=ahead)
             self._land_where_the_service_says(request["cwd"], reply.get("cwd"))
             # The shells opened before the spawn (the new-chat screen's)
             # learn the session they belong to, so the service re-files
