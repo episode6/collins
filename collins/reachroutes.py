@@ -29,8 +29,9 @@ from .api import protocol
 
 log = logging.getLogger(__name__)
 
-# How long each of the two `ip` runs may take.
-DETECT_S = 2.0
+# How long each of the two `ip` runs may take: no stream's bytes move
+# meanwhile (`ReachClient._current_routes`).
+DETECT_S = 1.0
 # What no offer may overlap: this network, the loopback, multicast and above.
 _FORBIDDEN = tuple(ipaddress.IPv4Network(net) for net in ("0.0.0.0/8", "127.0.0.0/8", "224.0.0.0/3"))
 # Where a network has to lie to be found by `detect_routes`: the private

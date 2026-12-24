@@ -142,6 +142,9 @@ DIAL_S = 8.0
 # How long a connection the service closed cleanly may go without taking any
 # of the bytes still held for it.
 FLUSH_S = 10.0
+# How long this device's networks, once read, are not read again: a session and
+# those it started are offered them in one go.
+ROUTES_FRESH_S = 1.0
 # What a dial that failed is refused with; any other failure is an `error`.
 _DIAL_REASONS = {
     errno.ECONNREFUSED: "refused",
@@ -327,7 +330,7 @@ class ReachClient:
         routes: Callable[[], list[str]] = lambda: [],
         log_size: int = 50,
     ) -> None:
-        self._changed: Callable[[int], None] = lambda _pty: None
+        self._changed: Callable[[int | None], None] = lambda _pty: None
         self._link = link
         self._is_local = is_local
         self._has_family = has_family
@@ -347,6 +350,12 @@ class ReachClient:
         # When the reach channel that is open was opened (monotonic).
         self._opened_at: float | None = None
         self._stopped = False
+        # This device's networks as last read (None before the first read), when
+        # that was (None: read them anew, whatever the time), and a count of the
+        # times that was said, for a read that was under way.
+        self._networks: list[str] | None = None
+        self._networks_at: float | None = None
+        self._networks_dropped = 0
         self._commands_lock = threading.Lock()
         self._commands: dict[int, _Command] = {}
         self._connections: set[_Connection] = set()  # dialled, or about to be, and not yet closed
@@ -377,14 +386,33 @@ class ReachClient:
 
     # ---- the window's side (the main loop) -----------------------------------
 
-    def on_change(self, callback: Callable[[int], None]) -> None:
+    def on_change(self, callback: Callable[[int | None], None]) -> None:
         """Call *callback* with a pty's id each time what it is lent moves
-        (its network, its commands) or its record goes: on whatever thread
-        did it, with no lock held, once per change. One callback, the app's,
-        which lands it on the main loop and reads `lent` there."""
+        (its network, its commands, the subnets an offer named) or its record
+        goes, and with None when a `read_networks` found other networks than
+        `networks` had: on whatever thread did it, with no lock held, once per
+        change. One callback, the app's, which lands it on the main loop and
+        reads `lent` there."""
         self._changed = callback
 
-    def _tell(self, *ptys: int) -> None:
+    def networks(self) -> list[str] | None:
+        """This device's networks as they were last read, for an offer or by
+        `read_networks`; None before the first time. For a surface to show:
+        what a session may reach is `state`'s `routes`."""
+        with self._lock:
+            return None if self._networks is None else list(self._networks)
+
+    def read_networks(self) -> None:
+        """Have `networks` read anew, behind this call, which never waits.
+        `on_change`'s callback hears None if that moved it. Offers nothing."""
+        if not self._has_family(protocol.CAP_REACH) or self._is_local():
+            return
+        with self._lock:
+            if self._stopped:
+                return
+        self._queue(self._read_networks)
+
+    def _tell(self, *ptys: int | None) -> None:
         for pty in ptys:
             try:
                 self._changed(pty)
@@ -568,6 +596,7 @@ class ReachClient:
             self._retry_at = None
             self._retry_step = 0
             self._opened_at = None
+            self._drop_networks_locked()
         self._hang_up(None)
         self._tell(*held)
 
@@ -1070,12 +1099,33 @@ class ReachClient:
     # ---- the reactor: offers and the channel ---------------------------------
 
     def _current_routes(self) -> list[str]:
-        """This device's networks, as an offer may name them."""
+        """This device's networks, as an offer may name them: those of the last
+        read for `ROUTES_FRESH_S`, then read again. The one place that reads
+        them, on the reactor, which may take `2 * reachroutes.DETECT_S`."""
+        with self._lock:
+            at, dropped = self._networks_at, self._networks_dropped
+            if at is not None and time.monotonic() - at < ROUTES_FRESH_S:
+                return list(self._networks or ())
         try:
-            return [str(network) for network in reachroutes.parse_routes(self._routes())]
+            routes = [str(network) for network in reachroutes.parse_routes(self._routes())]
         except Exception:
             log.exception("reach client: this device's networks could not be read")
-            return []
+            routes = []
+        with self._lock:
+            self._networks = routes
+            # One dropped while it was being made is old already.
+            self._networks_at = time.monotonic() if dropped == self._networks_dropped else None
+        return list(routes)
+
+    def _drop_networks_locked(self) -> None:
+        """Whatever was read, or is being read, is not what the next one gets."""
+        self._networks_at = None
+        self._networks_dropped += 1
+
+    def _read_networks(self) -> None:
+        before = self.networks()
+        if self._current_routes() != before:
+            self._tell(None)
 
     def _offer(self, epoch: int, pty_id: int, record: _Record, net: bool, exec_: bool) -> None:
         """Send an offer, the channel its streams would come on opened
@@ -1092,13 +1142,14 @@ class ReachClient:
         if (net or exec_) and not self._open_channel():
             self._retry_later(epoch, first=True)
         routes = self._current_routes() if net else []
+        moved = False
         with self._lock:
             if self._records.get(pty_id) is not record:
                 return  # (the open, or the reading, can have outlived either)
             if not record.net:
                 routes = []  # switched off since: the offer that says so is behind this one
             elif net:
-                record.routes = routes
+                moved, record.routes = record.routes != routes, routes
         if net:
             networks = [ipaddress.IPv4Network(route) for route in routes]
             for stream in self._connection_streams():
@@ -1110,6 +1161,8 @@ class ReachClient:
             )
             with self._lock:
                 record.offered_at = time.monotonic()
+        if moved:
+            self._tell(pty_id)
 
     def _open_channel(self) -> bool:
         """`SocketLink.open_reach`, with the time it opened noted. Never

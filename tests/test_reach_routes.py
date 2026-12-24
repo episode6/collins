@@ -36,7 +36,7 @@ class Ip:
         self.ran = []
 
     def __call__(self, argv, **kwargs):
-        assert argv[0] == "ip" and "-json" in argv and kwargs["timeout"] == 2.0
+        assert argv[0] == "ip" and "-json" in argv and kwargs["timeout"] == 1.0
         assert kwargs["check"] and kwargs["stdin"] == subprocess.DEVNULL
         self.ran.append(argv)
         answer = self.answers["link" if "link" in argv else "route"]
@@ -184,7 +184,7 @@ def test_with_only_a_default_route_there_is_nothing():
     "bad",
     [
         FileNotFoundError("ip"),
-        subprocess.TimeoutExpired("ip", 2),
+        subprocess.TimeoutExpired("ip", 1),
         subprocess.CalledProcessError(1, "ip"),
         b"not json",
         b"\xff",

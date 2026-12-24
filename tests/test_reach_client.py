@@ -269,6 +269,8 @@ def world(monkeypatch):
     monkeypatch.setattr(reachclient, "GUARD_START_S", WAIT_S)
     monkeypatch.setattr(reachclient, "GUARD_EXIT_S", WAIT_S)
     monkeypatch.setattr(reachclient, "GUARD_RETRY_S", (600.0,))
+    # Every offer of the network reads the networks, unless a test says so.
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 0.0)
     made = World(monkeypatch)
     yield made
     made.stop()
@@ -623,6 +625,7 @@ def child_event(pty=8, parent=PTY, **fields):
 def test_a_child_is_lent_what_its_parent_is(world, net, exec_):
     world.build(routes=lambda: ["10.0.0.0/8"])
     world.client.set_session(PTY, "s", net=net, exec_=exec_)
+    world.settle()
     heard = changes(world)
     world.client.child_started(child_event())
     world.settle()
@@ -630,7 +633,8 @@ def test_a_child_is_lent_what_its_parent_is(world, net, exec_):
         "t": "reach.offer", "pty": 8, "net": net, "routes": ["10.0.0.0/8"] if net else [], "exec": exec_,
     }  # fmt: skip
     assert world.client.state(8) == world.client.state(PTY)
-    assert heard == [(8, "exec" if exec_ else "net")]
+    lent = (8, "exec" if exec_ else "net")
+    assert heard == ([lent, lent] if net else [lent])  # and once more with the routes of its offer
 
 
 def test_what_a_parent_loses_its_child_loses(world):
@@ -1884,6 +1888,113 @@ def test_the_routes_are_read_off_the_callers_thread(world):
     world.client.set_session(PTY, "s", net=True)
     world.settle()
     assert len(threads) == 1 and threads[0] is not threading.current_thread()
+
+
+class Reads:
+    """The `routes` callable of a client: what it gives, and who asked."""
+
+    def __init__(self, *routes):
+        self.routes = list(routes)
+        self.threads = []
+
+    def __call__(self):
+        self.threads.append(threading.current_thread())
+        if self.routes == ["fails"]:
+            raise OSError("no ip")
+        return self.routes
+
+
+def test_a_parent_and_its_heirs_cost_one_read(world, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    reads = Reads(LAN)
+    world.build(routes=reads)
+    world.client.set_session(PTY, "s", net=True)
+    for pty in (8, 9, 10):
+        world.client.child_started(child_event(pty=pty))
+    world.client.set_session(PTY, "s", exec_=True)  # a Commands tick right behind a Network one
+    world.settle()
+    assert len(reads.threads) == 1 and len(world.link.primary) == 5
+    assert all(offer["routes"] == [LAN] for offer in world.link.primary)
+
+
+def test_the_networks_are_read_again_after_a_moment_and_after_the_link(world, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 0.2)
+    reads = Reads(LAN)
+    world.build(routes=reads)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    time.sleep(0.25)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(reads.threads) == 2
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(reads.threads) == 2
+    world.client.link_lost()
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(reads.threads) == 3
+
+
+def test_a_read_the_link_went_under_is_not_the_next_ones_answer(world, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    asked = []
+
+    def routes():
+        asked.append(1)
+        if len(asked) == 1:
+            world.client.link_lost()
+        return [LAN]
+
+    world.build(routes=routes)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert world.link.primary == []  # its record had gone
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(asked) == 2 and world.link.primary[-1]["routes"] == [LAN]
+
+
+def test_a_move_of_what_an_offer_names_is_told(net):
+    heard = []
+    net.client.on_change(lambda pty: heard.append((pty, net.client.state(PTY)["routes"])))
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    assert heard == []  # the same as before
+    net.routes = ["10.0.0.0/8"]
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    assert heard == [(PTY, ["10.0.0.0/8"])]  # and the record had them by then
+
+
+def test_the_networks_can_be_read_with_nothing_lent(world):
+    reads = Reads(LAN)
+    world.build(routes=reads)
+    heard = []
+    world.client.on_change(heard.append)
+    assert world.client.networks() is None
+    world.client.read_networks()
+    world.settle()
+    assert world.client.networks() == [LAN] and heard == [None]
+    world.client.read_networks()
+    world.settle()
+    assert heard == [None] and len(reads.threads) == 2  # read, and nothing moved
+    reads.routes = ["fails"]
+    world.client.read_networks()
+    world.settle()
+    assert world.client.networks() == [] and heard == [None, None]
+    assert threading.current_thread() not in reads.threads
+    assert world.link.primary == [] and world.link.opens == []
+
+
+@pytest.mark.parametrize("facts", [{"local": True}, {"family": False}])
+def test_no_networks_are_read_for_a_client_that_lends_nothing(world, facts):
+    reads = Reads(LAN)
+    world.build(routes=reads, **facts)
+    world.client.read_networks()
+    world.settle()
+    assert reads.threads == [] and world.client.networks() is None
 
 
 def test_bytes_go_both_ways_and_each_side_ends_its_own(net, lan):
