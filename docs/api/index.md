@@ -468,8 +468,11 @@ several.
 A row of kind `archived-running` says that sessions the person archived are
 still running. It has no `session`; its `args` carry how many (`n`) and some of
 their names (`names`, and in `more` how many are not named). A client may offer
-to stop them, which is a `store.archive` of the archived sessions that run. Like
-any kind a client does not know, it can be shown by its text alone.
+to stop them, which is a `close` of each pty that runs one: they are put away
+already, and a `store.archive` would archive by itself a session that is only
+out of the list because its project is archived. A server may post a second such
+row, for agents the CLI runs in the background that it learns of later. Like any
+kind a client does not know, it can be shown by its text alone.
 
 A server of the `web` family posts a row of kind `web` when a phone is paired with
 its pages, and when pairing is paused. It is about no session (`session` is

@@ -418,7 +418,13 @@ for whoever asks; `scripts/check_archive_stops.py`):
 - Nothing ends a session on its own account: not the start of the service, not
   the automatic delete (which skips a running one), not a restore.
   `note_archived_running` says once per install what an older version left
-  running, and `win.stop-archived-running` ends it when asked.
+  running (the ptys, then the background agents once their list has been read;
+  a half it could not see is not marked as looked at, and an unread keeper
+  hides both), and `win.stop-archived-running` ends it when asked, by
+  `_stop_session` and never by a `store.archive`: that would write a flag of
+  its own on a session only its project hides.
+- One session is always the single road (`_archive_session`), picked in select
+  mode too. A project that holds one stays a project's archive.
 - The window's counts are for its questions. `is_busy` and `background_of`
   answer for a session with no row too, as `page_archived_again` last fetched
   them.

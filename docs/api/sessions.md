@@ -732,7 +732,9 @@ with `store.favorite`.
   `archived: true`, and `store.archive-project` for every session of the
   project, end each live agent pty that runs the session, whichever client
   asked and whether or not it was archived already; the reply does not wait,
-  and a `pty-exited` follows for each pty. Restoring one starts nothing and
+  and a `pty-exited` follows for each pty. A project's archive also ends an
+  agent pty whose session the server does not know and whose directory is the
+  project's; archiving a session never ends such a pty. Restoring one starts nothing and
   ends nothing. `store.trash` and `store.delete` end those ptys first and
   answer only when they have gone, so a client allows such a reply some
   twenty seconds; with nothing running they answer at once. A session that
