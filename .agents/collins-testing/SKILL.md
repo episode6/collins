@@ -468,6 +468,13 @@ with no `XDG_RUNTIME_DIR` (CI's shape), `taskset` to four cores with two busy
 loops on each, it failed 5 of 26. Run before and after at the same time on
 different cores, and hold the race open in the check for the proof.
 
+**Not yielding holds an event back.** The main loop is what takes a `pr` event
+(any event) in, so a step that does not `yield` keeps it in the socket, while a
+`call` is still answered. Read the service's side off `state.json` meanwhile
+(`on_disk()` in `check_tabless_prs.py`) and assert first that it has what the
+window has not, or the case proves nothing. In the unit suite,
+`test_remote_prs.py`'s `Wire.hold` / `release()` is the same.
+
 **The first layout is not the layout.** A `GtkSource.View` gets its height a
 beat after its first allocation, so for a moment every hunk of a diff is its
 header alone and what belongs far below the fold is in sight. Anything the
@@ -774,7 +781,7 @@ appendix is what the kit tests.
 
 ```bash
 python3 scripts/run_conformance.py                       # a scratch service of this checkout, every level and claimed family
-python3 scripts/run_conformance.py --skip-family prs --skip-family sandbox   # the CI job's shape (no gh, no bwrap)
+python3 scripts/run_conformance.py --skip-family sandbox   # the CI job's shape (no bwrap)
 python3 scripts/run_conformance.py --service-only        # a service to run the kit against by hand
 python3 -m conformance <socket> [--level N] [--family F] [--only GROUP] [--replay]
 python3 -m unittest discover -s conformance/tests -t .   # the kit's own tests (stdlib unittest)

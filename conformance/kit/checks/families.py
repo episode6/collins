@@ -10,7 +10,9 @@
 a write, a `stale` write, `fs.stat`'s `empty` of a folder with an entry
 and of one without, the chunked round trip under a session's
 directory, and a client that has not proved local reading and watching a
-file outside every root while its write there is refused. `prs`:
+file outside every root while its write there is refused. `prs`: a list
+written with `pr.set`, with and without `base` (a session id of the kit's
+own, no GitHub CLI needed), and a fetch and a detail of a real pull request,
 skipped unless `--with-gh`. `sandbox`: a clean refusal of what does not
 exist. `tools`: the blob and upload endpoints, and which client a tool call
 of the fake's reaches: the one attached to the session and never another
@@ -259,6 +261,58 @@ def check_prs(run: Run, client: apiclient.Client, notes: list[str]) -> None:
         raise CheckFailed(f"pr.fetch: {reply.describe()}")
     reply = client.call("pr.detail", url="https://github.com/episode6/collins/pull/1", timeout=60)
     clean_refusal(reply, "pr.detail")
+
+
+def check_pr_lists(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """`pr.set` as docs/api/index.md (A client's life) has it: what a write
+    replaces, and what one with a `base` keeps and leaves out."""
+    run.need("prs")
+    session = "kit-pr-base"
+
+    def url(number: int) -> str:
+        return f"https://example.invalid/kit/repo/pull/{number}"
+
+    def write(numbers: list[int], base: list[int] | None = None) -> int:
+        """One `pr.set`; the index its events start at."""
+        fields: dict = {"session": session, "prs": [{"number": n, "url": url(n)} for n in numbers]}
+        if base is not None:
+            fields["base"] = [url(n) for n in base]
+        since = len(client.events)
+        reply = client.call("pr.set", **fields)
+        if not reply.ok:
+            raise CheckFailed(f"pr.set of {numbers} with base {base}: {reply.describe()}")
+        return since
+
+    def expect(what: str, since: int, numbers: list[int], attached: list[int]) -> None:
+        event = client.wait_for(lambda e: e.type == "pr" and e.get("session") == session, 5.0, since)
+        if event is None:
+            raise CheckFailed(f"{what}: no `pr` event within 5 s")
+        got = [record.get("url") for record in event.get("prs")]
+        if got != [url(n) for n in numbers]:
+            raise CheckFailed(f"{what}: the `pr` event lists {got}, expected pull requests {numbers}")
+        news = event.get("attached") or []
+        if news != [url(n) for n in attached]:
+            raise CheckFailed(f"{what}: `attached` is {news}, expected pull requests {attached}")
+
+    try:
+        expect("a first list", write([1, 2]), [1, 2], [1, 2])
+        expect("a write without `base` replaces", write([1, 3]), [1, 3], [3])
+        # 3 is on the list and not in the base: it joined behind the writer's back.
+        expect("a write whose `base` lacks a saved one", write([1, 4], base=[1]), [1, 4, 3], [4])
+        expect("a write that drops one of its `base`", write([4, 3], base=[1, 4, 3]), [4, 3], [])
+        expect("an empty `base` only adds", write([5], base=[]), [5, 4, 3], [5])
+        expect("an empty list", write([]), [], [])
+        write([5, 4], base=[5, 4, 3])  # the list left behind the writer's back
+        other = run.client("conformance-prs")
+        try:
+            _reply, snapshot = other.subscribe()
+        finally:
+            other.close()
+        back = [e.get("prs") for e in snapshot if e.type == "pr" and e.get("session") == session]
+        if any(back):
+            raise CheckFailed(f"a write whose `base` had left the list brought it back: {back}")
+    finally:
+        client.call("pr.set", session=session, prs=[])  # a refusal here would hide the failure above
 
 
 def check_sandbox(run: Run, client: apiclient.Client, notes: list[str]) -> None:
@@ -546,6 +600,7 @@ def run_families(run: Run) -> None:
             "a read outside the roots",
             check_files,
         ),
+        ("prs", "pr.set and its base", check_pr_lists),
         ("prs", "pr.fetch and pr.detail", check_prs),
         ("sandbox", "a clean refusal of what does not exist", check_sandbox),
         ("tools", "GET /api/blob, PUT /api/upload, diff.set-notes, tool-reply", check_tools),

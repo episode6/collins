@@ -18,6 +18,8 @@ A real App on a real `collins-service`, with two sessions of a stand-in
 - a sweep of every session's PRs that lands after a new one was saved, or a
   row's own refresh whose row was rebuilt meanwhile, neither drops it nor has
   it announced again;
+- nor does one that lands before the window has heard of the PR the service
+  just saved;
 - a service restart under a detached session (a real adoption from the keeper,
   a real reconnect) loses no PR, announces none again, owes no page for an old
   one, and the adopted session's next PR is saved and its page owed;
@@ -28,6 +30,7 @@ A real App on a real `collins-service`, with two sessions of a stand-in
         python3 scripts/check_tabless_prs.py
 """
 
+import dataclasses
 import json
 import os
 import sys
@@ -128,7 +131,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 from gi.repository import GLib  # noqa: E402
 
-from collins import apilink, i18n, remoteprs, terminal, trust  # noqa: E402
+from collins import apilink, i18n, prstatus, remoteprs, terminal, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.connection import CONNECTED  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -159,6 +162,12 @@ def link_pr(number: int) -> None:
 
 def saved() -> list[int]:
     return [r["number"] for r in app.store.pr_store.records(A)]
+
+
+def on_disk() -> dict[int, str | None]:
+    """A's list as the service saved it: each PR's number and title."""
+    with open(f"{E2E}/config/collins/state.json", encoding="utf-8") as fh:
+        return {r["number"]: r.get("title") for r in json.load(fh)["session_prs"].get(A, [])}
 
 
 def link_answers() -> bool:
@@ -334,10 +343,31 @@ def steps():
     check("a PR that came in during it stays on the list",
           landed and saved() == [7, 1, 2, 3, 4, 12, 13] and all(13 in now for now in lists), (saved(), lists))
     check("...and both were announced once", attached[news:] == [PULL % 12, PULL % 13], attached[news:])
+
+    # A landing can also cross the news on its way here: the service has saved
+    # a PR, and its event is still in the socket. The main loop is what takes
+    # events in, so nothing yields from the link to the write's answer.
+    yield from until(lambda: win._launch_sweep_done and not win.sidebar._pr_sweep)
+    was = prstatus.from_records(store.pr_store.records(A))
+    answer = [dataclasses.replace(was[0], title="Renamed"), *was[1:]]
+    news = len(attached)
+    link_pr(14)
+    deadline = time.monotonic() + 10
+    while 14 not in on_disk() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    check("the service saved a PR the window has not heard of", 14 in on_disk() and 14 not in saved(),
+          (on_disk(), saved()))
+    win.sidebar._prs_swept({A: was}, {A: answer})  # returns with its pr.set answered
+    check("a sweep that lands then does not take it off the list",
+          14 in on_disk() and on_disk().get(was[0].number) == "Renamed", on_disk())
+    yield from until(lambda: saved()[-1:] == [14])
+    yield 1500  # a read of A's transcript
+    check("...the window hears of it, once", saved() == [7, 1, 2, 3, 4, 12, 13, 14]
+          and attached[news:] == [PULL % 14], (saved(), attached[news:]))
     tab = yield from go(A)
-    yield from until(lambda: len(pages(tab)) == 2)
+    yield from until(lambda: len(pages(tab)) == 3)
     yield from beat()
-    check("...their pages the ones that open", sorted(pages(tab)) == [12, 13], pages(tab))
+    check("...their pages the ones that open", sorted(pages(tab)) == [12, 13, 14], pages(tab))
     for number in pages(tab):
         tab._dock.close_page(tab._find_pr_page(PULL % number))
     yield from until(lambda: pages(tab) == [])
@@ -345,7 +375,7 @@ def steps():
     # -- a service restart, with no tab on A --
     yield from go(B)
     link_pr(5)
-    yield from until(lambda: saved() == [7, 1, 2, 3, 4, 12, 13, 5])
+    yield from until(lambda: saved() == [7, 1, 2, 3, 4, 12, 13, 14, 5])
     before = len(attached)
     e2e_service.stop_service(service)
     yield from until(lambda: app._connection.state != CONNECTED)
@@ -353,10 +383,10 @@ def steps():
     yield from until(lambda: app._connection.state == CONNECTED and link_answers(), 30)
     yield from until(lambda: store.pty_for(A) == pty and store.get_item(A).running)
     check("the restarted service runs A still, with no tab", store.pty_for(A) == pty and tab_of(A) is None)
-    check("...with every PR it had", saved() == [7, 1, 2, 3, 4, 12, 13, 5], saved())
+    check("...with every PR it had", saved() == [7, 1, 2, 3, 4, 12, 13, 14, 5], saved())
     link_pr(6)
     yield from until(lambda: saved()[-1:] == [6])
-    check("...and the next one it links to joins them", saved() == [7, 1, 2, 3, 4, 12, 13, 5, 6], saved())
+    check("...and the next one it links to joins them", saved() == [7, 1, 2, 3, 4, 12, 13, 14, 5, 6], saved())
     check("nothing that was there is announced again", attached[before:] == [PULL % 6], attached[before:])
     tab = yield from go(A)
     yield from until(lambda: pages(tab))

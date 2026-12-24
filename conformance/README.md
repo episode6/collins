@@ -46,7 +46,7 @@ on the server's machine and copy the fake there first.
 | --- | --- |
 | `--level N` | The highest level to check, 0 to 2 (default 2). |
 | `--family F` | Check only this family (repeatable); the default is every family the server lists in its hello. |
-| `--skip-family F` | Leave a family out (repeatable). `prs` needs the GitHub CLI and the network, `sandbox` bubblewrap. |
+| `--skip-family F` | Leave a family out (repeatable). `sandbox` needs bubblewrap. |
 | `--fake-claude PATH` | The fake claude, as a path on the server's machine (default: `conformance/fake_claude.py`). |
 | `--scratch DIR` | A directory the kit may write in (default: a temporary one, removed at the end). |
 | `--replay` | Also write every recorded Claude Code stream under `data/streams/` into a fake session, mark by mark, and compare the server's capture and `takes_prompt` with VTE's reading. |
@@ -133,8 +133,9 @@ a builder, a builder the server lacks refused `unknown`, an argument of the
 wrong type `invalid`), `files` (read, write, `stale`,
 list, `fs.stat`'s `empty` of a folder with and without an entry, the chunked
 round trip under a session's directory, and a file outside every root read
-and watched by a client that has not proved local, its write refused), `prs` (with
-`--with-gh` only), `sandbox` (a clean refusal of what does not exist), `tools`
+and watched by a client that has not proved local, its write refused), `prs` (a session's
+list written with `pr.set`, with and without `base`; with `--with-gh` a fetch
+and a detail too), `sandbox` (a clean refusal of what does not exist), `tools`
 (the blob and upload endpoints, and which client a tool call reaches: the
 one attached to the session, none once it has detached, or for
 `open_in_browser` another subscribed one then), `jobs` (an unknown kind is `invalid`), `usage`

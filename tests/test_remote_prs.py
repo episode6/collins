@@ -10,12 +10,13 @@ from collins import prdetail, prstack, prstatus, remoteprs
 from collins.api import protocol
 from collins.api.protocol import RequestRefused
 from collins.apilink import Link
-from collins.prstore import PrStore
+from collins.prstore import PrStore, record_urls
 from collins.remoteprs import RemotePrStore
 from collins.service import prfeed
 
 URL1 = "https://github.com/o/r/pull/1"
 URL2 = "https://github.com/o/r/pull/2"
+URL3 = "https://github.com/o/r/pull/3"
 
 
 class State:
@@ -34,12 +35,16 @@ class State:
 
 class Wire(Link):
     """A client link to a PrFeed over the protocol's validation, with a
-    switch that refuses every pr.set."""
+    switch that refuses every pr.set, and one that holds the events back:
+    requests and events ride two connections, so a `pr.set` can be answered
+    before an event sent ahead of it lands."""
 
     def __init__(self, feed):
         super().__init__()
         self.feed = feed
         self.refuse = False
+        self.hold = False
+        self.held = []
         self.calls = []
         # Every request as it was made: (the message, the wait Link.call
         # was asked for, None being the link's default).
@@ -47,7 +52,18 @@ class Wire(Link):
 
     def deliver(self, event):
         assert isinstance(protocol.validate(dict(event), protocol.SERVICE), protocol.Message)
-        self.dispatch(event)
+        if self.hold:
+            self.held.append(event)
+        else:
+            self.dispatch(event)
+
+    def release(self):
+        """What was held lands, in the order it was sent."""
+        self.hold = False
+        held, self.held = self.held, []
+        assert held, "nothing was held back: the case proves nothing"
+        for event in held:
+            self.dispatch(event)
 
     def _request(self, message, timeout=None):
         self.calls.append(message["t"])
@@ -209,6 +225,193 @@ def test_a_refresh_keeps_what_the_service_added_while_it_ran(hub):
         assert [(pr.number, pr.title) for pr in side.prs("s0")] == [(1, "One"), (2, None)]
     assert signals == [("changed", "s0")]  # the title; nothing announced again
     assert wire.calls == ["pr.set"]
+
+
+# -- a write that crosses an event on its way here --------------------------------
+
+
+def _pr(number, title=None):
+    return prstatus.PullRequest(number=number, url=f"https://github.com/o/r/pull/{number}", title=title)
+
+
+def _listed(side, session_id="s0"):
+    return [(pr.number, pr.title) for pr in prstatus.from_records(side.records(session_id))]
+
+
+def test_a_write_keeps_what_the_service_saved_and_the_window_had_not_heard_of(hub):
+    _feed, wire, mirror, signals = connect(hub)
+    asked = mirror.prs("s0")
+    signals.clear()
+    wire.hold = True
+    hub.attach("s0", [_pr(2)])
+    assert _listed(mirror) == [(1, None)]  # not heard of
+    mirror.refresh("s0", asked, [_pr(1, "One")])
+    assert _listed(hub) == [(1, "One"), (2, None)]
+    wire.release()
+    assert _listed(mirror) == _listed(hub) == [(1, "One"), (2, None)]
+    assert [s for s in signals if s[0] == "attached"] == [("attached", "s0", URL2)]
+    assert wire.calls == ["pr.set"]
+
+
+def test_the_tab_s_write_keeps_it_too(hub):
+    _feed, wire, mirror, signals = connect(hub)
+    signals.clear()
+    wire.hold = True
+    hub.attach("s0", [_pr(2)])
+    mirror.set_records("s0", prstatus.to_records([_pr(1, "One")]))
+    assert _listed(hub) == [(1, "One"), (2, None)]
+    wire.release()
+    assert _listed(mirror) == _listed(hub) == [(1, "One"), (2, None)]
+    # The tab adopts the list, and its next save says what is there.
+    mirror.set_records("s0", hub.records("s0"))
+    assert [s for s in signals if s[0] == "attached"] == [("attached", "s0", URL2)]
+    assert wire.calls == ["pr.set"]
+
+
+def test_a_write_does_not_bring_back_a_forgotten_list(hub):
+    _feed, wire, mirror, _signals = connect(hub)
+    wire.hold = True
+    hub.set_records("s0", [])
+    mirror.set_records("s0", prstatus.to_records([_pr(1, "One")]))
+    assert hub.records("s0") == []
+    wire.release()
+    assert mirror.records("s0") == []
+
+
+def test_a_merge_that_changes_nothing_still_settles_the_mirror(hub):
+    """The merge comes out as what is saved, so the hub's guard sends no
+    event for it: the one still on its way is what the mirror ends on."""
+    _feed, wire, mirror, signals = connect(hub)
+    signals.clear()
+    wire.hold = True
+    hub.set_prs("s0", [_pr(1, "One"), _pr(2)])
+    assert len(wire.held) == 1
+    mirror.set_records("s0", prstatus.to_records([_pr(1, "One")]))
+    assert len(wire.held) == 1  # nothing for the merge
+    wire.release()
+    assert mirror.records("s0") == hub.records("s0")
+    assert _listed(hub) == [(1, "One"), (2, None)]
+    assert wire.calls == ["pr.set"]
+    assert [s for s in signals if s[0] == "attached"] == [("attached", "s0", URL2)]
+
+
+def test_a_newcomer_of_the_window_is_announced_once_past_a_held_event(hub):
+    """The held event's list lacks the window's own newcomer, which the event
+    after it names as new."""
+    _feed, wire, mirror, signals = connect(hub)
+    signals.clear()
+    wire.hold = True
+    hub.attach("s0", [_pr(2)])
+    mirror.set_records("s0", prstatus.to_records([_pr(1), _pr(3)]))
+    wire.release()
+    assert [number for number, _title in _listed(mirror)] == [1, 3, 2]
+    assert mirror.records("s0") == hub.records("s0")
+    attached = [url for kind, *rest in signals if kind == "attached" for url in rest[1:]]
+    assert sorted(attached) == [URL2, URL3]
+
+
+def test_a_newcomer_the_base_cannot_name_is_announced_all_the_same(hub):
+    """`record_urls` holds a URL to what the wire takes; what is new here is
+    a matter of the list alone."""
+    _feed, wire, mirror, signals = connect(hub)
+    signals.clear()
+    odd = f"{URL3}\n"
+    mirror.set_records("s1", [{"number": 3, "url": odd}])
+    mirror.set_records("s1", [{"number": 3, "url": odd, "title": "Three"}])
+    assert [s for s in signals if s[0] == "attached"] == [("attached", "s1", odd)]
+    assert [message["base"] for message, _timeout in wire.requests] == [[], []]
+    assert _listed(hub, "s1") == [(3, "Three")]
+
+
+def test_a_pr_of_a_forgotten_session_is_news_again(hub):
+    _feed, _wire, mirror, signals = connect(hub)
+    hub.set_records("s0", [])
+    signals.clear()
+    hub.attach("s0", [_pr(1)])
+    assert signals == [("changed", "s0"), ("attached", "s0", URL1)]
+
+
+def test_two_windows_writing_at_once_both_keep_their_newcomer(hub):
+    feed, wire, mirror, signals = connect(hub)
+    wire2 = Wire(feed)
+    mirror2 = RemotePrStore(wire2)
+    feed.subscribe(wire2, wire2.deliver)
+    signals.clear()
+    wire.hold = wire2.hold = True
+    mirror.set_records("s0", prstatus.to_records([_pr(1), _pr(2)]))
+    mirror2.set_records("s0", prstatus.to_records([_pr(1), _pr(3)]))
+    assert sorted(number for number, _title in _listed(hub)) == [1, 2, 3]
+    wire.release()
+    wire2.release()
+    assert mirror.records("s0") == mirror2.records("s0") == hub.records("s0")
+    assert [s for s in signals if s[0] == "attached"] == [("attached", "s0", URL2), ("attached", "s0", URL3)]
+
+
+def test_a_base_built_from_any_saved_records_is_a_valid_request():
+    """A `base` the protocol does not take would have the write refused, and
+    a refused write is put back."""
+    good = [{"number": 1, "url": URL1}, {"number": 2, "url": URL2}]
+    odd = [
+        {"number": 3},
+        {"number": 3, "url": 3},
+        "no record",
+        None,
+        {"number": 3, "url": "http://example.com/x"},
+        {"number": 3, "url": f"{URL3}\n"},  # the pattern's `$` lets it through
+        {"number": 3, "url": f"https://github.com/o/{'r' * protocol.PATH_MAX}/pull/3"},
+        {"number": 1, "url": URL1, "title": "again"},
+    ]
+    base = record_urls([good[0], *odd, good[1]])
+    assert base == [URL1, URL2]
+    message = {"t": "pr.set", "session": "s0", "prs": good, "base": base, "id": 1}
+    checked = protocol.validate(message, protocol.CLIENT)
+    assert isinstance(checked, protocol.Message) and checked.get("base") == base
+
+
+# -- pr.set on the feed ----------------------------------------------------------
+
+
+def _set(feed, prs, base=None):
+    message = {"t": "pr.set", "session": "s0", "prs": prstatus.to_records(prs), "id": 1}
+    if base is not None:
+        message["base"] = base
+    checked = protocol.validate(message, protocol.CLIENT)
+    assert isinstance(checked, protocol.Message), checked
+    assert feed.set_records(checked) == protocol.reply(1)  # the reply says nothing of a merge
+
+
+def test_a_set_without_a_base_replaces(hub):
+    feed, _wire, _mirror, _signals = connect(hub)
+    _set(feed, [_pr(2)])
+    assert _listed(hub) == [(2, None)]
+
+
+def test_a_set_with_a_base_merges_and_announces_nothing_it_kept(hub):
+    feed, _wire, _mirror, _signals = connect(hub)
+    hub.attach("s0", [_pr(2)])
+    events = []
+    feed.subscribe(object(), events.append)
+    events.clear()
+    _set(feed, [_pr(1, "One"), _pr(3)], base=[URL1])
+    assert _listed(hub) == [(1, "One"), (3, None), (2, None)]
+    (event,) = events
+    assert [r["number"] for r in event["prs"]] == [1, 3, 2]
+    assert event["attached"] == [URL3]
+
+
+def test_a_set_with_an_empty_base_only_adds(hub):
+    feed, _wire, _mirror, _signals = connect(hub)
+    _set(feed, [_pr(2)], base=[])
+    assert _listed(hub) == [(2, None), (1, None)]
+
+
+def test_a_merge_is_cut_to_the_newest(hub):
+    feed, _wire, _mirror, _signals = connect(hub)
+    full = [_pr(number) for number in range(10, 10 + protocol.PRS_MAX)]
+    _set(feed, full, base=[])  # PR 1 is saved, and not in the base
+    numbers = [number for number, _title in _listed(hub)]
+    assert len(numbers) == protocol.PRS_MAX
+    assert numbers == [*range(11, 10 + protocol.PRS_MAX), 1]
 
 
 def test_a_refused_write_reverts_and_says_so(hub):

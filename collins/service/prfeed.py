@@ -21,6 +21,10 @@ each ``session-changed`` (with the URLs that just joined it, the hub's
 `pr-status` event for each ``status-changed`` (the fetch cache's entry
 for that URL). `pr.set` is the hub's `set_records`, so the equality guard
 holds on this side too: an unchanged list writes nothing and tells nobody.
+With `base` (the URLs of the list the writer started from) it is first
+merged into the saved list (`prstore.merge_written`), so a client's write
+does not remove a PR it had not heard of; the reply says nothing of that,
+the `pr` event carries the result.
 
 The gh requests (`handle_gh`) need no store, so a core with none (a widget
 driven alone, a harness's own service) serves them all the same. They
@@ -56,7 +60,7 @@ import logging
 from collections.abc import Callable
 from urllib.parse import parse_qs
 
-from .. import practions, prblobs, prdetail, prstatus
+from .. import practions, prblobs, prdetail, prstatus, prstore
 from ..api import protocol
 from . import gitfeed
 
@@ -131,7 +135,14 @@ class PrFeed:
         self._broadcast(protocol.event("pr-status", url=url, status=entry))
 
     def set_records(self, message: protocol.Message) -> dict:
-        self.hub.set_records(message.get("session"), _records(message.get("prs")))
+        session_id = message.get("session")
+        records = _records(message.get("prs"))
+        base = message.get("base")
+        if base is not None:
+            # Oldest first, so the cut keeps the newest and what joined.
+            merged = prstore.merge_written(self.hub.records(session_id), base, records)
+            records = merged[-protocol.PRS_MAX :]
+        self.hub.set_records(session_id, records)
         return protocol.reply(message.id)
 
 

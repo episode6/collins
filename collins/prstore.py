@@ -37,6 +37,7 @@ from __future__ import annotations
 from gi.repository import GLib, GObject
 
 from . import prstatus
+from .api import protocol
 from .prstatus import PullRequest
 from .state import AppState
 
@@ -56,6 +57,47 @@ def merge_refreshed(
     return [fetched.get(pr.url, pr) for pr in saved] + [
         pr for pr in prs if pr.url not in had and pr.url not in have
     ]
+
+
+def record_urls(records: list) -> list[str]:
+    """The URLs of *records* that are pull requests, in order, each once.
+
+    They are sent as `pr.set`'s `base`, where one URL the protocol does not
+    take would have the whole write refused: `prstatus` lets a trailing
+    newline and any length through, so those are left out."""
+    return [
+        url
+        for url in dict.fromkeys(pr.url for pr in prstatus.from_records(records))
+        if prstatus._FETCHABLE.fullmatch(url) and len(url) <= protocol.PATH_MAX
+    ]
+
+
+def merge_written(current: list, base: list[str], records: list) -> list:
+    """*records*, written by somebody who started from the URLs *base*, laid
+    over the saved *current*.
+
+    `merge_refreshed` covers the seconds a fetch takes; this covers the hop
+    to the service, during which the writer had not heard of a change. A PR
+    of *current* that is in neither *base* nor the write joined meanwhile and
+    stays, last; one of *base* that *current* no longer has left meanwhile (a
+    forgotten session) and is not brought back. The rest is the writer's:
+    the order, the records, and what it dropped on purpose."""
+
+    def url(record: object) -> str | None:
+        pr = prstatus.from_record(record)
+        return pr.url if pr is not None else None
+
+    started = set(base)
+    saved = {url(record) for record in current}
+    written = {url(record) for record in records}
+    gone = started - saved
+    kept = [record for record in records if url(record) not in gone]
+    joined = [
+        record
+        for record in current
+        if (u := url(record)) is not None and u not in started and u not in written
+    ]
+    return kept + joined
 
 
 class PrStore(GObject.Object):
