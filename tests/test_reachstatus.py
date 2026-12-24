@@ -157,10 +157,9 @@ def test_only_the_boxs_own_handler_turns_commands_on() -> None:
     for path in sorted(Path(reachstatus.__file__).parent.rglob("*.py")):
         calls += _set_session_calls(ast.parse(path.read_text(encoding="utf-8")), path.stem)
     assert sorted(calls) == [
-        ("app", "_take_back", "False"),
+        ("app", "take_back_access", "False"),
         ("reachchip", "_on_toggled", "box.get_active()"),
         ("terminal", "_reach_start", "exec_"),
-        ("window", "_stop_client_access", "False"),
     ]
 
 
@@ -198,9 +197,25 @@ def test_what_is_put_away_with_no_place_left_is_taken_back(archived, projects, r
     )
 
 
+@pytest.mark.parametrize(
+    "left, tabs, taken",
+    [
+        ({1: 71.0}, (), []),  # out of the table for 29 s
+        ({1: 70.0}, (), [1]),
+        ({1: 70.0, 2: 10.0}, {1}, [2]),  # a tab shows the first
+        ({}, (), []),  # back in the table
+        ({3: 0.0}, (), []),  # lent nothing
+    ],
+)
+def test_a_pty_out_of_the_table_that_nothing_shows_is_taken_back(left, tabs, taken) -> None:
+    assert reachstatus.REACH_LEFT_S == 30.0
+    assert taken == reachstatus.left_ptys([1, 2], left, now=100.0, shown=lambda pty: pty in tabs)
+
+
 def test_what_is_lent_is_looked_at_wherever_its_last_place_can_go() -> None:
-    """An archive, a refresh of the list and a tab that detaches, and nothing
-    else; a transcript that went takes it back outright (D33)."""
+    """An archive, a refresh of the list, a tab that detaches, a change of what
+    is lent, a pty's row in the table moving, and one out of it for too long;
+    a transcript that went takes it back outright (D33)."""
     package = Path(reachstatus.__file__).parent
     callers = {"withdraw_put_away": [], "withdraw_forgotten": []}
     for module in ("app", "window"):
@@ -211,8 +226,11 @@ def test_what_is_lent_is_looked_at_wherever_its_last_place_can_go() -> None:
                         callers[call.func.attr].append((module, function.name))
     assert callers == {
         "withdraw_put_away": [
+            ("app", "_on_running_changed"),
             ("app", "_on_store_refreshed"),
             ("app", "_on_session_archived"),
+            ("app", "_sync_lent"),
+            ("app", "_on_left_due"),
             ("window", "_on_close_page"),
         ],
         "withdraw_forgotten": [("window", "_forget_on_device")],

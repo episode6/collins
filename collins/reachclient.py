@@ -361,6 +361,7 @@ class ReachClient:
                 offer = (pty_id, record, record.net, list(record.routes), record.grant is not None)
             else:
                 self._records.pop(pty_id, None)
+                self._logs.pop(pty_id, None)
                 after = (False, False)
             epoch = self._link_epoch
         if not after[1]:

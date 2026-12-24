@@ -22,7 +22,10 @@ chip's own check). Then, on the service's side:
   runs on, and to its end, while the window shows another session, its row
   marked; *Stop Client Access* on the row ends one that is running; a session
   the agent starts with `start_session` runs commands here with no tab ever
-  opened on it, and is refused when the one that started it was lent nothing;
+  opened on it, and is refused when the one that started it was lent nothing.
+  One in an archived project has no row, and keeps what it inherited only
+  while the archive is shown; one whose CLI left its shell to another client
+  has none either, and is lent nothing a while later;
 - last, the window's quit with a command running: `ReachClient.shutdown`,
   then the connection stopped, as `App.do_shutdown` has them.
 
@@ -200,7 +203,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 from gi.repository import GLib  # noqa: E402
 
-from collins import i18n, mcptools, reachclient, reachexec, sandboxstatus, trust  # noqa: E402
+from collins import i18n, mcptools, reachclient, reachexec, reachstatus, sandboxstatus, trust  # noqa: E402
 from collins.api import server as api_server  # noqa: E402
 from collins.api.client import SocketLink  # noqa: E402
 from collins.app import App  # noqa: E402
@@ -591,6 +594,7 @@ def tabless(win, tab):
         yield from wait(lambda child=child: child not in win.store.agent_ptys())
         yield from wait(lambda child=child: not app.reach_client.has(child))
         check("…its end taking the record with it", not app.reach_client.has(child), app.reach_client._records)
+    yield from rowless(win, client, other)
     client.close()
 
     app.reach_client.set_session(pty, sid, exec_=True)
@@ -600,6 +604,72 @@ def tabless(win, tab):
     check("opened again its box is ticked", tab._reach_chip._box.get_active(), tab.pty_id)
     yield from wait(lambda: tabs_of(win) == [tab])
     return tab
+
+
+def rowless(win, client, tab):
+    """Sessions that *tab*'s starts, lent what it is, with no row to say so."""
+    lent = app.reach_client.lent
+    agent = client.request({"t": "pty.info", "pty": tab.pty_id})["child_pid"]
+    offer(tab, True)
+    yield from wait(lambda: e2e_service.core_call("debug_reach_snapshot", tab.pty_id)["exec"])
+
+    def child_of():
+        before = set(win.store.agent_ptys())
+        answer = yield from start_session(agent, {"prompt": "true"})
+        assert answer[0] is True, answer
+        child = (set(win.store.agent_ptys()) - before).pop()
+        yield from wait(lambda: win.store.agent_ptys().get(child, {}).get("session"))
+        return child
+
+    def ended(child: int):
+        client.request({"t": "close", "pty": child, "mode": "kill"})
+        yield from wait(lambda: child not in win.store.agent_ptys() and not app.reach_client.has(child))
+
+    # -- its project archived ------------------------------------------------------------
+    project = win.store.get_session(tab.session_id).project_name
+    win.store.set_project_archived(project, True)
+    yield from wait(lambda: tab.session_id not in win.store.row_ids())
+    check("its project archived, a session in a tab is still lent", tab.pty_id in lent(), lent())
+    child = yield from child_of()
+    yield from wait(lambda: child not in lent())
+    ended_up = (child in lent(), tab.pty_id in lent())
+    check("one it starts, with no row to come, ends up lent nothing", ended_up == (False, True), lent())
+    check("…though it was lent the same", app.reach_client.has(child))
+    yield from ended(child)
+    win.store.set_show_archived(True)
+    yield from wait(lambda: tab.session_id in win.store.row_ids())
+    child = yield from child_of()
+    yield from wait(lambda: win.store.lent_word(win.store.agent_ptys()[child]["session"]))
+    yield 500
+    check("with the archive shown it keeps it", child in lent(), lent())
+    check("…and has a row", win.store.agent_ptys()[child]["session"] in win.store.row_ids())
+    yield from ended(child)
+    win.store.set_show_archived(False)
+    win.store.set_project_archived(project, False)
+    yield from wait(lambda: tab.session_id in win.store.row_ids())
+
+    # -- its CLI gone, the shell another client's ------------------------------------------
+    reachstatus.REACH_LEFT_S, held_for = 3.0, reachstatus.REACH_LEFT_S
+    child = yield from child_of()
+    yield from wait(lambda: child in lent())
+    second = SocketLink(api_server.socket_path(os.environ["COLLINS_APP_ID"]), device="second")
+    second.connect()
+    theirs = second.pty_client(lambda *_a: None, lambda *_a: None)
+    theirs.request({"t": "attach", "pty": child, "cols": 80, "rows": 24})
+    client.send_input(child, b"kill $PPID\r")
+    yield from wait(lambda: child not in win.store.agent_ptys())
+    yield 1000
+    check("its CLI gone from a shell another client keeps, it is lent on", child in lent(), lent())
+    yield from wait(lambda: child not in lent())
+    check("…for so long and no longer, with no row and no tab", child not in lent(), lent())
+    lives = client.request({"t": "pty.info", "pty": child})
+    check("…the shell living on", bool(lives["child_pid"]) and child not in win.store.agent_ptys(), lives)
+    theirs.request({"t": "close", "pty": child, "mode": "kill"})
+    yield from wait(lambda: not app.reach_client.has(child))
+    check("…and its end takes the record", not app.reach_client.has(child) and not app._lent_left, app._lent_left)
+    second.shutdown()
+    reachstatus.REACH_LEFT_S = held_for
+    offer(tab, False)
 
 
 def start_session(pid: int, args: dict):

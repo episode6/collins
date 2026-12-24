@@ -402,6 +402,29 @@ def put_away(win):
     check("its transcript gone, it is lent nothing", commands.lent() == {}, commands.lent())
     check("…with the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
 
+    # Gone by another client's hand: asked on the link, so that nothing of this
+    # window's own delete runs, and it hears only that the session was removed.
+    def deleted_elsewhere(sid: str) -> None:
+        app._service_link.call({"t": "store.delete", "session": sid})
+
+    win.tab_view.set_selected_page(page_of(win, other))
+    sid, pty = yield from lending(other)
+    shown = yield from started(win)
+    yield from wait(lambda: tabs_of(win) == [shown])
+    check("another is lent, with no tab", lent(pty) and marked(win, sid))
+    deleted_elsewhere(sid)
+    yield from wait(lambda: commands.lent() == {})
+    check("deleted by another client, it is lent nothing", commands.lent() == {}, commands.lent())
+    sid, pty = yield from lending(shown)
+    deleted_elsewhere(sid)
+    yield from wait(lambda: sid not in win.store.row_ids())
+    yield 500
+    check("deleted so under its tab, the box stays ticked", lent(pty) and shown._reach_chip._box.get_active())
+    win.detach_page(page_of(win, shown))
+    yield from wait(lambda: commands.lent() == {})
+    check("…until the tab goes", commands.lent() == {} and shown not in tabs_of(win), commands.lent())
+    check("…with the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
+
 
 def restarted(win, tab, stubs: dict):
     """The service stopped and another started under the window: the window

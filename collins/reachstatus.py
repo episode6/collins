@@ -37,6 +37,12 @@ ARGV_CHARS = 60
 # against the box: the service's answer to the offer is still on its way.
 SETTLE_S = 1.0
 
+# How long a lent pty that no tab here shows may be out of the pty table, and
+# so without a row, before it is lent nothing. The CLI left it, or has not
+# come up yet and will: the service holds the second kind this long at most
+# (`hosting.ORPHAN_HOLD_S`).
+REACH_LEFT_S = 30.0
+
 _word: str | None = None
 _listeners: list[Callable[[str | None], None]] = []
 
@@ -117,6 +123,18 @@ def put_away_ptys(
         pty
         for pty, session in lent.items()
         if session and put_away(session) and not listed(session) and not shown(pty)
+    ]
+
+
+def left_ptys(
+    lent: Iterable[int], left: Mapping[int, float], now: float, shown: Callable[[int], bool]
+) -> list[int]:
+    """The *lent* ptys that left the pty table for good, as far as anyone can
+    tell, with no tab here that shows them: a shell its CLI left, kept by
+    another client. *left*: when each that is out of the table left it, on
+    *now*'s clock."""
+    return [
+        pty for pty in lent if pty in left and now - left[pty] >= REACH_LEFT_S and not shown(pty)
     ]
 
 

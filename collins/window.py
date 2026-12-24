@@ -1179,12 +1179,9 @@ class MainWindow(Adw.ApplicationWindow):
         """A row's *Stop Client Access*: everything this device lends the
         session is taken back, whether or not a tab shows it, and a command
         it runs here ends."""
-        client = getattr(self.get_application(), "reach_client", None)
-        if client is None:
-            return
-        table = self.store.agent_ptys()
-        for pty in self.store.lent_ptys(row_id):
-            client.set_session(pty, table.get(pty, {}).get("session"), net=False, exec_=False)
+        app = self.get_application()
+        if hasattr(app, "take_back_access"):
+            app.take_back_access(self.store.lent_ptys(row_id))
 
     def sync_legacy_banner(self) -> None:
         """Say so when the last hello is a pre-family Collins service's, which
@@ -1626,14 +1623,13 @@ class MainWindow(Adw.ApplicationWindow):
             for w in (app.get_windows() if app is not None else [])
         )
         first_notice = not self.state.get_setting("quit_notice_shown")
-        reach_client = getattr(app, "reach_client", None)
         heading = quitrules.quit_heading(self._agent_busy_count(), self._panel_busy())
         body = quitrules.quit_body(
             other_windows=other_windows,
             panel_busy=self._panel_busy(),
             tray_present=bool(getattr(app, "tray_host_present", False)),
             first_notice=first_notice,
-            lent=len(reach_client.lent()) if reach_client is not None else 0,
+            lent=self.store.lent_sessions(),
         )
         if first_notice:
             # Once per device: the icon going is no sign the agents did.

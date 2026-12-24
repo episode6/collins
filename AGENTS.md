@@ -543,11 +543,17 @@ no tab the sidebar row says it: `App._sync_lent` puts `ReachClient.lent()` on
 the rows (`RemoteStore.set_lent`, through the pty table, to
 `SessionItem.lent`), whose mark and *Stop Client Access*
 (`win.stop-client-access`) stand while something is on, and on the status
-icon's menu line; the quit dialog says what a quit ends. **What is lent needs
-a place that shows it**: a session put away (archived, its project archived)
-with no tab and no row here is taken back (`App.withdraw_put_away`, at an
-archive, a refresh of the list and a tab's detach; `reachstatus.put_away_ptys`
-decides, off the mirrors alone), and one whose transcript went outright.
+icon's menu line; the quit dialog says what a quit ends (both count
+conversations, `RemoteStore.lent_sessions`, not ptys). **What is lent needs
+a place that shows it**: a session put away (archived, its project archived, by
+its own id or an earlier one of its forward chain; its transcript gone by
+another client's hand) with no tab and no row here is taken back
+(`App.withdraw_put_away`, at an archive, a refresh of the list, a tab's detach,
+a move of what is lent and a move of the pty table;
+`reachstatus.put_away_ptys` decides, off the mirrors alone), and one whose
+transcript this device removed outright. So is a pty that has been out of the
+table, alive, for `REACH_LEFT_S` with no tab here (its CLI left a shell another
+client holds: `reachstatus.left_ptys`).
 Preferences' *Client
 network for new sessions* is insensitive with the service's own words under
 it while `service.status`'s `reach` (`reachstatus.service_reach`) is not

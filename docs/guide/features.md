@@ -1846,7 +1846,9 @@ row has the mark from the start, and its access is its own to stop.
 
 Archiving a session, or its project, or trashing its transcript ends the access
 too, unless a tab still shows it or *Show archived sessions* still lists it.
-Undo brings the session back without it.
+Undo brings the session back without it. When the agent has exited and another
+window holds on to its shell, the access ends after half a minute, unless a tab
+here shows that shell.
 
 It is never remembered past the connection. It is off after the window has lost
 the service and come back, when you connect to another service, and after a

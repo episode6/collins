@@ -192,9 +192,12 @@ its whole life. It is the trust boundary.
   to widen what a person lent.
 - **An exit with no tab.** `App._on_lent_pty_exited` hears the pty table. An exit
   with a status forgets. One with none is a CLI that left a living shell, or an
-  exit nobody knows the status of: it asks `pty.info` and forgets only on "no
-  such pty", since a shell's startup file can make the table say so of a child
-  that is still starting.
+  exit nobody knows the status of: it asks `pty.info` and forgets on "no such
+  pty". One that lives has no row to mark, but a shell's startup file can make
+  the table say so of a child that is still starting, so the time is noted
+  (`_lent_left`) and it is taken back `REACH_LEFT_S` later (30 s, the longest the
+  service holds a pty whose CLI has not come up) if it is still out of the table
+  and no tab shows it.
 - **Threads.** The reactor owns the pipes, the offers, the channel's open
   (which blocks up to 10 s) and every start. An end asked for elsewhere sends
   its `SIGHUP` on the *caller's* thread before it returns, and each `SIGKILL`
@@ -296,13 +299,20 @@ The footer's **Client access** chip decides nothing.
   run on with no row and no tab. `App.withdraw_put_away` then takes back what it
   is lent, as *Stop Client Access* does, wherever such a place can go: the
   store's `archived` (which comes while the row still stands) and `refreshed`
-  (which is when it has gone), and the end of `_on_close_page` for a tab that
-  detached. **Never on `page-detached`**: a tab dragged to another window is in
+  (which is when it has gone), the end of `_on_close_page` for a tab that
+  detached, `_sync_lent` (something was lent) and `running-changed` (a pty got
+  its session). **Never on `page-detached`**: a tab dragged to another window is in
   none for a moment. `reachstatus.put_away_ptys` decides, on the mirrors alone
-  (`RemoteStore.is_put_away`, never `get_session`, which asks the service): a
-  session the mirror does not know may have a row on its way, and a pty with no
-  id is never taken back. A trashed or deleted transcript takes it back outright
-  (`withdraw_forgotten`). A new road that hides a row or closes a tab without
+  (`RemoteStore.is_put_away`, never `get_session`, which asks the service). An
+  archive counts for the ids the conversation went on under, as `lent_ptys`
+  does. A session the mirror does not know may have a row on its way: it is put
+  away only by an archive of its own, or its project's (read off its pty's cwd)
+  while the archive is hidden, when no row comes. A pty with no id is never
+  taken back. A transcript trashed or deleted here takes it back outright
+  (`withdraw_forgotten`); by another client the mirror only hears `item
+  {removed}` and keeps the id (`_removed`, the exact one: the id that continued
+  it may only be late). A row folded away or filtered out by a search is still a
+  row (the ruling on PR 739's review). A new road that hides a row or closes a tab without
   ending the session has to end in one of these.
 - **Visible** (`_sync_reach_chip`) for a client that is not local, on a hello
   with `reach` **and** `reach-exec`: without the second the popover would hold

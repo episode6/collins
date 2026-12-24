@@ -937,7 +937,9 @@ serving client, below).
     attaches and when a client that is not attached first makes an offer
     for the pty, and it is sent again whenever one of its fields moves. A
     client that neither is attached nor offers anything any more hears no
-    more of that pty's. Moves of the two counts
+    more of that pty's, its own withdrawal included: one that takes its
+    offer back while it is not attached is sent no last event saying that
+    it stopped serving. Moves of the two counts
     alone, `streams` (the pty's open streams) and `commands` (those that
     are commands), are batched: no more than one such event per pty every
     500 ms. `ready` says the session was launched able to route to a
