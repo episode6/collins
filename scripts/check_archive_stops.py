@@ -17,11 +17,14 @@ that leaves on Ctrl+C. Held here (the row's timing is
   yet goes with its project;
 - a trash ends the session first, then takes the file, which stays gone when
   the CLI had to be forced and writes as it dies; one that may be the file of
-  a session nobody can name is refused, and says so;
+  a session nobody can name is refused, and says so, and an answer lost with
+  the connection is told as that;
 - another window's tab of the session asks there, its Cancel cancels the
   archive here, and it closes when the session is stopped;
 - a session archived by an earlier version while it ran is left running, told
-  of once, and ended by the notification's *Stop Them*.
+  of once, and ended by the notification's *Stop Them*, which archives nothing:
+  one only its project hides is back in the list with its project;
+- one session picked in select mode takes its row's own road.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_archive_stops.py
@@ -393,6 +396,22 @@ def several(win, a, b, pty_b):
           asked_in(win) is None and toast(win) == "Archived 2 sessions", (asked_in(win), toast(win)))
     yield from undo(win, a, b)
 
+    # One picked in select mode is archived as its row's button does it.
+    pty_b = yield from resumed(win, b)
+    yield from put_aside(win, b)
+    ask(b, "stubborn")  # slow to go, so that the grey row is there to see
+    win._on_sidebar_archive_many(win.sidebar, [win.store.get_item(b)])
+    yield 300
+    row = win.sidebar._rows.get(b)
+    check("one idle session picked alone is not asked about, and its row waits, greyed out",
+          asked_in(win) is None and row is not None and not row.get_sensitive()
+          and not win.state.is_archived(b), asked_in(win))
+    yield from until(lambda: win.state.is_archived(b), 25)
+    check("...it is archived once it has ended, and named", not running(win, pty_b)
+          and toast(win) == "Stopped and archived “Session B”", toast(win))
+    ask(b, "stubborn", False)
+    yield from undo(win, b)
+
     # A project's: C and D of beta, one with no id yet, and gamma's own.
     pty_c = yield from resumed(win, c)
     open(NO_ID, "w").close()
@@ -491,6 +510,39 @@ def trashed(win, d, e, pty_e):
     yield from until(lambda: forked not in win.store.row_ids(), 20)
     check("with that one stopped the file goes", files_of(forked) == [], files_of(forked))
 
+    # The connection goes between the ask and the answer.
+    g, _pty_g = yield from started(win, GAMMA, "Session G")
+    ask(g, "stubborn")
+    win.activate_action("win.trash-session", GLib.Variant("s", g))
+    yield from until(lambda: asked_in(win))
+    yield from answer(win, "confirm")
+    yield 500
+    waiting = len(files_of(g)) == 1
+    app._service_link._lost("dropped by the check")
+    yield from until(lambda: asked_in(win))
+    said = asked_in(win)
+    check("an answer the connection took with it is not told as a refusal",
+          waiting and said and said[0] == "The service did not answer", (waiting, said))
+    yield from answer(win, "ok")
+    yield from until(lambda: app._connection.state == "connected" and g not in win.store.row_ids(), 30)
+    check("...the service had gone on, and the list says so once it is back",
+          files_of(g) == [] and not in_list(win, g), files_of(g))
+
+    # F is now all there is in gamma.
+    pty_f = yield from resumed(win, f)
+    toasts = []
+    win.show_toast = toasts.append
+    win.activate_action("win.archive-project", GLib.Variant("s", "gamma"))
+    yield from until(lambda: asked_in(win))
+    said = asked_in(win)
+    yield from answer(win, "confirm")
+    yield from until(lambda: toasts and not running(win, pty_f))
+    check("a project of one is a project's archive, its toast naming the session",
+          said and said[0] == "Archive project “gamma”?" and win.state.is_project_archived("gamma")
+          and toasts == ["Stopped and archived “Session F”"], (said, toasts))
+    del win.show_toast
+    win.activate_action("win.archive-project", GLib.Variant("s", "gamma"))
+
 
 def another_window(win, a):
     other = app.open_new_window()
@@ -526,36 +578,50 @@ def rows_told() -> list:
     return [row for row in app.notification_center.rows() if row.kind == kind]
 
 
-def an_earlier_version(win, a, b):
-    """A session archived while it ran and left so, as an earlier version did:
-    written into the state file while no service runs, with no word of it."""
+def an_earlier_version(win, a, b, c):
+    """Sessions archived while they ran and left so, as an earlier version did,
+    one by itself and one with its project: written into the state file while
+    no service runs, with no word of it."""
     global service
     pty = yield from resumed(win, a)
     yield from put_aside(win, a)
+    pty_c = yield from resumed(win, c)
+    yield from put_aside(win, c)
     pty_b = yield from resumed(win, b)
     check("nothing was told until now", rows_told() == [], rows_told())
     e2e_service.stop_service(service)
     yield from until(lambda: app._connection.state != "connected")
     with open(STATE, encoding="utf-8") as fh:
         state = json.load(fh)
-    check("the first start had looked", state.pop("archived_running_notified", None) is True)
+    check("the first start had looked", state.pop("archived_running_notified", None) == {"ptys": True, "agents": True})
     state["archived"] = sorted({*state.get("archived", []), a})
+    state["archived_projects"] = ["beta"]
     with open(STATE, "w", encoding="utf-8") as fh:
         json.dump(state, fh)
     service = e2e_service.start_service()
     yield from until(lambda: app._connection.state == "connected", 30)
     yield from until(rows_told, 40)
     told = rows_told()
-    check("a service started over it says so", len(told) == 1
-          and told[0].body == "Archived sessions still running: 1 (Session A)", told)
-    check("...and ends nothing", running(win, pty, pty_b) == [pty, pty_b], win.store.agent_ptys())
+    check("a service started over it says so", len(told) == 1 and told[0].body in (
+        "Archived sessions still running: 2 (Session A, Session C)",
+        "Archived sessions still running: 2 (Session C, Session A)"), told)
+    check("...and ends nothing",
+          running(win, pty, pty_b, pty_c) == [pty, pty_b, pty_c], win.store.agent_ptys())
     win._open_notification(told[0])
     yield from until(lambda: asked_in(win))
     said = asked_in(win)
-    check("its click names it", said == ("Archived sessions still running", "Session A"), said)
+    check("its click names them", said and said[0] == "Archived sessions still running"
+          and sorted(said[1].splitlines()) == ["Session A", "Session C"], said)
+    toasts = []
+    win.show_toast = toasts.append
     yield from answer(win, "confirm")
-    yield from until(lambda: not running(win, pty))
-    check("Stop Them ends it, and no other", running(win, pty, pty_b) == [pty_b])
+    yield from until(lambda: toasts, 20)
+    check("Stop Them ends them, and no other", running(win, pty, pty_b, pty_c) == [pty_b])
+    check("...and says so", toasts == ["Stopped 2 archived sessions"], toasts)
+    del win.show_toast
+    check("...and archives nothing: C is hidden by its project alone",
+          win.state.is_archived(a) and not win.state.is_archived(c)
+          and win.state.is_project_archived("beta"))
     win.activate_action("win.stop-archived-running", None)
     yield from until(lambda: rows_told() == [])
     check("asked again there is none, and the row goes", rows_told() == [] and asked_in(win) is None)
@@ -565,6 +631,9 @@ def an_earlier_version(win, a, b):
     yield from until(lambda: app._connection.state == "connected", 30)
     yield 4000
     check("a second start says nothing", rows_told() == [], rows_told())
+    win.activate_action("win.archive-project", GLib.Variant("s", "beta"))
+    yield from until(lambda: in_list(win, c))
+    check("the project restored, C is in the list again", in_list(win, c) and not in_list(win, a))
 
 
 def steps():
@@ -574,7 +643,7 @@ def steps():
     c, d, e, pty_e = yield from several(win, a, b, pty_b)
     yield from trashed(win, d, e, pty_e)
     yield from another_window(win, a)
-    yield from an_earlier_version(win, a, b)
+    yield from an_earlier_version(win, a, b, c)
 
 
 gen = steps()

@@ -82,7 +82,7 @@ CHECK_SECONDS = {
     "check_start_session_worktree.py": 28.5,  # measured locally
     "check_archive_worktree.py": 50.0,  # measured locally
     "check_archive_running.py": 50.0,  # measured locally
-    "check_archive_stops.py": 65.0,  # measured locally
+    "check_archive_stops.py": 80.0,  # measured locally
     "check_pr_refresh_on_finish.py": 18.5,
     "check_composer_paste_back.py": 18.1,
     "check_sandbox_policy.py": 29.0,

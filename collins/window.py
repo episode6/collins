@@ -2035,6 +2035,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_sidebar_archive_many(self, _sidebar, items: list[SessionItem]) -> None:
         session_ids = [item.session_id for item in items]
+        if len(session_ids) == 1 and not self.state.is_archived(session_ids[0]):
+            self._archive_session(session_ids[0])  # one is one, however it was picked
+            return
 
         def archive(stopped: list[str]) -> None:
             self.store.archive_many(session_ids)
@@ -2160,7 +2163,8 @@ class MainWindow(Adw.ApplicationWindow):
         *send*, after a confirmation that says what will be stopped. The
         service stops the sessions before it takes a file, and answers when it
         has: the rows stay, greyed out, until then. *done* is told why for
-        each file that is still there."""
+        each file that is still there, and nothing when the connection went
+        before the answer: whether one is, nobody here knows then."""
         session_ids = list(names)
         pages = self._put_away_pages(session_ids, [])
         stops = " ".join(
@@ -2189,6 +2193,10 @@ class MainWindow(Adw.ApplicationWindow):
                 self._forget_transcript(session_id)
                 self.sidebar.release_archive_hold(session_id)
             self._drop_undo(gone)
+            lost = archiverules.lost_answer(errors)
+            if lost is not None:
+                dialogs.error_dialog(self, *lost)
+                return
             done(errors)
 
         dialogs.confirm_dialog(
@@ -7655,16 +7663,19 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar.toast_overlay.add_toast(toast)
 
     def _undo_toast_title(self, session_ids: list[str]) -> str:
-        name = ""
-        if len(session_ids) == 1:
-            session = self.store.get_session(session_ids[0])
-            name = self.store.display_name(session) if session else session_ids[0][:8]
         return archiverules.archived_title(
             len(session_ids),
             len(self._undo_stopped.intersection(session_ids)),
-            # Toast titles are markup by default, and session names are not.
-            GLib.markup_escape_text(name),
+            # An Adw.Toast's title is markup by default; session names are not.
+            GLib.markup_escape_text(self._name_of_one(session_ids)),
         )
+
+    def _name_of_one(self, session_ids: list[str]) -> str:
+        """The name a toast about one session carries, "" about several."""
+        if len(session_ids) != 1:
+            return ""
+        session = self.store.get_session(session_ids[0])
+        return self.store.display_name(session) if session else session_ids[0][:8]
 
     def _on_undo_toast_dismissed(self, toast: Adw.Toast) -> None:
         # Only the toast goes: the undo it advertised stays valid (see
@@ -7737,7 +7748,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.store.set_project_archived(name, True)
             count = len(stopped) + len(others)
             if count:
-                self.show_toast(archiverules.archived_title(len(session_ids) + len(others), count))
+                one = "" if others else self._name_of_one(session_ids)
+                self.show_toast(archiverules.archived_title(len(session_ids) + len(others), count, one))
 
         self._archive_several(
             _("Archive project “{name}”?").format(name=name), session_ids, others, archive
@@ -7778,22 +7790,39 @@ class MainWindow(Adw.ApplicationWindow):
             dialogs.info_dialog(self, heading, body)
             return
         session_ids = [session.session_id for session in running]
-        pages = self._put_away_pages(session_ids, [])
+        pages = [
+            page for window in self._main_windows() for page in window._put_away_pages(session_ids, [])
+        ]
         panel = self._panel_sentence(pages)
-
-        def stop() -> None:
-            for page in pages:
-                self._close_settled(page)
-            self.store.archive_many(session_ids)
-
         dialogs.confirm_dialog(
             self,
             heading,
             "\n\n".join(filter(None, [body, panel])),
             _("Stop Them"),
-            lambda: self._save_then_close(pages, stop),
+            lambda: self._stop_put_away(session_ids),
             cancel_label=_("Close"),
         )
+
+    def _stop_put_away(self, session_ids: list[str]) -> None:
+        """*Stop Them*: stop each of these that still runs, as its row's stop
+        button does, and say so once they have gone, or what still runs after
+        `ARCHIVE_STOP_WAIT_S`. Nothing is archived: one that is out of sight
+        only because its project is would stay hidden when the project comes
+        back."""
+        ptys = {sid: pty for sid in session_ids if (pty := self.store.pty_for(sid)) is not None}
+        for session_id in ptys:
+            self._stop_session(session_id)
+        deadline = time.monotonic() + ARCHIVE_STOP_WAIT_S
+
+        def look() -> bool:
+            running = sum(map(self.store.pty_running, ptys.values()))
+            if running and time.monotonic() < deadline:
+                return GLib.SOURCE_CONTINUE
+            if self.get_application() is not None:  # else the window has gone meanwhile
+                self.show_toast(archiverules.stopped_title(len(ptys) - running, running))
+            return GLib.SOURCE_REMOVE
+
+        GLib.timeout_add(_ARCHIVE_STOP_LOOK_MS, look)
 
     def _on_generate_icon(self, _action, param: GLib.Variant) -> None:
         if not apilink.has(protocol.CAP_JOBS) or not apilink.has(protocol.CAP_USAGE):
