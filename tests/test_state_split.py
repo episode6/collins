@@ -578,6 +578,7 @@ def test_a_forward_carries_the_device_records_too(app_state):
 def test_a_lent_network_is_this_devices_record_and_off_is_no_entry(app_state):
     state = app_state.AppState()
     assert state.reach_net == {}
+    state.set_setting("welcome_seen", True)  # a state.json to look at: lending writes none
     state.set_reach_net("sid", True)
     state.set_reach_net("", True)
     service, ui = _files(app_state)
