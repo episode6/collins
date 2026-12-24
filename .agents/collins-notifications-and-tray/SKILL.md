@@ -367,7 +367,7 @@ client has no row to count, and a click on one would open nothing.
 `RemoteStore.row_out_of_sight` is the one predicate, passed to
 `tabless_sessions` and `any_working` and asked of the tabs in `tray_sessions`
 and `has_working_session`; not in `_busy_sessions`, which the header's pole
-reads too. "No tab" is asked
+reads beside every listed row's `busy`. "No tab" is asked
 by the id and by the pty (`_session_shown_on_device`): a sandboxed fork's tab
 is bound to no conversation's id while its row reads `running`. A tab with no
 id yet is a count (`tray_placeholders`), never a row. The repaints come from

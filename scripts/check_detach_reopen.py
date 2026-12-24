@@ -191,8 +191,16 @@ def steps():
         if app.store.pty_running(pty):
             break
         yield 200
-    # Detach, from the row menu's action.
-    win.activate_action("win.detach-session", GLib.Variant("s", sid))
+    # Detach, the close dialog's default answer.
+    win.tab_view.close_page(win._page_for(sid))
+    for _ in range(30):
+        if win.get_visible_dialog() is not None:
+            break
+        yield 100
+    dialog = win.get_visible_dialog()
+    say("close-default", dialog.get_default_response())
+    dialog.set_close_response("extra")
+    dialog.close()
     yield 800
     say("detached-tab-gone", win._page_for(sid) is None)
     say("detached-pty-runs", app.store.pty_running(pty), app.store.pty_for(sid) == pty)
@@ -284,6 +292,7 @@ first.wait(30)
 session_id = (said.get("session") or [None])[0]
 pty_id = int(said["session"][2]) if said.get("session") and said["session"][2].isdigit() else None
 check("the first Collins started a session", bool(session_id) and pty_id is not None, said.get("session"))
+check("Detach is the close dialog's default", said.get("close-default") == ["extra"], said.get("close-default"))
 check("Detach closed the tab", said.get("detached-tab-gone") == ["True"], said.get("detached-tab-gone"))
 check("the service still runs the pty", said.get("detached-pty-runs") == ["True", "True"],
       said.get("detached-pty-runs"))

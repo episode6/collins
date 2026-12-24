@@ -5586,10 +5586,6 @@ msgstr ""
 msgid "Move to new window"
 msgstr ""
 
-#: collins/sidebar.py:2709 collins/window.py:468
-msgid "Detach"
-msgstr ""
-
 #: collins/sidebar.py:2716
 msgid "Open in Ghostty"
 msgstr ""

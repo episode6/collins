@@ -225,7 +225,7 @@ def script():
     check("a tab over its pty that is bound to no id is not listed as a session with none",
           item.running and rows() == [], (item.running, rows()))
     win._pages[sid] = page
-    win.activate_action("win.detach-session", GLib.Variant("s", sid))
+    win.detach_page(win._page_for(sid))
     yield from until(lambda: win._page_for(sid) is None)
     yield 300
     check("detached, it runs on", app.store.pty_for(sid) == pty and item.running)
@@ -248,6 +248,7 @@ def script():
     yield from until(lambda: item.busy)
     check("at work, a session with no tab is working for Caffeine Mode", app._sessions_working())
     check("...though no window has a tab that is", not win.has_working_session())
+    check("...and the sidebar header's pole runs", win.sidebar._working_pole.has_css_class("working"))
     view = app.tray_view()
     check("...and for the icon, which pours the pole",
           (view.working, view.artwork) == (1, traymodel.ARTWORK_WORKING), view)
@@ -266,6 +267,7 @@ def script():
     say("idle")
     yield from until(lambda: not item.busy)
     check("its turn over, nothing is working", not app._sessions_working() and app.tray_view().working == 0)
+    check("...and the sidebar header's pole is still", not win.sidebar._working_pole.has_css_class("working"))
     yield from until(lambda: repainted(lambda v: v.working == 0), 5)
     check("...and the icon was told", repainted(lambda v: v.working == 0), len(repaints))
     yield from until(lambda: app.caffeine_remaining is not None, 5)
@@ -312,7 +314,7 @@ def script():
     check("...and it is one row again", [r[0] for r in rows()] == [sid], rows())
 
     # -- archived, and still at work --
-    win.activate_action("win.detach-session", GLib.Variant("s", sid))
+    win.detach_page(win._page_for(sid))
     yield from until(lambda: win._page_for(sid) is None)
     app.store.set_show_archived(True)
     say("busy")
@@ -373,7 +375,7 @@ def script():
     item = app.store.get_item(sid)
 
     # -- its end --
-    win.activate_action("win.detach-session", GLib.Variant("s", sid))
+    win.detach_page(win._page_for(sid))
     yield from until(lambda: win._page_for(sid) is None)
     yield 300
     repaints.clear()

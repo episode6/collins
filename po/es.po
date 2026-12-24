@@ -4457,9 +4457,6 @@ msgstr "Conectar a…"
 msgid "Restart service"
 msgstr "Reiniciar el servicio"
 
-msgid "Detach"
-msgstr "Desacoplar"
-
 msgid "Sized for another device"
 msgstr "Ajustado a otro dispositivo"
 

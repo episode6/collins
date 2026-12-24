@@ -296,7 +296,7 @@ def script():
         return [r for r in center.rows() if r.kind == kind and r.session_id == sid]
 
     def detach():
-        win.activate_action("win.detach-session", GLib.Variant("s", sid))
+        win.detach_page(win._page_for(sid))
         yield from until(lambda: win._page_for(sid) is None)
         yield 500
         quiet()

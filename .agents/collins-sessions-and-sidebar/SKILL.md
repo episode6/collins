@@ -419,8 +419,7 @@ it poles and pulses alike (the service's busy and unread verdicts reach such
 a row too; there is no detached look any more); an unresolved pty with no tab on this
 device is a running `PlaceholderRow` "New session" keyed `pty:<id>`
 (`SessionSidebar._unshown_ptys`, `pty_shown` from the window), opened by
-attaching. The row menu's *Detach* is offered while the session has a
-tab.
+attaching.
 
 **Which sessions are working** is `activity.py`, GTK-free: `ActivityTracker`
 is marked by (in order of trust) the CLI's own OSC 9;4 progress termprop
@@ -500,9 +499,8 @@ the row's status (`_row_status`: a row with no tab is `background` when its
 item says so). The window never sends a /bg (no button, dialog answer,
 quit or archive choice does: each is a Detach), so it reads no gate:
 `window.py` imports nothing of `bgstatus` or `bgblock`
-(`tests/test_client_boundary.py`). There is no Detach button on
-a row or in the header: `win.detach-session` is the tab and row menus'. The
-service
+(`tests/test_client_boundary.py`). No button or menu item
+detaches (switching sessions and the close dialog's default do). The service
 applies the gate itself too: a `close {mode: background}` its `blocker`
 refuses (a sandboxed session, a fork, a handoff in flight — another
 session's, or this session's own still pending) is refused with the reason

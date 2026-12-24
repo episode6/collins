@@ -269,7 +269,7 @@ def script():
     check("with its tab open, a file opens in it", got[0] is True, got)
 
     # -- the tab detached, the window still open --
-    win.activate_action("win.detach-session", GLib.Variant("s", sid))
+    win.detach_page(win._page_for(sid))
     gone = yield from until(lambda: win._page_for(sid) is None)
     check("the tab is closed and the window open", gone and app.get_active_window() is win)
     yield 500

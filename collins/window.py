@@ -478,12 +478,6 @@ class MainWindow(Adw.ApplicationWindow):
         tab_menu.append(_("Rename…"), "win.rename-tab")
         tab_menu.append(_("Set emoji…"), "win.set-tab-emoji")
         tab_menu.append(_("Copy session ID"), "win.copy-tab-session-id")
-        # Stop looking without ending it (§3.21, D12): the page closes with
-        # no question and the session runs on in the Collins service. ""
-        # names the page the menu was opened on (see _on_detach_action).
-        detach_item = Gio.MenuItem.new(_("Detach"), None)
-        detach_item.set_action_and_target_value("win.detach-session", GLib.Variant("s", ""))
-        tab_menu.append_item(detach_item)
         tab_menu.append(_("Close"), "win.close-menu-tab")
         self.tab_view.set_menu_model(tab_menu)
 
@@ -929,17 +923,6 @@ class MainWindow(Adw.ApplicationWindow):
             return bool(link.call({"t": "pty.info", "pty": pty}).get("running_command", True))
         except RequestRefused:
             return True
-
-    def can_detach_session(self, session_id: str) -> bool:
-        """Whether the row menu's *Detach* has anything to do: the session's
-        tab is open in some window, its CLI runs, and no close is under way
-        (see detach_page)."""
-        owner = self._owner_window(session_id)
-        page = owner._page_for(session_id) if owner is not None else None
-        if page is None or owner._page_settling(page):
-            return False
-        tab = page.get_child()
-        return isinstance(tab, TerminalTab) and tab.pty_id is not None and tab.has_running_command()
 
     def _pty_shown_on_device(self, pty: int) -> bool:
         """Whether some window of this app shows agent pty *pty*."""
@@ -1766,7 +1749,6 @@ class MainWindow(Adw.ApplicationWindow):
             "stop-session": lambda _a, p: self._close_session_tab(p.get_string()),
             # The tab menu's and the row menu's *Detach* (§3.21); "" is the
             # page the tab menu was opened on.
-            "detach-session": self._on_detach_action,
             "archive-session": self._on_archive_session,
             # Archive, never restore: what a landed "Merge and archive" asks
             # for (see archive_session), which the sidebar's toggle can't be.
@@ -3595,12 +3577,15 @@ class MainWindow(Adw.ApplicationWindow):
         # A transcript that moved under a session on worktree entry is the
         # service's to follow (ServiceCore.sync_transcript_paths, PR-1.12d).
         self._refresh_tab_titles()
-        # Freshly discovered rows start with no status; re-assert the yellow
-        # lines of the rows the service says run detached (a row made by
+        # Freshly discovered rows start with no status; re-assert the
+        # status of the rows the service says run as /bg agents (a row made by
         # this refresh took its `background` without a signal) and the
         # in-tab status of the rows this window's tabs show (the rows of a
         # restarted service land after the reattach: V5-S1). Differences only.
         self._resync_statuses()
+        # A row can come or go busy without a busy-changed (an archive takes
+        # a working one off the list).
+        self._sync_working_pole()
         self._schedule_launch_sweep()
 
     def _schedule_launch_sweep(self) -> None:
@@ -4288,7 +4273,10 @@ class MainWindow(Adw.ApplicationWindow):
             confirm_label,
             do_close,
             on_dismiss=dismiss,
-            default_response="confirm",
+            # Detach is what putting a session away means everywhere else, so
+            # it is the default here; an archive is the person done with the
+            # session, and keeps Exit.
+            default_response="extra" if can_detach and page not in self._archive_on_close else "confirm",
             extra_label=_("Detach Session") if can_detach else None,
             on_extra=do_detach if can_detach else None,
             keys={"e": "confirm", "d": "extra", "c": "cancel"},
@@ -4505,8 +4493,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self.store.set_unread(row_id, False)
         self.sidebar.update_footer()
         self._refresh_header_buttons()
-        # A session that just became (or stopped being) a background agent may
-        # be the only one the header's pole was running for.
+        # A placeholder's tab going away can take the header's pole with it.
         self._sync_working_pole()
         # A tab appearing or going away moves everything the item shows:
         # whether it is Active at all, its tooltip, and its menu.
@@ -4533,7 +4520,7 @@ class MainWindow(Adw.ApplicationWindow):
         with no row to be counted by, a new thread's placeholder, and over a
         remote connection, where the rows are not asked, every tab. An
         archived session is skipped here and not in _busy_sessions, which the
-        header's pole reads too.
+        header's pole reads too (beside every listed row).
 
         What counts as working is entirely the pole's business, which is what
         keeps the two honest: the service's tracker and its plumbing
@@ -4550,19 +4537,13 @@ class MainWindow(Adw.ApplicationWindow):
         return busy
 
     def _sync_working_pole(self) -> None:
-        """Run the sidebar header's barber pole while a session this window is
-        watching itself is working.
-
-        Backgrounded conversations are left out, which is the whole point of
-        the header's pole: it says "someone here is mid-turn", and a /bg agent runs
-        on with nobody watching by definition. A detached session with no tab
-        never reaches the tracker at all (see activity.py), so the filter is
-        really about the one that does — a tab *attached* to a background
-        agent, whose turns the agent list reports (the service's tracker,
-        service.tracking.ServiceActivity.background_busy).
-        Its row still gets its pole; the header stays out of it.
-        """
-        working = any(not self._is_detached(sid) for sid in self._busy_sessions())
+        """Run the sidebar header's barber pole while any session is working:
+        one with a row, tab or no tab (a window shows one session and the
+        rest run on in the service), or a tab with no row to carry the flag
+        yet. The header says for the whole list what each row's pole says for
+        its own, so it moves when the working row is scrolled out of sight or
+        in a folded project."""
+        working = any(item.busy for item in self.store.items_unordered()) or bool(self._busy_sessions())
         self.sidebar.set_sessions_working(working)
 
     def _on_row_busy_changed(self, _store, session_id: str, _busy: bool) -> None:
@@ -5915,21 +5896,6 @@ class MainWindow(Adw.ApplicationWindow):
         tab = page.get_child()
         if isinstance(tab, TerminalTab) and tab.session_id:
             self.get_clipboard().set(tab.session_id)
-
-    def _on_detach_action(self, _action, param: GLib.Variant) -> None:
-        """*Detach*: the row menu names the session (its tab may be in
-        another window), the tab menu names nothing (the page it was
-        opened on)."""
-        session_id = param.get_string()
-        if session_id:
-            owner = self._owner_window(session_id)
-            page = owner._page_for(session_id) if owner is not None else None
-            if owner is not None and page is not None:
-                owner.detach_page(page)
-            return
-        page = self._menu_page or self.tab_view.get_selected_page()
-        if page is not None:
-            self.detach_page(page)
 
     def detach_page(self, page: Adw.TabPage) -> bool:
         """Close *page* and leave its session running in the Collins service

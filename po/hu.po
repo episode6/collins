@@ -4457,9 +4457,6 @@ msgstr "Csatlakozás…"
 msgid "Restart service"
 msgstr "Szolgáltatás újraindítása"
 
-msgid "Detach"
-msgstr "Leválasztás"
-
 msgid "Sized for another device"
 msgstr "Méretezve egy másik eszközhöz"
 

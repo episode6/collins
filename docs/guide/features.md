@@ -444,9 +444,9 @@ Enter opens, Esc closes.
   `Ctrl+Shift+C` / `Ctrl+Shift+V` always work.
 - Closing a session asks the agent to **exit cleanly** (Claude Code's
   `Ctrl+C` `Ctrl+C`, which works from whatever the agent happens to be
-  showing) in the background first — or the dialog offers to **detach
-  the session** instead, leaving it running in the Collins service to
-  re-attach to later. While a session is focused, the header's stop button (and
+  showing) in the background first — or, the dialog's default,
+  **detaches the session** instead, leaving it running in the Collins
+  service to re-attach to later (archiving keeps *Exit Session* the default). While a session is focused, the header's stop button (and
   the same one on its sidebar row) exits it directly, skipping the
   dialog. Collins never sends the CLI's `/bg`: a background agent you
   started yourself still shows as a running row, and opening it attaches.
@@ -458,10 +458,10 @@ Enter opens, Esc closes.
   sessions** preference set to *Hide Window* hides without asking, and the
   menu's explicit Quit always really quits (the sessions keep running in
   the service).
-- **Detach** (the close dialog, the tab menu, and the row menu of a session with a tab open)
+- **Detach** (the close dialog's default)
   stops looking without ending anything, and it is what
   [opening another session](#one-session-a-window) does to the one you
-  leave: the tab closes with no question,
+  leave: the tab closes,
   the session keeps running in the Collins service, and its row becomes a
   **running row** — drawn as one with a tab is: a full-strength title and a
   blue guide line, climbing in stripes while the agent works. Opening a running row **attaches** a tab to the session's
@@ -470,10 +470,9 @@ Enter opens, Esc closes.
   yet shows as a running **New session** row under its project. Unsaved
   editor buffers still get their *Save Changes?* first; the terminal
   panel's shells end with the tab, their scrollback kept as on a close.
-  Detach is not offered while the tab is already closing (an exit runs
-  to its end), and a tab whose agent has exited simply
+  A tab whose agent has exited simply
   closes: a shell alone is no running session, and its row is not a
-  running row. **Close** keeps its meaning: the agent is asked to exit.
+  running row. The dialog's *Exit Session* asks the agent to exit.
 - **Quitting leaves the sessions running.** *Quit* closes the window and
   every tab detaches: the agents keep working in the service, and the next
   launch brings back the session you had in front of you — attached where

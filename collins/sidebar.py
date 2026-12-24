@@ -2170,13 +2170,11 @@ class SessionSidebar(Gtk.Box):
             self._menu.remove(index)
 
     def set_sessions_working(self, working: bool) -> None:
-        """Run the header's barber pole while any session in this window is
+        """Run the header's barber pole while any session is
         working, and blank it again when none is.
 
-        Which sessions count is the window's call, not this panel's — it owns
-        the activity tracker, and it is the one that knows a row's
-        conversation has been handed to the background (see
-        Window._sync_working_pole). The pole keeps its slot beside the title
+        Which sessions count is the window's call, not this panel's (see
+        MainWindow._sync_working_pole). The pole keeps its slot beside the title
         either way; what goes is the paint and the animation with it, so
         nothing is left moving behind a header with nothing to say. The
         tooltip goes too — an unpainted slot has nothing to explain.
@@ -2787,12 +2785,6 @@ class SessionSidebar(Gtk.Box):
             # over to a fresh one instead — the agent keeps running, its
             # terminal is only reparented.
             open_section.append_item(item(_("Move to new window"), "move-session-new-window"))
-        can_detach = getattr(self.get_root(), "can_detach_session", None)
-        if row.item.status in _IN_TAB_STATUSES and (can_detach is None or can_detach(session_id)):
-            # Stop looking without ending it (§3.21): the tab closes, the
-            # session runs on in the Collins service, and the row says so.
-            # Not while a close is under way, nor for a shell whose CLI left.
-            open_section.append_item(item(_("Detach"), "detach-session"))
         # The local extras (§3.12): Ghostty, the "Open In…" apps and the
         # file manager's Reveal run on this device, on the service's paths.
         # A window that is not on the service's machine (`apilink.is_local`,

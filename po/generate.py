@@ -2674,8 +2674,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Csatlakozás…',
         'Restart service':
             'Szolgáltatás újraindítása',
-        'Detach':
-            'Leválasztás',
         'Sized for another device':
             'Méretezve egy másik eszközhöz',
         'Sized for {device}':
@@ -5406,8 +5404,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Verbinden mit…',
         'Restart service':
             'Dienst neu starten',
-        'Detach':
-            'Abkoppeln',
         'Sized for another device':
             'Für ein anderes Gerät bemessen',
         'Sized for {device}':
@@ -8136,8 +8132,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Conectar a…',
         'Restart service':
             'Reiniciar el servicio',
-        'Detach':
-            'Desacoplar',
         'Sized for another device':
             'Ajustado a otro dispositivo',
         'Sized for {device}':
@@ -10866,8 +10860,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Se connecter à…',
         'Restart service':
             'Redémarrer le service',
-        'Detach':
-            'Détacher',
         'Sized for another device':
             'Dimensionné pour un autre appareil',
         'Sized for {device}':
