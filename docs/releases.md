@@ -41,7 +41,7 @@ downloads of each version, see the
 
 - **A running session looks the same with or without a tab.** The yellow
   guide line and yellow barber pole of a detached session are gone: every
-  running row has a full-strength title and a blue guide line, the blue
+  running row has a full-strength title and a grey guide line, the blue
   barber pole while its agent works, and the green pulse when a run
   finished that you have not looked at (a `/bg` agent with no tab does
   not pulse). The pole in the sidebar header runs for every working session too, tab

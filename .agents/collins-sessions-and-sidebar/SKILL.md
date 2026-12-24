@@ -389,7 +389,8 @@ ghost (`.archiving`).
 
 **Guide lines** are the 2px left border, ranked by CSS source order: idle
 rows draw none; `.running` (a tab is open, or the session runs with none: in
-the service or under `/bg`) is a still blue line and a full-strength title;
+the service or under `/bg`) is a still grey line (the card's own border, no color rule) and a
+full-strength title;
 `.interrupted` is red (the last
 transcript event was the user stopping Claude — it stands until the session
 moves on); `.running.busy` is the moving blue barber pole; `.unread` pulses

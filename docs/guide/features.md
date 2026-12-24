@@ -464,7 +464,7 @@ Enter opens, Esc closes.
   leave: the tab closes,
   the session keeps running in the Collins service, and its row becomes a
   **running row** — drawn as one with a tab is: a full-strength title and a
-  blue guide line, climbing in stripes while the agent works. Opening a running row **attaches** a tab to the session's
+  grey guide line, a climbing blue barber pole while the agent works. Opening a running row **attaches** a tab to the session's
   terminal as it stands (scrollback, a turn mid-stream and all) instead of
   resuming it a second time. A brand-new session that has not named itself
   yet shows as a running **New session** row under its project. Unsaved

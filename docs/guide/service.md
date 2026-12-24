@@ -106,8 +106,8 @@ its banner has the button.
 A tab is a view over a session's terminal on the service.
 
 - **Detach** (the close dialog's default answer) closes the view and
-  leaves the session running. The row becomes a *running row* (a blue guide
-  line, the barber pole while the agent works); opening it attaches to the
+  leaves the session running. The row becomes a *running row* (a grey guide
+  line, the blue barber pole while the agent works); opening it attaches to the
   session as it stands, mid-turn included. **Opening another session**
   detaches the one the window shows, with no question: a window shows one
   session at a time. A tab with unsaved editor changes, a command running

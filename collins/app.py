@@ -464,8 +464,9 @@ tabbar tab:not(:selected) label { opacity: 0.6; }
 }
 
 /* a session with something going on -- a tab open, or running with none -- is
-   drawn as an outlined card with a blue left guide line and a full-strength
-   title (every other row's dims). Every idle row keeps this same box with its
+   drawn as an outlined card with a left guide line and a full-strength title
+   (every other row's dims). At rest that line is the card's own grey; color
+   is for news: working, unseen, interrupted (the rules below). Every idle row keeps this same box with its
    borders turned transparent -- all but the red guide line of an interrupted
    one (see the :not(.running) rules below) -- so the border
    box is identical in every status and a row never
@@ -613,12 +614,6 @@ row.session-child:not(.running) .session-title {
 .session-title {
   transition: opacity 200ms ease;
 }
-/* the still guide line of a running session: the darker of the busy pole's two
-   blues, so the line starts and stops moving without changing hue. First of
-   the line colors on purpose: they are of equal specificity, so the green and
-   the red below outrank it on source order. */
-row.session-child.running { border-left-color: #1c71d8; }
-
 /* a finished run nobody has looked at yet (see SessionItem.unread): the guide
    line breathes green -- the run is done and its result is waiting -- until
    the user returns to the tab. It held that green still until the pull
@@ -656,7 +651,7 @@ row.session-child.unread:not(.busy):not(.interrupted) {
 
 /* the user stopped Claude mid-task and nothing has happened since (see
    SessionItem.state): the guide line turns red. Deliberately last of the
-   equal-specificity line colors (.running, .unread), so the interruption,
+   equal-specificity line colors (it and .unread), so the interruption,
    the most actionable "needs you" signal, takes the line when the stopped
    run is also running or unseen -- state is scanned for every session, so
    a /bg row whose transcript ends in an interruption is a reachable
@@ -683,10 +678,10 @@ row.session-child.interrupted { border-left-color: #e01b24; }
    in the second, and only for a row with nothing to say on it -- an
    interrupted session keeps its red whether or not a tab is open, since being
    stopped mid-task outlives the tab it was stopped in and is the one thing an
-   otherwise idle row still needs to flag. The blue never reaches an idle row
-   (it is .running itself), the green does when a session finished and then
-   exited with no tab open to look at it, and .busy only paints alongside .running, so the barber pole below
-   stays out of this too.
+   otherwise idle row still needs to flag. The green pulse reaches one too,
+   when a session finished and then exited with no tab open to look at it, and
+   .busy only paints alongside .running, so the barber pole below stays out of
+   this too.
 
    The first rule is only as specific as :hover and the line colors above, so
    it has to stay below them: moved up, :hover would draw the card back in.
@@ -713,7 +708,7 @@ row.session-child:not(.running):not(.interrupted) {
    line into a barber pole: stripes climbing while work is happening, still the
    moment it stops. The verdict is the service's, so a session with no tab here
    poles like any other; only a /bg agent with no tab has no source to listen
-   to, and keeps the still line of the .running rule above.
+   to, and keeps the still grey line of the base rule.
 
    The pole is painted, never laid out: the row keeps its 2px border-left (made
    transparent so the stripes show through it) and the gradient is a background

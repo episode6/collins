@@ -93,8 +93,8 @@ _ELLIPSIZE_START = 1  # Pango.EllipsizeMode.START
 # Row treatment per session status: every running session wears one class (see
 # row.session-child.running in app.py), read or unread, in a tab or with none
 # ("background": a /bg agent, and see _on_status_changed for a session the
-# service runs). Its title reads at full strength and its guide line is blue,
-# while every other row's dims.
+# service runs). Its title reads at full strength while every other row's dims,
+# and its guide line is the card's grey until one of the classes below colors it.
 _STATUS_CSS = {
     "open": "running",
     "attention": "running",
@@ -106,7 +106,7 @@ _IN_TAB_STATUSES = ("open", "attention")
 # status class: it is `.running.busy` that turns the guide line into a moving
 # barber pole, so a stale flag on a row that is no longer running paints
 # nothing. A /bg agent with no tab has no activity source and keeps its still
-# blue line.
+# grey line.
 _BUSY_CSS = "busy"
 # A finished run nobody has looked at yet: sets the guide line pulsing slowly
 # in green until the user returns to the session's tab (see
@@ -119,7 +119,7 @@ _BUSY_CSS = "busy"
 _UNREAD_CSS = "unread"
 # The user stopped Claude mid-task and nothing has happened since (see
 # sessions.py's transcript scan): paints the guide line red, the same channel
-# the running and unread colors use. The busy pole outranks it too, so a
+# the busy and unread colors use. The busy pole outranks it too, so a
 # resumed session moves instead of sitting on a stale interruption.
 _INTERRUPTED_CSS = "interrupted"
 
@@ -1226,7 +1226,7 @@ class SessionRow(Gtk.ListBoxRow):
     def _on_status_changed(self, item: SessionItem, _pspec) -> None:
         # The row itself carries the status: a running session keeps its title
         # at full strength (the class the dimming rule tests for) and wears
-        # the blue guide line, the pole while it works — in a tab, as a /bg
+        # the card with its grey guide line, the blue pole while it works — in a tab, as a /bg
         # agent, or run by the Collins service with no tab here (`running`,
         # §3.21).
         for css in _STATUS_CSS.values():
@@ -1258,7 +1258,7 @@ class SessionRow(Gtk.ListBoxRow):
 
     def _on_state_changed(self, item: SessionItem, _pspec) -> None:
         # Interrupted is a status, so it speaks through the guide line like the
-        # other statuses that color it (running, unread).
+        # other statuses that color it (busy, unread).
         if item.state == "interrupted":
             self.add_css_class(_INTERRUPTED_CSS)
         else:
