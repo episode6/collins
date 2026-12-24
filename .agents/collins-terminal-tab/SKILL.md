@@ -471,25 +471,29 @@ pauses, on a slow machine after the user has gone to the sidebar's search.
 
 **The window never sends `/bg`.** Every "keep it running" affordance — the
 close dialog's *Detach
-Session* (its default answer, except under an archive), `archive_running_session` =
-`detach` — is a Detach (`detach_page`, `_detached_pages`): the tab closes
+Session* (its default answer; not offered under an archive) — is a Detach (`detach_page`, `_detached_pages`): the tab closes
 and the pty runs on in the service. `ClientSession.begin_close` only ever
 asks `close {mode: "exit"}`; the service still serves `mode: "background"`
 for other clients (the published API), and still lists, colours and
 attaches the CLI's own background agents. A `"background"` stored by an
-older build reads as `detach` (quit: migrated in `migrate_device_settings`;
-archive: read so in `_archive_now` and Preferences).
+older build reads as `detach` for a quit (migrated in
+`migrate_device_settings`) and as `ask` for an archive.
 
 The sidebar row's stop button is `MainWindow._stop_session`: a tab in any
 window closes through `_close_session_tab`; a session with none is ended by
 `_stop_pty` (`close {mode: "exit"}` on its pty, `kill` after
-`CLOSE_BUDGET_S`), as is a tabless "New session" row. `_close_session_tab`
-itself leaves a tabless session running: bulk archives go through it.
+`CLOSE_BUDGET_S`), as is a tabless "New session" row. An archive of one session
+stops it by the same road (`_stop_then_archive`): *going* is called when
+nothing can cancel the stop any more, *cancelled* when the person did, in
+whichever window has the tab. `_close_session_tab` itself leaves a tabless
+session running: a bulk archive goes through it for the tabs, and the service
+ends the rest with the archive (`end_sessions`).
 
 `_on_close_page` is the single entry: pages in `_close_ok` are blanket consent
 (the header Exit button and the sidebar row's stop button pre-add there — the
 click is the confirmation), everything else asks via `_ask_tab_close` (busy
-agent → confirm / exit / detach, honouring `archive_running_session`),
+agent → confirm / exit / detach; under an archive *Stop and Archive* or
+Cancel, and nothing for a busy agent when `archive_running_session` is `exit`),
 then `_ask_editor_then_tab_close` for dirty editor buffers (Save / Don't
 Save / Cancel; Cancel aborts the whole action), plus the busy-panel-shell ask.
 An **unstarted thread** (resolver armed, no id, no `--continue`, no turn heard,

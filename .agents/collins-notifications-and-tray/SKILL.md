@@ -415,6 +415,15 @@ drops rows the running version caught up with. `harnessed()` refuses under
 `COLLINS_USAGE_FIXTURE` or a non-release/debug app id so e2e card counts stay
 deterministic. Compare is PEP 440-lite (`0.1.2.dev0 < 0.1.2`).
 
+## Archived sessions still running
+
+`KIND_ARCHIVED_RUNNING` is one row, posted by the service
+(`ServiceCore.note_archived_running`, once per install) with no session of its
+own: the ones an older version archived and left running. It is news to every
+window (`remotenotify._is_news`), its click and its desktop action open
+`win.stop-archived-running`'s dialog, which reads who runs **then**, and the row
+goes when there is none.
+
 ## Caffeine (`caffeine.py`, `App` inhibitor)
 
 The header's cup: `Gtk.Application.inhibit` with SUSPEND (+ IDLE when

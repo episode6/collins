@@ -457,8 +457,10 @@ The footer's **Client access** chip decides nothing.
   table (`lent_ptys` follows the forward chain, and `pty:<id>` is a session with
   no id yet), and the sidebar's `LentMark`, *Stop Client Access* and the status
   icon's line follow.
-- **What is lent needs a place that shows it** (D33). An archived session can
-  run on with no row and no tab. `App.withdraw_put_away` then takes back what it
+- **What is lent needs a place that shows it** (D33). An archive, a trash and a
+  delete end the session, and its pty's end is what takes the access (nothing of
+  reach is told of the gesture). One opened from the shown archive runs while
+  archived, and can lose its row and its tab: `App.withdraw_put_away` then takes back what it
   is lent, as *Stop Client Access* does, wherever such a place can go: the
   store's `archived` (which comes while the row still stands) and `refreshed`
   (which is when it has gone), the end of `_on_close_page` for a tab that
@@ -470,10 +472,7 @@ The footer's **Client access** chip decides nothing.
   does. A session the mirror does not know may have a row on its way: it is put
   away only by an archive of its own, or its project's (read off its pty's cwd)
   while the archive is hidden, when no row comes. A pty with no id is never
-  taken back. A transcript trashed or deleted here takes it back outright
-  (`withdraw_forgotten`); by another client the mirror only hears `item
-  {removed}` and keeps the id (`_removed`, the exact one: the id that continued
-  it may only be late). A row folded away or filtered out by a search is still a
+  taken back. A row folded away or filtered out by a search is still a
   row (the ruling on PR 739's review). A new road that hides a row or closes a tab without
   ending the session has to end in one of these.
 - **Visible** (`_sync_reach_chip`) for a client that is not local, on a hello

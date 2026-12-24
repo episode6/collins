@@ -389,11 +389,39 @@ offer). Rows bind to `SessionItem`; the list rebuilds only on
 `order_changed`. Rows arrive with a `Gtk.Revealer` slide (placeholders, Undo
 restores, New Thread offers) and leave with a CSS `transform: translateX`
 ghost (`.archiving`). An archive's row leaves only once the session has
-stopped: `MainWindow._archive_confirmed` greys it out while the tab's
-graceful exit drains (`hold_for_archive`), the tab's final close slides it
-out, and `_land_archive` archives when the slide has played (at once in a
-quit or with "show archived" on; a closing window
-or a switch of connections flushes what waits).
+stopped: `MainWindow._archive_confirmed` greys it out (`hold_for_archive`)
+while the session ends, in a tab here, in another window's or in none, the pty
+leaving the mirror's table slides it out, and `_land_archive` archives when the
+slide has played (at once with "show archived" on; a closing window,
+a quit or a switch of connections flushes what waits, and after
+`ARCHIVE_STOP_WAIT_S` the archive lands anyway and the service goes on ending
+it). A bulk archive and a project's take their rows out at once.
+
+**Putting a session away ends it** (`ServiceCore.end_sessions`, on the service
+for whoever asks; `scripts/check_archive_stops.py`):
+
+- What a row's gesture ends is `session_ptys(session)`: the ptys that run one of
+  `AppState.own_chain`'s ids, the row's own and those it continued under **up to
+  the first with a row of its own**. Never use the whole `forward_chain` to end,
+  count or refuse. Opening does follow the whole chain
+  (`RemoteStore.pty_to_open`, not `pty_for`): the later row's `moved` comes a
+  moment after the forward, and a click in between must attach, not start a
+  second CLI.
+- A pty with no id, and a fork's before it has one, is ended by no archive of a
+  session; a project's archive ends it by its directory (`project_ptys`).
+- `store.trash` and `store.delete` are deferred: they end, wait until the
+  processes are gone, look again (`_still_in_use`), and leave the file with a
+  reason in `errors` when somebody may still write it. `unnamed_writer` is
+  evidence for a **refusal** only, never for ending a pty.
+- `worktree.trash` is refused while a CLI runs in the directory and waits for
+  one that is stopping.
+- Nothing ends a session on its own account: not the start of the service, not
+  the automatic delete (which skips a running one), not a restore.
+  `note_archived_running` says once per install what an older version left
+  running, and `win.stop-archived-running` ends it when asked.
+- The window's counts are for its questions. `is_busy` and `background_of`
+  answer for a session with no row too, as `page_archived_again` last fetched
+  them.
 
 **Row menus outlive the rows.** A rebuild (`_rebuild_rows`, an archive
 landing among its causes) destroys every row, and a popover parented on one

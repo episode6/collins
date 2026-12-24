@@ -63,10 +63,19 @@ downloads of each version, see the
   its *Max width* into the free space around it, so the conversation keeps
   the width it had, and shrinks back when the panel closes. With no space to
   spare nothing moves.
-- **An archived session's row leaves once the session has stopped.**
-  Archiving a running session used to slide its row out of the sidebar at
-  once, while the agent was still shutting down behind it. The row now
-  stays, greyed out, until the session has exited, and slides away then.
+- **Archiving or trashing a session stops it.** That used to be so only
+  while its tab was open: a session with no tab ran on, out of sight. Now
+  every archive ends the session, with a tab or without, one at a time, in
+  bulk or a whole project, and a trash or a delete ends it before it takes
+  the file. The row stays, greyed out, until the session has stopped, and
+  slides away then. A session that is working asks first; *When archiving
+  or trashing a running session* is *Ask* or *Never Ask*, and *Detach Session* is gone
+  from it (an install that had it now asks). Undo brings the row back, not
+  the process. A trash is refused when something Collins can't stop may
+  still be writing the file.
+- **Sessions archived while they ran are left running** when you update.
+  Collins says so once, in a notification that lists them and offers to stop
+  them; *Show archived sessions* finds them later too.
 - **A running session looks the same with or without a tab.** The yellow
   guide line and yellow barber pole of a detached session are gone: every
   running row has a full-strength title and a grey guide line, the blue
@@ -81,8 +90,7 @@ downloads of each version, see the
 - **Detach is what closing a tab does by default.** Opening another session
   already leaves the one you were on running, so the *Detach* buttons (the
   header's, the sidebar rows') and menu items are gone, and *Detach
-  Session* is the close dialog's default answer. Archiving a running
-  session still defaults to *Exit Session*.
+  Session* is the close dialog's default answer.
 - **The composer comes back with its draft.** Return to a session with an
   unsent prompt and its composer opens again with the text in it. The saved
   copy now stays until the prompt is sent or goes back into the agent's

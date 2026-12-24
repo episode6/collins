@@ -123,6 +123,9 @@ A tab is a view over a session's terminal on the service.
   it, ends the session itself. Stopping a session from the sidebar ends it
   for every window connected to the service: one on another machine that has
   it open closes its tab, asking first about unsaved editor changes.
+- **Archiving or trashing a session** stops it the same way, whichever
+  window asks, and so does archiving its project; see
+  [Bulk actions & housekeeping](./features#bulk-actions-housekeeping).
 - **Quit** detaches every tab (unless *When quitting with running
   sessions* says otherwise). With sessions running, the quit dialog says
   so and offers *Quit*, *Stop Sessions and Quit* (each agent asked to exit
