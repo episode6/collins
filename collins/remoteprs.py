@@ -200,7 +200,7 @@ def _action(message: dict, timeout: float | None = None) -> str | None:
     finally:
         # Failed or not: a wait that ran out may be for an action that lands.
         if message.get("key") in practions.STACK_MERGES:
-            details_moved(_kept_urls())  # the stack's other PRs moved with it
+            all_details_moved()  # the stack's other PRs moved with it
         else:
             details_moved([message["pr"]["url"]])
     return (reply or {}).get("error") or None
@@ -259,6 +259,7 @@ _details: dict[str, tuple[prdetail.PullRequestDetail, float]] = {}
 # `_key` of a URL -> when the PR was last known to have moved: a detail asked for before
 # then is out of date however young it is, one still on its way included.
 _moved: dict[str, float] = {}
+_all_moved = float("-inf")  # the same for every PR at once (`all_details_moved`)
 _details_service = 0  # bumped by `forget_details`: an older fetch keeps nothing
 
 
@@ -270,11 +271,6 @@ def _key(url: str) -> str:
     """One PR whatever case its owner and repository were written in, which
     is how GitHub reads them (`prstack.index_of` compares the same way)."""
     return url.lower()
-
-
-def _kept_urls() -> list[str]:
-    with _details_lock:
-        return list(_details)
 
 
 def _keep_detail(url: str, detail: prdetail.PullRequestDetail, asked: float, service: int) -> None:
@@ -309,11 +305,11 @@ def detail_is_current(url: str) -> bool:
     url = _key(url)
     with _details_lock:
         kept = _details.get(url)
-        moved = _moved.get(url)
+        moved = max(_moved.get(url, _all_moved), _all_moved)
     if kept is None:
         return False
     detail, asked = kept
-    if _now() - asked >= DETAIL_FRESH_S or (moved is not None and asked <= moved):
+    if _now() - asked >= DETAIL_FRESH_S or asked <= moved:
         return False
     return prstatus.known(detail.summary) == detail.summary
 
@@ -331,11 +327,20 @@ def details_moved(urls) -> None:
             del _moved[url]
 
 
+def all_details_moved() -> None:
+    """`details_moved` for every PR, those whose first read is still on its
+    way included: what a stack merge moves is not known by name here."""
+    global _all_moved
+    with _details_lock:
+        _all_moved = _now()
+
+
 def forget_details() -> None:
     """Drop everything kept: another service, maybe another gh login."""
-    global _details_service
+    global _details_service, _all_moved
     with _details_lock:
         _details_service += 1
+        _all_moved = float("-inf")
         _details.clear()
         _moved.clear()
 

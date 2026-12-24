@@ -496,6 +496,21 @@ def step_reopened_moved() -> bool:
     check("a PR that moved still draws what was kept", shown is state["last"] and shown is not None)
     check("…and is read again", detail_reads() == state["reads"] + 1, detail_reads() - state["reads"])
     check("…showing what changed", page._detail.body == "Rewritten meanwhile.", page._detail.body[:40])
+    # A deep link into a page whose kept detail is out of date waits for the
+    # read; one that fails must not leave it waiting.
+    e2e_service.update_stubs(pr_detail=None)
+    remoteprs.details_moved([PR_URL])
+    reopen(step_deep_link)
+    state["page"].reveal_unresolved()  # before or after the map, as it falls
+    state["page"]._pending_reveal = True
+    return GLib.SOURCE_REMOVE
+
+
+def step_deep_link() -> bool:
+    page = state["page"]
+    check("a failed read says so over the kept detail",
+          page._banner.get_reveal_child() and page._detail is not None)
+    check("…and the deep link lands on it", not page._pending_reveal)
     return done()
 
 

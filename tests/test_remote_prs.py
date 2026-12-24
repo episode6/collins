@@ -676,6 +676,25 @@ def test_a_read_asked_for_before_the_pr_moved_is_not_current(details, monkeypatc
     assert not remoteprs.detail_is_current(URL1)
 
 
+def test_a_stack_merge_covers_a_neighbour_whose_first_read_is_out(details, monkeypatch):
+    from collins import practions
+
+    monkeypatch.setattr(practions, "perform", lambda key, pr: None)
+
+    def fetch(url):
+        remoteprs.perform(practions.STACK_MERGE, prstatus.PullRequest(number=1, url=URL1, repository="o/r"))
+        return _detail()
+
+    monkeypatch.setattr(prdetail, "fetch", fetch)
+    remoteprs.fetch_detail(URL2)
+    assert remoteprs.cached_detail(URL2) is not None
+    assert not remoteprs.detail_is_current(URL2)
+    monkeypatch.setattr(prdetail, "fetch", lambda url: _detail())
+    details["now"] += 1
+    remoteprs.fetch_detail(URL2)
+    assert remoteprs.detail_is_current(URL2)
+
+
 def test_a_read_of_the_service_left_behind_is_not_kept(details, monkeypatch):
     def fetch(url):
         remoteprs.forget_details()  # the window switched service meanwhile

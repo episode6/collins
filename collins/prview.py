@@ -752,7 +752,7 @@ class PrViewPage(Adw.Bin):
             if detail is not None and detail is not self._drawn:
                 # Under this page's own URL: the reader of the kept one may
                 # have written the repository in another case.
-                summary = replace(known(detail.summary), url=self.pr_url)
+                summary = known(replace(detail.summary, url=self.pr_url))
                 self._show_detail(detail, summary, reveal=current)
             if current:
                 return
@@ -823,6 +823,11 @@ class PrViewPage(Adw.Bin):
             if self._detail is None:
                 self._show_empty()
                 self._files_placeholder(_("Nothing loaded yet."))
+            elif self._pending_reveal:
+                # A kept detail is up and nothing newer is coming: the deep
+                # link lands on what there is.
+                self._pending_reveal = False
+                self.reveal_unresolved()
             return GLib.SOURCE_REMOVE
         self._show_detail(detail, detail.summary)
         return GLib.SOURCE_REMOVE
