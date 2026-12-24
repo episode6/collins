@@ -312,6 +312,11 @@ downloads of each version, see the
   PR chips and the editor's agent files stopped updating, and finishes
   were judged without it, for the rest of the run.
 
+- **A sidebar menu stays open when the list changes under it.** A
+  right-click menu opened just after archiving a session closed by itself
+  as the archive landed. It now closes early only when the session or
+  project it is about leaves the list.
+
 - **The version banner tells builds apart.** A debug window and a debug
   service each name the commit they run, and a service installed with
   `scripts/install-service.sh` names the commit it was installed from, so

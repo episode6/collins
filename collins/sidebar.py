@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """Session sidebar: search, project accordion, favorites, selection mode.
 
@@ -27,7 +27,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
+gi.require_version("Graphene", "1.0")
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk  # noqa: E402
 
 from . import (
     apilink,
@@ -1388,6 +1389,8 @@ class SessionSidebar(Gtk.Box):
         # accepted cosmetic miss, not state worth persisting.
         self._archiving: set[str] = set()
         self._rows: dict[str, SessionRow] = {}
+        # The right-click menu that is up and what it is about (_popup_menu).
+        self._row_menu: tuple[Gtk.Popover, tuple] | None = None
         self._group_menu_asked = 0  # the newest project-header right-click's ask (`show_group_menu`)
         self._header_rows: dict[tuple, GroupHeaderRow] = {}
         # The stand-in row under each group that has nothing else in it.
@@ -1963,6 +1966,7 @@ class SessionSidebar(Gtk.Box):
                 self._row_order.append(item.session_id)
                 self.list.append(row)
         self._apply_selection_to_rows()
+        self._drop_stale_menu()
         # Rows mid-archive stay ghosted across a rebuild — rebuilds happen for
         # unrelated reasons in the seconds an archive takes, and each one
         # replaces the ghost with a fresh, fully visible widget. Ids whose
@@ -2772,6 +2776,7 @@ class SessionSidebar(Gtk.Box):
         return bool(can_move is not None and can_move(session_id))
 
     def show_row_menu(self, row: SessionRow, x: float, y: float) -> None:
+        x, y = self._from_row(row, x, y)
         session_id = row.item.session_id
         variant = GLib.Variant("s", session_id)
 
@@ -2910,6 +2915,7 @@ class SessionSidebar(Gtk.Box):
         self._popup_menu(menu, row, x, y, rows)
 
     def show_group_menu(self, row: GroupHeaderRow, x: float, y: float) -> None:
+        x, y = self._from_row(row, x, y)
         if row.group_key == CHATS_GROUP:
             # The Chats group is permanent: nothing to archive or remove.
             if apilink.has(protocol.CAP_JOBS):  # and no new one with no jobs (D5)
@@ -2932,8 +2938,11 @@ class SessionSidebar(Gtk.Box):
     ) -> None:
         if asked is not None and asked != self._group_menu_asked:
             return  # a newer right-click's menu is the one wanted
-        if row.get_root() is None:
-            return  # the row went (a rebuild) while the service answered
+        # A rebuild while the service answered replaced the row: the menu is
+        # its successor's, unless the project left the list.
+        row = self._header_rows.get(row.group_key)
+        if row is None:
+            return
         project_name = row.group_key[1]
 
         open_section = Gio.Menu()
@@ -3173,17 +3182,54 @@ class SessionSidebar(Gtk.Box):
             add(icon, _("Terminal"), "win.open-folder-terminal", GLib.Variant("s", cwd))
         return section
 
+    def _from_row(self, row: Gtk.ListBoxRow, x: float, y: float) -> tuple[float, float]:
+        """A click on *row* in the sidebar's own coordinates: read at the
+        click, since a rebuild may replace the row before its menu is up."""
+        ok, point = row.compute_point(self, Graphene.Point().init(x, y))
+        return (point.x, point.y) if ok else (x, y)
+
     def _popup_menu(
         self,
         menu: Gio.Menu,
-        row: Gtk.ListBoxRow,
+        row: SessionRow | GroupHeaderRow,
         x: float,
         y: float,
         custom_rows: list[Gtk.Widget] | None = None,
     ) -> None:
+        """Pop *row*'s menu up at (*x*, *y*), in the sidebar's coordinates.
+
+        The sidebar is its parent, never the row: every rebuild throws the
+        rows away, and a menu parented on one went with it, so an archive
+        landing closed whatever menu had been opened since.
+        """
         popover = Gtk.PopoverMenu.new_from_model(menu)
         openwithrows.slot_them(popover, list(custom_rows or ()))
-        contextmenu.popup_at(popover, row, x, y)
+        self._row_menu = (popover, self._menu_subject(row))
+        popover.connect("closed", self._on_row_menu_closed)
+        contextmenu.popup_at(popover, self, x, y)
+
+    def _menu_subject(self, row: SessionRow | GroupHeaderRow) -> tuple:
+        """What *row*'s menu is about. The archived state is part of it: the
+        menu's archive item is a toggle, worded when the menu was built."""
+        if isinstance(row, GroupHeaderRow):
+            return ("group", row.group_key)
+        session_id = row.item.session_id
+        return ("session", session_id, self.store.state.is_archived(session_id))
+
+    def _on_row_menu_closed(self, popover: Gtk.Popover) -> None:
+        if self._row_menu is not None and self._row_menu[0] is popover:
+            self._row_menu = None
+
+    def _drop_stale_menu(self) -> None:
+        """After a rebuild: close the open row menu if what it is about left
+        the list (or was archived or restored); any other stays up."""
+        if self._row_menu is None:
+            return
+        popover, subject = self._row_menu
+        rows = self._header_rows if subject[0] == "group" else self._rows
+        row = rows.get(subject[1])
+        if row is None or self._menu_subject(row) != subject:
+            popover.popdown()
 
     # -- selection mode ------------------------------------------------------------
 

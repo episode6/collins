@@ -387,6 +387,14 @@ offer). Rows bind to `SessionItem`; the list rebuilds only on
 restores, New Thread offers) and leave with a CSS `transform: translateX`
 ghost (`.archiving`).
 
+**Row menus outlive the rows.** A rebuild (`_rebuild_rows`, an archive
+landing among its causes) destroys every row, and a popover parented on one
+dies with it. So a right-click menu is parented on the sidebar, its click
+translated at the press (`_from_row`; `_popup_menu` takes sidebar
+coordinates), and `_drop_stale_menu` closes it after a rebuild only when what
+it is about left the list or changed its archived state.
+`scripts/check_row_menu_rebuild.py` holds it.
+
 **Guide lines** are the 2px left border, ranked by CSS source order: idle
 rows draw none; `.running` (a tab is open, or the session runs with none: in
 the service or under `/bg`) is a still grey line (the card's own border, no
