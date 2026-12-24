@@ -28,6 +28,17 @@ def tool(path, body="exit 0\n"):
     return str(path)
 
 
+@pytest.fixture(autouse=True)
+def this_processs_signals():
+    """A plain launch puts the signals back at their default before it execs,
+    and with a fake exec that is this process: with SIGPIPE at its default a
+    later test that writes to a closed socket would end the whole run."""
+    before = {signum: signal.getsignal(signum) for signum in reachrun._SIGNALS}
+    yield
+    for signum, handler in before.items():
+        signal.signal(signum, handler)
+
+
 @pytest.fixture
 def config(tmp_path):
     """A config of tools that work: a pasta that starts what it is handed
