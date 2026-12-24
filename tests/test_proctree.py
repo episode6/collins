@@ -1,4 +1,5 @@
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -238,6 +239,8 @@ def test_self_is_an_agent_process_when_its_program_is_named_after_the_cli():
         ["bwrap", "--args", "5", "--", "claude", "--resume", "x"],
         ["/usr/bin/python3", "/x/collins/sandboxrun.py", "/run/p.json", "--", "claude"],
         ["python3", "/tmp/e2e/bin/bwrap", "--args", "5", "--", "claude"],
+        ["/usr/bin/python3", "/x/collins/reachrun.py", "/run/c.json", "--", "/home/u/bin/claude", "-w"],
+        ["python3", "/x/reachrun.py", "/c", "--", "python3", "/x/sandboxrun.py", "/p", "--", "claude"],
         ["/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"],
     ],
 )
@@ -265,6 +268,12 @@ def test_argv_is_agent_reads_the_program(argv):
         ["python3", "-m", "claude"],
         ["/usr/bin/python3", "-m", "collins.mcp_shim", "--claude"],
         ["bwrap", "--args", "5", "--", "/bin/sh"],
+        ["/usr/bin/python3", "/x/collins/reachrun.py", "--holder", "/run/c.json"],
+        ["/usr/bin/python3", "/x/claude/collins/reachrun.py", "/run/c.json", "--", "/bin/sh"],
+        [
+            "/usr/bin/pasta", "--config-net", "--", "/bin/sh", "-c", 'exec "$0" "$@"',
+            "/usr/bin/python3", "/x/collins/reachrun.py", "--holder", "/run/c.json",
+        ],
         ["bwrap", "--ro-bind", "/home/u/.local/share/claude", "/x"],
     ],
 )
@@ -322,3 +331,38 @@ def test_inner_shell_pid_walks_through_the_sandbox_wrappers(tree):
     assert proctree.inner_shell_pid(2**31 - 1) is None
     assert proctree.inner_shell_pid(None) is None
     assert proctree.inner_shell_pid(0) is None
+
+
+def test_the_supervisor_of_a_ready_session_is_walked_through(tmp_path):
+    """A session that can use a client's network keeps `reachrun.py` between
+    the pty's shell and the CLI, with pasta (and the forwarder below it)
+    beside the CLI: the CLI is the one found, and neither the supervisor nor
+    pasta's half is work of the agent's."""
+    launcher = tmp_path / "reachrun.py"
+    sleep = "import time; time.sleep(30)"
+    pasta = [
+        "/usr/bin/pasta", "-c", sleep, "--config-net", "--", "/bin/sh", "-c", "x",
+        "python3", str(launcher), "--holder", "/run/c.json",
+    ]  # fmt: skip
+    cli = ["claude", "-c", sleep]
+    launcher.write_text(
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen({pasta!r}, executable=sys.executable)\n"
+        f"subprocess.Popen({cli!r}, executable=sys.executable, cwd={str(tmp_path)!r})\n"
+        "time.sleep(30)\n"
+    )
+    argv = [sys.executable, str(launcher), "/run/c.json", "--", "claude"]
+    proc = subprocess.Popen(argv, cwd="/", start_new_session=True)
+    try:
+        deadline = time.monotonic() + 10
+        found = None
+        while time.monotonic() < deadline and found in (None, proc.pid):
+            found = proctree.agent_descendant_pid(proc.pid, "claude")
+            time.sleep(0.02)
+        assert proctree.process_argv(found)[0] == "claude"
+        assert proctree.agent_descendant_cwd(proc.pid, "claude") == str(tmp_path)
+        assert not proctree.has_live_descendant(proc.pid, "claude")
+        assert proc.pid in proctree.ancestor_pids(found)
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=5)

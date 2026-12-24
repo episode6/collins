@@ -139,15 +139,23 @@ def _names_the_cli(path: str, cli: str) -> bool:
     return name == cli or any(part in (cli, cli + "-code") for part in directories)
 
 
+# Collins' own launchers, each a script with the command it starts behind a
+# `--`: the sandbox's, and the one of a session that can use a client's
+# network, whose supervisor stays between the shell and the CLI.
+_LAUNCHERS = ("sandboxrun.py", "reachrun.py")
+
+
 def _is_sandbox_launch(argv: list[str]) -> bool:
-    """Whether *argv* is one of the processes a sandboxed launch puts in front
-    of the CLI, judged by its program: bubblewrap, or Collins' launcher as the
-    script an interpreter runs (`python3 …/sandboxrun.py <plan> -- …`; a
-    script standing in for bwrap, as the e2e checks' fake does, counts too)."""
+    """Whether *argv* is one of the processes a launch puts in front of the
+    CLI, judged by its program: bubblewrap, or one of Collins' launchers as
+    the script an interpreter runs (`python3 …/sandboxrun.py <plan> -- …`; a
+    script standing in for bwrap, as the e2e checks' fake does, counts too).
+    One may be behind the other. (The holder that `reachrun.py` starts has no
+    `--`, so it wraps nothing.)"""
     if os.path.basename(argv[0]) == "bwrap":
         return True
     script = _interpreted_script(argv) if _is_interpreter(argv[0]) else None
-    return script is not None and os.path.basename(script) in ("sandboxrun.py", "bwrap")
+    return script is not None and os.path.basename(script) in (*_LAUNCHERS, "bwrap")
 
 
 def argv_is_agent(argv: list[str], cli: str) -> bool:
@@ -155,8 +163,8 @@ def argv_is_agent(argv: list[str], cli: str) -> bool:
 
     The program decides: argv[0], or for an interpreter (`_INTERPRETERS`) the
     script it runs (`_interpreted_script`: none for `bash -c` and the like). A
-    sandbox wrapper (Collins' `sandboxrun.py` launcher and the two bwrap
-    processes, `_is_sandbox_launch`) is judged by the command it wraps,
+    wrapper (Collins' `sandboxrun.py` and `reachrun.py` launchers and the two
+    bwrap processes, `_is_sandbox_launch`) is judged by the command it wraps,
     what follows its `--`, so the descent walks through it to the CLI."""
     if not argv or not cli:
         return False
@@ -238,14 +246,14 @@ def agent_descendant_pid(pid: int, cli: str, depth: int = _MAX_DEPTH) -> int | N
 
 def _is_sandbox_wrapper(cmdline: str) -> bool:
     """Whether a command line is one of the processes a sandboxed launch
-    puts between the spawner and what runs inside: Collins' launcher
+    puts between the spawner and what runs inside: a launcher of Collins'
     (`python3 …/sandboxrun.py <plan> -- …`) and bubblewrap itself (two
     `bwrap` processes, the inner one the box's init)."""
     head = cmdline.split(" ", 1)[0]
     return (
         os.path.basename(head) == "bwrap"
         or "bwrap --args " in cmdline  # the launcher's exec, argv[0] however spelled
-        or "sandboxrun.py" in cmdline
+        or any(launcher in cmdline for launcher in _LAUNCHERS)
     )
 
 
