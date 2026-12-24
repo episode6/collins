@@ -51,6 +51,27 @@ def kept(runtime):
     proc.close()
 
 
+def test_an_adopted_pty_is_dated_by_its_child_and_an_unreadable_one_by_nothing(tmp_path, monkeypatch):
+    """What may have written a file: a child is as old as its process, not as
+    its adoption, and one whose start cannot be read may have written any."""
+    import pty as pty_mod
+    import subprocess
+
+    child = subprocess.Popen(["sleep", "30"], stdin=subprocess.DEVNULL)
+    server = ptyserver.PtyServer(state_dir=tmp_path / "pty")
+    try:
+        started = keeper.process_start_wall(child.pid)
+        row = {"kind": "agent", "cwd": "/tmp", "cols": 80, "rows": 24}
+        first = server.adopt(3, pty_mod.openpty()[0], child.pid, dict(row))
+        assert first.started == started and abs(time.time() - started) < 30
+        monkeypatch.setattr(keeper, "process_start_wall", lambda _pid: None)
+        assert server.adopt(4, pty_mod.openpty()[0], child.pid, dict(row)).started == 0.0
+    finally:
+        child.kill()
+        child.wait()
+        server.shutdown()
+
+
 # -- N-M1 ------------------------------------------------------------------------------------
 
 

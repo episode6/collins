@@ -1777,7 +1777,7 @@ No fields.
 
 ### `store.archive`
 
-Archive sessions, or restore them.
+Archive sessions, or restore them; archiving ends the ones that run.
 
 Family: `core` · Level 2
 
@@ -1796,7 +1796,7 @@ No fields.
 
 ### `store.archive-project`
 
-Archive a whole project, or restore it.
+Archive a whole project, or restore it; archiving ends its running sessions.
 
 Family: `core` · Level 2
 
@@ -1815,7 +1815,7 @@ No fields.
 
 ### `store.trash`
 
-Move sessions' transcripts to the trash; the ones that failed, with why.
+Move sessions' transcripts to the trash, each ended first; the ones that failed, with why.
 
 Family: `core` · Level 2
 
@@ -1835,7 +1835,7 @@ Family: `core` · Level 2
 
 ### `store.delete`
 
-Delete a session's transcript for good; why it failed, when it did.
+Delete a session's transcript for good, the session ended first; why it failed, when it did.
 
 Family: `core` · Level 2
 
@@ -4020,7 +4020,7 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `pr_title_sessions` | boolean | Title a session after its newest pull request. |
 | `cli_title_sessions` | boolean | Show the titles the CLI gives its sessions. |
 | `refresh_prs_on_launch` | boolean | Refresh pull requests once when a client starts. |
-| `archive_running_session` | string | Archiving a session with a running tab: `ask`, `exit` or `detach`. |
+| `archive_running_session` | string | Archiving or trashing a running session: `ask` first, or `exit` without asking. |
 | `archive_worktree` | string | A session's worktree on archive: `ask`, `always` or `never`. |
 | `archive_on_claude_ai` | boolean | Mirror archiving to the session's claude.ai page. |
 | `auto_delete_archived_after` | integer | Trash archived sessions after this many units; 0 is never. |

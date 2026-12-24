@@ -13,6 +13,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shlex
 import signal
 import struct
 import subprocess
@@ -744,6 +745,57 @@ def test_close_kills_a_child_that_ignores_sighup(server, monkeypatch):
     pump(lambda: sink.exited(), timeout=5, what="the kill")
     assert 0.25 < time.monotonic() - started < 3
     assert sink.exited()[0]["status"] == -9
+
+
+def _agent_with_job(server, script: str) -> tuple[int, int]:
+    """A shell with *script* in the foreground in a group of its own, as a
+    CLI is: the pty and the job's group."""
+    argv = ["bash", "--norc", "-i", "-c", f"set -m; bash -c {shlex.quote(script)}; exit"]
+    pty = server.spawn("agent", argv, os.getcwd())
+    held = server.get(pty)
+    pump(lambda: "UP" in held.screen.capture_contents(), what="the job")
+    job = held.foreground_pgrp()
+    assert job and job != held.pid
+    return pty, job
+
+
+def test_a_job_that_ignores_sighup_is_stopping_until_it_is_killed(server, monkeypatch):
+    """The shell dies at the hang-up and its pty leaves the table; the job
+    lives until the grace is over, and `stopping` says so."""
+    monkeypatch.setattr(ptyserver, "CLOSE_GRACE_MS", 800)
+    pty, job = _agent_with_job(server, "trap '' HUP; echo UP; while :; do sleep 0.1; done")
+    assert server.stopping() == []
+    server.close(pty)
+    pump(lambda: pty not in server.ptys, what="the pty to leave the table")
+    (entry,) = server.stopping()
+    assert entry.pty_id == pty and entry.cwd == os.getcwd()
+    os.killpg(job, 0)
+    pump(lambda: server.stopping() == [], timeout=4, what="the job's end")
+    with pytest.raises(ProcessLookupError):
+        os.killpg(job, 0)
+
+
+def test_a_job_that_died_of_the_hang_up_is_not_stopping(server):
+    pty, _job = _agent_with_job(server, "echo UP; while :; do sleep 0.1; done")
+    server.close(pty)
+    pump(lambda: pty not in server.ptys, what="the pty to leave the table")
+    pump(lambda: server.stopping() == [], timeout=1, what="the job's end")
+
+
+def test_a_stopping_job_is_given_up_on_past_its_time(server):
+    """The number still answers, but the group was killed a second ago: it is
+    somebody else's now."""
+    own = os.getpgrp()
+    server._stopping[own] = ptyserver.Stopping(7, "/", time.monotonic() + 30)
+    assert [entry.pty_id for entry in server.stopping()] == [7]
+    server._stopping[own] = ptyserver.Stopping(7, "/", time.monotonic() - 0.01)
+    assert server.stopping() == [] and server._stopping == {}
+
+
+def test_a_pty_knows_when_it_was_started(server):
+    before = time.time()
+    pty = spawn_cat(server)
+    assert before <= server.get(pty).started <= time.time()
 
 
 def test_signal_reaches_the_child(server):

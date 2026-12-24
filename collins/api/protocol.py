@@ -1968,19 +1968,19 @@ _TABLE: tuple[MessageType, ...] = (
     ),
     MessageType(
         "store.archive",
-        "Archive sessions, or restore them.",
+        "Archive sessions, or restore them; archiving ends the ones that run.",
         family=FAMILY_CORE, level=2,
         request=_request({"sessions": _req(_SESSIONS), "archived": _req(_BOOL)}),
     ),
     MessageType(
         "store.archive-project",
-        "Archive a whole project, or restore it.",
+        "Archive a whole project, or restore it; archiving ends its running sessions.",
         family=FAMILY_CORE, level=2,
         request=_request({"project": _req(_PROJECT), "archived": _req(_BOOL)}),
     ),
     MessageType(
         "store.trash",
-        "Move sessions' transcripts to the trash; the ones that failed, with why.",
+        "Move sessions' transcripts to the trash, each ended first; the ones that failed, with why.",
         family=FAMILY_CORE, level=2,
         request=_request(
             {"sessions": _req(_SESSIONS)},
@@ -1989,7 +1989,7 @@ _TABLE: tuple[MessageType, ...] = (
     ),
     MessageType(
         "store.delete",
-        "Delete a session's transcript for good; why it failed, when it did.",
+        "Delete a session's transcript for good, the session ended first; why it failed, when it did.",
         family=FAMILY_CORE, level=2,
         request=_request({"session": _req(_ID)}, reply={"error": _s(ARG_TEXT_MAX)}),
     ),
@@ -3562,7 +3562,7 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     "cli_title_sessions": ServiceSetting("boolean", "Show the titles the CLI gives its sessions."),
     "refresh_prs_on_launch": ServiceSetting("boolean", "Refresh pull requests once when a client starts."),
     "archive_running_session": ServiceSetting(
-        "string", "Archiving a session with a running tab: `ask`, `exit` or `detach`."
+        "string", "Archiving or trashing a running session: `ask` first, or `exit` without asking."
     ),
     "archive_worktree": ServiceSetting(
         "string", "A session's worktree on archive: `ask`, `always` or `never`.",

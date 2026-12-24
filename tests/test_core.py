@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from types import SimpleNamespace
 
 import inproc as loopback
@@ -5821,3 +5822,623 @@ def test_a_snapshot_under_a_dialog_still_names_the_side_panel(server, tmp_path):
     assert record.snapshot()["side_panel"] == {"columns": 67, "of": 159}
     record.session.side_panel = lambda: (0, 159)
     assert record.snapshot()["side_panel"] is None
+
+
+# -- a session a person puts away is ended ---------------------------------------
+
+
+@pytest.fixture
+def away(app_state, projects_dir, tmp_path, monkeypatch):
+    """A core with a store over three staged sessions (two of a project
+    "alpha", one of "beta"), a client, a trash that works on any file system,
+    and the ways the tests below put sessions away."""
+    import collins.providers as providers_mod
+    import collins.store as store_mod
+    from collins.service import ptyserver
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(ptyserver, "CLOSE_GRACE_MS", 500)
+    monkeypatch.setattr(store_mod, "_trash_file", lambda path: os.unlink(path))
+    root, ids = projects_dir
+    for name in ("alpha", "beta"):
+        (tmp_path / name).mkdir()
+    state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    core.sandbox_host = FakeBoxHost()
+    store = SessionStore(state)
+    core.start_store(store)
+    srv = loopback.LoopbackServer(core)
+    ends = Client()
+    client = srv.connect(ends.on_output, ends.on_event, device="laptop")
+
+    def scan() -> None:
+        store._last_sessions = discover_sessions()
+        store._apply()
+
+    def write(cwd, *extra, session_id=None, age=0.0) -> str:
+        """A transcript in *cwd*'s own folder, its time *age* seconds ago."""
+        from conftest import make_transcript_lines
+
+        session_id = session_id or str(uuid.uuid4())
+        folder = providers_mod.get_provider("claude")._project_dir(str(cwd))
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{session_id}.jsonl"
+        lines = [json.dumps(line) for line in [*extra, *make_transcript_lines(str(cwd), "hello")]]
+        path.write_text("\n".join(lines), encoding="utf-8")
+        when = time.time() - age
+        os.utime(path, (when, when))
+        scan()
+        return session_id
+
+    def run(session=None, cwd="alpha", body="exec sleep 300", up=True, **extra) -> int:
+        """An agent pty running the staged CLI (or, not *up*, a shell alone)."""
+        stage_cli(body if up else "exit 0")
+        fields = {"session": session, **extra} if session else extra
+        pty = spawn_agent(client, tmp_path / cwd, **fields)["pty"]
+        if up:
+            assert pump(5, lambda: core.ptys.get(pty).has_running_command())
+            pump(0.2)  # the stub's own trap, where it sets one
+            core.sessions[pty].refresh_process_facts()
+        else:
+            assert pump(5, lambda: "$" in core.ptys.get(pty).screen.capture_contents())
+            pump(0.3)
+        return pty
+
+    def gone(pty, seconds=8) -> bool:
+        return pump(seconds, lambda: pty not in core.ptys.ptys)
+
+    def archive(*sessions, archived=True) -> None:
+        client.request({"t": "store.archive", "sessions": list(sessions), "archived": archived})
+
+    def trash(*sessions) -> dict:
+        return client.request({"t": "store.trash", "sessions": list(sessions)})["errors"]
+
+    def path(session_id) -> object:
+        return next(root.glob(f"*/{session_id}.jsonl"), None)
+
+    scan()
+    client.request({"t": "subscribe"})
+    yield SimpleNamespace(
+        core=core, state=state, store=store, client=client, ends=ends, ids=ids, root=root, tmp=tmp_path,
+        scan=scan, write=write, run=run, gone=gone, archive=archive, trash=trash, path=path,
+    )
+    srv.shutdown()
+    pump(0.8)
+
+
+def _stays(away, *ptys, seconds=0.8):
+    pump(seconds)
+    return all(p in away.core.ptys.ptys and not away.core.sessions[p].session.closing for p in ptys)
+
+
+IGNORES_KEYS = "trap '' INT; while :; do sleep 1; done"
+IGNORES_HUP = "trap '' INT HUP; while :; do sleep 0.2; done"
+
+
+def test_an_archive_ends_the_session_by_its_exit_keys(away, monkeypatch):
+    sid = away.ids["alpha1"]
+    away.state.set_resume_on_start(["kept"])
+    pty = away.run(sid)
+    other = away.run(away.ids["alpha2"], body="exec sleep 301")
+    typed = []
+    session = away.core.sessions[pty].session
+    begin = session.begin_close
+    monkeypatch.setattr(session, "begin_close", lambda *a: (typed.append(a[:2]), begin(*a)))
+    away.archive(sid)
+    assert away.state.is_archived(sid)  # the reply did not wait
+    assert away.gone(pty)
+    assert typed == [(session.provider.graceful_exit(), False)]
+    assert away.state.resume_on_start == ["kept"]
+    assert _stays(away, other)
+    assert away.path(sid) is not None
+
+
+def test_a_shell_whose_cli_is_not_up_is_closed_by_an_archive(away):
+    sid = away.ids["alpha1"]
+    pty = away.run(sid, up=False)
+    assert not away.core.ptys.get(pty).has_running_command()
+    away.archive(sid)
+    assert away.gone(pty, 3)
+
+
+def test_archiving_an_archived_session_ends_it_and_a_restore_ends_nothing(away):
+    sid = away.ids["alpha1"]
+    away.archive(sid)
+    pty = away.run(sid)
+    away.archive(sid, archived=False)
+    assert _stays(away, pty)
+    away.archive(sid)
+    assert away.gone(pty)
+    # And one archived all along, opened again from the shown archive.
+    pty = away.run(sid, body="exec sleep 301")
+    away.archive(sid)
+    assert away.gone(pty)
+
+
+def test_an_archive_ends_the_later_id_only_its_row_stands_for(away):
+    """A stub: the fork's conversation has no transcript, so the row it went
+    on from is the only one there is."""
+    origin, stub = away.ids["alpha1"], str(uuid.uuid4())
+    away.state.forward_session(origin, stub)
+    pty = away.run(stub)
+    away.archive(origin)
+    assert away.gone(pty)
+
+
+def test_a_listed_later_id_is_not_ended_by_the_earlier_rows_archive_or_trash(away):
+    """A -> B -> C, B with a row of its own and C a stub: A's gestures end
+    neither, B's end C's."""
+    a, b, c = away.ids["alpha1"], away.ids["alpha2"], str(uuid.uuid4())
+    away.state.forward_session(a, b)
+    away.state.forward_session(b, c)
+    on_b, on_c = away.run(b), away.run(c, body="exec sleep 301")
+    assert away.core.session_ptys([a]) == []
+    away.archive(a)
+    assert _stays(away, on_b, on_c)
+    # "Delete archived sessions..." hands the replaced row over too.
+    assert a in [s.session_id for s in away.store.archived_sessions()]
+    assert away.trash(a) == {} and away.path(a) is None
+    assert _stays(away, on_b, on_c)
+    away.archive(b)
+    assert away.gone(on_b) and away.gone(on_c)
+
+
+def test_an_earlier_id_a_fork_and_a_child_are_not_ended(away):
+    origin, later = away.ids["alpha1"], away.ids["alpha2"]
+    away.state.forward_session(origin, later)
+    earlier = away.run(origin)
+    away.archive(later)
+    assert _stays(away, earlier)
+    fork = away.run(later, body="exec sleep 301", fork=True)
+    child = away.run(away.ids["beta1"], body="exec sleep 302", cwd="beta")
+    away.archive(later)
+    away.archive(origin)
+    assert away.gone(earlier)
+    assert _stays(away, fork, child)
+
+
+def test_a_pty_known_only_by_the_id_its_cli_was_launched_with_is_ended(away):
+    """The store lists a transcript the moment it exists, the service binds
+    the session a tick later: `minted` is all that names it until then."""
+    pty = away.run()
+    assert away.core.agent_pty_sessions()[pty] is None
+    sid = away.ids["alpha1"]
+    away.core.ptys.get(pty).minted = sid
+    away.archive(sid)
+    assert away.gone(pty)
+
+
+def test_a_projects_archive_ends_its_sessions_and_no_other(away):
+    (away.tmp / "alpha" / ".claude" / "worktrees" / "fix").mkdir(parents=True)
+    listed = away.run(away.ids["alpha1"], cwd="beta")  # filed by the store, wherever its shell is
+    nameless = away.run(body="exec sleep 301")
+    in_worktree = away.run(body="exec sleep 302", cwd="alpha/.claude/worktrees/fix")
+    other = away.run(away.ids["beta1"], body="exec sleep 303", cwd="beta")
+    other_nameless = away.run(body="exec sleep 304", cwd="beta")
+    away.client.request({"t": "store.archive-project", "project": "alpha", "archived": True})
+    assert away.state.is_project_archived("alpha")
+    assert away.gone(listed) and away.gone(nameless) and away.gone(in_worktree)
+    assert _stays(away, other, other_nameless)
+    away.client.request({"t": "store.archive-project", "project": "beta", "archived": False})
+    assert _stays(away, other, other_nameless, seconds=0.3)
+
+
+def test_a_cli_that_ignores_its_exit_keys_is_closed_by_the_flows_budget(away, monkeypatch):
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod, "EXIT_FORCE_TICKS", 2)
+    sid = away.ids["alpha1"]
+    pty = away.run(sid, body=IGNORES_KEYS)
+    away.archive(sid)
+    assert away.gone(pty, 6)
+
+
+def test_a_close_a_client_left_waiting_is_ended_at_the_bound(away, monkeypatch):
+    """The budget of a close a client began is that client's to spend (a
+    `close` event asks it). The archive leaves the session to that close, and
+    does not wait for its answer for ever."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod, "EXIT_FORCE_TICKS", 2)
+    monkeypatch.setattr(core_mod, "END_BOUND_S", 2.5)
+    sid = away.ids["alpha1"]
+    pty = away.run(sid, body=IGNORES_KEYS)
+    away.client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    away.client.request({"t": "close", "pty": pty, "mode": "exit"})
+    away.archive(sid)
+    assert pump(5, lambda: any(e.get("state") == "budget" for e in away.ends.of("close")))
+    assert pty in away.core.ptys.ptys
+    assert away.gone(pty, 5)
+
+
+def test_a_trash_answers_once_the_session_has_ended(away):
+    sid, other = away.ids["alpha1"], away.ids["alpha2"]
+    pty = away.run(sid)
+    seen = []
+    trash_many = away.store.trash_many
+    left = away.core.ptys.ptys
+    away.store.trash_many = lambda sids: (seen.append((list(sids), set(left))), trash_many(sids))[1]
+    assert away.trash(sid, other) == {}
+    assert seen == [([sid, other], set())]
+    assert pty not in away.core.ptys.ptys
+    assert away.path(sid) is None and away.path(other) is None
+
+
+def test_a_delete_answers_once_the_session_has_ended(away):
+    sid = away.ids["alpha1"]
+    pty = away.run(sid)
+    assert "error" not in away.client.request({"t": "store.delete", "session": sid})
+    assert pty not in away.core.ptys.ptys and away.path(sid) is None
+
+
+def test_a_trash_with_nothing_running_answers_at_once(away):
+    request = {"t": "store.trash", "id": 7, "sessions": [away.ids["beta1"]]}
+    message = protocol.validate(request, protocol.CLIENT)
+    assert not isinstance(away.core._req_store_trash(message, None), protocol.Deferred)
+    assert away.path(away.ids["beta1"]) is None
+
+
+@pytest.mark.parametrize("how", ["store.trash", "store.delete"])
+def test_a_session_that_will_not_end_keeps_its_transcript(away, monkeypatch, how):
+    monkeypatch.setattr(core_mod, "END_BOUND_S", 0.3)
+    monkeypatch.setattr(away.core, "force_close", lambda pty_id: None)
+    monkeypatch.setattr(away.core, "_end_record", lambda record: None)
+    sid = away.ids["alpha1"]
+    away.run(sid)
+    if how == "store.trash":
+        other = away.ids["beta1"]
+        assert away.trash(sid, other) == {sid: "The session is still running"}
+        assert away.path(other) is None
+    else:
+        assert away.client.request({"t": how, "session": sid})["error"] == "The session is still running"
+    assert away.path(sid) is not None
+
+
+def test_a_session_started_while_the_others_ended_is_not_trashed(away):
+    """The wait looks again at each session, not at the ptys it began with."""
+    sid, other = away.ids["alpha1"], away.ids["alpha2"]
+    away.run(sid)
+    late = []
+
+    def start() -> bool:
+        late.append(away.run(other, body="exec sleep 301"))
+        return GLib.SOURCE_REMOVE
+
+    GLib.timeout_add(50, start)
+    assert away.trash(sid, other) == {other: "The session is still running"}
+    assert away.path(sid) is None and away.path(other) is not None
+    assert _stays(away, *late)
+
+
+def test_a_forced_close_is_waited_for_until_its_group_is_gone(away, monkeypatch):
+    """The shell dies at the hang-up and the pty leaves the table, while a CLI
+    that ignores it lives until the kill: its transcript is still its own."""
+    from collins.service import ptyserver
+
+    monkeypatch.setattr(ptyserver, "CLOSE_GRACE_MS", 1500)
+    monkeypatch.setattr(core_mod, "END_BOUND_S", 0.2)
+    sid = away.ids["alpha1"]
+    pty = away.run(sid, body=IGNORES_HUP)
+    job = away.core.ptys.get(pty).foreground_pgrp()
+    away.core.force_close(pty)
+    assert pump(1, lambda: pty not in away.core.ptys.ptys)
+    assert _live_in_group(job)
+    assert away.core.session_ptys([sid]) == [pty] and away.core.project_ptys("alpha") == [pty]
+    alive = []
+    trash_many = away.store.trash_many
+    away.store.trash_many = lambda sids: (alive.append(_live_in_group(job)), trash_many(sids))[1]
+    assert away.trash(sid) == {}
+    assert alive == [[]]
+    assert away.core.session_ptys([sid]) == [] and away.core._stopping_facts == {}
+
+
+# What no fact names: refused, never ended.
+
+UNNAMED = (
+    "A session with no known ID is running in this project and may be writing this transcript; stop it first"
+)
+
+
+def test_a_forks_own_transcript_ends_nothing_and_is_not_trashed_under_it(away, monkeypatch):
+    monkeypatch.setattr(core_mod, "UNNAMED_YOUNG_S", 0.0)
+    origin = away.write(away.tmp / "alpha", age=600)
+    old = away.write(away.tmp / "alpha", age=600)
+    fork = away.run(origin, fork=True)
+    forked = away.write(away.tmp / "alpha")
+    away.archive(forked)
+    away.archive(origin)
+    assert away.state.is_archived(forked) and away.state.is_archived(origin)
+    assert _stays(away, fork)
+    assert away.trash(forked, old, away.ids["beta1"]) == {forked: UNNAMED}
+    assert away.path(forked) is not None and away.path(old) is None and away.path(away.ids["beta1"]) is None
+    assert away.client.request({"t": "store.delete", "session": forked})["error"] == UNNAMED
+    assert away.path(forked) is not None
+    assert _stays(away, fork, seconds=0.2)
+    away.core.force_close(fork)
+    assert away.gone(fork)
+    pump(1, lambda: not away.core.ptys.stopping())
+    assert away.trash(forked) == {}
+
+
+def test_a_young_nameless_session_holds_every_transcript_of_its_project(away):
+    old, elsewhere = away.write(away.tmp / "alpha", age=600), away.write(away.tmp / "beta", age=600)
+    away.run()
+    assert away.trash(old, elsewhere) == {old: UNNAMED}
+    assert away.path(old) is not None and away.path(elsewhere) is None
+
+
+def test_a_nameless_session_of_another_project_holds_nothing(away):
+    fresh = away.write(away.tmp / "alpha")
+    pty = away.run(cwd="beta")
+    assert away.trash(fresh) == {}
+    assert _stays(away, pty, seconds=0.2)
+
+
+def test_a_transcript_cleared_from_a_running_session_is_not_trashed(away, monkeypatch):
+    origins: dict = {}
+    provider = core_mod.providers.get_provider("claude")
+    monkeypatch.setattr(type(provider), "transcript_origins", lambda _self, path: origins.get(path.stem, []))
+    running = away.ids["alpha1"]
+    pty = away.run(running)
+    cleared, unrelated = away.write(away.tmp / "alpha"), away.write(away.tmp / "alpha")
+    origins[cleared] = [str(uuid.uuid4()), running]
+    origins[unrelated] = [str(uuid.uuid4())]
+    said = "A running session was cleared into this one; stop it first"
+    assert away.trash(cleared, unrelated) == {cleared: said}
+    assert away.path(unrelated) is None
+    away.archive(cleared)
+    assert _stays(away, pty)
+    away.archive(running)
+    assert away.gone(pty)
+    assert away.trash(cleared) == {}
+
+
+def test_a_session_an_unread_keeper_holds_is_not_trashed(away, monkeypatch):
+    held = away.ids["alpha1"]
+    monkeypatch.setattr(away.core, "held_session_ids", lambda: {held})
+    said = "The session runs under a keeper this service cannot read"
+    assert away.trash(held, away.ids["alpha2"]) == {held: said}
+    assert away.path(held) is not None and away.path(away.ids["alpha2"]) is None
+
+
+def test_the_automatic_delete_skips_what_a_running_cli_may_write(away, monkeypatch):
+    monkeypatch.setattr(core_mod, "UNNAMED_YOUNG_S", 0.0)
+    running, held = away.ids["alpha1"], away.ids["alpha2"]
+    old = away.write(away.tmp / "alpha", age=600)
+    pty, fork = away.run(running), away.run(old, body="exec sleep 301", fork=True)
+    forked = away.write(away.tmp / "alpha")
+    for sid in (running, held, old, forked):
+        away.state.set_archived(sid, True)
+    away.core.start_activity()
+    away.core.start_background(fetch_ids=set, fetch_busy=set, watch_dirs=lambda: [])
+    monkeypatch.setattr(away.core, "held_session_ids", lambda: {held})
+    assert set(away.core.trash_expired_archives([running, held, old, forked])) == {running, held, forked}
+    assert away.path(old) is None and all(away.path(sid) for sid in (running, held, forked))
+    assert _stays(away, pty, fork)
+
+
+# A worktree under a running session.
+
+
+def _trash_worktree(away, path):
+    return away.client.request(
+        {"t": "job.start", "kind": "worktree.trash", "args": {"state": {"worktreePath": str(path)}}}
+    )
+
+
+def test_a_worktree_is_not_trashed_under_a_running_session(away, monkeypatch):
+    trashed = []
+    away.core.jobs.register("worktree.trash", lambda job, args: trashed.append(args) or {})
+    worktree = away.tmp / "alpha" / ".claude" / "worktrees" / "fix"
+    (worktree / "sub").mkdir(parents=True)
+    pty = away.run(cwd="alpha/.claude/worktrees/fix/sub")
+    with pytest.raises(loopback.RequestRefused) as refused:
+        _trash_worktree(away, worktree)
+    assert refused.value.msgid == "A session is still running in this worktree"
+    # And where the agent has gone, whatever its shell's own directory.
+    moved = away.run(away.ids["beta1"], body="exec sleep 301", cwd="beta")
+    monkeypatch.setattr(away.core.sessions[moved].session, "current_agent_cwd", lambda: str(away.tmp / "w"))
+    with pytest.raises(loopback.RequestRefused):
+        _trash_worktree(away, away.tmp / "w")
+    away.core.force_close(pty)
+    assert away.gone(pty)
+    _trash_worktree(away, worktree)
+    assert pump(5, lambda: len(trashed) == 1)
+
+
+def test_a_worktrees_trash_waits_for_a_group_still_dying_in_it(away, monkeypatch):
+    from collins.service import ptyserver
+
+    monkeypatch.setattr(ptyserver, "CLOSE_GRACE_MS", 1200)
+    found = []
+    pty = away.run(body=IGNORES_HUP)
+    job = away.core.ptys.get(pty).foreground_pgrp()
+    away.core.jobs.register("worktree.trash", lambda _job, _args: found.append(_live_in_group(job)) or {})
+    away.core.force_close(pty)
+    assert pump(1, lambda: pty not in away.core.ptys.ptys)
+    reply = _trash_worktree(away, away.tmp / "alpha")
+    assert found == [] and _live_in_group(job)
+    assert pump(5, lambda: bool(found)) and found == [[]]
+    # One a session has started in meanwhile is refused all the same.
+    second = away.run(body=IGNORES_HUP)
+    away.core.force_close(second)
+    assert pump(1, lambda: second not in away.core.ptys.ptys)
+    started = away.run(body="exec sleep 301")
+    late = _trash_worktree(away, away.tmp / "alpha")
+    assert reply["job"] != late["job"]
+    assert pump(6, lambda: any(e["job"] == late["job"] for e in away.ends.of("job")))
+    last = [e for e in away.ends.of("job") if e["job"] == late["job"]][-1]
+    assert last["state"] == "refused" and last["msgid"] == "A session is still running in this worktree"
+    assert len(found) == 1 and _stays(away, started, seconds=0.1)
+
+
+# What ends nothing, and what is said about it.
+
+
+def test_a_working_session_ended_by_an_archive_announces_no_finish(away):
+    away.core.start_activity()
+    sid = away.ids["alpha1"]
+    pty = away.run(sid)
+    record = away.core.sessions[pty]
+    item = away.store.get_item(sid)
+    away.core.activity.tracker.mark(sid)
+    assert pump(3, lambda: item.busy)
+    away.archive(sid)
+    assert away.gone(pty)
+    pump(3)
+    assert not [e for e in away.ends.of("notify") if e.get("kind") == "finished"]
+    assert not item.unread and record.session.closing is False
+
+
+def test_a_finish_that_lands_while_a_session_is_ending_is_nobodys_news(away):
+    sid = away.ids["alpha1"]
+    pty = away.run(sid, body=IGNORES_KEYS)
+    away.archive(sid)
+    away.core._announce_finished(sid)
+    assert pty in away.core.ptys.ptys
+    assert not [e for e in away.ends.of("notify") if e.get("kind") == "finished"]
+
+
+def test_what_archives_by_itself_ends_nothing(away):
+    """The two archives the store makes on its own, no person having asked."""
+    origin, later = away.ids["alpha1"], away.ids["alpha2"]
+    away.state.forward_session(origin, later)
+    pty = away.run(origin)
+    away.store._archive_orphaned_forwards({later})
+    assert away.state.is_archived(origin)
+    away.store._adopt_worktree_archives()
+    away.scan()
+    assert _stays(away, pty)
+
+
+def test_the_setting_takes_its_two_words(away):
+    entry = {"t": "state.set", "key": "settings", "entry": "archive_running_session"}
+    away.client.request({**entry, "value": "exit"})
+    assert away.state.get_setting("archive_running_session") == "exit"
+    for word in ("detach", "background", ""):
+        with pytest.raises(loopback.RequestRefused) as refused:
+            away.client.request({**entry, "value": word})
+        assert refused.value.error == "invalid"
+    assert away.state.get_setting("archive_running_session") == "exit"
+
+
+def _archived_rows(away):
+    return [r for r in away.core.notifications.center.rows() if r.kind == "archived-running"]
+
+
+def test_archived_sessions_that_run_are_told_of_once(away):
+    sid, project = away.ids["alpha1"], away.ids["beta1"]
+    away.state.set_name(sid, "First")
+    away.state.set_name(project, "Second")
+    ptys = [away.run(sid), away.run(project, body="exec sleep 301", cwd="beta")]
+    visible = away.run(away.ids["alpha2"], body="exec sleep 302")
+    away.state.set_archived(sid, True)
+    away.state.set_project_archived("beta", True)
+    away.scan()
+    away.core.note_archived_running()
+    (row,) = _archived_rows(away)
+    assert row.session_id == "" and row.args["n"] == 2
+    assert set(row.args["names"].split(", ")) == {"First", "Second"} and "more" not in row.args
+    assert row.body.startswith("Archived sessions still running: 2 (")
+    assert away.state.archived_running_notified
+    assert _stays(away, *ptys, visible)
+    away.core.notifications.center.clear()
+    away.core.note_archived_running()
+    assert _archived_rows(away) == []
+
+
+def test_with_none_the_look_is_made_and_nothing_is_said(away, app_state):
+    pty = away.run(away.ids["alpha1"])
+    away.core.note_archived_running()
+    assert _archived_rows(away) == []
+    assert app_state.AppState(migrate=True, device=False).archived_running_notified
+    away.state.set_archived(away.ids["alpha1"], True)
+    away.core.note_archived_running()
+    assert _archived_rows(away) == [] and _stays(away, pty, seconds=0.2)
+
+
+def test_a_visible_session_is_not_counted_for_the_archived_ids_it_had(away):
+    a, b, stub = away.ids["alpha1"], away.ids["alpha2"], str(uuid.uuid4())
+    away.state.forward_session(a, b)
+    away.run(b)
+    away.state.set_archived(a, True)
+    assert away.core.archived_running() == []
+    # A stub is its row's: archived with it.
+    away.state.forward_session(away.ids["beta1"], stub)
+    away.run(stub, body="exec sleep 301", cwd="beta")
+    away.state.set_archived(away.ids["beta1"], True)
+    assert away.core.archived_running() == [away.ids["beta1"]]
+
+
+def test_more_than_three_names_are_counted(away):
+    ids = [away.write(away.tmp / "alpha", age=60) for _ in range(5)]
+    for sid in ids:
+        away.state.set_archived(sid, True)
+    away.core.start_activity()
+    away.core.start_background(fetch_ids=lambda: set(ids), fetch_busy=set, watch_dirs=lambda: [])
+    assert pump(3, lambda: away.core.background.poller.read_once)
+    away.core.note_archived_running()
+    (row,) = _archived_rows(away)
+    assert row.args["n"] == 5 and row.args["more"] == 2 and row.args["names"].count(", ") == 2
+    assert "and 2 more" in row.body
+
+
+def test_the_look_waits_for_the_first_reading_of_the_agents(away, monkeypatch):
+    looks = []
+    monkeypatch.setattr(away.core, "note_archived_running", lambda: looks.append(1))
+    poller = SimpleNamespace(read_once=False)
+    monkeypatch.setattr(away.core, "background", SimpleNamespace(poller=poller))
+    away.core._watch_archived_running()
+    pump(1.2)
+    assert looks == []
+    poller.read_once = True
+    assert pump(2, lambda: looks == [1])
+    monkeypatch.setattr(core_mod, "ARCHIVED_RUNNING_WAIT_S", 0)
+    poller.read_once = False
+    away.core._watch_archived_running()
+    assert pump(2, lambda: looks == [1, 1])
+    away.core.background = None
+
+
+def test_a_suspend_lets_go_of_a_trash_that_waits(away):
+    """The keeper has the ptys and the table is empty: that is no word that
+    the session ended, and its transcript stays."""
+    sid = away.ids["alpha1"]
+    away.run(sid, body=IGNORES_KEYS)
+    message = protocol.validate({"t": "store.trash", "id": 7, "sessions": [sid]}, protocol.CLIENT)
+    deferred = away.core._req_store_trash(message, None)
+    away.core._stop_services()
+    away.core.ptys.ptys, held = {}, away.core.ptys.ptys
+    pump(0.6)
+    assert not deferred.settled and away.path(sid) is not None
+    away.core.ptys.ptys = held
+
+
+def test_a_service_start_over_archived_running_sessions_ends_nothing(away, tmp_path):
+    """What a keeper held across the restart, its session archived by then:
+    adopted, told of, left running."""
+    sid = away.ids["alpha1"]
+    pty = away.run(sid)
+    away.state.set_archived(sid, True)
+    rows = json.loads(json.dumps(away.core.ptys.rows()))
+    master, pid = os.dup(away.core.ptys.get(pty).master), away.core.ptys.get(pty).pid
+    away.core.ptys.suspend()
+    fresh = ServiceCore(state=away.state, state_dir=tmp_path / "pty-2")
+    fresh.sandbox_host = FakeBoxHost()
+    try:
+        fresh.adopt_session(fresh.ptys.adopt(pty, master, pid, rows[str(pty)]))
+        store = SessionStore(away.state)
+        fresh.start_store(store)
+        store._last_sessions = discover_sessions()
+        store._apply()
+        fresh.start_activity()
+        fresh.start_background(fetch_ids=set, fetch_busy=set, watch_dirs=lambda: [])
+        fresh._watch_archived_running()
+        assert pump(3, lambda: away.state.archived_running_notified)
+        rows = [r for r in fresh.notifications.center.rows() if r.kind == "archived-running"]
+        assert len(rows) == 1 and rows[0].args["n"] == 1
+        pump(1)
+        assert pty in fresh.ptys.ptys and not fresh.sessions[pty].session.closing
+        assert fresh.sessions[pty].session.has_running_command()
+    finally:
+        fresh.shutdown()

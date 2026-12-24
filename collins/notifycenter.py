@@ -90,7 +90,12 @@ KIND_BELL = "bell"  # a terminal's BEL
 KIND_FINISHED = "finished"  # a run finished and nobody has looked
 KIND_UPDATE = "update"  # a newer Collins is out (see updatecheck)
 KIND_WEB = "web"  # the web interface: a phone was paired, or pairing is paused
-KINDS = frozenset({KIND_MESSAGE, KIND_BELL, KIND_FINISHED, KIND_UPDATE, KIND_WEB})
+# Sessions are archived and still run (the service's one look at the upgrade to
+# a version that stops what is archived). No session, like an update.
+KIND_ARCHIVED_RUNNING = "archived-running"
+KINDS = frozenset(
+    {KIND_MESSAGE, KIND_BELL, KIND_FINISHED, KIND_UPDATE, KIND_ARCHIVED_RUNNING, KIND_WEB}
+)
 
 # Where the user is, relative to the session that spoke up. "Active" is
 # Gtk.Window.is_active(); the app-level answer is "any main window is active".
@@ -246,6 +251,10 @@ _TABLE: dict[tuple[str, str], frozenset[str]] = {
     (KIND_UPDATE, FOCUS_SELECTED): frozenset({DELIVER_CARD, DELIVER_SOUND, DELIVER_ROW}),
     (KIND_UPDATE, FOCUS_ELSEWHERE): frozenset({DELIVER_CARD, DELIVER_SOUND, DELIVER_ROW}),
     (KIND_UPDATE, FOCUS_UNFOCUSED): frozenset({DELIVER_DESKTOP, DELIVER_SOUND, DELIVER_ROW}),
+    # Archived sessions that still run: no session of its own either.
+    (KIND_ARCHIVED_RUNNING, FOCUS_SELECTED): frozenset({DELIVER_CARD, DELIVER_SOUND, DELIVER_ROW}),
+    (KIND_ARCHIVED_RUNNING, FOCUS_ELSEWHERE): frozenset({DELIVER_CARD, DELIVER_SOUND, DELIVER_ROW}),
+    (KIND_ARCHIVED_RUNNING, FOCUS_UNFOCUSED): frozenset({DELIVER_DESKTOP, DELIVER_SOUND, DELIVER_ROW}),
 }
 # The web interface speaks as a message does; about no session, so there is no
 # row to flag.
@@ -419,7 +428,7 @@ class Notification:
     session_id: str
     title: str  # the session title at raise time
     project: str  # project name, for the row's footer / eyebrow
-    kind: str  # KIND_MESSAGE | KIND_BELL | KIND_FINISHED | KIND_UPDATE | KIND_WEB
+    kind: str  # KIND_MESSAGE | KIND_BELL | KIND_FINISHED | KIND_UPDATE | KIND_ARCHIVED_RUNNING | KIND_WEB
     body: str  # the message; bell_body() / "Finished a run"
     when: float  # time.time()
     read: bool = False

@@ -269,12 +269,13 @@ DEFAULT_SETTINGS = {
     # but Quit. An install that predates the key sees the dialog once too:
     # the disclosure is as new to it as to a fresh one, by design.
     "welcome_seen": False,
-    # What to do instead of the confirmation dialog when a running session's
-    # tab has to close: ask (the dialog, as before) | exit | detach (the tab
-    # closes, the session runs on in the Collins service). A "background"
-    # an older build stored (a /bg handoff, which Collins no longer sends)
-    # is read as detach.
-    "archive_running_session": "ask",  # archiving a session whose tab is busy
+    # Archiving a session always stops it (ServiceCore.end_sessions). This says
+    # whether the window asks first: ask (one session that is working right
+    # now, and a bulk or project archive that would stop any) | exit (never;
+    # the word an older window knows as Exit Session, which asked nothing
+    # either). Any other value (the "detach" and "background" older builds
+    # stored) is read as ask when the state loads: see SETTING_CHOICES.
+    "archive_running_session": "ask",
     # Closing a window (quitting) while sessions run (MainWindow._confirm_quit,
     # split-service spec §3.21, D30): detach (the default: plain Quit, every
     # tab detached and its session left running in the Collins service) |
@@ -637,6 +638,17 @@ DEVICE_SETTINGS: frozenset[str] = frozenset({
     "editor_window_maximized",
     "reach_routes",
 })
+
+
+# The service settings that take one of a few words: anything else is refused
+# from a client (`state.set`) and read as the default from the file.
+SETTING_CHOICES: dict[str, tuple[str, ...]] = {"archive_running_session": ("ask", "exit")}
+
+
+def setting_allowed(key: str, value: object) -> bool:
+    """Whether *value* is one of the words service setting *key* takes; True
+    for a setting that is no choice."""
+    return key not in SETTING_CHOICES or value in SETTING_CHOICES[key]
 
 
 def _ui_state_file() -> Path:
@@ -1164,6 +1176,11 @@ class AppState:
         # The session ids the service ended on its last stop (resumable by
         # a client reopening them; split-service spec §3.10, PR-1.12b).
         self.resume_on_start: list[str] = []
+        # Whether the service has looked, once, for sessions that were archived
+        # while they ran by a version that left them running, and told of them
+        # (ServiceCore.note_archived_running). The service's alone: no client
+        # is sent it.
+        self.archived_running_notified = False
         # The marks on each session's diff (split-service spec §3.8,
         # PR-1.11): session id -> {"notes": [...], "highlights": [...]},
         # diffnotes.mark_record each; written by the service's
@@ -1342,6 +1359,7 @@ class AppState:
             k: v for k, v in (data.get("pending_detaches") or {}).items() if isinstance(v, dict)
         }
         self.resume_on_start = _clean_set(data.get("resume_on_start"))
+        self.archived_running_notified = data.get("archived_running_notified") is True
         self.diff_notes = {
             k: v for k, v in (data.get("diff_notes") or {}).items() if isinstance(v, dict)
         }
@@ -1369,6 +1387,11 @@ class AppState:
         settings.pop("git_theme", None)
         settings.pop("git_viewer", None)
         service_settings = {k: v for k, v in settings.items() if k not in DEVICE_SETTINGS}
+        # A word a choice no longer takes becomes its default: a stored "leave
+        # it running" never agreed to a stop with no question.
+        unread = [k for k, v in service_settings.items() if not setting_allowed(k, v)]
+        for key in unread:
+            service_settings[key] = DEFAULT_SETTINGS[key]
         # What ui-state.json contributes: its device keys, and any key the
         # catalogue does not know (kept on that side, never written to
         # state.json); a service key that found its way there is ignored,
@@ -1418,6 +1441,13 @@ class AppState:
             self._migration_pending = True
             if self._migrate:
                 self._commit_migration()
+        elif unread and self._migrate and not self._device:
+            # The service's own instance: written back, so that no reader of
+            # the file finds the old word.
+            try:
+                self.save()
+            except OSError as exc:
+                log.warning("state.json not written (%s); the old setting is read as its default", exc)
 
     def _commit_migration(self) -> None:
         """Write the split: the backup, ui-state.json, then state.json. A
@@ -1480,6 +1510,7 @@ class AppState:
             "session_forwards": self.session_forwards,
             "pending_detaches": self.pending_detaches,
             "resume_on_start": self.resume_on_start,
+            "archived_running_notified": self.archived_running_notified,
             "diff_notes": self.diff_notes,
             "pending_diffs": self.pending_diffs,
             "ptys": self.ptys,
@@ -1578,8 +1609,9 @@ class AppState:
         """Set one entry of a MAP key (None removes it; for `settings`, back
         to the default). False, changing nothing, when the value is not one
         the key takes (its cleaner drops it), or for `settings` when the
-        setting is a device one, one the catalogue does not name, or of a
-        type other than its default's (`_setting_type_ok`)."""
+        setting is a device one, one the catalogue does not name, of a type
+        other than its default's (`_setting_type_ok`), or a word the setting
+        does not take (`setting_allowed`)."""
         key = SHARED_KEYS[name]
         if key.form != MAP or not isinstance(entry, str) or not entry:
             return False
@@ -1588,7 +1620,9 @@ class AppState:
             if self.is_device_setting(entry):
                 return False
             if value is not None and (
-                entry not in DEFAULT_SETTINGS or not _setting_type_ok(entry, value)
+                entry not in DEFAULT_SETTINGS
+                or not _setting_type_ok(entry, value)
+                or not setting_allowed(entry, value)
             ):
                 return False
             if value is None:
@@ -2106,6 +2140,12 @@ class AppState:
     def get_resume_on_start(self) -> list[str]:
         return list(self.resume_on_start)
 
+    def set_archived_running_notified(self) -> None:
+        """The one look for sessions archived while they ran is made."""
+        if not self.archived_running_notified:
+            self.archived_running_notified = True
+            self.save()
+
     # -- the diffs' marks and pending loads (§3.8, PR-1.11)
 
     def get_diff_notes(self, session_id: str) -> dict:
@@ -2237,6 +2277,18 @@ class AppState:
             session_id = nxt
             seen.add(nxt)
             chain.append(nxt)
+        return chain
+
+    def own_chain(self, session_id: str, listed: Callable[[str], bool]) -> list[str]:
+        """The ids *session_id*'s row speaks for: its own, and each it was
+        continued under (`forward_chain`) up to the first that has a row of its
+        own (*listed*), which speaks for itself and for what came after. What a
+        person does to one row reaches no further than this."""
+        chain = [session_id]
+        for later in self.forward_chain(session_id)[1:]:
+            if listed(later):
+                break
+            chain.append(later)
         return chain
 
     def resolve_forward(self, session_id: str) -> str:

@@ -161,6 +161,7 @@ class BackgroundStatusPoller:
         self._monitors: list[Gio.FileMonitor] = []
         self._refresh_running = False
         self._refresh_pending = False
+        self.read_once = False  # a reading has landed (an empty one counts, a failed one does not)
         self._debounce_source: int | None = None
         self._poll_source: int | None = None
         self._stopped = False
@@ -234,6 +235,7 @@ class BackgroundStatusPoller:
         if self._stopped:
             return GLib.SOURCE_REMOVE
         if ids is not None:
+            self.read_once = True
             changed = ids ^ self.background_ids
             self.background_ids = ids
             if changed:

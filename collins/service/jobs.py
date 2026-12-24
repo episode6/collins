@@ -182,10 +182,14 @@ class JobRunner:
         worktree ask's)."""
         self._workers[kind] = worker
 
-    def start(self, kind: str, args: dict, deliver: Deliver) -> str:
+    def start(
+        self, kind: str, args: dict, deliver: Deliver, before: Callable[[], None] | None = None
+    ) -> str:
         """Start a job of *kind* and return its id; its events go to
         *deliver*. A kind with no worker is refused as a job (its outcome
-        the first and last event), never by raising."""
+        the first and last event), never by raising. *before* runs on the
+        job's thread ahead of the worker: it waits for what the work has to
+        wait for, or raises `JobRefused`."""
         job = Job(self, f"job-{next(self._ids)}", kind, deliver)
         self.jobs[job.id] = job
         worker = self._workers.get(kind)
@@ -194,6 +198,8 @@ class JobRunner:
             try:
                 if worker is None:
                     raise JobRefused("No such job: {kind}", {"kind": kind})
+                if before is not None:
+                    before()
                 result = worker(job, dict(args or {}))
             except JobCancelled:
                 self._finish(job, protocol.JOB_CANCELLED)
