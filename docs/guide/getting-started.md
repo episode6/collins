@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-22. Full change history: git log for this file.
+fork. Last modified: 2026-12-23. Full change history: git log for this file.
 -->
 
 # Getting Started
@@ -262,8 +262,8 @@ first prompt; Send launches `claude` there (**Empty Session**, with nothing
 written, launches it with no prompt) — or run `claude` in a project yourself
 and the session will show up automatically.
 
-Later launches start with no session open by default. Turn on **Reopen the
-last session** (Preferences → Session behavior) and the app instead reopens the
-session you had focused when you closed the window.
+Later launches reopen the session you had focused when you closed the window.
+With **Reopen the last session** off (Preferences → Session behavior; on by
+default), a launch that finds no open tab recorded starts with no session.
 
 ![The main window on first run](/img/main-window.png)

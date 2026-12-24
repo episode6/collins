@@ -528,10 +528,10 @@ Enter opens, Esc closes.
   the changes.
 - The window title names the focused session, and the sidebar is
   **resizable**, its width remembered. The next launch reopens the session
-  that was in front when Collins quit; with none, it opens with no session —
-  or, with **Reopen the last session** on (Preferences → Session
-  behavior), with the one you had focused — and the window comes back at
-  its last size.
+  that was in front when Collins quit; with none
+  recorded, it opens the one you had focused — or, with **Reopen the last
+  session** off (Preferences → Session behavior; on by default), no
+  session — and the window comes back at its last size.
 
 ## Prompt composer
 

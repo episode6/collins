@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-08. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 import json
 import time
@@ -656,11 +656,11 @@ def test_last_active_session_roundtrip(app_state):
     assert app_state.AppState().get_setting("last_active_session") == "sid-42"
 
 
-def test_restore_last_session_defaults_off(app_state):
+def test_restore_last_session_defaults_on(app_state):
     state = app_state.AppState()
-    assert state.get_setting("restore_last_session") is False  # launch opens nothing
-    state.set_setting("restore_last_session", True)
-    assert app_state.AppState().get_setting("restore_last_session") is True
+    assert state.get_setting("restore_last_session") is True
+    state.set_setting("restore_last_session", False)
+    assert app_state.AppState().get_setting("restore_last_session") is False  # launch opens nothing
 
 
 def test_archive_on_claude_ai_defaults_on(app_state):

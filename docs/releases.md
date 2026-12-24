@@ -171,6 +171,11 @@ downloads of each version, see the
   with `start_session` is a running row, not a tab.
   [What a switch keeps and does not](/guide/features#one-session-a-window).
 
+- **Reopen the last session is on by default.** A launch with no open tab
+  recorded reopens the session you had focused. An install that has already
+  saved its settings keeps the value it has: the switch is under
+  Preferences → Session behavior.
+
 - **A refused worktree no longer ends a session no window shows.** When
   Claude Code can't create the worktree a new session asked for, Collins
   starts the session without one. With no tab on it, as for a sibling

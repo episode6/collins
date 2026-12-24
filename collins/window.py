@@ -2109,7 +2109,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def restore_last_session(self) -> None:
         """Reopen the session that was in the active tab when the app was last
-        closed — only when the opt-in setting says so; by default a launch
+        closed, unless the setting (on by default) is off: then a launch
         starts with no session open. Called only for a launch's first window;
         the store scans in the background, so the open may wait for its first
         refresh."""
