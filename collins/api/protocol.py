@@ -198,7 +198,8 @@ each taken from the code the message replaces:
   change of a session's list, with `attached` naming the URLs that joined
   the list for the first time (the hub's ``pr-attached``). `pr-status` is
   its ``status-changed``: a PR's fetched status by URL, as the fetch
-  cache's entry. Every write and every `gh` call is a request on the
+  cache's entry; the subscribe snapshot sends one for every status held,
+  after the `pr` events. Every write and every `gh` call is a request on the
   service's machine: `pr.set` (a session's list, wholesale), `pr.fetch`
   (re-read the statuses of some URLs), `pr.sweep` (the sidebar's sweep),
   `pr.detail` and `pr.threads` (the PR page's data, `prdetail`'s, as JSON
@@ -2119,7 +2120,8 @@ _TABLE: tuple[MessageType, ...] = (
     ),
     MessageType(
         "pr-status",
-        "A pull request's fetched status changed (the fetch cache's entry, by URL).",
+        "A pull request's fetched status, by URL (the fetch cache's entry): on a change, "
+        "and in the snapshot for each one held.",
         family=CAP_PRS, level=3,
         event=_event(SERVICE, {"url": _req(Field(K_URL)), "status": _req(Field(K_JSON_OBJECT))}),
     ),

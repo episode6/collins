@@ -98,10 +98,11 @@ class RemotePrStore(GObject.Object):
         service's, and the snapshot that follows names only the sessions
         that still have some, so a session whose records went while the
         link was down would keep them here behind the equality guard.
-        Cleared, each cleared session announced once. So are the statuses:
-        the `pr-status` events of the gap were missed, and an old entry
-        would hide what the snapshot's records say (`prstatus.known`)."""
-        prstatus.forget_statuses()
+        Cleared, each cleared session announced once. The statuses stay:
+        the snapshot replays every one the service holds over them, and a
+        service that just started holds none, so what is here is newer than
+        its saved records (a switch of service forgets them,
+        `App._switch_now`)."""
         sessions = list(self._records)
         self._records.clear()
         for session_id in sessions:

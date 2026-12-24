@@ -37,6 +37,7 @@ from . import (
     notifypanel,
     notifysound,
     prmenu,
+    prstatus,
     ptyclient,
     quitrules,
     reachstatus,
@@ -2653,6 +2654,7 @@ class App(Adw.Application):
             _("Switching to this computer") if connection.is_local
             else _("Switching to {name}").format(name=connection.name)
         )
+        prstatus.forget_statuses()  # the old service's; the next one replays its own
         self._connection.switch(transport, reason)
 
     def connection_label(self) -> str:

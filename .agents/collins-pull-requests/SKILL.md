@@ -48,11 +48,14 @@ signals nothing; an event that brings the list the mirror holds — the
 echo of its own write — emits nothing), writes optimistic (`pr.set`) and
 reverted on a refusal; a `pr-status` is absorbed into `prstatus`'s cache
 (`absorb_entry`; an entry already cached changes nothing, so nothing loops) and
-re-emitted. **A reconnect drops the client's cache**
-(`RemotePrStore.reset` → `prstatus.forget_statuses`): the events of the gap are
-lost, and `known` would lay the old entries over the snapshot's records. The
-snapshot's records carry the newest status the service has fetched
-(`prfeed._fresh_records`), not only the one saved. The gh calls keep their names as `remoteprs` functions —
+re-emitted. **The subscribe snapshot replays every status the service holds**
+(`PrFeed.subscribe`), after the `pr` events: the ones sent while a link was
+down are lost, and `known` would lay the client's old entries over the
+snapshot's records. Never fold them into the records (the client's equality
+guard would then drop the write that saves them), and never clear the client's
+cache on a reconnect: a service that just started holds nothing, and its saved
+records can be older. Only a switch of service clears it
+(`App._switch_now` → `prstatus.forget_statuses`). The gh calls keep their names as `remoteprs` functions —
 `perform`, `comment`, `review`, `reply_in_thread`, `set_thread_resolved`
 (`pr.action` / `pr.comment` / `pr.review` / `pr.thread`, the PR named by
 its record), `fetch_detail` / `fetch_threads` (`pr.detail` /

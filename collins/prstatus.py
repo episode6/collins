@@ -1800,11 +1800,17 @@ def status_entry(url: str) -> dict | None:
     return dict(entry) if isinstance(entry, dict) else None
 
 
+def status_entries() -> dict[str, dict]:
+    """Every status held, by URL, as `status_entry` gives one."""
+    with _lock:
+        held = {url: stamped[1] for url, stamped in _statuses.items()}
+    return {url: dict(entry) for url, entry in held.items()
+            if isinstance(entry, dict) and _FETCHABLE.match(url)}
+
+
 def forget_statuses() -> None:
-    """Drop every status held. For a client whose link was lost: what it
-    holds came as `pr-status` events, the ones sent meanwhile are gone, and
-    `known` would lay the old entries over the fresher records of the next
-    snapshot until each PR happened to move again."""
+    """Drop every status held: a client changing services, whose old entries
+    `known` would otherwise lay over the new service's records."""
     with _lock:
         _statuses.clear()
         _bare.clear()

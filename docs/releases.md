@@ -128,8 +128,8 @@ downloads of each version, see the
 
 - **A detached session's pull requests stay current.** A window that lost its
   connection and got it back kept showing the old checks and state of a
-  session with no tab until the pull request moved again; it now shows what
-  the service knows. And when a detached session finishes a run, its pull
+  session with no tab until the pull request moved again; it now catches
+  up as it reconnects. And when a detached session finishes a run, its pull
   requests are asked about at once, as an open session's are.
 
 - **A detached session's tools work with a window open.** With a window
