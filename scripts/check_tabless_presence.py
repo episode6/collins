@@ -23,7 +23,9 @@ told to:
   session at work counts only in a tab;
 - a session that ended is in the menu no more;
 - one that has no id is a "New session" row, whose click attaches its pty;
-- both kinds of row have a stop button, which ends the session with no tab.
+- both kinds of row have a stop button, which ends the session with no tab;
+- a second window's stop button closes the tab the first one has, and one
+  whose exit keys do nothing is ended when the budget is over.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_presence.py
@@ -472,6 +474,51 @@ def script():
     yield from until(lambda: repainted(lambda v: v.sessions == 0), 5)
     check("ended, it is gone, and the icon was told",
           rows() == [] and repainted(lambda v: v.sessions == 0), (rows(), len(repaints)))
+
+    # -- stopped from a second window --
+    os.unlink(NO_ID)
+    tab = win.start_background_session(REPO)
+    tab.feed_child_text("\x7f")
+    yield from until(lambda: tab.session_id and tab.takes_prompt(), 20)
+    sid, pty = tab.session_id, tab.pty_id
+    yield from until(lambda: app.store.pty_for(sid) == pty)
+    other = app.open_new_window()
+    yield 300
+    asked: list = []  # the first window's Save Changes? gate, which the close must pass
+    ask = win._ask_save_editors
+    win._ask_save_editors = lambda tabs, *rest: (asked.append(tabs), ask(tabs, *rest))
+    other.activate_action("win.stop-session", GLib.Variant("s", sid))
+    yield from until(lambda: win._page_for(sid) is None and not app.store.pty_running(pty), 20)
+    check("stopped from a second window, it ends through the first one's tab",
+          asked == [[tab]] and win._page_for(sid) is None and not app.store.pty_running(pty), asked)
+    win._ask_save_editors = ask
+
+    # -- an exit that does nothing --
+    tab = win.start_background_session(REPO)
+    tab.feed_child_text("\x7f")
+    yield from until(lambda: tab.session_id and tab.takes_prompt(), 20)
+    sid, pty = tab.session_id, tab.pty_id
+    yield from until(lambda: app.store.pty_for(sid) == pty)
+    win.detach_page(win._page_for(sid))
+    yield from until(lambda: win._page_for(sid) is None)
+    yield 300
+    modes.clear()
+
+    def lose_exit(message, on_reply=None, on_refused=None) -> None:
+        if message.get("t") == "close":
+            modes.append(message["mode"])
+            if message["mode"] == "exit":
+                return
+        send(message, on_reply, on_refused)
+
+    link.send = lose_exit
+    win.activate_action("win.stop-session", GLib.Variant("s", sid))
+    other.activate_action("win.stop-session", GLib.Variant("s", sid))
+    check("two windows' clicks ask it to exit once", modes == ["exit"], modes)
+    yield from until(lambda: not app.store.pty_running(pty), 15)
+    link.send = send
+    check("...and it is forced when the budget is over",
+          modes == ["exit", "kill"] and not app.store.pty_running(pty), modes)
 
 
 SCRIPT = script()

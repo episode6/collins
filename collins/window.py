@@ -305,8 +305,6 @@ class MainWindow(Adw.ApplicationWindow):
         # Graceful closes in progress (their polls are the tabs' sessions':
         # Session.begin_close).
         self._closing_pages: set[Adw.TabPage] = set()
-        # Agent ptys with no tab here whose stop was asked for (_stop_pty).
-        self._stopping_ptys: set[int] = set()
         self._close_asking: set[Adw.TabPage] = set()  # busy-tab confirm dialog open
         self._close_ok: set[Adw.TabPage] = set()  # user okayed closing the busy tab
         # Archive requested for an open session: applied only once its tab
@@ -4058,6 +4056,10 @@ class MainWindow(Adw.ApplicationWindow):
         if pty is not None:
             self._stop_pty(pty)
 
+    # Agent ptys with no tab here whose stop is under way: pty -> the attempt.
+    # The app's, not a window's: every window's sidebar has the row.
+    _stopping_ptys: dict[int, object] = {}
+
     def _stop_pty(self, pty: int) -> None:
         """End the session agent pty *pty* runs: through the tab showing it,
         when some window has one (a tab can be bound to no session id), else
@@ -4071,25 +4073,27 @@ class MainWindow(Adw.ApplicationWindow):
         link = apilink.current()
         if link is None or pty in self._stopping_ptys:
             return  # a second click would type the exit keys again
-        self._stopping_ptys.add(pty)
+        stopping = self._stopping_ptys
+        attempt = stopping[pty] = object()
 
         def kill() -> None:
-            self._stopping_ptys.discard(pty)
+            stopping.pop(pty, None)
             current = apilink.current()
             if current is not None and self.store.pty_running(pty):
                 current.send({"t": "close", "pty": pty, "mode": "kill"})
 
         def refused(refusal: RequestRefused) -> None:
             log.info("stop of pty %s refused: %s", pty, refusal.msgid)
-            self._stopping_ptys.discard(pty)
+            stopping.pop(pty, None)
             if refusal.error == protocol.ERROR_REFUSED:
                 kill()  # no exit keys for this agent: forced, as a tab's close is
 
         def over() -> bool:
             # The service forces a close nobody is attached to; another
             # client's attached window is told instead, and answers only for
-            # a close of its own. So the budget is kept here as well.
-            if pty in self._stopping_ptys:
+            # a close of its own. So the budget is kept here as well. (The
+            # other client loses no edits: its tab asks before it closes.)
+            if stopping.get(pty) is attempt:
                 kill()
             return GLib.SOURCE_REMOVE
 

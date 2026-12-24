@@ -450,7 +450,8 @@ Enter opens, Esc closes.
   exits it directly, skipping the dialog. The same button is on the sidebar
   row of **every running session**, one with no tab included, so a session
   can be stopped without opening it. Collins never sends the CLI's `/bg`: a background agent you
-  started yourself still shows as a running row, and opening it attaches.
+  started yourself still shows as a running row, and opening it attaches;
+  it is the one running row with no stop button.
 - **Closing the window doesn't have to end anything.** The close-window
   dialog's third answer, **Keep Running (Hide Window)**, hides the window
   and leaves every session exactly as it is — panels, scrollback and all.
