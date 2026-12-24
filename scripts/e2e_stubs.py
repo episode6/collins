@@ -27,6 +27,9 @@ The data (every key optional)::
                 answers (a missing key answers null)
     trash_aside a directory: the git page's trash (service.files.trash_paths)
                 moves files there instead, recording each ask as "trash"
+    transcripts_aside  a directory: a session's transcript is trashed
+                (store._trash_file) by moving it there, recording each ask as
+                "trash-transcript", for the same reason
     gh_bytes    a map of a gh api endpoint ("repos/o/r/contents/a.png?ref=<sha>")
                 -> a file whose bytes prstatus.gh_bytes answers for it (a
                 missing key answers None): a PR file's blob, `kind=pr`
@@ -272,6 +275,17 @@ def apply() -> None:
                 return None
 
         prstatus.gh_bytes = gh_bytes
+    if "transcripts_aside" in data:
+        import shutil
+
+        from collins import store as store_mod
+
+        def trash_file(path):
+            _record("trash-transcript", [str(path)])
+            shutil.move(str(path), os.path.join(_data()["transcripts_aside"], os.path.basename(str(path))))
+            return None
+
+        store_mod._trash_file = trash_file
     if "trash_aside" in data:
         # The git page's trash is the service's (service.files.trash_paths,
         # through git.plan, PR-2.1). Gio refuses to trash on "system

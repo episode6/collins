@@ -25,7 +25,8 @@ chip's own check). Then, on the service's side:
   opened on it, keeps that when it is taken back from the one that started it
   (the window says how many still have access) and loses it on its own row, and
   is refused when that one was lent nothing.
-  One in an archived project has no row, and keeps what it inherited only
+  Archiving their project stops both. One started in an archived project
+  has no row, and keeps what it inherited only
   while the archive is shown; one whose CLI left its shell to another client
   has none either, and is lent nothing a while later;
 - last, the window's quit with a command running: `ReachClient.shutdown`,
@@ -625,6 +626,13 @@ def tabless(win, tab):
     yield from rowless(win, client, other)
     client.close()
 
+    # The archive of their project ended the first one too: it is started
+    # again, and its tab put away.
+    win.open_session(win.store.get_session(sid))
+    yield from wait(lambda: win._page_for(sid) is not None and ready(win._page_for(sid).get_child()))
+    pty = win._page_for(sid).get_child().pty_id
+    win.detach_page(win._page_for(sid))
+    yield from wait(lambda: win._page_for(sid) is None)
     app.reach_client.set_session(pty, sid, exec_=True)
     win.open_session(win.store.get_session(sid))
     yield from wait(lambda: win._page_for(sid) is not None and win._page_for(sid).get_child().pty_id == pty)
@@ -654,10 +662,30 @@ def rowless(win, client, tab):
         yield from wait(lambda: child not in win.store.agent_ptys() and not app.reach_client.has(child))
 
     # -- its project archived ------------------------------------------------------------
-    project = win.store.get_session(tab.session_id).project_name
+    # Which stops what ran in it, a session one of them started included. One
+    # opened from the shown archive runs on in there.
+    sid = tab.session_id
+    project = win.store.get_session(sid).project_name
+    child = yield from child_of()
+    yield from wait(lambda: child in lent())
+    was = {tab.pty_id, child}
+    check("a session and the one it started are lent", was <= lent().keys(), lent())
     win.store.set_project_archived(project, True)
-    yield from wait(lambda: tab.session_id not in win.store.row_ids())
-    check("its project archived, a session in a tab is still lent", tab.pty_id in lent(), lent())
+    yield from wait(lambda: not was & win.store.agent_ptys().keys() and not was & lent().keys())
+    check("their project archived, both are stopped and lent nothing",
+          not was & win.store.agent_ptys().keys() and not was & lent().keys(), (lent(), win.store.agent_ptys()))
+    win.store.set_show_archived(True)
+    yield from wait(lambda: sid in win.store.row_ids() and win._page_for(sid) is None)
+    win.open_session(win.store.get_session(sid))
+    yield from wait(lambda: win._page_for(sid) is not None and ready(win._page_for(sid).get_child()))
+    tab = win._page_for(sid).get_child()
+    agent = client.request({"t": "pty.info", "pty": tab.pty_id})["child_pid"]
+    offer(tab, True)
+    yield from wait(lambda: e2e_service.core_call("debug_reach_snapshot", tab.pty_id)["exec"])
+    win.store.set_show_archived(False)
+    yield from wait(lambda: sid not in win.store.row_ids())
+    yield 500
+    check("opened from the archive and in a tab, it is lent with the archive hidden", tab.pty_id in lent(), lent())
     child = yield from child_of()
     yield from wait(lambda: child not in lent())
     ended_up = (child in lent(), tab.pty_id in lent())

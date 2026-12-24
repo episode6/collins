@@ -17,8 +17,8 @@ told to:
 - a flag and a new name reach its row, and each of these changes, and its
   end, asks for a repaint of the icon;
 - a tab over its pty that is bound to no session id is not listed beside it;
-- archived and still at work it is in neither, with the archive shown too,
-  with a tab or without;
+- an archive stops it; opened from the shown archive and at work it is in
+  neither, with a tab or without;
 - with the link down nothing is working, and for a client that is not local a
   session at work counts only in a tab;
 - a session that ended is in the menu no more;
@@ -350,19 +350,31 @@ def script():
           page is not None and page.get_child().pty_id == pty)
     check("...and it is one row again", [r[0] for r in rows()] == [sid], rows())
 
-    # -- archived, and still at work --
+    # -- archived, and at work: opened from the shown archive, since an
+    #    archive ends what runs --
+    say("idle")
+    app.store.set_show_archived(True)
+    app.store.set_archived(sid, True)
+    yield from until(lambda: app.store.pty_for(sid) is None and win._page_for(sid) is None, 20)
+    check("archived, it is stopped", app.store.pty_for(sid) is None and win._page_for(sid) is None)
+    win.open_session(app.store.get_session(sid))
+    yield from until(lambda: win._page_for(sid) is not None and win._page_for(sid).get_child().takes_prompt(), 15)
+    pty = win._page_for(sid).get_child().pty_id
+    say("busy")
+    yield from until(lambda: app.store.get_item(sid).busy)
+    yield 500
+    check("opened from the archive and at work, it still works there",
+          win._page_for(sid) is not None and sid in win._busy_sessions(),
+          (win._page_for(sid), win._busy_sessions()))
+    check("...and is not in the menu, nor holds the machine",
+          rows() == [] and not app._sessions_working() and not win.has_working_session(), rows())
     win.detach_page(win._page_for(sid))
     yield from until(lambda: win._page_for(sid) is None)
-    app.store.set_show_archived(True)
-    say("busy")
-    yield from until(lambda: item.busy)
-    app.store.set_archived(sid, True)
-    yield from until(lambda: app.store.row_out_of_sight(sid) and rows() == [], 5)
     yield 500
     archived = app.store.get_item(sid)
-    check("archived with the archive shown, the session has a row, runs and works",
+    check("...with no tab it has a row, runs and works",
           archived is not None and archived.running and archived.busy, archived)
-    check("...and is not in the menu, nor holds the machine",
+    check("...and is still in neither",
           rows() == [] and app.tray_view().sessions == 0 and not app._sessions_working(), rows())
     app.store.set_archived(sid, False)
     yield from until(lambda: rows() and app._sessions_working(), 5)
@@ -393,19 +405,6 @@ def script():
     apilink.current().call({"t": "debug.local", "local": True})
     app._service_link.local = True
 
-    # -- archived, in a tab --
-    app.store.set_archived(sid, True)
-    yield from until(lambda: app.store.row_out_of_sight(sid) and rows() == [], 5)
-    yield 500
-    check("archived in a tab, with the archive shown, it still works there",
-          win._page_for(sid) is not None and sid in win._busy_sessions(),
-          (win._page_for(sid), win._busy_sessions()))
-    check("...and is not in the menu, nor holds the machine",
-          rows() == [] and not app._sessions_working() and not win.has_working_session(), rows())
-    app.store.set_archived(sid, False)
-    yield from until(lambda: rows() and app._sessions_working(), 5)
-    check("...and is back in both when it is restored",
-          [r[0] for r in rows()] == [sid] and app._sessions_working(), rows())
     app.store.set_show_archived(False)
     say("idle")
     yield from until(lambda: not app.store.get_item(sid).busy)
