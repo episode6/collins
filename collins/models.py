@@ -47,7 +47,7 @@ class SessionItem(GObject.Object):
     # pre-emptively and is disabled until the agent CLI lists the
     # session as a background agent (or confirmation times out).
     backgrounding = GObject.Property(type=bool, default=False)
-    # Whether this row's background button can be pressed right now: it needs
+    # Whether this row's session can be handed to /bg right now: it needs
     # a running session whose id is registered, and no other handoff still
     # waiting for its new id (see bgblock.background_blocker). The service's
     # word (service.bgagents), as `backgrounding` is.

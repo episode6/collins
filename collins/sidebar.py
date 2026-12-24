@@ -741,8 +741,7 @@ class SessionRow(Gtk.ListBoxRow):
         time_label.add_css_class("dim-label")
         time_label.add_css_class("caption")
 
-        # Stop / detach act on the tab this session is open in — the same
-        # two operations as the header buttons, for a row that isn't
+        # Stop acts on the tab this session is open in, for a row that isn't
         # necessarily the focused tab. Hidden unless a tab is actually open on
         # the session (see _on_status_changed).
         # A stop square, not an X: exiting a session isn't deleting anything,

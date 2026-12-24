@@ -43,8 +43,8 @@ downloads of each version, see the
   guide line and yellow barber pole of a detached session are gone: every
   running row has a full-strength title and a blue guide line, the blue
   barber pole while its agent works, and the green pulse when a run
-  finished that you have not looked at.
-  The pole in the sidebar header runs for every working session too, tab
+  finished that you have not looked at (a `/bg` agent with no tab does
+  not pulse). The pole in the sidebar header runs for every working session too, tab
   or no tab.
 - **Detach is what closing a tab does by default.** Opening another session
   already leaves the one you were on running, so the *Detach* buttons (the

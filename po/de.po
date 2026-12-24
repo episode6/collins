@@ -4544,6 +4544,9 @@ msgstr "Es konnte nicht geprüft werden, ob dieser Ordner ein git-Checkout ist. 
 msgid "Detaching instead keeps the agent running in the Collins service — open the session later to re-attach."
 msgstr "Beim Abkoppeln läuft der Agent stattdessen im Collins-Dienst weiter — öffnen Sie die Sitzung später, um sich wieder zu verbinden."
 
+msgid "The command ends either way."
+msgstr "Der Befehl endet in beiden Fällen."
+
 msgid "The Collins service did not answer"
 msgstr "Der Collins-Dienst hat nicht geantwortet"
 

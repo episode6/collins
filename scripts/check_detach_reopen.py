@@ -191,6 +191,19 @@ def steps():
         if app.store.pty_running(pty):
             break
         yield 200
+    # An archive asks with Exit Session as the default; cancelled here.
+    win.archive_session(sid)
+    for _ in range(50):
+        if win.get_visible_dialog() is not None:
+            break
+        yield 100
+    dialog = win.get_visible_dialog()
+    say("archive-default", dialog.get_default_response(), dialog.has_response("extra"))
+    dialog.close()
+    for _ in range(30):
+        if win.get_visible_dialog() is None:
+            break
+        yield 100
     # Detach, the close dialog's default answer.
     win.tab_view.close_page(win._page_for(sid))
     for _ in range(30):
@@ -293,6 +306,8 @@ session_id = (said.get("session") or [None])[0]
 pty_id = int(said["session"][2]) if said.get("session") and said["session"][2].isdigit() else None
 check("the first Collins started a session", bool(session_id) and pty_id is not None, said.get("session"))
 check("Detach is the close dialog's default", said.get("close-default") == ["extra"], said.get("close-default"))
+check("an archive's default is Exit Session, with Detach offered",
+      said.get("archive-default") == ["confirm", "True"], said.get("archive-default"))
 check("Detach closed the tab", said.get("detached-tab-gone") == ["True"], said.get("detached-tab-gone"))
 check("the service still runs the pty", said.get("detached-pty-runs") == ["True", "True"],
       said.get("detached-pty-runs"))

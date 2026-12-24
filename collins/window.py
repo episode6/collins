@@ -1747,8 +1747,6 @@ class MainWindow(Adw.ApplicationWindow):
             "export-session": self._on_export_session,
             "session-details": self._on_session_details,
             "stop-session": lambda _a, p: self._close_session_tab(p.get_string()),
-            # The tab menu's and the row menu's *Detach* (§3.21); "" is the
-            # page the tab menu was opened on.
             "archive-session": self._on_archive_session,
             # Archive, never restore: what a landed "Merge and archive" asks
             # for (see archive_session), which the sidebar's toggle can't be.
@@ -4260,6 +4258,8 @@ class MainWindow(Adw.ApplicationWindow):
         if can_detach:
             body += " " + _("Detaching instead keeps the agent running in the "
                             "Collins service — open the session later to re-attach.")
+            if panel_busy:
+                body += " " + _("The command ends either way.")
         # A panel-only-busy tab has no agent session to exit — say "Close Tab".
         confirm_label = _("Exit Session") if agent_busy else _("Close Tab")
         def dismiss() -> None:
@@ -4563,8 +4563,6 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_activity_changed(self, session_id: str, busy: bool) -> None:
         """A placeholder's busy edge (a resolved session's is its item's)."""
         log.debug("activity: %s -> %s", session_id, "busy" if busy else "idle")
-        self._sync_working_pole()
-        self._notify_tray()  # the item's menu marks a working session
         if self.sidebar.has_placeholder(session_id):
             # A "New Thread" row has no session item to hang the flag on.
             self.sidebar.set_placeholder_busy(session_id, busy)
@@ -4572,6 +4570,9 @@ class MainWindow(Adw.ApplicationWindow):
             # counts only while it isn't working (the store's busy-changed
             # does this for real rows; see App._sync_green).
             self._sync_placeholder_green(session_id)
+        # After the flag: both read it (_busy_sessions).
+        self._sync_working_pole()
+        self._notify_tray()  # the item's menu marks a working session
 
     def _on_tab_run_finished(self, tab: TerminalTab, page: Adw.TabPage) -> None:
         """The service counted a finish for a tab's session before it had a

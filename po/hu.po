@@ -4544,6 +4544,9 @@ msgstr "Nem sikerült ellenőrizni, hogy ez a mappa git-munkapéldány-e. Semmi 
 msgid "Detaching instead keeps the agent running in the Collins service — open the session later to re-attach."
 msgstr "A leválasztás ehelyett futva hagyja az ügynököt a Collins szolgáltatásban — a munkamenet későbbi megnyitásával újracsatlakozhat."
 
+msgid "The command ends either way."
+msgstr "A parancs mindkét esetben leáll."
+
 msgid "The Collins service did not answer"
 msgstr "A Collins szolgáltatás nem válaszolt"
 

@@ -2732,6 +2732,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Nem sikerült ellenőrizni, hogy ez a mappa git-munkapéldány-e. Semmi sem indult el.',
         'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
             'A leválasztás ehelyett futva hagyja az ügynököt a Collins szolgáltatásban — a munkamenet későbbi megnyitásával újracsatlakozhat.',
+        'The command ends either way.':
+            'A parancs mindkét esetben leáll.',
         'The Collins service did not answer':
             'A Collins szolgáltatás nem válaszolt',
         'Restart When Idle':
@@ -5462,6 +5464,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'Es konnte nicht geprüft werden, ob dieser Ordner ein git-Checkout ist. Nichts wurde gestartet.',
         'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
             'Beim Abkoppeln läuft der Agent stattdessen im Collins-Dienst weiter — öffnen Sie die Sitzung später, um sich wieder zu verbinden.',
+        'The command ends either way.':
+            'Der Befehl endet in beiden Fällen.',
         'The Collins service did not answer':
             'Der Collins-Dienst hat nicht geantwortet',
         'Restart When Idle':
@@ -8190,6 +8194,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             'No se pudo comprobar si esta carpeta es un checkout de git. No se inició nada.',
         'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
             'Al desacoplarla, el agente sigue ejecutándose en el servicio de Collins — abre la sesión más tarde para volver a acoplarla.',
+        'The command ends either way.':
+            'El comando termina en ambos casos.',
         'The Collins service did not answer':
             'El servicio de Collins no respondió',
         'Restart When Idle':
@@ -10918,6 +10924,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Impossible de vérifier si ce dossier est un checkout git. Rien n'a été démarré.",
         'Detaching instead keeps the agent running in the Collins service — open the session later to re-attach.':
             "Détacher laisse plutôt l'agent s'exécuter dans le service Collins — ouvrez la session plus tard pour vous y rattacher.",
+        'The command ends either way.':
+            "La commande s'arrête dans les deux cas.",
         'The Collins service did not answer':
             "Le service Collins n'a pas répondu",
         'Restart When Idle':

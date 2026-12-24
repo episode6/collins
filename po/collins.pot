@@ -6605,6 +6605,10 @@ msgid ""
 "session later to re-attach."
 msgstr ""
 
+#: collins/window.py:4264
+msgid "The command ends either way."
+msgstr ""
+
 #: collins/window.py:4218
 msgid "No matching agent"
 msgstr ""

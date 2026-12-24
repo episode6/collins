@@ -402,8 +402,8 @@ class ServiceActivity:
         return any(self._detaching(row_id) for row_id in self._rows(session_id))
 
     def _detached_without_tab(self, row_id: str) -> bool:
-        """A row running as a background agent with no tab on it: its line
-        is the yellow of its status, never a flag."""
+        """A row running as a /bg agent with no tab on it: never flagged,
+        since the window drops the flag of such a row (`_sync_status`)."""
         item = self.store.get_item(row_id) if self.store is not None else None
         return bool(item is not None and item.status == "background")
 
@@ -426,8 +426,8 @@ class ServiceActivity:
         for row_id in self._rows(session_id):
             # A row whose conversation still runs under another of its ids
             # hasn't finished; a detaching session's parting progress-clear
-            # is a handoff, not a turn; a detached row with no tab keeps
-            # its status's line.
+            # is a handoff, not a turn; a /bg row with no tab is never
+            # flagged.
             if self._chain(row_id) & busy:
                 continue
             if self._detaching(row_id) or self._detached_without_tab(row_id):

@@ -682,15 +682,15 @@ row.session-child.interrupted { border-left-color: #e01b24; }
    in the second, and only for a row with nothing to say on it -- an
    interrupted session keeps its red whether or not a tab is open, since being
    stopped mid-task outlives the tab it was stopped in and is the one thing an
-   otherwise idle row still needs to flag. The other two line colors above
-   never reach an idle row anyway (one is .running itself, and
-   window._sync_status drops .unread from any row whose tab is
-   gone), and .busy only paints alongside .running, so the barber pole below
+   otherwise idle row still needs to flag. The blue never reaches an idle row
+   (it is .running itself), the green does when a session finished and then
+   exited with no tab open to look at it, and .busy only paints alongside .running, so the barber pole below
    stays out of this too.
 
-   Both rules are more specific than every border rule above, so order among
-   them doesn't matter -- but the red itself is still set once, up at
-   .interrupted, and simply left standing here.
+   The first rule is only as specific as :hover and the line colors above, so
+   it has to stay below them: moved up, :hover would draw the card back in.
+   The red itself is still set once, up at .interrupted, and simply left
+   standing here.
 
    The stand-in row under an empty project (see NewThreadRow) falls in here
    for free: it stands for no session, so it carries no status class, and an
