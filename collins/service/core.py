@@ -285,9 +285,11 @@ class Client(Protocol):
 # event to every client, and what a program prints is not ours to trust.
 BELL_FLOOR_S = 5.0
 
-# What a refused `reach.restart` says. Until the launch that makes a session
-# able to route exists, no session can be restarted into it or out of it.
-REACH_UNAVAILABLE = "not supported by this version of the service"
+# Why no session can be launched able to route to a client's network, where
+# it is the service's own doing and not the machine's (`reach.probe`): the
+# socket its forwarder would connect to is not served.
+REACH_NO_SOCKET = "the service has no socket for it"
+# What a refused `reach.restart` says.
 REACH_RESTART_UNAVAILABLE_MSGID = "Client network is not available on this service: {reason}"
 REACH_RESTART_REFUSED_MSGID = "This session cannot be restarted"
 # `web.pair` with no listener, what `web.renew-cert` and `web.revoke` are
@@ -428,6 +430,7 @@ class ServiceCore:
         # The socket a session's programs ask for a stream on (start_reach;
         # None until it is up, and for good when it can't be bound).
         self.reach_server: reachserver.ReachServer | None = None
+        self._reach_probe: reach.MachineProbe | None = None  # probe_reach
         # What every shell finds `collins-client` by (`_spawn_env`): the
         # directory it is in and the socket it asks on. None with no socket.
         self.reach_bin: str | None = None
@@ -3394,14 +3397,25 @@ class ServiceCore:
         in the caps, and by the relay at each command."""
         return self._get_setting("reach_exec") is not False and reachserver.pins_callers()
 
+    def probe_reach(self) -> None:
+        """Ask the machine whether it can launch a session able to route to
+        a client's network (`reach.probe`), on a thread. Early in the
+        service's start, so that the answer is there when it is wanted."""
+        self._reach_probe = reach.MachineProbe(self._environment())
+
     def reach_status(self) -> str:
         """`service.status`'s `reach`: "available", or why a session cannot
-        be launched able to route to a client's network on this machine.
-        The launch and its probe are not in this service yet, so it is
-        never available: every session launches plainly, `reach.restart`
-        is refused, and the relay's only streams are commands
-        (`start_reach`) and the debug API's."""
-        return REACH_UNAVAILABLE
+        be launched able to route to a client's network here. Two things
+        have to hold: the machine can do it (`probe_reach`), and the socket
+        the session's forwarder connects to is served (`start_reach`), which
+        it is not on a kernel that can't say who is asking: the forwarder
+        and its connections are told from any other program by their pid."""
+        if self.reach_server is None:
+            return REACH_NO_SOCKET if reachserver.pins_callers() else reachserver.OLD_KERNEL
+        return self._reach_probed().verdict
+
+    def _reach_probed(self) -> reach.Probed:
+        return self._reach_probe.answer() if self._reach_probe else reach.Probed(reach.NOT_ASKED)
 
     def _reach_tell(self, edge: str, *args) -> None:
         """One of the relay's edges, told from a road that is the pty

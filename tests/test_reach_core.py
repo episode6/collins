@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 
 import inproc as loopback
 import pytest
@@ -237,6 +238,45 @@ def test_the_status_says_reach_is_not_available_and_the_restart_is_refused(serve
         client.request({"t": "reach.restart", "pty": pty, "ready": False})
     assert plain.value.error == protocol.ERROR_REFUSED
     assert plain.value.msgid == core_mod.REACH_RESTART_REFUSED_MSGID
+
+
+class Machine:
+    """A `reach.MachineProbe` that has answered."""
+
+    def __init__(self, verdict="available"):
+        self.probed = reach.Probed(
+            verdict,
+            {name: f"/usr/bin/{name}" for name in reach.TOOLS},
+            ("--config-net", "--quiet"),
+        )
+
+    def answer(self):
+        return self.probed
+
+
+def test_the_status_is_the_machines_word_and_the_sockets(served, monkeypatch):
+    client = served.client("laptop")
+
+    def status():
+        return client.request({"t": "service.status"})["reach"]
+
+    # No socket for a forwarder to connect to: the machine is not asked.
+    assert status() == core_mod.REACH_NO_SOCKET
+    monkeypatch.setattr(reachserver, "pins_callers", lambda: False)
+    assert status() == reachserver.OLD_KERNEL
+    served.core.reach_server = types.SimpleNamespace(stop=lambda: None)
+    assert status() == reach.NOT_ASKED
+    served.core._reach_probe = Machine()
+    assert status() == "available"
+    served.core._reach_probe = Machine("nft is not installed")
+    assert status() == "nft is not installed"
+
+
+def test_the_machine_is_asked_with_the_environment_sessions_get(served, monkeypatch):
+    asked = []
+    monkeypatch.setattr(reach, "MachineProbe", asked.append)
+    served.core.probe_reach()
+    assert asked[0]["PATH"] == os.environ["PATH"]
 
 
 # ---- an offer, and a stream ------------------------------------------------------

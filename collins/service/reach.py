@@ -44,6 +44,10 @@ sends, the timers, the clock), so this module imports neither GLib nor
 Gio and tests/test_reach_relay.py runs it on fakes. Everything runs on
 the service's main loop.
 
+The module also asks the machine whether a session can be launched able to
+route at all (`probe`, and `MachineProbe`, which asks once on a thread of
+its own): the launch is `collins/reachrun.py`'s, and so is the asking.
+
 **Nothing of a stream is kept.** The relay holds bytes only while a
 window is full, and bounds that; it writes none to a file, a log or
 `state.json`. It logs a stream's destination (an address, or a command's
@@ -55,12 +59,19 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import re
+import shutil
+import subprocess
+import sys
+import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Protocol
 
+from .. import reachrun
 from ..api import protocol
 
 log = logging.getLogger(__name__)
@@ -1013,3 +1024,137 @@ class BufferEnd:
             "eof": self.eof_seen,
             "paused": self.paused,
         }
+
+
+# -- can this machine launch a session able to route? ------------------------------
+
+AVAILABLE = "available"
+# What the launch is made of, and the environment variable that names
+# another one for a test (a path that does not exist reads as "not
+# installed", as `COLLINS_BWRAP`'s does).
+TOOLS = ("pasta", "nft", "nsenter", "unshare")
+_OVERRIDES = {"pasta": "COLLINS_PASTA", "nft": "COLLINS_NFT"}
+# Where a tool may be that a user's PATH does not reach (nft lives there).
+_SYSTEM_DIRS = ("/usr/sbin", "/sbin")
+_HELP_S = 3
+_PROBE_S = 8
+# How long whoever asks for the verdict waits for one that has not landed,
+# counted from the probe's start: it takes about 0.1 s.
+PROBE_WAIT_S = 2.0
+NOT_ASKED = "this machine has not been asked yet"
+
+
+@dataclass(frozen=True)
+class Probed:
+    """What the machine answered: `verdict` is `AVAILABLE` or why not;
+    `tools` the path of each of `TOOLS` that was found; `flags` the options
+    this pasta knows of those the launch would give it."""
+
+    verdict: str
+    tools: Mapping[str, str] = field(default_factory=dict)
+    flags: tuple[str, ...] = ()
+
+    @property
+    def available(self) -> bool:
+        return self.verdict == AVAILABLE
+
+    def described(self) -> str:
+        """The tools, for `collins-service --check`."""
+        pasta, nft = self.tools.get("pasta"), self.tools.get("nft")
+        options = f" [{' '.join(self.flags)}]" if self.flags else ""
+        return f"pasta {pasta or 'none'}{options}; nft {nft or 'none'}"
+
+
+def find_tool(name: str, env: Mapping[str, str]) -> str | None:
+    """The absolute path of one of `TOOLS`, or None: what its override
+    names, else the first on the `PATH` of *env*, else in the system's own
+    directories."""
+    override = env.get(_OVERRIDES.get(name, ""))
+    if override:
+        return override if os.path.isabs(override) and shutil.which(override) else None
+    entries = [entry for entry in env.get("PATH", "").split(os.pathsep) if os.path.isabs(entry)]
+    return shutil.which(name, path=os.pathsep.join([*entries, *_SYSTEM_DIRS]))
+
+
+def pasta_flags(help_text: str) -> list[str] | None:
+    """Of the options a launch gives pasta (`reachrun.PASTA_FLAGS`), those
+    that *help_text* (`pasta --help`) lists, in their order; None without
+    the one it can't do without. pasta ends at an option it does not know,
+    and an older one lacks `--host-lo-to-ns-lo`. An option another one's
+    description mentions is not listed by that."""
+    flags = [
+        flag
+        for flag in reachrun.PASTA_FLAGS
+        if re.search(rf"^\s*(?:-\w, )?{re.escape(flag)}(?:\s|$)", help_text, re.MULTILINE)
+    ]
+    return flags if reachrun.PASTA_FLAGS[0] in flags else None
+
+
+def probe(env: Mapping[str, str], run: Callable = subprocess.run) -> Probed:
+    """Ask this machine whether it can launch a session able to route, by
+    doing it with nothing in it (`reachrun.py --probe`: pasta, the table,
+    the join). *env* is the environment sessions start with. Blocks for up
+    to `_HELP_S` + `_PROBE_S`."""
+    found = {name: find_tool(name, env) for name in TOOLS}
+    tools = {name: path for name, path in found.items() if path is not None}
+    for name in TOOLS:
+        if name not in tools:
+            return Probed(f"{name} is not installed", tools)
+
+    def ask(argv: list[str], bound: int):
+        return run(
+            argv, env=dict(env), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            errors="replace", timeout=bound, check=False,
+        )  # fmt: skip
+
+    try:
+        answer = ask([tools["pasta"], "--help"], _HELP_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return Probed(_not_allowed(f"pasta --help: {type(exc).__name__}"), tools)
+    flags = pasta_flags(f"{answer.stdout}\n{answer.stderr}")
+    if flags is None:
+        return Probed("this pasta cannot configure a namespace (no --config-net)", tools)
+    argv = [sys.executable, reachrun.__file__, "--probe", *tools.values(), "--", *flags]
+    try:
+        answer = ask(argv, _PROBE_S)
+    except subprocess.TimeoutExpired:
+        return Probed(_not_allowed(f"no answer within {_PROBE_S} s"), tools, tuple(flags))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return Probed(_not_allowed(f"{type(exc).__name__}: {exc}"), tools, tuple(flags))
+    if answer.returncode != 0:
+        said = answer.stderr.strip().splitlines()
+        return Probed(_not_allowed(said[-1] if said else "no reason given"), tools, tuple(flags))
+    return Probed(AVAILABLE, tools, tuple(flags))
+
+
+def _not_allowed(why: str) -> str:
+    shown = "".join(char if char.isprintable() else " " for char in why).strip()
+    return f"this machine does not allow it: {shown[:200]}"
+
+
+class MachineProbe:
+    """`probe`, asked once on a daemon thread, and its answer kept: a pasta
+    replaced under a running service is read again by the next one."""
+
+    def __init__(self, env: Mapping[str, str], run: Callable[..., Probed] = probe) -> None:
+        self._env, self._run = dict(env), run
+        self._answer = Probed(NOT_ASKED)
+        self._landed = threading.Event()
+        self._until = time.monotonic() + PROBE_WAIT_S
+        threading.Thread(target=self._ask, name="reach-probe", daemon=True).start()
+
+    def _ask(self) -> None:
+        try:
+            self._answer = self._run(self._env)
+        except Exception as exc:  # whatever it is, sessions launch plainly
+            log.exception("reach: asking the machine failed")
+            self._answer = Probed(_not_allowed(type(exc).__name__))
+        log.info("reach: client network: %s; %s", self._answer.verdict, self._answer.described())
+        self._landed.set()
+
+    def answer(self) -> Probed:
+        """What the machine said. Right after the service's start it may not
+        have yet, and is waited for: until `PROBE_WAIT_S` after the probe
+        began, whoever asks and however often."""
+        self._landed.wait(max(0.0, self._until - time.monotonic()))
+        return self._answer if self._landed.is_set() else Probed(NOT_ASKED)

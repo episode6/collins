@@ -327,6 +327,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    /run/user/1000/gcr/ssh (from systemd; a sandbox gets it with Share SSH agent on)
 bwrap:        /usr/bin/bwrap
+reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
 web:          off
 units:        /home/you/.local/share/systemd/user/collins-service.service
 ```
@@ -340,6 +341,14 @@ answered, one of *no answer within 5 s*, *`shell` could not be run* (with
 the reason: the shell is not installed) and *no PATH read from either
 round*. In those three the service runs on its own environment. It never
 makes `--check` exit 1.
+
+`reach:` says whether a session here can be launched able to use the network
+of the computer whose window shows it: *available*, or what is missing.
+It takes `pasta` (the `passt` package) and `nft` (`nftables`), and a system
+that lets your user make a network namespace; the tools found are listed
+after it, `pasta` with the options it is given. No window can lend its network
+yet, so nothing is lost where it says no, and it never makes `--check`
+exit 1.
 
 `web:` is the [web interface](./features#web-interface), as the running
 service sees it: *off*, *listening on https://…*, or what keeps it from

@@ -253,6 +253,8 @@ def test_the_relay_imports_no_gi_and_only_the_protocol_of_collins():
     assert imported == {
         "__future__", "ipaddress", "logging", "re", "time", "collections", "collections.abc", "typing",
         "..api",
+        # The question to the machine (`probe`), beside the relay.
+        "os", "shutil", "subprocess", "sys", "threading", "dataclasses", "..",
     }  # fmt: skip
 
 

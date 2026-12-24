@@ -116,6 +116,9 @@ CONNECTIONS_MAX = 128
 # and the rest. parisc and sparc have others, and nothing is built for them.
 SO_PEERPIDFD = 77
 
+# Why client network is not available on a kernel where `pins_callers` is False.
+OLD_KERNEL = "it needs Linux 6.5 or later"
+
 _READ = 64 * 1024
 _BROKEN = GLib.IOCondition.HUP | GLib.IOCondition.ERR | GLib.IOCondition.NVAL
 

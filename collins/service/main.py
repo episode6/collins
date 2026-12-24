@@ -105,7 +105,7 @@ from ..api import protocol
 from ..api import server as api_server
 from ..i18n import english
 from . import keeper as keeper_mod
-from . import units
+from . import reach, reachserver, units
 
 log = logging.getLogger(__name__)
 
@@ -722,6 +722,11 @@ def check(app_id: str, out=sys.stdout) -> int:
         print("ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)", file=out)
     bwrap = shutil.which("bwrap", path=env.get("PATH"))
     print(f"bwrap:        {bwrap or 'not found (sessions run unsandboxed)'}", file=out)
+    # Whether sessions can be launched able to use a client's network: a note
+    # too, everything else runs without it.
+    probed = reach.probe(env)
+    verdict = probed.verdict if reachserver.pins_callers() else reachserver.OLD_KERNEL
+    print(f"reach:        {verdict}; {probed.described()}", file=out)
     print(f"units:        {units.verdict()}", file=out)
     print(f"web:          {web_verdict(path)}", file=out)
     return 1 if missing else 0
@@ -982,6 +987,7 @@ class Service:
         # `~/.local/bin` (PR-3.0 item 10).
         clisetup.set_search_base(lambda: self.environment.get("PATH"))
         clisetup.apply_saved(core.state)
+        core.probe_reach()
         # The ptys the keeper held across the last service's stop, adopted
         # first (PR-3.6): the store's running rows and the sandbox host's
         # re-hold read them.

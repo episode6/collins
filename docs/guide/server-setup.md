@@ -175,6 +175,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
+reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
 units:        /usr/lib/systemd/user/collins-service.service
 ```
 
@@ -187,6 +188,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
+reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
 units:        /usr/lib/systemd/user/collins-service.service
 ```
 
@@ -199,6 +201,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
+reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
 units:        /usr/lib/systemd/user/collins-service.service
 ```
 
@@ -211,6 +214,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
+reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
 units:        /usr/lib/systemd/user/collins-service.service
 ```
 
@@ -223,6 +227,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
+reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
 units:        /home/you/.local/share/systemd/user/collins-service.service
 ```
 
@@ -235,6 +240,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
+reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
 units:        /home/you/.local/share/systemd/user/collins-service.service
 ```
 
@@ -242,7 +248,9 @@ units:        /home/you/.local/share/systemd/user/collins-service.service
 
 It exits 1 when something required is missing (no runtime directory,
 `claude` not on the login shell's `PATH`). `socket: … (none)` is expected:
-the service is not running yet. `units:` names the unit file the user
+the service is not running yet. `reach:` is a note, about a client lending
+sessions its network ([more](./service#collins-service-check)). `units:`
+names the unit file the user
 manager loads: a package's under `/usr/lib/systemd/user/`, or the one
 `--install-server-units` (or `install-service.sh`) wrote under
 `~/.local/share/systemd/user/`. A pipx install that skipped that command
