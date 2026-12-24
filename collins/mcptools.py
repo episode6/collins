@@ -1034,7 +1034,7 @@ INSTRUCTION_PARTS: tuple[tuple[str, str], ...] = (
         "client_access",
         "When the user has ticked Commands on this session's Client access "
         "chip in Collins, `collins-client COMMAND [ARG...]` runs a command "
-        "on the user's own machine (the one showing this session), as the "
+        "on the user's own machine (whether or not a tab shows this session), as the "
         "user, with no shell. That is also the way to a device on that "
         "machine's network: run the tool there (`collins-client curl "
         "http://192.168.1.50/`, `collins-client adb devices`). It is off "
@@ -2253,7 +2253,7 @@ def reach_script() -> str:
     return (
         "#!/bin/sh\n"
         "# Written by Collins: runs a command on the machine of the window\n"
-        "# showing this session, when its user allowed that\n"
+        "# whose user allowed this session that\n"
         "# (collins/reachexec.py). Rewritten at every service start.\n"
         f'exec {" ".join(shlex.quote(word) for word in words)} "$@"\n'
     )

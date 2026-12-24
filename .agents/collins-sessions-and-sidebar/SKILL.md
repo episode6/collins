@@ -97,7 +97,10 @@ with no row still draws the Chats header. `SessionItem` properties the sidebar b
 `attention` | `background`), `state` (`""` | `interrupted`), `busy`, `unread`,
 `syncing`, `backgrounding`, `can_background`, `background` (`""` |
 `running` | `pending`: the service's word that the row's conversation runs
-as a /bg agent), `running`. `unread-changed`,
+as a /bg agent), `running`, `lent` (`""` | `net` | `exec`: what **this
+device** lends the row's session, client reach; never an `item` field, the
+app sets it through `RemoteStore.set_lent`, and the row shows a mark and offers
+*Stop Client Access* while it is not empty). `unread-changed`,
 `busy-changed` and `archived` signals fire from the setters so the badge and
 notification center follow without callers remembering to announce.
 

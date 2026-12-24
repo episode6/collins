@@ -347,7 +347,9 @@ checks and the route tests) and every port the kernel's (`collins-web-interface`
 row.
 `check_reach_exec.py` is the
 whole road, `collins-client` typed in a session's shells and run by the
-check's own window, a real box included; its `Typed` marks a command's
+check's own window, a real box included, and the same with no tab on the
+session (`tabless`: a switch, *Stop Client Access*, a `start_session` child);
+its `Typed` marks a command's
 output and status in the shell's screen;
 the window's end,
 `reachclient`, is tested on a fake link with real processes and, `Live` in
@@ -912,7 +914,8 @@ client's connections against each other or against another client's, so
 `reach` event's counts move at most every 500 ms (rule 10): wait for the event
 that says a thing, never for the next one.
 Not held: `tcp` streams, `ready: true`, a restart that goes through (PR-R3
-adds its check), and rule 12, which binds the client.
+adds its check), an event's `parent` (the page gives no way to ask for a
+session that another one starts; `check_reach_exec.py` has it), and rule 12, which binds the client.
 
 **The data** (`conformance/data/`) and its gates: `queries.json` is the
 page's three tables in the page's notation (`tests/test_conformance_data.py`

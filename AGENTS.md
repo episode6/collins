@@ -321,7 +321,7 @@ plus the `session` snapshot) instead of spawning. **A window shows one
 session tab** (`MainWindow.SINGLE_SESSION_TAB`, False only in checks):
 selecting a page schedules `_make_room`, which detaches or closes the
 window's other tabs by `quitrules.switch_fate`; one that holds what a
-detach would lose (a dirty editor, a busy panel, a lent computer, unsent
+detach would lose (a dirty editor, a busy panel, unsent
 text) stays, with a toast, and a new session nobody used ends
 (`TerminalTab.untouched`). `open_tabs` in `ui-state.json` is written on
 every tab change, with `last_active_session`, and the active one is
@@ -434,11 +434,15 @@ channel's rules; it carries `reach.open`, `reach.result`, `reach.credit`,
 `tests/test_reach_relay.py`) is the service's whole end: the offers per
 client and agent pty (cleaned: `127.0.0.0/8` and friends never pass;
 an offer the table refuses **withdraws**, `offer_unread`, never dropped),
-the serving client per kind (of the attached clients with an offer for
-the kind, an open reach channel and, for `exec`, a hello that listed
+the serving client per kind (of the clients with an offer for
+the kind, attached or not, an open reach channel and, for `exec`, a hello that listed
 `reach-exec`: the active client if it is one, else the most recent
 offer; a live stream never moves), a stream's life with its window
-each way, and the `reach` event. A stream's session end is a `LocalEnd`,
+each way, and the `reach` event, sent to the attached clients and to every
+one with an offer. **An offer needs no attach and a detach ends nothing.** A
+session made by another's `start_session` gets a first event that names its
+`parent`'s pty (`child_started`) and is offered nothing by the service: the
+client that lends the parent something decides. A stream's session end is a `LocalEnd`,
 whose `close(reason, code)` writes on what it holds after a clean end
 (`CLEAN_CLOSES`: `eof`, `exit`) and drops it after any other.
 `ServiceCore.reach` is told of every
@@ -475,7 +479,11 @@ group's number is nobody else's. The link going (`SocketLink.on_down`,
 called by every `close` on the closing thread), a switch of connection and
 the quit (`shutdown`, in `App.do_shutdown`, which waits for the kills) end
 every command and empty every record, so nothing is switched on across a
-disconnect; the reach channel closing alone (`on_reach_closed`) ends the
+disconnect; nothing else ends a record but the pty's own end and the person:
+**what is lent outlives the tab**. `on_change` tells the app of every move
+(on whatever thread), and a `parent` event makes the child's record a copy of
+the parent's when that has something on (`child_started`), the one record
+nobody ticked. The reach channel closing alone (`on_reach_closed`) ends the
 streams and keeps the offers and the link. A window that dies without a
 quit has **the guard** (`reachguard.py`, standard library only, run by its
 path; one per app process from the first command on, and no command starts
@@ -524,12 +532,17 @@ box; it shows for a client that is not local, on a hello that lists `reach`
 `reach_exec` setting: a kernel can lack it with the setting on). The box is
 `ReachClient.state`'s word and nothing else's, read again after every
 toggle; who serves is the last `reach` event's. The tab calls
-`set_session(…, exec_=False)` after every attach (`_reach_start`: a spawn, a
-running pty, a reconnect; commands are never remembered; the one exception
+`set_session(…, exec_=False)` after an attach whose pty has no record yet
+(`_reach_start`: a spawn, a running pty, a reconnect; the one exception
 is a spawn from the new-chat screen whose box the person had ticked,
 `ReachChip.take_ahead`, held in the tab's memory and good once) and `forget` when
-it closes, detaches or its pty exits (`_reach_forget`): **only the box's own
-`toggled`, by the person, ever turns commands on**. Preferences' *Client
+its close ends the pty or the pty exits (`_reach_forget`), never at a detach:
+**only the box's own `toggled`, by the person, ever turns commands on**. With
+no tab the sidebar row says it: `App._sync_lent` puts `ReachClient.lent()` on
+the rows (`RemoteStore.set_lent`, through the pty table, to
+`SessionItem.lent`), whose mark and *Stop Client Access*
+(`win.stop-client-access`) stand while something is on, and on the status
+icon's menu line; the quit dialog says what a quit ends. Preferences' *Client
 network for new sessions* is insensitive with the service's own words under
 it while `service.status`'s `reach` (`reachstatus.service_reach`) is not
 "available". `scripts/check_reach_chip.py` holds all of it;

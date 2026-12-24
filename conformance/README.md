@@ -155,8 +155,8 @@ Client reach section of the sessions page, with two clients of the kit's on
 one fake session. For every server that lists `reach`: the reach channel's
 hello, what it refuses and what it drops; the `reach` event, complete at the
 attach; an offer granting, replaced, withdrawn, unreadable, sent on another
-connection, forgotten with the attach and the primary; the subnets
-discarded; the serving client of each kind; a panel shell without reach;
+connection, standing through a detach and with no attach at all, forgotten
+with the primary; the subnets discarded; the serving client of each kind; a panel shell without reach;
 `reach.restart`'s refusals; a `spawn {reach: true}` the server cannot do.
 
 Where it lists `reach-exec`, a command's stream too. A program inside the
@@ -174,8 +174,9 @@ than a frame is skipped where the server's machine starts no program with that
 many bytes of arguments (a small `ulimit -s`): the server was never asked.
 
 What it does not prove: `tcp` streams and `ready: true`, which need a
-session launched able to route; a `reach.restart` that goes through; and
-rule 12, the client's duty, which binds the kit here and which no server can
+session launched able to route; a `reach.restart` that goes through; the
+`parent` of a session that another one started, which the page gives no way to
+ask for; and rule 12, the client's duty, which binds the kit here and which no server can
 be tested for.
 
 ## The data

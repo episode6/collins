@@ -405,8 +405,8 @@ pauses, on a slow machine after the user has gone to the sidebar's search.
 - **It asks nothing, so what a detach would lose keeps the tab**, with one
   toast per page until it has been selected again (`_kept_told`), the reason
   picked in this order: `editor_dirty_count()`, `panel_has_running_command()`,
-  `reach_lent()` (an offer is on, whether or not a command runs),
-  `unsent_text()`. The last is a PR page's comment or reply
+  `unsent_text()`. What this computer lends the session is no reason: it
+  outlives the tab (`collins-client-reach`). The last is a PR page's comment or reply
   (`PrViewPage.unsent`), an open note that differs from the saved one
   (`DiffView.unsaved_note`) and a composer's text while there is no id to
   file it under (none yet, or a fork). Every read is of a live widget and
@@ -1190,8 +1190,8 @@ since a `reach.open` can be the next frame. The other end is
 `reachclient.ReachClient`, which runs a session's commands on this device;
 it, its guard and the footer's Client access chip are the
 `collins-client-reach` skill's. What the tab owes them: `_reach_start`
-after **every** `view.attach`, `_reach_forget` before every `view.detach`
-and on the pty's exit, `_sync_reach_chip` from the footer's build and
+after **every** `view.attach`, `_reach_forget` when the pty ends (its exit, the
+close that releases it) and never at a detach, `_sync_reach_chip` from the footer's build and
 `apply_families`.
 
 `TerminalTab.reattach()` and `PanelTerminal.reattach()` are what the
@@ -1609,8 +1609,8 @@ The `Session` is the service's (spec §3.19). The pieces:
   hears the pty and the sink at every `_detach`, before the role passes
   on, the detach the server makes by itself of a sink that raised
   included: that one never passes `ServiceCore._req_detach`, and
-  `ServiceCore._on_pty_detach` is what ends that client's reach streams
-  on the pty and forgets its offer (a client's own detach and its going
+  `ServiceCore._on_pty_detach` is what tells the relay that the client is
+  no longer attached (its offer stands; a client's own detach and its going
   were told to the relay first, so the listener finds nothing left).
 - **Three queues per pty on the way in.** Every write is queued behind a
   writability watch and drained in this order: the entry a write already

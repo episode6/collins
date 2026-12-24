@@ -151,10 +151,14 @@ downloads of each version, see the
   chip with one box, **Commands**: while it is ticked the session can run
   commands on the computer you sit at, as you, through `collins-client`
   (`collins-client adb devices`, `rsync -e 'collins-client --ssh' …`).
-  It is off for every tab and after every reconnect, and unticking it ends
-  what is running, as does a window that closes, crashes or is killed. The
-  popover lists what ran. Ticked on the new-chat screen, it is on from the
-  first prompt.
+  It is off for every new session and after every reconnect, and unticking it
+  ends what is running, as does a quit and a window that crashes or is killed.
+  The popover lists what ran. Ticked on the new-chat screen, it is on from the
+  first prompt. The access is the session's and not its tab's: it goes on
+  while you look at another session, for commands that are running too. The
+  session's sidebar row then has a mark, with *Stop Client Access* in its menu,
+  and the status icon's menu says how many sessions have access. A session
+  passes what it has on to the ones it starts with `start_session`.
   [Client access](/guide/features#client-access) has the details. *Client
   network for new sessions* is unavailable, with the reason under it, on a
   service that cannot launch such a session.
@@ -203,7 +207,7 @@ downloads of each version, see the
   row in the sidebar, and a click brings it back as it stands. A tab stays
   open, with a toast that says why, when switching would cost you
   something: unsaved changes in its editor, a command running in its
-  terminal panel, access to this computer (*Client access*), or text you
+  terminal panel, or text you
   have not sent (a pull request comment or reply, a note on a diff, a
   prompt in a session with no ID yet or a fork). A new session nobody used
   ends when you switch away. A launch, or a reconnect,

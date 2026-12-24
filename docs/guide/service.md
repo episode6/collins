@@ -111,7 +111,7 @@ A tab is a view over a session's terminal on the service.
   session as it stands, mid-turn included. **Opening another session**
   detaches the one the window shows, with no question: a window shows one
   session at a time. A tab with unsaved editor changes, a command running
-  in its terminal panel, access to this computer or text you have not sent
+  in its terminal panel or text you have not sent
   stays open instead, and a toast says so; see
   [One session a window](./features#one-session-a-window). A new session
   nobody used ends instead of being detached.
