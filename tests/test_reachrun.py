@@ -295,6 +295,29 @@ def test_a_holder_that_never_answers(config, tmp_path, monkeypatch, capfd):
     assert not strays(tmp_path)  # it took no notice of its pipe, and was killed
 
 
+@pytest.mark.parametrize("step", ["await_holder", "try_join"])
+def test_an_interrupt_before_the_session_is_up_ends_the_launch(config, tmp_path, monkeypatch, capfd, step):
+    """A Ctrl+C while the namespace is being made is the user's, not a step
+    that failed: no session is started without it, and nothing is left."""
+    start, spaces = reachrun.start_namespace, []
+
+    def started(*args):
+        spaces.append(start(*args))
+        return spaces[-1]
+
+    def interrupted(*_args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(reachrun, "start_namespace", started)
+    monkeypatch.setattr(reachrun, step, interrupted)
+    ran = []
+    assert reachrun.main([config.file, "--", "claude"], exec_fn=lambda *a: ran.append(a)) == 130
+    (space,) = spaces
+    assert space.gone and not os.path.exists(f"/proc/{space.pasta}")
+    assert ran == [] and capfd.readouterr().err == ""
+    assert not strays(tmp_path) and not os.path.exists(config.file + ".err")
+
+
 def test_a_command_that_is_not_there(config):
     config.write(v=9)
     done = run(config, "/does/not/exist")
