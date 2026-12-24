@@ -117,6 +117,68 @@ def test_a_reset_clears_the_mirror_and_announces_each_session_once(hub):
     assert mirror.records("s0") == [{"number": 1, "url": URL1}]
 
 
+def _entry(passed: int, pending: int = 0) -> dict:
+    return prstatus._entry({
+        "state": "OPEN", "title": "One", "mergeable": "MERGEABLE",
+        "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}] * passed
+        + [{"status": "IN_PROGRESS", "conclusion": ""}] * pending,
+    })
+
+
+@pytest.fixture
+def two_caches(status_cache, monkeypatch):
+    """The service's status cache apart from the client's, as two processes
+    have them: the returned dict is what the service holds."""
+    held: dict[str, dict] = {}
+    monkeypatch.setattr(prfeed.prstatus, "status_entries", lambda: dict(held))
+    return held
+
+
+def test_a_reconnect_shows_the_status_that_moved_while_the_link_was_down(hub, two_caches):
+    """The client missed the `pr-status`: its own old entry must not hide
+    what the service knows, and a widget on the URL alone hears of it."""
+    feed, wire, mirror, signals = connect(hub)
+    wire.deliver(protocol.event("pr-status", url=URL1, status=_entry(0, pending=2)))
+    assert mirror.prs("s0")[0].pending == 2
+    feed.unsubscribe(wire)
+    two_caches[URL1] = _entry(2)
+    mirror.reset()
+    signals.clear()
+    feed.subscribe(wire, wire.deliver)
+    pr = mirror.prs("s0")[0]
+    assert (pr.passed, pr.pending) == (2, 0)
+    assert signals[-1] == ("status", URL1)
+
+
+def test_a_restarted_service_takes_no_status_back(hub, two_caches):
+    """Its cache is empty and its saved record can be older than what the
+    client saw another session's fetch bring."""
+    feed, wire, mirror, _signals = connect(hub)
+    wire.deliver(protocol.event("pr-status", url=URL1, status=_entry(2)))
+    mirror.reset()
+    prfeed.PrFeed(hub).subscribe(wire, wire.deliver)
+    assert mirror.prs("s0")[0].passed == 2
+
+
+def test_a_status_the_snapshot_brought_is_still_saved_by_a_write(hub, two_caches):
+    """The snapshot's records are what is saved, or the mirror's guard would
+    take the write that saves the newer status for an echo."""
+    two_caches[URL1] = _entry(3)
+    _feed, wire, mirror, _signals = connect(hub)
+    assert mirror.records("s0") == [{"number": 1, "url": URL1}]
+    mirror.set_prs("s0", mirror.prs("s0"))
+    assert wire.calls == ["pr.set"]
+    assert hub.records("s0")[0]["checks"]["passed"] == 3
+
+
+def test_status_entries_are_the_ones_that_landed(status_cache):
+    prstatus.absorb_entry(URL1, _entry(1))
+    prstatus._statuses[URL2] = (0.0, None)  # a fetch that failed
+    assert prstatus.status_entries() == {URL1: _entry(1)}
+    prstatus.forget_statuses()
+    assert prstatus.status_entries() == {}
+
+
 def test_the_equality_guard_holds_on_the_client(hub):
     _feed, wire, mirror, signals = connect(hub)
     signals.clear()

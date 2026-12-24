@@ -43,6 +43,10 @@ from ..providers import EnteredPrompt, options_record
 from . import ptyserver
 from .session import PROMPT_BLOCK_MSGID, Session
 
+# How long one finished run's look at a session's PRs vouches for the next's
+# (terminal._PR_FOCUS_REFRESH_MIN_US, for a session with no tab).
+PR_FINISH_REFRESH_MIN_S = 10
+
 log = logging.getLogger(__name__)
 
 _cuts = itertools.count(1)
@@ -271,6 +275,8 @@ class SessionRecord:
         # session's tab (`_save_prs`), None while one has it: the tab's
         # `_saved_pr_records`, for a session with no tab.
         self._written_prs: list | None = None
+        # When a finished run last had the PRs asked about (`run_finished`).
+        self._prs_asked_at = float("-inf")
         self._pending_paints: list[str] = []
         self._sent: dict[str, Any] = {}  # the facts the clients were last sent
         self._landed = False  # a transcript read has landed since the last reset
@@ -743,6 +749,22 @@ class SessionRecord:
         # `saved_prs_changed` while `set_records` runs.
         self._written_prs = records
         hub.set_records(session.session_id, records)
+
+    def run_finished(self) -> None:
+        """A counted finish of this session: with no tab on any client, ask
+        GitHub about its PRs now rather than at the poll's next TTL, as a tab
+        does on the same edge (`TerminalTab.note_run_finished`): the turn that
+        just ended is the likeliest to have moved one."""
+        if self.core.has_tab(self.session):
+            return
+        due = [pr.url for pr in self._shown_prs if not pr.merged]
+        now = time.monotonic()
+        if not due or now - self._prs_asked_at < PR_FINISH_REFRESH_MIN_S:
+            return
+        self._prs_asked_at = now
+        for url in due:
+            prstatus.invalidate(url)
+        self.session.request_update()
 
     def saved_prs_changed(self, records: list) -> None:
         """Somebody else wrote the session's saved list while it has no tab

@@ -5107,6 +5107,27 @@ def test_a_saved_pr_the_transcript_never_names_is_kept(prs):
     assert prs.news() == [7, 8]  # 7 as the test saved it, and not again
 
 
+def test_a_finished_run_asks_about_the_prs_of_a_session_with_no_tab(prs, monkeypatch):
+    """With a tab that is the tab's (`TerminalTab.note_run_finished`)."""
+    from collins import prstatus
+
+    asked: list[str] = []
+    monkeypatch.setattr(prstatus, "invalidate", asked.append)
+    prs.hub.set_records(prs.sid, [_pr_record(1, state="OPEN"), _pr_record(2, state="MERGED", title="Done")])
+    record = prs.start()
+    prs.settle()
+    prs.core._announce_finished("another-session")
+    assert asked == []
+    prs.core._announce_finished(prs.sid)
+    assert asked == [_PR_URL % 1]  # nothing about a merged one moves
+    prs.core._announce_finished(prs.sid)
+    assert asked == [_PR_URL % 1]  # a moment later: still vouched for
+    record._prs_asked_at = float("-inf")
+    prs.attach()
+    prs.core._announce_finished(prs.sid)
+    assert asked == [_PR_URL % 1]
+
+
 def test_a_saved_prs_title_and_state_outlive_a_read_that_knows_neither(prs):
     prs.hub.set_records(prs.sid, [_pr_record(8, title="Merged work", state="MERGED")])
     prs.link(8)

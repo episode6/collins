@@ -14,8 +14,10 @@ PrStore`, which is the service store's own. A client holds the mirror
 (`remoteprs.RemotePrStore`) with the hub's signals and equality guard.
 
 `PrFeed` publishes the hub: at `subscribe`, a `pr` event for every session
-with saved PRs; after, a `pr` event for each ``session-changed`` (with the
-URLs that just joined it, the hub's ``pr-attached``, as `attached`) and a
+with saved PRs, then a `pr-status` for every status held (a client that was
+away missed those); after, a `pr` event for
+each ``session-changed`` (with the URLs that just joined it, the hub's
+``pr-attached``, as `attached`) and a
 `pr-status` event for each ``status-changed`` (the fetch cache's entry
 for that URL). `pr.set` is the hub's `set_records`, so the equality guard
 holds on this side too: an unchanged list writes nothing and tells nobody.
@@ -87,6 +89,12 @@ class PrFeed:
             if records:
                 self._send(deliver, protocol.event("pr", session=session_id, prs=_records(records)))
                 sent += 1
+        # Then every status held: a client that was away missed the events,
+        # and what it kept would hide the records above (`prstatus.known`).
+        # As events, not folded into the records, which are what is saved: a
+        # client compares its write against them (`RemotePrStore.set_records`).
+        for url, entry in prstatus.status_entries().items():
+            self._send(deliver, protocol.event("pr-status", url=url, status=entry))
         return sent
 
     def unsubscribe(self, client) -> None:

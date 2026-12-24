@@ -48,7 +48,14 @@ signals nothing; an event that brings the list the mirror holds — the
 echo of its own write — emits nothing), writes optimistic (`pr.set`) and
 reverted on a refusal; a `pr-status` is absorbed into `prstatus`'s cache
 (`absorb_entry`; an entry already cached changes nothing, so nothing loops) and
-re-emitted. The gh calls keep their names as `remoteprs` functions —
+re-emitted. **The subscribe snapshot replays every status the service holds**
+(`PrFeed.subscribe`), after the `pr` events: the ones sent while a link was
+down are lost, and `known` would lay the client's old entries over the
+snapshot's records. Never fold them into the records (the client's equality
+guard would then drop the write that saves them), and never clear the client's
+cache on a reconnect: a service that just started holds nothing, and its saved
+records can be older. Only a switch of service clears it
+(`App._switch_now` → `prstatus.forget_statuses`). The gh calls keep their names as `remoteprs` functions —
 `perform`, `comment`, `review`, `reply_in_thread`, `set_thread_resolved`
 (`pr.action` / `pr.comment` / `pr.review` / `pr.thread`, the PR named by
 its record), `fetch_detail` / `fetch_threads` (`pr.detail` /
@@ -143,6 +150,13 @@ transcript never names are deleted. All three parts exist twice:
   links), and an empty landing, a read that failed after one, saves nothing.
   One forgotten
   while a tab was attached does come back at the first read after the detach.
+
+**Status with no tab.** The service polls every live session's PRs, tab or no
+tab (`Session._poll`, `_enriched`: the TTL and the probes below). The finish
+edge asks at once: `TerminalTab.note_run_finished` with a tab,
+`SessionRecord.run_finished` (from `ServiceCore._announce_finished`) with none.
+A session with no live pty (ended, or a /bg agent nobody attached to) is read
+by nothing but the sweeps.
 
 **Pages owed.** `pr-attached` fires at the save, when a session with no tab
 has nowhere to open a page. `App._note_owed_pr_page` keeps the URL in

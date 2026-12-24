@@ -306,7 +306,8 @@ The sequence the Collins window follows, which any client can:
 3. **`subscribe`**. The service sends its snapshot as ordinary events on
    the same connection, *before* the reply: an `item` per session with a
    sidebar row, a `pty` per live pty, a `session` per live agent pty, a
-   `pr` per session with PR records, a `state.set` per shared state key (a
+   `pr` per session with PR records, a `pr-status` per pull request whose
+   status the service holds, a `state.set` per shared state key (a
    large map entry by entry), a `notify` per notification row, a
    `diff.notes` per session with marks on its diff, and `rows` (the
    sidebar's projection), in no promised order. The reply, carrying the

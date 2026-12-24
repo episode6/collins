@@ -2106,7 +2106,7 @@ Family: `prs` · Level 3
 
 ### `pr-status`
 
-A pull request's fetched status changed (the fetch cache's entry, by URL).
+A pull request's fetched status, by URL (the fetch cache's entry): on a change, and in the snapshot for each one held.
 
 Family: `prs` · Level 3
 
