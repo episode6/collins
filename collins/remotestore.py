@@ -624,6 +624,15 @@ class RemoteStore(GObject.Object):
             or self.forward_state(session) == "moved"
         )
 
+    def is_put_away(self, session_id: str) -> bool:
+        """Whether the session was archived, or its project was, by what this
+        mirror holds: the service is never asked, and a session it does not
+        know is put away only by an archive of its own."""
+        session = self.known_sessions.get(session_id)
+        return self.state.is_archived(session_id) or (
+            session is not None and self.state.is_project_archived(session.project_name)
+        )
+
     def row_out_of_sight(self, session_id: str) -> bool:
         """`is_out_of_sight` of a row, by its id: False for a session with no
         row, which an archived one has only while the archive is shown."""

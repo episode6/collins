@@ -479,7 +479,8 @@ group's number is nobody else's. The link going (`SocketLink.on_down`,
 called by every `close` on the closing thread), a switch of connection and
 the quit (`shutdown`, in `App.do_shutdown`, which waits for the kills) end
 every command and empty every record, so nothing is switched on across a
-disconnect; nothing else ends a record but the pty's own end and the person:
+disconnect; nothing else ends a record but the pty's own end and the person (an archive
+or a trash of the session included, below):
 **what is lent outlives the tab**. `on_change` tells the app of every move
 (on whatever thread), and a `parent` event makes the child's record a copy of
 the parent's when that has something on (`child_started`), the one record
@@ -542,7 +543,12 @@ no tab the sidebar row says it: `App._sync_lent` puts `ReachClient.lent()` on
 the rows (`RemoteStore.set_lent`, through the pty table, to
 `SessionItem.lent`), whose mark and *Stop Client Access*
 (`win.stop-client-access`) stand while something is on, and on the status
-icon's menu line; the quit dialog says what a quit ends. Preferences' *Client
+icon's menu line; the quit dialog says what a quit ends. **What is lent needs
+a place that shows it**: a session put away (archived, its project archived)
+with no tab and no row here is taken back (`App.withdraw_put_away`, at an
+archive, a refresh of the list and a tab's detach; `reachstatus.put_away_ptys`
+decides, off the mirrors alone), and one whose transcript went outright.
+Preferences' *Client
 network for new sessions* is insensitive with the service's own words under
 it while `service.status`'s `reach` (`reachstatus.service_reach`) is not
 "available". `scripts/check_reach_chip.py` holds all of it;

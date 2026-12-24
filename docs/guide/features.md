@@ -1844,6 +1844,10 @@ with every window closed to the panel. A session that starts another one (the
 `start_session` tool) passes on what it has at that moment: the new session's
 row has the mark from the start, and its access is its own to stop.
 
+Archiving a session, or its project, or trashing its transcript ends the access
+too, unless a tab still shows it or *Show archived sessions* still lists it.
+Undo brings the session back without it.
+
 It is never remembered past the connection. It is off after the window has lost
 the service and come back, when you connect to another service, and after a
 quit, which says so in its dialog.

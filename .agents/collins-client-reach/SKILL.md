@@ -291,8 +291,19 @@ The footer's **Client access** chip decides nothing.
   `on_change`: `RemoteStore.set_lent` puts the words on the rows through the pty
   table (`lent_ptys` follows the forward chain, and `pty:<id>` is a session with
   no id yet), and the sidebar's `LentMark`, *Stop Client Access* and the status
-  icon's line follow. One gap: an archived session that runs on has no row, so
-  only the status icon counts it.
+  icon's line follow.
+- **What is lent needs a place that shows it** (D33). An archived session can
+  run on with no row and no tab. `App.withdraw_put_away` then takes back what it
+  is lent, as *Stop Client Access* does, wherever such a place can go: the
+  store's `archived` (which comes while the row still stands) and `refreshed`
+  (which is when it has gone), and the end of `_on_close_page` for a tab that
+  detached. **Never on `page-detached`**: a tab dragged to another window is in
+  none for a moment. `reachstatus.put_away_ptys` decides, on the mirrors alone
+  (`RemoteStore.is_put_away`, never `get_session`, which asks the service): a
+  session the mirror does not know may have a row on its way, and a pty with no
+  id is never taken back. A trashed or deleted transcript takes it back outright
+  (`withdraw_forgotten`). A new road that hides a row or closes a tab without
+  ending the session has to end in one of these.
 - **Visible** (`_sync_reach_chip`) for a client that is not local, on a hello
   with `reach` **and** `reach-exec`: without the second the popover would hold
   no switch.

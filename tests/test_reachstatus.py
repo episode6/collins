@@ -157,6 +157,7 @@ def test_only_the_boxs_own_handler_turns_commands_on() -> None:
     for path in sorted(Path(reachstatus.__file__).parent.rglob("*.py")):
         calls += _set_session_calls(ast.parse(path.read_text(encoding="utf-8")), path.stem)
     assert sorted(calls) == [
+        ("app", "_take_back", "False"),
         ("reachchip", "_on_toggled", "box.get_active()"),
         ("terminal", "_reach_start", "exec_"),
         ("window", "_stop_client_access", "False"),
@@ -172,6 +173,50 @@ def test_what_a_rows_mark_says() -> None:
     assert reachstatus.lent_sentences(net) == reach
     both = reachstatus.lent_sentences({**net, "exec": True})
     assert both.split("\n") == [reach, "This session can run commands on this device"]
+
+
+@pytest.mark.parametrize(
+    "archived, projects, rows, tabs, taken",
+    [
+        ({"a"}, (), (), (), [1]),  # no row and no tab
+        ({"a"}, (), {"a"}, (), []),  # the archive is shown
+        ({"a"}, (), (), {1}, []),  # a tab shows it
+        ((), (), (), (), []),  # not archived: a row still to arrive
+        ((), {"alpha"}, {"b"}, (), [1]),  # its project was; b's row is listed
+        ((), {"alpha"}, (), (), [1, 2]),
+        ({"a", "b", "new"}, {"alpha"}, (), (), [1, 2]),  # never a pty with no id
+    ],
+)
+def test_what_is_put_away_with_no_place_left_is_taken_back(archived, projects, rows, tabs, taken) -> None:
+    lent = {1: "a", 2: "b", 3: "unknown", 4: None}
+    project = {"a": "alpha", "b": "alpha"}  # what the mirror knows
+    assert taken == reachstatus.put_away_ptys(
+        lent,
+        put_away=lambda session: session in archived or project.get(session) in projects,
+        listed=lambda session: session in rows,
+        shown=lambda pty: pty in tabs,
+    )
+
+
+def test_what_is_lent_is_looked_at_wherever_its_last_place_can_go() -> None:
+    """An archive, a refresh of the list and a tab that detaches, and nothing
+    else; a transcript that went takes it back outright (D33)."""
+    package = Path(reachstatus.__file__).parent
+    callers = {"withdraw_put_away": [], "withdraw_forgotten": []}
+    for module in ("app", "window"):
+        for function in ast.walk(ast.parse((package / f"{module}.py").read_text(encoding="utf-8"))):
+            if isinstance(function, ast.FunctionDef):
+                for call in ast.walk(function):
+                    if isinstance(call, ast.Call) and getattr(call.func, "attr", "") in callers:
+                        callers[call.func.attr].append((module, function.name))
+    assert callers == {
+        "withdraw_put_away": [
+            ("app", "_on_store_refreshed"),
+            ("app", "_on_session_archived"),
+            ("window", "_on_close_page"),
+        ],
+        "withdraw_forgotten": [("window", "_forget_on_device")],
+    }
 
 
 def test_only_the_end_of_a_pty_ends_what_it_is_lent() -> None:

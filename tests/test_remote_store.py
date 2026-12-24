@@ -244,6 +244,22 @@ def test_archiving_puts_the_row_away(world):
     assert remote.get_item(ids["alpha2"]) is not None
 
 
+def test_what_is_put_away_is_read_off_the_mirror_alone(world):
+    """An archive of its own, known or not, and its project's for a session
+    the mirror holds; the service is never asked."""
+    _store, remote, state, ids, link = world
+    asked = []
+    real, link.call = link.call, lambda message: asked.append(message["t"])
+    here = remote.known_sessions[ids["alpha1"]].project_name
+    assert not remote.is_put_away(ids["alpha1"]) and not remote.is_put_away("not-known")
+    assert ids["beta1"] not in remote.known_sessions and remote.is_put_away(ids["beta1"])
+    state.archived_projects.add(here)
+    assert remote.is_put_away(ids["alpha1"]) and remote.is_put_away(ids["alpha2"])
+    assert not remote.is_put_away("not-known")
+    link.call = real
+    assert asked == []
+
+
 def test_a_favorite_moves_the_row(world):
     store, remote, _state, ids, _link = world
     remote.toggle_favorite(ids["alpha2"])

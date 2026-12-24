@@ -101,6 +101,25 @@ def lent_sentences(state: Mapping) -> str:
     return "\n".join(lines)
 
 
+def put_away_ptys(
+    lent: Mapping[int, str | None],
+    put_away: Callable[[str], bool],
+    listed: Callable[[str], bool],
+    shown: Callable[[int], bool],
+) -> list[int]:
+    """The ptys this device has to stop lending itself to, since nothing in
+    the app shows that it does any more: what is lent needs a place that says
+    so and can stop it. *lent*: each lent pty and its session. *put_away*: the
+    session is archived, or its project is; *listed*: a sidebar row stands for
+    it; *shown*: a window has a tab for the pty. One with no session id yet is
+    never among them."""
+    return [
+        pty
+        for pty, session in lent.items()
+        if session and put_away(session) and not listed(session) and not shown(pty)
+    ]
+
+
 # -- one session's commands ----------------------------------------------------
 
 # What `serving` answers.

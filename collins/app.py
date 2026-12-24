@@ -1948,6 +1948,7 @@ class App(Adw.Application):
             if any(window.has_placeholder(key) for window in windows):
                 continue
             self.notification_center.set_green(key, False)
+        self.withdraw_put_away()
         self.refresh_status_icon()
 
     def _on_notifications_changed(self) -> None:
@@ -2014,6 +2015,7 @@ class App(Adw.Application):
             if isinstance(window, MainWindow):
                 window.notify_cards.dismiss_session(session_id)
         self.withdraw_notification(session_id)
+        self.withdraw_put_away(session_id)
 
     def _on_tray_host_changed(self, present: bool) -> None:
         self._tray_host_present = present
@@ -2765,6 +2767,42 @@ class App(Adw.Application):
                 window.sync_lent()
         self.refresh_status_icon()
         return GLib.SOURCE_REMOVE
+
+    def withdraw_put_away(self, archived: str = "") -> None:
+        """Take back what this device lends a session that was put away and
+        that no tab and no sidebar row shows any more (D33): what is lent
+        needs a place here that says so and can stop it. Run wherever such a
+        place can go: *archived*, the session an archive has just named; a
+        refresh of the list; a detached tab (`MainWindow._on_close_page`)."""
+        lent = self._lent_sessions()
+        if not lent:
+            return
+        windows = [window for window in self.get_windows() if isinstance(window, MainWindow)]
+        self._take_back(
+            reachstatus.put_away_ptys(
+                lent,
+                put_away=lambda session: session == archived or self.store.is_put_away(session),
+                listed=lambda session: bool(self.store.rows_representing(session)),
+                shown=lambda pty: any(window.shows_agent(pty, lent[pty]) for window in windows),
+            )
+        )
+
+    def withdraw_forgotten(self, session_id: str) -> None:
+        """*session_id*'s transcript was trashed or deleted: what this device
+        lends the session goes with it, shown or not (D33)."""
+        self._take_back([pty for pty, session in self._lent_sessions().items() if session == session_id])
+
+    def _lent_sessions(self) -> dict[int, str | None]:
+        """The agent ptys this device lends something, and whose they are."""
+        lent = self.reach_client.lent() if self.reach_client is not None else {}
+        table = self.store.agent_ptys() if lent else {}
+        return {pty: table.get(pty, {}).get("session") for pty in lent}
+
+    def _take_back(self, ptys: list[int]) -> None:
+        """As *Stop Client Access* does: a command one runs here ends."""
+        table = self.store.agent_ptys() if ptys else {}
+        for pty in ptys:
+            self.reach_client.set_session(pty, table.get(pty, {}).get("session"), net=False, exec_=False)
 
     def _on_lent_pty_exited(self, event: dict) -> None:
         """An agent pty is over, shown in a tab here or not: so is what it

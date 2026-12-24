@@ -931,6 +931,13 @@ class MainWindow(Adw.ApplicationWindow):
         except RequestRefused:
             return True
 
+    def shows_agent(self, pty: int, session_id: str | None) -> bool:
+        """Whether this window has a tab for agent pty *pty*, or for the
+        session it runs."""
+        return self._page_for_pty(pty) is not None or (
+            bool(session_id) and self.has_session_tab(session_id)
+        )
+
     def _pty_shown_on_device(self, pty: int) -> bool:
         """Whether some window of this app shows agent pty *pty*."""
         app = self.get_application()
@@ -6352,6 +6359,11 @@ class MainWindow(Adw.ApplicationWindow):
             # while the list still names it (bgagents.session_ended).
             self._sync_status(session_id, detached=detaching)
         view.close_page_finish(page, True)
+        app = self.get_application()
+        if detaching and hasattr(app, "withdraw_put_away"):
+            # Its tab may have been the last place that showed an archived
+            # session, which runs on.
+            app.withdraw_put_away()
         self._refresh_header_buttons()
         if view.get_n_pages() == 0:
             self.content_stack.set_visible_child_name("empty")
@@ -7461,6 +7473,9 @@ class MainWindow(Adw.ApplicationWindow):
         panel and editor layout dropped, Undo no longer offering it. Also
         what the service's own forget (the archive sweep's `forgotten`)
         asks of every client."""
+        app = self.get_application()
+        if hasattr(app, "withdraw_forgotten"):
+            app.withdraw_forgotten(session_id)
         page = self._pages.get(session_id)
         if page is not None:
             self.tab_view.close_page(page)
