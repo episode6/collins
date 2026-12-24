@@ -62,7 +62,7 @@ Commands are whole. Of the network, everything but the person's switch:
 | the `reach` event | `ready` with the forwarder there; else `reason` `off`, `unavailable` or `failed` | never |
 | `reach.restart` | restarts, either way; nothing in a window asks for it | PR-R4b |
 | a `tcp` stream | the forwarder asks for one; the window dials it, for a pty whose network is on, which only a test can say (`set_session(net=True)`) | PR-R4b |
-| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none yet; and while a session is lent one, at once on an edit and every 15 s | PR-R4b |
+| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none yet; and while a session is lent one, at once on an edit and every 15 s. *Detect* fills the row and writes nothing: only the row's apply does, since a kept list is fixed and an empty one follows the device | PR-R4b |
 | `reach_net` (`AppState.set_reach_net`) | a record in `ui-state.json` nobody writes or reads; its entries keep keys this version does not know | PR-R4b |
 | the chip | the Commands box alone | PR-R4b |
 | Preferences' *Client network for new sessions* | a switch where the probe says yes; else insensitive, with the service's words under it | never |

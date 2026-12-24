@@ -2223,8 +2223,10 @@ git shows no stack and no pull request names one — a **Web interface**
 group ([Web interface](#web-interface)) — a **Client access**
 group, in a window connected to a service on another machine — its
 **Networks** row is the subnets this device may lend a session, separated by
-commas; empty, they are the private networks it is on by Ethernet or Wi-Fi,
-never a VPN's or a container's, and **Detect** fills the row in with those.
+commas; empty, the row follows the device: the private networks it is on by
+Ethernet or Wi-Fi, never a VPN's or a container's. **Detect** fills the row in
+with those of the moment, and they are kept when you apply it, as a typed list
+is: a kept list is fixed, wherever the device goes.
 Nothing uses them yet: no session can be lent a network — and the **Footer
 apps** list — reachable from
 the sidebar menu or `Ctrl+,`.

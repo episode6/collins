@@ -702,20 +702,38 @@ def steps():
     check("…until it is typed in again", not row.has_css_class("error"))
     row.emit("apply")
     check("an empty box is the detection again", stored() == [], stored())
+    dialog.present(win)
+    yield from wait(row.get_mapped)
+    apply = next(
+        one for one in children(row)
+        if isinstance(one, Gtk.Button) and one.get_icon_name() == "adw-entry-apply-symbolic"
+    )  # fmt: skip
+    looks, app.reach_client.routes_changed = [], lambda: looks.append(stored())
     real_detect, off_main = reachroutes.detect_routes, []
     try:
-        for found in ([], ["192.168.7.0/24"]):
+        for found in (None, [], ["192.168.7.0/24"]):
             reachroutes.detect_routes = lambda found=found: (
                 off_main.append(threading.current_thread() is not threading.main_thread()), found
             )[1]
             detect.emit("clicked")
             check("Detect waits for its answer", not detect.get_sensitive())
             yield from wait(lambda: detect.get_sensitive())
-            check(f"Detect found {len(found)}", stored() == found and row.get_text() == ", ".join(found), stored())
+            check(f"Detect found {found}: the box has it", row.get_text() == ", ".join(found or []), row.get_text())
             check("…and says when there is none", (detect.get_label() == i18n._("None found")) is not bool(found))
+            check("…and nothing is kept", stored() == [] and looks == [], (stored(), looks))
+            yield 200
+            check("…which the box offers to do", apply.get_mapped() is bool(found))
+        apply.emit("clicked")
+        check("applying keeps it", stored() == ["192.168.7.0/24"] and row.get_text() == "192.168.7.0/24", stored())
+        check("…and what is lent follows", looks == [["192.168.7.0/24"]], looks)
+        yield 200
+        check("…with nothing left to apply", not apply.get_mapped())
     finally:
         reachroutes.detect_routes = real_detect
-    check("the detection runs off the main loop", off_main == [True, True], off_main)
+        del app.reach_client.routes_changed
+    check("the detection runs off the main loop", off_main == [True] * 3, off_main)
+    dialog.force_close()
+    yield from wait(lambda: win.get_visible_dialog() is None)
     win.state.set_setting("reach_routes", [])
 
     # -- a reconnect (D3) -------------------------------------------------------------------------
