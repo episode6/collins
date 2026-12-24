@@ -507,7 +507,7 @@ def places(monkeypatch):
     return asked
 
 
-def test_only_a_pty_launched_able_to_route_has_a_holder(able, places):
+def test_only_a_pty_launched_able_to_route_has_a_holder(able, places, monkeypatch):
     """Looked for under that pty's shell and that launch's own config."""
     client = able.client("laptop")
     plain, ready = able.agent(client), able.agent(client, reach=True)
@@ -516,10 +516,35 @@ def test_only_a_pty_launched_able_to_route_has_a_holder(able, places):
     assert config and places == [(777, able.core.ptys.get(ready).pid, reachrun.__file__, config)]
     for pty in (plain, able.shell(client), 4242):
         assert able.core._reach_holder(pty, 777) is False
-    # Asked for, and launched plainly.
+    # Asked for, and launched plainly: here, or for want of its config.
+    monkeypatch.setattr(able.core, "_write_reach_config", lambda path, pty: False)
+    assert able.core._reach_holder(able.agent(client, reach=True), 777) is False
     able.core._reach_probe = Machine("nft is not installed")
     assert able.core._reach_holder(able.agent(client, reach=True), 777) is False
     assert len(places) == 1
+
+
+def test_a_config_that_cannot_be_written_reads_unavailable_at_once(able, monkeypatch):
+    """As on a restart, and never `failed` ten seconds later."""
+    monkeypatch.setattr(reach, "READY_GRACE_S", 0)
+    directory = sandboxplan.reach_config_dir(APP)
+    os.makedirs(os.path.dirname(directory), exist_ok=True)
+    with open(directory, "w"):  # a file where the directory goes
+        pass
+    client = able.client("laptop")
+    sid = "5c0d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e11"
+    pty = able.agent(client, session=sid, reach=True)
+    event = client.ends.of("reach", pty)[-1]
+    assert (event["ready"], event["reason"]) == (False, "unavailable")
+    session = session_of(able, pty)
+    assert "reachrun.py" in session.initial_command  # composed before; it falls back by itself
+    row = able.core.ptys.get(pty).options
+    assert row["reach"] is False and not row["reach_config"]
+    assert able.core.state.reach_session(sid) is True  # wanted still, for its next resume
+    running(able, pty)
+    pump(0.2)
+    assert client.ends.of("reach", pty)[-1]["reason"] == "unavailable"
+    assert able.core._reach_watch._waiting == {}
 
 
 def test_the_configs_of_sessions_that_are_over_are_removed(able):

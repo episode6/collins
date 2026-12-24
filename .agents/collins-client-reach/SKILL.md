@@ -223,7 +223,9 @@ the pty's shell
   before the sandbox's, and only when the options carry a config:
   `Session._settle_reach` writes one as the launch is typed or says why not
   (`reach_refused`), and removes the last. `reach_asked` is what was asked, the
-  options what was typed.
+  options what was typed. A first spawn's config is written once there is a pty
+  to name, after the line is composed: when that fails, `reach_config_failed`
+  makes it `unavailable` at once, and the launcher on the line falls back.
 - **The decision** is `ServiceCore._reach_wanted`, in order: the request's
   `reach`; a resume's record (no record is plain, whatever the setting); a
   `--continue` is plain; a new session has `reach_new_sessions`. `start_session`

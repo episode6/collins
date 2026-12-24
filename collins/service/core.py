@@ -1384,7 +1384,8 @@ class ServiceCore:
         if session.options is not None and session.options.reach_config:
             # Named as the launch was settled, before there was a pty to
             # name in it; the line is typed after this.
-            self._write_reach_config(session.options.reach_config, pty_id)
+            if not self._write_reach_config(session.options.reach_config, pty_id):
+                session.reach_config_failed()
         pty = self.ptys.get(pty_id)
         pty.handle = record.handle
         # Registered the moment the pty is live, so an exception later in

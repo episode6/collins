@@ -2865,6 +2865,15 @@ class Session:
             self.options = replace(self.options or SessionOptions(), reach=True, reach_config=config)
         self.host.reach_settled()
 
+    def reach_config_failed(self) -> None:
+        """The config this launch was settled on could not be written, for a
+        spawn once its pty was there: the session is no more able to route
+        than one the service could make no config for. The line stands as it
+        was composed; its launcher finds no config, says so, and starts the
+        session plainly."""
+        self._release_reach_config()
+        self.reach_refused = True
+
     def _release_reach_config(self) -> None:
         """Remove the config this session launched on (the launcher read it
         once), and forget it."""

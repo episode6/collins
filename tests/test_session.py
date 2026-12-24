@@ -2651,6 +2651,21 @@ def test_where_it_cannot_be_the_session_is_launched_plainly(network, tmp_path):
     assert session.options is None and ("reach", True) in host.events
 
 
+def test_a_config_that_could_not_be_written_is_no_launch_able_to_route(network, tmp_path):
+    """Found once the pty is there, with the line composed: the line stands,
+    the launcher in it starts the session plainly, and what the session says
+    of itself is that it could not be."""
+    session, term, _host, _clock = network()
+    session.spawn(str(tmp_path), None)
+    line = session.initial_command
+    session.reach_config_failed()
+    assert session.reach_asked and session.reach_refused
+    assert not session.options.reach and session.options.reach_config == ""
+    assert not os.path.exists(network.configs[0])
+    _spawned(session, term)
+    assert term.writes == [f"{line}\n"] and line.startswith(launcher(network.configs[0]))
+
+
 def test_a_job_the_cli_runs_already_is_attached_to_plainly(network, tmp_path):
     from types import SimpleNamespace
 
