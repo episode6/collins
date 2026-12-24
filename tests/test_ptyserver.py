@@ -1185,6 +1185,34 @@ def test_an_owner_is_in_a_shells_row_when_set_and_never_in_an_agents(server):
     assert "owner" not in server.recorder.rows[owned] and server.recorder.rows[plain]["owner"] == 4
 
 
+def test_an_agents_row_says_attached_only_while_it_is(server):
+    agent = server.get(server.spawn("agent", CAT, "/tmp", None, 80, 24))
+    assert "attached" not in server.recorder.rows[agent.id]
+    server.set_attached(agent, True)
+    assert server.recorder.rows[agent.id]["attached"] is True
+    written = len(server.recorder.calls)
+    server.set_attached(agent, True)
+    assert len(server.recorder.calls) == written  # nothing moved
+    server.set_attached(agent, False)
+    assert "attached" not in server.recorder.rows[agent.id]
+
+
+def test_only_an_agents_row_that_says_true_is_adopted_as_attached(server):
+    rows = [{"attached": value} for value in (True, 1, "true", None, False)]
+    rows += [{}, {"kind": "shell", "attached": True}]
+    said = []
+    for number, row in enumerate(rows, 40):
+        child, master = keeper.spawn_on_pty(CAT, "/tmp", dict(os.environ), 80, 24)
+        try:
+            pty = server.adopt(number, master, child, {"kind": "agent", "cwd": "/tmp", **row})
+            said.append(pty.attached)
+            assert pty.row().get("attached", False) is pty.attached
+        finally:
+            os.kill(child, signal.SIGKILL)
+            os.waitpid(child, 0)
+    assert said == [True] + [False] * 6
+
+
 def test_a_new_pty_never_takes_an_id_an_exited_or_an_adopted_one_had(server):
     """What an owner rests on: one whose pty is gone names nobody."""
     first = server.spawn("agent", ["true"], "/tmp", None, 80, 24)

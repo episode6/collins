@@ -232,7 +232,8 @@ the pty's shell
   passes its parent's `reach_asked` on. A resume of a session the CLI's daemon
   runs (`claude attach`) is never launched so: the daemon has its own network.
   `reach.restart` is refused for one (`Session.can_restart`) with nothing
-  recorded: it would only be attached to again.
+  recorded: it would only be attached to again. The next service knows one by
+  its pty row's `attached`, and tells it `off` as this one did.
 - **The config** (`reach.write_config`) names the tools as the probe found them,
   the socket and the pty, so it is written once the pty has its id, with the
   path settled before; a config that is missing is one more plain launch. No box

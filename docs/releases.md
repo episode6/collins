@@ -374,6 +374,10 @@ downloads of each version, see the
   there. When the last tab of a row closes or its terminal exits, it goes back
   to the agent.
 
+- **A session attached to a background agent still shows it at work after a
+  service restart.** The restarted service took it for a plain session and
+  stopped asking the CLI whether the agent was busy.
+
 - **A shell left open keeps its work through a service restart.** A tab
   whose agent had exited, with only its shell left, could lose that shell
   and any job running in it when the service restarted and the window took

@@ -515,6 +515,11 @@ class SessionHost(Protocol):
         its options say it, and `reach_refused`."""
         ...
 
+    def attached_changed(self, attached: bool) -> None:
+        """The command this launch types attaches to a background agent, or
+        no longer does (`Session.attached_background` moved)."""
+        ...
+
     def recorded_cwd(self) -> str | None:
         """The directory the session's transcript says it started in (the
         store's row), None when there is no row: a fallback for a launch
@@ -2598,7 +2603,7 @@ class Session:
         self._settle_launch(cwd, session_id)
         self.shell_spawned()
 
-    def adopt(self, cwd: str, box: str = "", plan: str | None = None) -> None:
+    def adopt(self, cwd: str, box: str = "", plan: str | None = None, attached: bool = False) -> None:
         """The session of a pty a restarted service took over from the
         keeper (PR-3.6, §3.10 item 2): the shell is up and the agent most
         likely running, so nothing is typed and no launch is settled. What
@@ -2607,8 +2612,9 @@ class Session:
         the plan file it launched from (the box is held again and its
         grants registered by the core, in §3.9's order, once the sandbox
         host is up; the plan is this session's to release at its exit, as
-        one it wrote itself). Nothing of the transcript resolver runs: a
-        session whose id the row did not carry stays unresolved."""
+        one it wrote itself), and whether what runs is attached to a
+        background agent (*attached*). Nothing of the transcript resolver
+        runs: a session whose id the row did not carry stays unresolved."""
         self._adopted = True
         self.cwd = cwd
         self.initial_command = None
@@ -2621,6 +2627,9 @@ class Session:
             # The plan file is gone (swept, or never ours): the box id is
             # kept so the chip's restart rebuilds in the same home.
             self.sandbox_box = box
+        self.attached_background = attached
+        if attached:
+            self._settle_reach(False)  # as its launch did
 
     def shell_spawned(self) -> None:
         """The shell is up on the pty (its pid is the pty's now): type the
@@ -2821,7 +2830,7 @@ class Session:
             )
         if session_id is not None:
             command = self.provider.resume_command(session_id, fork=self.fork, options=self.options)
-            self.attached_background = bool(command) and self.provider.is_attach_command(command)
+            self._set_attached(bool(command) and self.provider.is_attach_command(command))
             if self.attached_background:
                 # The CLI's daemon runs that session, in its own network.
                 self._settle_reach(False)
@@ -2846,6 +2855,11 @@ class Session:
         if self.minted_id != before:
             self.host.minted(self.minted_id)
         return command
+
+    def _set_attached(self, attached: bool) -> None:
+        if self.attached_background != attached:
+            self.attached_background = attached
+            self.host.attached_changed(attached)
 
     # -- a launch able to route to a client's network ------------------------------
 

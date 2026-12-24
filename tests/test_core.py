@@ -3094,6 +3094,44 @@ def test_a_shell_asked_about_for_good_is_asked_in_the_same_words(tmp_path, monke
         pump(0.3)
 
 
+def test_a_session_attached_to_a_background_agent_is_adopted_as_one(tmp_path, monkeypatch):
+    """Its row says it for the next service; no event of the pty does."""
+    from collins import providers
+
+    sid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    plain_id = "1f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    job = providers.BackgroundAgent(session_id=sid, job_id="ab12", cwd=str(tmp_path))
+    monkeypatch.setattr(
+        providers.ClaudeProvider, "background_agents", lambda self, include_finished=False: [job]
+    )
+    srv, core, client, ends = _orphan_rig(tmp_path, monkeypatch)
+    fresh = None
+    try:
+        stage_cli("sleep 300")
+        attached = spawn_agent(client, tmp_path, session=sid)["pty"]
+        plain = spawn_agent(client, tmp_path, session=plain_id)["pty"]
+        assert core.sessions[attached].session.initial_command.endswith(" attach ab12")
+        rows = core.ptys.rows()
+        assert rows[attached]["attached"] is True and "attached" not in rows[plain]
+        assert pump(5, lambda: _cli_up(core, attached) and _cli_up(core, plain))
+        for event in [core.table_row(attached), *ends.events]:
+            assert "attached" not in event
+        fresh = _restarted(core, tmp_path)
+        sessions = [fresh.sessions[pty].session for pty in (attached, plain)]
+        assert [session.attached_background for session in sessions] == [True, False]
+        assert [session.can_restart() for session in sessions] == [False, True]
+        assert fresh.ptys.rows()[attached]["attached"] is True  # and for the one after
+        # A launch settled later in the same shell says so in the row.
+        sessions[0]._set_attached(False)
+        assert "attached" not in fresh.ptys.rows()[attached]
+        assert [session.initial_command for session in sessions] == [None, None]
+    finally:
+        if fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.3)
+
+
 @pytest.mark.parametrize("held", ["alone", "startup", "live", "stopped"])
 def test_a_service_restart_during_the_hold_asks_again(tmp_path, monkeypatch, held):
     """The re-check goes with the service that scheduled it, so the next one

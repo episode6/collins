@@ -303,6 +303,9 @@ class FakeHost:
         self.landed.append((list(prs), lookup_empty))
         self.chips = list(prs)
 
+    def attached_changed(self, attached):
+        self.events.append(("attached", attached))
+
     def session_resolved(self, session_id):
         self.resolved.append(session_id)
 
@@ -2782,10 +2785,35 @@ def test_what_cannot_be_restarted(network, tmp_path):
     written = list(term.writes)
     assert not session.can_restart() and not session.restart_reach(True) and not session.restart_reach(False)
     assert term.writes == written and not session.reach_asked
+    # ...by the next service too, which types nothing and settles no launch.
+    for attached in (True, False):
+        session, term, host, _clock = network(asked=False, session_id="sid")
+        _spawned(session, term)
+        term.writes.clear()
+        session.adopt(str(tmp_path), attached=attached)
+        assert session.attached_background is attached and session.can_restart() is not attached
+        assert session.restart_reach(True) is not attached
+        assert not [line for line in term.writes if "claude" in line] and session.initial_command is None
+        assert ("attached", attached) not in host.events
     session, term, _host, _clock = network(asked=False, session_id="sid")
     typed(session, term, tmp_path, "sid")
     assert session.restart_reach(True) and not session.restart_reach(False)  # one at a time
     assert session.reach_asked
+
+
+def test_the_host_hears_when_a_launch_attaches_and_when_the_next_does_not(network, tmp_path):
+    from types import SimpleNamespace
+
+    session, term, host, _clock = network(asked=False, session_id="sid")
+
+    def told(jobs):
+        host.events.clear()
+        session.provider.jobs = jobs
+        session._settle_launch(str(tmp_path), "sid")
+        return [event[1] for event in host.events if event[0] == "attached"]
+
+    job = SimpleNamespace(session_id="sid", job_id="ab12")
+    assert [told(()), told((job,)), told((job,)), told(()), told(())] == [[], [True], [], [False], []]
 
 
 def test_a_restart_the_cli_ignores_gives_up_and_says_so(network, tmp_path):
