@@ -129,6 +129,8 @@ def detect_routes(run: Callable = subprocess.run) -> list[str] | None:
 def _ip(run: Callable, *args: str) -> list[dict]:
     done = run(["ip", *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=DETECT_S, check=True)
     entries = json.loads(done.stdout)
+    # One entry that is no object is an answer not understood: a read that
+    # failed, never a shorter list, which would take a network away at once.
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         raise ValueError("not a list of objects")
     return entries

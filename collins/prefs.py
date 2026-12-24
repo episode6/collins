@@ -1450,18 +1450,12 @@ class PreferencesDialog(Adw.Dialog):
     def _on_networks_apply(self, row: Adw.EntryRow) -> None:
         """Keep what the box holds, once it is asked for and never as it is
         typed: half of a list is a list too, and says something else. One bad
-        entry keeps the stored list as it was."""
+        entry keeps the stored list as it was. The text stays as it was typed:
+        setting it here would offer it to be applied once more."""
         routes = reachroutes.split_routes(row.get_text())
         if routes is None:
             row.add_css_class("error")
-        else:
-            self._set_networks(routes)
-
-    def _set_networks(self, routes: list[str]) -> None:
-        text = reachroutes.join_routes(routes)
-        if text != self._networks_row.get_text():  # (setting it offers it to be applied once more)
-            self._networks_row.set_text(text)
-        if routes != self._state.get_setting("reach_routes"):
+        elif routes != self._state.get_setting("reach_routes"):
             self._state.set_setting("reach_routes", routes)
             # What is lent already follows at once, a connection included.
             reach = getattr(Gio.Application.get_default(), "reach_client", None)
@@ -1472,13 +1466,16 @@ class PreferencesDialog(Adw.Dialog):
     def _on_networks_detect(self, button: Gtk.Button) -> None:
         """Fill the box with the networks this device is on now. They are kept
         by the box's own apply alone, as typed ones are: a list is fixed, while
-        an empty box follows the device. With none found, or none to be read,
-        the box stays as it is, and the button says so."""
+        an empty box follows the device. With none found, or when they could not
+        be read, the box stays as it is, and the button says which."""
         button.set_sensitive(False)
 
         def landed(routes: list[str] | None) -> bool:
             button.set_sensitive(True)
-            button.set_label(_("Detect") if routes else _("None found"))
+            if routes is None:
+                button.set_label(_("Read failed"))
+            else:
+                button.set_label(_("Detect") if routes else _("None found"))
             if routes:
                 # In this order: the row shows its apply button for a change
                 # made while it is being edited, and for no other.
