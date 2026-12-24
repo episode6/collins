@@ -18,6 +18,9 @@ switch once it was sent or cleared:
 - a composer, whose text comes back with it open, on a session still running
   and on one resumed, until it is sent; docked, in its box.
 
+And the keyboard on the way: a search gone to while a session opens keeps it,
+and a session opened from a row's menu has it once the menu is gone.
+
 A real App on a real `collins-service`, a stand-in `claude` (slow to start, or
 failing to, when told) and a stand-in `gh` that posts nothing.
 
@@ -222,6 +225,15 @@ def shown(win) -> list:
     return [tab.session_id for tab in tabs(win)]
 
 
+def inside(widget):
+    """*widget* and every widget in it."""
+    yield widget
+    child = widget.get_first_child()
+    while child is not None:
+        yield from inside(child)
+        child = child.get_next_sibling()
+
+
 def tab_of(win, sid: str):
     page = win._page_for(sid)
     return page.get_child() if page is not None else None
@@ -377,14 +389,23 @@ def steps():
     yield from until(lambda: pty not in store.agent_ptys())
     with open(f"{E2E}/bin/slow", "w", encoding="utf-8"):
         pass
-    win.open_session(store.get_session(A))
-    yield from until(lambda: tab_of(win, A) is not None and tab_of(win, A)._agent_is_running())
-    tab = tab_of(win, A)
-    pty_a = tab.pty_id
-    check("a resumed session's waits for the CLI's box", not tab.composer_open() and not tab.takes_prompt())
-    win.sidebar.search_btn.set_active(True)
-    win.sidebar.search_entry.grab_focus()
-    held = win.get_focus()
+    # A machine slow to draw: nothing at an idle's priority runs until the
+    # user has gone to the search.
+    drawing = [True]
+    GLib.idle_add(lambda: drawing[0], priority=GLib.PRIORITY_DEFAULT_IDLE - 1)
+    try:
+        win.open_session(store.get_session(A))
+        yield from until(lambda: tab_of(win, A) is not None and tab_of(win, A)._agent_is_running())
+        tab = tab_of(win, A)
+        pty_a = tab.pty_id
+        check("a resumed session's waits for the CLI's box", not tab.composer_open() and not tab.takes_prompt())
+        win.sidebar.search_btn.set_active(True)
+        win.sidebar.search_entry.grab_focus()
+        held = win.get_focus()
+    finally:
+        drawing[0] = False
+    yield 200
+    check("...and the search keeps the keyboard it was given", win.get_focus() is held, win.get_focus())
     os.remove(f"{E2E}/bin/slow")
     yield from until(tab.composer_open)
     yield 300
@@ -400,6 +421,20 @@ def steps():
     yield from until(tab._agent_is_running)
     yield 500
     check("...and the composer stays down", not tab.composer_open())
+
+    # Opened from a row's menu, which has the keyboard until it closes.
+    win.sidebar.search_entry.grab_focus()
+    win.sidebar.show_row_menu(win.sidebar._rows[B], 40, 10)
+    yield from until(lambda: win.sidebar._row_menu is not None and win.sidebar._row_menu[0].get_mapped())
+    menu = win.sidebar._row_menu[0]
+    yield from until(lambda: win.get_focus() is not None and win.get_focus().is_ancestor(menu))
+    menu_open = next(w for w in inside(menu)
+                     if type(w).__name__ == "GtkModelButton" and w.get_property("text") == i18n._("Open"))
+    menu_open.activate()
+    yield from until(lambda: tab_of(win, B) is not None and tab_of(win, B)._agent_is_running())
+    yield 500
+    check("a session opened from a row's menu has the keyboard",
+          not menu.get_mapped() and win.get_focus() is tab_of(win, B).terminal, win.get_focus())
 
     # Another client shows the session too, and sends the draft from there.
     for text, up in ((later, False), (later + ", and more", True)):

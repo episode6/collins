@@ -3214,8 +3214,20 @@ class MainWindow(Adw.ApplicationWindow):
         # this tab brings with it reshuffles that order regardless.
         self._sort_tabs()  # appended at the end; slot it in beside its row
         if not background:
-            GLib.idle_add(tab.grab_terminal_focus)
+            self._focus_terminal_soon(tab)
         return page
+
+    @staticmethod
+    def _focus_terminal_soon(tab: TerminalTab) -> None:
+        """Give *tab*'s terminal the keyboard on the next turn of the main
+        loop, before anything the user does next. Never at an idle's own
+        priority: that waits for the drawing to pause, and then takes the
+        keyboard from wherever the user has put it meanwhile (the sidebar's
+        search). A composer raised for a draft then takes it from the terminal
+        (`TerminalTab.open_composer`), so the search never gets it back. A
+        menu or dialog the tab was opened from takes nothing back as it closes
+        (check_single_tab_text.py has a row's menu)."""
+        GLib.idle_add(tab.grab_terminal_focus, priority=GLib.PRIORITY_DEFAULT)
 
     # -- tab wiring ----------------------------------------------------------
 
@@ -5241,7 +5253,7 @@ class MainWindow(Adw.ApplicationWindow):
             # keyboard to the selected tab when it closes (see
             # _on_notify_sheet_toggled).
             if not self._notify_sheet_shown():
-                GLib.idle_add(page.get_child().grab_terminal_focus)
+                self._focus_terminal_soon(page.get_child())
         self._open_tabs_changed()  # which one is selected is part of the record
         self._schedule_make_room()
 
@@ -5590,7 +5602,7 @@ class MainWindow(Adw.ApplicationWindow):
             return
         page = self.tab_view.get_selected_page()
         if page is not None and isinstance(page.get_child(), TerminalTab):
-            GLib.idle_add(page.get_child().grab_terminal_focus, priority=GLib.PRIORITY_DEFAULT)
+            self._focus_terminal_soon(page.get_child())
 
     def _notify_sheet_shown(self) -> bool:
         """Whether the notification history is open over this window's
@@ -5890,7 +5902,7 @@ class MainWindow(Adw.ApplicationWindow):
         if pop_out_editor and isinstance(tab, TerminalTab):
             self._pop_out_editor(tab)
         if isinstance(tab, TerminalTab):
-            GLib.idle_add(tab.grab_terminal_focus)
+            self._focus_terminal_soon(tab)
 
     # -- tab rename / menu ---------------------------------------------------
 
