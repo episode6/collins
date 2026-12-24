@@ -1082,53 +1082,58 @@ def test_a_full_house_drops_its_longest_silent_connection(full):
 
 def test_a_closing_connection_goes_when_none_is_silent(full):
     (one, first), (two, second) = full.command("one"), full.command("two")
-    slow, closing, _data = held(full)
-    closing.close("exit", 0)
+    ending = [held(full) for _ in range(3)]
+    for _peer, closing, _data in ending:
+        closing.close("exit", 0)
     pump(seconds=0.02)
-    assert len(full.server._wires) == 3
+    assert len(full.server._wires) == 5
     full.command("three")  # taken, and served
-    assert len(full.server._wires) == 3
-    got = slow.rest()  # cut short: what had gone out, and no status
+    assert len(full.server._wires) == 5
+    got = ending[0][0].rest()  # the longest closing, cut short: no status
     assert len(got) < 200_000
+    whole = b"".join(payload for kind, payload in records(ending[1][0].rest()) if kind == 1)
+    assert whole == ending[1][2]
     assert full.relay.said("closed") == []  # the streams hear nothing of it
     first.write(b"still")
     second.write(b"here")
     assert one.read(10) == record(1, b"still") and two.read(9) == record(1, b"here")
 
 
-def test_a_full_house_of_streams_refuses_the_newcomer(full):
-    streams = [full.command(f"s{n}") for n in range(3)]
-    asked = len(full.relay.asked)
-    # The answer is there for one that has said nothing, and for one whose
-    # request was written before it was accepted, which is never read.
-    for early in (b"", json.dumps(ASK).encode() + b"\n"):
-        assert full.connect(early=early).rest() == refused("limit")
-    assert len(full.pins) == 3 and len(full.relay.asked) == asked and len(full.server._wires) == 3
-    # One that is asked for and not answered yet is a stream too, and each
-    # goes on carrying its records.
+def test_streams_take_no_room(full):
+    """As many as the bound and more, and a newcomer is served all the same:
+    how many a pty may have is the relay's to say."""
+    streams = [full.command(f"s{n}") for n in range(4)] + [full.dialled()]
+    streams.append(full.command("one more"))
+    assert len(full.server._wires) == 6
     for peer, end in streams:
-        end.write(b"out")
-        assert peer.read(8) == record(1, b"out")
         peer.send(record(0, b"in"))
-    pump(lambda: len(full.relay.said("data")) == 3)
+        end.write(b"out")
+    for n, (peer, _end) in enumerate(streams):
+        assert peer.read(3) == b"out" if n == 4 else peer.read(8) == record(1, b"out")
+    pump(lambda: len(full.relay.said("data")) == 6)
     assert full.relay.said("closed") == []
 
 
-def test_a_stream_not_answered_yet_is_never_dropped_for_room(full):
-    for n in range(3):
-        full.ask(ASK)
-        pump(lambda n=n: len(full.relay.asked) == n + 1)
-    assert full.connect().rest() == refused("limit")
-    assert full.relay.heard == [] and len(full.relay.asked) == 3
-
-
-def test_room_comes_back(full):
-    streams = [full.command(f"s{n}") for n in range(3)]
-    assert full.connect().rest() == refused("limit")
-    peer, end = streams[1]
-    end.close("exit", 0)
-    assert peer.rest() == record(4, b"\0")
-    full.command("again")
+def test_only_the_silent_are_dropped_for_room(full):
+    """Not a forwarder, not a stream, not one that is asked for and not
+    answered yet, however long each has been there."""
+    forwarder = full.ask(FORWARDER)
+    assert forwarder.read(len(OK)) == OK
+    stream, end = full.command("open")
+    full.ask(ASK)
+    pump(lambda: len(full.relay.asked) == 2)
+    silent = [full.connect() for _ in range(3)]
+    pump(seconds=0.02)
+    assert not any(peer.take() or peer.ended for peer in silent)  # room for as many as the bound
+    for peer in silent:
+        full.connect()
+        assert peer.rest() == b""  # each in its turn
+    assert len(full.server._wires) == 6
+    assert full.forwarders == [(PTY, True)] and full.relay.heard == []
+    full.forwarder.set_routes(["10.0.0.0/8"])
+    assert routes_said(forwarder) == {"routes": ["10.0.0.0/8"]}
+    end.write(b"still")
+    assert stream.read(10) == record(1, b"still")
 
 
 # ---- the log ------------------------------------------------------------------

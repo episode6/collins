@@ -36,14 +36,16 @@ is refused as no session's. A kernel that hands out no such pidfd (before
 Linux 6.5) cannot tell one caller from the next holder of its pid, so there
 the service serves no command and never starts this server (`pins_callers`).
 
-**How many**: a connection is held from its accept to its close, at most
-`CONNECTIONS_MAX` at once, since every sandboxed session can open them. A
-new one that finds the house full takes the place of the connection that
-has been silent (its first line not in) the longest, else of the one that
-has been closing the longest; when every one held is a stream, it is
-answered `{"ok":false,"reason":"limit"}` and closed. The oldest goes rather
-than the newest, so that a program opening connections and saying nothing
-keeps nobody out, and a stream is never dropped for room.
+**How many**: at most `CONNECTIONS_MAX` connections are held at once that are
+no session's yet or any more, since every sandboxed session can open them: the
+silent ones, whose first line is not in, and the closing ones. A new one that
+finds that many takes the place of the longest silent, else of the longest
+closing. The oldest goes rather than the newest, so that a program opening
+connections and saying nothing keeps nobody out. A stream, asked for or open,
+and a forwarder's connection are not counted and never dropped for room: the
+relay bounds a pty's streams, and a pty has one forwarder. So nobody is turned
+away here, and the most there can be is `CONNECTIONS_MAX`, and
+`protocol.REACH_STREAMS_MAX` and one for each live agent pty.
 
 **After the answer** `{"ok":true}` a `tcp` connection is the stream's bytes
 and nothing else: a write side shut on one end is the end of that direction
@@ -117,10 +119,9 @@ NO_STATUS = 255
 # reasons are `reach.REFUSALS`.)
 REFUSED_ERROR = "error"
 REFUSED_SESSION = "session"
-REFUSED_LIMIT = "limit"
 
-# How many connections are held at once, over all callers: whose one is, is
-# known only once its line is in.
+# How many silent and closing connections are held at once, over all callers:
+# whose a silent one is, is known only once its line is in.
 CONNECTIONS_MAX = 128
 # How many route lists wait for a forwarder that reads none of them.
 ROUTE_LINES_MAX = 64
@@ -764,9 +765,7 @@ class ReachServer:
         return True
 
     def _welcome(self, connection: Gio.SocketConnection) -> None:
-        if len(self._wires) >= CONNECTIONS_MAX and not self._make_room():
-            self._turn_away(connection)
-            return
+        self._make_room()
         peer = _Peer(*self._peer_of(connection))
         try:
             # Its own descriptor, so that when it closes is decided here alone.
@@ -785,31 +784,17 @@ class ReachServer:
         self._wires[wire] = None
         _Greeting(wire, lambda line, rest: self._heard(wire, peer, line, rest))
 
-    def _make_room(self) -> bool:
-        """Close the connection held longest of the silent ones, else of the
-        closing ones. False when every one held is a stream."""
-        found = next((wire for wire in self._wires if wire.silent), None)
-        if found is None:
-            found = next((wire for wire in self._wires if wire.finishing), None)
-        if found is None:
-            return False
-        log.info("reach socket: %d connections held: one dropped for a new one", len(self._wires))
-        found.lose()
-        return True
-
-    @staticmethod
-    def _turn_away(connection: Gio.SocketConnection) -> None:
-        """Answer that there is no room, if the peer takes it at once, and
-        close: nothing of the connection is held."""
-        log.info("reach socket: every connection held is a stream: %s", REFUSED_LIMIT)
-        sock = connection.get_socket()
-        try:
-            sock.set_blocking(False)
-            sock.send(_line({"ok": False, "reason": REFUSED_LIMIT}), None)
-        except GLib.Error:
-            pass
-        finally:
-            connection.close(None)
+    def _make_room(self) -> None:
+        """Room for a new connection: with `CONNECTIONS_MAX` held that are
+        silent or closing, the longest held of the silent ones is closed, else
+        of the closing ones. (Streams and forwarders are not counted.)"""
+        silent = [wire for wire in self._wires if wire.silent]
+        closing = [wire for wire in self._wires if wire.finishing and not wire.silent]
+        held = len(silent) + len(closing)
+        if held < CONNECTIONS_MAX:
+            return
+        log.info("reach socket: %d silent or closing connections held: one dropped for a new one", held)
+        (silent or closing)[0].lose()
 
     def _pty_of(self, peer: _Peer) -> int | None:
         """The agent pty *peer* acts for, asked once, when its first line is

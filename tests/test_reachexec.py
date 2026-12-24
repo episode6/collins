@@ -494,7 +494,7 @@ def test_the_sentences_are_held_to_the_services_reasons():
     # A TCP connection's: no command is refused with one by this service,
     # and one a client answers all the same is named.
     others = {"policy", "refused", "unreachable"}
-    servers = {reachserver.REFUSED_ERROR, reachserver.REFUSED_SESSION, reachserver.REFUSED_LIMIT}
+    servers = {reachserver.REFUSED_ERROR, reachserver.REFUSED_SESSION}
     assert set(reachexec._REFUSALS) == (reach.REFUSALS | servers) - others
 
 
