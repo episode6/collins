@@ -185,6 +185,8 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 # Ctrl+C — the restart's graceful exit — so the shell gets the terminal back.
 _SHIM = r"""#!/usr/bin/env python3
 import os, sys, tty
+if "--help" in sys.argv:
+    sys.exit(0)
 sys.stdout.write("❯ ")  # the CLI's idle prompt: ❯ + no-break space
 sys.stdout.flush()
 tty.setraw(0)

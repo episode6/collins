@@ -98,7 +98,7 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 # handed did before the service assembled every command itself (PR-3.0
 # item 1).
 with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
-    fh.write('#!/bin/sh\ncase "$1" in agents|-p) exit 0;; esac\nexec sleep 300\n')
+    fh.write('#!/bin/sh\ncase "$1" in agents|-p|--help) exit 0;; esac\nexec sleep 300\n')
 os.chmod(f"{E2E}/bin/claude", 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 # The project ships an icon, so a row can be seen wearing it.

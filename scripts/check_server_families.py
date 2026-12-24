@@ -113,6 +113,8 @@ def run(family: str) -> int:
         fh.write(
             r"""#!/usr/bin/env python3
 import os, sys, tty
+if "--help" in sys.argv:
+    sys.exit(0)
 if sys.argv[1:2] == ["agents"]:
     print("[]")
     sys.exit(0)

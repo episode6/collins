@@ -62,6 +62,8 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 # keys on the no-break space); copied from check_new_chat.py's shim.
 _SHIM = r'''#!/usr/bin/env python3
 import os, re, sys, tty
+if "--help" in sys.argv:
+    sys.exit(0)
 tty.setraw(0)
 PS, PE = b"\x1b[200~", b"\x1b[201~"
 STAND_IN = re.compile(r"\[Pasted text #\d+(?: \+\d+ lines)?\]$")

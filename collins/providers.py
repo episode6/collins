@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """Agent providers: each adapts one AI coding-agent CLI to the app's Session model.
 
@@ -12,6 +12,8 @@ only; the Claude adapter wraps the original discovery logic in sessions.py.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
 import shlex
 import subprocess
@@ -33,6 +35,8 @@ from .sessions import (
 from .sessions import parse_details as _claude_parse_details
 from .titles import is_scratch_project
 from .worktreebase import BASE_REF_SETTINGS
+
+log = logging.getLogger(__name__)
 
 # How Claude Code opens the line it takes a prompt on: a caret and a no-break
 # space (an ordinary space is what its *other* prompts use), followed by the
@@ -383,6 +387,11 @@ class Provider:
         """All transcript files for a cwd. Empty if unsupported."""
         return []
 
+    def transcript_for_id(self, cwd: str, session_id: str) -> Path | None:
+        """The transcript of *session_id* in a cwd's folder, None while the
+        agent has not written one."""
+        return next((p for p in self.transcripts_for_cwd(cwd) if p.stem == session_id), None)
+
     def latest_transcript_for_cwd(self, cwd: str) -> Path | None:
         """Newest transcript for a cwd — used to attach a freshly-started
         session's prompt detection once the agent writes its transcript. None if
@@ -452,21 +461,38 @@ class Provider:
             + self._mcp_config_flag()
         )
 
-    def new_command(self, options=None) -> str | None:
+    def supports_session_id(self) -> bool:
+        """Whether this agent's CLI starts a fresh session under an id its
+        launcher chose (`new_command`'s *session_id*). Base: no."""
+        return False
+
+    def new_command(self, options=None, session_id: str | None = None) -> str | None:
         """Shell command to start a fresh session, optionally with the
         SessionOptions' CLI flags (model / effort / permission-mode / extra
-        dirs / worktree), inside a sandbox when the options say so."""
+        dirs / worktree), inside a sandbox when the options say so.
+        *session_id* is the id the session is to have, for a CLI that takes
+        one (`supports_session_id`)."""
         cli = self.cli_path()
         if cli is None:
             return None
         return (
             self.sandbox_prefix(options)
-            + " ".join([shlex.quote(cli), *self._option_flags(options)])
+            + " ".join(
+                [
+                    shlex.quote(cli),
+                    *self._option_flags(options),
+                    *self._session_id_flags(session_id),
+                ]
+            )
             + self._mcp_config_flag()
         )
 
     def _option_flags(self, options) -> list[str]:
         """Translate SessionOptions into this agent's CLI flags. Base: none."""
+        return []
+
+    def _session_id_flags(self, session_id: str | None) -> list[str]:
+        """The flags that give a fresh session its id. Base: none."""
         return []
 
     def continue_command(self, options=None) -> str | None:
@@ -617,6 +643,38 @@ class Provider:
 
     def parse_details(self, path: Path) -> SessionDetails:
         raise NotImplementedError
+
+
+# What `claude --help` said of `--session-id`, by the binary that was asked:
+# its path and the mtime and size of the file behind it, so the CLI's
+# self-update is asked again (ClaudeProvider.supports_session_id).
+_SESSION_ID_SUPPORT: dict[tuple[str, int, int], bool] = {}
+_HELP_TIMEOUT_S = 2
+
+
+def _help_lists_session_id(cli: str) -> bool:
+    """Whether `cli --help` names the flag; any failure to ask is a no."""
+    try:
+        # stdin is /dev/null as in background_agents: the CLI puts any tty
+        # stdin into raw mode.
+        done = subprocess.run(
+            [cli, "--help"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=_HELP_TIMEOUT_S,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.info("%s --help could not be read (%s): no --session-id", cli, type(exc).__name__)
+        return False
+    if done.returncode != 0:
+        log.info("%s --help exited with %d: no --session-id", cli, done.returncode)
+        return False
+    listed = "--session-id" in done.stdout
+    if not listed:
+        log.info("%s does not list --session-id: sessions are bound by folder", cli)
+    return listed
 
 
 class ClaudeProvider(Provider):
@@ -956,6 +1014,26 @@ class ClaudeProvider(Provider):
             return f" --permission-mode {shlex.quote(options.permission_mode)}"
         return ""
 
+    def supports_session_id(self) -> bool:
+        """Whether the CLI lists `--session-id` in its `--help`: asked once
+        per binary and remembered, since a launch waits for the answer (25 ms
+        on 2.1.357). Not a headless `claude -p` run: it prints the help and
+        exits, starts no session and spends nothing."""
+        cli = self.cli_path()
+        if cli is None:
+            return False
+        try:
+            found = os.stat(cli)
+        except OSError:
+            return False
+        key = (cli, found.st_mtime_ns, found.st_size)
+        if key not in _SESSION_ID_SUPPORT:
+            _SESSION_ID_SUPPORT[key] = _help_lists_session_id(cli)
+        return _SESSION_ID_SUPPORT[key]
+
+    def _session_id_flags(self, session_id: str | None) -> list[str]:
+        return ["--session-id", shlex.quote(session_id)] if session_id else []
+
     def _option_flags(self, options) -> list[str]:
         if not options:
             return []
@@ -1010,12 +1088,21 @@ class ClaudeProvider(Provider):
             argv += ["--resume", session_id]
         return argv
 
+    def _project_dir(self, cwd: str) -> Path:
+        # Claude encodes the cwd into the project dir by replacing every
+        # non-alphanumeric char with '-' (e.g. /a/b_c -> -a-b-c).
+        return self.projects_dir / re.sub(r"[^A-Za-z0-9]", "-", cwd)
+
+    def transcript_for_id(self, cwd: str, session_id: str) -> Path | None:
+        if not cwd or not _UUID_RE.match(session_id):
+            return None
+        path = self._project_dir(cwd) / f"{session_id}.jsonl"
+        return path if path.is_file() else None
+
     def transcripts_for_cwd(self, cwd: str) -> list[Path]:
         if not cwd:
             return []
-        # Claude encodes the cwd into the project dir by replacing every
-        # non-alphanumeric char with '-' (e.g. /a/b_c -> -a-b-c).
-        directory = self.projects_dir / re.sub(r"[^A-Za-z0-9]", "-", cwd)
+        directory = self._project_dir(cwd)
         if not directory.is_dir():
             return []
         return [p for p in directory.glob("*.jsonl") if _UUID_RE.match(p.stem)]

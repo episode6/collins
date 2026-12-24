@@ -1344,6 +1344,12 @@ class ServiceCore:
         if center.rekey_session(old, session_id) and flag and self.store is not None:
             self.store.set_unread(session_id, True)
 
+    def session_minted(self, record: hosting.SessionRecord, session_id: str | None) -> None:
+        """A fresh session's command carries an id of this service's choosing
+        (`Session.minted_id`; None: typed again without one). No client is
+        told: the session has no id until its transcript exists."""
+        log.info("session %s: launched with id %s", record.handle, session_id or "of the CLI's own")
+
     def session_resolved(self, record: hosting.SessionRecord, session_id: str) -> None:
         """The resolver bound a session: its pty's row names it, its box is
         settled and recorded (what MainWindow._settle_sandbox_box did), its

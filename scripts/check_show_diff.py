@@ -73,6 +73,8 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 # written to it.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys, time
+if "--help" in sys.argv:
+    sys.exit(0)
 
 RPC = "@RPC@"
 sys.stdout.write("❯ ")

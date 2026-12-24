@@ -62,8 +62,13 @@ the handoff: the fake prints that it got it and leaves. A clean exit writes
 nothing to the transcript; ``--save-on-exit`` makes it save its state on
 the way out, as the CLI does.
 
+A new session is filed under the id ``--session-id`` names, or one the fake
+makes up. With the prompt that writes the transcript's first record the fake
+reports the name it gave the file, as ``transcript <id>`` (a report nobody
+draws, above), so that the kit can hold a server's binding to it.
+
 Other invocations the CLI's users make and a server may too: ``--version``,
-``agents --json`` (an empty list), ``-p PROMPT`` (one line, exit 0).
+``--help``, ``agents --json`` (an empty list), ``-p PROMPT`` (one line, exit 0).
 """
 
 from __future__ import annotations
@@ -102,6 +107,20 @@ SPINNER = ("✢", "✶", "✻", "✽")  # ✢ ✶ ✻ ✽
 DEFAULT_MODEL = "claude-fake-5"
 DEFAULT_EFFORT = "high"
 DEFAULT_PERMISSION = "default"
+HELP = """Usage: claude [options] [command] [prompt]
+
+Options:
+  -c, --continue                 continue the directory's latest session
+  --effort <level>               the session's effort level
+  --fork-session                 with --resume, continue as a new session
+  --mcp-config <file>            MCP servers to start
+  --model <model>                the session's model
+  --permission-mode <mode>       the session's permission mode
+  -p, --print                    a headless run
+  --resume <id>                  resume a session
+  --session-id <uuid>            the id a new session is filed under
+  -v, --version                  the version
+  -w, --worktree [name]          a new session in a fresh worktree"""
 VERSION = "0.0.0 (fake-claude, the Collins conformance kit)"
 TURN_S = 3.0
 IDLE_REPAINTS_S = (5.0, 7.0, 9.0)  # after a turn's end, as the CLI repaints an idle screen
@@ -535,7 +554,7 @@ class Fake:
                     return Transcript(self.cwd, files[-1][: -len(".jsonl")])
             except OSError:
                 pass
-        return Transcript(self.cwd, str(uuid.uuid4()))
+        return Transcript(self.cwd, args.get("session_id") or str(uuid.uuid4()))
 
     # -- terminal plumbing --------------------------------------------------------
 
@@ -656,7 +675,10 @@ class Fake:
         self.turn_text = text
         self.in_turn = True
         self.repaints.clear()
+        new_file = not self.transcript.started
         self.transcript.user(text, self.permission_mode)
+        if new_file:
+            report(f"transcript {self.transcript.session_id}")
         self.box.clear()
         self.hint = RESTING_HINT
         self.draw_box()
@@ -1261,7 +1283,7 @@ def parse_args(argv: list[str]) -> dict:
     while index < len(argv):
         arg = argv[index]
         if arg in ("--model", "--effort", "--permission-mode", "--resume", "--mcp-config", "--tools",
-                   "--worktree",
+                   "--worktree", "--session-id",
                    "--add-dir", "--settings", "--append-system-prompt", "-p", "--print"):  # fmt: skip
             key = arg.lstrip("-").replace("-", "_")
             if key == "p":
@@ -1278,6 +1300,8 @@ def parse_args(argv: list[str]) -> dict:
             args["worktree"] = ""
         elif arg == "--version" or arg == "-v":
             args["version"] = True
+        elif arg == "--help" or arg == "-h":
+            args["help"] = True
         elif arg == "--probe":
             args["probe"] = True
         elif arg == "--save-on-exit":
@@ -1294,6 +1318,9 @@ def main(argv: list[str]) -> int:
     args = parse_args(argv)
     if args.get("version"):
         print(VERSION)
+        return 0
+    if args.get("help"):
+        print(HELP)
         return 0
     if args["positional"][:1] == ["agents"]:
         print("[]")

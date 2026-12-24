@@ -95,6 +95,8 @@ if not SECOND:
         fh.write(
             "#!/usr/bin/env python3\n"
             "import sys, time\n"
+            "if '--help' in sys.argv:\n"
+            "    sys.exit(0)\n"
             f"log = {LOG!r}\n"
             "with open(log, 'a') as fh:\n"
             "    fh.write(' '.join(sys.argv[1:]) + '\\n')\n"

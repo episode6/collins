@@ -71,6 +71,8 @@ with open(SHIM, "w", encoding="utf-8") as fh:
     fh.write(
         "#!/usr/bin/env python3\n"
         "import sys, time\n"
+        "if '--help' in sys.argv:\n"
+        "    sys.exit(0)\n"
         f"log, svg = {LOG!r}, {SVG!r}\n"
         "with open(log, 'a') as fh:\n"
         "    fh.write(' '.join(sys.argv[1:]) + '\\n')\n"

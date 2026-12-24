@@ -77,6 +77,9 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 # "busy" raises the progress hint, "idle" clears it, "exit" leaves.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, sys, time, uuid
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
 
 argv = sys.argv[1:]
 if argv[:1] == ["agents"]:
@@ -86,6 +89,8 @@ cwd = os.getcwd()
 folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum() else "-" for c in cwd))
 os.makedirs(folder, exist_ok=True)
 sid = argv[argv.index("--resume") + 1] if "--resume" in argv else str(uuid.uuid4())
+if "--session-id" in argv:
+    sid = argv[argv.index("--session-id") + 1]
 now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
 transcript = os.path.join(folder, sid + ".jsonl")
 if os.path.exists("@NO_ID@"):  # a thread whose first prompt was never sent

@@ -13,7 +13,8 @@ false while the box holds text; a prompt that lands; `busy` within 3 s of
 it and down within 10 s of the turn's end; one `finished` per turn, also
 through the idle repaints that follow; `unread` on the row; `model`,
 `effort` and `permission_mode` off the transcript; the id bound within
-10 s of the first record; the one-series property on a second attach; a
+10 s of the first record, and with two new sessions in one directory never to
+one file nor to an older one; the one-series property on a second attach; a
 `switch` reflected within a turn; the two roads a fall of `busy` takes
 (a quiet under a second ends nothing; the agent's clear ends the turn
 while output flows, and the rise after it is no failure); `busy` down
@@ -697,6 +698,64 @@ def check_die(run: Run, notes: list[str]) -> None:
     run.died = s
 
 
+def reported_transcript(s: Session, start: int) -> str:
+    """The id the fake says it filed its session under, once it has."""
+    for match in REPORT.finditer(s.output_since(start)):
+        word, _, session_id = match.group(1).decode("utf-8", "replace").partition(" ")
+        if word == "transcript":
+            return session_id
+    return ""
+
+
+def check_two_new_sessions(run: Run, notes: list[str]) -> None:
+    """Two new sessions in one directory, the second prompted first: each is
+    bound within 10 s of its file's first record, the two to different files
+    and neither to one that was there before them. Which of the two files a
+    session is bound to is held to no property (a server that finds the file
+    by its directory may cross them), so it is a note."""
+    client = run.client("conformance-two-new")
+    client.subscribe()
+    client.send_event("theme", term=TERM)
+    sessions: list[Session] = []
+    try:
+        for _ in range(2):
+            sessions.append(spawn_session(run, client, notes))
+        for s in sessions:
+            if not client.wait_until(
+                lambda s=s: s.facts().get("takes_prompt") is True, run.options.spawn_budget + 10
+            ):
+                raise CheckFailed("the fake's box never came up")
+        first, second = sessions
+        wrote: dict[int, str] = {}
+        for s, text in ((second, "the second session"), (first, "the first session")):
+            start_out = client.output_len(s.pty)
+            reply = s.prompt(text)
+            if not reply.ok:
+                raise CheckFailed(f"prompt: {reply.describe()}")
+            if not client.wait_until(lambda s=s, at=start_out: reported_transcript(s, at), 5.0):
+                raise CheckFailed("the fake never reported the transcript it wrote")
+            wrote[s.pty] = reported_transcript(s, start_out)
+        if not client.wait_until(
+            lambda: all(isinstance(s.facts().get("session"), str) for s in sessions), 10.0
+        ):
+            raise CheckFailed(
+                "not bound within 10 s of the files' first records: the sessions say "
+                f"{[s.facts().get('session') for s in sessions]}, the files are {list(wrote.values())}"
+            )
+        ids = [s.facts()["session"] for s in sessions]
+        if ids[0] == ids[1]:
+            raise CheckFailed(f"two live sessions are bound to one transcript, {ids[0]}")
+        older = [sid for sid in ids if sid not in wrote.values()]
+        if older:
+            raise CheckFailed(f"bound to {older}, but the two sessions wrote {list(wrote.values())}")
+        own = ids == [wrote[s.pty] for s in sessions]
+        notes.append(f"each is bound to the file {'its own' if own else 'the other'} CLI wrote")
+    finally:
+        for s in sessions:
+            client.call("close", pty=s.pty, mode="kill")
+        client.close()
+
+
 def check_shell_alone(run: Run, notes: list[str]) -> None:
     """The shell the agent left behind, made to draw the box's own mark and
     no-break space, is not the agent: `takes_prompt` is false by the
@@ -910,5 +969,6 @@ def run_sessions(run: Run) -> None:
         pass
     r.run("the agent leaving mid-turn ends busy within 10 s", check_die, run)
     r.run("a shell left behind, drawing the box's mark, is not the agent", check_shell_alone, run)
+    r.run("two new sessions in one directory: two files, neither an older one", check_two_new_sessions, run)
     r.run("close {background} hands the session off", check_background_handoff, run)
     r.run("the recorded Claude Code streams (--replay)", check_replay, run)

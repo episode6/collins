@@ -72,6 +72,9 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 # reads as the session id — and then holds the terminal open like a real CLI.
 _SHIM = r'''#!/usr/bin/env python3
 import os, re, sys, time, uuid, pathlib
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
 sys.stdout.write("❯ ")  # ❯ + no-break space; cursor parks right after
 sys.stdout.flush()
 buf = b""
@@ -91,6 +94,8 @@ enc = re.sub(r"[^A-Za-z0-9]", "-", cwd)
 proj = pathlib.Path(os.environ["COLLINS_PROJECTS_DIR"]) / enc
 proj.mkdir(parents=True, exist_ok=True)
 sid = str(uuid.uuid4())
+if "--session-id" in sys.argv:
+    sid = sys.argv[sys.argv.index("--session-id") + 1]
 (proj / (sid + ".jsonl")).write_text('{"type":"summary","cwd":"%s"}\n' % cwd)
 sys.stdout.write("\nworking\n")
 sys.stdout.flush()

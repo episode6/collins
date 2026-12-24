@@ -74,7 +74,7 @@ os.makedirs(f"{E2E}/config/collins", exist_ok=True)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     fh.write('{"settings": {"welcome_seen": true, "gh_welcome_dismissed": true}}')
 with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
-    fh.write("#!/bin/sh\nexec sleep 60\n")
+    fh.write('#!/bin/sh\n[ "$1" = --help ] && exit 0\nexec sleep 60\n')
 os.chmod(f"{E2E}/bin/claude", 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 

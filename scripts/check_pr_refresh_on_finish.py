@@ -93,6 +93,8 @@ with open(SHIM, "w", encoding="utf-8") as fh:
     fh.write(
         "#!/usr/bin/env python3\n"
         "import sys, time\n"
+        "if '--help' in sys.argv:\n"
+        "    sys.exit(0)\n"
         'sys.stdout.write("❯  ")\n'
         "sys.stdout.flush()\n"
         "while True:\n"

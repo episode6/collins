@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -250,6 +250,11 @@ downloads of each version, see the
   folder could be taken the same way. A session is now bound only once
   something has been sent to it, from Collins or through Claude Code's
   Remote Control.
+
+- **A new session can no longer take another session's conversation when two
+  start in one folder.** Each is started with an ID of its own and takes only
+  the conversation of that name. (A Claude Code too old for `--session-id`
+  works as before.)
 
 - **A new session first prompted from a phone is not ended as unused.**
   Switching to another session in the moment before one prompted through

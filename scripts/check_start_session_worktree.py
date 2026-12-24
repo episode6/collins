@@ -64,6 +64,9 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 
 _SHIM = r'''#!/usr/bin/env python3
 import os, re, sys, time, tty, uuid, pathlib
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
 LOG, REFUSES, SLOWLY = @LOG@, @REFUSES@, @SLOWLY@
 start = os.getcwd()
 with open(LOG, "a", encoding="utf-8") as fh:
@@ -93,7 +96,10 @@ while b"\x1b[201~" not in buf:
 cwd = os.getcwd()
 proj = pathlib.Path(os.environ["COLLINS_PROJECTS_DIR"]) / re.sub(r"[^A-Za-z0-9]", "-", cwd)
 proj.mkdir(parents=True, exist_ok=True)
-(proj / (str(uuid.uuid4()) + ".jsonl")).write_text('{"type":"summary","cwd":"' + cwd + '"}\n')
+sid = str(uuid.uuid4())
+if "--session-id" in sys.argv:
+    sid = sys.argv[sys.argv.index("--session-id") + 1]
+(proj / (sid + ".jsonl")).write_text('{"type":"summary","cwd":"' + cwd + '"}\n')
 sys.stdout.write("\r\nworking\r\n")
 sys.stdout.flush()
 while True:

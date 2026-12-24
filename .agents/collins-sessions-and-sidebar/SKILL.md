@@ -698,10 +698,13 @@ dialog opens no folder and runs no `which` of this device's).
 
 ## Footguns
 
-- Two unresolved fresh tabs in one cwd that were both sent something race for
-  the same new transcript (one sent nothing claims none);
-  serialize spawn→inject→resolve per project root (the `start_session` tool
-  does, on the service: `startsession.SessionStarter._chains`).
+- A fresh session is launched with an id Collins minted (`claude
+  --session-id`) and binds the transcript of that name alone, so two in one cwd
+  don't race. With a CLI without the flag, a `--continue`, a sandboxed fork or an
+  adopted session the folder decides: two unresolved tabs in one cwd that were
+  both sent something race for the same new transcript (one sent nothing claims
+  none); serialize spawn→inject→resolve per project root (the `start_session`
+  tool does, on the service: `startsession.SessionStarter._chains`).
 - A `claude -w` refusal ("Error creating worktree:") is fatal and silent to
   everything downstream; the tab watches the screen and retypes without `-w`.
 - The CLI picks a `-w` worktree's base itself (`worktree.baseRef`), and its

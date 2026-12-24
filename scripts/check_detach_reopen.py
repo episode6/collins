@@ -69,11 +69,16 @@ with open(STATE_FILE, "w", encoding="utf-8") as fh:
 # and a line editor that echoes what it is typed.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, sys, time, tty, uuid
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
 projects = os.environ["COLLINS_PROJECTS_DIR"]
 cwd = os.getcwd()
 encoded = "".join(c if c.isalnum() else "-" for c in cwd)
 os.makedirs(os.path.join(projects, encoded), exist_ok=True)
 sid = str(uuid.uuid4())
+if "--session-id" in sys.argv:
+    sid = sys.argv[sys.argv.index("--session-id") + 1]
 now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
 with open(os.path.join(projects, encoded, sid + ".jsonl"), "w") as fh:
     fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,

@@ -130,6 +130,20 @@ class TranscriptPathTests(unittest.TestCase):
         self.assertEqual(fake.encode_dir("/home/me/src/app"), "-home-me-src-app")
         self.assertEqual(fake.encode_dir("/a.b/c_d"), "-a-b-c-d")
 
+    def test_a_new_session_is_filed_under_the_id_it_was_launched_with(self):
+        f = fake.Fake.__new__(fake.Fake)
+        f.cwd = "/home/me/src/app"
+        wanted = "0f0e8d1c-1111-4222-8333-123456789abc"
+        f.args = fake.parse_args(["--session-id", wanted, "--mcp-config", "/run/mcp.json"])
+        self.assertEqual(f.args["positional"], [])
+        self.assertEqual(f._open_transcript().session_id, wanted)
+        f.args = fake.parse_args(["--mcp-config", "/run/mcp.json"])
+        self.assertNotEqual(f._open_transcript().session_id, wanted)
+
+    def test_the_help_names_the_session_id_flag(self):
+        self.assertTrue(fake.parse_args(["--help"]).get("help"))
+        self.assertIn("--session-id <uuid>", fake.HELP)
+
 
 if __name__ == "__main__":
     unittest.main()

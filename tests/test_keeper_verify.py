@@ -171,6 +171,7 @@ def _resolver(directory: Path, held: set[str], since: float):
     s = Session.__new__(Session)
     s.provider, s.host, s.scheduler = _Provider(directory), _Host(held), _Scheduler()
     s.session_id = None
+    s.minted_id = None
     s.fork_resolve = False
     s.continue_recent = False
     s.resolver_cwd = None
