@@ -208,6 +208,12 @@ downloads of each version, see the
   away now, and with *Open new pull requests automatically* on, the PR's
   page opens the first time you open the session.
 
+- **A pull request that joins during a refresh is kept.** The refresh of
+  every session's pull requests (at launch, and the sidebar's refresh
+  button) wrote the lists it had started from over the current ones. A PR a
+  session picked up meanwhile left the sidebar row, or was taken for new a
+  second time and opened its page again.
+
 - **A closed panel or editor stays closed.** With a session's last panel page
   closed, or its editor's files closed and the editor hidden, the old
   arrangement could stay saved and be back each time you opened the session.

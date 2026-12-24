@@ -41,6 +41,23 @@ from .prstatus import PullRequest
 from .state import AppState
 
 
+def merge_refreshed(
+    records: list, asked: list[PullRequest], prs: list[PullRequest]
+) -> list[PullRequest]:
+    """The saved *records* as they are now, with what a fetch found laid over.
+
+    A fetch takes seconds and answers for the list it was *asked* about. What
+    joined the session meanwhile stays, what left it (a forgotten session)
+    stays gone, and what the fetch itself discovered goes last."""
+    fetched = {pr.url: pr for pr in prs}
+    had = {pr.url for pr in asked}
+    saved = prstatus.from_records(records)
+    have = {pr.url for pr in saved}
+    return [fetched.get(pr.url, pr) for pr in saved] + [
+        pr for pr in prs if pr.url not in had and pr.url not in have
+    ]
+
+
 class PrStore(GObject.Object):
     """The app-wide hub for pull request state. One per SessionStore."""
 
@@ -133,6 +150,12 @@ class PrStore(GObject.Object):
     def set_prs(self, session_id: str, prs: list[PullRequest]) -> None:
         """`set_records`, from PullRequests (status is persisted with them)."""
         self.set_records(session_id, prstatus.to_records(prs))
+
+    def refresh(self, session_id: str, asked: list[PullRequest], prs: list[PullRequest]) -> None:
+        """Land a fetch that was started from *asked* and came back as *prs*
+        (`merge_refreshed`): never a wholesale write, since the list can have
+        moved while `gh` ran."""
+        self.set_prs(session_id, merge_refreshed(self.records(session_id), asked, prs))
 
     def attach(self, session_id: str, prs: list[PullRequest]) -> None:
         """Append the PRs of *prs* the session doesn't already have.

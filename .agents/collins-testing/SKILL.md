@@ -370,7 +370,9 @@ check; `stop_service(proc)` followed by `start_service()` on the same app
 id is a service restart under the check's sessions
 (`check_service_restart.py`, `check_service_restart_tabs.py`), and `keeper_pid()` says who holds them. A
 check that wants the keeperless stop sets `COLLINS_KEEPER=none` before
-`start_service()`. A watchdog that leaves through `os._exit` still calls
+`start_service()`. `_stop_keepers` reaps the keeper as it waits: the check's own
+child stays in `/proc` as a zombie until then, which cost every check the whole
+10 s of the wait. A watchdog that leaves through `os._exit` still calls
 `e2e_service._stop_all()` first, as `check_service_restart.py` does.
 
 **A patch over a service-side module does not reach the service.** What a
@@ -459,6 +461,12 @@ store's 2 s debounce, so Send to row is about 2.6 s or about 4.4 s
 (`check_new_chat.py`'s `once` waits for the row). The keyboard moves into a new
 tab after its first layout, 0.1 s idle and 2 s on a crowded machine, so a
 check that asserts the focus waits for it too.
+
+**Measure a flake under Xvfb, pinned.** Behind the headless GNOME Shell
+`check_tabless_prs.py` passed 19 of 19 at a load average of up to 90; under Xvfb
+with no `XDG_RUNTIME_DIR` (CI's shape), `taskset` to four cores with two busy
+loops on each, it failed 5 of 26. Run before and after at the same time on
+different cores, and hold the race open in the check for the proof.
 
 **The first layout is not the layout.** A `GtkSource.View` gets its height a
 beat after its first allocation, so for a moment every hunk of a diff is its

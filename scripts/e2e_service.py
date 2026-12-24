@@ -157,6 +157,8 @@ def _stop_keepers() -> None:
             continue
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and os.path.exists(f"/proc/{pid}"):
+            for proc in _keepers:
+                proc.poll()  # reaped: one that has exited is a zombie, in /proc, until then
             time.sleep(0.05)
         if os.path.exists(f"/proc/{pid}"):
             try:

@@ -44,6 +44,7 @@ from .api import protocol
 from .api.protocol import RequestRefused
 from .i18n import N_, _, translate
 from .prstatus import PullRequest
+from .prstore import merge_refreshed
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +139,10 @@ class RemotePrStore(GObject.Object):
 
     def set_prs(self, session_id: str, prs: list[PullRequest]) -> None:
         self.set_records(session_id, prstatus.to_records(prs))
+
+    def refresh(self, session_id: str, asked: list[PullRequest], prs: list[PullRequest]) -> None:
+        """`PrStore.refresh`: a fetch's answer laid over the list as it is now."""
+        self.set_prs(session_id, merge_refreshed(self.records(session_id), asked, prs))
 
     def attach(self, session_id: str, prs: list[PullRequest]) -> None:
         saved = prstatus.from_records(self.records(session_id))

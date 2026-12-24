@@ -248,3 +248,31 @@ def test_invalidate_is_not_news(store, heard):
     prstatus.absorb(URL, REPLY)
     prstatus.invalidate(URL)
     assert heard == [("status", URL)]
+
+
+# -- a fetch that lands after the list has moved ------------------------------
+
+
+def _pr(number, title=None):
+    return prstatus.PullRequest(number=number, url=f"https://github.com/o/r/pull/{number}", title=title)
+
+
+def test_a_refresh_keeps_what_joined_while_it_ran(store, attached):
+    asked = [_pr(1)]
+    store.set_prs(SESSION, asked)
+    store.set_prs(SESSION, [_pr(1), _pr(2)])
+    attached.clear()
+    store.refresh(SESSION, asked, [_pr(1, "One")])
+    assert [(pr.number, pr.title) for pr in store.prs(SESSION)] == [(1, "One"), (2, None)]
+    store.set_prs(SESSION, [_pr(1, "One"), _pr(2)])  # the session's next read
+    assert attached == []
+
+
+def test_a_refresh_adds_what_it_found_and_brings_nothing_back(store, attached):
+    asked = [_pr(1)]
+    store.set_prs(SESSION, asked)
+    store.refresh(SESSION, asked, [_pr(1), _pr(3)])
+    assert [pr.number for pr in store.prs(SESSION)] == [1, 3]
+    store.set_prs(SESSION, [])  # forgotten during the next one
+    store.refresh(SESSION, [_pr(1), _pr(3)], [_pr(1, "One"), _pr(3, "Three")])
+    assert store.prs(SESSION) == []
