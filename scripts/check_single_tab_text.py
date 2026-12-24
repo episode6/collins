@@ -108,7 +108,8 @@ while True:
         break
     with open(os.path.join(here, "typed"), "ab") as fh:
         fh.write(chunk)
-    os.write(1, chunk.replace(b"\r", b"\r\n"))
+    # As the CLI does: a sent line leaves an empty box, a Backspace erases.
+    os.write(1, chunk.replace(b"\x7f", b"\b \b").replace(b"\r", "\r\n\u276f\u00a0".encode()))
     if b"\r" in chunk and sid is None:
         sid = str(uuid.uuid4())
         if "--session-id" in sys.argv:
@@ -355,10 +356,23 @@ def steps():
     yield 200
     check("...and with the keyboard", win.get_focus() is tab._composer._view, win.get_focus())
     check("...the service keeping its copy", saved() == "half a prompt", saved())
+    tab.close_composer()
+    yield from until(lambda: saved() == "" and "half a prompt" in typed())
+    check("closed, it goes back to the CLI's box and the copy goes",
+          saved() == "" and "half a prompt" in typed(), saved())
+    yield from go(B)
+    yield from go(A)
+    tab = tab_of(win, A)
+    yield from until(tab._agent_is_running)
+    yield 500
+    check("...and the composer stays down on the next return", not tab.composer_open())
 
-    # The session ends with the draft unsent, and is resumed on a slow CLI.
+    # The session ends with a draft unsent, and is resumed on a slow CLI.
     pty = tab.pty_id
     yield from go(B)
+    later = "a prompt for later"
+    win.state.set_session_draft(A, later)
+    win.state.flush_drafts(A)
     apilink.current().call({"t": "close", "pty": pty, "mode": "kill"})
     yield from until(lambda: pty not in store.agent_ptys())
     with open(f"{E2E}/bin/slow", "w", encoding="utf-8"):
@@ -375,18 +389,38 @@ def steps():
     yield from until(tab.composer_open)
     yield 300
     check("...then opens, with its text",
-          tab.composer_open() and tab._composer.peek_text() == "half a prompt")
+          tab.composer_open() and tab._composer.peek_text() == later)
     check("...and leaves the keyboard where the user put it", win.get_focus() is held, win.get_focus())
     tab._on_composer_send(None, tab._composer.peek_text())
-    yield from until(lambda: "half a prompt" in typed() and saved() == "")
-    check("sent, the draft is spent", "half a prompt" in typed() and saved() == "", saved())
+    yield from until(lambda: later in typed() and saved() == "")
+    check("sent, the draft is spent", later in typed() and saved() == "", saved())
     yield from go(B)
     yield from go(A)
     tab = tab_of(win, A)
     yield from until(tab._agent_is_running)
     yield 500
     check("...and the composer stays down", not tab.composer_open())
+
+    # Another client shows the session too, and sends the draft from there.
+    for text, up in ((later, False), (later + ", and more", True)):
+        yield from go(B)
+        win.state.set_session_draft(A, later)
+        win.state.flush_drafts(A)
+        yield from until(lambda: saved() == later)
+        yield from go(A)
+        tab = tab_of(win, A)
+        yield from until(tab.composer_open)
+        tab._composer.set_text(text)
+        apilink.current().call({"t": "state.set", "key": "session_drafts", "entry": A, "value": None})
+        yield from until(lambda: tab._filed_draft == "")
+        yield 100
+        check("written in since, a draft spent elsewhere keeps its text" if up
+              else "a draft spent elsewhere leaves the composer here",
+              tab.composer_open() is up and tab._composer.peek_text() == (text if up else ""),
+              (tab.composer_open(), tab._composer.peek_text()))
+    tab._composer.set_text("")
     yield from go(B)
+    check("...and an emptied one saves nothing", saved() == "", saved())
 
     # -- a docked composer, of a session with an id --
     yield from go(A)

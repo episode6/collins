@@ -203,6 +203,7 @@ def test_the_exit_blanks_the_reads(mirror):
         ({"agent_running": True}, False),  # still starting, or a dialog in the box's place
         ({"agent_running": True, "entered": {"text": "[Pasted text #1]"}, "foreign_paste": True}, False),
         ({"agent_running": False, "takes_prompt": True}, False),
+        ({"agent_running": False, "entered": {"text": "half", "rows_below": 0}}, False),
     ],
 )
 def test_a_composer_is_raised_unasked_only_over_a_drawn_box(mirror, fields, takes):

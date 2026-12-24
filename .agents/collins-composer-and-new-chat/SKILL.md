@@ -153,8 +153,11 @@ draft, at the first `session` event where `ClientSession.takes_composer` says th
 CLI's box is drawn, taking the keyboard only from the agent terminal), a docked one,
 rebuilt empty by the layout, takes it at once (`_seed_docked_composer`, called
 by whichever of the two restores runs second). The saved copy outlives the open
-(`_draft_filed`) until the text is sent or pasted back (`_spend_draft`), so a
-window that dies loses only what was typed since. A tab with no id, or a fork,
+(`_filed_draft`) until the text is sent or pasted back (`_spend_draft`), so a
+window that dies loses only the edits made since (a deletion too: the adopted
+text comes back). Two clients can so hold one draft: when the saved copy goes by
+the other's hand, `draft_spent_elsewhere` empties a composer still holding it
+word for word. A tab with no id, or a fork,
 has nowhere to file a draft, so a switch leaves it open
 (`TerminalTab.unsent_text`). The key
 grammar (`enter_action`: Enter sends unless `composer_enter_sends` is off,

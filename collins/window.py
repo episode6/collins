@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -6303,11 +6303,16 @@ class MainWindow(Adw.ApplicationWindow):
         if title:
             self.rename_session_tab(session_id, title)
 
-    def _on_state_name_changed(self, key: str, entry: str | None, _reverted: bool) -> None:
+    def _on_state_name_changed(self, key: str, entry: str | None, reverted: bool) -> None:
         if key == "new_chat_drafts":
             # One this window didn't write: a prompt the service could not
             # send, another client's screen.
             self.sidebar.sync_drafts()
+            return
+        if key == "session_drafts" and entry and not reverted:
+            page = self._page_for(entry)
+            if page is not None and not self.state.get_session_draft(entry):
+                page.get_child().draft_spent_elsewhere()
             return
         if key != "names" or not entry:
             return

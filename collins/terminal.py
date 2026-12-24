@@ -2009,9 +2009,9 @@ class TerminalTab(Gtk.Box):
         # (see _stash_draft), and saved against the session by the window,
         # so it outlives the tab and the app too.
         self._composer_stash = ""
-        # Whether the draft now in the composer still has its saved copy: it
-        # keeps it until it is spent (see _spend_draft).
-        self._draft_filed = False
+        # The saved draft the composer was seeded with, while its saved copy
+        # stands: until it is spent (see _spend_draft).
+        self._filed_draft = ""
         # A saved draft came with the session and its composer has yet to be
         # raised for it (see _reopen_for_draft).
         self._draft_reopen_owed = False
@@ -5269,9 +5269,9 @@ class TerminalTab(Gtk.Box):
         until one arrives (see `restore_composer_draft`).
         """
         stashed = composerkeys.stashable_draft(text)
-        if stashed == self._composer_stash and not self._draft_filed:
+        if stashed == self._composer_stash and not self._filed_draft:
             return
-        self._draft_filed = False
+        self._filed_draft = ""
         self._composer_stash = stashed
         self.emit("draft-changed", stashed)
 
@@ -5287,7 +5287,8 @@ class TerminalTab(Gtk.Box):
         The copy saved for the session stays until the draft is spent
         (`_spend_draft`) or saved over: a composer opens by itself for a
         draft, and looking at a session must not leave its text in this
-        window alone.
+        window alone. It is the draft as it was adopted: a window that dies
+        takes the edits made since with it, a deletion included.
         """
         draft = composerkeys.draft_to_restore(
             self._composer_stash, composer.peek_text()
@@ -5295,15 +5296,33 @@ class TerminalTab(Gtk.Box):
         if not draft:
             return
         self._composer_stash = ""
-        self._draft_filed = True
+        self._filed_draft = draft
         composer.set_text(draft)
 
     def _spend_draft(self) -> None:
         """The composer's text was sent, or is back in the CLI's own box:
         the copy saved for the session goes."""
-        if self._draft_filed:
-            self._draft_filed = False
+        if self._filed_draft:
+            self._filed_draft = ""
             self.emit("draft-changed", "")
+
+    def draft_spent_elsewhere(self) -> None:
+        """The session's saved draft went, and not by this tab: another
+        client showing the session sent it, or put it in the CLI's box. What
+        waits here goes too, and a composer still holding it word for word
+        empties and lowers, or this tab would save the sent text again. One
+        written in since keeps its text."""
+        self._composer_stash = ""
+        self._draft_reopen_owed = False
+        filed, self._filed_draft = self._filed_draft, ""
+        if not filed or self._composer is None or self._composer.peek_text() != filed:
+            return
+        self._composer.set_text("")
+        if self._composer_page is None:
+            had_focus = self._composer.has_focus_within()
+            self._composer_revealer.set_reveal_child(False)
+            if had_focus:
+                self.grab_terminal_focus()
 
     def restore_composer_draft(self, draft: str) -> None:
         """Adopt the draft a previous run saved for this session.
@@ -5321,7 +5340,7 @@ class TerminalTab(Gtk.Box):
         """
         if self._composer_stash:
             self.emit("draft-changed", self._composer_stash)
-        elif not self._draft_filed:
+        elif not self._filed_draft:
             self._composer_stash = composerkeys.stashable_draft(draft)
             self._draft_reopen_owed = bool(self._composer_stash)
         self._seed_docked_composer()
@@ -5332,11 +5351,11 @@ class TerminalTab(Gtk.Box):
 
         Once per adopted draft, as soon as the CLI's box is on screen: at
         once on a running session, when the CLI is up on a resumed one
-        (asked at every `session` event until then). A docked composer has
-        taken the draft already, and one the user opened first has too."""
+        (asked at every `session` event until then). A docked composer is
+        on screen by itself, and one the user opened first has the draft."""
         if not self._draft_reopen_owed:
             return
-        if not self._composer_stash:
+        if not self._composer_stash or self._composer_page is not None or self._new_chat is not None:
             self._draft_reopen_owed = False
         elif self.session.takes_composer():
             self._draft_reopen_owed = False
