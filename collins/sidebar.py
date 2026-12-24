@@ -3209,12 +3209,14 @@ class SessionSidebar(Gtk.Box):
         contextmenu.popup_at(popover, self, x, y)
 
     def _menu_subject(self, row: SessionRow | GroupHeaderRow) -> tuple:
-        """What *row*'s menu is about. The archived state is part of it: the
-        menu's archive item is a toggle, worded when the menu was built."""
+        """What *row*'s menu is about: which kind of row, its key, and the
+        states the menu's toggles were worded for (archived, favorite)."""
+        state = self.store.state
         if isinstance(row, GroupHeaderRow):
-            return ("group", row.group_key)
+            kind, name = row.group_key
+            return ("group", row.group_key, kind == "proj" and state.is_project_archived(name))
         session_id = row.item.session_id
-        return ("session", session_id, self.store.state.is_archived(session_id))
+        return ("session", session_id, state.is_archived(session_id), state.is_favorite(session_id))
 
     def _on_row_menu_closed(self, popover: Gtk.Popover) -> None:
         if self._row_menu is not None and self._row_menu[0] is popover:
@@ -3222,14 +3224,19 @@ class SessionSidebar(Gtk.Box):
 
     def _drop_stale_menu(self) -> None:
         """After a rebuild: close the open row menu if what it is about left
-        the list (or was archived or restored); any other stays up."""
+        the list or one of its toggles now reads wrong; any other stays up."""
         if self._row_menu is None:
             return
         popover, subject = self._row_menu
         rows = self._header_rows if subject[0] == "group" else self._rows
         row = rows.get(subject[1])
-        if row is None or self._menu_subject(row) != subject:
+        if row is not None and self._menu_subject(row) == subject:
+            return
+        if popover.get_visible():
             popover.popdown()
+        else:  # built this turn: with no parent, its pending popup does nothing
+            self._row_menu = None
+            popover.unparent()
 
     # -- selection mode ------------------------------------------------------------
 

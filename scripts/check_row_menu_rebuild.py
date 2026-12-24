@@ -5,7 +5,7 @@ An archive landing rebuilds every row, so a menu parented on a row closed
 under the pointer whenever one was opened right after archiving a session.
 The menu is the sidebar's own now (SessionSidebar._popup_menu): it stays up,
 where it was and with the keyboard in it, unless what it is about left the
-list or was archived itself.
+list or a toggle in it was worded for a state that has changed.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \
         python3 scripts/check_row_menu_rebuild.py
@@ -176,6 +176,26 @@ def checks(win) -> None:
     win.archive_session(SESSIONS[1])
     check("own archive: its menu closed", wait_until(lambda: not menu.get_mapped()))
     wait_until(lambda: SESSIONS[1] not in sidebar._rows)
+
+    # A project archived elsewhere: its menu's "Archive project" is a toggle.
+    menu = opened(header_menu)
+    win.state.is_project_archived = lambda _name: True
+    try:
+        sidebar._rebuild_rows()
+        check("project archived: its menu closed", wait_until(lambda: not menu.get_mapped()))
+    finally:
+        del win.state.is_project_archived
+
+    # Gone in the very turn its menu was built, before the menu popped.
+    before = len(popped)
+    sidebar.show_row_menu(sidebar._rows[SESSIONS[2]], 40, 10)
+    menu, row = popped[-1], sidebar._rows.pop(SESSIONS[2])
+    sidebar._drop_stale_menu()
+    sidebar._rows[SESSIONS[2]] = row
+    wait(400)
+    check("gone before it popped: a menu was built", len(popped) == before + 1)
+    check("gone before it popped: it never shows", not menu.get_mapped() and menu.get_parent() is None)
+    check("gone before it popped: nothing is held", sidebar._row_menu is None)
 
     # The rows are rebuilt while the service is asked whether it's a checkout.
     asked: list = []

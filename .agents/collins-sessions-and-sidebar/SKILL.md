@@ -392,7 +392,8 @@ landing among its causes) destroys every row, and a popover parented on one
 dies with it. So a right-click menu is parented on the sidebar, its click
 translated at the press (`_from_row`; `_popup_menu` takes sidebar
 coordinates), and `_drop_stale_menu` closes it after a rebuild only when what
-it is about left the list or changed its archived state.
+it is about left the list or one of its toggles (archive, favorite) was worded
+for a state that has changed.
 `scripts/check_row_menu_rebuild.py` holds it.
 
 **Guide lines** are the 2px left border, ranked by CSS source order: idle
