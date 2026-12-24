@@ -1424,7 +1424,8 @@ class PreferencesDialog(Adw.Dialog):
         group = _SearchableGroup(
             title=_("Client access"),
             description=_(
-                "Subnets a session may reach through this device. Empty: detected from its routes."
+                "Subnets lent to a session with Network on. Empty: this device's Ethernet "
+                "and Wi-Fi networks. Does not limit Commands."
             ),
         )
         self._networks_row = Adw.EntryRow(title=_("Networks"), show_apply_button=True)
