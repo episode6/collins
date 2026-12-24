@@ -92,20 +92,23 @@ def effective_routes(setting: object, detected: Iterable[str]) -> list[str]:
     return [str(network) for network in parse_routes(chosen)]
 
 
-def current_routes(setting: object) -> list[str]:
-    """`effective_routes`, the detection run only when it is needed. It runs
-    programs: never on the main loop."""
-    return effective_routes(setting, () if _is_list(setting) else detect_routes())
+def current_routes(setting: object) -> list[str] | None:
+    """`effective_routes`, the detection run only when it is needed; None when
+    that could not tell (`detect_routes`). It runs programs: never on the main
+    loop."""
+    detected = [] if _is_list(setting) else detect_routes()
+    return None if detected is None else effective_routes(setting, detected)
 
 
 def _is_list(setting: object) -> bool:
     return isinstance(setting, (list, tuple)) and bool(setting)
 
 
-def detect_routes(run: Callable = subprocess.run) -> list[str]:
+def detect_routes(run: Callable = subprocess.run) -> list[str] | None:
     """The private networks this device is physically on: a route of the main
-    table with no gateway, over an Ethernet or Wi-Fi device that is up. Any
-    failure is no network at all. Runs `ip` twice, `DETECT_S` each at most."""
+    table with no gateway, over an Ethernet or Wi-Fi device that is up. None
+    when they could not be read, which is not the same as being on none. Runs
+    `ip` twice, `DETECT_S` each at most."""
     try:
         links = _ip(run, "-json", "-details", "link", "show")
         routes = _ip(run, "-4", "-json", "route", "show", "table", "main")
@@ -113,7 +116,7 @@ def detect_routes(run: Callable = subprocess.run) -> list[str]:
         found = {_network(route.get("dst")): None for route in routes if _is_direct(route, physical)}
     except Exception as exc:  # no `ip`, too slow, not JSON, another shape: all one here
         log.info("reach routes: this device's networks were not read: %s", type(exc).__name__)
-        return []
+        return None
     return [
         str(network)
         for network in found
@@ -125,7 +128,10 @@ def detect_routes(run: Callable = subprocess.run) -> list[str]:
 
 def _ip(run: Callable, *args: str) -> list[dict]:
     done = run(["ip", *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=DETECT_S, check=True)
-    return [entry for entry in json.loads(done.stdout) if isinstance(entry, dict)]
+    entries = json.loads(done.stdout)
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError("not a list of objects")
+    return entries
 
 
 def _is_physical(link: dict) -> bool:

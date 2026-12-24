@@ -375,9 +375,15 @@ goes off).
 - **One place reads them**, `_current_routes`, on the reactor alone: `ip` twice,
   1 s each at worst, no stream's bytes moving meanwhile. The answer stands for
   `ROUTES_FRESH_S`, for a parent and its children; `routes_changed` and
-  `link_lost` drop it, a read under way included. A failed read is no network:
-  a stale one is what this exists for. `networks()` is the last answer and
-  `read_networks()` asks for one with nothing lent, both for a surface to show.
+  `link_lost` drop it, a read under way included. `networks()` is the last list
+  read and `read_networks()` asks for one with nothing lent, both for a surface
+  to show.
+- **A read that failed (None) is not a device on no network (`[]`)**, and what it
+  does depends on who asked. The look every `ROUTES_CHECK_S` leaves everything as
+  it is, since a slow `ip` is no Wi-Fi gone; the fourth such look in a row
+  (`ROUTES_UNREAD_MAX`) offers nothing to everybody. An offer the person asked
+  for and the look right after an edit (`_edited`) name nothing they could not
+  read. `[]` is offered at once, whoever asked.
 
 **`reachroutes.py`** keeps a route only if it is private, with no gateway, over
 a device that is up, reads `ether` and has no `info_kind` (every software device

@@ -1955,6 +1955,96 @@ def test_a_network_that_went_and_came_back(net, lan, gone):
     connect(net, lan, stream=3)
 
 
+def look(world):
+    """The reactor looks at the networks now, once, as it does when that is due."""
+    with world.client._lock:
+        world.client._check_at = time.monotonic()
+    world.settle()
+
+
+@pytest.mark.parametrize("unread", [None, ["fails"]])
+def test_looks_that_cannot_read_the_networks_change_nothing_until_the_fourth(net, lan, caplog, unread):
+    reads = Reads(LAN)
+    net.client._routes = reads
+    net.client.set_session(8, "s8", net=True)
+    net.settle()
+    peer, other = connect(net, lan), connect(net, lan, stream=2, pty=8)
+    sent = len(net.link.primary)
+    for _ in range(2):  # a read that succeeds in between starts the count over
+        reads.routes = unread
+        for _ in range(3):
+            look(net)
+        reads.routes = [LAN]
+        look(net)
+    reads.routes = unread
+    for _ in range(3):
+        look(net)
+    assert len(net.link.primary) == sent and len(net.client._connections) == 2
+    assert net.client.state(PTY)["routes"] == net.client.state(8)["routes"] == [LAN]
+    connect(net, lan, stream=3)
+    assert "none is lent" not in caplog.text
+    look(net)
+    assert cut_off(peer) and cut_off(other)
+    assert [(m["pty"], m["net"], m["routes"]) for m in net.link.primary[sent:]] == [
+        (PTY, True, []), (8, True, []),
+    ]  # fmt: skip
+    ask(net, 22, stream=4)
+    assert net.link.result(4) == (False, "policy")
+    for _ in range(3):
+        look(net)
+    assert len(net.link.primary) == sent + 2 and caplog.text.count("none is lent") == 1
+    reads.routes = [LAN]
+    look(net)
+    assert [m["routes"] for m in net.link.primary[sent + 2 :]] == [[LAN], [LAN]]
+    connect(net, lan, stream=5)
+
+
+def test_a_look_that_finds_no_network_ends_what_is_dialled_at_once(net, lan):
+    peer = connect(net, lan)
+    net.routes = []
+    look(net)
+    assert cut_off(peer) and net.link.primary[-1]["routes"] == []
+    net.routes = [LAN]
+    look(net)
+    assert net.link.primary[-1]["routes"] == [LAN]
+
+
+@pytest.mark.parametrize("unread", [None, ["fails"]])
+def test_an_offer_asked_for_names_no_network_it_could_not_read(net, lan, unread):
+    reads = Reads()
+    reads.routes = unread
+    net.client._routes = reads
+    peer = connect(net, lan)
+    net.client.child_started(child_event())
+    net.settle()
+    assert net.client.state(8)["routes"] == [] and net.client.state(PTY)["routes"] == [LAN]
+    assert net.link.primary[-1]["routes"] == [] and net.link.primary[-1]["net"] is True
+    net.client.set_session(PTY, "s", exec_=True)
+    net.settle()
+    assert net.client.state(PTY) == {"net": True, "exec": True, "routes": []}
+    assert net.link.primary[-1]["routes"] == [] and cut_off(peer)
+
+
+def test_an_edit_is_no_look_that_may_fail(net, lan):
+    """The list may have named what it no longer does: nothing of it stands. And
+    an edit made while nothing was lent is not kept for a later look."""
+    peer = connect(net, lan)
+    net.routes = None
+    net.client.routes_changed()
+    net.settle()
+    assert cut_off(peer) and net.link.primary[-1]["routes"] == []
+    net.client.set_session(PTY, "s", net=False)
+    net.client.routes_changed()
+    net.settle()
+    net.routes = [LAN]
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    peer = connect(net, lan, stream=2)
+    net.routes = None
+    look(net)
+    assert net.client.state(PTY)["routes"] == [LAN] and net.client._connections
+
+
 def test_an_edit_is_read_however_fresh_the_last_read_is(net, monkeypatch):
     monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
     net.client.set_session(PTY, "s", net=True)
@@ -2067,6 +2157,18 @@ def test_a_parent_and_its_children_cost_one_read(world, monkeypatch):
     assert all(offer["routes"] == [LAN] for offer in world.link.primary)
 
 
+def test_a_read_that_failed_stands_for_as_long_as_one_that_did_not(world, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    reads = Reads()
+    reads.routes = None
+    world.build(routes=reads)
+    world.client.set_session(PTY, "s", net=True)
+    for pty in (8, 9, 10):
+        world.client.child_started(child_event(pty=pty))
+    world.settle()
+    assert len(reads.threads) == 1 and [m["routes"] for m in world.link.primary] == [[]] * 4
+
+
 def test_the_networks_are_read_again_after_a_moment_and_after_the_link(world, monkeypatch):
     monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 0.2)
     reads = Reads(LAN)
@@ -2130,7 +2232,11 @@ def test_the_networks_can_be_read_with_nothing_lent(world):
     world.client.read_networks()
     world.settle()
     assert heard == [None] and len(reads.threads) == 2  # read, and nothing moved
-    reads.routes = ["fails"]
+    for reads.routes in (["fails"], None):  # what was read last stands, and nobody hears
+        world.client.read_networks()
+        world.settle()
+    assert world.client.networks() == [LAN] and heard == [None] and len(reads.threads) == 4
+    reads.routes = []
     world.client.read_networks()
     world.settle()
     assert world.client.networks() == [] and heard == [None, None]

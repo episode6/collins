@@ -477,7 +477,9 @@ read on the reactor, once a second at most (`_current_routes`), cleaned by the
 service's own rule: for each offer of the network and, while any session is
 lent one, at once when the person edits the list (`routes_changed`) and every
 `ROUTES_CHECK_S`, a session whose last offer named others being offered them
-anew with the switches as they are then (`_follow_networks`). Its reactor
+anew with the switches as they are then (`_follow_networks`; a look that could
+not read them, None and not `[]`, changes nothing until the fourth in a row,
+while an offer the person asked for then names none). Its reactor
 thread owns the pipes and the sockets, sends the offers and opens the channel
 (`SocketLink.open_reach`, which blocks; tried again after 2 s, then every
 10 s, while an offer needs it, and a channel that closes alone before it
