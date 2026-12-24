@@ -566,6 +566,11 @@ def tabless(win, tab):
     for lending in (True, False):
         word = "lent" if lending else "not lent"
         app.reach_client.set_session(pty, sid, exec_=lending)
+        # The offer goes on the primary and the call below on the sync channel,
+        # which can overtake it: the service would tell this window of no child.
+        yield from wait(
+            lambda lending=lending: e2e_service.core_call("debug_reach_snapshot", pty)["exec"] is lending
+        )
         before = set(win.store.agent_ptys())
         answer = yield from start_session(agent, {"prompt": "true"})
         check(f"a session that is {word} starts one", answer[0] is True, answer)
