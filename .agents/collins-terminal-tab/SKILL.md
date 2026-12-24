@@ -342,6 +342,18 @@ Everything here is probed CLI behaviour (2.1.2xx), encoded in
   `❯`+NBSP first row, two-space continuations, width `columns - 4`); wraps vs
   typed breaks are told apart by trailing space cells and row fullness. A box
   taller than the screen scrolls internally with no on-screen tell.
+- `side_panel_columns()` finds the CLI's own side panel (the plan, the diff, a
+  plugin's pane; fullscreen mode only): a `│` after a blank in the same column of
+  **every** row from the top to the input box's upper rule, which keeps the full
+  width. No other sign exists: `diffSidebarOpen` in `~/.claude.json` is the diff's
+  alone and no session's. None (no box: a dialog; or a rule narrower than the
+  grid: not repainted yet) leaves the last word standing. It is the `side_panel`
+  fact (`{columns, of}`, null with none), and `TerminalTab._sync_side_panel` lets the
+  clamp past `terminal_max_width` by `panelsizing.side_panel_extra`, settled once
+  as the panel opens: the panel takes a share of the grid (2.1.358: diff 45%, plan
+  42%, 90 columns at most), so following it would be a string of resizes.
+  The dock counts the extra as the terminal's (`set_terminal_extra`).
+  `scripts/check_side_panel_width.py` holds it.
 - VTE range reads: the end column is exclusive, columns are cells (CJK = 2,
   combining = 0; `dropimages.cell_width`), trailing typed spaces are kept,
   reads stop at the last written cell, and a `feed()` is not parsed until the

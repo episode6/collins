@@ -548,6 +548,10 @@ class SessionRecord:
             "foreign_paste": bool(entered is not None and session.foreign_paste_in_box()),
             "running_command": bool(session.has_running_command()),
         }
+        panel = session.side_panel()
+        if panel is not None:  # an unreadable screen leaves the last word standing
+            taken, columns = panel
+            facts["side_panel"] = {"columns": taken, "of": columns} if taken else None
         return facts
 
     def process_facts(self) -> dict:

@@ -291,7 +291,7 @@ What the Collins service does for its own window's timing and its own test suite
 
 **`service.status` fields:** `keeper`, `keeper_mismatch`, `keeper_unread`, `keeper_held`, `unkept`
 
-**`session` fields:** `fork`, `forked`, `provider`, `options`, `continue_recent`, `resolver_cwd`, `initial_command`, `worktree_launch`, `new_chat_prompt`, `shells_follow_armed`, `closing`, `unstarted`, `lookup_empty`, `ledger_armed`
+**`session` fields:** `fork`, `forked`, `provider`, `options`, `continue_recent`, `resolver_cwd`, `initial_command`, `worktree_launch`, `new_chat_prompt`, `shells_follow_armed`, `closing`, `unstarted`, `lookup_empty`, `ledger_armed`, `side_panel`
 
 ### Family `reach`: Client reach
 
@@ -1025,6 +1025,9 @@ Family: `core` · Level 1
 | `foreign_paste` | boolean | optional |
 | `agent_running` | boolean | optional |
 | `running_command` | boolean | optional |
+| `side_panel` | object (fields below) | optional, nullable |
+| `side_panel.columns` | integer, 1–2,000 | required |
+| `side_panel.of` | integer, 1–2,000 | required |
 | `model` | string, at most 128 characters | optional, nullable |
 | `effort` | string, at most 32 characters | optional, nullable |
 | `permission_mode` | string, at most 32 characters | optional, nullable |

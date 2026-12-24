@@ -25,6 +25,25 @@ DEFAULT_FRACTION = 0.62
 MIN_SPLIT_SIZE = 240
 HANDLE_SIZE = 8
 
+# The most columns Claude Code gives a panel it draws beside the conversation
+# (measured on 2.1.358: 45% of the screen for the diff, 42% for a plan, and
+# never more than this).
+SIDE_PANEL_MAX = 90
+
+
+def side_panel_extra(keep: int, taken: int, columns: int) -> int:
+    """How many columns wider than its usual *keep* the terminal has to be for
+    the conversation beside the CLI's own side panel to have *keep* to itself,
+    the panel having *taken* that many of *columns*.
+
+    The panel grows with the terminal, so its present width is not the answer:
+    the share it takes is, up to the CLI's cap. That makes the answer the same
+    read off a terminal already widened, so opening a tab on such a session
+    again widens it no further."""
+    if keep <= 0 or not 0 < taken < columns:
+        return 0
+    return min(SIDE_PANEL_MAX, -(-keep * taken // (columns - taken)))
+
 
 def split_size(total: int, wanted: int = 0) -> int:
     """How wide a new strip split off a *total*-px leaf actually ends up:

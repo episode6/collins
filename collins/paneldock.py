@@ -204,6 +204,7 @@ class PanelDock(Adw.Bin):
         self._tree = DockTree(terminal)
         self._panes: dict[Split, _PaneRec] = {}
         self._settings: dict | None = None
+        self._terminal_extra = 0
         self._size_lookup = None  # (scope, axis) -> app-wide px seed, set by the window
         self._focus_terminal = None  # () -> None, grabs the agent VTE
         self._page_factory = None  # (page_dict) -> PanelPage | None, for restore
@@ -299,6 +300,11 @@ class PanelDock(Adw.Bin):
             # otherwise be the one page a font change misses.
             if rec is not None:
                 rec.widget.apply_settings(settings)
+
+    def set_terminal_extra(self, width: int) -> None:
+        """How far past the "terminal_max_width" setting the terminal may
+        grow for now (px): that much of the gutter is no longer free."""
+        self._terminal_extra = max(0, width)
 
     # -- queries -----------------------------------------------------------
 
@@ -1950,13 +1956,15 @@ class PanelDock(Adw.Bin):
         )
 
     def _terminal_keep(self) -> int:
-        """The "terminal_max_width" setting as the width the terminal is
-        owed — 0 (no maximum, so no free gutter) when unset or unreadable."""
+        """The "terminal_max_width" setting, and what `set_terminal_extra`
+        adds to it, as the width the terminal is owed — 0 (no maximum, so no
+        free gutter) when unset or unreadable."""
         settings = self._settings or {}
         try:
-            return int(settings.get("terminal_max_width") or 0)
+            keep = int(settings.get("terminal_max_width") or 0)
         except (TypeError, ValueError):
             return 0  # untrusted setting; treat it as "no maximum"
+        return keep + self._terminal_extra if keep > 0 else 0
 
     def _column_floor(self, sizer, axis: str, total: int) -> int:
         """The least a docked-page column opens at, for the sizer of a split

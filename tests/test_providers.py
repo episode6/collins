@@ -1271,3 +1271,50 @@ def test_sandboxed_shell_argv_runs_the_shell_through_the_launcher():
         sys.executable, sandboxrun_path(), "/run/user/1/collins/x/sandbox/p q.json", "--", "/bin/zsh"
     ]
     assert argv[1].endswith("/collins/sandboxrun.py")
+
+
+# -- the CLI's own side panel ---------------------------------------------------
+
+
+def _panel_screen(left: list[str], divider: int | None, cols: int = 100, box: bool = True) -> list[str]:
+    """The conversation's rows with a panel's divider at column *divider*, as
+    2.1.358 draws it: down to the input box, which keeps the full width."""
+    rows = []
+    for text in left:
+        if divider is not None:
+            text += " " * (divider - providers.cell_width(text)) + "│ plan"
+        rows.append(text)
+    frame = ["─" * cols, "❯\xa0", "─" * cols] if box else ["  ❯ 1. Yes", "    2. No"]
+    return [*rows, *frame, "  ⏵⏵ auto mode on (shift+tab to cycle)"]
+
+
+_TALK = [
+    "● Done", "", "  ┌────┬────┐", "  │ PR │ 漢字 │", "  ├────┼────┤", "  │ 12 │ ok │", "  └────┴────┘", "",
+    "", "✻ 7s",
+]
+
+
+def test_the_side_panel_is_the_bar_that_runs_down_to_the_input_box():
+    claude = ClaudeProvider()
+    assert claude.side_panel_columns(_panel_screen(_TALK, 58), 100) == 42
+    assert claude.side_panel_columns(_panel_screen(_TALK, None), 100) == 0
+    assert Provider().side_panel_columns(_panel_screen(_TALK, 58), 100) == 0
+
+
+def test_a_bar_that_is_broken_or_short_is_no_side_panel():
+    claude = ClaudeProvider()
+    screen = _panel_screen(_TALK, 58)
+    screen[4] = "  a row the panel's divider would have crossed"
+    assert claude.side_panel_columns(screen, 100) == 0
+    # A table that fills the few rows a very short terminal has.
+    assert claude.side_panel_columns(_panel_screen(["  │ a │ b │"] * 4, None), 100) == 0
+    # Text at the left edge quoted with a bar.
+    assert claude.side_panel_columns(_panel_screen(["│ quoted"] * 12, None), 100) == 0
+
+
+def test_a_screen_without_its_input_box_does_not_say():
+    claude = ClaudeProvider()
+    assert claude.side_panel_columns(_panel_screen(_TALK, 58, box=False), 100) is None
+    # Resized, and the CLI has yet to repaint: the box is still the old width.
+    assert claude.side_panel_columns(_panel_screen(_TALK, 58), 160) is None
+    assert claude.side_panel_columns([], 100) is None
