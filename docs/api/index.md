@@ -406,8 +406,8 @@ ones that were not on the saved list before, never one the service kept.
 An event a client does not understand is dropped, one of a type it does
 not know included. A server sends an event to every client it concerns
 without asking what that client supports: the `reach` event goes to every
-client attached to a session's pty whether or not that client uses the
-`reach` family, and a newer server's events reach an older client the same
+client attached to a session's pty, and to those with an offer standing for
+it, whether or not that client uses the `reach` family, and a newer server's events reach an older client the same
 way. A client ignores such an event and does not treat it as a fault.
 A request the service
 refuses leaves nothing changed, and an event the service cannot validate

@@ -125,6 +125,7 @@ class FakeCore:
         self.state = FakeState()
         self.sessions: dict[int, SimpleNamespace] = {}
         self.shown: list[int] = []
+        self.told: list[tuple] = []  # whose child a new session is, and its showing, in order
 
     def ask(self, message):
         assert message["t"] == "spawn"
@@ -137,6 +138,10 @@ class FakeCore:
 
     def show_pty(self, _parent, pty, _cwd):
         self.shown.append(pty)
+        self.told.append(("show", pty))
+
+    def reach_child(self, parent, pty):
+        self.told.append(("child", parent, pty))
 
     def cli_found(self):
         return True
@@ -168,6 +173,7 @@ def rig(tmp_path, monkeypatch):
 
     return SimpleNamespace(
         clock=clock, core=core, starter=starter, call=call, session=session, root=str(tmp_path),
+        parent=parent,
         drafts=lambda: list(core.state.drafts.values()),
         end=lambda n=0: core.sessions.pop(core.shown[n]),
         record=lambda n=0: core.sessions[core.shown[n]],
@@ -180,6 +186,14 @@ def _late(rig, **args):
     rig.clock.advance(DEADLINE_MS)
     assert answer.result() == (False, STILL_STARTING)
     return rig.session()
+
+
+def test_whose_child_a_session_is_goes_out_before_a_window_is_asked_to_show_it(rig):
+    """A tab that attached first would have settled what its window lends
+    the new session: nothing (client reach)."""
+    rig.call()
+    (pty,) = rig.core.shown
+    assert rig.core.told == [("child", rig.parent, pty), ("show", pty)]
 
 
 def test_a_late_session_gets_its_prompt_once(rig):

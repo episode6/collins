@@ -3053,6 +3053,10 @@ _TABLE: tuple[MessageType, ...] = (
     ),
     # -- client reach
     MessageType(
+        # An offer is per client and per agent pty, for any live one: the
+        # client need not be attached to it. It stands until it says neither
+        # kind, the client's primary closes, or the pty exits; a detach
+        # forgets nothing.
         "reach.offer",
         "What this client will serve for a session: its network, its machine.",
         family=CAP_REACH, level=3,
@@ -3069,6 +3073,9 @@ _TABLE: tuple[MessageType, ...] = (
         ),
     ),
     MessageType(
+        # Sent to the clients attached to the pty and to those holding an
+        # offer for it, whole at an attach and at an unattached client's
+        # first offer.
         "reach",
         "A session's client access: whether it can route, who serves it, what is open.",
         family=CAP_REACH, level=3,
@@ -3091,6 +3098,11 @@ _TABLE: tuple[MessageType, ...] = (
                 # Live streams, and how many of them are commands.
                 "streams": _COUNT,
                 "commands": _COUNT,
+                # The first event of a session that another session's
+                # `start_session` made: that session's agent pty. Such an
+                # event goes to the clients holding an offer for the parent
+                # too; no later one carries it.
+                "parent": _PTY,
             },
         ),
     ),

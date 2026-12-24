@@ -794,9 +794,14 @@ serving client, below).
    (`exec`). It stands for that client connection and that pty alone, and
    it replaces the offer the client made for the pty before. Until a
    client has said otherwise its offer is `net: false, exec: false`. An
-   offer is forgotten when the client detaches from the pty and when its
-   primary closes; a client sends its offer after it attaches, and a
-   server MAY ignore one that came earlier. `routes` lists IPv4 networks
+   offer needs no attach: a client makes one for any live agent pty,
+   whether it is attached to it, was once, or never will be. A server
+   drops an offer that names no such pty. An offer stands until its
+   client takes it back (with one that says neither kind), until the
+   client's primary closes, or until the pty exits. Detaching from the pty
+   changes nothing about it: what a person lends a session, they lend the
+   session, and not the terminal they had open at the time. `routes`
+   lists IPv4 networks
    written `a.b.c.d/n`, at most `REACH_ROUTES_MAX` of them. A server
    discards an entry that is not such a network (text it cannot parse, a
    value that is no text at all), one with a bit set beyond its prefix,
@@ -816,14 +821,15 @@ serving client, below).
    parse.
 
 2. **The serving client.** For each of the two kinds a pty has at most one
-   serving client. A client *can serve* a kind when it is attached to the
-   pty, its offer includes the kind, and its reach channel is open; for
+   serving client. A client *can serve* a kind when its offer for the pty
+   includes the kind and its reach channel is open; for
    `exec` its own hello must also have listed `reach-exec` (see what a
-   server may ask, next). The
+   server may ask, next). Whether it is attached to the pty does not come
+   into it. The
    serving client is the pty's active client when that client can serve
    the kind. Failing that, it is whichever client that can serve it made
-   its offer most recently (offers are ranked by when they were made,
-   not by when their client attached). Failing that, there is none. So
+   its offer most recently (offers are ranked by when they were made;
+   attaching or detaching moves none). Failing that, there is none. So
    an active client whose reach channel is down does not stand in the
    way of another client that offered, and it serves again, for later
    streams, when its channel is back.
@@ -906,9 +912,11 @@ serving client, below).
 9. **When the server ends streams itself.** A client's streams on a pty
    end when a new offer from it leaves their kind out, or for a
    connection leaves its address outside the new `routes` (`offer`
-   either way), when it detaches from the pty (`detach`) and when the pty
-   exits (`pty`). A server that detaches a client from a pty by itself
-   ends them as it would for the client's own detach. All of
+   either way), and when the pty exits (`pty`). A detach ends none,
+   whether the client asked for it or the server made it by itself: the
+   client goes on serving what it was serving. (The reason `detach` is
+   kept for a server that did end streams there; one that follows this
+   page never sends it.) All of
    a client's streams end when its primary or its reach channel closes;
    the reason is `gone` and no event is sent, there being no connection to
    send it on in order. A reach channel that closes while the primary
@@ -923,9 +931,13 @@ serving client, below).
    `reach` events say `exec: false` from then on. Connections are not
    touched by it.
 
-10. **The `reach` event.** A server sends every client attached to a
-    session's pty the event `reach`: complete when the client attaches,
-    and again whenever one of its fields moves. Moves of the two counts
+10. **The `reach` event.** A server sends the event `reach` to every
+    client attached to a session's pty and to every client with an offer
+    standing for it, attached or not. It is complete when a client
+    attaches and when a client that is not attached first makes an offer
+    for the pty, and it is sent again whenever one of its fields moves. A
+    client that neither is attached nor offers anything any more hears no
+    more of that pty's. Moves of the two counts
     alone, `streams` (the pty's open streams) and `commands` (those that
     are commands), are batched: no more than one such event per pty every
     500 ms. `ready` says the session was launched able to route to a
@@ -937,6 +949,19 @@ serving client, below).
     server's discards, and `device` that client's hello `device` (the
     `net` one's when the two kinds are served by different clients).
     `session` names the session once it has an id.
+
+    `parent` is on one event only. When a program in a session starts
+    another session through the server (Collins: the `start_session`
+    tool), the new session's first `reach` event carries the starting
+    session's agent pty as `parent`, and it goes also to every client
+    with an offer standing for that pty. It tells such a client whose
+    child this is, so that the client can lend the new session what it
+    lends the old one if its person would expect that. The server MUST
+    NOT make, copy or widen an offer itself: the new session is served
+    nothing until a client offers it something. A client that acts on a
+    `parent` does so only while it is lending that pty something, lends no
+    more than that, and leaves alone a session it has already made an
+    offer for.
 
 11. **Restarting into it.** A session's network is decided when its CLI
     starts, so an existing session changes by restarting. `reach.restart`
@@ -955,7 +980,10 @@ serving client, below).
     says `exec`. It MUST check both again at every `reach.open` (against
     what it is offering at that moment, not what it once offered) and
     answer `policy` or `disabled` otherwise. It MUST show the person at
-    its screen that either is on, for as long as it is on. And when its
+    its screen that either is on, for as long as it is on, and that holds
+    while it shows no terminal of that session: an offer outlives the
+    attach, so the sign of it has to as well, and so does a way to end
+    it. And when its
     connection to the server drops it MUST end everything: close every
     socket it dialled and end every command it ran.
 
@@ -974,8 +1002,8 @@ can launch such sessions on its machine, and otherwise a sentence saying
 why not, for a person to read. A client decides nothing else from it.
 
 Routing and offers are independent. A session launched able to route
-reaches only the server's own network until a client attaches and offers
-`net`, and goes back to that the moment the serving client is gone. A
+reaches only the server's own network until a client offers `net`, and
+goes back to that the moment the serving client is gone. A
 session not launched so can still be served commands, which need no
 routing.
 

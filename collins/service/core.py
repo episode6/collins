@@ -910,6 +910,16 @@ class ServiceCore:
             )
         return answer
 
+    def reach_child(self, parent, pty_id: int) -> None:
+        """Session *parent*'s start_session made the session on agent pty
+        *pty_id*: the new one's `reach` event names the parent's pty, to
+        the clients that lend the parent something as well. What they make
+        of it is theirs (`ReachClient` lends the child the same): nothing
+        is offered or served here."""
+        parent_pty = self._pty_of_session(parent)
+        if parent_pty is not None and self._reach_pty(pty_id) is not None:
+            self._reach_tell("child_started", pty_id, parent_pty)
+
     def show_pty(self, session, pty_id: int, cwd: str) -> bool:
         """Tell *session*'s active client of agent pty *pty_id*, which the
         service just started in *cwd* for it (`pty.show`; start_session's
@@ -1897,8 +1907,8 @@ class ServiceCore:
                 # may leave the sink in it: one attached before this call
                 # (an attach said again), or one the pty server took and
                 # then failed to redraw. Such a sink stays remembered, so
-                # that its detach still ends its client's streams; only
-                # one the table does not hold is forgotten.
+                # that its client still reads as attached; only one the
+                # table does not hold is forgotten.
                 pty = self._reach_pty(pty_id)
                 if pty is None or id(sink) not in pty.attachments:
                     self._reach_forget_sink(pty_id, sink)
@@ -1914,9 +1924,8 @@ class ServiceCore:
             # The session's facts, whole, before any live word (§3.19).
             record.client_attached(sink)
         if reaches:
-            # Its `reach` event, whole (and an offer the client made
-            # before it attached takes effect here, ranked by when it
-            # was made).
+            # Its `reach` event, whole. (An offer the client made before
+            # it attached serves already.)
             self._reach_tell("client_attached", client, pty_id)
         if record is not None:
             self._apply_pending_diff(record.session, client)
@@ -1939,8 +1948,8 @@ class ServiceCore:
         self.ptys.get(pty_id)
         sink = client.sink_for(pty_id)
         if self._reach_forget_sink(pty_id, sink):
-            # Its streams on this pty end (`detach`) and its offer for it
-            # is forgotten, before the role passes on.
+            # Its offer for this pty stands and its streams go on; who
+            # serves is picked again, here and as the role passes on.
             self._reach_tell("client_detached", client, pty_id)
         self.ptys.detach(pty_id, sink)
         client.forget(pty_id)
@@ -3446,8 +3455,7 @@ class ServiceCore:
         its going were told to the relay before they reached the pty
         server (their sink is forgotten by now, so this does nothing);
         what is left is the pty server detaching a sink by itself because
-        it failed, and that client's streams on the pty end and its offer
-        goes like any other detach's."""
+        it failed, which the relay hears as any other detach."""
         entry = self._reach_sinks.get(pty.id, {}).get(id(sink))
         if entry is not None and self._reach_forget_sink(pty.id, sink):
             self._reach_tell("client_detached", entry[1], pty.id)
@@ -3510,8 +3518,7 @@ class ServiceCore:
     def _ev_reach_offer(self, event: protocol.Message, client: Client) -> None:
         """What a client serves for a session from now on. One naming no
         live agent pty is dropped (nothing is kept for a pty that is not
-        there); one from a client that has not attached yet is kept and
-        counts once it has."""
+        there); the client need not be attached to it, now or ever."""
         pty_id = event.get("pty")
         if self._reach_pty(pty_id) is None:
             return

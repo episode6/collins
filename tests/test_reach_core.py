@@ -377,7 +377,8 @@ def test_a_command_is_asked_only_of_a_client_whose_hello_listed_it(served):
 
 def test_a_sink_the_pty_server_drops_is_a_detach(served):
     """The pty server detaches a sink that failed by itself, past the
-    `detach` request: the relay hears that detach too."""
+    `detach` request: the relay hears that detach too, and it ends as
+    little as any other."""
     laptop, desk = served.client("laptop"), served.client("desk")
     pty = served.agent(laptop)
     desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
@@ -389,11 +390,13 @@ def test_a_sink_the_pty_server_drops_is_a_detach(served):
 
     desk._on_output = broken
     laptop.send_input(pty, b"anything\n")  # `cat` echoes it: output for every sink
-    assert pump(5, lambda: served.core.debug_reach_read(handle)["state"] == "closed")
-    assert closes(desk) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
+    assert pump(5, lambda: [entry[1] for entry in served.core._reach_sinks[pty].values()] == [laptop])
+    assert closes(desk) == [] and served.core.debug_reach_read(handle)["state"] == "open"
+    assert laptop.ends.of("reach", pty)[-1]["device"] == "desk"
+    desk.close()  # its primary closing is what ends it
+    assert served.core.debug_reach_read(handle)["state"] == "closed"
     assert served.core.reach._offers == {} and served.core.reach.stream_count() == 0
     assert laptop.ends.of("reach", pty)[-1]["net"] is False
-    assert [entry[1] for entry in served.core._reach_sinks[pty].values()] == [laptop]
 
 
 def test_commands_follow_the_services_switch(served):
@@ -451,21 +454,60 @@ def test_the_debug_calls_are_served_only_with_the_flag(tmp_path, monkeypatch, se
 # ---- the edges the pty table tells the relay of ----------------------------------
 
 
-def test_a_detach_ends_the_clients_streams_and_forgets_its_offer(served):
+def test_a_detach_ends_no_stream_and_keeps_the_offer(served):
     laptop, desk = served.client("laptop"), served.client("desk")
     pty = served.agent(laptop)
     desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
     offer(laptop, pty)
     handle, stream = open_tcp(served, laptop, pty)
     laptop.request({"t": "detach", "pty": pty})
-    assert closes(laptop) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
-    assert served.core.debug_reach_read(handle)["state"] == "closed"
-    assert desk.ends.of("reach", pty)[-1]["net"] is False
-    assert served.core.reach._offers == {}
+    assert closes(laptop) == [] and served.core.debug_reach_read(handle)["state"] == "open"
     assert list(served.core._reach_sinks[pty].values())[0][1] is desk
-    # Back again, it serves nothing until it offers again.
-    laptop.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
-    assert laptop.ends.of("reach", pty)[-1]["net"] is False
+    assert desk.ends.of("reach", pty)[-1]["device"] == "laptop"
+    # The last tab gone too: the stream goes on, and a new one is asked of it.
+    desk.request({"t": "detach", "pty": pty})
+    laptop.reach_frame(stream, 0, b"still here")
+    assert bytes.fromhex(served.core.debug_reach_read(handle)["out"]) == b"still here"
+    second, second_stream = open_tcp(served, laptop, pty)
+    # The other one attached and offering takes the later streams, by role.
+    desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    offer(desk, pty)
+    assert desk.ends.of("reach", pty)[-1]["device"] == "desk"
+    # Taken back from a client with no tab, it is over at once.
+    offer(laptop, pty, routes=[])
+    assert {close["stream"] for close in closes(laptop)} == {stream, second_stream}
+    assert {close["reason"] for close in closes(laptop)} == {"offer"}
+    assert served.core.debug_reach_read(second)["state"] == "closed"
+    assert laptop not in served.core.reach._offers
+
+
+def test_a_client_that_never_attached_serves_and_hears_the_event(served):
+    laptop, desk = served.client("laptop"), served.client("desk")
+    pty = served.agent(laptop)
+    offer(desk, pty)
+    assert desk.ends.of("reach", pty) == [laptop.ends.of("reach", pty)[-1]]
+    assert desk.ends.of("reach", pty)[0]["device"] == "desk"
+    handle, _stream = open_tcp(served, desk, pty)
+    laptop.request({"t": "close", "pty": pty, "mode": "kill"})
+    assert pump(5, lambda: served.core.debug_reach_read(handle)["state"] == "closed")
+    assert closes(desk)[-1]["reason"] == "pty" and served.core.reach._offers == {}
+
+
+def test_a_child_is_told_of_to_who_lends_its_parent_and_lent_nothing(served):
+    laptop, desk = served.client("laptop"), served.client("desk")
+    parent, child = served.agent(laptop), served.agent(laptop, attach=False)
+    offer(laptop, parent, exec_=True)
+    session = served.core._session_of_pty(parent)
+    served.core.reach_child(session, child)
+    (event,) = laptop.ends.of("reach", child)
+    assert event["parent"] == parent and event["net"] is event["exec"] is False
+    assert desk.ends.of("reach", child) == []
+    assert child not in served.core.reach._offers[laptop]
+    # A parent with no pty any more names nobody, and nothing fails.
+    laptop.request({"t": "close", "pty": parent, "mode": "kill"})
+    assert pump(5, lambda: parent not in served.core.sessions)
+    served.core.reach_child(session, child)
+    assert len(laptop.ends.of("reach", child)) == 1
 
 
 def test_a_client_going_ends_its_streams_and_the_next_one_serves(served):
@@ -627,9 +669,9 @@ def _break_once(monkeypatch, owner, name):
     monkeypatch.setattr(owner, name, broken)
 
 
-def test_an_attach_said_again_that_fails_leaves_its_detach_ending_the_streams(served, monkeypatch):
+def test_an_attach_said_again_that_fails_leaves_its_client_attached(served, monkeypatch):
     """A sink that was attached before an attach failed is attached after
-    it, and its client's streams still end at its detach."""
+    it, and its client's detach is still heard."""
     laptop, desk = served.client("laptop"), served.client("desk")
     pty = served.agent(laptop)
     desk.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
@@ -646,10 +688,8 @@ def test_an_attach_said_again_that_fails_leaves_its_detach_ending_the_streams(se
     assert served.core.debug_reach_read(handle)["state"] == "open" and closes(laptop) == []
     assert desk.ends.of("reach", pty)[-1]["device"] == "laptop"  # and it serves as it did
     laptop.request({"t": "detach", "pty": pty})
-    assert closes(laptop) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
-    assert served.core.debug_reach_read(handle)["state"] == "closed"
-    assert served.core.reach.stream_count() == 0 and served.core.reach._offers == {}
-    assert desk.ends.of("reach", pty)[-1]["net"] is False
+    assert closes(laptop) == [] and stream
+    assert served.core.debug_reach_read(handle)["state"] == "open"
     assert [entry[1] for entry in served.core._reach_sinks[pty].values()] == [desk]
 
 
@@ -665,18 +705,18 @@ def test_a_first_attach_that_fails_is_remembered_only_if_the_pty_table_took_it(s
     assert id(desk.sink_for(pty)) not in served.core.ptys.get(pty).attachments
     # It took the sink and then failed: attached, by the pty table, so its
     # detach is told to the relay like any other.
-    offer(third, pty)  # made before the attach: it counts once the client is attached
+    offer(third, pty)  # made before the attach, which it does not need
     _break_once(monkeypatch, served.core.ptys, "_redraw")
     with pytest.raises(loopback.RequestRefused):
         third.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
     assert id(third.sink_for(pty)) in served.core.ptys.get(pty).attachments
     assert [entry[1] for entry in held.values()] == [laptop, third]
-    assert laptop.ends.of("reach", pty)[-1]["device"] == "third"  # picked again, and announced
-    handle, stream = open_tcp(served, third, pty)
+    assert laptop.ends.of("reach", pty)[-1]["device"] == "third"
+    heard = []
+    monkeypatch.setattr(served.core.reach, "client_detached", lambda client, pty: heard.append((client, pty)))
     third.request({"t": "detach", "pty": pty})
-    assert closes(third) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
-    assert served.core.debug_reach_read(handle)["state"] == "closed"
-    assert [entry[1] for entry in held.values()] == [laptop] and served.core.reach._offers == {}
+    assert heard == [(third, pty)]
+    assert [entry[1] for entry in held.values()] == [laptop]
 
 
 def test_nothing_of_reach_stops_a_launch(served, monkeypatch, caplog):

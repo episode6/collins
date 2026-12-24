@@ -395,15 +395,30 @@ def test_the_most_recent_offer_wins_among_the_others(world):
     assert open_tcp(world, "10.0.0.5")[1] is first
 
 
-def test_an_offer_counts_only_while_its_client_is_attached(world):
-    early = Client("early")
-    world.relay.offer(early, PTY, True, ["10.0.0.0/8"], False)  # before it attached
-    end = End()
-    world.relay.open_tcp(PTY, "10.0.0.5", 80, end)
-    assert end.calls == [("refuse", "disabled")]
-    world.attach(early)
-    assert world.last_reach_event(early)["net"] is True
-    assert open_tcp(world, "10.0.0.5")[1] is early
+def test_an_offer_serves_with_no_attach_at_all(world):
+    away = Client("away")
+    world.relay.offer(away, PTY, True, ["10.0.0.0/8"], True)
+    assert open_tcp(world, "10.0.0.5")[1] is away
+    assert open_exec(world)[1] is away
+    # Attaching gives it nothing it had not, and moves nothing.
+    world.attach(away)
+    assert world.last_reach_event(away)["net"] is True and world.closes() == []
+    assert open_tcp(world, "10.0.0.6")[1] is away
+
+
+def test_an_unattached_offer_is_ranked_like_any_other(world):
+    desk, away = Client("desk"), Client("away")
+    world.attach(desk, active=True)
+    world.relay.offer(desk, PTY, False, [], True)
+    world.relay.offer(away, PTY, False, [], True)  # the most recent
+    assert open_exec(world)[1] is desk  # the active client's still wins
+    world.active[PTY] = None
+    world.relay.role_changed(PTY)
+    assert open_exec(world)[1] is away  # else the most recent, attached or not
+    away.has_reach = False
+    assert open_exec(world)[1] is desk  # with its channel down it serves nothing
+    away.has_reach, away.exec_told = True, False
+    assert open_exec(world)[1] is desk  # nor a command its hello said nothing of
 
 
 def test_an_offer_is_per_pty(world):
@@ -1088,23 +1103,57 @@ def test_another_clients_offer_ends_nothing(world):
     assert world.relay.stream_count() == 1 and world.closes() == []
 
 
-def test_detaching_ends_the_clients_streams_and_forgets_its_offer(world):
+def test_detaching_ends_no_stream_and_keeps_the_offer(world):
     client = serving(world)
     stream, _c, end = open_tcp(world)
-    other_pty_stream = None
-    world.attach(client, pty=8)
-    world.relay.offer(client, 8, True, ["192.168.1.0/24"], False)
-    other_pty_stream, _c, other_end = open_tcp(world, pty=8)
+    cmd, _c, cmd_end = open_exec(world)
     world.detach(client)
-    assert world.closes(stream) == [{"t": "reach.close", "stream": stream, "reason": "detach"}]
-    assert end.calls == [("accept",), ("close", "detach", None)]
-    assert world.closes(other_pty_stream) == [] and other_end.calls == [("accept",)]
-    # Attached again, it serves nothing until it says so again.
+    assert world.closes() == [] and end.calls == cmd_end.calls == [("accept",)]
+    # Both ways, and to the command's own end.
+    world.relay.frame(client, cmd, 0, b"still here")
+    cmd_end.on_data(b"and in")
+    assert bytes(cmd_end.out) == b"still here" and world.payload(cmd) == b"and in"
+    world.relay.close(client, cmd, "exit", 0)
+    assert cmd_end.calls[-1] == ("close", "exit", 0)
+    # New streams are asked of it too, and it still hears what is open.
+    world.advance(1)
+    later, asked, _end = open_exec(world)
+    assert asked is client and world.last_reach_event(client)["commands"] == 1
+    # Attached again, nothing moved and nothing had to be said again.
     world.attach(client)
-    assert world.last_reach_event(client)["net"] is False
+    assert world.last_reach_event(client)["net"] is True and world.closes(stream) == []
+    assert world.relay.stream_count() == 2 and later
+
+
+def test_an_offer_taken_back_with_no_attach_ends_its_streams_at_once(world):
+    client = serving(world)
+    stream, _c, end = open_tcp(world)
+    _cmd, _c, cmd_end = open_exec(world)
+    world.detach(client)
+    world.relay.offer(client, PTY, False, [], True)
+    assert end.calls[-1] == ("close", "offer", None) and cmd_end.calls == [("accept",)]
+    world.relay.offer(client, PTY, False, [], False)
+    assert cmd_end.calls[-1] == ("close", "offer", None)
+    assert world.relay.stream_count() == 0 and world.relay._offers == {}
     refused = End()
-    world.relay.open_tcp(PTY, "192.168.1.50", 80, refused)
+    world.relay.open_exec(PTY, ["true"], refused)
     assert refused.calls == [("refuse", "disabled")]
+    assert world.closes(stream)[0]["reason"] == "offer"
+
+
+@pytest.mark.parametrize("way", ["gone", "exited", "unread"])
+def test_an_offer_with_no_attach_ends_as_any_other(world, way):
+    client = serving(world)
+    _stream, _c, end = open_tcp(world)
+    world.detach(client)
+    if way == "gone":
+        world.relay.client_gone(client)
+    elif way == "exited":
+        world.relay.pty_exited(PTY)
+    else:
+        world.relay.offer_unread(client, PTY)
+    assert end.calls[-1] == ("close", {"gone": "gone", "exited": "pty", "unread": "offer"}[way], None)
+    assert world.relay._offers == {} and world.relay.stream_count() == 0
 
 
 def test_a_client_gone_ends_its_streams_with_no_event(world):
@@ -1244,6 +1293,8 @@ def test_a_role_change_pushes_the_new_serving_clients_routes(world):
     world.relay.offer(laptop, PTY, False, [], False)
     assert forwarder.pushes[-1] == ["10.0.0.0/8"]
     world.detach(desk)
+    assert forwarder.pushes[-1] == ["10.0.0.0/8"]  # a detach takes no route away
+    world.relay.offer(desk, PTY, False, [], False)
     assert forwarder.pushes[-1] == []
 
 
@@ -1281,6 +1332,73 @@ def test_a_change_is_sent_to_every_attached_client_and_only_a_change(world):
     world.relay.offer(second, PTY, True, ["10.0.0.0/8"], False)  # the same again: nothing to say
     world.relay.role_changed(PTY)
     assert len(world.primary) == before + 2
+
+
+def test_a_client_with_an_offer_hears_the_event_attached_or_not(world):
+    desk, away, idle = Client("desk"), Client("away"), Client("idle")
+    world.attach(desk, active=True)
+    world.attach(idle, pty=8)
+    before = len(world.primary)
+    world.relay.offer(away, PTY, False, [], True)
+    sent = world.primary[before:]
+    assert [client for client, _e in sent] == [desk, away]  # each once, and nobody else
+    assert all(e["exec"] and e["device"] == "away" for _c, e in sent)
+    # An offer that moves nothing for the others is still answered whole, once.
+    world.relay.offer(desk, PTY, False, [], True)
+    late = Client("late")
+    before = len(world.primary)
+    world.relay.offer(late, PTY, False, [], True)
+    assert [client for client, _e in world.primary[before:]] == [late]
+    assert world.primary[-1][1] == world.relay.snapshot(PTY)
+    world.relay.offer(late, PTY, False, [], True)  # said again: nothing to say
+    assert len(world.primary) == before + 1
+    # An attached one was told at its attach, and is not told twice.
+    world.attach(idle, active=False)
+    before = len(world.primary)
+    world.relay.offer(idle, PTY, False, [], True)
+    assert len(world.primary) == before
+    # It goes on hearing after a detach, and stops with its offer.
+    world.detach(idle)
+    world.relay.offer(idle, PTY, False, [], False)
+    before = len(world.primary)
+    world.relay.set_reason(PTY, "unavailable")
+    assert [client for client, _e in world.primary[before:]] == [desk, away, late]
+
+
+def test_a_childs_first_event_names_its_parent_to_who_lends_the_parent(world):
+    parent, child = PTY, 8
+    lends, watches, elsewhere = Client("lends"), Client("watches"), Client("elsewhere")
+    world.relay.offer(lends, parent, False, [], True)
+    world.attach(watches, pty=parent, active=True)  # attached to the parent and offering nothing
+    world.relay.offer(elsewhere, 9, False, [], True)
+    world.relay.set_reason(child, "unavailable")  # the launch's own word, with nobody to hear it
+    before = len(world.primary)
+    world.relay.child_started(child, parent)
+    assert world.primary[before:] == [(lends, {**world.relay.snapshot(child), "parent": parent})]
+    # The relay made no offer of it: the child is served by nobody.
+    assert world.primary[-1][1]["exec"] is False
+    assert child not in world.relay._offers[lends]
+    refused = End()
+    world.relay.open_exec(child, ["true"], refused)
+    assert refused.calls == [("refuse", "disabled")]
+    # The client's own offer is what serves it, and no later event says `parent`.
+    world.relay.offer(lends, child, False, [], True)
+    assert world.last_reach_event(lends, child)["exec"] is True
+    assert "parent" not in world.last_reach_event(lends, child)
+    # Taking the parent's back takes nothing from the child.
+    world.relay.offer(lends, parent, False, [], False)
+    assert open_exec(world, pty=child)[1] is lends
+
+
+def test_a_child_nobody_lends_the_parent_for_is_announced_to_its_own_audience(world):
+    client = Client("laptop")
+    world.attach(client, pty=PTY)
+    world.relay.child_started(8, PTY)
+    assert [e for _c, e in world.primary if e["pty"] == 8] == []
+    # One that is attached to the child by then hears it like any first event.
+    world.attached[9] = [client]
+    world.relay.child_started(9, PTY)
+    assert world.primary[-1] == (client, {**world.relay.snapshot(9), "parent": PTY})
 
 
 def test_ready_follows_the_forwarder_and_the_reason_what_was_said(world):
@@ -1471,7 +1589,7 @@ def test_the_session_end_is_told_why_it_closes(world):
     for make, reason in (
         (lambda: world.relay.offer(client, PTY, False, [], True), "offer"),
         (lambda: world.relay.client_gone(client, offers=False), "gone"),
-        (lambda: world.detach(client), "detach"),
+        (lambda: world.relay.pty_exited(PTY), "pty"),
     ):
         stream, _c, end = open_tcp(world)
         end.queued = 7

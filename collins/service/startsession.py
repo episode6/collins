@@ -268,6 +268,10 @@ class _Spawn:
         self._deadline = self._starter.timeout_add(DEADLINE_MS, self._on_deadline)
         if self._parent is None:
             return
+        # Whoever lends the parent something hears whose child this is, and
+        # before a window is told to show it: a tab's own attach would
+        # otherwise have settled what that window lends the new session.
+        self._core.reach_child(self._parent, record.pty_id)
         # A window attached: one that shows no session opens a tab on this
         # one. The session is the service's either way.
         try:

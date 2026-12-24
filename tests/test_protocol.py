@@ -1073,6 +1073,7 @@ SAMPLES = {
         "routes": ["192.168.1.0/24"],
         "streams": 2,
         "commands": 1,
+        "parent": 5,
     },
     ("reach.restart", p.REQUEST): {"pty": 7, "ready": True},
     ("reach.open", p.EVENT): {

@@ -15,12 +15,12 @@ end is a `LocalEnd`: a connection the session's forwarder accepted, or the
 command helper's socket. `ReachRelay` joins the two and is all the policy
 the service has:
 
-- **who serves** a pty, per kind (`tcp`, `exec`): of the attached clients
-  that can serve it (an offer saying the kind, a reach channel open now,
-  and for `exec` a hello that listed `reach-exec`), the pty's active
-  client when it is one of them, else the one whose offer is the most
-  recent, else nobody. A stream stays with the client it was opened to;
-  a change of serving client moves only later streams.
+- **who serves** a pty, per kind (`tcp`, `exec`): of the clients that can
+  serve it (an offer saying the kind, a reach channel open now, and for
+  `exec` a hello that listed `reach-exec`), attached to the pty or not,
+  the pty's active client when it is one of them, else the one whose
+  offer is the most recent, else nobody. A stream stays with the client
+  it was opened to; a change of serving client moves only later streams.
 - **what may be asked**: a `tcp` stream only to an address inside the
   serving client's offered routes; an `exec` stream only while the
   service's own switch allows commands, and only of a client that was
@@ -28,11 +28,12 @@ the service has:
   check is the one that counts: the service can switch nothing on.
 - **when a stream ends**: on either end's close, when the client's offer
   stops saying the stream's kind, when the service's switch for commands
-  goes off (every command stream), when the client detaches from the pty,
-  when either of its connections closes, when the pty exits, and when a
-  frame breaks the window. Only a clean end (`CLEAN_CLOSES`: both halves
-  finished, a command exited) lets a `LocalEnd` write on what it still
-  holds; every other end drops it.
+  goes off (every command stream), when either of the client's
+  connections closes, when the pty exits, and when a frame breaks the
+  window. **Not when the client detaches**: what a person lent a session
+  outlives the tab it was lent from. Only a clean end (`CLEAN_CLOSES`:
+  both halves finished, a command exited) lets a `LocalEnd` write on what
+  it still holds; every other end drops it.
 - **flow control**: each direction has a window of
   `protocol.REACH_WINDOW` bytes, given back by `reach.credit`. The relay
   stops reading a `LocalEnd` (`pause`) while the client's window is full,
@@ -70,7 +71,8 @@ EXEC = protocol.REACH_EXEC
 # Why a client would not open a stream (`reach.result`'s `reason`, and what
 # a `LocalEnd` is refused with).
 REFUSALS = frozenset({"disabled", "policy", "refused", "unreachable", "timeout", "limit", "error"})
-# Why a stream ended (`reach.close`'s `reason`).
+# Why a stream ended (`reach.close`'s `reason`). (`detach` is the published
+# list's and is sent by nobody: a detach ends no stream.)
 CLOSE_REASONS = frozenset(
     {"eof", "reset", "exit", "offer", "detach", "gone", "pty", "limit", "window", "timeout", "error"}
 )
@@ -95,9 +97,9 @@ COUNTS_HOLD_MS = 500
 _FORBIDDEN = tuple(ipaddress.IPv4Network(net) for net in ("0.0.0.0/8", "127.0.0.0/8", "224.0.0.0/3"))
 _ROUTE_RE = re.compile(r"(?:(?:0|[1-9][0-9]{0,2})\.){3}(?:0|[1-9][0-9]{0,2})/(?:0|[1-9][0-9]?)")
 _HOST_RE = re.compile(r"(?:(?:0|[1-9][0-9]{0,2})\.){3}(?:0|[1-9][0-9]{0,2})")
-# The offers the relay keeps for one client. An offer is kept for a pty the
-# client has not attached yet (it counts once it has), so a client naming
-# ptys that never exist must not grow the table for ever.
+# The offers the relay keeps for one client. An offer needs no attach, and
+# stands until it is withdrawn, its client goes or its pty exits, so the
+# table is bounded here whatever a client names.
 OFFERS_PER_CLIENT = 1024
 # The most bytes of a stream the relay holds for a client whose window is
 # full. A `LocalEnd` that honours `pause` never gets near it.
@@ -145,8 +147,8 @@ class LocalEnd(Protocol):
         bytes arrive. That flush is the end's own to bound; the relay has
         forgotten the stream and calls nothing more. After any other
         reason the end drops what it holds and closes at once: an offer
-        taken back, a detach, a client or a pty gone are over now, not
-        when a slow reader has caught up."""
+        taken back, a client or a pty gone are over now, not when a slow
+        reader has caught up."""
 
     def pause(self) -> None:
         """Stop reading the session's side (the client's window is full)."""
@@ -305,10 +307,15 @@ class ReachRelay:
         on, replacing what it said before. Its streams of a kind the offer
         no longer says end (`offer`), and so do its connections to an
         address the offer's routes no longer hold: what a client takes
-        back is over at once, not at the connection's own end."""
+        back is over at once, not at the connection's own end.
+
+        The client need not be attached to the pty. One that is not hears
+        the pty's `reach` event for as long as its offer stands, whole when
+        it first makes one."""
         net, exec_ = net is True, exec_ is True
         cleaned = clean_routes(routes) if net else []
         mine = self._offers.get(client)
+        first = (net or exec_) and (mine is None or pty_id not in mine)
         if not net and not exec_:
             if mine is not None:
                 mine.pop(pty_id, None)
@@ -326,7 +333,8 @@ class ReachRelay:
             stays = net and host_in_routes(stream.host, cleaned) if stream.kind == TCP else exec_
             if not stays:
                 self._end(stream, "offer")
-        self._refresh(pty_id)
+        if not self._refresh(pty_id) and first and not self._is_attached(client, pty_id):
+            self._send_primary(client, self.snapshot(pty_id))
 
     def offer_unread(self, client: object, pty_id: int | None = None) -> None:
         """A `reach.offer` from *client* that could not be read (the table
@@ -482,22 +490,29 @@ class ReachRelay:
 
     def client_attached(self, client: object, pty_id: int) -> None:
         """*client* attached to *pty_id*: it is sent the `reach` event
-        whole, and an offer it made before attaching takes effect now
-        (ranked among the offers by when it was made, not by this attach)."""
+        whole. An offer it made before serves already, and this attach
+        gives it no later place among the offers."""
         if not self._refresh(pty_id):
             self._send_primary(client, self.snapshot(pty_id))
 
     def client_detached(self, client: object, pty_id: int) -> None:
-        """*client* detached from *pty_id*: its streams there end
-        (`detach`) and its offer for the pty is forgotten."""
-        for stream in self._streams_of(client=client, pty_id=pty_id):
-            self._end(stream, "detach")
-        mine = self._offers.get(client)
-        if mine is not None:
-            mine.pop(pty_id, None)
-            if not mine:
-                del self._offers[client]
+        """*client* detached from *pty_id*. Its offer stands and its
+        streams go on (what was lent is the client's to take back, not the
+        tab's); only who is active may have moved, so who serves is picked
+        again for later streams."""
         self._refresh(pty_id)
+
+    def child_started(self, pty_id: int, parent: int) -> None:
+        """*pty_id* is a new session that the session on *parent* started.
+        Its `reach` event goes out now, naming *parent*, to whoever would
+        hear it anyway and to every client that holds an offer for
+        *parent*: such a client may choose to lend the new session what it
+        lends that one. **The relay copies nothing**: a pty is served by
+        what its own clients offered for it and by nothing else."""
+        event = self.snapshot(pty_id)
+        self._announced[pty_id] = event
+        for client in self._audience(pty_id, parent):
+            self._send_primary(client, {**event, "parent": parent})
 
     def client_gone(self, client: object, offers: bool = True) -> None:
         """One of *client*'s connections closed: every stream of its ends
@@ -606,14 +621,14 @@ class ReachRelay:
     # ---- who serves --------------------------------------------------------
 
     def _serving(self, pty_id: int, kind: str) -> object | None:
-        """The client serving *kind* for *pty_id* now. Of the attached
-        clients that can (an offer saying the kind, a reach channel open
-        now, and for a command a hello that listed `reach-exec`): the
+        """The client serving *kind* for *pty_id* now. Of the clients that
+        can (an offer saying the kind, a reach channel open now, and for a
+        command a hello that listed `reach-exec`), attached or not: the
         active client when it is one, else the one whose offer is the most
         recent, else None."""
         candidates = []
-        for client in self._attached_clients(pty_id):
-            offer = self._offers.get(client, {}).get(pty_id)
+        for client, offers in self._offers.items():
+            offer = offers.get(pty_id)
             if offer is None or not offer.says(kind):
                 continue
             if self._has_reach is not None and not self._has_reach(client):
@@ -632,7 +647,7 @@ class ReachRelay:
     def _refresh(self, pty_id: int) -> bool:
         """Who serves *pty_id* may have changed: give its forwarder the
         routes that now hold, and announce. True when the `reach` event
-        went to every attached client just now."""
+        went to its whole audience just now."""
         forwarder = self._forwarders.get(pty_id)
         if forwarder is not None:
             net = self._serving(pty_id, TCP)
@@ -644,10 +659,24 @@ class ReachRelay:
 
     # ---- the `reach` event -------------------------------------------------
 
+    def _is_attached(self, client: object, pty_id: int) -> bool:
+        return any(attached is client for attached in self._attached_clients(pty_id))
+
+    def _audience(self, pty_id: int, parent: int | None = None) -> list[object]:
+        """Who hears *pty_id*'s `reach` event: the clients attached to it
+        and those holding an offer for it, each once. *parent*: those
+        holding an offer for that pty too."""
+        out = list(self._attached_clients(pty_id))
+        for client, offers in self._offers.items():
+            if pty_id in offers or (parent is not None and parent in offers):
+                if not any(known is client for known in out):
+                    out.append(client)
+        return out
+
     def _announce(self, pty_id: int) -> bool:
-        """Send *pty_id*'s `reach` event to its attached clients when it
-        differs from the one last sent. A change of only its counts is held
-        to one event per `COUNTS_HOLD_MS`. True when it was sent."""
+        """Send *pty_id*'s `reach` event to its audience when it differs
+        from the one last sent. A change of only its counts is held to one
+        event per `COUNTS_HOLD_MS`. True when it was sent."""
         event = self.snapshot(pty_id)
         last = self._announced.get(pty_id)
         if event == last:
@@ -673,7 +702,7 @@ class ReachRelay:
             if hold is not None:
                 self._source_remove(hold)
         self._announced[pty_id] = event
-        for client in list(self._attached_clients(pty_id)):
+        for client in self._audience(pty_id):
             self._send_primary(client, dict(event))
         return True
 
