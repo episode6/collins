@@ -730,8 +730,9 @@ worktree binds that worktree again, put back first if the CLI reaped it
 (above); any other has the worktree inside its workspace. The road is
 `_restart_with(prepare, …)`, shared with `reach.restart` (`restart_reach`,
 `collins-client-reach`), which restarts unsandboxed sessions too and rebuilds a
-sandboxed one's box on its way: `can_restart` is the rule for both. The reach
-launcher's prefix goes outside the sandbox's.
+sandboxed one's box on its way: `can_restart` is the rule for both. (It
+refuses one attached to an agent of the CLI's daemon, which no sandboxed session
+is.) The reach launcher's prefix goes outside the sandbox's.
 
 **The sandboxed shell.** `PanelTerminal(number, plan_lookup=...)` is the
 same page class with `sandboxed` True: `page_kind` stays `"shell"` (so

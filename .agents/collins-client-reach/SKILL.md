@@ -127,23 +127,28 @@ payload). `ExecEnd` is the `LocalEnd` over it.
   (`SO_PEERPIDFD`), taken at accept and polled *after* the lookup. The caller
   picks when its line comes, so a bare pid could be another session's by then.
   `os.pidfd_open(pid)` is no substitute: it pins whoever has the number now.
-- **The kernel floor** (D26). Before Linux 6.5 there is no such pidfd, and
-  then no commands at all: `pins_callers()` False means no socket, no helper,
-  no `reach-exec`, whatever the setting says. A window therefore reads the
+- **The kernel floor** (D26, and D36 for the network). Before Linux 6.5 there is
+  no such pidfd, and then no commands at all: `pins_callers()` False means no
+  socket, no helper, no `reach-exec`, whatever the setting says. A window therefore reads the
   **cap**, never the `reach_exec` setting. With no socket there is no forwarder
   either, so `reach_status` says "it needs Linux 6.5 or later" there.
 - **`forwarder` and `tcp` name a pty, and the name is only checked, never
   believed**: the caller has to descend from that pty's shell (`_reach_shell`,
-  the same pid and pidfd as above). A program of the session is let in too: it
-  can register as its own session's forwarder, and gets what the session has.
+  the same pid and pidfd as above), and the pty's launch to have typed the
+  launcher (`session.options.reach`): a plain session has no forwarder, and a
+  program of it that said it was one would make the session read `ready`. A
+  program of a ready session is let in: it can register as its own session's
+  forwarder, and gets what the session has.
   The newest forwarder of a pty is the one told the routes. `tcp`'s `TcpEnd` is
   bytes with no records: end of stream is the close.
-- **At most `CONNECTIONS_MAX` (128) are held**, over all callers, since every
-  box can open them. A full house drops the connection silent the longest,
-  else the one closing the longest, and refuses the newcomer (`limit`) only
-  when all are streams. The oldest goes, not the newest: refusing would let one
-  program that connects and says nothing keep every session out. A stream is
-  never dropped for room.
+- **At most `CONNECTIONS_MAX` (128) silent and closing connections are held**,
+  over all callers, since every box can open them. One more drops the one silent
+  the longest, else the one closing the longest. The oldest goes, not the
+  newest: refusing would let one program that connects and says nothing keep
+  every session out. Streams and forwarders are neither counted nor dropped:
+  counted, two busy ready sessions would fill the house for all. The relay
+  bounds them (64 streams a pty), so nobody is turned away at the door, and
+  `limit` is the relay's word alone.
 - **A shell's owner** (`Pty.owner`) is the agent pty of the session whose
   `handle` its `spawn` or last `panel.key` named. No handle, no owner: refused.
   **A `panel.key` with a handle nobody has clears the owner**, and that is
@@ -218,6 +223,8 @@ the pty's shell
   `--continue` is plain; a new session has `reach_new_sessions`. `start_session`
   passes its parent's `reach_asked` on. A resume of a session the CLI's daemon
   runs (`claude attach`) is never launched so: the daemon has its own network.
+  `reach.restart` is refused for one (`Session.can_restart`) with nothing
+  recorded: it would only be attached to again.
 - **The config** (`reach.write_config`) names the tools as the probe found them,
   the socket and the pty, so it is written once the pty has its id, with the
   path settled before; a config that is missing is one more plain launch. No box
@@ -229,6 +236,11 @@ the pty's shell
   list too, on its own copy and not on what nft holds. While the control
   connection is down the list is empty and everything goes out natively. It
   holds at most `CONNECTIONS_MAX` and tries again every `RETRY_S`.
+- **A cut is a reset** (`Forwarder._sync`): the service's end closed whole while
+  the program's own direction is still open is an offer taken back or a window
+  gone, never the device's end, and what is held for the program goes with it. A
+  half-close is the device's end and is passed on as one. What stays: a program
+  that ended its own direction first reads a cut as an end.
 - **`ready` is the forwarder being there**, nothing else. `ReadyWatch` gives a
   launch 10 s from when its CLI is seen up (or its forwarder lost), then says
   `failed` once; until then the reason is `off`. A restarted service gets the

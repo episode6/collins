@@ -525,8 +525,9 @@ ever put in there), on which a program of a session asks for a command (`op:
 and on which a ready session's forwarder registers itself (`forwarder`: told
 the routes at each change) and asks for its connections (`tcp`); those two are
 served to a process descending from the shell of the pty it names and to no
-other. Who asks is the kernel's pid, held to the process that connected
-by a pidfd taken at accept (`peer_of`), looked up once by
+other, and only for a pty whose launch typed the launcher
+(`ServiceCore._reach_shell`, by the session's options). Who asks is the
+kernel's pid, held to the process that connected by a pidfd taken at accept (`peer_of`), looked up once by
 `ServiceCore._reach_caller` (the agent's own tree, else a panel shell's
 `Pty.owner`) and never read off the request; a program no live session
 owns, or one gone by the end of the lookup, is refused before the relay
@@ -535,9 +536,10 @@ hears of it. Its
 end the output held, then the exit record, bounded by a deadline the
 reader has to stop for; after any other nothing more, and no exit record.
 A socket that cannot be bound costs no session anything. The connections
-held are bounded (`CONNECTIONS_MAX`; a full house drops the longest-silent
-one, never a stream), and a kernel that cannot pin a caller (before Linux
-6.5, `reachserver.pins_callers`) serves nobody at all: no socket, no
+that are silent or closing are bounded (`CONNECTIONS_MAX`: a newcomer over it
+takes the place of the longest silent); streams and forwarders are not counted,
+since the relay bounds them, and nobody is turned away. A kernel that
+cannot pin a caller (before Linux 6.5, `reachserver.pins_callers`) serves nobody at all: no socket, no
 `reach-exec` in the hello, whatever the setting says, and no session launched
 able to route.
 **The program that asks** is `collins-client` (`collins/reachexec.py`,
@@ -596,7 +598,9 @@ library only, named by file as `sandboxrun.py` is), a supervisor that has
 session to it with `nsenter` and `unshare`; in the namespace `reachfwd.py`, as
 its uid 0, keeps an nftables rule that redirects TCP for the routes offered
 **now** to itself and carries each connection to `reach.sock`, serving only what
-the redirect sent it. Everything else goes out natively, and with nobody serving
+the redirect sent it; a connection that is cut (the offer taken back, the
+window gone) is reset, never ended, so that a transfer cut short does not read
+as whole. Everything else goes out natively, and with nobody serving
 nothing is redirected. **Any step that fails is a plain launch** (`reason`
 `unavailable` where the service knew, `failed` when the forwarder is not there
 10 s after the CLI is), a session not asked types byte for byte the line it
@@ -607,8 +611,8 @@ else, for a new one, `reach_new_sessions`; a `start_session` child of a session
 asked to be is asked too, a `--continue` and a `claude attach` never are
 (`ServiceCore._reach_wanted`, `Session._settle_reach`). `reach.restart` exits
 the CLI and resumes it either way (`Session.restart_reach`, *Restart to
-apply*'s road). Whether the machine can is `reach.probe`, the same launch with
-nothing in it, run once at the start: `service.status`'s `reach` and
+apply*'s road), refused for one attached to an agent of the CLI's daemon.
+Whether the machine can is `reach.probe`, the same launch with nothing in it, run once at the start: `service.status`'s `reach` and
 `collins-service --check`'s `reach:` line. `scripts/check_reach_launch.py` holds
 it with real namespaces, and skips where the probe says no (CI's container).
 
