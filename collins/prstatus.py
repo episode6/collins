@@ -1800,6 +1800,16 @@ def status_entry(url: str) -> dict | None:
     return dict(entry) if isinstance(entry, dict) else None
 
 
+def forget_statuses() -> None:
+    """Drop every status held. For a client whose link was lost: what it
+    holds came as `pr-status` events, the ones sent meanwhile are gone, and
+    `known` would lay the old entries over the fresher records of the next
+    snapshot until each PR happened to move again."""
+    with _lock:
+        _statuses.clear()
+        _bare.clear()
+
+
 def absorb_entry(url: str, entry: object, *, only_missing: bool = False) -> bool:
     """A `pr-status` event's entry, put in this process's cache (a client's
     copy of the service's; an entry that is already there changes nothing

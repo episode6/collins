@@ -14,8 +14,10 @@ PrStore`, which is the service store's own. A client holds the mirror
 (`remoteprs.RemotePrStore`) with the hub's signals and equality guard.
 
 `PrFeed` publishes the hub: at `subscribe`, a `pr` event for every session
-with saved PRs; after, a `pr` event for each ``session-changed`` (with the
-URLs that just joined it, the hub's ``pr-attached``, as `attached`) and a
+with saved PRs (each with the newest status this service has fetched, which
+a client that was away has no other way to hear); after, a `pr` event for
+each ``session-changed`` (with the URLs that just joined it, the hub's
+``pr-attached``, as `attached`) and a
 `pr-status` event for each ``status-changed`` (the fetch cache's entry
 for that URL). `pr.set` is the hub's `set_records`, so the equality guard
 holds on this side too: an unchanged list writes nothing and tells nobody.
@@ -65,6 +67,19 @@ def _records(records: list) -> list[dict]:
     return [dict(r) for r in records if isinstance(r, dict)][: protocol.PRS_MAX]
 
 
+def _fresh_records(records: list) -> list[dict]:
+    """*records* with the status fetched since each was saved, if any: a
+    session nothing reads keeps the one it was saved with, while another
+    session or a page may have fetched the same PR."""
+    fresh = []
+    for record in _records(records):
+        pr = prstatus.from_record(record)
+        if pr is not None and prstatus.status_entry(pr.url) is not None:
+            record = prstatus.to_record(prstatus.known(pr)) or record
+        fresh.append(record)
+    return fresh
+
+
 class PrFeed:
     """The hub's events, per subscriber. See the module docstring."""
 
@@ -85,7 +100,7 @@ class PrFeed:
         sent = 0
         for session_id, records in sorted(self.hub._state.session_prs.items()):
             if records:
-                self._send(deliver, protocol.event("pr", session=session_id, prs=_records(records)))
+                self._send(deliver, protocol.event("pr", session=session_id, prs=_fresh_records(records)))
                 sent += 1
         return sent
 

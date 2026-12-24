@@ -3101,7 +3101,12 @@ class ServiceCore:
         delivery runs on — the pull requests re-read, the green announced —
         before the row's unread flag follows it. With no client subscribed
         nobody hears it: the tracker owes that finish a push instead
-        (`finishpush`), which `_push_finished` sends."""
+        (`finishpush`), which `_push_finished` sends. The pull requests of a
+        session no client has a tab for are re-read here
+        (`SessionRecord.run_finished`)."""
+        for record in self._records():
+            if record.session.session_id == session_id and not record.session.fork:
+                record.run_finished()
         self._broadcast(
             {
                 "t": "notify",

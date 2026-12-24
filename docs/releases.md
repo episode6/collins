@@ -126,6 +126,12 @@ downloads of each version, see the
   switch under Preferences → *Built-in MCP tools*, and a sandboxed session
   is offered it by default.
 
+- **A detached session's pull requests stay current.** A window that lost its
+  connection and got it back kept showing the old checks and state of a
+  session with no tab until the pull request moved again; it now shows what
+  the service knows. And when a detached session finishes a run, its pull
+  requests are asked about at once, as an open session's are.
+
 - **A detached session's tools work with a window open.** With a window
   open on something else, a session running without a tab was told it
   "wasn't launched from a Collins tab" by every tool that puts something on

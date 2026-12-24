@@ -117,6 +117,38 @@ def test_a_reset_clears_the_mirror_and_announces_each_session_once(hub):
     assert mirror.records("s0") == [{"number": 1, "url": URL1}]
 
 
+def _entry(passed: int, pending: int = 0) -> dict:
+    return prstatus._entry({
+        "state": "OPEN", "title": "One", "mergeable": "MERGEABLE",
+        "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}] * passed
+        + [{"status": "IN_PROGRESS", "conclusion": ""}] * pending,
+    })
+
+
+def test_a_reconnect_shows_the_status_that_moved_while_the_link_was_down(hub, status_cache):
+    """The client missed the `pr-status`: its own old entry must not hide the
+    snapshot's record."""
+    feed, wire, mirror, _signals = connect(hub)
+    wire.deliver(protocol.event("pr-status", url=URL1, status=_entry(0, pending=2)))
+    assert mirror.prs("s0")[0].pending == 2
+    feed.unsubscribe(wire)
+    moved = prstatus._applied(prstatus.from_record({"number": 1, "url": URL1}), _entry(2))
+    hub._state.session_prs["s0"] = [prstatus.to_record(moved)]
+    mirror.reset()
+    feed.subscribe(wire, wire.deliver)
+    pr = mirror.prs("s0")[0]
+    assert (pr.passed, pr.pending) == (2, 0)
+
+
+def test_the_snapshot_carries_the_newest_status_the_service_has(hub, status_cache):
+    """A session nothing reads was saved before another fetched its PR."""
+    prstatus.absorb_entry(URL1, _entry(3))
+    sent = []
+    prfeed.PrFeed(hub).subscribe(object(), lambda e: sent.extend(e["prs"]))
+    assert sent[0]["checks"]["passed"] == 3
+    assert hub.records("s0") == [{"number": 1, "url": URL1}]  # sent, not saved
+
+
 def test_the_equality_guard_holds_on_the_client(hub):
     _feed, wire, mirror, signals = connect(hub)
     signals.clear()

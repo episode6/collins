@@ -4604,8 +4604,8 @@ class MainWindow(Adw.ApplicationWindow):
     def run_finished_unshown(self, session_id: str) -> None:
         """`run_finished` for a session no window has a tab for, which the
         app asks of its main window: the rows' greens are owed their
-        announcement here. Its pull requests are not re-read (that is the
-        tab's: TerminalTab.note_run_finished)."""
+        announcement here. Its pull requests are the service's to re-read
+        (`SessionRecord.run_finished`), as a tab's are the tab's."""
         for row_id in self.store.rows_representing(session_id):
             self._announce_owed.add(row_id)
 
