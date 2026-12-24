@@ -2715,7 +2715,13 @@ class ServiceCore:
             log.warning("commands on clients need Linux 6.5 or later on this machine: none are served")
             return False
         path = mcptools.reach_socket_path(app_id)
-        server = reachserver.ReachServer(path, relay=self.reach, find_pty=self._reach_caller)
+        server = reachserver.ReachServer(
+            path,
+            relay=self.reach,
+            find_pty=self._reach_caller,
+            shell_of=self._reach_shell,
+            on_forwarder=self._reach_forwarder,
+        )
         try:
             server.start()
         except Exception:  # GLib.Error, OSError
@@ -2817,6 +2823,18 @@ class ServiceCore:
         status = self.web.status()
         status["detail"] = status["detail"][: protocol.ARG_TEXT_MAX]
         return protocol.reply(message.id, **status)
+
+    def _reach_shell(self, pty_id: int) -> int | None:
+        """The pid of the shell on agent pty *pty_id*, None when it is no
+        live one: what its forwarder has to descend from."""
+        pty = self._reach_pty(pty_id)
+        return pty.child_pid() if pty is not None else None
+
+    def _reach_forwarder(self, pty_id: int, forwarder) -> None:
+        """The forwarder of *pty_id* came (or, None, went): `ready` is
+        whether it is there."""
+        if self._reach_pty(pty_id) is not None:
+            self._reach_tell("register_forwarder", pty_id, forwarder)
 
     def _reach_of_session(self, session) -> dict:
         """The `reach` event of *session*'s agent pty, whole; {} when it

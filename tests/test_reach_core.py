@@ -836,8 +836,9 @@ def test_the_switch_written_by_a_client_ends_the_commands_that_run(app_state, pr
 # ---- the reach socket (start_reach) ------------------------------------------------
 
 APP = "com.example.Reach"
-# A program under the session's shell: it asks once *go* is there, keeps its
-# input open, and leaves what the socket said in *said*.
+# A program under the session's shell: it asks once *go* is there (what is
+# written in it, else to run a command), keeps its input open, and leaves
+# what the socket said in *said*, a line at a time beside it.
 ASKER = """
 import json, os, socket, sys, time
 path, go, said = sys.argv[1:4]
@@ -845,7 +846,8 @@ while not os.path.exists(go):
     time.sleep(0.01)
 s = socket.socket(socket.AF_UNIX)
 s.connect(path)
-s.sendall(json.dumps({"v": 1, "op": "exec", "argv": ["uname", "-a"]}).encode() + b"\\n")
+default = json.dumps({"v": 1, "op": "exec", "argv": ["uname", "-a"]})
+s.sendall((open(go).read() or default).encode() + b"\\n")
 got = b""
 while True:
     try:
@@ -855,6 +857,8 @@ while True:
     if not data:
         break
     got += data
+    with open(said + ".sofar", "wb") as fh:
+        fh.write(got)
 with open(said + ".new", "wb") as fh:
     fh.write(got)
 os.rename(said + ".new", said)
@@ -915,6 +919,66 @@ def test_a_program_of_the_session_runs_a_command_on_its_client(served, asking):
     client.send_event({"t": "reach.close", "stream": 1, "reason": "exit", "code": 5})
     assert pump(10, said.exists)
     assert said.read_bytes() == b'{"ok":true}\n\x01\0\0\0\x05Linux\x02\0\0\0\x02hm\x04\0\0\0\x01\x05'
+
+
+def ask_for(go, **request):
+    new = go.with_name("go.new")
+    new.write_text(json.dumps({"v": 1, **request}))
+    new.rename(go)
+
+
+def test_a_forwarder_in_the_sessions_tree_makes_it_ready(served, asking, tmp_path):
+    client, pty, _ask, _said = asking
+    offer(client, pty, routes=ROUTES)
+    ask_for(tmp_path / "go", op="forwarder", pty=pty)
+    sofar = tmp_path / "said.sofar"
+
+    def lines():
+        return sofar.read_bytes().splitlines() if sofar.exists() else []
+
+    assert pump(10, lambda: len(lines()) == 2)
+    assert lines() == [b'{"ok":true}', b'{"routes":["192.168.7.0/24"]}']
+    ready = client.ends.of("reach", pty)[-1]
+    assert ready["ready"] is True and ready["reason"] == ""
+    offer(client, pty, routes=[])
+    assert pump(10, lambda: len(lines()) == 3) and lines()[-1] == b'{"routes":[]}'
+    served.core.force_close(pty)
+    assert pump(10, lambda: not served.core.reach_server._forwarders)
+    assert served.core.reach._forwarders == {}
+
+
+@pytest.mark.parametrize("op", ["forwarder", "tcp"])
+def test_a_program_of_one_session_is_no_forwarder_of_another(served, asking, tmp_path, monkeypatch, op):
+    client, _pty, _ask, said = asking
+    monkeypatch.setenv("SHELL", CAT)
+    other = served.agent(client)
+    offer(client, other)
+    ask_for(tmp_path / "go", op=op, pty=other, host="192.168.7.20", port=80)
+    assert pump(10, said.exists)
+    assert said.read_bytes() == b'{"ok":false,"reason":"error"}\n'
+    assert client.ends.of("reach", other)[-1]["ready"] is False and opens(client) == []
+
+
+def test_a_connection_of_the_session_is_dialled_by_its_client(served, asking, tmp_path):
+    client, pty, _ask, said = asking
+    offer(client, pty)
+    ask_for(tmp_path / "go", op="tcp", pty=pty, host="192.168.7.20", port=8080)
+    assert pump(10, lambda: opens(client))
+    assert opens(client) == [
+        {"t": "reach.open", "stream": 1, "pty": pty, "kind": "tcp", "host": "192.168.7.20", "port": 8080}
+    ]
+    client.send_event({"t": "reach.result", "stream": 1, "ok": True})
+    client.reach_frame(1, 0, b"hello")
+    client.send_event({"t": "reach.close", "stream": 1, "reason": "eof"})
+    assert pump(10, said.exists)
+    assert said.read_bytes() == b'{"ok":true}\nhello'
+
+
+def test_a_panel_shell_has_no_forwarder(served, asking, tmp_path):
+    client, _pty, _ask, said = asking
+    ask_for(tmp_path / "go", op="forwarder", pty=served.shell(client))
+    assert pump(10, said.exists)
+    assert said.read_bytes() == b'{"ok":false,"reason":"error"}\n'
 
 
 def test_the_session_is_told_what_is_lent_to_it(served, reach_socket):
