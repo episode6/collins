@@ -3223,8 +3223,10 @@ class MainWindow(Adw.ApplicationWindow):
         loop, before anything the user does next. Never at an idle's own
         priority: that waits for the drawing to pause, and then takes the
         keyboard from wherever the user has put it meanwhile (the sidebar's
-        search), which a composer raised for a draft goes by too
-        (`TerminalTab.open_composer`)."""
+        search). A composer raised for a draft then takes it from the terminal
+        (`TerminalTab.open_composer`), so the search never gets it back. A
+        menu or dialog the tab was opened from takes nothing back as it closes
+        (check_single_tab_text.py has a row's menu)."""
         GLib.idle_add(tab.grab_terminal_focus, priority=GLib.PRIORITY_DEFAULT)
 
     # -- tab wiring ----------------------------------------------------------
