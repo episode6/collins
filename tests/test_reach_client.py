@@ -697,6 +697,28 @@ def test_a_child_is_never_made_from_a_parent_already_stopped(world):
         assert (lent["net"], lent["exec"]) == (there, there)
 
 
+def test_a_parent_is_read_in_the_step_that_makes_its_child(world, monkeypatch):
+    """The stop, run the moment the child's start first lets go of the lock:
+    the child is there by then, or never."""
+    world.client.set_session(PTY, "s", net=True, exec_=True)
+    lock, starter, there = world.client._lock, threading.get_ident(), []
+
+    class Lock:
+        def __enter__(self):
+            return lock.__enter__()
+
+        def __exit__(self, *exc):
+            lock.__exit__(*exc)
+            if threading.get_ident() == starter and not there:
+                there.append(None)
+                world.client.set_session(PTY, "s", net=False, exec_=False)
+                there[0] = world.client.has(8)
+
+    monkeypatch.setattr(world.client, "_lock", Lock())
+    world.client.child_started(child_event())
+    assert there == [world.client.has(8)]
+
+
 @pytest.mark.parametrize("how", ["link_lost", "shutdown"])
 def test_what_a_child_has_goes_with_the_link_and_the_quit(world, how):
     world.allow()
