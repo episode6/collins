@@ -168,12 +168,12 @@ def main():
                               last_active=200.0),
         traymodel.TraySession("s-beta", "podcast-hacker", "fix CI", last_active=100.0),
     ]
-    state = {"sessions": sessions, "placeholders": 0, "unread": 0}
+    state = {"sessions": sessions, "placeholders": 0, "unread": 0, "lent": 0}
     clicks = []
 
     def view():
         return traymodel.tray_view(
-            state["sessions"], state["placeholders"], state["unread"]
+            state["sessions"], state["placeholders"], state["unread"], lent=state["lent"]
         )
 
     icon = statusicon.StatusIcon(
@@ -317,6 +317,26 @@ def main():
                                      for c in grown[2]], str(grown[2]))
     state["sessions"] = sessions
     icon.refresh()
+
+    # -- the client access line ---------------------------------------------
+
+    # It is greyed out and does nothing; the separator that has its id when it
+    # goes must be told that it is not (the merge again).
+    state["lent"] = 2
+    icon.refresh()
+    _lrev, lent = menu_call("GetLayout", GLib.Variant("(iias)", (0, -1, [])), "(u(ia{sv}av))")
+    line = lent[2][1]
+    check("the menu says how many sessions have access", line[1].get("label") == "Client access: 2 sessions",
+          str(line))
+    check("...greyed out, it alone", [c[0] for c in lent[2] if c[1].get("enabled") is not True] == [line[0]],
+          str(lent[2]))
+    call(bus, statusicon.MENU_PATH, statusicon.MENU_INTERFACE, "Event",
+         GLib.Variant("(isvu)", (line[0], "clicked", GLib.Variant("i", 0), 0)))
+    state["lent"] = 0
+    icon.refresh()
+    _lrev, after = menu_call("GetLayout", GLib.Variant("(iias)", (0, -1, [])), "(u(ia{sv}av))")
+    check("a click on it did nothing", clicks == [], str(clicks))
+    check("gone, it leaves no row greyed", all(c[1].get("enabled") is True for c in after[2]), str(after[2]))
 
     # -- the dock's quicklist ----------------------------------------------
 

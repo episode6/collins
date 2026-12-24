@@ -3722,16 +3722,6 @@ class TerminalTab(Gtk.Box):
             client.forget(pty)
         self._reach_chip.forget()
 
-    def reach_lent(self) -> bool:
-        """Whether this tab's session has access to this computer now: an
-        offer of this device's is on for its pty (the Commands box is
-        ticked), whether or not a command is running. It goes on with no tab."""
-        client, pty = _reach_client(), self.pty_id
-        if client is None or pty is None:
-            return False
-        lent = client.state(pty)
-        return bool(lent["exec"] or lent["net"])
-
     def sync_reach(self) -> None:
         """What this session is lent moved outside its chip (the sidebar
         row's *Stop Client Access*)."""

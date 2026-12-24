@@ -18,6 +18,11 @@ chip's own check). Then, on the service's side:
 - a sandboxed session: the helper inside the box, and again in the same box
   after the service was restarted under it. Printed as skipped, and the
   check still passes, where no box can be built or no keeper runs;
+- **with no tab** (client-reach spec D29, D30): a command a session started
+  runs on, and to its end, while the window shows another session, its row
+  marked; *Stop Client Access* on the row ends one that is running; a session
+  the agent starts with `start_session` runs commands here with no tab ever
+  opened on it, and is refused when the one that started it was lent nothing;
 - last, the window's quit with a command running: `ReachClient.shutdown`,
   then the connection stopped, as `App.do_shutdown` has them.
 
@@ -44,6 +49,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 STAGE = os.path.join(os.path.expanduser("~"), ".cache", "collins-e2e")
 os.makedirs(STAGE, exist_ok=True)
@@ -150,7 +156,7 @@ while True:
             sys.stdout.write(said.replace("\n", "\r\n") + "\r\n")
             text = ""
         elif 0x20 <= b < 0x7F:
-            text += chr(b)
+            text = (text + chr(b)).replace("[200~", "").replace("[201~", "")  # a paste's marks
     draw()
 """
 SHIM = f"{E2E}/bin/claude"
@@ -200,12 +206,16 @@ from collins.api.client import SocketLink  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.connection import CONNECTED  # noqa: E402
 from collins.state import AppState  # noqa: E402
+from collins.window import MainWindow  # noqa: E402
 
 i18n.init(AppState().get_setting("language"))
 trust.trust_dir(PLAIN)
 trust.trust_dir(BOXED)
 STUBS = {"pins_callers": True}  # commands allowed on any kernel
 service = e2e_service.start_service(stubs=STUBS)
+# Several sessions' shells are typed into side by side; the switch that puts a
+# tab away is held where it is the subject (`tabless`).
+MainWindow.SINGLE_SESSION_TAB = False
 app = App()
 
 NOT_A_SESSION = f"collins-client: {reachexec.NOT_A_SESSION}"
@@ -308,12 +318,17 @@ def process(pid: int) -> tuple[str, int] | None:
 def in_agent(tab, command: str):
     """*command* run by the session's agent, in a `yield from`: what it
     printed and its status, white space gone."""
+    return (yield from in_agent_of(tab._client, tab.pty_id, command))
+
+
+def in_agent_of(client, pty: int, command: str):
+    """The same of any session, one with no tab included."""
 
     def shown() -> str:
-        return packed(tab._client.request({"t": "pty.capture", "pty": tab.pty_id})["text"])
+        return packed(client.request({"t": "pty.capture", "pty": pty})["text"])
 
     before = shown().count("[agent")
-    tab.feed_child_text(command + "\r")
+    client.send_input(pty, command.encode() + b"\r")
     yield from wait(lambda: shown().count("[agent") > before)
     return shown().rpartition("❯")[0].rpartition("❯")[2]
 
@@ -462,6 +477,10 @@ def steps():
         check("…the socket's directory holding it alone, the helper's read-only", inside.endswith("reach.sockread-only[agent0]"), inside)
         yield from restarted(boxed)
 
+    # -- with no tab ------------------------------------------------------------------------
+    origin = yield from tabless(win, origin)
+    shell = origin.open_panel_shell()
+
     # -- the quit --------------------------------------------------------------------------
     offer(origin, True)
     yield from wait(lambda: commands_on(origin))
@@ -489,6 +508,110 @@ def steps():
     app.quit()
 
 
+def tabless(win, tab):
+    """What *tab*'s session is lent, with the window showing another; its
+    next tab, at the end."""
+    sid, pty = tab.session_id, tab.pty_id
+    gate, seen = f"{E2E}/gate", f"{E2E}/finished"
+    offer(tab, True)
+    yield from wait(lambda: commands_on(tab))
+    other = win.start_background_session(PLAIN)
+    other.feed_child_text("\x7f")
+    yield from wait(lambda: ready(other) and other.session_id)
+    for one in [one for one in tabs_of(win) if one not in (tab, other)]:
+        win.detach_page(win.tab_view.get_page(one))
+    win.tab_view.set_selected_page(win.tab_view.get_page(tab))
+    yield 200
+    # In the agent, as a tool of its would: a busy terminal panel keeps its tab.
+    line = f"until [ -e {gate} ]; do sleep 0.1; done; touch {seen}; echo to-the-end; exit 6"
+    tab.feed_child_text(f"collins-client sh -c '{line}'\r")
+    yield from wait(lambda: any(row["code"] is None for row in app.reach_client.commands(pty)))
+    MainWindow.SINGLE_SESSION_TAB = True
+    win.tab_view.set_selected_page(win.tab_view.get_page(other))
+    yield from wait(lambda: tabs_of(win) == [other])
+    check("the window shows another session", tabs_of(win) == [other], tabs_of(win))
+
+    def marked() -> bool:  # the row of now: a refresh may have built it again
+        return win.sidebar._rows[sid]._lent_mark.get_visible()
+
+    yield from wait(marked)
+    check("…the first one's row marked", marked(), win.sidebar._rows[sid].item.lent)
+    yield int(reachclient.REACH_KILL_S * 1000) + 500
+    running = [one["code"] for one in app.reach_client.commands(pty)][-1] is None
+    check("…its command running on", running and not os.path.exists(seen), app.reach_client.commands(pty))
+    with open(gate, "w", encoding="utf-8"):
+        pass
+    client = app._service_link.pty_client(lambda *_a: None, lambda *_a: None)
+
+    def shown(of: int) -> str:
+        return packed(client.request({"t": "pty.capture", "pty": of})["text"])
+
+    yield from wait(lambda: "to-the-end[agent6]" in shown(pty))
+    check("…to its end, its output and status the session's", "to-the-end[agent6]" in shown(pty), shown(pty)[-200:])
+
+    nap_line, seconds = nap()
+    client.send_input(pty, nap_line.encode() + b"\r")
+    yield from wait(lambda: sleeping(seconds))
+    check("another started with no tab at all", len(sleeping(seconds)) == 1, sleeping(seconds))
+    win.activate_action("win.stop-client-access", GLib.Variant("s", sid))
+    yield from wait(lambda: not sleeping(seconds), reachclient.REACH_KILL_S + 1)
+    check("Stop Client Access on the row ends it", sleeping(seconds) == [], sleeping(seconds))
+    yield from wait(lambda: packed(CUT_OFF) in shown(pty))
+    check("…and the session reads why", packed(CUT_OFF) in shown(pty), shown(pty)[-200:])
+    yield from wait(lambda: not marked())
+    check("…the row's mark gone", not marked(), win.sidebar._rows[sid].item.lent)
+
+    # -- a session it starts -------------------------------------------------------------
+    agent = client.request({"t": "pty.info", "pty": pty})["child_pid"]
+    for lending in (True, False):
+        word = "lent" if lending else "not lent"
+        app.reach_client.set_session(pty, sid, exec_=lending)
+        before = set(win.store.agent_ptys())
+        answer = yield from start_session(agent, {"prompt": "true"})
+        check(f"a session that is {word} starts one", answer[0] is True, answer)
+        born = set(win.store.agent_ptys()) - before
+        check("…with no tab for it", len(born) == 1 and tabs_of(win) == [other], (born, tabs_of(win)))
+        child = born.pop()
+        yield from wait(lambda child=child: "[agent0]" in shown(child))
+        now = app.reach_client.lent()
+        check(f"…which is {word}", (pty in now, child in now) == (lending, lending), now)
+        text = yield from in_agent_of(client, child, "collins-client sh -c 'echo from-a-child; exit 5'")
+        said = "from-a-child[agent5]" if lending else packed(DISABLED) + "[agent255]"
+        check("…and gets what that means", text.endswith(said), text)
+        if lending:
+            yield from wait(lambda child=child: win.store.agent_ptys().get(child, {}).get("session") in win.sidebar._rows)
+            mark = win.sidebar._rows[win.store.agent_ptys()[child]["session"]]._lent_mark
+            check("…its row marked", mark.get_visible())
+        client.request({"t": "close", "pty": child, "mode": "kill"})
+        yield from wait(lambda child=child: child not in win.store.agent_ptys())
+        yield from wait(lambda child=child: not app.reach_client.has(child))
+        check("…its end taking the record with it", not app.reach_client.has(child), app.reach_client._records)
+    client.close()
+
+    app.reach_client.set_session(pty, sid, exec_=True)
+    win.open_session(win.store.get_session(sid))
+    yield from wait(lambda: win._page_for(sid) is not None and win._page_for(sid).get_child().pty_id == pty)
+    tab = win._page_for(sid).get_child()
+    check("opened again its box is ticked", tab._reach_chip._box.get_active(), tab.pty_id)
+    yield from wait(lambda: tabs_of(win) == [tab])
+    return tab
+
+
+def start_session(pid: int, args: dict):
+    """The tool, called by the session whose agent shell is *pid*."""
+    got = e2e_service.core_call("debug_tools_dispatch", pid, "start_session", args)
+    if not isinstance(got, dict):
+        return got
+    box = []
+
+    def settled() -> bool:
+        box[:] = [e2e_service.core_call("debug_tools_result", got["deferred"])]
+        return box[0] is not None
+
+    yield from wait(settled, 20)
+    return box[0]
+
+
 def restarted(boxed):
     """The service stopped and started under the running box: the socket is a
     new one, in the directory the box was given."""
@@ -507,6 +630,7 @@ def restarted(boxed):
         30,
     )
     check("the window is back, its sessions with it", fresh, handles)
+    check("…lent nothing, though two were", app.reach_client.lent() == {}, app.reach_client.lent())
     e2e_service.drop_local(app._service_link)
     now = boxed._client.request({"t": "pty.info", "pty": boxed.pty_id})["child_pid"]
     check("…the box the one it was", now == pid, (pid, now))
@@ -525,6 +649,7 @@ def tick() -> bool:
     except StopIteration:
         return GLib.SOURCE_REMOVE
     except Exception as exc:  # noqa: BLE001 - reported, and the app ended, never left running
+        traceback.print_exc()
         check("the check ran to its end", False, exc)
         app.quit()
         return GLib.SOURCE_REMOVE
