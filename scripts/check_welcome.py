@@ -128,6 +128,7 @@ from collins import (  # noqa: E402
     i18n,
     jobclient,
     mcptools,
+    remotecli,
     titles,
     tokenrefresh,
     welcome,
@@ -293,8 +294,16 @@ i18n.init(AppState().get_setting("language"))
 # The service is its own process (PR-1.12b): started here, with this
 # check's environment, before the app connects to it.
 # The model catalog the service answers with: the same canned list this
-# process patched over claudemodels (scripts/e2e_stubs.py).
-e2e_service.start_service(stubs={"models": claudemodels.model_records(CATALOG)})
+# process patched over claudemodels (scripts/e2e_stubs.py). Its login shell
+# captures nothing (SHELL=/bin/false; no session is started here), so the PATH
+# it finds `claude` on is the one above, the shim first. A real login shell
+# has the last word on that order: a profile that puts ~/.local/bin in front
+# when PATH lacks it did so in the relaunch, whose PATH comes from the first
+# launch's after the line below took that directory out, and the "throwaway"
+# repair was then a run of the user's own CLI, on their login.
+e2e_service.start_service(
+    env={**os.environ, "SHELL": "/bin/false"}, stubs={"models": claudemodels.model_records(CATALOG)}
+)
 # The window's own PATH finds no claude (a desktop launch's PATH has no
 # ~/.local/bin): the found state below is the service's word, the one place
 # the CLI runs, and not this process's lookup (remotecli).
@@ -459,6 +468,8 @@ def step_relaunched() -> bool:
     check("the relaunch shows no welcome", not isinstance(dialog, welcome.WelcomeDialog),
           type(dialog).__name__ if dialog else None)
     check("welcome_seen is still recorded", saved_settings().get("welcome_seen") is True)
+    check("the relaunch's service finds the shim, and no other claude", remotecli.found_at() == SHIM,
+          remotecli.found_at())
     check("the welcome-work ran at once", AFTER == ["ghwelcome", "tokenrefresh"], AFTER)
     state["waits"] = 0
     return later(step_repaired, 250)

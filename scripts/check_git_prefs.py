@@ -9,7 +9,11 @@ keeps a name only when it can stand as one (a half-typed or flag-shaped
 word wears the error style and leaves the stored answer alone), and only
 once the typing settles — Enter, leaving the row and closing the dialog
 save at once — since a prefix that names a branch would reload every
-branch diff against it; the search bar finds the group by the words
+branch diff against it. That wait is held (SettleTimer) wherever the check
+says what happens before it is over, since no amount of real time stands
+for "the typing goes on": one frame drawn in software on a busy machine
+takes longer than the whole wait. It runs for real once, for the save it
+ends in. The search bar finds the group by the words
 people have for it. None of it is reachable from pytest —
 tests/conftest.py blocks the GTK stack, and the layout promise the unit
 suite holds (tests/test_prefslayout.py) is data, not widgets — so it is
@@ -87,7 +91,7 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import Adw, GLib  # noqa: E402
 
-from collins import i18n, prefslayout  # noqa: E402
+from collins import i18n, prefs, prefslayout  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.prefs import PreferencesDialog  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -165,12 +169,48 @@ def setting(key: str):
     return AppState().get_setting(key)
 
 
+def saved(key: str, value) -> bool:
+    """Whether *value* is what the file holds for *key*, waited for: the
+    service saves it a socket's round trip after the row wrote it. The
+    bound is only for a value that never comes."""
+    return e2e_service.wait_until(lambda: setting(key) == value, timeout_s=20.0)
+
+
 def settle() -> None:
     """Run what the main loop has ready (never the settle timer: that is
-    waited for where the check is about it)."""
+    held, see SettleTimer)."""
     # A write's reply and the service's save land over the socket a
     # moment later (PR-1.12b): pump until they have.
     e2e_service.settle()
+
+
+class SettleTimer:
+    """GLib as `collins.prefs` sees it, with the wait an entry row starts at
+    each keystroke (`_GIT_ENTRY_SETTLE_MS`) held while *holding* is set: it
+    is then over only when it is let run, never because the loop was busy.
+    *waiting* is every wait started and neither over nor called off."""
+
+    def __init__(self) -> None:
+        self.holding = True
+        self.waiting: list = []
+
+    def __getattr__(self, name: str):
+        return getattr(GLib, name)
+
+    def timeout_add(self, ms: int, fn, **kwargs):
+        if not self.holding or ms != prefs._GIT_ENTRY_SETTLE_MS:
+            return GLib.timeout_add(ms, fn, **kwargs)
+        self.waiting.append(fn)
+        return fn  # the id prefs hands back to source_remove
+
+    def source_remove(self, source) -> bool:
+        if callable(source):
+            self.waiting.remove(source)
+            return True
+        return GLib.source_remove(source)
+
+
+timer = prefs.GLib = SettleTimer()
 
 
 def typed(row, text: str) -> None:
@@ -318,37 +358,40 @@ def step_writes() -> bool:
     settle()
     check("a keystroke alone saves nothing yet", setting("git_parent_branch") == "", setting("git_parent_branch"))
     check("and calls on_change no earlier", changes() == 1, changes())
+    check("the second one started the wait over", len(timer.waiting) == 1, len(timer.waiting))
     check("but the box already says the word can stand", not parent.has_css_class("error"))
     parent.set_text("bad name")
     settle()
     check("and when it can't, at once", parent.has_css_class("error"))
+    timer.holding = False  # the last word's wait is the real one
     parent.set_text("develop")
-    settle()
-    return later(step_writes_settled, 900)
+    check("no wait of an earlier keystroke is left", timer.waiting == [], len(timer.waiting))
+    return later(step_writes_settled, 0)
 
 
 def step_writes_settled() -> bool:
     untracked = state["untracked"]
     log_page, parent = state["log_page"], state["parent"]
-    check("the name lands once the typing settles", setting("git_parent_branch") == "develop", setting("git_parent_branch"))
+    check("the name lands once the typing settles", saved("git_parent_branch", "develop"), setting("git_parent_branch"))
     check("and calls on_change once", changes() == 2, changes())
+    timer.holding = True
     typed(parent, "")
-    check("clearing the box is automatic again", setting("git_parent_branch") == "", setting("git_parent_branch"))
+    check("clearing the box is automatic again", saved("git_parent_branch", ""), setting("git_parent_branch"))
     check("and drops the error style", not parent.has_css_class("error"))
     check("and calls on_change", changes() == 3, changes())
 
     untracked.set_active(False)
     settle()
-    check("switching untracked files off writes the setting", setting("git_untracked") is False)
+    check("switching untracked files off writes the setting", saved("git_untracked", False))
     check("and calls on_change", changes() == 4, changes())
 
     log_page.set_value(50)
     settle()
-    check("the page size writes an int", setting("git_log_page") == 50, repr(setting("git_log_page")))
+    check("the page size writes an int", saved("git_log_page", 50), repr(setting("git_log_page")))
     check("and calls on_change", changes() == 5, changes())
 
     typed(parent, "develop")
-    check("a branch name is kept", setting("git_parent_branch") == "develop", setting("git_parent_branch"))
+    check("a branch name is kept", saved("git_parent_branch", "develop"), setting("git_parent_branch"))
     check("and calls on_change", changes() == 6, changes())
     typed(parent, "-x")
     check("a flag-shaped one is not", setting("git_parent_branch") == "develop", setting("git_parent_branch"))
@@ -356,20 +399,20 @@ def step_writes_settled() -> bool:
     typed(parent, "main..develop")
     check("nor is a range", setting("git_parent_branch") == "develop", setting("git_parent_branch"))
     typed(parent, "release/v1")
-    check("a slash is fine", setting("git_parent_branch") == "release/v1", setting("git_parent_branch"))
+    check("a slash is fine", saved("git_parent_branch", "release/v1"), setting("git_parent_branch"))
     check("and drops the error style", not parent.has_css_class("error"))
     # Kept as typed; gitinfo.parent_branch takes it as develop where origin
     # has one (tests/test_gitinfo.py holds that promise).
     typed(parent, "origin/develop")
     check(
         "and so is a remote's name",
-        setting("git_parent_branch") == "origin/develop",
+        saved("git_parent_branch", "origin/develop"),
         setting("git_parent_branch"),
     )
     typed(parent, "")
     check(
         "clearing the box is automatic again",
-        setting("git_parent_branch") == "",
+        saved("git_parent_branch", ""),
         setting("git_parent_branch"),
     )
     check("no other setting moved", changes() == 9, changes())
@@ -397,7 +440,7 @@ def step_focus_out() -> bool:
     focus_out = (left, dialog.get_focus(), root.get_focus() if root else None)
     check(
         "leaving the row keeps the word without waiting",
-        setting("git_parent_branch") == "develop",
+        saved("git_parent_branch", "develop"),
         (
             setting("git_parent_branch"),
             "in", focus_in,
@@ -456,7 +499,8 @@ def step_search() -> bool:
 
 
 def step_closed() -> bool:
-    check("closing the dialog keeps the word", setting("git_parent_branch") == "trunk", setting("git_parent_branch"))
+    check("closing the dialog keeps the word", saved("git_parent_branch", "trunk"), setting("git_parent_branch"))
+    check("and leaves no wait behind", timer.waiting == [], len(timer.waiting))
     return done()
 
 
