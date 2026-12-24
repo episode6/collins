@@ -484,6 +484,15 @@ and the 60 ms scroll settle sometimes measured it first. Arrange the check so
 that the thing is out of sight in both layouts (a shorter window), and assert
 what was asked for as well as what has landed.
 
+**"Not yet" needs the timer held.** A check that types, pumps, and asserts
+that a debounce has not saved yet races the debounce: `settle()` pumps for
+100 ms and then ends what it is in, and one frame drawn in software on a busy
+machine took 2.7 s. `check_git_prefs.py` failed that way in 8 runs of 13 (four
+busy loops a core), at both places it said so. Its `SettleTimer` stands in for
+`prefs.GLib` and holds that one wait until the check lets it run. The real timer
+still runs once, for the save it ends in: wait for that save (`wait_until`), not
+for a time.
+
 **A check ends with `e2e_service.clear_scratch(E2E)`**, never with a bare
 `shutil.rmtree`: the service saves while it stops, so a tree removed under it
 ends a passing check on a `FileNotFoundError` traceback, or comes back with
@@ -555,6 +564,21 @@ yield first. A session the check started bare and never typed into **ends** at
 the switch: type into it first when it has to run on.
 
 ## The claude shim
+
+**`PATH` is the login shell's to order.** The service overlays `$SHELL -lic
+env` on its own environment, and a profile that puts `~/.local/bin` in front
+puts the real `claude` in front of the stub: it then runs on the user's login
+and leaves its transcripts in `~/.claude/projects`. Being first in the check's
+`PATH` does not save the stub: the shell starts from that `PATH`, and only what
+the shell's own lacks is put back in front. A profile that adds the directory
+only when it is missing is harmless until a check takes it out of `PATH`:
+`check_welcome.py`'s relaunch did, and every run on such a machine had its login
+repair done by the real CLI (never in CI, which has none). A check that starts
+no session gives its service `SHELL=/bin/false`, which captures nothing
+(`check_welcome.py`, `check_welcome_cli.py`). To see it, run the check with a
+scratch `HOME` whose `.profile` does this and whose `~/.local/bin/claude` logs
+its argv. Ubuntu's stock `.profile` prepends always, and there
+`check_new_chat.py` starts its sessions on that `claude` too.
 
 A stub `claude` that the tab spawns and types into must:
 
