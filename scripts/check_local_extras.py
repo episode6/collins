@@ -364,9 +364,20 @@ def surfaces(win, local: bool) -> None:
     prefs._search_entry.set_text("")
     prefs._apply_filter()
     check(f"[{say}] …and clearing the search keeps it that way", group.get_visible() is local)
-    others = [g for p in prefs._pages for g in p.groups if g is not group and g.get_visible()]
-    total = sum(len(p.groups) for p in prefs._pages)
-    check(f"[{say}] the other groups are all there", len(others) == total - 1, len(others))
+    # Client access is the reverse: what a window over ssh lends a session,
+    # which one on the service's machine has nothing of.
+    networks = prefs._networks_row
+    lends = next(g for p in prefs._pages for g in p.groups if networks in g.rows)
+    check(f"[{say}] Preferences has the Client access group", lends.get_visible() is not local)
+    prefs._search_entry.set_text("networks")
+    prefs._apply_filter()
+    check(f"[{say}] …and its search offers it", lends.get_visible() is not local)
+    prefs._search_entry.set_text("")
+    prefs._apply_filter()
+    check(f"[{say}] …and clearing the search keeps it that way", lends.get_visible() is not local)
+    rest = [g for p in prefs._pages for g in p.groups if g not in (group, lends)]
+    hidden = [g for g in rest if not g.get_visible()]
+    check(f"[{say}] the other groups are all there", rest and not hidden, (len(rest), len(hidden)))
 
     readme = f"{PROJECT}/README.md"
     entries = openwith.file_open_with_entries([APP_ID], readme)

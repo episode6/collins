@@ -215,6 +215,12 @@ DEFAULT_SETTINGS = {
     # reaches a client at its next hello (one whose hello did not list
     # `reach-exec` is asked for no command).
     "reach_exec": True,
+    # The networks this device lends a session whose network is on (client
+    # reach), as CIDR strings. Empty: detected, the private networks this
+    # device is on by Ethernet or Wi-Fi (reachroutes.detect_routes). Read by
+    # reachclient at each offer, through reachroutes.current_routes; edited
+    # in Preferences → Client access.
+    "reach_routes": [],
     # The web interface (service/web.py, `WebFront`): the service listens on
     # one address of a private network and serves pages over HTTPS to the
     # sources listed, and to nobody else. Each of the five is read by
@@ -628,6 +634,7 @@ DEVICE_SETTINGS: frozenset[str] = frozenset({
     "editor_window_width",
     "editor_window_height",
     "editor_window_maximized",
+    "reach_routes",
 })
 
 
@@ -1204,6 +1211,14 @@ class AppState:
     def editor_states(self) -> dict[str, dict]:
         """Per-session editor open/width/files/cursors, this device's."""
         return self.ui.service(self.service_id)["editor_states"]
+
+    @property
+    def reach_net(self) -> dict[str, dict]:
+        """Which sessions this device goes on lending its network to (client
+        reach), this device's: session id → {"net": True}. Commands are never
+        in it (they are remembered nowhere). Not `reach_sessions`, which is the
+        service's, of whether a session launches able to use a network."""
+        return self.ui.service(self.service_id)["reach_net"]
 
     def _load(self) -> None:
         _migrate_old_config()
@@ -2023,6 +2038,8 @@ class AppState:
             self.panel_layouts[new_id] = copy.deepcopy(self.panel_layouts[old_id])
         if old_id in self.editor_states and new_id not in self.editor_states:
             self.editor_states[new_id] = dict(self.editor_states[old_id])
+        if old_id in self.reach_net and new_id not in self.reach_net:
+            self.reach_net[new_id] = dict(self.reach_net[old_id])
         if old_id in self.session_prs and new_id not in self.session_prs:
             # The same conversation under a new id: the PRs it opened are the
             # fork's too, and the fork's transcript doesn't repeat them.
@@ -2046,7 +2063,7 @@ class AppState:
             # never match anything.
             self.process_baselines[new_id] = list(self.process_baselines[old_id])
         self.save()
-        self._save_ui()  # the layout and editor state copied above
+        self._save_ui()  # the layout, editor state and lent network copied above
 
     # -- pending /bg detaches ----------------------------------------------
 
@@ -2291,6 +2308,19 @@ class AppState:
             if session_id not in self.editor_states:
                 return
             del self.editor_states[session_id]
+        self._save_ui()
+
+    # -- the sessions this device lends its network to ---------------------
+
+    def set_reach_net(self, session_id: str, net: bool) -> None:
+        """Remember that this device lends *session_id* its network, or forget
+        it: off is no entry, never a stored false."""
+        if not session_id or net is (self.reach_net.get(session_id, {}).get("net") is True):
+            return
+        if net:
+            self.reach_net[session_id] = {"net": True}
+        else:
+            del self.reach_net[session_id]
         self._save_ui()
 
     # -- per-session pull requests -----------------------------------------

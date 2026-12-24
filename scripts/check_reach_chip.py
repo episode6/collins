@@ -143,7 +143,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-from collins import apilink, i18n, reachchip, reachclient, reachstatus, trust  # noqa: E402
+from collins import apilink, i18n, reachchip, reachclient, reachroutes, reachstatus, trust  # noqa: E402
 from collins.api import protocol  # noqa: E402
 from collins.api import server as api_server  # noqa: E402
 from collins.api.client import SocketLink  # noqa: E402
@@ -681,6 +681,40 @@ def steps():
     check("…and back", not first.get_sensitive() and first.get_subtitle() == word)
     e2e_service.settle()
     check("nothing of that wrote the setting", AppState().get_setting("reach_new_sessions") is True)
+
+    # This device's networks, which no session can be lent yet: the box is
+    # held to what an offer may name, and written to this device's own file.
+    row, detect = dialog._networks_row, dialog._networks_detect
+    stored = lambda: AppState().get_setting("reach_routes")  # noqa: E731
+    check("Networks starts empty: detected", row.get_text() == "" and stored() == [], (row.get_text(), stored()))
+    row.set_text("192.168.1.0/24,10.8.0.0/16")
+    check("typing keeps nothing", stored() == [], stored())
+    row.emit("apply")
+    check("applying does", stored() == ["192.168.1.0/24", "10.8.0.0/16"], stored())
+    check("…written out", row.get_text() == "192.168.1.0/24, 10.8.0.0/16", row.get_text())
+    row.set_text("192.168.1.0/24, 127.0.0.0/8")
+    row.emit("apply")
+    check("a list with one bad entry is not taken", stored() == ["192.168.1.0/24", "10.8.0.0/16"], stored())
+    check("…and the box says so", row.has_css_class("error"))
+    row.set_text("")
+    check("…until it is typed in again", not row.has_css_class("error"))
+    row.emit("apply")
+    check("an empty box is the detection again", stored() == [], stored())
+    real_detect, off_main = reachroutes.detect_routes, []
+    try:
+        for found in ([], ["192.168.7.0/24"]):
+            reachroutes.detect_routes = lambda found=found: (
+                off_main.append(threading.current_thread() is not threading.main_thread()), found
+            )[1]
+            detect.emit("clicked")
+            check("Detect waits for its answer", not detect.get_sensitive())
+            yield from wait(lambda: detect.get_sensitive())
+            check(f"Detect found {len(found)}", stored() == found and row.get_text() == ", ".join(found), stored())
+            check("…and says when there is none", (detect.get_label() == i18n._("None found")) is not bool(found))
+    finally:
+        reachroutes.detect_routes = real_detect
+    check("the detection runs off the main loop", off_main == [True, True], off_main)
+    win.state.set_setting("reach_routes", [])
 
     # -- a reconnect (D3) -------------------------------------------------------------------------
     tab = yield from opened(win, sid, pty)
