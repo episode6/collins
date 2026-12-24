@@ -287,6 +287,12 @@ downloads of each version, see the
   there. When the last tab of a row closes or its terminal exits, it goes back
   to the agent.
 
+- **A shell left open keeps its work through a service restart.** A tab
+  whose agent had exited, with only its shell left, could lose that shell
+  and any job running in it when the service restarted and the window took
+  more than half a minute to reconnect. The shell now waits a day for a
+  window to come back.
+
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started
   following its transcript, so its footer showed no model or effort, its

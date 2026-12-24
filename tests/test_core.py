@@ -1504,10 +1504,11 @@ def test_a_prompt_that_never_passed_the_pty_counts_by_its_turn(
 
     monkeypatch.setenv("SHELL", "/bin/sh")
     monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: True)  # at its box throughout
+    monkeypatch.setattr(session_mod, "TURN_PERSISTS_MS", 150)
     up, prompted = tmp_path / "up", tmp_path / "prompted"
     stage_cli(
         f"printf '{IDLE}'; : > '{up}'; while [ ! -e '{prompted}' ]; do sleep 0.05; done; "
-        f"printf '{TURNS[turn]}{IDLE}'; exec sleep 300"
+        f"printf '{TURNS[turn]}'; sleep 0.5; printf '{IDLE}'; exec sleep 300"
     )
     ends = Client()
     client = server.connect(ends.on_output, ends.on_event, device="laptop")
@@ -1544,11 +1545,16 @@ def test_a_window_that_attaches_after_a_phones_turn_is_told_it_is_used(server, t
     from collins.service import session as session_mod
 
     monkeypatch.setattr(session_mod.Session, "takes_prompt", lambda self: True)
+    monkeypatch.setattr(session_mod, "TURN_PERSISTS_MS", 50)
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    stage_cli("exec sleep 300")
     ends = Client()
     client = server.connect(ends.on_output, ends.on_event, device="laptop")
     pty, record, _projects, _cwd = _resolver_rig(server, client, tmp_path, monkeypatch, attach=False)
+    assert pump(5, record.session.has_running_command)
     assert record.snapshot()["unstarted"] is True
     server.core._on_stream_event(pty, termstream.Progress(3, None))
+    assert pump(3, lambda: record.session.turn_seen)
     server.core._on_stream_event(pty, termstream.Progress(0, None))
     client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
     assert _last_fact(ends, pty, "unstarted") is False
@@ -2615,14 +2621,85 @@ def _restarted(old, tmp_path):
     return fresh
 
 
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_an_adopted_shell_is_kept_until_a_window_can_be_back(tmp_path, monkeypatch, comes_back):
+    """A window may have been showing it, its CLI long gone and a job in the
+    background, and a reconnect can take longer than a startup. Shown again
+    it is a shell like any other; shown by nobody it is ended in the end."""
+    from collins.service import hosting
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=0.4)
+    monkeypatch.setattr(hosting, "ADOPTED_HOLD_S", 600.0 if comes_back else 2.0)
+    fresh = again = None
+    try:
+        stage_cli("exit 0")
+        pty = spawn_agent(client, tmp_path)["pty"]
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        pump(0.3)
+        fresh = _restarted(core, tmp_path)
+        assert not fresh.sessions[pty].cli_ever_ran
+        pump(1.2, lambda: _tick(fresh, pty))
+        assert pty in fresh.ptys.ptys, "ended before a window could be back"
+        if comes_back:
+            again = loopback.LoopbackServer(fresh)
+            ends = Client()
+            window = again.connect(ends.on_output, ends.on_event, device="laptop")
+            window.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+            pump(0.6)
+            assert pty in fresh.ptys.ptys
+            window.request({"t": "detach", "pty": pty})
+        assert pump(4, lambda: pty not in fresh.ptys.ptys), "the shell alone was kept for good"
+    finally:
+        if again is not None:
+            again.shutdown()
+        elif fresh is not None:
+            fresh.shutdown()
+        srv.shutdown()
+        pump(0.8)
+
+
+def test_the_longer_hold_outlasts_any_reconnect():
+    from collins import connection
+    from collins.service import hosting
+
+    assert hosting.ADOPTED_HOLD_S > 100 * sum(connection.BACKOFF_S) > hosting.ORPHAN_HOLD_S
+
+
+def test_a_shell_asked_about_for_good_is_asked_in_the_same_words(tmp_path, monkeypatch):
+    """A CLI stopped with Ctrl+Z is kept for as long as it is there."""
+    from collins.service import hosting
+
+    asked = []
+    schedule = hosting.SessionRecord._schedule_orphan_recheck
+
+    def scheduled(self, delay_s, why):
+        asked.append(why)
+        schedule(self, delay_s, why)
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=0.2)
+    monkeypatch.setattr(hosting.SessionRecord, "_schedule_orphan_recheck", scheduled)
+    monkeypatch.setattr(hosting.SessionRecord, "_not_alone_yet", lambda self: True)
+    try:
+        stage_cli(None)
+        pty = spawn_agent(client, tmp_path)["pty"]
+        assert pump(5, lambda: len(asked) > 6)
+        assert pty in core.ptys.ptys and len(set(asked)) == 1
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
 @pytest.mark.parametrize("held", ["alone", "startup", "live", "stopped"])
 def test_a_service_restart_during_the_hold_asks_again(tmp_path, monkeypatch, held):
     """The re-check goes with the service that scheduled it, so the next one
     schedules its own for a shell whose CLI is not up: a shell alone is
     closed one hold on, one still in its startup file is waited for. A CLI
     that is up is never at risk from it, in the foreground or stopped."""
+    from collins.service import hosting
+
     shell = _startup_shell(tmp_path, foreground=True) if held == "startup" else "/bin/sh"
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=2.0, shell=shell)
+    monkeypatch.setattr(hosting, "ADOPTED_HOLD_S", 2.0)
     fresh = None
     try:
         stage_cli(None if held == "alone" else "sleep 300")
@@ -2643,7 +2720,7 @@ def test_a_service_restart_during_the_hold_asks_again(tmp_path, monkeypatch, hel
         fresh = _restarted(core, tmp_path)
         record = fresh.sessions[pty]
         assert record.cli_ever_ran is (held == "live")
-        assert (record._orphan_recheck is not None) is (held in ("alone", "stopped"))
+        assert (record._orphan_recheck is not None) is (held != "live")
         if held == "alone":
             pump(1.0)
             assert pty in fresh.ptys.ptys  # a hold of its own

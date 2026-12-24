@@ -26,6 +26,7 @@ from collins.service.session import (
     PASTE_END,
     PASTE_START,
     PROMPT_SUBMIT_MS,
+    TURN_PERSISTS_MS,
     Session,
     says_at_work,
 )
@@ -147,6 +148,9 @@ class FakeTerminal:
     def had_input(self) -> bool:
         return self.input_seen
 
+    def input_count(self) -> int:
+        return len(self.writes)
+
     def unread_input(self) -> int | None:
         return self.unread
 
@@ -254,12 +258,16 @@ class FakeHost:
         self.inputs: list[str] = []  # what write_text announced, in order
         self.launches: list[str] = []  # how a watched launch went on, in order
         self.agent_running_recorded = True  # the host's last recorded reading
+        self.turns_counted = 0
 
     def alive(self):
         return self.is_alive
 
     def agent_running(self):
         return self.agent_running_recorded
+
+    def turn_counted(self):
+        self.turns_counted += 1
 
     def paint(self, text):
         self.events.append(("paint", text))
@@ -1071,6 +1079,78 @@ def test_a_turn_heard_counts_as_sent(resolving):
     assert not session.unstarted_thread()  # at an empty box all the while
     _tick(clock)
     assert host.resolved == ["ours"]
+
+
+WORKING = {
+    "progress": (termstream.Progress(3, None), termstream.Progress(0, None)),
+    "title": (termstream.Title("\u25d0 Claude Code"), termstream.Title("\u2733 Claude Code")),
+}
+
+
+@pytest.fixture(params=WORKING)
+def unused(resolving, request):
+    """A new session nothing was sent to, and what its CLI says as it goes to
+    work and as it stops."""
+    session, _provider, host, clock = resolving
+    session.start_resolver("/proj")
+    assert session.unstarted_thread()
+    return session, host, clock, *WORKING[request.param]
+
+
+@pytest.mark.parametrize("blips", [1, 5])
+def test_a_blip_of_the_cli_is_no_turn(unused, blips):
+    """One that is starting may say it is at work with no prompt anywhere."""
+    session, host, clock, at_work, idle = unused
+    for _ in range(blips):
+        session.stream_said(at_work)
+        clock.advance(TURN_PERSISTS_MS // 2)
+        session.stream_said(idle)
+        clock.advance(TURN_PERSISTS_MS)
+    assert not session.turn_seen and session.unstarted_thread() and session._nothing_sent()
+    assert not session.turn_pending()
+    assert host.turns_counted == 0
+
+
+def test_a_word_that_stands_is_a_turn(unused):
+    session, host, clock, at_work, idle = unused
+    session.stream_said(at_work)
+    clock.advance(TURN_PERSISTS_MS - 1)
+    assert not session.turn_seen and session.turn_pending()
+    clock.advance(1)
+    assert session.turn_seen and not session.unstarted_thread()
+    assert host.turns_counted == 1  # no output to settle: the facts are sent on this
+    session.stream_said(idle)
+    assert session.turn_seen  # for good
+
+
+def test_a_turn_that_flutters_as_it_starts_is_a_turn(unused):
+    """2.1.261 cleared its report again and again in a turn's first seconds."""
+    session, _host, clock, at_work, idle = unused
+    for _ in range(3):
+        session.stream_said(at_work)
+        clock.advance(300)
+        session.stream_said(idle)
+        clock.advance(100)
+    session.stream_said(at_work)
+    clock.advance(2 * TURN_PERSISTS_MS)
+    assert session.turn_seen
+
+
+def test_a_word_left_standing_by_a_cli_that_is_gone_is_no_turn(unused, monkeypatch):
+    """One that refuses its worktree, say; nor is it held against the next."""
+    session, _host, clock, at_work, _idle = unused
+    session.stream_said(at_work)
+    with monkeypatch.context() as patch:
+        patch.setattr(session, "has_running_command", lambda: False)
+        clock.advance(TURN_PERSISTS_MS)
+    assert not session.turn_seen and not session._work_signs
+
+
+def test_a_session_that_was_sent_something_needs_no_second_look(unused):
+    session, _host, _clock, at_work, _idle = unused
+    session.write_text("hello\r")
+    session.stream_said(at_work)
+    assert session.turn_seen
 
 
 def _pause(session, host, clock) -> None:

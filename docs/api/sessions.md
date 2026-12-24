@@ -72,7 +72,10 @@ as a sign of something sent were added the same day by the same author, from
 that probe run again for 22 to 30 seconds: with nothing typed one clear and
 no other report, and a title starting with `✳`; after a prompt state 3, and
 `◐` and `◑` in turn at the title's start with and without the two variables.
-No session prompted through Remote Control was observed. The sentence on
+No session prompted through Remote Control was observed. The sentences on how
+long such a sign has to stand were added later that day by the same author, on
+the statement of this page that a starting CLI's report can blip; neither that
+probe nor the 2.1.288 recordings shows a blip. The sentence on
 several files written just before a turn rests on seven more prompts of that
 probe: in four that were timed the file appeared no later than the turn's
 first sign, by 20 ms at most, and in two of the others, with a `SessionStart`
@@ -588,8 +591,12 @@ Code's Remote Control), so a turn counts as something sent too: a progress
 report of 1 to 4 (the appendix's
 [entry](#f-progress-reports-and-the-two-environment-variables)) or a title
 that starts with a turning glyph, which the CLI sets with its reports off as
-well. An idle CLI sends neither. By then the file may exist, so a search
-rested until the turn has to take one written just before it for a new one.
+well. An idle CLI sends neither, but the report of one that is still starting
+can blip with no prompt anywhere (see `busy`), so while nothing else has been
+sent a single report is not yet a turn: the sign counts once it has stood for a
+moment (Collins: 1 second), which a turn's does. By then the file may exist, so
+a search rested until the turn has to take one written just before it for a new
+one.
 Where several were, one whose first record is older than the turn is another
 session's, still being written; one alone is not ruled out by it, since a
 `SessionStart` hook's record comes first in the file and carries the time of

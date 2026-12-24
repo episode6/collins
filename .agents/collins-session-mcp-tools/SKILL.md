@@ -416,8 +416,16 @@ hear `STOPPED` and not the shim's "Collins is not running", which reads as
 "try again". The draft's text is `session.plain_text`, the paste's own cleaning:
 the new-chat Send types a draft as keystrokes, outside the box a sandboxed
 caller is in (`hold_new_chat_prompt` cleans again, `state.json` being
-untrusted). A late box somebody has typed in (`Pty.had_input`) must
-stay empty 2 s first: an empty box is also what a turn draws. The draft is a
+untrusted). A late box somebody has typed in (`Pty.inputs`) must
+stay empty 2 s first (`TOUCHED_MS`), counted again from every look that finds
+they have typed since the last (`_typed`): an empty box is also what a turn
+draws, and the box may have been empty for long before, the prompt waiting for
+`may_send`. Nor is it typed into while `Session.turn_pending` (a phone's turn,
+not known for one yet). **An error of our own with the session up**
+(`_Spawn._broke`) files the prompt too, before the answer as after it, unless
+it was typed; the caller hears `NOT_SENT` or `SENT_NO_ID`, both saying not to
+start it again. A window that could not be told (`show_pty`) stops nothing. The
+draft is a
 `new_chat_drafts` entry, **not `SessionHost.stash_draft`, which is an event to
 an attached window and loses the text where there is none**. A window shows one
 it did not write through `Sidebar.sync_drafts`.
