@@ -1746,7 +1746,7 @@ class MainWindow(Adw.ApplicationWindow):
             "reveal-transcript": self._on_reveal_transcript,
             "export-session": self._on_export_session,
             "session-details": self._on_session_details,
-            "stop-session": lambda _a, p: self._close_session_tab(p.get_string()),
+            "stop-session": lambda _a, p: self._stop_session(p.get_string()),
             "archive-session": self._on_archive_session,
             # Archive, never restore: what a landed "Merge and archive" asks
             # for (see archive_session), which the sidebar's toggle can't be.
@@ -2832,6 +2832,8 @@ class MainWindow(Adw.ApplicationWindow):
         if page is None:
             if newchat.is_draft_id(placeholder_id):
                 self._discard_new_chat_draft(placeholder_id)
+            elif (pty := uistate.open_tab_pty(placeholder_id)) is not None:
+                self._stop_pty(pty)  # a running "New session" row's stop button
             return
         tab = page.get_child()
         if (
@@ -4031,13 +4033,73 @@ class MainWindow(Adw.ApplicationWindow):
             self._close_tab_direct(page)
 
     def _close_session_tab(self, session_id: str) -> None:
-        """Sidebar row's stop button: exit the session's own tab, whether or
-        not it is the focused one — same no-dialog behavior as the header
-        button. A session with no open tab has nothing to close."""
+        """Exit the session's own tab, whether or not it is the focused one —
+        same no-dialog behavior as the header button. A session with no open
+        tab has nothing to close: one the service runs is left running (a
+        bulk archive comes through here; the stop button is _stop_session)."""
         page = self._page_for(session_id)
         if page is None:
             return
         self._close_tab_direct(page)
+
+    def _stop_session(self, session_id: str) -> None:
+        """Sidebar row's stop button: end the session, wherever it runs — its
+        tab here, its tab in another window (whose editor may have edits to
+        ask about), or with no tab at all, in the service alone."""
+        window = self
+        if self._page_for(session_id) is None:
+            window = session_window(self.get_application(), session_id, skip=self)
+        if window is not None:
+            window._close_session_tab(session_id)
+            return
+        pty = self.store.pty_for(session_id)
+        if pty is not None:
+            self._stop_pty(pty)
+
+    # Agent ptys with no tab here whose stop is under way: pty -> the attempt.
+    # The app's, not a window's: every window's sidebar has the row.
+    _stopping_ptys: dict[int, object] = {}
+
+    def _stop_pty(self, pty: int) -> None:
+        """End the session agent pty *pty* runs: through the tab showing it,
+        when some window has one (a tab can be bound to no session id), else
+        by the service's own graceful close, which needs no client attached."""
+        app = self.get_application()
+        for window in app.get_windows() if app is not None else [self]:
+            page = window._page_for_pty(pty) if isinstance(window, MainWindow) else None
+            if page is not None:
+                window._close_tab_direct(page)
+                return
+        link = apilink.current()
+        if link is None or pty in self._stopping_ptys:
+            return  # a second click would type the exit keys again
+        stopping = self._stopping_ptys
+        attempt = stopping[pty] = object()
+
+        def kill() -> None:
+            stopping.pop(pty, None)
+            current = apilink.current()
+            if current is not None and self.store.pty_running(pty):
+                current.send({"t": "close", "pty": pty, "mode": "kill"})
+
+        def refused(refusal: RequestRefused) -> None:
+            log.info("stop of pty %s refused: %s", pty, refusal.msgid)
+            stopping.pop(pty, None)
+            if refusal.error == protocol.ERROR_REFUSED:
+                kill()  # no exit keys for this agent: forced, as a tab's close is
+
+        def over() -> bool:
+            # The service forces a close nobody is attached to; another
+            # client's attached window is told instead, and answers only for
+            # a close of its own. So the budget is kept here as well. (The
+            # other client loses no edits: its tab asks before it closes.)
+            if stopping.get(pty) is attempt:
+                kill()
+            return GLib.SOURCE_REMOVE
+
+        # No text: the exit keys are the service's to know.
+        link.send({"t": "close", "pty": pty, "mode": "exit"}, on_refused=refused)
+        GLib.timeout_add_seconds(CLOSE_BUDGET_S, over)
 
     def _close_tab_direct(self, page: Adw.TabPage) -> None:
         """Shared tail of the no-dialog close paths above. The click confirmed

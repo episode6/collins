@@ -115,11 +115,14 @@ A tab is a view over a session's terminal on the service.
   stays open instead, and a toast says so; see
   [One session a window](./features#one-session-a-window). A new session
   nobody used ends instead of being detached.
-- **Exit Session** (the close dialog, the header's stop button) asks the
-  agent to exit. A session you asked to stop (an exit, *Stop
+- **Exit Session** (the close dialog, the header's stop button, the stop
+  button on any running session's sidebar row, with a tab or without) asks
+  the agent to exit. A session you asked to stop (an exit, *Stop
   Sessions and Quit*) stops even if its window goes before the agent has
   left: the service runs the graceful exit and, when the agent ignores
-  it, ends the session itself.
+  it, ends the session itself. Stopping a session from the sidebar ends it
+  for every window connected to the service: one on another machine that has
+  it open closes its tab, asking first about unsaved editor changes.
 - **Quit** detaches every tab (unless *When quitting with running
   sessions* says otherwise). With sessions running, the quit dialog says
   so and offers *Quit*, *Stop Sessions and Quit* (each agent asked to exit

@@ -22,7 +22,10 @@ told to:
 - with the link down nothing is working, and for a client that is not local a
   session at work counts only in a tab;
 - a session that ended is in the menu no more;
-- one that has no id is a "New session" row, whose click attaches its pty.
+- one that has no id is a "New session" row, whose click attaches its pty;
+- both kinds of row have a stop button, which ends the session with no tab;
+- a second window's stop button closes the tab the first one has, and one
+  whose exit keys do nothing is ended when the budget is over.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_presence.py
@@ -126,9 +129,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
-from gi.repository import GLib  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
 
 from collins import apilink, connection, i18n, traymodel, trust  # noqa: E402
+from collins.api import protocol  # noqa: E402
+from collins.api.protocol import RequestRefused  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.caffeine import WHILE_ACTIVE  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -180,6 +185,33 @@ def until(predicate, seconds: float = 10):
 def say(word: str) -> None:
     with open(os.path.join(ASKS, word), "w", encoding="utf-8"):
         pass
+
+
+def sidebar_row(win, matches):
+    """The sidebar's first row *matches* holds for, or None."""
+    index = 0
+    while (row := win.sidebar.list.get_row_at_index(index)) is not None:
+        if matches(row):
+            return row
+        index += 1
+    return None
+
+
+def placeholder_button(win, key):
+    """The trailing button of the placeholder row *key*, or None."""
+    row = sidebar_row(win, lambda r: getattr(r, "placeholder_id", None) == key)
+    if row is None:
+        return None
+    stack = [row]
+    while stack:
+        widget = stack.pop()
+        if isinstance(widget, Gtk.Button):
+            return widget
+        child = widget.get_first_child()
+        while child is not None:
+            stack.append(child)
+            child = child.get_next_sibling()
+    return None
 
 
 def script():
@@ -388,8 +420,12 @@ def script():
     yield from until(lambda: repaints, 5)
     check("a session's coming or going is itself a reason to look again", len(repaints) >= 1, len(repaints))
     repaints.clear()
-    say("exit")
-    yield from until(lambda: not item.running, 60)
+    row = sidebar_row(win, lambda r: getattr(r, "item", None) is item)
+    check("its row offers the stop button with no tab open", row._stop_btn.get_visible())
+    row._stop_btn.emit("clicked")
+    yield from until(lambda: not item.running, 20)
+    check("...which ends the session", not item.running and not app.store.pty_running(pty))
+    check("...and is gone with it", not row._stop_btn.get_visible())
     check("a session that ended is in the menu no more",
           rows() == [] and app.tray_view().sessions == 0, rows())
     yield from until(lambda: repainted(lambda v: v.sessions == 0), 5)
@@ -419,11 +455,75 @@ def script():
     yield from until(lambda: win._page_for_pty(pty) is None)
     yield 300
     repaints.clear()
-    say("exit")
-    yield from until(lambda: not app.store.pty_running(pty), 60)
+    stop = placeholder_button(win, key)
+    check("its row has a stop button too",
+          stop is not None and stop.get_icon_name() == "media-playback-stop-symbolic", stop)
+    # This one is refused its graceful exit, as an agent with no exit keys is.
+    link = apilink.current()
+    send, modes = link.send, []
+
+    def refuse_exit(message, on_reply=None, on_refused=None) -> None:
+        if message.get("t") == "close":
+            modes.append(message["mode"])
+            if message["mode"] == "exit":
+                on_refused(RequestRefused(protocol.ERROR_REFUSED, "no exit keys"))
+                return
+        send(message, on_reply, on_refused)
+
+    link.send = refuse_exit
+    if stop is not None:
+        stop.emit("clicked")
+    link.send = send
+    check("...which forces the end of one that refuses to exit", modes == ["exit", "kill"], modes)
+    yield from until(lambda: not app.store.pty_running(pty), 20)
     yield from until(lambda: repainted(lambda v: v.sessions == 0), 5)
     check("ended, it is gone, and the icon was told",
           rows() == [] and repainted(lambda v: v.sessions == 0), (rows(), len(repaints)))
+
+    # -- stopped from a second window --
+    os.unlink(NO_ID)
+    tab = win.start_background_session(REPO)
+    tab.feed_child_text("\x7f")
+    yield from until(lambda: tab.session_id and tab.takes_prompt(), 20)
+    sid, pty = tab.session_id, tab.pty_id
+    yield from until(lambda: app.store.pty_for(sid) == pty)
+    other = app.open_new_window()
+    yield 300
+    asked: list = []  # the first window's Save Changes? gate, which the close must pass
+    ask = win._ask_save_editors
+    win._ask_save_editors = lambda tabs, *rest: (asked.append(tabs), ask(tabs, *rest))
+    other.activate_action("win.stop-session", GLib.Variant("s", sid))
+    yield from until(lambda: win._page_for(sid) is None and not app.store.pty_running(pty), 20)
+    check("stopped from a second window, it ends through the first one's tab",
+          asked == [[tab]] and win._page_for(sid) is None and not app.store.pty_running(pty), asked)
+    win._ask_save_editors = ask
+
+    # -- an exit that does nothing --
+    tab = win.start_background_session(REPO)
+    tab.feed_child_text("\x7f")
+    yield from until(lambda: tab.session_id and tab.takes_prompt(), 20)
+    sid, pty = tab.session_id, tab.pty_id
+    yield from until(lambda: app.store.pty_for(sid) == pty)
+    win.detach_page(win._page_for(sid))
+    yield from until(lambda: win._page_for(sid) is None)
+    yield 300
+    modes.clear()
+
+    def lose_exit(message, on_reply=None, on_refused=None) -> None:
+        if message.get("t") == "close":
+            modes.append(message["mode"])
+            if message["mode"] == "exit":
+                return
+        send(message, on_reply, on_refused)
+
+    link.send = lose_exit
+    win.activate_action("win.stop-session", GLib.Variant("s", sid))
+    other.activate_action("win.stop-session", GLib.Variant("s", sid))
+    check("two windows' clicks ask it to exit once", modes == ["exit"], modes)
+    yield from until(lambda: not app.store.pty_running(pty), 15)
+    link.send = send
+    check("...and it is forced when the budget is over",
+          modes == ["exit", "kill"] and not app.store.pty_running(pty), modes)
 
 
 SCRIPT = script()

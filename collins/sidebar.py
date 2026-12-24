@@ -563,9 +563,12 @@ class PlaceholderRow(Gtk.ListBoxRow):
         # user's writing (the pencil above), since the click then throws
         # that writing away.
         if running:
-            # Nothing to close or discard here: the session runs on the
-            # service, and opening the row shows it.
-            trailing = None
+            # No tab to close and no draft to discard: the session runs on
+            # the service, and the button stops it, as a SessionRow's does.
+            trailing = Gtk.Button(
+                icon_name="media-playback-stop-symbolic", valign=Gtk.Align.CENTER
+            )
+            trailing.set_tooltip_text(_("Exit Session"))
         elif live and not written:
             trailing = Gtk.Button(icon_name="tab-close-symbolic", valign=Gtk.Align.CENTER)
             trailing.set_tooltip_text(_("Close tab"))
@@ -574,12 +577,11 @@ class PlaceholderRow(Gtk.ListBoxRow):
             trailing.set_tooltip_text(
                 _("Discard draft and close tab") if live else _("Discard draft")
             )
-        if trailing is not None:
-            trailing.add_css_class("flat")
-            trailing.connect(
-                "clicked", lambda *_: sidebar.emit("close-placeholder", placeholder_id)
-            )
-            box.append(trailing)
+        trailing.add_css_class("flat")
+        trailing.connect(
+            "clicked", lambda *_: sidebar.emit("close-placeholder", placeholder_id)
+        )
+        box.append(trailing)
 
         if arriving:
             _arrive_by_slide(self, box)
@@ -742,16 +744,15 @@ class SessionRow(Gtk.ListBoxRow):
         time_label.add_css_class("dim-label")
         time_label.add_css_class("caption")
 
-        # Stop acts on the tab this session is open in, for a row that isn't
-        # necessarily the focused tab. Hidden unless a tab is actually open on
-        # the session (see _on_status_changed).
+        # Stop exits the session this row runs, in a tab or with none, for a
+        # row that isn't necessarily the focused tab. Hidden unless the
+        # session runs (see _on_status_changed, which words its tooltip too).
         # A stop square, not an X: exiting a session isn't deleting anything,
         # and the close-style X read like it was.
         stop_btn = Gtk.Button(
             icon_name="media-playback-stop-symbolic", valign=Gtk.Align.CENTER
         )
         stop_btn.add_css_class("flat")
-        stop_btn.set_tooltip_text(_("Exit session and close tab"))
         stop_btn.connect(
             "clicked",
             lambda *_: self.activate_action("win.stop-session", GLib.Variant("s", item.session_id)),
@@ -1243,9 +1244,14 @@ class SessionRow(Gtk.ListBoxRow):
         if status_css is not None:
             self.add_css_class(status_css)
 
-        # Stopping works on the session's tab, so it only makes sense while
-        # one is open: a detached or idle session has no tab to exit.
-        self._stop_btn.set_visible(item.status in _IN_TAB_STATUSES)
+        # Whatever a tab holds or the service runs can be stopped from here.
+        # The CLI's own /bg agent (`background` with nothing `running`) has
+        # no pty on the service to end, so its row offers no stop.
+        in_tab = item.status in _IN_TAB_STATUSES
+        self._stop_btn.set_visible(in_tab or item.running)
+        self._stop_btn.set_tooltip_text(
+            _("Exit session and close tab") if in_tab else _("Exit Session")
+        )
 
     def _on_busy_changed(self, item: SessionItem, _pspec) -> None:
         # Only the class goes on and off here: whether a busy row poles is the

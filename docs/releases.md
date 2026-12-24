@@ -52,6 +52,9 @@ downloads of each version, see the
   not pulse). The pole in the sidebar header runs for every working session too, tab
   or no tab. A session you switch away from keeps its green line until you go
   back to it.
+- **Stop any running session from the sidebar.** The stop button is on
+  every running session's row, not only on one with a tab open: a session
+  you switched away from can be ended without opening it.
 - **Detach is what closing a tab does by default.** Opening another session
   already leaves the one you were on running, so the *Detach* buttons (the
   header's, the sidebar rows') and menu items are gone, and *Detach
