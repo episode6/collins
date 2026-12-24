@@ -739,10 +739,6 @@ class AttachmentsPage(Adw.Bin):
         if view is not None:
             view.focus_list()
 
-    def has_page_focus(self) -> bool:
-        view = self.get_child()
-        return view.has_focus_within() if view is not None else False
-
     def page_busy(self) -> bool:
         # Closing loses nothing at all: the list belongs to the session, not
         # to the panel, and the handle raises the same one straight back.

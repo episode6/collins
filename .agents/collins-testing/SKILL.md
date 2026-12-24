@@ -596,13 +596,28 @@ a tab running a real CLI, kill the foreground process group
   A `SimpleAction` a previous context menu left disabled also no-ops.
 - `widget.has_focus()` is False under a headless compositor even for the
   window's focus widget; assert `root.get_focus() is widget`. Entries report
-  focus on their inner `GtkText`. So `not page.has_page_focus()` holds there
-  whatever happens (it is `has_focus()`, False in any window that is not
-  active): a "never takes the keyboard" check gives the keyboard to what a
-  user would have it in, keeps `held = win.get_focus()`, and asserts
-  `win.get_focus() is held` afterwards. A dialog left on top hides the same
-  fault in an active window: the gh card did for `check_terminal_tools.py`
-  in CI, refusing the shell's grab.
+  focus on their inner `GtkText`. So `not widget.has_focus()` holds there
+  whatever happens (it is False in any window that is not active): a "never
+  takes the keyboard" check gives the keyboard to what a user would have it
+  in, keeps `held = win.get_focus()`, and asserts `win.get_focus() is held`
+  afterwards, and `broken_links(held) == []` (`scripts/e2e_focus.py`) for
+  where Tab starts. `Told(widget)` there says whether it heard of the keyboard
+  since it was last realized, which is all a VTE's input method goes by. A
+  dialog left on top hides the same fault in an active window, by refusing the
+  grab: the gh card did for `check_terminal_tools.py` in CI, and the welcome
+  for `check_show_diff.py`, whose seed went to a config dir its import of
+  `check_git_page` had since moved (that import sets `XDG_CONFIG_HOME`: seed
+  after it, and assert first that the agent really has the keyboard).
+- A check that moves widgets passes here and fails in CI when the outcome
+  hangs on whether a queued `GLib.idle_add` or the next frame is first. Force
+  both: `with landings(win, first, *modules)` for `first in ORDERS`
+  (`scripts/e2e_focus.py`) keeps the modules' idles and runs them before the
+  frame or after it; `frames(win)` waits for painted frames, not for time.
+- GTK 4 has no way to make a key event. `scripts/e2e_keys.py`'s `XKeys` has
+  the X server send one (XTEST over libxcb, so nothing the CI image lacks):
+  `XKeys.open(win)`, `focus()`, `press(keyval)`, a settle. None on Wayland,
+  where a check asserts what it can without; watch for the key with a capture
+  controller on the window, or a lost key passes for one that did nothing.
 - `GLib.idle_add` at default-idle priority never runs under CI's Xvfb (the
   frame clock never idles). Landings that reset gates must be
   `PRIORITY_DEFAULT`; checks must not assert on cosmetic idle settles.

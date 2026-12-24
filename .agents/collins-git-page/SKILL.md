@@ -1295,7 +1295,7 @@ their builders (`commit_subject_argv`, `commit_message_argv`,
 - **Reveal takes the keyboard unless told not to.** `DiffView.reveal
   (..., focus=True)` grabs the target hunk's view; the `show_diff` tool
   and the page's quiet open pass `focus=False`, and `check_show_diff.py`
-  asserts the focus never moved.
+  asserts the agent's terminal keeps the keyboard.
 - **A quiet open is `open_git_page(mode, focus=False)`.** `app._ShowDiff`
   calls it from the MCP dispatch (or the `PRIORITY_DEFAULT` idle its
   `rev-parse` thread lands on), then polls `settled()` on a `timeout_add`;

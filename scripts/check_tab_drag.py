@@ -71,9 +71,6 @@ class FakeShell(Gtk.Box):
     def grab_page_focus(self):
         pass
 
-    def has_page_focus(self):
-        return False
-
     def page_busy(self):
         return False
 

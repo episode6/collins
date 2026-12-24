@@ -637,11 +637,6 @@ class PrViewPage(Adw.Bin):
         else:
             self._scroller.grab_focus()
 
-    def has_page_focus(self) -> bool:
-        root = self.get_root()
-        focus = root.get_focus() if root is not None else None
-        return focus is not None and (focus is self or focus.is_ancestor(self))
-
     def page_busy(self) -> bool:
         return False  # nothing running: a PR page is cheap to refetch
 

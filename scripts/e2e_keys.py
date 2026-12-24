@@ -1,0 +1,95 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""Real key presses for a check, on X11 (CI's Xvfb).
+
+GTK 4 has no way to make a key event, so what a key does on its road through
+the window can only be seen with one the display server sent. XTEST sends
+them, asked for here through libxcb, which GTK already links: libXtst is not
+in the CI image. A key goes to the X server's input focus, which with no
+window manager is nobody's until it is set, so `focus` sets it.
+
+There is nothing of the kind on Wayland: `XKeys.open` is None there, and a
+check says so.
+"""
+
+import ctypes
+
+import gi
+
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk  # noqa: E402
+
+_PRESS, _RELEASE = 2, 3  # KeyPress, KeyRelease
+_FAKE_INPUT = 2  # XTEST's request
+_POINTER_ROOT = 1
+
+
+class _Extension(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_char_p), ("global_id", ctypes.c_int)]
+
+
+class _Request(ctypes.Structure):
+    _fields_ = [
+        ("count", ctypes.c_size_t),
+        ("ext", ctypes.POINTER(_Extension)),
+        ("opcode", ctypes.c_uint8),
+        ("isvoid", ctypes.c_uint8),
+    ]
+
+
+class _Iovec(ctypes.Structure):
+    _fields_ = [("base", ctypes.c_void_p), ("len", ctypes.c_size_t)]
+
+
+class XKeys:
+    """A connection of its own to the X server *win* is on."""
+
+    @classmethod
+    def open(cls, win):
+        return cls(win) if type(win.get_display()).__name__ == "X11Display" else None
+
+    def __init__(self, win):
+        gi.require_version("GdkX11", "4.0")
+        from gi.repository import GdkX11  # noqa: F401  (get_xid)
+
+        self._win = win
+        xcb = self._xcb = ctypes.CDLL("libxcb.so.1")
+        xcb.xcb_connect.restype = ctypes.c_void_p
+        xcb.xcb_connect.argtypes = [ctypes.c_char_p, ctypes.c_void_p]
+        for name in ("xcb_connection_has_error", "xcb_flush", "xcb_disconnect"):
+            getattr(xcb, name).argtypes = [ctypes.c_void_p]
+        xcb.xcb_set_input_focus.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint8, ctypes.c_uint32, ctypes.c_uint32,
+        ]
+        xcb.xcb_send_request.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_Request),
+        ]
+        self._conn = xcb.xcb_connect(win.get_display().get_name().encode(), None)
+        if xcb.xcb_connection_has_error(self._conn):
+            raise RuntimeError("no second connection to the X server")
+        self._xtest = _Extension(b"XTEST", 0)  # kept: libxcb writes the id in it
+
+    def focus(self) -> None:
+        """Give the window the X server's input focus."""
+        xid = self._win.get_surface().get_xid()
+        self._xcb.xcb_set_input_focus(self._conn, _POINTER_ROOT, xid, 0)
+        self._xcb.xcb_flush(self._conn)
+
+    def press(self, keyval: int) -> None:
+        """Press and release the key that types *keyval*, no modifier held."""
+        found, keys = self._win.get_display().map_keyval(keyval)
+        if not found:
+            raise ValueError(f"no key types {Gdk.keyval_name(keyval)}")
+        for kind in (_PRESS, _RELEASE):
+            # xTestFakeInputReq: libxcb fills in the opcodes and the length.
+            body = ctypes.create_string_buffer(36)
+            body[4], body[5] = kind, keys[0].keycode
+            # libxcb uses the two vectors before the one it is handed.
+            vectors = (_Iovec * 3)()
+            vectors[2] = _Iovec(ctypes.addressof(body), 36)
+            request = _Request(1, ctypes.pointer(self._xtest), _FAKE_INPUT, 1)
+            self._xcb.xcb_send_request(self._conn, 0, ctypes.addressof(vectors[2]), request)
+        self._xcb.xcb_flush(self._conn)
+
+    def close(self) -> None:
+        self._xcb.xcb_disconnect(self._conn)

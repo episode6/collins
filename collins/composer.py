@@ -841,10 +841,6 @@ class ComposerPage(Adw.Bin):
         if view is not None:
             view.focus_view()
 
-    def has_page_focus(self) -> bool:
-        view = self.get_child()
-        return view.has_focus_within() if view is not None else False
-
     def page_busy(self) -> bool:
         # An unsent draft is deliberately not "busy": closing doesn't lose
         # it — page_closed pastes it back into the agent's input box, the

@@ -12,6 +12,9 @@ before its session id lands (the ordinary case for a fresh session) has the
 draft written down the moment `session-resolved` fires, and a tab whose
 session already has one adopts it on the same signal.
 
+And the composer moving between the overlay and the panel with the keyboard
+in it, and the attachments panel, which moves the same way.
+
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \
         python3 scripts/check_composer_draft.py
 
@@ -73,9 +76,10 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
+from e2e_focus import ORDERS, broken_links, landings  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
-from collins import i18n, trust  # noqa: E402
+from collins import i18n, paneldock, panelstrip, terminal, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.state import AppState  # noqa: E402
 
@@ -268,6 +272,48 @@ def save_on_the_way_out() -> bool:
     e2e_service.settle()  # the write lands over the socket a moment later
     check("…and leaves the other session's alone", "sid-late" in saved_drafts(), saved_drafts())
 
+    win.tab_view.set_selected_page(win.tab_view.get_page(tab))
+    tab.open_composer()
+    GLib.timeout_add(1000, dock_and_float)
+    return GLib.SOURCE_REMOVE
+
+
+def dock_and_float() -> bool:
+    """The composer and the attachments panel each move between the overlay
+    and a tab of the panel, one live view: with the keyboard in it, it still
+    is after, whichever comes first of the landing and the frame."""
+    win, tab = state["win"], state["saved"]
+
+    def moved(label: str, view, move) -> None:
+        for first in ORDERS:
+            check(f"the keyboard is in {label}", win.get_focus() is view, win.get_focus())
+            with landings(win, first, terminal, paneldock, panelstrip) as between:
+                move[0]()
+            check("…no frame finds it elsewhere", all(focus is view for focus in between), between)
+            check(f"{label} moves, {first} first, and keeps it", win.get_focus() is view, win.get_focus())
+            links = broken_links(win.get_focus())
+            check("…with Tab starting from there", links == [], links)
+            move.reverse()
+            with landings(win, first, terminal, paneldock, panelstrip):
+                move[0]()
+            check(f"{label} moves back and keeps it", win.get_focus() is view, win.get_focus())
+            links = broken_links(win.get_focus())
+            check("…with Tab starting from there", links == [], links)
+            move.reverse()
+
+    moved("the composer", tab._composer._view, [tab.dock_composer, tab.undock_composer])
+    tab.close_composer()
+    e2e_service.settle()
+    tab.dock_attachments()
+    e2e_service.settle()
+    tab._attachments_view.focus_list()
+    moved("the attachments panel", win.get_focus(), [tab.undock_attachments, tab.dock_attachments])
+    finish()
+    return GLib.SOURCE_REMOVE
+
+
+def finish() -> None:
+    win = state["win"]
     # Deleting a session's transcript takes its draft with it.
     win._forget_transcript("sid-late")
     e2e_service.settle()  # the write lands over the socket a moment later
@@ -285,7 +331,6 @@ def save_on_the_way_out() -> bool:
             except OSError:
                 pass
     app.quit()
-    return GLib.SOURCE_REMOVE
 
 
 GLib.timeout_add(250, stage)

@@ -240,20 +240,32 @@ downloads of each version, see the
   dialog now names the connection being reached, with a spinner and a
   **Quit** button, until the window opens.
 
-- **A terminal the agent opens no longer takes the keyboard.** When a
+- **Nothing that opens by itself in the panel takes the keyboard.** When a
   session ran a command (`run_in_terminal`) with no terminal open yet, the
   new terminal took the keyboard from wherever you were typing: the agent,
   the composer or the sidebar's search. The next keys went to a shell, and
   Enter ran them. A hidden terminal brought back beside a docked page, and
   one shown while a page was maximized, did the same. Tab and Shift+Tab start
-  from where you were typing too, then and when a maximized page goes back
-  to its tab row.
+  from where you were typing too, then and when a page is maximized or goes
+  back to its tab row.
 
-- **A page that opens by itself no longer drops what you type.** When a pull
-  request's page or the attachments panel opened on its own in a new column
-  beside the terminal, the keyboard could sit on the new divider for a moment, and the
-  keys you typed then went nowhere. It now stays where it was, and text in a
-  search field is no longer selected by the opening.
+  A pull request's page or the attachments panel opening in a new column left
+  the keyboard on the new divider for a moment, and the keys typed then went
+  nowhere; they go where you are typing. Input methods (Chinese, Japanese,
+  Korean) keep composing at the agent after any of these.
+
+  A tab that comes up over the one you are typing in (the agent opens a second
+  terminal, a diff, a pull request page) is shown without the keyboard: your
+  keys go nowhere until you click, or press Tab for the row's tabs or
+  Shift+Tab for what is before them. A terminal that exits gives the keyboard
+  to the tab beside it only if you were typing in that terminal. And text in a
+  search field is no longer selected by a page that opens.
+
+  What you do to the panel yourself keeps your place too. The keyboard stays
+  where you are typing when you send the panel to its other side, and at the
+  same spot in a tab you move, split, rotate or maximize; Tab starts from
+  there. When the last tab of a row closes or its terminal exits, it goes back
+  to the agent.
 
 - **Sessions kept across a service restart read their transcript again.**
   A session the restarted service took over from the keeper never started
