@@ -129,16 +129,22 @@ payload). `ExecEnd` is the `LocalEnd` over it.
   `os.pidfd_open(pid)` is no substitute: it pins whoever has the number now.
 - **The kernel floor** (D26, and D36 for the network). Before Linux 6.5 there is
   no such pidfd, and then no commands at all: `pins_callers()` False means no
-  socket, no helper, no `reach-exec`, whatever the setting says. A window therefore reads the
-  **cap**, never the `reach_exec` setting. With no socket there is no forwarder
+  socket, no helper, no `reach-exec`, whatever the setting says. A window
+  therefore reads the **cap**, never the `reach_exec` setting. With no socket there is no forwarder
   either, so `reach_status` says "it needs Linux 6.5 or later" there.
 - **`forwarder` and `tcp` name a pty, and the name is only checked, never
-  believed**: the caller has to descend from that pty's shell (`_reach_shell`,
-  the same pid and pidfd as above), and the pty's launch to have typed the
-  launcher (`session.options.reach`): a plain session has no forwarder, and a
-  program of it that said it was one would make the session read `ready`. A
-  program of a ready session is let in: it can register as its own session's
-  forwarder, and gets what the session has.
+  believed**: the caller (the same pid and pidfd as above) has to stand where
+  the holder of that pty's namespace does (`ServiceCore._reach_holder`,
+  `proctree.is_reach_holder`). Three steps from the pty's shell, no more and no
+  fewer: child of pasta (a session leader with no terminal, which tells it from
+  the supervisor's other child, the session), child of this launch's supervisor
+  (its argv names `reachrun.py` and the `reach_config` in the session's
+  options), child of the shell. What can't be read is no holder. So no program
+  of a session, boxed or not, is its forwarder, puts it out, or opens a
+  connection past its check of the destination; and a launch that fell back, a
+  CLI typed again by hand and a plain session have none. Anything between those
+  processes (a wrapper around pasta, a fork in the supervisor) breaks it:
+  `check_reach_launch.py` says so.
   The newest forwarder of a pty is the one told the routes. `tcp`'s `TcpEnd` is
   bytes with no records: end of stream is the close.
 - **At most `CONNECTIONS_MAX` (128) silent and closing connections are held**,
@@ -241,7 +247,11 @@ the pty's shell
   gone, never the device's end, and what is held for the program goes with it. A
   half-close is the device's end and is passed on as one. What stays: a program
   that ended its own direction first reads a cut as an end.
-- **`ready` is the forwarder being there**, nothing else. `ReadyWatch` gives a
+- **`ready` is the forwarder being there**, nothing else, and that proves the
+  namespace: only its holder can register, it does so with its rule loaded, and
+  the supervisor starts the CLI only after a join worked. It does not prove that
+  a connection gets through (the window allows it, the device answers it), nor
+  stand against another program of the same user from outside the session. `ReadyWatch` gives a
   launch 10 s from when its CLI is seen up (or its forwarder lost), then says
   `failed` once; until then the reason is `off`. A restarted service gets the
   forwarder back within 2 s: it reconnects, `_reach_adopted` reads the row.

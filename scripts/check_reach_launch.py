@@ -14,6 +14,8 @@ from the stub.
 - the session starts able to route, and says so; a program it runs connects
   to an address of the offered subnet and reads the stub's bytes, with its own
   uid, in a network namespace that is not the service's;
+- a program of it that says it is its forwarder, or opens a connection past it,
+  is refused, and the session goes on routing;
 - the routes withdrawn, the same connect goes the ordinary way and fails, and
   the stub is asked for nothing;
 - the service is stopped and started under it: the first connect works again;
@@ -197,13 +199,26 @@ except OSError as err:
     print("no connection")
     sys.exit(3)
 """
-for name, text in (("claude", _SHIM), ("reach-to", _REACH)):
+# A program of the session that asks what only the holder of its namespace may:
+# to be the forwarder of its own pty, and a connection past the forwarder.
+_CLAIM = r"""#!/usr/bin/env python3
+import json, os, socket, sys
+for op, rest in (("forwarder", {}), ("tcp", {"host": sys.argv[2], "port": 80})):
+    link = socket.socket(socket.AF_UNIX)
+    link.settimeout(5)
+    link.connect(os.environ["COLLINS_REACH_SOCKET"])
+    link.sendall(json.dumps({"v": 1, "op": op, "pty": int(sys.argv[1]), **rest}).encode() + b"\n")
+    said = json.loads(link.makefile().readline())
+    print(op, "taken" if said["ok"] else said["reason"])
+"""
+for name, text in (("claude", _SHIM), ("reach-to", _REACH), ("claim", _CLAIM)):
     with open(f"{E2E}/bin/{name}", "w", encoding="utf-8") as fh:
         fh.write(text)
     os.chmod(f"{E2E}/bin/{name}", 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 # In a box only what it shares is there: the project itself is.
-shutil.copy2(f"{E2E}/bin/reach-to", f"{BOXED}/reach-to")
+for name in ("reach-to", "claim"):
+    shutil.copy2(f"{E2E}/bin/{name}", f"{BOXED}/{name}")
 
 sys.path.insert(0, os.path.dirname(HERE))
 
@@ -356,6 +371,7 @@ def word(stub: Stub, pty: int) -> tuple:
 ROUTED = (True, "", True, (SUBNET,))
 CONNECT = f"reach-to {HOST} 80 5"
 READ = f"read<pingat{HOST}port80>[agent0]"
+REFUSED = "forwardererrortcperror[agent0]"
 OURS = os.readlink("/proc/self/ns/net")
 
 
@@ -411,6 +427,14 @@ def main() -> None:
     check("…the client asked for that address", stub.opened == [("tcp", (HOST, 80), pty)], stub.opened)
     said = run(stub, pty, f"reach-to {HOST} 9 5")
     check("…and as many as do not fit in one window", said == f"read{BIG}[agent0]", said)
+
+    # -- a program that says it is the forwarder ---------------------------------------------
+    stub.opened.clear()
+    said = run(stub, pty, f"claim {pty} {HOST}")
+    check("a program of it can't be its forwarder, nor open a connection past it", said == REFUSED, said)
+    check("…the session is able to route still", word(stub, pty) == ROUTED, stub.said.get(pty))
+    said = run(stub, pty, CONNECT)
+    check("…and does", (said, stub.opened) == (READ, [("tcp", (HOST, 80), pty)]), (said, stub.opened))
 
     # -- withdrawn ------------------------------------------------------------------------
     stub.opened.clear()
@@ -489,6 +513,9 @@ def main() -> None:
         check("a sandboxed session is able to route too", word(stub, boxed) == ROUTED, stub.said.get(boxed))
         said = run(stub, boxed, f"./{CONNECT}; ls -d {READY} 2>/dev/null")
         check("…from inside its box", said == f"read<pingat{HOST}port80>[agent2]", said)
+        said = run(stub, boxed, f"./claim {boxed} {HOST}")
+        check("…where no program can be its forwarder either", said == REFUSED, said)
+        check("…which stays the one", word(stub, boxed) == ROUTED, stub.said.get(boxed))
 
     # -- the end -----------------------------------------------------------------------------------
     configs = sandboxplan.reach_config_dir(APP_ID)

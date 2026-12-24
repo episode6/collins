@@ -493,17 +493,33 @@ def test_what_cannot_be_restarted_is_refused_and_nothing_recorded(able):
     assert able.core.state.reach_sessions == {}
 
 
-def test_only_a_pty_launched_able_to_route_has_a_shell_for_a_forwarder(able):
-    """A program of a plain session could else say it is its forwarder, and
-    the session would read `ready` with nothing redirected."""
+@pytest.fixture
+def places(monkeypatch):
+    """What `proctree.is_reach_holder` was asked, everything it is asked
+    being one."""
+    asked = []
+
+    def is_reach_holder(*args):
+        asked.append(args)
+        return True
+
+    monkeypatch.setattr(core_mod.proctree, "is_reach_holder", is_reach_holder)
+    return asked
+
+
+def test_only_a_pty_launched_able_to_route_has_a_holder(able, places):
+    """Looked for under that pty's shell and that launch's own config."""
     client = able.client("laptop")
     plain, ready = able.agent(client), able.agent(client, reach=True)
-    assert able.core._reach_shell(plain) is None
-    assert able.core._reach_shell(ready) == able.core.ptys.get(ready).pid
-    assert able.core._reach_shell(able.shell(client)) is None
-    assert able.core._reach_shell(4242) is None
+    assert able.core._reach_holder(ready, 777) is True
+    config = session_of(able, ready).options.reach_config
+    assert config and places == [(777, able.core.ptys.get(ready).pid, reachrun.__file__, config)]
+    for pty in (plain, able.shell(client), 4242):
+        assert able.core._reach_holder(pty, 777) is False
+    # Asked for, and launched plainly.
     able.core._reach_probe = Machine("nft is not installed")
-    assert able.core._reach_shell(able.agent(client, reach=True)) is None  # asked, and launched plainly
+    assert able.core._reach_holder(able.agent(client, reach=True), 777) is False
+    assert len(places) == 1
 
 
 def test_the_configs_of_sessions_that_are_over_are_removed(able):
@@ -520,7 +536,7 @@ def test_the_configs_of_sessions_that_are_over_are_removed(able):
     assert sorted(os.listdir(directory)) == [os.path.basename(path), os.path.basename(path) + ".err"]
 
 
-def test_an_adopted_session_has_as_long_for_its_forwarder(able, monkeypatch, tmp_path):
+def test_an_adopted_session_has_as_long_for_its_forwarder(able, places, monkeypatch, tmp_path):
     """The next service, over the rows and the masters: a session launched
     able to route waits for its forwarder from the socket's start, one this
     machine could not launch so says so again, and their configs stay."""
@@ -548,7 +564,8 @@ def test_an_adopted_session_has_as_long_for_its_forwarder(able, monkeypatch, tmp
         assert fresh.start_reach(APP) is True
         assert list(fresh._reach_watch._waiting) == [ready]
         # Who may be a forwarder goes by the row.
-        assert [fresh._reach_shell(pty) for pty in (ready, unable, plain)] == [held[ready][1], None, None]
+        assert [fresh._reach_holder(pty, 777) for pty in (ready, unable, plain)] == [True, False, False]
+        assert places == [(777, held[ready][1], reachrun.__file__, path)]
         assert os.path.exists(path)
         fresh._reach_forwarder(ready, types.SimpleNamespace(set_routes=lambda routes: None))
         assert fresh._reach_watch._waiting == {} and fresh.reach.snapshot(ready)["ready"]
@@ -1219,14 +1236,51 @@ def ask_for(go, **request):
     new.rename(go)
 
 
-def launched_ready(served, pty):
-    """*pty* as one whose launch typed the launcher."""
-    session_of(served, pty).options = SessionOptions(reach=True)
+# A stand-in for `reachrun.py <config> -- <command>`: beside the command, the
+# process in pasta's place (a session of its own with no terminal, which lives
+# by a pipe) with the asker under it, or the asker in the command's.
+SUPERVISOR = """
+import subprocess, sys
+at, asker = sys.argv[3:5]
+if at == "holder":
+    keep = "exec 3<&0; " + asker + " 3<&- & a=$!; read _ <&3; kill $a"
+    subprocess.Popen(["sh", "-c", keep], start_new_session=True, stdin=subprocess.PIPE,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    asker = ":"
+subprocess.run(["sh", "-c", asker + "; exec cat"])
+"""
+CONFIG = "/run/reach/a config.json"
 
 
-def test_a_forwarder_in_the_sessions_tree_makes_it_ready(served, asking, tmp_path):
-    client, pty, _ask, _said = asking
-    launched_ready(served, pty)
+@pytest.fixture
+def launched(served, reach_socket, monkeypatch, tmp_path):
+    """`launched(at)`: a session launched able to route, as far as its
+    processes go, with an `ASKER` in the *at* place: "holder", or the
+    session's own ("command"). (client, pty, what it was told)"""
+    from collins import providers
+
+    (tmp_path / "asker.py").write_text(ASKER)
+    launcher = tmp_path / "reachrun.py"
+    launcher.write_text(SUPERVISOR)
+    monkeypatch.setattr(providers, "reachrun_path", lambda: str(launcher))
+    said = tmp_path / "said"
+    asker = f"{sys.executable} {tmp_path}/asker.py {reach_socket} {tmp_path}/go {said}"
+
+    def launch(at):
+        shell = tmp_path / "shell"
+        shell.write_text(f"#!/bin/sh\n{sys.executable} {launcher} '{CONFIG}' -- {at} '{asker}'\nexec cat\n")
+        shell.chmod(0o755)
+        monkeypatch.setenv("SHELL", str(shell))
+        client = served.client("laptop")
+        pty = served.agent(client)
+        session_of(served, pty).options = SessionOptions(reach=True, reach_config=CONFIG)
+        return client, pty, said
+
+    return launch
+
+
+def test_the_holder_of_the_sessions_namespace_makes_it_ready(served, launched, tmp_path):
+    client, pty, _said = launched("holder")
     offer(client, pty, routes=ROUTES)
     ask_for(tmp_path / "go", op="forwarder", pty=pty)
     sofar = tmp_path / "said.sofar"
@@ -1246,6 +1300,22 @@ def test_a_forwarder_in_the_sessions_tree_makes_it_ready(served, asking, tmp_pat
 
 
 @pytest.mark.parametrize("op", ["forwarder", "tcp"])
+@pytest.mark.parametrize("why", ["the session's", "another launch's", "launched plainly"])
+def test_no_other_program_of_a_ready_session_is_its_forwarder(served, launched, tmp_path, why, op):
+    client, pty, said = launched("command" if why == "the session's" else "holder")
+    session = session_of(served, pty)
+    if why == "another launch's":
+        session.options = SessionOptions(reach=True, reach_config="/run/reach/another.json")
+    elif why == "launched plainly":
+        session.options = SessionOptions()
+    offer(client, pty)
+    ask_for(tmp_path / "go", op=op, pty=pty, host="192.168.7.20", port=80)
+    assert pump(10, said.exists)
+    assert said.read_bytes() == b'{"ok":false,"reason":"error"}\n'
+    assert client.ends.of("reach", pty)[-1]["ready"] is False and opens(client) == []
+
+
+@pytest.mark.parametrize("op", ["forwarder", "tcp"])
 def test_a_program_of_a_plain_session_is_no_forwarder_of_it(served, asking, tmp_path, op):
     client, pty, _ask, said = asking
     offer(client, pty)
@@ -1256,11 +1326,11 @@ def test_a_program_of_a_plain_session_is_no_forwarder_of_it(served, asking, tmp_
 
 
 @pytest.mark.parametrize("op", ["forwarder", "tcp"])
-def test_a_program_of_one_session_is_no_forwarder_of_another(served, asking, tmp_path, monkeypatch, op):
-    client, _pty, _ask, said = asking
+def test_the_holder_of_one_session_is_no_forwarder_of_another(served, launched, tmp_path, monkeypatch, op):
+    client, _pty, said = launched("holder")
     monkeypatch.setenv("SHELL", CAT)
     other = served.agent(client)
-    launched_ready(served, other)
+    session_of(served, other).options = SessionOptions(reach=True, reach_config=CONFIG)
     offer(client, other)
     ask_for(tmp_path / "go", op=op, pty=other, host="192.168.7.20", port=80)
     assert pump(10, said.exists)
@@ -1268,9 +1338,8 @@ def test_a_program_of_one_session_is_no_forwarder_of_another(served, asking, tmp
     assert client.ends.of("reach", other)[-1]["ready"] is False and opens(client) == []
 
 
-def test_a_connection_of_the_session_is_dialled_by_its_client(served, asking, tmp_path):
-    client, pty, _ask, said = asking
-    launched_ready(served, pty)
+def test_a_connection_of_the_session_is_dialled_by_its_client(served, launched, tmp_path):
+    client, pty, said = launched("holder")
     offer(client, pty)
     ask_for(tmp_path / "go", op="tcp", pty=pty, host="192.168.7.20", port=8080)
     assert pump(10, lambda: opens(client))

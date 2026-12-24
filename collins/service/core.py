@@ -2795,7 +2795,7 @@ class ServiceCore:
             path,
             relay=self.reach,
             find_pty=self._reach_caller,
-            shell_of=self._reach_shell,
+            is_holder=self._reach_holder,
             on_forwarder=self._reach_forwarder,
         )
         try:
@@ -2910,16 +2910,22 @@ class ServiceCore:
         if swept:
             log.info("reach: removed the launch configs of %d session(s) that are over", swept)
 
-    def _reach_shell(self, pty_id: int) -> int | None:
-        """The pid of the shell on agent pty *pty_id*: what its forwarder has
-        to descend from. None when it is no live one, or was launched without
-        the network launcher (its options say so, an adopted one's by its row):
-        a plain session has no forwarder, and no program of it may say it is
-        one, since the session would read `ready`."""
+    def _reach_holder(self, pty_id: int, pid: int) -> bool:
+        """Whether *pid* holds the namespace that the session on agent pty
+        *pty_id* was launched in: the one process that may be its forwarder
+        and open its connections. By the process's place under this very
+        launch (`proctree.is_reach_holder`), which the options name, an
+        adopted session's by its row. No program of a session can stand
+        there, so none can say `ready` for it. False for a pty that is no live
+        one, or was launched without the launcher."""
         pty = self._reach_pty(pty_id)
         record = self.sessions.get(pty_id) if pty is not None else None
         options = record.session.options if record is not None else None
-        return pty.child_pid() if options is not None and options.reach else None
+        if options is None or not options.reach or not options.reach_config:
+            return False
+        return proctree.is_reach_holder(
+            pid, pty.child_pid(), providers.reachrun_path(), options.reach_config
+        )
 
     def _reach_forwarder(self, pty_id: int, forwarder) -> None:
         """The forwarder of *pty_id* came (or, None, went): `ready` is

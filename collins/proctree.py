@@ -7,7 +7,7 @@ CI, which has no GTK stack (see tests/conftest.py).
 from __future__ import annotations
 
 import os
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 
 # A session's process tree is a handful of levels deep at most; the cap only
 # stops a pathological tree (or a /proc that lies) from recursing forever.
@@ -75,6 +75,22 @@ def ancestor_pids(pid: int, limit: int = _MAX_ANCESTORS) -> set[int]:
             break
         pid = parent
     return seen
+
+
+def process_session(pid: int) -> tuple[int, int] | None:
+    """The session of *pid* and its controlling terminal's device number (0
+    for none), or None when they can't be read.
+
+    Only /proc/<pid>/stat has them, behind the command's name in parentheses:
+    the fields are read after the last `)`, which the name can't add to.
+    """
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            fields = fh.read().rpartition(b")")[2].split()
+        # state, ppid, pgrp, session, tty_nr
+        return int(fields[3]), int(fields[4])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def is_agent_process(pid: int, cli: str) -> bool:
@@ -190,6 +206,38 @@ def process_argv(pid: int) -> list[str] | None:
     if not raw.rstrip(b"\0"):
         return None
     return [part.decode("utf-8", errors="replace") for part in raw.rstrip(b"\0").split(b"\0")]
+
+
+def is_reach_holder(
+    pid: int,
+    shell: int | None,
+    launcher: str,
+    config: str,
+    *,
+    ppid_of: Callable[[int], int | None] = process_ppid,
+    argv_of: Callable[[int], list[str] | None] = process_argv,
+    session_of: Callable[[int], tuple[int, int] | None] = process_session,
+) -> bool:
+    """Whether *pid* stands where a launch able to route to a client's network
+    puts its forwarder (`reachrun.py`'s drawing): the child of pasta, which is
+    the child of the supervisor that the line typed in *shell* started, by its
+    argv the *launcher* on this launch's *config*.
+
+    Exactly three steps, because what the session runs is under the same
+    supervisor: the session itself is its other child, so its programs are
+    four steps or more from the shell. pasta is told from it by the session of
+    its own and no terminal that it was given. A launcher that fell back to a
+    plain launch has become the command, and a CLI run again by hand never was
+    one, so neither has the argv. What can't be read is no holder.
+    """
+    if not shell or shell <= 1 or not launcher or not config:
+        return False
+    pasta = ppid_of(pid)
+    supervisor = ppid_of(pasta) if pasta else None
+    if not supervisor or ppid_of(supervisor) != shell:
+        return False
+    argv = argv_of(supervisor)
+    return argv is not None and argv[1:4] == [launcher, config, "--"] and session_of(pasta) == (pasta, 0)
 
 
 def process_cmdline(pid: int) -> str | None:

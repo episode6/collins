@@ -25,8 +25,9 @@ into every sandboxed session's box. For an `exec` the injected *find_pty*
 says which agent pty the pid acts for, and a pid that is no live session's
 is answered `{"ok":false,"reason":"session"}`, the relay never asked. A
 `forwarder` or `tcp` line names its pty, and is answered `error` unless the
-pid descends from that very pty's shell (*shell_of*), as the namespace a
-session is launched in does. The pid is held to
+pid is the process that holds the namespace of that very pty's launch
+(*is_holder*), the one that has either to ask: no program of the session is
+served one. The pid is held to
 the process that connected by a pidfd taken at accept (`peer_of`): the
 caller chooses when its first line comes and may be gone by then, its pid
 another program's in another session's tree. So the pid is looked up first
@@ -97,7 +98,7 @@ from typing import Protocol
 
 from gi.repository import Gio, GLib
 
-from .. import mcpserver, proctree
+from .. import mcpserver
 from ..api import protocol
 from . import reach
 
@@ -705,8 +706,8 @@ class ReachServer:
     """Owns the listening socket and every connection to it. *relay* is
     asked for the streams (`open_exec`, `open_tcp`); *find_pty(pid)* is the
     agent pty of the session the process *pid* acts for, None when it is no
-    live session's; *shell_of(pty)* is the pid of the shell on a live agent
-    pty, None for any other; *on_forwarder(pty, forwarder)* is told a
+    live session's; *is_holder(pty, pid)* is whether *pid* is the holder of
+    the namespace the session on *pty* was launched in; *on_forwarder(pty, forwarder)* is told a
     forwarder has come, and with None that the pty has none any more. All are
     called on the main loop. *peer* is `peer_of` (a test's own answer)."""
 
@@ -715,14 +716,14 @@ class ReachServer:
         socket_path: str,
         relay: Relay,
         find_pty: Callable[[int], int | None],
-        shell_of: Callable[[int], int | None],
+        is_holder: Callable[[int, int], bool],
         on_forwarder: Callable[[int, ForwarderEnd | None], None],
         peer: Callable[[Gio.SocketConnection], tuple[int | None, int | None]] = peer_of,
     ) -> None:
         self._path = socket_path
         self._relay = relay
         self._find_pty = find_pty
-        self._shell_of = shell_of
+        self._is_holder = is_holder
         self._on_forwarder = on_forwarder
         self._forwarders: dict[int, ForwarderEnd] = {}  # the newest of each pty
         self._peer_of = peer
@@ -805,13 +806,10 @@ class ReachServer:
         pty_id = self._find_pty(peer.pid)
         return pty_id if peer.alive() else None
 
-    def _is_in(self, peer: _Peer, pty_id: int) -> bool:
-        """Whether *peer* is the shell on agent pty *pty_id* or descends from
-        it, and is alive after that was read, as in `_pty_of`."""
-        shell = self._shell_of(pty_id) if peer.pinned else None
-        if not isinstance(shell, int) or shell <= 1:
-            return False
-        return shell in proctree.ancestor_pids(peer.pid) and peer.alive()
+    def _holds(self, peer: _Peer, pty_id: int) -> bool:
+        """Whether *peer* is the holder of agent pty *pty_id*'s namespace, and
+        is alive after that was read, as in `_pty_of`."""
+        return peer.pinned and self._is_holder(pty_id, peer.pid) and peer.alive()
 
     def _heard(self, wire: _Wire, peer: _Peer, line: bytes | None, rest: bytes) -> None:
         wire.silent = False
@@ -830,7 +828,7 @@ class ReachServer:
             self._serve_exec(wire, peer, request["argv"], rest)
             return
         if op in ("forwarder", "tcp") and _is_int(request.get("pty")):
-            if self._is_in(peer, request["pty"]):
+            if self._holds(peer, request["pty"]):
                 serve = self._serve_forwarder if op == "forwarder" else self._serve_tcp
                 serve(wire, peer, request, rest)
                 return

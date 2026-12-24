@@ -524,9 +524,9 @@ ever put in there), on which a program of a session asks for a command (`op:
 "exec"`) and then carries its three streams and its exit status as records,
 and on which a ready session's forwarder registers itself (`forwarder`: told
 the routes at each change) and asks for its connections (`tcp`); those two are
-served to a process descending from the shell of the pty it names and to no
-other, and only for a pty whose launch typed the launcher
-(`ServiceCore._reach_shell`, by the session's options). Who asks is the
+served to the holder of the namespace of the pty it names and to no other
+program, the session's own included (`ServiceCore._reach_holder`: by its place
+under that launch's supervisor, `proctree.is_reach_holder`). Who asks is the
 kernel's pid, held to the process that connected by a pidfd taken at accept (`peer_of`), looked up once by
 `ServiceCore._reach_caller` (the agent's own tree, else a panel shell's
 `Pty.owner`) and never read off the request; a program no live session

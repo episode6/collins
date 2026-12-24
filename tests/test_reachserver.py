@@ -12,7 +12,6 @@ import select
 import socket
 import stat
 import struct
-import subprocess
 import time
 
 import pytest
@@ -146,15 +145,18 @@ class World:
         self.relay = Relay()
         self.owners = {os.getpid(): PTY}
         self.asked_for = []
-        # The shell on each agent pty: this process's parent, so that the
-        # peers here (this process) are in PTY's tree and in no other's.
-        self.shells = {PTY: os.getppid()}
+        # Who holds each agent pty's namespace: the peers here (this process)
+        # PTY's, and no other's.
+        self.holders = {PTY: os.getpid()}
         self.forwarders = []  # as told: (pty, whether it has one)
         self.forwarder = None
         self.server = reachserver.ReachServer(
-            path, self.relay, self.find, self.shells.get, self.forwarder_is, peer=pinned
+            path, self.relay, self.find, self.holds, self.forwarder_is, peer=pinned
         )
         self.peers = []
+
+    def holds(self, pty_id, pid):
+        return self.holders.get(pty_id) == pid
 
     def forwarder_is(self, pty_id, forwarder):
         self.forwarders.append((pty_id, forwarder is not None))
@@ -783,36 +785,33 @@ def test_a_forwarder_is_registered_and_told_the_routes_at_every_change(world):
 
 
 @pytest.mark.parametrize("line", [FORWARDER, TCP])
-def test_a_program_outside_the_ptys_own_tree_is_no_forwarder_of_it(world, line):
-    child = subprocess.Popen(["sleep", "60"])
-    try:
-        # A pty that is not there, a shell that is somebody else's (a child of
-        # this process, so no ancestor), and what no shell's pid can be.
-        for shell in (None, child.pid, 1, 0, -1):
-            world.shells[PTY] = shell
-            assert world.ask(line).rest() == ERROR
-        world.shells[PTY] = os.getppid()
-        assert world.ask({**line, "pty": PTY + 1}).rest() == ERROR
-    finally:
-        child.kill()
-        child.wait()
-    # Another live pty's, whose shell it does not descend from.
-    assert world.relay.asked == [] and world.forwarders == []
+def test_only_the_holder_of_the_ptys_namespace_is_served(world, line):
+    """Any other program that says it is one is refused, the session's own
+    too, and the forwarder there is stays the one."""
+    real = world.ask(FORWARDER)
+    assert real.read(len(OK)) == OK
+    world.holders[PTY] = os.getppid()
+    assert world.ask(line).rest() == ERROR
+    world.holders[PTY] = os.getpid()
+    assert world.ask({**line, "pty": PTY + 1}).rest() == ERROR
+    assert world.relay.asked == [] and world.forwarders == [(PTY, True)]
+    world.forwarder.set_routes(["10.0.0.0/8"])
+    assert routes_said(real) == {"routes": ["10.0.0.0/8"]}
 
 
 @pytest.mark.parametrize("line", [FORWARDER, TCP])
 def test_a_forwarder_nobody_can_vouch_for_is_refused(world, line, pin):
     """As in the lookup of a command's caller: its pid may be another's by
-    the time the tree is read, so the pidfd is asked after it."""
+    the time its place is read, so the pidfd is asked after it."""
     world.server._peer_of = lambda _connection: (os.getpid(), None)
     assert world.ask(line).rest() == ERROR
 
-    def shell_of(_pty):
+    def is_holder(_pty, _pid):
         pin.exits()
-        return os.getppid()
+        return True
 
     world.server._peer_of = lambda _connection: (os.getpid(), pin.fd)
-    world.server._shell_of = shell_of
+    world.server._is_holder = is_holder
     assert world.ask(line).rest() == ERROR
     assert world.relay.asked == [] and world.forwarders == []
 
@@ -1190,7 +1189,7 @@ def test_the_socket_is_the_users_alone_and_goes_at_the_stop(world, tmp_path):
 def test_a_socket_another_service_answers_on_is_left_to_it(world, tmp_path):
     world.server.start()
     other = reachserver.ReachServer(
-        str(tmp_path / "reach.sock"), world.relay, world.find, world.shells.get, world.forwarder_is
+        str(tmp_path / "reach.sock"), world.relay, world.find, world.holds, world.forwarder_is
     )
     with pytest.raises(OSError):
         other.start()
