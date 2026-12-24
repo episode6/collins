@@ -642,7 +642,8 @@ the launch. A
 pty a server adopts after its own restart with no id recorded has only time
 to go on: a transcript whose first record postdates the child's start is its own.
 One that launched the session with an id of its own choosing and kept that id
-across the restart binds by the name instead, as it would have without one.
+across the restart binds by the name instead, as it would have had it not
+restarted.
 Once bound, the file is watched and every read is a `landed`; a monitor
 alone misses writes on some filesystems, so a poll backs it.
 
