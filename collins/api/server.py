@@ -418,7 +418,10 @@ class SocketClient:
         if isinstance(checked, protocol.Refusal):
             log.error("api: the service sent an event the protocol refuses: %s", checked.msgid)
             return
-        if checked.type == "pty-exited":
+        if checked.type == "pty-exited" and not (checked.get("table") and checked.get("status") is None):
+            # Not for the table's word that a CLI left its shell: that pty
+            # lives on, its CLI may be started again (a restart), and with no
+            # sink here the client's acks would open its window no more.
             self.forget(int(checked.get("pty")))
         self.primary.send_text(event)
 

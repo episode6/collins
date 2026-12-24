@@ -284,6 +284,28 @@ def test_the_sink_holds_output_past_the_window_until_acked(served, monkeypatch):
 # -- the sync channel -------------------------------------------------------------
 
 
+def test_a_cli_that_leaves_its_shell_leaves_the_client_its_window(served):
+    """The table's word for it is a `pty-exited` that says the pty lives on
+    (a restart starts the CLI there again): the client's acks count still, or
+    its view would freeze a window later. An exit is an exit."""
+    server, path = served
+    raw = Raw(path)
+    raw.hello()
+    raw.request({"t": "spawn", "kind": "agent", "cwd": "/tmp", "cols": 80, "rows": 24})
+    pty = next(iter(server.core.ptys.ptys))
+    raw.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    (client,) = server.clients.values()
+    sink = client.sink_for(pty)
+    client.deliver({"t": "pty-exited", "pty": pty, "status": None, "table": True})
+    assert client.sink_for(pty) is sink
+    sink.send_output(b"more", 0)
+    raw.send({"t": "ack", "pty": pty, "offset": sink.sent})
+    assert pump(3, lambda: sink.acked == sink.sent >= 4)
+    client.deliver({"t": "pty-exited", "pty": pty, "status": 0, "table": True})
+    assert client.sink_for(pty) is not sink
+    raw.close()
+
+
 def test_the_sync_channel_answers_requests_and_its_events_land_on_the_primary(served):
     server, path = served
     primary = Raw(path)
