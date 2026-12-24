@@ -176,8 +176,9 @@ downloads of each version, see the
   session's sidebar row then has a mark, with *Stop Client Access* in its menu,
   and the status icon's menu says how many sessions have access. Archiving or
   trashing a session that no tab shows ends its access. A session
-  passes what it has on to the ones it starts with `start_session`, until you
-  stop its access.
+  passes what it has on to the ones it starts with `start_session`; each is
+  stopped by itself, and *Stop Client Access* says how many others still have
+  access.
   [Client access](/guide/features#client-access) has the details. *Client
   network for new sessions* is unavailable, with the reason under it, on a
   service that cannot launch such a session.

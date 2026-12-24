@@ -560,10 +560,12 @@ class RemoteStore(GObject.Object):
         words = {self._lent[pty] for pty in self.lent_ptys(row_id)}
         return "exec" if "exec" in words else "net" if words else ""
 
-    def lent_sessions(self) -> int:
-        """How many sessions this device lends something: ptys whose sessions
-        are one conversation, continued under another id, are one."""
-        sessions = {pty: self._agent_ptys.get(pty, {}).get("session") for pty in self._lent}
+    def lent_sessions(self, ptys: Iterable[int] | None = None) -> int:
+        """How many sessions this device lends something (or how many *ptys*
+        are): ptys whose sessions are one conversation, continued under another
+        id, are one."""
+        ptys = self._lent if ptys is None else ptys
+        sessions = {pty: self._agent_ptys.get(pty, {}).get("session") for pty in ptys}
         return len({self.state.resolve_forward(s) if s else pty for pty, s in sessions.items()})
 
     # -- lookups ----------------------------------------------------------------------

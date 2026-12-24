@@ -1842,9 +1842,9 @@ may do, and **Stop Client Access** in the row's right-click menu takes it back
 from there. The status icon's menu says how many sessions have access, also
 with every window closed to the panel. A session that starts another one (the
 `start_session` tool) passes on what it has at that moment: the new session's
-row has the mark from the start. You can stop it there alone, and stopping the
-first session's access stops what it passed on, except where you ticked the
-box yourself.
+row has the mark from the start, and that is where you stop it. Stopping the
+first session leaves the ones it started with what they have; *Stop Client
+Access* then says how many other sessions still have access.
 
 Archiving a session, or its project, or trashing its transcript ends the access
 too, unless a tab still shows it or *Show archived sessions* still lists it.

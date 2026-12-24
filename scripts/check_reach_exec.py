@@ -22,8 +22,9 @@ chip's own check). Then, on the service's side:
   runs on, and to its end, while the window shows another session, its row
   marked; *Stop Client Access* on the row ends one that is running; a session
   the agent starts with `start_session` runs commands here with no tab ever
-  opened on it, loses that when it is taken back from the one that started it,
-  and is refused when that one was lent nothing.
+  opened on it, keeps that when it is taken back from the one that started it
+  (the window says how many still have access) and loses it on its own row, and
+  is refused when that one was lent nothing.
   One in an archived project has no row, and keeps what it inherited only
   while the archive is shown; one whose CLI left its shell to another client
   has none either, and is lent nothing a while later;
@@ -567,6 +568,7 @@ def tabless(win, tab):
 
     # -- a session it starts -------------------------------------------------------------
     agent = client.request({"t": "pty.info", "pty": pty})["child_pid"]
+    app.take_back_access(list(app.reach_client.lent()))  # (the boxed one, still: the toast counts)
     for lending in (True, False):
         word = "lent" if lending else "not lent"
         app.reach_client.set_session(pty, sid, exec_=lending)
@@ -594,14 +596,28 @@ def tabless(win, tab):
             nap_line, seconds = nap()
             client.send_input(child, nap_line.encode() + b"\r")
             yield from wait(lambda seconds=seconds: sleeping(seconds))
+            row = win.store.agent_ptys()[child]["session"]
+            toasts: list[str] = []
+            win.show_toast = toasts.append
             win.activate_action("win.stop-client-access", GLib.Variant("s", sid))
+            yield from wait(lambda: not win.sidebar._rows[sid]._lent_mark.get_visible())
+            yield int(reachclient.REACH_KILL_S * 1000) + 500
+            check("Stop Client Access on the first one's row leaves its command", len(sleeping(seconds)) == 1, sleeping(seconds))
+            now = app.reach_client.lent()
+            check("…what it was lent", (pty in now, child in now) == (False, True), now)
+            marks = [win.sidebar._rows[one]._lent_mark.get_visible() for one in (sid, row)]
+            check("…and its mark, the first one's gone", marks == [False, True], marks)
+            said = ["Other sessions that still have access to this computer: 1"]
+            check("…which a toast says", toasts == said, toasts)
+            win.activate_action("win.stop-client-access", GLib.Variant("s", row))
             yield from wait(lambda seconds=seconds: not sleeping(seconds), reachclient.REACH_KILL_S + 1)
-            check("Stop Client Access on the first one's row ends its command", sleeping(seconds) == [], sleeping(seconds))
+            check("Stop Client Access on its own row ends it", sleeping(seconds) == [], sleeping(seconds))
             now = app.reach_client.lent()
             check("…neither being lent anything", not {pty, child} & now.keys(), now)
-            row = win.store.agent_ptys()[child]["session"]
             yield from wait(lambda row=row: not win.sidebar._rows[row]._lent_mark.get_visible())
             check("…nor its row marked", not win.sidebar._rows[row]._lent_mark.get_visible())
+            check("…and nobody left to tell of", toasts == said, toasts)
+            del win.show_toast
         client.request({"t": "close", "pty": child, "mode": "kill"})
         yield from wait(lambda child=child: child not in win.store.agent_ptys())
         yield from wait(lambda child=child: not app.reach_client.has(child))

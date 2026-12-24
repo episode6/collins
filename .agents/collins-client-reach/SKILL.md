@@ -284,15 +284,11 @@ its whole life. It is the trust boundary.
   whose access has just ended. A pty that has a record keeps it. This is the one
   record nobody ticked, and it is made here because the service must not be able
   to widen what a person lent.
-- **A child's kinds follow their lender's** (D31's second part), or an agent
-  could make a grant outlast the person's stop by starting sessions. A record
-  knows its `lender` and which kinds it `inherited`. Every change goes through
-  `_set`, which turns the kinds that are off now off in the lender's heirs too
-  (`_take_from_heirs`, transitive, under the same hold of `_lock` as the
-  lender's own change), each with its own hang-up, offer and `on_change`. A kind
-  named to `set_session` on the child, on or off, is the child's own from then
-  on; None leaves it inherited, so never pass a kind the person did not move.
-  `forget(lender)` is no taking back: the children keep what they have as theirs.
+- **A child's record is its own** from then on (D31, the user's ruling: "each
+  session has to be stopped separately"). Nothing its parent's record does later,
+  off, on or gone, reaches it, so a stop of the first session leaves lent the
+  ones it started. The window says how many still are (`_stop_client_access`'s
+  toast, D42), and each has its mark and its own stop.
 - **An exit with no tab.** `App._on_lent_pty_exited` hears the pty table. An exit
   with a status forgets. One with none is a CLI that left a living shell, or an
   exit nobody knows the status of: it asks `pty.info` and forgets on "no such
@@ -357,7 +353,7 @@ goes off).
   are in no offer, on either end, whatever the list says.
 - **Every end from outside goes through `_hang_up(pty, kinds)`**, which cuts the
   connections of `net` (`shutdown`, on the asking thread) as it hangs up the
-  commands of `exec`: the switch, the lender's cascade, `forget`, the link, the
+  commands of `exec`: the switch, `forget`, the link, the
   channel. **Only the reactor closes a socket** (`_drop`): a number closed on
   another thread could be another file's by the time the selector looks at it.
 - **A clean close by the service is not the end of the bytes** (R8). `reach.close`
@@ -378,7 +374,7 @@ goes off).
   network nothing is read and the reactor does not tick.
 - **One place reads them**, `_current_routes`, on the reactor alone: `ip` twice,
   1 s each at worst, no stream's bytes moving meanwhile. The answer stands for
-  `ROUTES_FRESH_S`, for a parent and its heirs; `routes_changed` and
+  `ROUTES_FRESH_S`, for a parent and its children; `routes_changed` and
   `link_lost` drop it, a read under way included. A failed read is no network:
   a stale one is what this exists for. `networks()` is the last answer and
   `read_networks()` asks for one with nothing lent, both for a surface to show.

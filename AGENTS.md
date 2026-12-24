@@ -500,10 +500,8 @@ or a trash of the session included, below):
 **what is lent outlives the tab**. `on_change` tells the app of every move
 (on whatever thread), and a `parent` event makes the child's record a copy of
 the parent's when that has something on (`child_started`), the one record
-nobody ticked. What it has from the parent stays the parent's to lose: a kind
-going off there goes off in every record that inherited it, down the chain,
-under the same hold of the lock (`_take_from_heirs`); a kind the person set on
-the child is its own, and all of them are once the parent has ended. The reach channel closing alone (`on_reach_closed`) ends the
+nobody ticked: its own from then on, so each session is stopped by itself, and
+*Stop Client Access* says how many others still have something. The reach channel closing alone (`on_reach_closed`) ends the
 streams and keeps the offers and the link. A window that dies without a
 quit has **the guard** (`reachguard.py`, standard library only, run by its
 path; one per app process from the first command on, and no command starts

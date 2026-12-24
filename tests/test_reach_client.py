@@ -637,75 +637,49 @@ def test_a_child_is_lent_what_its_parent_is(world, net, exec_):
     assert heard == ([lent, lent] if net else [lent])  # and once more with the routes of its offer
 
 
-def test_what_a_parent_loses_its_child_loses(world):
-    """The person's stop is a stop: a session cannot make what it is lent
-    outlast it by starting others."""
-    world.build(routes=lambda: ["10.0.0.0/8"])
-    world.client.set_session(PTY, "s", net=True, exec_=True)
-    world.client.child_started(child_event())
-    pid = world.start("sleep", world.nap(), pty=8)
-    heard = changes(world)
-    world.client.set_session(PTY, "s", exec_=False)  # one kind goes alone
-    assert gone(pid)
-    assert world.client.state(8) == {"net": True, "exec": False, "routes": ["10.0.0.0/8"]}
-    world.client.set_session(PTY, "s", exec_=True)  # and does not come back with the parent's
-    assert world.client.state(8)["exec"] is False
-    world.client.set_session(PTY, "s", net=False, exec_=False)
-    world.settle()
-    assert world.client.lent() == {} and world.client.has(8)
-    assert heard == [(PTY, "net"), (8, "net"), (PTY, "exec"), (PTY, ""), (8, "")]
-    said = [(m["net"], m["routes"], m["exec"]) for m in world.link.primary if m["pty"] == 8]
-    assert said == [(True, ["10.0.0.0/8"], True), (True, ["10.0.0.0/8"], False), (False, [], False)]
-
-
-@pytest.mark.parametrize("own", ["ticked", "ticked again"])
-def test_what_the_person_set_on_a_child_is_the_childs_own(world, own):
-    world.client.set_session(PTY, "s", net=True, exec_=True)
-    world.client.child_started(child_event())
-    if own == "ticked again":
-        world.client.set_session(8, "t", exec_=False)
-    world.client.set_session(8, "t", exec_=True)
-    world.client.set_session(PTY, "s", net=False, exec_=False)
-    assert world.client.lent() == {8: "exec"}  # its network was still the parent's
-    assert world.client.state(8)["net"] is False
-
-
-def test_a_word_that_leaves_a_kind_as_it_was_leaves_it_the_parents(world):
-    world.allow()
-    world.client.child_started(child_event())
-    world.client.set_session(8, "its id now", net=False)
-    world.client.set_session(PTY, "s", exec_=False)
-    assert world.client.lent() == {}
-
-
-def test_a_grandchild_goes_with_the_chain(world):
-    world.allow()
-    world.client.child_started(child_event())
-    world.client.child_started(child_event(pty=9, parent=8))
-    world.client.child_started(child_event(pty=10, parent=PTY))
-    world.client.child_started(child_event(pty=11, parent=10))
-    world.client.set_session(10, "t", exec_=True)  # ticked by hand, so its own children's to keep
-    world.client.set_session(PTY, "s", exec_=False)
-    assert world.client.lent() == {10: "exec", 11: "exec"}
-
-
-def test_a_parent_that_ends_takes_nothing(world):
-    world.allow()
-    world.client.child_started(child_event())
-    pid = world.start("sleep", world.nap(), pty=8)
-    heard = changes(world)
-    world.client.forget(PTY)
-    assert world.client.lent() == {8: "exec"} and heard == [(PTY, "")]
+@pytest.mark.parametrize("kinds", [("net",), ("exec_",), ("net", "exec_")])
+def test_stopping_a_parent_leaves_its_child_alone(net, lan, kinds):
+    """Each session is stopped by itself: a child's record is its own."""
+    net.allow()
+    net.client.child_started(child_event())
+    pid = net.start("sleep", net.nap(), pty=8)
+    peer = connect(net, lan, stream=2, pty=8)
+    heard, sent = changes(net), len(net.link.primary)
+    net.client.set_session(PTY, "s", **dict.fromkeys(kinds, False))
+    net.settle()
+    assert net.client.state(8) == {"net": True, "exec": True, "routes": [LAN]}
     assert process_state(pid) not in (None, "Z")
-    # Nor does anything a pty of that number is told later.
-    world.client.set_session(PTY, "another", exec_=False)
-    assert world.client.lent() == {8: "exec"}
+    net.feed(b"still", stream=2, flags=EOF)
+    assert everything(peer) == b"still"
+    assert [pty for pty, _word in heard] == [PTY]
+    assert [offer["pty"] for offer in net.link.primary[sent:]] == [PTY]
 
 
-def test_a_child_made_as_its_parent_is_stopped_is_lent_nothing(world):
-    """Either it is not lent to or it is taken back from."""
+def test_a_parent_switched_on_again_changes_nothing_in_its_child(world):
+    world.client.set_session(PTY, "s", net=True, exec_=True)
+    world.client.child_started(child_event())
+    world.client.set_session(8, "t", net=False, exec_=False)
+    for on in (False, True):
+        world.client.set_session(PTY, "s", net=on, exec_=on)
+    assert world.client.lent() == {PTY: "exec"} and world.client.has(8)
+
+
+def test_a_parent_that_ends_leaves_its_child_as_it_was(world):
+    world.allow()
+    world.client.child_started(child_event())
+    pid = world.start("sleep", world.nap(), pty=8)
+    heard, sent = changes(world), len(world.link.primary)
+    world.client.forget(PTY)
+    world.settle()
+    assert world.client.lent() == {8: "exec"} and heard == [(PTY, "")]
+    assert process_state(pid) not in (None, "Z") and len(world.link.primary) == sent
+
+
+def test_a_child_is_never_made_from_a_parent_already_stopped(world):
+    """It is lent all its parent had, or nothing: and once the stop has
+    returned, no child that was not there by then."""
     for child in range(100, 200):
-        world.client.set_session(PTY, "s", exec_=True)
+        world.client.set_session(PTY, "s", net=True, exec_=True)
         together = threading.Barrier(2)
 
         def start(child=child, together=together):
@@ -715,21 +689,22 @@ def test_a_child_made_as_its_parent_is_stopped_is_lent_nothing(world):
         thread = threading.Thread(target=start)
         thread.start()
         together.wait()
-        world.client.set_session(PTY, "s", exec_=False)
+        world.client.set_session(PTY, "s", net=False, exec_=False)
+        there = world.client.has(child)
         thread.join()
-        assert world.client.lent() == {}
+        assert world.client.has(child) is there
+        lent = world.client.state(child)
+        assert (lent["net"], lent["exec"]) == (there, there)
 
 
-def test_a_parent_stopped_with_the_link_down_takes_its_childs_too(world):
+@pytest.mark.parametrize("how", ["link_lost", "shutdown"])
+def test_what_a_child_has_goes_with_the_link_and_the_quit(world, how):
     world.allow()
     world.client.child_started(child_event())
-    pid = world.start("sleep", world.nap(), pty=8)
-    sent = len(world.link.primary)
-    world.link.connected = False  # `link_lost` has yet to run
     world.client.set_session(PTY, "s", exec_=False)
-    assert gone(pid) and world.client.lent() == {}
-    world.settle()
-    assert len(world.link.primary) == sent
+    pid = world.start("sleep", world.nap(), pty=8)
+    getattr(world.client, how)()
+    assert gone(pid) and not world.client.has(8) and world.client.lent() == {}
 
 
 def test_a_child_runs_a_command_and_ends_by_itself(world):
@@ -2079,7 +2054,7 @@ class Reads:
         return self.routes
 
 
-def test_a_parent_and_its_heirs_cost_one_read(world, monkeypatch):
+def test_a_parent_and_its_children_cost_one_read(world, monkeypatch):
     monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
     reads = Reads(LAN)
     world.build(routes=reads)
@@ -2399,22 +2374,11 @@ def test_the_network_switched_off_as_an_address_is_dialled_dials_nothing(net, la
 def end_net(world, how):
     if how == "off":
         world.client.set_session(PTY, "s", net=False)
-    elif how == "parent":  # `PTY` has it from here
-        world.client.set_session(1, "lender", net=False)
     else:
         end_by(world, how)
 
 
-NET_ENDS = ["close", "off", "parent", "forget", "channel", "link_lost", "shutdown"]
-
-
-def lent(world, how):
-    """The network lent to `PTY`, by a parent's session when that is what ends it."""
-    if how == "parent":
-        world.client.forget(PTY)
-        world.client.set_session(1, "lender", net=True)
-        world.client.child_started(child_event(pty=PTY, parent=1))
-        world.settle()
+NET_ENDS = ["close", "off", "forget", "channel", "link_lost", "shutdown"]
 
 
 def finish(world, how):
@@ -2426,7 +2390,6 @@ def finish(world, how):
 
 @pytest.mark.parametrize("how", NET_ENDS)
 def test_every_end_of_what_is_lent_ends_its_connections(net, lan, how):
-    lent(net, how)
     peer = connect(net, lan)
     if how in ("close", "shutdown"):
         finish(net, how)
@@ -2448,7 +2411,6 @@ def test_every_end_of_what_is_lent_ends_its_connections(net, lan, how):
 
 @pytest.mark.parametrize("how", NET_ENDS)
 def test_every_end_gives_up_a_dial_under_way(net, lan, how):
-    lent(net, how)
     ask(net, lan.hole())
     net.settle()
     (connection,) = net.client._connections
