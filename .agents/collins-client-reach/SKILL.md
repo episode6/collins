@@ -352,13 +352,9 @@ goes off).
   and `connect_ex` runs under `_commands_lock` unless it was cut. So a
   `set_session(net=False)` either is seen by the check or finds the entry, and
   when it has returned nothing leaves this device. Keep that order.
-- **This device is never dialled** (`_is_own`), though the subnet lent has its
-  address in it, and a list may name it: a session would reach what listens
-  here, past the firewall. Asked by a bind, at the dial, under the same lock as
-  `connect_ex`: a list read earlier is stale when the network moves, and the
-  connected socket's own name is no answer (a dial to a second address leaves
-  from the first). None is "cannot tell" and dials nothing. The tests' `lan`
-  answers it for them, since every listener of theirs is this machine.
+- **This device's own address on a lent network is dialled like any other, and
+  the loopback is not** (D35, the user's ruling): `127.0.0.0/8` and `0.0.0.0/8`
+  are in no offer, on either end, whatever the list says.
 - **Every end from outside goes through `_hang_up(pty, kinds)`**, which cuts the
   connections of `net` (`shutdown`, on the asking thread) as it hangs up the
   commands of `exec`: the switch, the lender's cascade, `forget`, the link, the

@@ -1728,14 +1728,6 @@ class Lan:
         own = types.SimpleNamespace(**vars(socket))
         own.socket = Dialler
         monkeypatch.setattr(reachclient, "socket", own)
-        # Every device of the tests is this machine: which address is its own
-        # is the test's word. (`really_own` is the real answer.)
-        self.own = False
-        self.really_own = ReachClient._is_own
-        self.asked_own = []
-        monkeypatch.setattr(
-            ReachClient, "_is_own", staticmethod(lambda host: (self.asked_own.append(host), self.own)[1])
-        )
         self.made = []
 
     def listen(self, backlog=8):
@@ -2335,119 +2327,47 @@ def test_frames_before_the_connection_is_open_are_dropped(net, lan):
     assert net.client._streams[1].held_bytes == 0
 
 
-# -- this device itself
+# -- this device's own address, on a network it lends
 
 
-def test_which_addresses_are_this_devices():
-    assert ReachClient._is_own("127.0.0.1") is True
-    assert ReachClient._is_own("127.8.8.8") is True  # every one of them
-    assert ReachClient._is_own("198.51.100.1") is False  # TEST-NET-2: nobody's
+@pytest.fixture
+def own():
+    """An address of this machine that is no loopback, as an offer names it."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         try:
             probe.connect(("198.51.100.1", 9))  # (sends nothing)
         except OSError:
             pytest.skip("this machine has no route to have an address on")
-        assert ReachClient._is_own(probe.getsockname()[0]) is True
+        address = probe.getsockname()[0]
+    if address.startswith("127."):
+        pytest.skip("this machine has no address but the loopback's")
+    return address
 
 
-class Kernel:
-    """`reachclient`'s `socket` module with binds that end as told: an errno,
-    or None for one that succeeds. An address not told of is nobody's."""
-
-    def __init__(self, monkeypatch, binds):
-        self.binds = binds
-        self.no_socket = False
-        self.closed = 0
-        kernel = self
-
-        class Probe:
-            def __init__(self, *_kind):
-                if kernel.no_socket:
-                    raise OSError(errno.EMFILE, "none left")
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_exc):
-                kernel.closed += 1
-
-            def bind(self, address):
-                said = kernel.binds.get(address[0], errno.EADDRNOTAVAIL)
-                if said is not None:
-                    raise OSError(said, "no")
-
-        made = types.SimpleNamespace(**vars(socket))
-        made.socket = Probe
-        monkeypatch.setattr(reachclient, "socket", made)
-
-
-def test_what_the_kernel_says_of_an_address(monkeypatch):
-    kernel = Kernel(monkeypatch, {"192.168.77.5": None, "192.168.77.6": errno.EACCES})
-    assert ReachClient._is_own("192.168.77.5") is True
-    assert ReachClient._is_own("192.168.77.6") is None
-    assert ReachClient._is_own("192.168.77.7") is False
-    assert kernel.closed == 6  # each probe, whatever it found
-    kernel.binds["192.0.2.1"] = errno.EPERM
-    assert ReachClient._is_own("192.168.77.7") is None
-    kernel.binds["192.0.2.1"] = None  # it binds anything (ip_nonlocal_bind)
-    assert [ReachClient._is_own(f"192.168.77.{n}") for n in (5, 6, 7)] == [None] * 3
-    kernel.no_socket = True
-    assert ReachClient._is_own("192.168.77.5") is None
-
-
-@pytest.mark.parametrize("route", [LAN, f"{HOST}/32"])
-def test_this_device_is_not_dialled_whatever_names_it(net, lan, route):
-    net.routes = [route]
-    net.client.set_session(PTY, "s", net=True)
-    net.settle()
-    server = lan.listen()
-    server.settimeout(0.1)
-    before = open_fds()
-    lan.own = True
-    ask(net, server.getsockname()[1])
-    assert net.link.result() == (False, "policy")
-    net.settle()
-    assert lan.asked_own == [HOST] and lan.dialled == []
-    with pytest.raises(TimeoutError):
-        server.accept()
-    assert not net.client._connections and not net.client._streams
-    assert opened_since(before) == {}
-    lan.own = False
-    connect(net, lan, stream=2)  # another device there is
-
-
-def test_the_real_answer_keeps_a_session_off_a_listener_here(net, lan, monkeypatch):
-    """With nothing patched but the offer, which could never say this."""
-    monkeypatch.setattr(ReachClient, "_is_own", staticmethod(lan.really_own))
-    server = lan.listen()
-    with net.client._lock:
-        net.client._records[PTY].routes = ["127.0.0.0/8"]
-    ask(net, server.getsockname()[1], host="127.0.0.1")
-    assert net.link.result() == (False, "policy") and lan.dialled == []
-
-
-def test_a_device_that_cannot_tell_dials_nothing_and_says_so_once(net, lan, caplog):
-    lan.own = None
-    with caplog.at_level("WARNING", logger="collins.reachclient"):
-        for stream in (1, 2):
-            ask(net, 22, stream=stream)
-            assert net.link.result(stream) == (False, "error")
-        net.settle()
-    assert lan.dialled == [] and not net.client._connections
-    assert caplog.text.count("cannot tell which addresses are its own") == 1
-
-
-def test_an_address_is_asked_of_and_dialled_under_one_lock(net, lan, monkeypatch):
-    """So no end from outside comes between the answer and the dial."""
-    held = []
-
-    def is_own(_host):
-        held.append(net.client._commands_lock.locked())
-        return False
-
-    monkeypatch.setattr(net.client, "_is_own", is_own)
-    connect(net, lan)
-    assert held == [True]
+def test_this_devices_own_address_is_dialled_like_any_other(world, own):
+    """Real sockets, nothing mapped: what listens on every address of this
+    device is reached at the one on the network lent, and not at the loopback."""
+    world.build(routes=lambda: [f"{own}/32"])
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    with socket.create_server(("0.0.0.0", 0)) as server:
+        server.settimeout(WAIT_S)
+        port = server.getsockname()[1]
+        ask(world, port, host=own)
+        peer, _ = server.accept()
+        with peer:
+            peer.settimeout(WAIT_S)
+            assert world.link.result() == (True, "")
+            world.feed(b"to it", flags=EOF)
+            assert everything(peer) == b"to it"
+            peer.sendall(b"and back")
+        assert wait_for(lambda: world.link.output() + world.link.output(flags=EOF) == b"and back")
+        server.settimeout(0.1)
+        for stream, host in ((2, "127.0.0.1"), (3, "127.0.1.1"), (4, "0.0.0.0")):
+            ask(world, port, host=host, stream=stream)
+            assert world.link.result(stream) == (False, "policy")
+        with pytest.raises(TimeoutError):
+            server.accept()
 
 
 def test_the_network_switched_off_as_an_address_is_dialled_dials_nothing(net, lan):

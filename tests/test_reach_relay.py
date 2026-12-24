@@ -293,7 +293,7 @@ def test_cleaning_keeps_networks_and_drops_everything_else():
         "0.0.0.0/8",
         "0.1.2.0/24",
         "127.0.0.0/8",
-        "127.0.0.1/32",  # this device itself
+        "127.0.0.1/32",  # a client's loopback
         "126.0.0.0/7",  # reaches into the loopback
         "224.0.0.0/4",
         "239.1.2.3/32",

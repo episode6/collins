@@ -809,10 +809,9 @@ serving client, below).
    `224.0.0.0/3`; it goes on with the others, and of those it uses the
    first `REACH_ROUTES_MAX`. No offer can therefore hand a session a
    client's loopback. The client's own address on a network it offers is
-   the client's to keep back: a client refuses, with `policy`, a `tcp` open
-   to any address of its own device, whatever its offer names. A server has
-   no means to check that, and does not count on it for anything beyond
-   what a person is told. The reference bounds `routes` far more loosely than
+   inside the offer like any other: a `tcp` open to it is dialled, and
+   reaches what listens on that address of the client's device. The
+   reference bounds `routes` far more loosely than
    this (`REACH_OFFER_LIST_MAX` entries of any plain value) for one
    reason: so that `net` and `exec` are read whatever the list holds.
    **An offer a server cannot read withdraws.** When a `reach.offer`
