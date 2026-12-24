@@ -25,6 +25,7 @@ from gi.repository import GLib
 
 from collins import mcptools, reachrun, sandboxplan
 from collins.api import protocol
+from collins.providers import SessionOptions
 from collins.service import core as core_mod
 from collins.service import reach, reachserver
 from collins.service.core import ServiceCore
@@ -481,13 +482,28 @@ def test_what_cannot_be_restarted_is_refused_and_nothing_recorded(able):
     client = able.client("laptop")
     sid = "5c0d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e11"
     unnamed, fork = able.agent(client), able.agent(client, session=sid, fork=True)
-    for pty in (unnamed, fork, able.shell(client)):
+    attached = able.agent(client, session="7e1d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e11")
+    session_of(able, attached).attached_background = True
+    for pty in (unnamed, fork, attached, able.shell(client)):
         for ready in (True, False):
             with pytest.raises(loopback.RequestRefused) as refused:
                 client.request({"t": "reach.restart", "pty": pty, "ready": ready})
             assert refused.value.error == protocol.ERROR_REFUSED
             assert refused.value.msgid == core_mod.REACH_RESTART_REFUSED_MSGID
     assert able.core.state.reach_sessions == {}
+
+
+def test_only_a_pty_launched_able_to_route_has_a_shell_for_a_forwarder(able):
+    """A program of a plain session could else say it is its forwarder, and
+    the session would read `ready` with nothing redirected."""
+    client = able.client("laptop")
+    plain, ready = able.agent(client), able.agent(client, reach=True)
+    assert able.core._reach_shell(plain) is None
+    assert able.core._reach_shell(ready) == able.core.ptys.get(ready).pid
+    assert able.core._reach_shell(able.shell(client)) is None
+    assert able.core._reach_shell(4242) is None
+    able.core._reach_probe = Machine("nft is not installed")
+    assert able.core._reach_shell(able.agent(client, reach=True)) is None  # asked, and launched plainly
 
 
 def test_the_configs_of_sessions_that_are_over_are_removed(able):
@@ -531,6 +547,8 @@ def test_an_adopted_session_has_as_long_for_its_forwarder(able, monkeypatch, tmp
         assert fresh._reach_watch._waiting == {}
         assert fresh.start_reach(APP) is True
         assert list(fresh._reach_watch._waiting) == [ready]
+        # Who may be a forwarder goes by the row.
+        assert [fresh._reach_shell(pty) for pty in (ready, unable, plain)] == [held[ready][1], None, None]
         assert os.path.exists(path)
         fresh._reach_forwarder(ready, types.SimpleNamespace(set_routes=lambda routes: None))
         assert fresh._reach_watch._waiting == {} and fresh.reach.snapshot(ready)["ready"]
@@ -1201,8 +1219,14 @@ def ask_for(go, **request):
     new.rename(go)
 
 
+def launched_ready(served, pty):
+    """*pty* as one whose launch typed the launcher."""
+    session_of(served, pty).options = SessionOptions(reach=True)
+
+
 def test_a_forwarder_in_the_sessions_tree_makes_it_ready(served, asking, tmp_path):
     client, pty, _ask, _said = asking
+    launched_ready(served, pty)
     offer(client, pty, routes=ROUTES)
     ask_for(tmp_path / "go", op="forwarder", pty=pty)
     sofar = tmp_path / "said.sofar"
@@ -1222,10 +1246,21 @@ def test_a_forwarder_in_the_sessions_tree_makes_it_ready(served, asking, tmp_pat
 
 
 @pytest.mark.parametrize("op", ["forwarder", "tcp"])
+def test_a_program_of_a_plain_session_is_no_forwarder_of_it(served, asking, tmp_path, op):
+    client, pty, _ask, said = asking
+    offer(client, pty)
+    ask_for(tmp_path / "go", op=op, pty=pty, host="192.168.7.20", port=80)
+    assert pump(10, said.exists)
+    assert said.read_bytes() == b'{"ok":false,"reason":"error"}\n'
+    assert client.ends.of("reach", pty)[-1]["ready"] is False and opens(client) == []
+
+
+@pytest.mark.parametrize("op", ["forwarder", "tcp"])
 def test_a_program_of_one_session_is_no_forwarder_of_another(served, asking, tmp_path, monkeypatch, op):
     client, _pty, _ask, said = asking
     monkeypatch.setenv("SHELL", CAT)
     other = served.agent(client)
+    launched_ready(served, other)
     offer(client, other)
     ask_for(tmp_path / "go", op=op, pty=other, host="192.168.7.20", port=80)
     assert pump(10, said.exists)
@@ -1235,6 +1270,7 @@ def test_a_program_of_one_session_is_no_forwarder_of_another(served, asking, tmp
 
 def test_a_connection_of_the_session_is_dialled_by_its_client(served, asking, tmp_path):
     client, pty, _ask, said = asking
+    launched_ready(served, pty)
     offer(client, pty)
     ask_for(tmp_path / "go", op="tcp", pty=pty, host="192.168.7.20", port=8080)
     assert pump(10, lambda: opens(client))

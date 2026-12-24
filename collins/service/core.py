@@ -2911,10 +2911,15 @@ class ServiceCore:
             log.info("reach: removed the launch configs of %d session(s) that are over", swept)
 
     def _reach_shell(self, pty_id: int) -> int | None:
-        """The pid of the shell on agent pty *pty_id*, None when it is no
-        live one: what its forwarder has to descend from."""
+        """The pid of the shell on agent pty *pty_id*: what its forwarder has
+        to descend from. None when it is no live one, or was launched without
+        the network launcher (its options say so, an adopted one's by its row):
+        a plain session has no forwarder, and no program of it may say it is
+        one, since the session would read `ready`."""
         pty = self._reach_pty(pty_id)
-        return pty.child_pid() if pty is not None else None
+        record = self.sessions.get(pty_id) if pty is not None else None
+        options = record.session.options if record is not None else None
+        return pty.child_pid() if options is not None and options.reach else None
 
     def _reach_forwarder(self, pty_id: int, forwarder) -> None:
         """The forwarder of *pty_id* came (or, None, went): `ready` is
