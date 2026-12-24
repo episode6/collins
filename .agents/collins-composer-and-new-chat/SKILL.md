@@ -148,9 +148,13 @@ where a first prompt is written — and `AppState._load` drops a saved copy.)
 
 **Drafts.** `capture_composer_draft` / `restore_composer_draft` round-trip the
 text through `AppState.set_session_draft` on tab close, switch and quit; a
-floating composer's draft waits in the stash for the next open, a docked one,
+floating composer is raised again for it (`_reopen_for_draft`: once per adopted
+draft, at the first `session` event where `ClientSession.takes_composer` says the
+CLI's box is drawn, taking the keyboard only from the agent terminal), a docked one,
 rebuilt empty by the layout, takes it at once (`_seed_docked_composer`, called
-by whichever of the two restores runs second). A tab with no id, or a fork,
+by whichever of the two restores runs second). The saved copy outlives the open
+(`_draft_filed`) until the text is sent or pasted back (`_spend_draft`), so a
+window that dies loses only what was typed since. A tab with no id, or a fork,
 has nowhere to file a draft, so a switch leaves it open
 (`TerminalTab.unsent_text`). The key
 grammar (`enter_action`: Enter sends unless `composer_enter_sends` is off,

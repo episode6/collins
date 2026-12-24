@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -2009,6 +2009,12 @@ class TerminalTab(Gtk.Box):
         # (see _stash_draft), and saved against the session by the window,
         # so it outlives the tab and the app too.
         self._composer_stash = ""
+        # Whether the draft now in the composer still has its saved copy: it
+        # keeps it until it is spent (see _spend_draft).
+        self._draft_filed = False
+        # A saved draft came with the session and its composer has yet to be
+        # raised for it (see _reopen_for_draft).
+        self._draft_reopen_owed = False
 
         # The attachments handle: a slim pill on the terminal's right edge,
         # the composer button's counterpart on the other axis, opening the
@@ -2875,6 +2881,7 @@ class TerminalTab(Gtk.Box):
             self.emit("session-resolved", self.session.session_id)
         if "forked" in changed and self.session.forked:
             self.emit("fork-resolved", self.session.forked)
+        self._reopen_for_draft()
 
     def _on_cut_event(self, event: dict) -> None:
         """A `cut` event: the open-cut the service ran for one of this
@@ -5047,7 +5054,7 @@ class TerminalTab(Gtk.Box):
         if not revealer.get_child_revealed():
             revealer.set_visible(False)
 
-    def open_composer(self) -> None:
+    def open_composer(self, unasked: bool = False) -> None:
         """The floating button: raise the composer over the terminal,
         seeded with whatever was typed-but-unsent in the CLI's input box
         (cut, not copied — the box empties so a later send can't double
@@ -5062,7 +5069,10 @@ class TerminalTab(Gtk.Box):
 
         The seeding lands a beat after the panel does, because a cut can't
         be taken off a screen that is still moving (see _begin_cut); the
-        composer opens on the spot either way."""
+        composer opens on the spot either way.
+
+        *unasked*: the app raises it, not the user (`_reopen_for_draft`), so
+        it takes the keyboard only from the agent terminal."""
         if self._new_chat is not None:
             # The screen's composer *is* this tab's composer until the first
             # prompt goes: Ctrl+. just puts the keyboard back in it.
@@ -5104,7 +5114,9 @@ class TerminalTab(Gtk.Box):
         def reveal() -> bool:
             self._composer_opening = False
             revealer.set_reveal_child(True)
-            composer.focus_view()
+            root = self.get_root()
+            if not unasked or (root is not None and root.get_focus() in (None, self.terminal)):
+                composer.focus_view()
             # The cut starts from here rather than above it: every round of
             # it asks whether the composer is still open before touching
             # the CLI's box, and until this line it isn't.
@@ -5232,7 +5244,9 @@ class TerminalTab(Gtk.Box):
         full, and what a folded piece is recorded as — is the session's
         (`Session.restore_draft`).
         """
-        if not self.session.restore_draft(text):
+        if self.session.restore_draft(text):
+            self._spend_draft()
+        else:
             self._stash_draft(text)
 
     def _foreign_paste_in_box(self) -> bool:
@@ -5255,8 +5269,9 @@ class TerminalTab(Gtk.Box):
         until one arrives (see `restore_composer_draft`).
         """
         stashed = composerkeys.stashable_draft(text)
-        if stashed == self._composer_stash:
+        if stashed == self._composer_stash and not self._draft_filed:
             return
+        self._draft_filed = False
         self._composer_stash = stashed
         self.emit("draft-changed", stashed)
 
@@ -5268,6 +5283,11 @@ class TerminalTab(Gtk.Box):
         whatever came after. An open that finds text already in the box
         leaves the stash where it is (`draft_to_restore`) — nothing typed
         is overwritten, and the draft keeps waiting for an empty one.
+
+        The copy saved for the session stays until the draft is spent
+        (`_spend_draft`) or saved over: a composer opens by itself for a
+        draft, and looking at a session must not leave its text in this
+        window alone.
         """
         draft = composerkeys.draft_to_restore(
             self._composer_stash, composer.peek_text()
@@ -5275,8 +5295,15 @@ class TerminalTab(Gtk.Box):
         if not draft:
             return
         self._composer_stash = ""
-        self.emit("draft-changed", "")
+        self._draft_filed = True
         composer.set_text(draft)
+
+    def _spend_draft(self) -> None:
+        """The composer's text was sent, or is back in the CLI's own box:
+        the copy saved for the session goes."""
+        if self._draft_filed:
+            self._draft_filed = False
+            self.emit("draft-changed", "")
 
     def restore_composer_draft(self, draft: str) -> None:
         """Adopt the draft a previous run saved for this session.
@@ -5287,12 +5314,33 @@ class TerminalTab(Gtk.Box):
         run, after whatever is on disk, and until the id landed the window
         had nowhere to file it (the attachments list has the same two jobs,
         for the same reason).
+
+        A draft adopted here also brings its composer back up
+        (`_reopen_for_draft`). One already in the composer is not adopted a
+        second time: its saved copy outlives the open.
         """
         if self._composer_stash:
             self.emit("draft-changed", self._composer_stash)
-        else:
+        elif not self._draft_filed:
             self._composer_stash = composerkeys.stashable_draft(draft)
+            self._draft_reopen_owed = bool(self._composer_stash)
         self._seed_docked_composer()
+        self._reopen_for_draft()
+
+    def _reopen_for_draft(self) -> None:
+        """Raise the composer for the draft this session came back with.
+
+        Once per adopted draft, as soon as the CLI's box is on screen: at
+        once on a running session, when the CLI is up on a resumed one
+        (asked at every `session` event until then). A docked composer has
+        taken the draft already, and one the user opened first has too."""
+        if not self._draft_reopen_owed:
+            return
+        if not self._composer_stash:
+            self._draft_reopen_owed = False
+        elif self.session.takes_composer():
+            self._draft_reopen_owed = False
+            self.open_composer(unasked=True)
 
     def _seed_docked_composer(self) -> None:
         """A docked composer shows the draft that waits for it: the page a
@@ -5339,6 +5387,7 @@ class TerminalTab(Gtk.Box):
 
         def clear() -> None:
             self._composer.set_text("")
+            self._spend_draft()
             if not docked:
                 self._composer_revealer.set_reveal_child(False)
                 if not apilink.has(protocol.CAP_COMPOSER):

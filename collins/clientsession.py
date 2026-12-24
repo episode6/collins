@@ -300,6 +300,18 @@ class ClientSession:
     def foreign_paste_in_box(self) -> bool:
         return bool(self.foreign_paste) and not self.exited
 
+    def takes_composer(self) -> bool:
+        """Whether a composer can be raised unasked over this session (its
+        saved draft, `TerminalTab._reopen_for_draft`): the CLI is up and its
+        input box is drawn, empty or holding text the open-cut can read. A
+        CLI still starting, a dialog in the box's place and a folded paste
+        are all no."""
+        return (
+            self.agent_is_running()
+            and (self.takes_prompt_now() or self.entered_prompt() is not None)
+            and not self.foreign_paste_in_box()
+        )
+
     def current_agent_cwd(self) -> str | None:
         return self.agent_cwd or self.cwd
 

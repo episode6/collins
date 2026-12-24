@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 
 # Features
@@ -552,10 +552,10 @@ belongs to its session, and it is there when you come back to it.
   each agent terminal opens it by mouse.
 - **Drafts wait for you.** Whatever is in the composer when you leave stays
   with the session: close the tab, quit Collins, come back a day later, and
-  the draft is back in the box the next time you open that session's
-  composer — by `Ctrl+.`, by the button, or by starting to type. Whatever
-  arrives with the open — the keystroke that raised it, text already
-  typed-but-unsent in the CLI's own box — goes in after the draft, and the
+  the composer opens again with the draft in it the next time you open that
+  session, as soon as the agent shows its input box. It takes the keyboard
+  only if you haven't moved it elsewhere meanwhile. Text already
+  typed-but-unsent in the CLI's own box goes in after the draft, and the
   cursor sits at the end, so you carry on from where the box now ends
   rather than from where it began. The same holds when the agent has left
   the terminal under an open composer — a bare shell, where pasting a draft

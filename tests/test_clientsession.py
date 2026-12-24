@@ -195,6 +195,24 @@ def test_the_exit_blanks_the_reads(mirror):
     assert session.prompt_block_text()  # a gone session takes no prompt
 
 
+@pytest.mark.parametrize(
+    ("fields", "takes"),
+    [
+        ({"agent_running": True, "takes_prompt": True}, True),
+        ({"agent_running": True, "entered": {"text": "half", "rows_below": 0}}, True),
+        ({"agent_running": True}, False),  # still starting, or a dialog in the box's place
+        ({"agent_running": True, "entered": {"text": "[Pasted text #1]"}, "foreign_paste": True}, False),
+        ({"agent_running": False, "takes_prompt": True}, False),
+    ],
+)
+def test_a_composer_is_raised_unasked_only_over_a_drawn_box(mirror, fields, takes):
+    session, _requests = mirror
+    session.apply(event(**fields))
+    assert session.takes_composer() is takes
+    session.exit()
+    assert not session.takes_composer()
+
+
 def test_the_cli_has_exited_only_once_it_was_seen_up(mirror):
     """Should-fix 5 of PR 605's review: `running_command` is False until
     the CLI's first output settles, so a fresh spawn or an attach is not a

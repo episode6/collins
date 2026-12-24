@@ -15,7 +15,8 @@ switch once it was sent or cleared:
 - the prompt of a new chat, until the CLI has taken it: the tab goes by itself
   then. When the CLI never starts the prompt is back in the tab's composer,
   and a tab that closes with it leaves it as a new chat's draft;
-- a docked composer, whose text comes back in its box.
+- a composer, whose text comes back with it open, on a session still running
+  and on one resumed, until it is sent; docked, in its box.
 
 A real App on a real `collins-service`, a stand-in `claude` (slow to start, or
 failing to, when told) and a stand-in `gh` that posts nothing.
@@ -329,6 +330,63 @@ def steps():
     view.commit_note()
     check("a saved note opens in its editor", view.edit_first_note() and view.editing() and len(view.notes()) == 1)
     yield from goes("a saved note opened and left as it was")
+
+    # -- a floating composer, of a session with an id --
+    def saved():
+        return AppState().get_session_draft(A)
+
+    yield from go(A)
+    tab = tab_of(win, A)
+    yield from until(tab.takes_prompt)
+    yield 300
+    check("a session with no draft opens no composer", not tab.composer_open())
+    tab.open_composer()
+    yield from until(tab.composer_open)
+    tab._composer.set_text("half a prompt")
+    yield from goes("a floating composer")
+    yield from until(lambda: saved() == "half a prompt")
+    yield from go(A)
+    tab = tab_of(win, A)
+    yield from until(tab.composer_open)
+    check("it is open again, with its text",
+          tab.composer_open() and tab._composer.peek_text() == "half a prompt",
+          tab._composer and tab._composer.peek_text())
+    yield from until(lambda: win.get_focus() is tab._composer._view)
+    yield 200
+    check("...and with the keyboard", win.get_focus() is tab._composer._view, win.get_focus())
+    check("...the service keeping its copy", saved() == "half a prompt", saved())
+
+    # The session ends with the draft unsent, and is resumed on a slow CLI.
+    pty = tab.pty_id
+    yield from go(B)
+    apilink.current().call({"t": "close", "pty": pty, "mode": "kill"})
+    yield from until(lambda: pty not in store.agent_ptys())
+    with open(f"{E2E}/bin/slow", "w", encoding="utf-8"):
+        pass
+    win.open_session(store.get_session(A))
+    yield from until(lambda: tab_of(win, A) is not None and tab_of(win, A)._agent_is_running())
+    tab = tab_of(win, A)
+    pty_a = tab.pty_id
+    check("a resumed session's waits for the CLI's box", not tab.composer_open() and not tab.takes_prompt())
+    win.sidebar.search_btn.set_active(True)
+    win.sidebar.search_entry.grab_focus()
+    held = win.get_focus()
+    os.remove(f"{E2E}/bin/slow")
+    yield from until(tab.composer_open)
+    yield 300
+    check("...then opens, with its text",
+          tab.composer_open() and tab._composer.peek_text() == "half a prompt")
+    check("...and leaves the keyboard where the user put it", win.get_focus() is held, win.get_focus())
+    tab._on_composer_send(None, tab._composer.peek_text())
+    yield from until(lambda: "half a prompt" in typed() and saved() == "")
+    check("sent, the draft is spent", "half a prompt" in typed() and saved() == "", saved())
+    yield from go(B)
+    yield from go(A)
+    tab = tab_of(win, A)
+    yield from until(tab._agent_is_running)
+    yield 500
+    check("...and the composer stays down", not tab.composer_open())
+    yield from go(B)
 
     # -- a docked composer, of a session with an id --
     yield from go(A)

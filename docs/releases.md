@@ -52,6 +52,10 @@ downloads of each version, see the
   header's, the sidebar rows') and menu items are gone, and *Detach
   Session* is the close dialog's default answer. Archiving a running
   session still defaults to *Exit Session*.
+- **The composer comes back with its draft.** Return to a session with an
+  unsent prompt and its composer opens again with the text in it. The saved
+  copy now stays until the prompt is sent or goes back into the agent's
+  input box.
 - **Preview Markdown in the editor.** With a `.md` file open, the eye
   button in the editor's footer shows it rendered, drawn like a pull
   request's description: headings, tables, task lists, highlighted code
