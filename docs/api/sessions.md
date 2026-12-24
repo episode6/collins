@@ -97,6 +97,11 @@ own restart (at the end of what a reading contends with) was added that day by
 the author of that change to the service, who had its core, its pty server and
 its session module open; it says what follows from the name, and nothing was
 observed for it.
+The paragraph on what archiving, a trash and a delete do to a session that runs
+(under the rows' required properties) was added on 2026-12-24 by the author of
+that change to the service, who had its core and its pty server open: it states
+what a client can rely on and what a reply may name, and none of how the
+service does it.
 -->
 
 # Session facts
@@ -723,6 +728,18 @@ with `store.favorite`.
   until a client asks for the archived rows (`store.page-archived`) or
   looks a session up (`store.lookup`), both Level 2; archiving a listed
   row sends `put-away`.
+- putting a session away ends it (Level 2). `store.archive` with
+  `archived: true`, and `store.archive-project` for every session of the
+  project, end each live agent pty that runs the session, whichever client
+  asked and whether or not it was archived already; the reply does not wait,
+  and a `pty-exited` follows for each pty. Restoring one starts nothing and
+  ends nothing. `store.trash` and `store.delete` end those ptys first and
+  answer only when they have gone, so a client allows such a reply some
+  twenty seconds; with nothing running they answer at once. A session that
+  could not be ended keeps its file and is named in the reply (`errors`, or
+  a delete's `error`). A server may refuse a transcript the same way when it
+  cannot rule out that a running agent is writing it. An agent the CLI runs
+  in the background, on no pty of the server's, is not ended by any of these.
 - the optional fields (`project`, `cli_title`, `provider`, `state`,
   `syncing`) read as absent when a server never sends them.
 

@@ -30,7 +30,7 @@ The socket is the one `collins-service --print-socket` prints, or a server's
 own. **Run it against a server that holds nothing of value**: the kit spawns
 sessions and shells of its own, writes files in its scratch directory and
 under its sessions' directories, posts and removes a notification, uploads
-one file, and reads and writes state (`names`, `favorites`, `archived` for
+one file, has the server move the transcript of one session of its own to the trash, and reads and writes state (`names`, `favorites`, `archived` for
 its own session; a `settings` entry written back to its own value, and
 `reach_exec` off and on again). It names
 no pty but its own and sends a server that lists `internal` or `debug`
@@ -127,7 +127,8 @@ what the appendix describes; a release of the CLI that draws otherwise is the
 appendix's to catch, not the kit's.
 
 **Level 2, the store.** A rename and its `names` entry, a favorite, a lookup, an
-archive with `put-away` and `store.page-archived`, a posted notification and
+archive with `put-away` and `store.page-archived`, an archive of a running
+session and a trash of one, each ending its pty, a posted notification and
 `seen`, folder trust, the transcript's tail and export, a refresh.
 
 **The families.** One short check each: `git` (a scratch repository, `git.info`,

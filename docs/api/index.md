@@ -465,6 +465,12 @@ session's id in `session`: the row moved, and there is nothing new to announce.
 A server may also bound how often it posts a pty's bell, and send one event for
 several.
 
+A row of kind `archived-running` says that sessions the person archived are
+still running. It has no `session`; its `args` carry how many (`n`) and some of
+their names (`names`, and in `more` how many are not named). A client may offer
+to stop them, which is a `store.archive` of the archived sessions that run. Like
+any kind a client does not know, it can be shown by its text alone.
+
 A server of the `web` family posts a row of kind `web` when a phone is paired with
 its pages, and when pairing is paused. It is about no session (`session` is
 empty), and its `title` is, like its `msgid`, a fixed English text that a client
