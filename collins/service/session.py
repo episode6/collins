@@ -2902,9 +2902,11 @@ class Session:
         for a session running a plan derived from another session's (a
         start_session sibling): the box it holds was built for its
         parent's workspace, and a restart rebuilds for this session's own
-        cwd, which would silently narrow it."""
+        cwd, which would silently narrow it. Never one attached to an agent
+        the CLI's daemon hosts: it would only be attached to again."""
         return (
             not self.fork
+            and not self.attached_background
             and not (self.sandboxed and self.sandbox_plan_adopted)
             and (self.session_id is not None or self.continue_recent)
             and self.restart_ticks is None

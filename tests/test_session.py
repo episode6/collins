@@ -2737,6 +2737,8 @@ def test_a_restart_for_the_network_rebuilds_the_box(network, tmp_path):
 
 
 def test_what_cannot_be_restarted(network, tmp_path):
+    from types import SimpleNamespace
+
     from collins.providers import SessionOptions
 
     def able(sid="sid", **kwargs):
@@ -2757,6 +2759,14 @@ def test_what_cannot_be_restarted(network, tmp_path):
         "sandbox_host": lambda: FakeSandboxHost(tmp_path),
     }
     assert able(**adopted) == (False, False)
+    # One attached to an agent the CLI's daemon runs: it would be attached to
+    # again, on the daemon's network.
+    session, term, _host, _clock = network(asked=False, session_id="sid")
+    session.provider.jobs = (SimpleNamespace(session_id="sid", job_id="ab12"),)
+    assert typed(session, term, tmp_path, "sid") == f"{CLAUDE} attach ab12\n"
+    written = list(term.writes)
+    assert not session.can_restart() and not session.restart_reach(True) and not session.restart_reach(False)
+    assert term.writes == written and not session.reach_asked
     session, term, _host, _clock = network(asked=False, session_id="sid")
     typed(session, term, tmp_path, "sid")
     assert session.restart_reach(True) and not session.restart_reach(False)  # one at a time
