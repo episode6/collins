@@ -248,6 +248,16 @@ def steps():
           sorted(store.agent_ptys()) == sorted([pty_a, pty_b]) and runs(pty_b), store.agent_ptys())
     check("nothing was said", TOASTS == [] and win.get_visible_dialog() is None, TOASTS)
 
+    # -- what A was flagged with outlives the switch, and coming back reads it --
+    store.set_unread(A, True)
+    yield from until(lambda: store.get_item(A).unread)
+    yield from go(B)
+    yield 400
+    check("a session put away unread stays flagged", store.get_item(A).unread and runs(pty_a))
+    yield from go(A)
+    yield from until(lambda: not store.get_item(A).unread)
+    check("...until it is opened again", not store.get_item(A).unread)
+
     # -- a new-chat screen --
     win._launch_new_session(REPO, win._default_provider(), None, False)
     yield from until(lambda: win.tab_view.get_n_pages() == 1 and tabs(win)[0].is_new_chat)

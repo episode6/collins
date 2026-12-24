@@ -4478,18 +4478,21 @@ class MainWindow(Adw.ApplicationWindow):
             return "background" if self._is_detached(row_id) else ""
         return "attention" if page.get_needs_attention() else "open"
 
-    def _sync_status(self, session_id: str) -> None:
+    def _sync_status(self, session_id: str, detached: bool = False) -> None:
         """Recompute the status of every row this session shows up as: its own,
-        plus any row standing in for it as a /bg fork with no row of its own."""
+        plus any row standing in for it as a /bg fork with no row of its own.
+        *detached*: its tab is going away and the session runs on in the
+        service, so what the tab was flagged with still waits there."""
         for row_id in self.store.rows_representing(session_id):
             status = self._row_status(row_id)
             log.debug("status: %s -> %s", row_id, status or "(none)")
             self.store.set_status(row_id, status)
-            # Unread means "a finished run waits in this session's tab" — a
-            # row whose tab is gone (closed, or handed to the background) has
-            # no tab to return to, so the pulsing flag has nothing left to say
-            # and must not outlive the tab it spoke for.
-            if status not in ("open", "attention"):
+            # Unread means "something waits in this session" — a row whose
+            # tab was closed, or handed to the background, has nothing to
+            # return to, so the pulsing flag must not outlive the tab. A
+            # detached one (every switch to another session is a detach) does:
+            # it runs on, and its message is still unread in the history.
+            if status not in ("open", "attention") and (status == "background" or not detached):
                 self.store.set_unread(row_id, False)
         self.sidebar.update_footer()
         self._refresh_header_buttons()
@@ -4738,7 +4741,7 @@ class MainWindow(Adw.ApplicationWindow):
         background is no reason to swallow a request it made while it still had
         a tab. From here the flag lives by the ordinary rules: the first
         keystroke, click or return to the tab reads it, and _sync_status takes
-        it off a row whose tab goes away.
+        it off a row whose tab is closed (not one that is detached).
 
         The pulse itself waits for the pole: a busy row's guide line is the
         barber pole, which outranks the green (see the .unread CSS in app.py),
@@ -6204,7 +6207,7 @@ class MainWindow(Adw.ApplicationWindow):
             # The row's line, from the service's word on the agent list; the
             # service re-reads that list itself when the session's pty exits
             # while the list still names it (bgagents.session_ended).
-            self._sync_status(session_id)
+            self._sync_status(session_id, detached=detaching)
         view.close_page_finish(page, True)
         self._refresh_header_buttons()
         if view.get_n_pages() == 0:

@@ -616,7 +616,7 @@ def test_unread_survives_a_store_refresh(store):
     assert item.unread is True
 
     # A rescan updates items in place rather than rebuilding them, so the
-    # flag (and the blue line it paints) rides out unrelated refreshes.
+    # flag (and the green line it paints) rides out unrelated refreshes.
     store._apply()
     assert store.get_item(session_id) is item
     assert item.unread is True
