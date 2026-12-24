@@ -1003,9 +1003,11 @@ class SessionRow(Gtk.ListBoxRow):
     def _resync_prs(self, token: int, prs: list[PullRequest]) -> None:
         """Fetch every PR's title and status. Runs off the main loop."""
         refreshed = remoteprs.resync(prs)
-        GLib.idle_add(self._pr_menu_refreshed, token, refreshed)
+        GLib.idle_add(self._pr_menu_refreshed, token, prs, refreshed, priority=GLib.PRIORITY_DEFAULT)
 
-    def _pr_menu_refreshed(self, token: int, prs: list[PullRequest]) -> bool:
+    def _pr_menu_refreshed(
+        self, token: int, asked: list[PullRequest], prs: list[PullRequest]
+    ) -> bool:
         """Land a refresh: into the menu if it is still up, and onto disk.
 
         Saved either way — a title learned here is worth keeping whether or not
@@ -1016,11 +1018,14 @@ class SessionRow(Gtk.ListBoxRow):
         """
         if token != self._pr_fetch:
             return GLib.SOURCE_REMOVE
+        # Through the hub, so every other surface showing these PRs — the
+        # session's open tab, its docked PR pages — hears about the write. Laid
+        # over the list as it is now: a PR can have joined during the fetch.
+        hub = self._sidebar.store.pr_store
+        hub.refresh(self.item.session_id, asked, prs)
+        prs = hub.prs(self.item.session_id)
         self._prs = prs
         self._sync_pr_mark()  # the status the menu just fetched is the row's too
-        # Through the hub, so every other surface showing these PRs — the
-        # session's open tab, its docked PR pages — hears about the write.
-        self._sidebar.store.pr_store.set_prs(self.item.session_id, prs)
         if self._pr_menu.get_visible():
             prmenu.update(self._pr_menu, prs, self._pr_host)
         return GLib.SOURCE_REMOVE
@@ -2055,10 +2060,18 @@ class SessionSidebar(Gtk.Box):
         except Exception:
             log.debug("sidebar: PR sweep failed", exc_info=True)
             swept = {}
-        GLib.idle_add(self._prs_swept, swept)
+        asked = {session_id: prs for session_id, prs, _session, _live in targets}
+        # Not the idle default: this lets the next sweep start, and a busy
+        # frame clock starves a default idle for as long as it is busy.
+        GLib.idle_add(self._prs_swept, asked, swept, priority=GLib.PRIORITY_DEFAULT)
 
-    def _prs_swept(self, swept: dict[str, list[PullRequest]]) -> bool:
-        """Land a sweep: one write per session, through the hub.
+    def _prs_swept(
+        self, asked: dict[str, list[PullRequest]], swept: dict[str, list[PullRequest]]
+    ) -> bool:
+        """Land a sweep: one write per session, through the hub. Laid over the
+        list as it is now, not written in its place: a PR that joined a
+        session while `gh` ran would be dropped, and announced as new again
+        when the session's next read brought it back.
 
         The hub's session-changed reaches everything a changed list is shown
         by — the session's row, its open tab, whoever else has subscribed —
@@ -2071,7 +2084,7 @@ class SessionSidebar(Gtk.Box):
         self._pr_sweep = False
         self._set_refresh_busy(False)
         for session_id, prs in swept.items():
-            self.store.pr_store.set_prs(session_id, prs)
+            self.store.pr_store.refresh(session_id, asked.get(session_id, []), prs)
         return GLib.SOURCE_REMOVE
 
     def _set_refresh_busy(self, busy: bool) -> None:

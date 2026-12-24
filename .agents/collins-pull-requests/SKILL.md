@@ -119,6 +119,17 @@ Two halves, one owner:
   so subscribers may write back what they adopted. `state.get/set_session_prs`
   is persistence-only — never call it from UI code.
 
+**A fetch lands with `refresh`, never `set_prs`.** `gh` takes seconds, and a PR
+can join the session meanwhile. `refresh(session_id, asked, prs)`
+(`prstore.merge_refreshed`; both hubs have it) lays the answer over the list as
+it is now: what joined since stays, what was forgotten stays gone, what the
+fetch found by itself goes last. The sweep (`_prs_swept`) and a row's menu
+(`_pr_menu_refreshed`) used to write back the list they had asked about: the
+newcomer was dropped, and with a tab open the next read brought it back as
+`pr-attached` a second time, page and all. `check_tabless_prs.py` holds a sweep
+back until a PR is saved. The merge is the window's, on its mirror, so a PR the
+service saves within a socket hop of the landing can still be lost.
+
 **Who saves what a session finds.** A `Session` on the service collects the
 PRs (`_collect_prs`: restored, the transcript's links, `attached_prs`, a
 branch lookup's); `attach_pr` only adds to that. Saving the list is the tab's
