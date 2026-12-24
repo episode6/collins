@@ -1226,9 +1226,9 @@ class SessionRow(Gtk.ListBoxRow):
     def _on_status_changed(self, item: SessionItem, _pspec) -> None:
         # The row itself carries the status: a running session keeps its title
         # at full strength (the class the dimming rule tests for) and wears
-        # the card with its grey guide line, the blue pole while it works — in a tab, as a /bg
-        # agent, or run by the Collins service with no tab here (`running`,
-        # §3.21).
+        # the card with its grey guide line, the blue pole while it works — in
+        # a tab, as a /bg agent, or run by the Collins service with no tab
+        # here (`running`, §3.21).
         for css in _STATUS_CSS.values():
             self.remove_css_class(css)
         status_css = _STATUS_CSS.get(item.status)

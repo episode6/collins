@@ -466,8 +466,8 @@ tabbar tab:not(:selected) label { opacity: 0.6; }
 /* a session with something going on -- a tab open, or running with none -- is
    drawn as an outlined card with a left guide line and a full-strength title
    (every other row's dims). At rest that line is the card's own grey; color
-   is for news: working, unseen, interrupted (the rules below). Every idle row keeps this same box with its
-   borders turned transparent -- all but the red guide line of an interrupted
+   is for news: working, unseen, interrupted (the rules below). Every idle row
+   keeps this same box with its borders turned transparent -- all but the red guide line of an interrupted
    one (see the :not(.running) rules below) -- so the border
    box is identical in every status and a row never
    shifts or resizes as its status changes; the selected tab's row is the one
