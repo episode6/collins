@@ -111,9 +111,9 @@ _BUSY_CSS = "busy"
 # A finished run nobody has looked at yet: sets the guide line pulsing slowly
 # in green until the user returns to the session's tab (see
 # SessionItem.unread).
-# window._sync_status drops the flag from a row whose tab goes away; a run the
-# service sees finish after that flags the row again, tab or no tab (never a
-# /bg agent's: service.tracking). The busy pole outranks it, so a
+# window._sync_status drops the flag from a row whose tab is closed, and keeps
+# it through a detach; a run the service sees finish flags a row with no tab
+# too (never a /bg agent's: service.tracking). The busy pole outranks it, so a
 # session that starts a new turn unread moves again and goes back to pulsing
 # when that turn also runs out.
 _UNREAD_CSS = "unread"

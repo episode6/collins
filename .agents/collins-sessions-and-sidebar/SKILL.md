@@ -389,13 +389,15 @@ ghost (`.archiving`).
 
 **Guide lines** are the 2px left border, ranked by CSS source order: idle
 rows draw none; `.running` (a tab is open, or the session runs with none: in
-the service or under `/bg`) is a still grey line (the card's own border, no color rule) and a
-full-strength title;
+the service or under `/bg`) is a still grey line (the card's own border, no
+color rule) and a full-strength title;
 `.interrupted` is red (the last
 transcript event was the user stopping Claude — it stands until the session
 moves on); `.running.busy` is the moving blue barber pole; `.unread` pulses
 green. An animated property outranks later plain rules, so the unread
 animation's selector excludes every status that outranks it.
+A tab's close takes the row's flag off; its detach, which every switch to
+another session is, leaves it (`MainWindow._sync_status`'s `detached`).
 
 **Running rows** (spec §3.21, D31). `SessionItem.running` is
 the service's word that an agent pty runs the session: an `item` field

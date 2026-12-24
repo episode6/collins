@@ -467,9 +467,9 @@ tabbar tab:not(:selected) label { opacity: 0.6; }
    drawn as an outlined card with a left guide line and a full-strength title
    (every other row's dims). At rest that line is the card's own grey; color
    is for news: working, unseen, interrupted (the rules below). Every idle row
-   keeps this same box with its borders turned transparent -- all but the red guide line of an interrupted
-   one (see the :not(.running) rules below) -- so the border
-   box is identical in every status and a row never
+   keeps this same box with its borders turned transparent -- all but the
+   guide line of an interrupted or unseen one (see the :not(.running) rules
+   below) -- so the border box is identical in every status and a row never
    shifts or resizes as its status changes; the selected tab's row is the one
    exception, and it changes only horizontally (see .active-tab below).
    The left indent is a widget margin set in sidebar.py, not a CSS margin
@@ -678,9 +678,10 @@ row.session-child.interrupted { border-left-color: #e01b24; }
    in the second, and only for a row with nothing to say on it -- an
    interrupted session keeps its red whether or not a tab is open, since being
    stopped mid-task outlives the tab it was stopped in and is the one thing an
-   otherwise idle row still needs to flag. The green pulse reaches one too,
-   when a session finished and then exited with no tab open to look at it, and
-   .busy only paints alongside .running, so the barber pole below stays out of
+   otherwise idle row still needs to flag. The green reaches one too, when a
+   session finished and then exited with no tab open to look at it (carved out
+   as well, or it would show only while the pulse animates), and .busy only
+   paints alongside .running, so the barber pole below stays out of
    this too.
 
    The first rule is only as specific as :hover and the line colors above, so
@@ -700,7 +701,7 @@ row.session-child:not(.running) {
   border-right-color: transparent;
   border-bottom-color: transparent;
 }
-row.session-child:not(.running):not(.interrupted) {
+row.session-child:not(.running):not(.interrupted):not(.unread) {
   border-left-color: transparent;
 }
 
@@ -730,7 +731,8 @@ row.session-child:not(.running):not(.interrupted) {
    a 12px vertical seam. Any other period leaves a visible cut where the tiles
    stack. One animation cycle travels exactly one tile, so the loop is
    seamless too. GTK stops all CSS animation when the desktop's animations are
-   off, which is the reduced-motion behavior we want for free. */
+   off, which leaves still stripes; the rule places them itself, since the
+   offset in the keyframes goes with the animation. */
 @keyframes barber-pole {
   from { background-position: -6px 12px; }
   to   { background-position: -6px 0; }
@@ -740,6 +742,7 @@ row.session-child.running.busy {
   background-clip: border-box;
   background-repeat: repeat-y;
   background-size: 2px 12px;
+  background-position: -6px 0;
   animation: barber-pole 900ms linear infinite;
   background-image: repeating-linear-gradient(135deg,
     #1c71d8 0px, #1c71d8 4.243px, #99c1f1 4.243px, #99c1f1 8.485px);

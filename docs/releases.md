@@ -45,7 +45,8 @@ downloads of each version, see the
   barber pole while its agent works, and the green pulse when a run
   finished that you have not looked at (a `/bg` agent with no tab does
   not pulse). The pole in the sidebar header runs for every working session too, tab
-  or no tab.
+  or no tab. A session you switch away from keeps its green line until you go
+  back to it.
 - **Detach is what closing a tab does by default.** Opening another session
   already leaves the one you were on running, so the *Detach* buttons (the
   header's, the sidebar rows') and menu items are gone, and *Detach
