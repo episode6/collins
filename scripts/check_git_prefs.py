@@ -452,6 +452,7 @@ def step_focus_out() -> bool:
         ),
     )
     typed(parent, "")
+    check("and it can be cleared again", saved("git_parent_branch", ""), setting("git_parent_branch"))
     return later(step_search, 200)
 
 
@@ -494,6 +495,7 @@ def step_search() -> bool:
     state["parent"].set_text("trunk")
     settle()
     check("a settling word is not saved before the close", setting("git_parent_branch") == "", setting("git_parent_branch"))
+    check("and its wait is still on", len(timer.waiting) == 1, len(timer.waiting))
     dialog.force_close()
     return later(step_closed, 300)
 
