@@ -1301,6 +1301,12 @@ def test_the_side_panel_is_the_bar_that_runs_down_to_the_input_box():
     assert Provider().side_panel_columns(_panel_screen(_TALK, 58), 100) == 0
 
 
+def test_text_wrapped_right_up_to_the_divider_hides_no_side_panel():
+    """A real plan panel's screen: one full row touches the divider."""
+    talk = [*_TALK, "  a drive is unavailable, and nothing is unpinned while".ljust(58, "x")]
+    assert ClaudeProvider().side_panel_columns(_panel_screen(talk, 58), 100) == 42
+
+
 def test_a_bar_that_is_broken_or_short_is_no_side_panel():
     claude = ClaudeProvider()
     screen = _panel_screen(_TALK, 58)

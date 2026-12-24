@@ -5536,3 +5536,22 @@ def test_the_list_saved_with_no_tab_is_the_footers_newest_twenty(prs):
     assert pump(5, lambda: prs.saved() == list(range(6, 26)))
     prs.settle()
     assert len(prs.writes) == 1
+
+
+def test_a_snapshot_under_a_dialog_still_names_the_side_panel(server, tmp_path):
+    """A dialog hides the input box the panel is read by. The poll sends
+    nothing then, and nothing after it: a client that attaches meanwhile has
+    only the snapshot to hear of the panel from."""
+    ends = Client()
+    client = server.connect(ends.on_output, ends.on_event, device="laptop")
+    pty = spawn_agent(client, tmp_path)["pty"]
+    record = server.core.sessions[pty]
+    record.session.side_panel = lambda: None
+    record._sent.pop("side_panel", None)  # what the spawn's own read said
+    assert "side_panel" not in record.box_facts()  # nothing was ever said
+    record.session.side_panel = lambda: (67, 159)
+    assert record.snapshot()["side_panel"] == {"columns": 67, "of": 159}
+    record.session.side_panel = lambda: None
+    assert record.snapshot()["side_panel"] == {"columns": 67, "of": 159}
+    record.session.side_panel = lambda: (0, 159)
+    assert record.snapshot()["side_panel"] is None

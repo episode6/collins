@@ -140,17 +140,17 @@ def _box_rule(row: str) -> bool:
 
 
 def _bar_columns(row: str) -> set[int]:
-    """The columns (cells, not characters) where a `│` stands after a blank."""
+    """The columns (cells, not characters) where a `│` stands, the first left
+    out. What is before it says nothing: the conversation's text is wrapped
+    right up to the side panel's divider."""
     found: set[int] = set()
     if _PANEL_BAR not in row:
         return found
     column = 0
-    before = " "
     for char in row:
-        if char == _PANEL_BAR and before == " " and column:
+        if char == _PANEL_BAR and column:
             found.add(column)
         column += cell_width(char)
-        before = char
     return found
 
 

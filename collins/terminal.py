@@ -2081,7 +2081,9 @@ class TerminalTab(Gtk.Box):
 
         self._terminal_max_width = 0
         self._side_panel_extra = 0  # columns past it, while the CLI shows a side panel
+        self._side_panel_basis = (0, 0)  # the maximum and the cell width that was worked out for
         self._side_panel_gone = 0  # the timer that takes them back
+        self.terminal.connect("char-size-changed", lambda *_a: self._apply_width_clamp())
         # Past "terminal_max_width", the clamp stops growing the terminal and
         # centers it instead; see _apply_terminal_max_width. Unset until
         # apply_settings runs, so it must start unconstrained rather than at
@@ -6648,7 +6650,14 @@ class TerminalTab(Gtk.Box):
 
     def _apply_width_clamp(self) -> None:
         width = self._terminal_max_width
-        extra = self._side_panel_extra * self.terminal.get_char_width() if width else 0
+        char = max(1, self.terminal.get_char_width())
+        panel = self.session.side_panel
+        if panel and not self.session.exited and self._side_panel_basis != (width, char):
+            self._side_panel_basis = (width, char)
+            self._side_panel_extra = panelsizing.side_panel_extra(
+                width // char, panel["columns"], panel["of"]
+            )
+        extra = self._side_panel_extra * char if width else 0
         self._dock.set_terminal_extra(extra)
         width = width + extra if width else _UNLIMITED_CLAMP_WIDTH
         self._width_clamp.set_maximum_size(width)
@@ -6659,18 +6668,15 @@ class TerminalTab(Gtk.Box):
         the diff): let the terminal past its maximum width while one is up.
         Only the gutter pays, so with no room to spare nothing moves.
 
-        Settled once as the panel opens: it takes a share of the terminal, so
-        following its width would be a string of resizes."""
+        Settled once as the panel opens, and again only for another maximum or
+        a zoom: it takes a share of the terminal, so following its width would
+        be a string of resizes."""
         panel = None if self.session.exited else self.session.side_panel
         if panel:
             self._drop_side_panel_timer()
-            if not self._side_panel_extra:
-                char = max(1, self.terminal.get_char_width())
-                self._side_panel_extra = panelsizing.side_panel_extra(
-                    self._terminal_max_width // char, panel["columns"], panel["of"]
-                )
+            if self._side_panel_basis == (0, 0):
                 self._apply_width_clamp()
-        elif self._side_panel_extra and not self._side_panel_gone:
+        elif self._side_panel_basis != (0, 0) and not self._side_panel_gone:
             self._side_panel_gone = GLib.timeout_add(_SIDE_PANEL_GONE_MS, self._side_panel_left)
 
     def _drop_side_panel_timer(self) -> None:
@@ -6681,6 +6687,7 @@ class TerminalTab(Gtk.Box):
     def _side_panel_left(self) -> bool:
         self._side_panel_gone = 0
         self._side_panel_extra = 0
+        self._side_panel_basis = (0, 0)
         self._apply_width_clamp()
         return GLib.SOURCE_REMOVE
 

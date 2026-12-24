@@ -549,9 +549,13 @@ class SessionRecord:
             "running_command": bool(session.has_running_command()),
         }
         panel = session.side_panel()
-        if panel is not None:  # an unreadable screen leaves the last word standing
+        if panel is not None:
             taken, columns = panel
             facts["side_panel"] = {"columns": taken, "of": columns} if taken else None
+        elif "side_panel" in self._sent:
+            # The screen doesn't say (a dialog is up): the last word stands, and
+            # is said, or a client attaching now would never hear it.
+            facts["side_panel"] = self._sent["side_panel"]
         return facts
 
     def process_facts(self) -> dict:

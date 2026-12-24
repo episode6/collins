@@ -70,6 +70,8 @@ def draw():
     out = ["\x1b[2J"]
     for row in range(1, rows - 3):
         out.append("\x1b[%d;1Htalk %d" % (row, row))
+        if row == 5:  # wrapped right up to the divider, as the CLI does
+            out.append("\x1b[%d;1H%s" % (row, "x" * (cols if left is None else left)))
         if left is not None:
             out.append("\x1b[%d;%dH\u2502 plan" % (row, left + 1))
     if dialog:
@@ -185,9 +187,38 @@ def run():
     tab.feed_child_text("d")
     yield 1200
     check("a dialog in the box's place moves nothing", terminal.get_column_count() == wide)
+
+    # Opened again under the dialog, whose screen does not say.
+    session_id = tab.session_id
+    win.detach_page(win.tab_view.get_page(tab))
+    yield lambda: win.tab_view.get_n_pages() == 0
+    win.open_session(win.store.get_item(session_id).session)
+    yield lambda: win.tab_view.get_n_pages() == 1
+    tab = win.tab_view.get_nth_page(0).get_child()
+    terminal, dock = tab.terminal, tab._dock
+    yield lambda: abs(terminal.get_column_count() - wide) <= 2
+    check("a tab opened under the dialog has the room too", True)
+    yield 800
+    wide = terminal.get_column_count()
     tab.feed_child_text("d")
     yield 800
-    check("nor does its going", terminal.get_column_count() == wide)
+    check("and the dialog's going moves nothing", terminal.get_column_count() == wide)
+
+    clamp = tab._width_clamp.get_maximum_size
+    at_first = clamp()
+    app.state.set_setting("terminal_max_width", MAX_WIDTH - 100)
+    win._apply_settings_to_tabs()
+    yield lambda: MAX_WIDTH - 100 < clamp() < at_first
+    check("another maximum is worked out anew under the panel", True)
+    app.state.set_setting("terminal_max_width", MAX_WIDTH)
+    win._apply_settings_to_tabs()
+    yield lambda: abs(clamp() - at_first) <= 3 * terminal.get_char_width()
+    char, extra = terminal.get_char_width(), clamp() - MAX_WIDTH
+    terminal.set_font_scale(1.5)
+    yield lambda: terminal.get_char_width() > char and clamp() - MAX_WIDTH != extra
+    check("and so is a zoom", (clamp() - MAX_WIDTH) % terminal.get_char_width() == 0, clamp())
+    terminal.set_font_scale(1.0)
+    yield 800
 
     tab.feed_child_text("p")
     yield lambda: terminal.get_column_count() == before
