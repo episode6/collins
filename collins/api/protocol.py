@@ -1075,6 +1075,9 @@ _DEBUG_KWARGS = Field(K_JSON_OBJECT)
 # The box's text is a preview (§3.19): what the composer's cut seeds is the
 # `cut` event's, not this.
 _ENTERED = Field(K_OBJ, fields={"text": _req(_s(PREVIEW_MAX)), "rows_below": _req(_i(0, MAX_ROWS))})
+# A panel the agent's CLI draws beside its conversation: the columns it takes,
+# out of how many the screen had when it was read.
+_SIDE_PANEL = Field(K_OBJ, fields={"columns": _req(_COLS), "of": _req(_COLS)})
 _SESSION_FIELDS = {
     "pty": _req(_PTY),
     "handle": _req(_ID),
@@ -1108,6 +1111,7 @@ _SESSION_FIELDS = {
     "foreign_paste": _BOOL,
     "agent_running": _BOOL,
     "running_command": _BOOL,
+    "side_panel": _null(_SIDE_PANEL),
     # (The paste-back's record, `pasted_back` and `paste_back_pending`, is
     # the service's alone: no client reads it, and 256 x TEXT_MAX of text
     # would not fit a frame. The e2e checks read it through `debug.*`.)
@@ -3744,6 +3748,7 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "unstarted",
             "lookup_empty",
             "ledger_armed",
+            "side_panel",
         ),
     ),
     CAP_REACH: Conformance(

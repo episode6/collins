@@ -199,7 +199,7 @@ SESSION_FIELD_HOMES = {
     "internal": {
         "fork", "forked", "provider", "options", "continue_recent", "resolver_cwd", "initial_command",
         "worktree_launch", "new_chat_prompt", "shells_follow_armed", "closing", "unstarted", "lookup_empty",
-        "ledger_armed",
+        "ledger_armed", "side_panel",
     },
 }
 ITEM_FIELD_HOMES = {
@@ -641,6 +641,7 @@ SESSION_EVENT = {
     "prompt_block": "This session isn't at an empty prompt.",
     "unstarted": False,
     "foreign_paste": False,
+    "side_panel": {"columns": 67, "of": 159},
     "agent_running": True,
     "running_command": True,
     "model": "claude-opus-5-5",
@@ -2334,6 +2335,7 @@ def _full_bound_session_event() -> dict:
         "prompt_block": _heavy(p.MSGID_MAX),
         "unstarted": True,
         "foreign_paste": True,
+        "side_panel": {"columns": p.MAX_COLS, "of": p.MAX_COLS},
         "agent_running": True,
         "running_command": True,
         "model": _heavy(p.MODEL_MAX),

@@ -96,6 +96,10 @@ _WORKTREE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _BOX_RULE_CHAR = "─"
 _BOX_PREFIX_CELLS = 2
 _BOX_MARGIN = 4
+# The divider of the CLI's side panel, and the fewest rows above the input box
+# it is looked for in: on fewer, a table could fill them all.
+_PANEL_BAR = "│"
+_PANEL_MIN_ROWS = 8
 
 
 def split_screen_rows(text: str, columns: int) -> list[str]:
@@ -133,6 +137,21 @@ def split_screen_rows(text: str, columns: int) -> list[str]:
 def _box_rule(row: str) -> bool:
     """A full-width horizontal rule — the frame above and below the box."""
     return bool(row) and set(row) == {_BOX_RULE_CHAR}
+
+
+def _bar_columns(row: str) -> set[int]:
+    """The columns (cells, not characters) where a `│` stands, the first left
+    out. What is before it says nothing: the conversation's text is wrapped
+    right up to the side panel's divider."""
+    found: set[int] = set()
+    if _PANEL_BAR not in row:
+        return found
+    column = 0
+    for char in row:
+        if char == _PANEL_BAR and column:
+            found.add(column)
+        column += cell_width(char)
+    return found
 
 
 def _box_body_row(row: str) -> bool:
@@ -621,6 +640,12 @@ class Provider:
         one to fail."""
         return False
 
+    def side_panel_columns(self, rows: list[str], columns: int) -> int | None:
+        """How many of the screen's *columns* a panel the agent's own CLI
+        draws beside its conversation takes, its divider included: 0 with
+        none up, None when this screen doesn't say. Base agents have none."""
+        return 0
+
     def entered_prompt(
         self, rows: list[str], cursor_index: int, columns: int
     ) -> EnteredPrompt | None:
@@ -765,6 +790,33 @@ class ClaudeProvider(Provider):
             return False
         rest = cursor_line[len(_PROMPT_MARK) :].strip()
         return not rest or tail_is_dim or rest.startswith(_PROMPT_HINT)
+
+    def side_panel_columns(self, rows: list[str], columns: int) -> int | None:
+        """Claude Code's side panel (the plan, the diff, a plugin's pane),
+        read off the one thing they share: a `│` in the same column of every
+        row from the top of the screen to the input box, which the panel
+        stops above (probed on 2.1.358). A table's or a code block's bars
+        never run that far unbroken.
+
+        None without an input box as wide as the screen: a dialog has taken
+        its place, or the CLI has yet to repaint after a resize, and neither
+        says whether the panel is up."""
+        for i in range(len(rows) - 1, 0, -1):
+            if rows[i].startswith(_PROMPT_MARK) and _box_rule(rows[i - 1]):
+                box = i - 1
+                break
+        else:
+            return None
+        if len(rows[box]) != columns:
+            return None
+        if box < _PANEL_MIN_ROWS:
+            return 0
+        bars = _bar_columns(rows[0])
+        for row in rows[1:box]:
+            if not bars:
+                return 0
+            bars &= _bar_columns(row)
+        return columns - max(bars) if bars else 0
 
     def entered_prompt(
         self, rows: list[str], cursor_index: int, columns: int

@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 
 # Features
@@ -442,6 +442,10 @@ Enter opens, Esc closes.
   `Ctrl+V` pastes, and right-click opens a Copy / Paste / Select All menu.
   No `Ctrl+Shift` finger-twisting just because it's a terminal; the classic
   `Ctrl+Shift+C` / `Ctrl+Shift+V` always work.
+- **Room for Claude Code's side panel**: while the CLI shows a panel beside
+  the conversation (a plan, the diff), the terminal grows past its *Max
+  width* (Preferences) into the free space around it, so the conversation
+  keeps its width, and shrinks back when the panel closes.
 - Closing a session asks the agent to **exit cleanly** (Claude Code's
   `Ctrl+C` `Ctrl+C`, which works from whatever the agent happens to be
   showing) in the background first — or, the dialog's default,

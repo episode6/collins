@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -40,6 +40,7 @@ from . import (  # noqa: E402
     newchat,
     panelhistory,
     panellayout,
+    panelsizing,
     prmenu,
     ptyclient,
     quitrules,
@@ -147,6 +148,10 @@ _FONT_SCALE_STEP = 1.1
 # Adw.Clamp's maximum-size when "terminal_max_width" is 0 (no limit): larger
 # than any real window, so the clamp never actually constrains the terminal.
 _UNLIMITED_CLAMP_WIDTH = 1_000_000
+# How long the CLI's side panel has to stay gone before the room made for it is
+# taken back: a repaint can miss it for a moment, and each change of width is
+# another repaint.
+_SIDE_PANEL_GONE_MS = 400
 
 # The cwd tick (service.session.CWD_POLL_MS): the footer's branch and the
 # git page's freshness check ride it on the client, over the agent's cwd
@@ -2074,6 +2079,11 @@ class TerminalTab(Gtk.Box):
         content_overlay.add_overlay(self._composer_overlay_btn)
         content_overlay.add_overlay(self._attachments_btn)
 
+        self._terminal_max_width = 0
+        self._side_panel_extra = 0  # columns past it, while the CLI shows a side panel
+        self._side_panel_basis = (0, 0)  # the maximum and the cell width that was worked out for
+        self._side_panel_gone = 0  # the timer that takes them back
+        self.terminal.connect("char-size-changed", lambda *_a: self._apply_width_clamp())
         # Past "terminal_max_width", the clamp stops growing the terminal and
         # centers it instead; see _apply_terminal_max_width. Unset until
         # apply_settings runs, so it must start unconstrained rather than at
@@ -2867,6 +2877,8 @@ class TerminalTab(Gtk.Box):
             self._on_cwd_polled(self.session.agent_cwd)
         if changed & {"sandboxed", "sandbox_plan_path", "sandbox_box", "options"}:
             self._sync_sandbox_chip()
+        if "side_panel" in changed:
+            self._sync_side_panel()
         if "busy" in changed:
             self.emit("activity-changed", bool(self.session.busy))
         if "finished" in changed:
@@ -2933,6 +2945,7 @@ class TerminalTab(Gtk.Box):
         # is shown as a signal exit nothing names.
         self._reach_forget()
         self.session.exit()
+        self._sync_side_panel()
         self._cuts.clear()
         self._settle_prompt(lost=True)
         self.emit("process-exited", -1 if status is None else int(status))
@@ -3916,6 +3929,7 @@ class TerminalTab(Gtk.Box):
         self.connect("destroy", lambda *_a: self.release_panel_ptys())
         # A new-chat screen's pending re-ask on reconnect goes with the tab.
         self.connect("destroy", lambda *_a: self._disarm_checkout_reask())
+        self.connect("destroy", lambda *_a: self._drop_side_panel_timer())
 
     def _leave_pr_store(self, *_args) -> None:
         if self._pr_store is None:
@@ -6631,9 +6645,51 @@ class TerminalTab(Gtk.Box):
             max_width = int(settings.get("terminal_max_width") or 0)
         except (TypeError, ValueError):
             max_width = 0
-        width = max_width if max_width > 0 else _UNLIMITED_CLAMP_WIDTH
+        self._terminal_max_width = max(0, max_width)
+        self._apply_width_clamp()
+
+    def _apply_width_clamp(self) -> None:
+        width = self._terminal_max_width
+        char = max(1, self.terminal.get_char_width())
+        panel = self.session.side_panel
+        if panel and not self.session.exited and self._side_panel_basis != (width, char):
+            self._side_panel_basis = (width, char)
+            self._side_panel_extra = panelsizing.side_panel_extra(
+                width // char, panel["columns"], panel["of"]
+            )
+        extra = self._side_panel_extra * char if width else 0
+        self._dock.set_terminal_extra(extra)
+        width = width + extra if width else _UNLIMITED_CLAMP_WIDTH
         self._width_clamp.set_maximum_size(width)
         self._width_clamp.set_tightening_threshold(width)
+
+    def _sync_side_panel(self) -> None:
+        """The CLI opened or closed a panel beside its conversation (the plan,
+        the diff): let the terminal past its maximum width while one is up.
+        Only the gutter pays, so with no room to spare nothing moves.
+
+        Settled once as the panel opens, and again only for another maximum or
+        a zoom: it takes a share of the terminal, so following its width would
+        be a string of resizes."""
+        panel = None if self.session.exited else self.session.side_panel
+        if panel:
+            self._drop_side_panel_timer()
+            if self._side_panel_basis == (0, 0):
+                self._apply_width_clamp()
+        elif self._side_panel_basis != (0, 0) and not self._side_panel_gone:
+            self._side_panel_gone = GLib.timeout_add(_SIDE_PANEL_GONE_MS, self._side_panel_left)
+
+    def _drop_side_panel_timer(self) -> None:
+        if self._side_panel_gone:
+            GLib.source_remove(self._side_panel_gone)
+            self._side_panel_gone = 0
+
+    def _side_panel_left(self) -> bool:
+        self._side_panel_gone = 0
+        self._side_panel_extra = 0
+        self._side_panel_basis = (0, 0)
+        self._apply_width_clamp()
+        return GLib.SOURCE_REMOVE
 
     def _set_footer_apps(self, app_ids: list) -> None:
         """(Re)build the footer's app-launcher buttons; uninstalled desktop

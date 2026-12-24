@@ -110,6 +110,7 @@ def test_every_field_lands_on_the_attribute_the_forwarder_reads(mirror):
             prompt_block="This session isn't at an empty prompt.",
             unstarted=False,
             foreign_paste=False,
+            side_panel={"columns": 67, "of": 159},
             agent_running=True,
             running_command=True,
             model="claude-opus-5-5",
@@ -130,6 +131,7 @@ def test_every_field_lands_on_the_attribute_the_forwarder_reads(mirror):
     assert session.child_pid() == 4242
     assert session.initial_command == "claude" and session.worktree_launch is True
     assert session.new_chat_prompt == "hi" and session.shells_follow_armed is True
+    assert session.side_panel == {"columns": 67, "of": 159}
     assert session.sandboxed and session.sandbox_box == "b" * 32
     assert session.sandbox_plan_path == "/run/plan.json" and session.can_restart_sandboxed()
     assert session.takes_prompt_now() is False

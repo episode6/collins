@@ -9,6 +9,7 @@ from collins.panelsizing import (
     SizeMemory,
     opening_size,
     room_for_a_split,
+    side_panel_extra,
     spare_floor,
     split_size,
 )
@@ -215,3 +216,26 @@ def test_split_is_free_measures_the_floored_column():
     assert room_for_a_split(total, 1200, 0, 320)
     # A seed wider than the gutter is still refused, floor or not.
     assert not room_for_a_split(total, 1200, 700, 320)
+
+
+def test_side_panel_extra_gives_the_conversation_its_width_back():
+    extra = side_panel_extra(100, 40, 100)
+    assert extra == 67  # at 167 columns a 40% panel takes 67 and leaves 100
+    assert side_panel_extra(159, 71, 159) == 90  # the CLI's own cap
+
+
+def test_side_panel_extra_is_the_same_read_off_the_widened_terminal():
+    for share in (0.42, 0.45):
+        for keep in (80, 120, 159, 200):
+            def panel(columns, share=share):
+                return min(90, int(columns * share))
+            extra = side_panel_extra(keep, panel(keep), keep)
+            wide = keep + extra
+            assert abs(side_panel_extra(keep, panel(wide), wide) - extra) <= 2
+
+
+def test_side_panel_extra_is_nothing_without_a_panel_or_a_maximum():
+    assert side_panel_extra(0, 40, 100) == 0
+    assert side_panel_extra(100, 0, 100) == 0
+    assert side_panel_extra(100, 100, 100) == 0
+    assert side_panel_extra(100, 120, 100) == 0

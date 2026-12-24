@@ -71,6 +71,7 @@ _FIELD_DEFAULTS: dict[str, Any] = {
     "foreign_paste": False,
     "agent_running": False,
     "running_command": False,
+    "side_panel": None,
     "model": None,
     "effort": None,
     "permission_mode": None,

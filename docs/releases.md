@@ -39,6 +39,11 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **The terminal widens for Claude Code's side panel.** While the CLI shows
+  a panel beside the conversation (a plan, the diff), the terminal grows past
+  its *Max width* into the free space around it, so the conversation keeps
+  the width it had, and shrinks back when the panel closes. With no space to
+  spare nothing moves.
 - **A running session looks the same with or without a tab.** The yellow
   guide line and yellow barber pole of a detached session are gone: every
   running row has a full-strength title and a grey guide line, the blue

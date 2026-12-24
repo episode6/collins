@@ -982,6 +982,16 @@ class Session:
         rows = self.screen.rows()
         return self.provider.entered_prompt(rows, cursor_row, self.screen.columns())
 
+    def side_panel(self) -> tuple[int, int] | None:
+        """The columns the CLI's own side panel takes and the screen's they
+        are out of; (0, columns) with none up or no agent, None when the
+        screen doesn't say (Provider.side_panel_columns)."""
+        columns = self.screen.columns()
+        if self.pty.child_pid() is None or not self.host.agent_running():
+            return 0, columns
+        taken = self.provider.side_panel_columns(self.screen.rows(), columns)
+        return None if taken is None else (taken, columns)
+
     def visible_screen_text(self) -> str:
         """Everything on the terminal's visible screen, as plain text.
 
