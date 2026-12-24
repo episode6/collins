@@ -54,6 +54,7 @@ FINISHED_MARK_ICON = "circle-fill-symbolic"
 # The update row's mark (a newer Collins is out): the desktop's own
 # software-update glyph, in the accent colour (.notification-kind-update).
 UPDATE_MARK_ICON = "software-update-available-symbolic"
+ARCHIVE_MARK_ICON = "archive-symbolic"
 
 # The sheet's one width. Wide enough for a two-line body beside a 16px icon
 # and a time, narrow enough to leave the terminal's left two thirds alone at
@@ -220,8 +221,8 @@ class _NotificationRow(Gtk.ListBoxRow):
     def _kind_mark(kind: str) -> Gtk.Image | None:
         """The glyph that says what kind of thing this was: the bell for a
         bell, the green dot for a finished run, the update arrow for a newer
-        Collins, nothing for a message (the body is the message; it needs
-        no announcing)."""
+        Collins, the archive box for archived sessions that run on, nothing
+        for a message (the body is the message; it needs no announcing)."""
         if kind == notifycenter.KIND_BELL:
             mark = Gtk.Image(icon_name=BELL_ICON, pixel_size=12, valign=Gtk.Align.CENTER)
             mark.add_css_class("notification-kind-bell")
@@ -234,6 +235,8 @@ class _NotificationRow(Gtk.ListBoxRow):
             mark = Gtk.Image(icon_name=UPDATE_MARK_ICON, pixel_size=12, valign=Gtk.Align.CENTER)
             mark.add_css_class("notification-kind-update")
             return mark
+        if kind == notifycenter.KIND_ARCHIVED_RUNNING:
+            return Gtk.Image(icon_name=ARCHIVE_MARK_ICON, pixel_size=12, valign=Gtk.Align.CENTER)
         return None
 
 

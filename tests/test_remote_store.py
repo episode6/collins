@@ -286,19 +286,33 @@ def test_an_unknown_session_is_put_away_with_its_ptys_project(world):
     assert not remote.is_put_away(ids["alpha1"]) and remote.is_put_away("elsewhere")
 
 
-def test_a_removed_session_is_put_away_until_it_is_named_again(world):
-    """Whoever trashed it: another client's trash says only this."""
+def test_a_pty_is_a_rows_only_as_far_as_the_next_row(world):
+    """What an archive of a session stops is its own: an id it was continued
+    under that has a row speaks for itself, and for those after it."""
     _store, remote, state, ids, link = world
-    gone = ids["alpha1"]
-    state.session_forwards[gone] = "went-on"
-    link.dispatch({"t": "item", "session": gone, "removed": True})
-    assert remote.is_put_away(gone)
-    assert not remote.is_put_away("went-on")  # its row may only be late
-    link.dispatch({"t": "item", "session": gone, "display_name": "Back"})
-    assert not remote.is_put_away(gone)
-    link.dispatch({"t": "item", "session": gone, "removed": True})
-    remote.reset()
-    assert not remote.is_put_away(gone)
+    first, second = ids["alpha1"], ids["alpha2"]
+    state.session_forwards.update({first: "stub"})
+    _pty(link, 4, "stub", "/work/alpha")
+    assert remote.pty_for(first) == 4 and remote.pty_for("stub") == 4
+    state.session_forwards.update({first: second, second: "stub"})
+    assert remote.pty_for(first) is None  # the second's row is what stands for it
+    assert remote.pty_to_open(first) == 4  # but a click on it starts no second CLI
+    assert remote.pty_for(second) == 4
+    _pty(link, 5, second, "/work/alpha")
+    assert remote.pty_for(first) is None and remote.pty_for(second) == 4
+    state.session_forwards.clear()
+    assert remote.pty_for(first) is None and remote.pty_for(second) == 5
+
+
+def test_the_ptys_a_projects_archive_ends(world):
+    _store, remote, _state, ids, link = world
+    alpha = remote.known_sessions[ids["alpha1"]].project_name
+    _pty(link, 4, ids["alpha1"], "/somewhere/else")  # its session says whose it is
+    _pty(link, 5, None, f"/work/{alpha}")
+    _pty(link, 6, "not-listed-yet", f"/work/{alpha}")
+    _pty(link, 7, None, "/work/other")
+    assert remote.project_ptys(alpha) == [4, 5, 6]
+    assert remote.project_ptys("nowhere") == []
 
 
 def test_an_archive_puts_away_the_ids_its_conversation_went_on_under(world):
@@ -338,11 +352,38 @@ def test_trashing_removes_the_session(world, monkeypatch):
     # The temp dir's filesystem has no trash; unlinking stands in for it.
     monkeypatch.setattr(store_mod, "_trash_file", lambda path: path.unlink())
     store, remote, _state, ids, _link = world
-    errors = remote.trash_many([ids["alpha1"], "missing-id"])
-    assert errors == {"missing-id": "session not found"}
+    told = []
+    remote.trash_many([ids["alpha1"], "missing-id"], told.append)
+    assert told == [{"missing-id": "session not found"}]
     assert ids["alpha1"] not in remote.known_sessions
     assert ids["alpha1"] not in _row_ids(remote.model)
     assert ids["alpha1"] not in store.sessions
+
+
+def test_a_trash_or_delete_the_link_loses_says_why(world, monkeypatch):
+    _store, remote, _state, ids, link = world
+
+    def lost(_message, _on_reply=None, on_refused=None):
+        on_refused(RequestRefused(ERROR_GONE, "Not connected to the service", {}))
+
+    monkeypatch.setattr(link, "send", lost)
+    told = []
+    remote.trash_many([ids["alpha1"], ids["alpha2"]], told.append)
+    remote.trash(ids["alpha1"], told.append)
+    remote.delete(ids["alpha1"], told.append)
+    why = "Not connected to the service"
+    assert told == [{ids["alpha1"]: why, ids["alpha2"]: why}, why, why]
+    remote.trash_many([], told.append)
+    assert told[-1] == {}
+
+
+def test_a_delete_calls_back(world):
+    store, remote, _state, ids, _link = world
+    told = []
+    remote.delete(ids["alpha1"], told.append)
+    assert told == [""] and ids["alpha1"] not in store.sessions
+    remote.delete("missing-id", told.append)
+    assert told[1] == "session not found"
 
 
 def test_project_order_is_optimistic_and_agrees(world):
@@ -678,3 +719,30 @@ def test_a_rows_resume_directory_is_the_services_answer(world):
     mirrored = remote.get_session(ids["alpha1"])
     assert service.resume_dir == "/home/user/alpha"  # the tail's cwd, gone here: the starting one
     assert mirrored.resume_dir == service.resume_dir and mirrored.resume_at == service.resume_at
+
+
+def test_an_archived_session_with_no_row_says_what_it_does_when_asked_again(world, monkeypatch):
+    """Whether it works, and whether a background agent runs it: what the
+    dialog that stops or deletes it says, and no event tells of either."""
+    store, remote, _state, ids, _link = world
+    beta = ids["beta1"]
+    remote.page_archived_again()
+    assert remote.get_item(beta) is None and beta in remote.known_sessions
+    assert not remote.is_busy(beta) and remote.background_of(beta) == ""
+
+    class Activity:
+        tracker = type("Tracker", (), {"busy": staticmethod(lambda: {beta})})
+
+    class Background:
+        background_ids = {beta}
+
+        def row_background(self, session_id):
+            return "running" if session_id in self.background_ids else ""
+
+    with monkeypatch.context() as patched:  # over before the service shuts down
+        patched.setattr(store._core, "activity", Activity())
+        patched.setattr(store._core, "background", Background())
+        remote.page_archived_again()
+    assert remote.is_busy(beta) and remote.background_of(beta) == "running"
+    # One with a row says it by its item, whatever was last sent.
+    assert not remote.is_busy(ids["alpha1"]) and remote.background_of(ids["alpha1"]) == ""

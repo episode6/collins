@@ -410,11 +410,14 @@ msgstr "Sötét / világos mód"
 msgid "Language"
 msgstr "Nyelv"
 
-msgid "When archiving a running session"
-msgstr "Futó munkamenet archiválásakor"
+msgid "When archiving or trashing a running session"
+msgstr "Futó munkamenet archiválásakor vagy kukába helyezésekor"
 
-msgid "Archiving a session that is still running also closes its tab"
-msgstr "A még futó munkamenet archiválása a lapját is bezárja"
+msgid "The session is stopped either way. Unsaved files and background agents are always asked about"
+msgstr "A munkamenet mindenképpen leáll. A mentetlen fájlokra és a háttérügynökökre mindig rákérdez"
+
+msgid "Never Ask"
+msgstr "Soha ne kérdezzen"
 
 msgid "When quitting with running sessions"
 msgstr "Kilépéskor futó munkamenetekkel"

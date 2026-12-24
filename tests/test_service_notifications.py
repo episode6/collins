@@ -14,7 +14,7 @@ from collins import newchat, notifycenter
 from collins.api import protocol
 from collins.api.protocol import RequestRefused
 from collins.apilink import Link
-from collins.notifycenter import KIND_BELL, KIND_MESSAGE, KIND_UPDATE, KIND_WEB
+from collins.notifycenter import KIND_ARCHIVED_RUNNING, KIND_BELL, KIND_MESSAGE, KIND_UPDATE, KIND_WEB
 from collins.remotenotify import RemoteNotifications
 from collins.service import notifications as noti
 from collins.service.notifications import ServiceNotifications
@@ -274,6 +274,19 @@ def test_a_read_row_an_update_and_a_row_with_no_session_are_not_announced(servic
     service.post(KIND_MESSAGE, "", "t", "p", "whose?", None)
     service.center.set_green("s1", True, title="t", project="p")
     assert len(mirror.rows()) == 4 and heard == []
+
+
+def test_the_word_on_archived_sessions_is_announced_once(service):
+    """It is no session's, and an older window's `_is_news` drops it: a row."""
+    _link, mirror, heard = announced(service)
+    msgid = "Archived sessions still running: {n} ({names})"
+    row = service.post(KIND_ARCHIVED_RUNNING, "", "Collins", "", msgid, {"n": 2, "names": "A, B"})
+    assert [r.id for r in heard] == [row.id]
+    assert heard[0].body == "Archived sessions still running: 2 (A, B)"
+    mirror.reset()  # a reconnect: it comes back in the snapshot, and is no news
+    service.subscribe(_link, _link.deliver)
+    mirror.resynced()
+    assert len(heard) == 1 and mirror.has_unread_kind(KIND_ARCHIVED_RUNNING)
 
 
 def test_a_row_posted_here_is_not_announced(service):

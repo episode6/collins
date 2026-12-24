@@ -1666,7 +1666,7 @@ Family: `core` · Level 2
 
 ### `store.page-archived`
 
-Send the sessions kept out of sight as items, keep them current, and answer with them.
+Send the sessions kept out of sight as items, keep them current, and answer with them. Asked again, with those that changed since.
 
 Family: `core` · Level 2
 

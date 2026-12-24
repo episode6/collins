@@ -417,7 +417,7 @@ def test_the_sessions_requests_reach_it(server, tmp_path):
     assert refused.value.error == protocol.ERROR_REFUSED  # no agent runs in cat
 
 
-def test_a_graceful_close_is_the_sessions_and_a_kill_the_ptys(server, tmp_path):
+def test_a_graceful_close_is_the_sessions_and_a_kill_the_ptys(server, tmp_path, monkeypatch):
     ends = Client()
     client = server.connect(ends.on_output, ends.on_event, device="laptop")
     pty = spawn_agent(client, tmp_path)["pty"]
@@ -446,8 +446,8 @@ def test_a_graceful_close_is_the_sessions_and_a_kill_the_ptys(server, tmp_path):
     assert pump(1, lambda: b"\r" in written[1:])
     client.request({"t": "close.end", "pty": pty})
     # A server whose agent has no such keys refuses a bare close, in words.
-    session.provider.graceful_exit = lambda: None
-    session.provider.background_exit = lambda: None
+    monkeypatch.setattr(session.provider, "graceful_exit", lambda: None)  # one provider for every test
+    monkeypatch.setattr(session.provider, "background_exit", lambda: None)
     with pytest.raises(loopback.RequestRefused) as refused:
         client.request({"t": "close", "pty": pty, "mode": "exit"})
     assert refused.value.error == protocol.ERROR_REFUSED

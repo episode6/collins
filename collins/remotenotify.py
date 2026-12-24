@@ -63,6 +63,7 @@ from . import apilink
 from .api.protocol import RequestRefused
 from .i18n import translate
 from .notifycenter import (
+    KIND_ARCHIVED_RUNNING,
     KIND_BELL,
     KIND_FINISHED,
     KIND_MESSAGE,
@@ -270,15 +271,17 @@ class RemoteNotifications(NotificationCenter):
 
     def _is_news(self, row: Notification) -> bool:
         """Whether a row somebody else posted is one to announce: unread, a
-        session's message or bell or the web interface's word, and no part of
-        a snapshot. A row under a client's own name for a tab (a draft, a
-        placeholder) is about that client's tab, and the name means nothing
-        here; nor does a message of no session, a tab's with no id yet. The
-        web interface's rows, the service's alone, never have one, and are
-        news until this process has told them: `resynced` asks of the ones a
-        snapshot brought."""
+        session's message or bell, the web interface's word or the service's on
+        archived sessions, and no part of a snapshot. A row under a client's own
+        name for a tab (a draft, a placeholder) is about that client's tab, and
+        the name means nothing here; nor does a message of no session, a tab's
+        with no id yet. The web interface's rows, the service's alone, never
+        have one, and are news until this process has told them: `resynced`
+        asks of the ones a snapshot brought."""
         if not self._live or row.read:
             return False
+        if row.kind == KIND_ARCHIVED_RUNNING:
+            return True
         if row.kind == KIND_WEB:
             return row.id not in self._told_web
         return (

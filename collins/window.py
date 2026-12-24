@@ -28,6 +28,7 @@ from . import (
     DEBUG_APP_ID,
     __version__,
     apilink,
+    archiverules,
     buildinfo,
     chats,
     checkouts,
@@ -132,6 +133,13 @@ _LAUNCH_SWEEP_DELAY_MS = 2500
 # window closes the tab with `kill` (MainWindow._graceful_close; the Collins
 # service keeps this budget itself, about as long).
 CLOSE_BUDGET_S = 6
+
+# How long the archive of a running session that has no tab here waits for it
+# to stop before it lands anyway, the service then ending what is left: the
+# stop's own budget, the five seconds a forced close has, and a second. And how
+# often it looks.
+ARCHIVE_STOP_WAIT_S = 12
+_ARCHIVE_STOP_LOOK_MS = 250
 
 # The geometry a background session's terminal is spawned at when there is no
 # visible agent terminal to copy (see start_background_session). Never shown is
@@ -280,6 +288,16 @@ def session_window(
     )
 
 
+class _StoppingArchive:
+    """An archive waiting for its session to stop (`_stop_then_archive`)."""
+
+    def __init__(self) -> None:
+        self.source = 0  # the timer that looks
+        self.handler = 0  # the store's `running-changed`
+        self.deadline: float | None = None  # none while a question may still cancel it
+        self.land: Callable[[bool], None] = lambda _stopped: None
+
+
 class MainWindow(Adw.ApplicationWindow):
     # A window shows one session: selecting a tab puts the others away
     # (_make_room). Only an e2e check turns this off, to hold what still
@@ -314,6 +332,15 @@ class MainWindow(Adw.ApplicationWindow):
         # Archives whose row is sliding out (_land_archive), by session id:
         # the timeout that lands each, and what it runs.
         self._landing_archives: dict[str, tuple[int, Callable[[], bool]]] = {}
+        # Archives of sessions with no tab here that wait for the session to
+        # stop (_stop_then_archive), by session id, and those whose question
+        # about stopping a working session is up.
+        self._stopping_archives: dict[str, _StoppingArchive] = {}
+        self._archive_asking: set[str] = set()
+        # The sessions among all of these that ran until their archive, for
+        # the toast; and those of the archive Undo would bring back.
+        self._archive_stops: set[str] = set()
+        self._undo_stopped: set[str] = set()
         # Sessions whose archive is waiting on the "trash the worktree?"
         # dialog (see _set_archived), and the worktree-state records of the
         # ones whose answer was Trash, keyed by session id, for
@@ -1738,6 +1765,7 @@ class MainWindow(Adw.ApplicationWindow):
                 not self.notify_bell.button.get_active()
             ),
             "trash-archived": lambda *_: self._trash_archived(),
+            "stop-archived-running": lambda *_: self._stop_archived_running(),
             "install-desktop": lambda *_: self._install_desktop_entry(),
             "add-package-repo": lambda *_: self._add_package_repo(),
             # Reached from the menu on the debug build only ("Show NUX
@@ -1993,37 +2021,193 @@ class MainWindow(Adw.ApplicationWindow):
             self.open_session(item.session)
 
     def _on_sidebar_trash_many(self, _sidebar, items: list[SessionItem]) -> None:
-        keep = self._keep_projects_check([item.session_id for item in items])
-
-        def do_trash() -> None:
-            self._apply_keep_projects(keep)
-            errors = []
-            trashed = []
-            for item in items:
-                error = self.store.trash(item.session_id)
-                if error:
-                    errors.append(f"{item.display_name}: {error}")
-                    continue
-                trashed.append(item.session_id)
-                self._forget_transcript(item.session_id)
-            self._drop_undo(trashed)
-            if errors:
-                dialogs.error_dialog(self, _("Some transcripts could not be trashed"), "\n".join(errors))
-
-        dialogs.confirm_dialog(
-            self,
+        names = {item.session_id: item.display_name for item in items}
+        keep = self._keep_projects_check(list(names))
+        self._ask_remove(
+            names,
             _("Move {n} transcript(s) to trash?").format(n=len(items)),
             _("The files are moved to the trash and can be restored."),
             _("Move to Trash"),
-            do_trash,
-            extra_child=keep.check if keep else None,
+            keep,
+            lambda then: self.store.trash_many(list(names), then),
+            lambda errors: self._show_remove_errors(names, errors),
         )
 
     def _on_sidebar_archive_many(self, _sidebar, items: list[SessionItem]) -> None:
-        self.store.archive_many([item.session_id for item in items])
-        self._offer_undo([item.session_id for item in items])
-        for item in items:
-            self._close_session_tab(item.session_id)
+        session_ids = [item.session_id for item in items]
+
+        def archive(stopped: list[str]) -> None:
+            self.store.archive_many(session_ids)
+            self._offer_undo(session_ids, stopped)
+
+        if len(items) == 1:
+            heading = _("Stop and archive this session?")
+        else:
+            heading = _("Archive {n} sessions?").format(n=len(items))
+        self._archive_several(heading, session_ids, [], archive)
+
+    # -- putting sessions away: what is asked, and what is closed ----------------
+
+    def _row_page(self, session_id: str) -> Adw.TabPage | None:
+        """This window's tab of what a gesture on the session's row ends: the
+        ids the row speaks for (`RemoteStore.own_chain`), newest first. Not
+        `_page_for`, which also finds the tab of a session with its own row."""
+        return next(
+            (
+                page
+                for sid in reversed(self.store.own_chain(session_id))
+                if (page := self._pages.get(sid)) is not None
+            ),
+            None,
+        )
+
+    def _put_away_pages(self, session_ids: list[str], ptys: list[int]) -> list[Adw.TabPage]:
+        """This window's tabs of the sessions a gesture puts away, and of the
+        agent ptys *ptys* it ends besides."""
+        running = [pty for sid in session_ids if (pty := self.store.pty_for(sid)) is not None]
+        pages: list[Adw.TabPage] = []
+        for page in (*map(self._row_page, session_ids), *map(self._page_for_pty, [*running, *ptys])):
+            if page is not None and page not in pages:
+                pages.append(page)
+        return pages
+
+    def _row_working(self, session_id: str) -> bool:
+        """Whether the service runs this row's session and it works right now."""
+        return self.store.pty_for(session_id) is not None and any(
+            map(self.store.is_busy, self.store.own_chain(session_id))
+        )
+
+    def _running_counts(self, session_ids: list[str]) -> tuple[int, int]:
+        return archiverules.running_counts(
+            archiverules.Row(self.store.pty_for(sid) is not None, self._row_working(sid))
+            for sid in session_ids
+        )
+
+    @staticmethod
+    def _panel_sentence(pages: list[Adw.TabPage]) -> str:
+        """What a gesture that closes *pages* does to a command in their
+        terminal panels; "" when none runs."""
+        for page in pages:
+            tab = page.get_child()
+            if isinstance(tab, TerminalTab) and tab.panel_has_running_command():
+                return _("A command is still running in a terminal panel and will be terminated.")
+        return ""
+
+    def _save_then_close(self, pages: list[Adw.TabPage], proceed: Callable[[], None]) -> None:
+        """The unsaved files of *pages* asked about, in one question whose
+        Cancel cancels the gesture; then *proceed*. Nothing has ended until
+        then."""
+        tabs = [tab for page in pages if isinstance(tab := page.get_child(), TerminalTab)]
+        self._ask_save_editors(tabs, proceed)
+
+    def _close_settled(self, page: Adw.TabPage) -> None:
+        """Close a tab whose every question has been answered."""
+        if self._page_alive(page) and page not in self._closing_pages:
+            self._close_ok.add(page)
+            self.tab_view.close_page(page)
+
+    def _archive_several(
+        self,
+        heading: str,
+        session_ids: list[str],
+        ptys: list[int],
+        archive: Callable[[list[str]], None],
+    ) -> None:
+        """Archive several sessions, or a project's: the *ptys* are those the
+        service ends with them that no row speaks for. Asks when the setting
+        does and something runs; then closes the tabs open here and calls
+        *archive* with the ids that ran. The rows go at once: the question has
+        said what will stop, and the service stops it, tab or no tab.
+
+        The tabs go first, so that the service finds their sessions already
+        leaving and does not type the exit keys a second time."""
+        pages = self._put_away_pages(session_ids, ptys)
+        said = []
+        if self.state.get_setting("archive_running_session") == "ask":
+            running, busy = self._running_counts(session_ids)
+            said.append(archiverules.stop_sentence(running + len(ptys), busy))
+        said.append(self._panel_sentence(pages))
+        body = " ".join(filter(None, said))
+
+        def proceed() -> None:
+            stopped = [sid for sid in session_ids if self.store.pty_for(sid) is not None]
+            for page in pages:
+                self._close_settled(page)
+            archive(stopped)
+
+        if not body:
+            self._save_then_close(pages, proceed)
+            return
+        dialogs.confirm_dialog(
+            self,
+            heading,
+            body,
+            _("Stop and Archive"),
+            lambda: self._save_then_close(pages, proceed),
+        )
+
+    def _ask_remove(
+        self,
+        names: dict[str, str],
+        heading: str,
+        body: str,
+        confirm_label: str,
+        keep: _KeepProjects | None,
+        send: Callable[[Callable[[dict[str, str]], None]], None],
+        done: Callable[[dict[str, str]], None],
+    ) -> None:
+        """Trash or delete the transcripts of *names* (session id -> name), by
+        *send*, after a confirmation that says what will be stopped. The
+        service stops the sessions before it takes a file, and answers when it
+        has: the rows stay, greyed out, until then. *done* is told why for
+        each file that is still there."""
+        session_ids = list(names)
+        pages = self._put_away_pages(session_ids, [])
+        stops = " ".join(
+            filter(
+                None,
+                [
+                    archiverules.trash_sentence(len(names), *self._running_counts(session_ids)),
+                    self._panel_sentence(pages),
+                ],
+            )
+        )
+
+        def remove() -> None:
+            self._apply_keep_projects(keep)
+            for page in pages:
+                self._close_settled(page)
+            for session_id in session_ids:
+                self.sidebar.hold_for_archive(session_id)
+            send(answered)
+
+        def answered(errors: dict[str, str]) -> None:
+            gone = [sid for sid in session_ids if sid not in errors]
+            for session_id in errors:
+                self.sidebar.clear_archiving(session_id)
+            for session_id in gone:
+                self._forget_transcript(session_id)
+                self.sidebar.release_archive_hold(session_id)
+            self._drop_undo(gone)
+            done(errors)
+
+        dialogs.confirm_dialog(
+            self,
+            heading,
+            body + ("\n" + stops if stops else ""),
+            confirm_label,
+            lambda: self._save_then_close(pages, remove),
+            extra_child=keep.check if keep else None,
+        )
+
+    def _show_remove_errors(self, names: dict[str, str], errors: dict[str, str]) -> None:
+        if not errors:
+            return
+        dialogs.error_dialog(
+            self,
+            _("Some transcripts could not be trashed"),
+            "\n".join(f"{names[sid]}: {why}" for sid, why in errors.items() if sid in names),
+        )
 
     # -- tabs --------------------------------------------------------------
 
@@ -2266,7 +2450,7 @@ class MainWindow(Adw.ApplicationWindow):
         # A session the Collins service already runs is shown, not resumed
         # a second time (D31): a tab over its pty, its facts arriving with
         # the attach. A fork always starts its own.
-        attach_pty = None if fork else self.store.pty_for(session.session_id)
+        attach_pty = None if fork else self.store.pty_to_open(session.session_id)
         if attach_pty is not None and (
             self._pty_shown_on_device(attach_pty) or not self._pty_runs_cli(attach_pty)
         ):
@@ -4123,35 +4307,51 @@ class MainWindow(Adw.ApplicationWindow):
         if page is not None:
             self._close_tab_direct(page)
 
-    def _close_session_tab(self, session_id: str) -> None:
+    def _close_session_tab(
+        self,
+        session_id: str,
+        going: Callable[[], None] | None = None,
+        cancelled: Callable[[], None] | None = None,
+    ) -> None:
         """Exit the session's own tab, whether or not it is the focused one —
         same no-dialog behavior as the header button. A session with no open
-        tab has nothing to close: one the service runs is left running (a
-        bulk archive comes through here; the stop button is _stop_session)."""
-        page = self._page_for(session_id)
+        tab has nothing to close (_stop_session ends one of those).
+        *going* and *cancelled* are `_close_tab_direct`'s."""
+        page = self._row_page(session_id)
         if page is None:
             return
-        self._close_tab_direct(page)
+        self._close_tab_direct(page, going, cancelled)
 
-    def _stop_session(self, session_id: str) -> None:
-        """Sidebar row's stop button: end the session, wherever it runs — its
+    def _stop_session(
+        self,
+        session_id: str,
+        going: Callable[[], None] | None = None,
+        cancelled: Callable[[], None] | None = None,
+    ) -> None:
+        """Sidebar row's stop button, and what an archive of a session with no
+        tab here stops it with: end the session, wherever it runs — its
         tab here, its tab in another window (whose editor may have edits to
-        ask about), or with no tab at all, in the service alone."""
-        window = self
-        if self._page_for(session_id) is None:
-            window = session_window(self.get_application(), session_id, skip=self)
+        ask about), or with no tab at all, in the service alone. *going* is
+        called when nothing can cancel it any more, *cancelled* when the
+        person did."""
+        window = next((w for w in self._main_windows() if w._row_page(session_id) is not None), None)
         if window is not None:
-            window._close_session_tab(session_id)
+            window._close_session_tab(session_id, going, cancelled)
             return
         pty = self.store.pty_for(session_id)
         if pty is not None:
-            self._stop_pty(pty)
+            self._stop_pty(pty, going, cancelled)
 
     # Agent ptys with no tab here whose stop is under way: pty -> the attempt.
     # The app's, not a window's: every window's sidebar has the row.
     _stopping_ptys: dict[int, object] = {}
 
-    def _stop_pty(self, pty: int) -> None:
+    def _stop_pty(
+        self,
+        pty: int,
+        going: Callable[[], None] | None = None,
+        cancelled: Callable[[], None] | None = None,
+    ) -> None:
         """End the session agent pty *pty* runs: through the tab showing it,
         when some window has one (a tab can be bound to no session id), else
         by the service's own graceful close, which needs no client attached."""
@@ -4159,8 +4359,10 @@ class MainWindow(Adw.ApplicationWindow):
         for window in app.get_windows() if app is not None else [self]:
             page = window._page_for_pty(pty) if isinstance(window, MainWindow) else None
             if page is not None:
-                window._close_tab_direct(page)
+                window._close_tab_direct(page, going, cancelled)
                 return
+        if going is not None:
+            going()
         link = apilink.current()
         if link is None or pty in self._stopping_ptys:
             return  # a second click would type the exit keys again
@@ -4192,25 +4394,70 @@ class MainWindow(Adw.ApplicationWindow):
         link.send({"t": "close", "pty": pty, "mode": "exit"}, on_refused=refused)
         GLib.timeout_add_seconds(CLOSE_BUDGET_S, over)
 
-    def _close_tab_direct(self, page: Adw.TabPage) -> None:
+    def _close_tab_direct(
+        self,
+        page: Adw.TabPage,
+        going: Callable[[], None] | None = None,
+        cancelled: Callable[[], None] | None = None,
+    ) -> None:
         """Shared tail of the no-dialog close paths above. The click confirmed
         exiting the *session* — it said nothing about unsaved
         editor edits, so those still get the Save Changes? ask before the page
         is waved through `_on_close_page`'s checks via `_close_ok`. Cancelling
         that dialog cancels the exit along with it. Popped-out editors
-        count too: the pane still belongs to the tab."""
+        count too: the pane still belongs to the tab.
+
+        *cancelled* is another window's archive of the session: it hears of a
+        Cancel here, and of a question already open here (which it leaves
+        alone). The tab's panel is a thing that window could not show, so a
+        command running in it is asked about too, and this window comes
+        forward with its questions. *going* is called once none is left."""
+        tab = page.get_child()
+        terminal = tab if isinstance(tab, TerminalTab) else None
+        if page in self._close_asking:
+            self.present()
+            if cancelled is not None:
+                cancelled()
+            return
+        if (
+            cancelled is not None
+            and terminal is not None
+            and (terminal.editor_dirty_count() or terminal.panel_has_running_command())
+        ):
+            self.present()
 
         def proceed() -> None:
+            self._close_asking.discard(page)
+            if going is not None:
+                going()
             if not self._page_alive(page):
                 return  # the tab closed some other way while the dialog sat open
             self._close_ok.add(page)
             self.tab_view.close_page(page)
 
-        def cancelled() -> None:
+        def dismissed() -> None:
+            self._close_asking.discard(page)
             self._archive_cancelled(page)  # cancelled: keep the session visible
+            if cancelled is not None:
+                cancelled()
 
-        tab = page.get_child()
-        self._ask_save_editors([tab] if isinstance(tab, TerminalTab) else [], proceed, cancelled)
+        def after_editors() -> None:
+            said = self._panel_sentence([page]) if cancelled is not None else ""
+            if not said:
+                proceed()
+                return
+            terminal.select_busy_panel_tab()
+            dialogs.confirm_dialog(
+                self,
+                _("Stop and archive this session?"),
+                said,
+                _("Stop and Archive"),
+                proceed,
+                on_dismiss=dismissed,
+            )
+
+        self._close_asking.add(page)
+        self._ask_save_editors([terminal] if terminal is not None else [], after_editors, dismissed)
 
     def _session_prompt_block(self, session_id: str) -> str:
         """Why a prompt sent to this session wouldn't land, or "" when it would.
@@ -4341,11 +4588,7 @@ class MainWindow(Adw.ApplicationWindow):
             if not self._page_alive(page):
                 self._close_asking.discard(page)
                 return
-            busy = (
-                (tab.has_running_command() and not tab.unstarted_thread())
-                or tab.panel_has_running_command()
-            )
-            if busy:
+            if self._close_asks_agent(page, tab) or tab.panel_has_running_command():
                 self._ask_tab_close(page, tab)  # manages _close_asking itself
                 return
             self._close_asking.discard(page)
@@ -4358,15 +4601,27 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._ask_save_editors([tab], after_editor, cancelled)
 
+    def _close_asks_agent(self, page: Adw.TabPage, tab: TerminalTab) -> bool:
+        """Whether closing *page* asks about its agent. A close does while the
+        agent runs; an archive, which stops it either way, only while it works
+        and the setting says to ask. An unstarted New Thread never counts."""
+        session_id = self._archive_on_close.get(page)
+        if session_id is not None:
+            return (
+                self.state.get_setting("archive_running_session") == "ask"
+                and self._row_working(session_id)
+            )
+        return tab.has_running_command() and not tab.unstarted_thread()
+
     def _ask_tab_close(self, page: Adw.TabPage, tab: TerminalTab) -> None:
         """Confirm closing a tab with an active agent session and/or a command
         running in its panel shell. Unsaved editor buffers are not this
         dialog's concern — `_ask_editor_then_tab_close` already settled them
         with the Save Changes? dialog before asking here."""
         self._close_asking.add(page)
-        # An unstarted New Thread's agent doesn't count as active — with the
-        # panel also idle, the no-op branch below closes without asking.
-        agent_busy = tab.has_running_command() and not tab.unstarted_thread()
+        archiving = self._archive_on_close.get(page)
+        # With neither busy the no-op branch below closes without asking.
+        agent_busy = self._close_asks_agent(page, tab)
         panel_busy = tab.panel_has_running_command()
         if panel_busy:
             # Reveal what's about to be killed: fronts the busy shell's tab,
@@ -4396,8 +4651,15 @@ class MainWindow(Adw.ApplicationWindow):
             do_close()
             return
 
-        can_detach = agent_busy and tab.pty_id is not None and not tab.is_new_chat
-        if agent_busy and panel_busy:
+        # An archive stops the session, so it offers no detach.
+        can_detach = (
+            agent_busy and tab.pty_id is not None and not tab.is_new_chat and archiving is None
+        )
+        if archiving is not None:
+            heading = _("Stop and archive this session?")
+            said = [self._working_sentence(archiving)] if agent_busy else []
+            body = " ".join([*said, *filter(None, [self._panel_sentence([page])])])
+        elif agent_busy and panel_busy:
             heading = _("Close tab with an active session?")
             body = _("The agent is asked to exit cleanly first; the command "
                      "running in this tab's terminal panel will be terminated.")
@@ -4415,6 +4677,9 @@ class MainWindow(Adw.ApplicationWindow):
                 body += " " + _("The command ends either way.")
         # A panel-only-busy tab has no agent session to exit — say "Close Tab".
         confirm_label = _("Exit Session") if agent_busy else _("Close Tab")
+        if archiving is not None:
+            confirm_label = _("Stop and Archive")
+
         def dismiss() -> None:
             self._close_asking.discard(page)
             self._archive_cancelled(page)  # cancelled: keep the session visible
@@ -4428,11 +4693,17 @@ class MainWindow(Adw.ApplicationWindow):
             on_dismiss=dismiss,
             # Detach is what putting a session away means everywhere else, so
             # it is the default here; an archive is the person done with the
-            # session, and keeps Exit.
-            default_response="extra" if can_detach and page not in self._archive_on_close else "confirm",
+            # session, and offers none.
+            default_response="extra" if can_detach else "confirm",
             extra_label=_("Detach Session") if can_detach else None,
             on_extra=do_detach if can_detach else None,
-            keys={"e": "confirm", "d": "extra", "c": "cancel"},
+            keys={"e" if archiving is None else "s": "confirm", "d": "extra", "c": "cancel"},
+        )
+
+    def _working_sentence(self, session_id: str) -> str:
+        name = next((item.display_name for item in self._items_for(session_id)), session_id[:8])
+        return _("“{name}” is working right now. The agent is asked to exit cleanly first.").format(
+            name=name
         )
 
     def _graceful_close(self, page: Adw.TabPage) -> None:
@@ -5713,10 +5984,14 @@ class MainWindow(Adw.ApplicationWindow):
         update row (a newer Collins, see updatecheck) has no session to go
         to: its click opens the release's page in the browser, and counts
         as opened. A web row (the web interface) has none either, and lands
-        on the window.
+        on the window. Nor has the row about archived sessions that run on: its
+        click asks whether to stop them.
         """
         if notification.kind == notifycenter.KIND_UPDATE:
             open_uri(self, notification.url or updatecheck.RELEASES_URL)
+            return True
+        if notification.kind == notifycenter.KIND_ARCHIVED_RUNNING:
+            self._stop_archived_running()
             return True
         session_id = notification.session_id
         app = self.get_application()
@@ -5830,7 +6105,7 @@ class MainWindow(Adw.ApplicationWindow):
         forward chain is bound to that one."""
         if session_window(self.get_application(), session_id) is not None:
             return True
-        pty = self.store.pty_for(session_id)
+        pty = self.store.pty_to_open(session_id)
         return pty is not None and self._pty_shown_on_device(pty)
 
     def tray_placeholders(self) -> int:
@@ -6318,11 +6593,10 @@ class MainWindow(Adw.ApplicationWindow):
         # backstop for any that skipped it (a pre-confirmed re-entry).
         self._archive_confirmed(page)
         archive_session_id = self._archive_on_close.pop(page, None)
-        if archive_session_id:
-            # The tab is closing and, unless it was detached (the session
-            # runs on in the service, in its worktree), the session has
-            # stopped: only now does its row slide out.
-            self._land_archive(archive_session_id, settle=not detaching, stopped=True)
+        if archive_session_id and not detaching:
+            # The tab is closing and the session has stopped: only now does
+            # its row slide out.
+            self._land_archive(archive_session_id, stopped=True)
         self._base_titles.pop(page, None)
         self._pending_resolved.pop(page, None)
         if isinstance(tab, TerminalTab):
@@ -6362,6 +6636,11 @@ class MainWindow(Adw.ApplicationWindow):
             # while the list still names it (bgagents.session_ended).
             self._sync_status(session_id, detached=detaching)
         view.close_page_finish(page, True)
+        if archive_session_id and detaching:
+            # Detached with an archive on the way (a switch of connections, or
+            # an earlier question of the tab's own answered so): the session
+            # is still to be stopped.
+            self._stop_then_archive(archive_session_id)
         app = self.get_application()
         if detaching and hasattr(app, "withdraw_put_away"):
             # Its tab may have been the last place that showed an archived
@@ -6907,10 +7186,78 @@ class MainWindow(Adw.ApplicationWindow):
         session_id = self._archive_on_close.get(page)
         if session_id is None:
             return
+        tab = page.get_child()
+        if isinstance(tab, TerminalTab) and tab.has_running_command() and not tab.unstarted_thread():
+            self._archive_stops.add(session_id)
         self.store.set_unread(session_id, False)
         self.sidebar.hold_for_archive(session_id)
 
-    def _land_archive(self, session_id: str, settle: bool = True, stopped: bool = False) -> None:
+    def _stop_then_archive(self, session_id: str) -> None:
+        """Archive a session this window has no tab of, stopping it first when
+        the service runs it. Its row stays, greyed out, until the session has
+        gone (a row that is gone means a session that is), looked for on every
+        move of the pty table and on a timer. Past `ARCHIVE_STOP_WAIT_S` the
+        archive lands all the same and the service ends what is left. A tab
+        another window has of it asks its questions there: until they are
+        answered nothing counts down, and a Cancel cancels the archive."""
+        if self._quitting or self.store.pty_for(session_id) is None:
+            self._land_archive(session_id)
+            return
+        waiting = _StoppingArchive()
+        self._stopping_archives[session_id] = waiting
+        self._archive_stops.add(session_id)
+        self.store.set_unread(session_id, False)
+        self.sidebar.hold_for_archive(session_id)
+
+        def over() -> bool:
+            """Whether this wait is still the one under way; ends it if so."""
+            if self._stopping_archives.get(session_id) is not waiting:
+                return False
+            del self._stopping_archives[session_id]
+            GLib.source_remove(waiting.source)
+            self.store.disconnect(waiting.handler)
+            return True
+
+        def land(stopped: bool) -> None:
+            if over():
+                self._land_archive(session_id, stopped=stopped)
+
+        def look() -> None:
+            if self.store.pty_for(session_id) is None:
+                land(True)
+            elif waiting.deadline is not None and time.monotonic() >= waiting.deadline:
+                log.warning("session %s: still running; archived, the service ends it", session_id)
+                land(False)
+
+        def look_on_timer() -> bool:
+            look()
+            return self._stopping_archives.get(session_id) is waiting
+
+        def look_soon(*_args) -> None:
+            # Never inside the signal: a reconnect empties the table and has it
+            # whole again before the main loop turns.
+            GLib.idle_add(lambda: look() or GLib.SOURCE_REMOVE, priority=GLib.PRIORITY_DEFAULT)
+
+        def going() -> None:
+            waiting.deadline = time.monotonic() + ARCHIVE_STOP_WAIT_S
+
+        def cancelled() -> None:
+            if over():
+                self._archive_called_off(session_id)
+
+        waiting.land = land
+        waiting.source = GLib.timeout_add(_ARCHIVE_STOP_LOOK_MS, look_on_timer)
+        waiting.handler = self.store.connect("running-changed", look_soon)
+        self._stop_session(session_id, going, cancelled)
+
+    def _archive_called_off(self, session_id: str) -> None:
+        """An archive was declined: the row is an ordinary one again, and the
+        answer about the session's worktree is forgotten with it."""
+        self.sidebar.clear_archiving(session_id)
+        self._archive_stops.discard(session_id)
+        self._worktree_deletions.pop(session_id, None)
+
+    def _land_archive(self, session_id: str, stopped: bool = False) -> None:
         """Archive a session that has nothing left to wait for: its row
         slides out, and the archive itself lands when the slide has played —
         landing it now would rebuild the list right over the animation's
@@ -6918,8 +7265,7 @@ class MainWindow(Adw.ApplicationWindow):
         double-book it. At once, with no slide, when the row is to stay
         ("show archived") or the window is quitting and won't be there.
 
-        *settle* is off for a tab that was detached: the session runs on in
-        its worktree. *stopped* says its tab has just closed on it (see
+        *stopped* says the session has just been seen to go (see
         _settle_archived_worktree)."""
         if session_id in self._landing_archives:
             return
@@ -6927,10 +7273,11 @@ class MainWindow(Adw.ApplicationWindow):
         def land() -> bool:
             self._landing_archives.pop(session_id, None)
             self.sidebar.release_archive_hold(session_id)
+            ran = session_id in self._archive_stops
+            self._archive_stops.discard(session_id)
             self.store.set_archived(session_id, True)
-            self._offer_undo([session_id])
-            if settle:
-                self._settle_archived_worktree(session_id, stopped=stopped)
+            self._offer_undo([session_id], [session_id] if ran else [])
+            self._settle_archived_worktree(session_id, stopped=stopped)
             return GLib.SOURCE_REMOVE
 
         if self.store.show_archived or self._quitting:
@@ -6940,7 +7287,10 @@ class MainWindow(Adw.ApplicationWindow):
         self._landing_archives[session_id] = (GLib.timeout_add(ARCHIVE_GHOST_MS, land), land)
 
     def _flush_landing_archives(self) -> None:
-        """The window is going: land what still waits on its row's slide."""
+        """The window is going: land what still waits, on its session to stop
+        (the service stops it) or on its row's slide."""
+        for waiting in list(self._stopping_archives.values()):
+            waiting.land(False)
         for source, land in list(self._landing_archives.values()):
             GLib.source_remove(source)
             land()
@@ -6953,8 +7303,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._discarding_drafts.discard(page)
         session_id = self._archive_on_close.pop(page, None)
         if session_id is not None:
-            self.sidebar.clear_archiving(session_id)
-            self._worktree_deletions.pop(session_id, None)
+            self._archive_called_off(session_id)
 
     def archive_session(self, session_id: str) -> None:
         """Archive *session_id*, whatever it is now.
@@ -6988,10 +7337,16 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _archive_under_way(self, session_id: str) -> bool:
         """Whether an archive of this session is past every question and only
-        waits for the session to stop, or for its row's slide."""
-        return session_id in self._landing_archives or any(
-            sid == session_id and page in self._closing_pages
-            for page, sid in self._archive_on_close.items()
+        waits for the session to stop, or for its row's slide; or has its
+        question about stopping up."""
+        return (
+            session_id in self._landing_archives
+            or session_id in self._stopping_archives
+            or session_id in self._archive_asking
+            or any(
+                sid == session_id and page in self._closing_pages
+                for page, sid in self._archive_on_close.items()
+            )
         )
 
     def _ask_worktree_then_archive(self, session_id: str) -> None:
@@ -7083,62 +7438,59 @@ class MainWindow(Adw.ApplicationWindow):
         jobclient.start("worktree.check", {"session": session_id}, landed)
 
     def _archive_now(self, session_id: str, archived: bool) -> None:
-        page = self._page_for(session_id) if archived else None
+        if not archived:
+            self.store.set_archived(session_id, False)
+            # Restored by hand: whatever Undo still held for this session is
+            # already done, and offering to "undo" it again would be noise.
+            self._drop_undo([session_id])
+            return
+        page = self._row_page(session_id)
         if page is not None:
-            # Close the tab through the normal close-page flow, so a busy tab
-            # still gets its confirmation dialog — and archive the session
-            # only once the tab really closes: cancelling the dialog keeps it
-            # visible. The row's slide-out waits for the same moment (see
-            # _land_archive): until the session has stopped the row stays,
-            # greyed out once no ask can cancel the close any more
-            # (_archive_confirmed).
+            # Close the tab through the normal close flow, so its questions are
+            # asked — and archive the session only once the tab really closes:
+            # cancelling keeps it visible. The row's slide-out waits for the
+            # same moment (see _land_archive): until the session has stopped
+            # the row stays, greyed out once no ask can cancel the close any
+            # more (_archive_confirmed).
             self._archive_on_close[page] = session_id
-            behavior = self.state.get_setting("archive_running_session")
-            if behavior == "exit":
-                # The setting stands in for the dialog's Exit Session button;
-                # unsaved editor edits still get their Save Changes? ask.
-                self._close_tab_direct(page)
-                return
-            # "detach" (or the "background" an older build stored, which
-            # meant the same: keep the agent running) when there is a CLI
-            # to leave running; else the dialog. The session runs on in the
-            # Collins service, archived, and its worktree stays
-            # (_settle_archived_worktree skips a running session).
             tab = page.get_child()
-            if (
-                behavior in ("detach", "background")
-                and isinstance(tab, TerminalTab)
-                and not tab.is_new_chat
-                and tab.pty_id is not None
-                and tab.has_running_command()
-                and not self._page_settling(page)
-            ):
-
-                def detach() -> None:
-                    if not self._page_alive(page):
-                        return
-                    self._close_ok.add(page)
-                    self._detached_pages.add(page)
-                    self.tab_view.close_page(page)
-
-                self._ask_save_editors([tab], detach, lambda: self._archive_cancelled(page))
-                return
-            # "ask": the dialog offers the alternatives.
-            self.tab_view.close_page(page)
+            if page in self._closing_pages:
+                self._archive_confirmed(page)  # it is leaving already
+            elif page in self._close_asking:
+                pass  # rides on the answer to the question that is up
+            elif isinstance(tab, TerminalTab):
+                self._ask_editor_then_tab_close(page, tab)
+            else:
+                self.tab_view.close_page(page)
             return
-        if archived:
-            # Tabless: no dialog can interpose and there is no tab to shut
-            # down, so the row slides out right away.
-            self._land_archive(session_id)
+        if (
+            not self._row_working(session_id)
+            or self.state.get_setting("archive_running_session") != "ask"
+        ):
+            self._stop_then_archive(session_id)
             return
-        self.store.set_archived(session_id, False)
-        # Restored by hand: whatever Undo still held for this session is
-        # already done, and offering to "undo" it again would be noise.
-        self._drop_undo([session_id])
+        self._archive_asking.add(session_id)
+
+        def stop() -> None:
+            self._archive_asking.discard(session_id)
+            self._stop_then_archive(session_id)
+
+        def dismissed() -> None:
+            self._archive_asking.discard(session_id)
+            self._archive_called_off(session_id)
+
+        dialogs.confirm_dialog(
+            self,
+            _("Stop and archive this session?"),
+            self._working_sentence(session_id),
+            _("Stop and Archive"),
+            stop,
+            on_dismiss=dismissed,
+            default_response="confirm",
+        )
 
     def _settle_archived_worktree(self, session_id: str, stopped: bool = False) -> None:
-        """An archive of one session just landed and the session has stopped
-        — it had no tab, or its tab has closed: what the archive_worktree
+        """An archive of one session just landed: what the archive_worktree
         setting says happens to the git worktree the session still occupies.
 
         "never" leaves it. "ask" already asked, before the archive began
@@ -7152,8 +7504,8 @@ class MainWindow(Adw.ApplicationWindow):
         on as a background agent, nor while another tab or background agent
         is working in that worktree: a session that shares one — a fork, a
         /bg handoff still listed — hasn't stopped using it. *stopped* is for
-        a session whose tab just closed: the row can still read as running
-        for the moment the service takes to reap a forced close.
+        a session just seen to go. Without it, one the service still runs keeps
+        its worktree, and a toast says so when it was to be trashed.
 
         Only single archives come here: bulk archives (select mode, a whole
         project) would ask once per worktree, and leave them all alone
@@ -7169,12 +7521,17 @@ class MainWindow(Adw.ApplicationWindow):
         session = self.store.get_session(session_id)
         if session is None or self._is_detached(session_id):
             return
-        if (
-            not stopped
-            and self._page_for(session_id) is None
-            and any(item.running for item in self._items_for(session_id))
-        ):
-            return  # running on in the Collins service with no tab: not stopped
+        if not stopped and self.store.pty_for(session_id) is not None:
+
+            def left(state: dict | None, shares: bool) -> None:
+                if state is not None and not shares:
+                    self.show_toast(_("The session was still stopping; its worktree was left"))
+
+            if policy == "always":
+                self._worktree_check(session_id, left)
+            else:
+                left(decided, False)
+            return
 
         def land(state: dict) -> bool:
             path = str(state["worktreePath"])
@@ -7271,11 +7628,12 @@ class MainWindow(Adw.ApplicationWindow):
 
         jobclient.start("worktree.restore", {"state": dict(state)}, landed)
 
-    def _offer_undo(self, session_ids: list[str]) -> None:
+    def _offer_undo(self, session_ids: list[str], stopped: list[str]) -> None:
         """An archive just landed: arm Undo with it — replacing whatever the
-        previous archive armed — and float the snackbar that says so over the
-        bottom of the sessions panel."""
+        previous archive armed — and float the snackbar that says so, and how
+        many of them it *stopped*, over the bottom of the sessions panel."""
         self._undo_archive = list(session_ids)
+        self._undo_stopped = set(stopped)
         # The worktrees the previous archive trashed stay in the trash: their
         # sessions can no longer be undone from here.
         self._trashed_worktrees = {
@@ -7297,12 +7655,16 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar.toast_overlay.add_toast(toast)
 
     def _undo_toast_title(self, session_ids: list[str]) -> str:
+        name = ""
         if len(session_ids) == 1:
             session = self.store.get_session(session_ids[0])
             name = self.store.display_name(session) if session else session_ids[0][:8]
+        return archiverules.archived_title(
+            len(session_ids),
+            len(self._undo_stopped.intersection(session_ids)),
             # Toast titles are markup by default, and session names are not.
-            return _("Archived “{name}”").format(name=GLib.markup_escape_text(name))
-        return _("Archived {n} sessions").format(n=len(session_ids))
+            GLib.markup_escape_text(name),
+        )
 
     def _on_undo_toast_dismissed(self, toast: Adw.Toast) -> None:
         # Only the toast goes: the undo it advertised stays valid (see
@@ -7358,7 +7720,80 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_archive_project(self, _action, param: GLib.Variant) -> None:
         name = param.get_string()
-        self.store.set_project_archived(name, not self.state.is_project_archived(name))
+        if self.state.is_project_archived(name):
+            self.store.set_project_archived(name, False)
+            return
+        ptys = self.store.project_ptys(name)
+        session_ids = [
+            item.session_id
+            for item in self.store.row_items()
+            if item.session.project_name == name and not self.state.is_archived(item.session_id)
+        ]
+        of_rows = {self.store.pty_for(session_id) for session_id in session_ids}
+        # What runs in the project with no row yet is ended with it.
+        others = [pty for pty in ptys if pty not in of_rows]
+
+        def archive(stopped: list[str]) -> None:
+            self.store.set_project_archived(name, True)
+            count = len(stopped) + len(others)
+            if count:
+                self.show_toast(archiverules.archived_title(len(session_ids) + len(others), count))
+
+        self._archive_several(
+            _("Archive project “{name}”?").format(name=name), session_ids, others, archive
+        )
+
+    def _stop_archived_running(self) -> None:
+        """What the notification about archived sessions that run on asks:
+        whether to stop them. Of what runs *now*, whatever it named."""
+        self.store.page_archived_again()
+        archived = [
+            session
+            for session in self.store.known_sessions.values()
+            if self.state.is_archived(session.session_id)
+            or self.state.is_project_archived(session.project_name)
+        ]
+        running = [s for s in archived if self.store.pty_for(s.session_id) is not None]
+        stopped = {s.session_id for s in running}
+        agents = [
+            s
+            for s in archived
+            if s.session_id not in stopped and self.store.background_of(s.session_id)
+        ]
+        if not running and not agents:
+            self.show_toast(_("No archived session is running any more"))
+            center = self._notification_center()
+            for row in center.rows():
+                if row.kind == notifycenter.KIND_ARCHIVED_RUNNING:
+                    center.remove(row.id)
+            return
+        body = archiverules.names_list([self.store.display_name(s) for s in running])
+        if agents:
+            left = _("Background agents (/bg), which Collins leaves running: {names}").format(
+                names=archiverules.names_list([self.store.display_name(s) for s in agents])
+            )
+            body = "\n\n".join(filter(None, [body, left]))
+        heading = _("Archived sessions still running")
+        if not running:
+            dialogs.info_dialog(self, heading, body)
+            return
+        session_ids = [session.session_id for session in running]
+        pages = self._put_away_pages(session_ids, [])
+        panel = self._panel_sentence(pages)
+
+        def stop() -> None:
+            for page in pages:
+                self._close_settled(page)
+            self.store.archive_many(session_ids)
+
+        dialogs.confirm_dialog(
+            self,
+            heading,
+            "\n\n".join(filter(None, [body, panel])),
+            _("Stop Them"),
+            lambda: self._save_then_close(pages, stop),
+            cancel_label=_("Close"),
+        )
 
     def _on_generate_icon(self, _action, param: GLib.Variant) -> None:
         if not apilink.has(protocol.CAP_JOBS) or not apilink.has(protocol.CAP_USAGE):
@@ -7390,44 +7825,30 @@ class MainWindow(Adw.ApplicationWindow):
         """Sidebar menu → trash every session the sidebar keeps out of sight:
         the ones archived individually plus everything inside an archived
         project."""
+        self.store.page_archived_again()
         sessions = self.store.archived_sessions()
         if not sessions:
             return
 
-        keep = self._keep_projects_check([s.session_id for s in sessions])
+        names = {s.session_id: self.store.display_name(s) for s in sessions}
 
-        def do_trash() -> None:
-            self._apply_keep_projects(keep)
-            errors = self.store.trash_many([s.session_id for s in sessions])
-            self._drop_undo(
-                [s.session_id for s in sessions if s.session_id not in errors]
-            )
-            for session in sessions:
-                if session.session_id in errors:
-                    continue
-                self._forget_transcript(session.session_id)
-                # The row is gone for good — don't leave its id in the
-                # archived set forever. An archived *project* stays archived:
-                # new sessions started there should still land out of sight.
-                self.state.set_archived(session.session_id, False)
-            if errors:
-                dialogs.error_dialog(
-                    self,
-                    _("Some transcripts could not be trashed"),
-                    "\n".join(
-                        f"{self.store.display_name(s)}: {errors[s.session_id]}"
-                        for s in sessions
-                        if s.session_id in errors
-                    ),
-                )
+        def done(errors: dict[str, str]) -> None:
+            for session_id in names:
+                if session_id not in errors:
+                    # The row is gone for good — don't leave its id in the
+                    # archived set forever. An archived *project* stays archived:
+                    # new sessions started there should still land out of sight.
+                    self.state.set_archived(session_id, False)
+            self._show_remove_errors(names, errors)
 
-        dialogs.confirm_dialog(
-            self,
+        self._ask_remove(
+            names,
             _("Delete {n} archived session(s)?").format(n=len(sessions)),
             blast_radius_body(len(sessions), self.store.archived_breakdown()),
             _("Move to Trash"),
-            do_trash,
-            extra_child=keep.check if keep else None,
+            self._keep_projects_check(list(names)),
+            lambda then: self.store.trash_many(list(names), then),
+            done,
         )
 
     def _keep_projects_check(self, session_ids: list[str]) -> _KeepProjects | None:
@@ -7476,9 +7897,6 @@ class MainWindow(Adw.ApplicationWindow):
         panel and editor layout dropped, Undo no longer offering it. Also
         what the service's own forget (the archive sweep's `forgotten`)
         asks of every client."""
-        app = self.get_application()
-        if hasattr(app, "withdraw_forgotten"):
-            app.withdraw_forgotten(session_id)
         page = self._pages.get(session_id)
         if page is not None:
             self.tab_view.close_page(page)
@@ -7491,53 +7909,37 @@ class MainWindow(Adw.ApplicationWindow):
         session = self._session_for(param)
         if session is None:
             return
-        keep = self._keep_projects_check([session.session_id])
-
-        def do_trash() -> None:
-            self._apply_keep_projects(keep)
-            error = self.store.trash(session.session_id)
-            if error:
-                dialogs.error_dialog(self, _("Could not trash transcript"), error)
-                return
-            self._forget_transcript(session.session_id)
-            self._drop_undo([session.session_id])
-
-        dialogs.confirm_dialog(
-            self,
+        session_id, name = session.session_id, self.store.display_name(session)
+        self._ask_remove(
+            {session_id: name},
             _("Move transcript to trash?"),
-            _("“{name}” will be removed from Claude's history.").format(
-                name=self.store.display_name(session)
-            )
+            _("“{name}” will be removed from Claude's history.").format(name=name)
             + "\n"
             + _("The file is moved to the trash and can be restored."),
             _("Move to Trash"),
-            do_trash,
-            extra_child=keep.check if keep else None,
+            self._keep_projects_check([session_id]),
+            lambda then: self.store.trash_many([session_id], then),
+            lambda errors: errors
+            and dialogs.error_dialog(self, _("Could not trash transcript"), "\n".join(errors.values())),
         )
 
     def _on_delete_session(self, _action, param: GLib.Variant) -> None:
         session = self._session_for(param)
         if session is None:
             return
-        keep = self._keep_projects_check([session.session_id])
-
-        def do_delete() -> None:
-            self._apply_keep_projects(keep)
-            error = self.store.delete(session.session_id)
-            if error:
-                dialogs.error_dialog(self, _("Could not delete transcript"), error)
-                return
-            self._forget_transcript(session.session_id)
-            self._drop_undo([session.session_id])
-
-        dialogs.confirm_dialog(
-            self,
+        session_id, name = session.session_id, self.store.display_name(session)
+        self._ask_remove(
+            {session_id: name},
             _("Delete session permanently?"),
             _("“{name}” and its transcript file will be permanently deleted. "
-              "This cannot be undone.").format(name=self.store.display_name(session)),
+              "This cannot be undone.").format(name=name),
             _("Delete permanently"),
-            do_delete,
-            extra_child=keep.check if keep else None,
+            self._keep_projects_check([session_id]),
+            lambda then: self.store.delete(
+                session_id, lambda error: then({session_id: error} if error else {})
+            ),
+            lambda errors: errors
+            and dialogs.error_dialog(self, _("Could not delete transcript"), "\n".join(errors.values())),
         )
 
     # -- open transcript from file -----------------------------------------

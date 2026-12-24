@@ -1932,7 +1932,8 @@ _TABLE: tuple[MessageType, ...] = (
     ),
     MessageType(
         "store.page-archived",
-        "Send the sessions kept out of sight as items, keep them current, and answer with them.",
+        "Send the sessions kept out of sight as items, keep them current, and answer with them. "
+        "Asked again, with those that changed since.",
         family=FAMILY_CORE, level=2,
         request=_request(reply={"items": _COUNT, "sessions": _ITEM_RECORDS}),
     ),

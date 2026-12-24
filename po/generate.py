@@ -199,9 +199,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Color scheme": "Színséma",
         "Dark / Light Mode": "Sötét / világos mód",
         "Language": "Nyelv",
-        "When archiving a running session": "Futó munkamenet archiválásakor",
-        "Archiving a session that is still running also closes its tab":
-            "A még futó munkamenet archiválása a lapját is bezárja",
+        "When archiving or trashing a running session":
+            "Futó munkamenet archiválásakor vagy kukába helyezésekor",
+        "The session is stopped either way. Unsaved files and "
+        "background agents are always asked about":
+            "A munkamenet mindenképpen leáll. A mentetlen fájlokra és a háttérügynökökre mindig rákérdez",
+        "Never Ask": "Soha ne kérdezzen",
         "When quitting with running sessions": "Kilépéskor futó munkamenetekkel",
         "Archive on claude.ai too": "Archiválás a claude.ai-n is",
         "A session that also appears on claude.ai is archived and restored "
@@ -2925,9 +2928,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Color scheme": "Farbschema",
         "Dark / Light Mode": "Dunkel- / Hellmodus",
         "Language": "Sprache",
-        "When archiving a running session": "Beim Archivieren einer laufenden Sitzung",
-        "Archiving a session that is still running also closes its tab":
-            "Das Archivieren einer noch laufenden Sitzung schließt auch ihren Tab",
+        "When archiving or trashing a running session":
+            "Beim Archivieren oder Löschen einer laufenden Sitzung",
+        "The session is stopped either way. Unsaved files and "
+        "background agents are always asked about":
+            "Die Sitzung wird in jedem Fall beendet. Nach ungespeicherten Dateien und Hintergrund-Agenten wird immer gefragt",
+        "Never Ask": "Nie fragen",
         "When quitting with running sessions": "Beim Beenden mit laufenden Sitzungen",
         "Archive on claude.ai too": "Auch auf claude.ai archivieren",
         "A session that also appears on claude.ai is archived and restored "
@@ -5658,9 +5664,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Color scheme": "Esquema de color",
         "Dark / Light Mode": "Modo oscuro / claro",
         "Language": "Idioma",
-        "When archiving a running session": "Al archivar una sesión en ejecución",
-        "Archiving a session that is still running also closes its tab":
-            "Archivar una sesión que sigue en ejecución también cierra su pestaña",
+        "When archiving or trashing a running session":
+            "Al archivar o enviar a la papelera una sesión en ejecución",
+        "The session is stopped either way. Unsaved files and "
+        "background agents are always asked about":
+            "La sesión se detiene en cualquier caso. Siempre se pregunta por los archivos sin guardar y los agentes en segundo plano",
+        "Never Ask": "No preguntar nunca",
         "When quitting with running sessions": "Al salir con sesiones en ejecución",
         "Archive on claude.ai too": "Archivar también en claude.ai",
         "A session that also appears on claude.ai is archived and restored "
@@ -8387,9 +8396,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Color scheme": "Schéma de couleurs",
         "Dark / Light Mode": "Mode sombre / clair",
         "Language": "Langue",
-        "When archiving a running session": "Lors de l’archivage d’une session en cours",
-        "Archiving a session that is still running also closes its tab":
-            "Archiver une session encore en cours ferme aussi son onglet",
+        "When archiving or trashing a running session":
+            "Lors de l’archivage ou de la mise à la corbeille d’une session en cours",
+        "The session is stopped either way. Unsaved files and "
+        "background agents are always asked about":
+            "La session est arrêtée dans tous les cas. Les fichiers non enregistrés et les agents d’arrière-plan font toujours l’objet d’une question",
+        "Never Ask": "Ne jamais demander",
         "When quitting with running sessions": "À la fermeture avec des sessions en cours",
         "Archive on claude.ai too": "Archiver aussi sur claude.ai",
         "A session that also appears on claude.ai is archived and restored "

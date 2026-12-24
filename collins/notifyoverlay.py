@@ -58,7 +58,12 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 from . import notifycenter  # noqa: E402
 from .i18n import _  # noqa: E402
 from .notifycenter import Notification  # noqa: E402
-from .notifypanel import BELL_ICON, FINISHED_MARK_ICON, UPDATE_MARK_ICON  # noqa: E402
+from .notifypanel import (  # noqa: E402
+    ARCHIVE_MARK_ICON,
+    BELL_ICON,
+    FINISHED_MARK_ICON,
+    UPDATE_MARK_ICON,
+)
 
 # How many cards stand at once; a fourth pushes the oldest out.
 MAX_CARDS = 3
@@ -214,7 +219,7 @@ class NotificationCard(Gtk.Revealer):
 
     @staticmethod
     def _kind_mark(kind: str) -> Gtk.Image | None:
-        """The same three marks the sheet's rows wear (see notifypanel), in
+        """The same marks the sheet's rows wear (see notifypanel), in
         the same two colours."""
         if kind == notifycenter.KIND_BELL:
             mark = Gtk.Image(icon_name=BELL_ICON, pixel_size=12, valign=Gtk.Align.CENTER)
@@ -228,6 +233,8 @@ class NotificationCard(Gtk.Revealer):
             mark = Gtk.Image(icon_name=UPDATE_MARK_ICON, pixel_size=12, valign=Gtk.Align.CENTER)
             mark.add_css_class("notification-kind-update")
             return mark
+        if kind == notifycenter.KIND_ARCHIVED_RUNNING:
+            return Gtk.Image(icon_name=ARCHIVE_MARK_ICON, pixel_size=12, valign=Gtk.Align.CENTER)
         return None
 
     # -- clicks -----------------------------------------------------------------

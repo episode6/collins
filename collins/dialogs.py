@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-01. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """Reusable dialogs, kept out of the main window."""
 
@@ -278,8 +278,10 @@ def confirm_dialog(
     keys: dict[str, str] | None = None,
     destructive: bool = True,
     confirm_class: str | None = None,
+    cancel_label: str | None = None,
 ) -> None:
-    """Two-button confirmation (Cancel + a destructive `confirm_label`).
+    """Two-button confirmation (Cancel, or `cancel_label` where there is
+    nothing to cancel, + a destructive `confirm_label`).
     `extra_label`/`on_extra` add a third, non-destructive choice between them;
     `extra2_label`/`on_extra2` a fourth, sitting right after Cancel — the
     least destructive answer of all (the quit dialog's Keep Running);
@@ -300,7 +302,7 @@ def confirm_dialog(
         dialog.add_css_class(confirm_class)
     if extra_child is not None:
         dialog.set_extra_child(extra_child)
-    dialog.add_response("cancel", _("Cancel"))
+    dialog.add_response("cancel", cancel_label or _("Cancel"))
     if extra2_label is not None:
         dialog.add_response("extra2", extra2_label)
     if extra_label is not None:

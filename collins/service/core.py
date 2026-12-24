@@ -841,7 +841,9 @@ class ServiceCore:
 
             store = SessionStore(self.state)
         self.store = store
-        self.feed = storefeed.StoreFeed(store, self.state, running=self.running_sessions)
+        self.feed = storefeed.StoreFeed(
+            store, self.state, running=self.running_sessions, unlisted=self._unlisted_flags
+        )
         # The notification history (PR-1.11): the service's, over the same
         # state, published to the same subscribers.
         self.notifications = notifications_mod.ServiceNotifications(
@@ -2623,15 +2625,13 @@ class ServiceCore:
         """Which of these sessions' transcripts must stay where they are, and
         why, asked right before they would go: session id -> the reason. One a
         CLI still runs in (it would not end, or it was started while the
-        others were ending), and one a CLI may be writing that no fact names
-        (`unnamed_writer`)."""
+        others were ending), and one a CLI may be writing that no fact names, or
+        that a keeper nobody can read holds (`unnamed_writer`)."""
         errors = {}
         for sid in session_ids:
             session = self.store.get_session(sid)
             if self.session_ptys([sid]):
                 errors[sid] = STILL_RUNNING_MSGID
-            elif sid in self.held_session_ids():
-                errors[sid] = HELD_TRANSCRIPT_MSGID
             elif session is not None and (reason := self.unnamed_writer(session)):
                 errors[sid] = reason
         return errors
@@ -3448,6 +3448,16 @@ class ServiceCore:
 
         self._archived_look = GLib.timeout_add(500, look)
 
+    def _unlisted_flags(self, session_id: str) -> dict:
+        """What a client is told of a session with no row, whose flags no item
+        holds: an archived one may run on, and what stops it asks about that."""
+        flags = {}
+        if self.activity is not None:
+            flags["busy"] = session_id in self.activity.tracker.busy()
+        if self.background is not None:
+            flags["background"] = self.background.row_background(session_id)
+        return flags
+
     def archived_running(self) -> list[str]:
         """The sessions put away (archived, or their project is) that run: an
         agent pty whose CLI runs, or a background agent. Each by the row that
@@ -3492,7 +3502,7 @@ class ServiceCore:
         if len(names) > 3:
             args["more"] = len(names) - 3
             msgid = ARCHIVED_RUNNING_MORE_MSGID
-        self.notifications.post(notifycenter.KIND_ARCHIVED_RUNNING, "", "", "", msgid, args)
+        self.notifications.post(notifycenter.KIND_ARCHIVED_RUNNING, "", "Collins", "", msgid, args)
 
     def _sweep_tick(self) -> bool:
         self.sweep_archived()
