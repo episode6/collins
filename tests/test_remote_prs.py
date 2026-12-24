@@ -310,6 +310,19 @@ def test_a_newcomer_of_the_window_is_announced_once_past_a_held_event(hub):
     assert sorted(attached) == [URL2, URL3]
 
 
+def test_a_newcomer_the_base_cannot_name_is_announced_all_the_same(hub):
+    """`record_urls` holds a URL to what the wire takes; what is new here is
+    a matter of the list alone."""
+    _feed, wire, mirror, signals = connect(hub)
+    signals.clear()
+    odd = f"{URL3}\n"
+    mirror.set_records("s1", [{"number": 3, "url": odd}])
+    mirror.set_records("s1", [{"number": 3, "url": odd, "title": "Three"}])
+    assert [s for s in signals if s[0] == "attached"] == [("attached", "s1", odd)]
+    assert [message["base"] for message, _timeout in wire.requests] == [[], []]
+    assert _listed(hub, "s1") == [(3, "Three")]
+
+
 def test_a_pr_of_a_forgotten_session_is_news_again(hub):
     _feed, _wire, mirror, signals = connect(hub)
     hub.set_records("s0", [])

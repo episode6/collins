@@ -312,7 +312,7 @@ def check_pr_lists(run: Run, client: apiclient.Client, notes: list[str]) -> None
         if any(back):
             raise CheckFailed(f"a write whose `base` had left the list brought it back: {back}")
     finally:
-        write([])
+        client.call("pr.set", session=session, prs=[])  # a refusal here would hide the failure above
 
 
 def check_sandbox(run: Run, client: apiclient.Client, notes: list[str]) -> None:

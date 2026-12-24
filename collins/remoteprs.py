@@ -100,7 +100,7 @@ class RemotePrStore(GObject.Object):
     def _store(self, session_id: str, records: list) -> None:
         if records:
             self._records[session_id] = list(records)
-            self._seen.setdefault(session_id, set()).update(record_urls(records))
+            self._seen.setdefault(session_id, set()).update(pr.url for pr in prstatus.from_records(records))
         else:
             self._records.pop(session_id, None)
             self._seen.pop(session_id, None)  # forgotten: attached again, a PR is news
@@ -136,7 +136,7 @@ class RemotePrStore(GObject.Object):
             return
         old = self.records(session_id)
         seen = self._seen.get(session_id, ())
-        fresh = [url for url in record_urls(records) if url not in seen]
+        fresh = list(dict.fromkeys(pr.url for pr in prstatus.from_records(records) if pr.url not in seen))
         self._store(session_id, list(records))
         self.emit("session-changed", session_id)
         for url in fresh:
