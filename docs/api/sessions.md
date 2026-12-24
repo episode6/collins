@@ -975,7 +975,8 @@ serving client, below).
     able to route when `ready` is true and plainly when it is false, and
     the server remembers the choice for the session's later resumes. It is
     refused `refused` when the session cannot be restarted (it is a fork,
-    a restart is already under way, or it has no id yet), and when
+    a restart is already under way, it has no id yet, or, in Collins, it is
+    a sandboxed session in the sandbox of the one that started it), and when
     `ready: true` is asked of a server whose `service.status` field `reach`
     is anything but `available`. A pty that is gone is `gone`.
 

@@ -424,9 +424,9 @@ contract, `collins-client-reach` the skill). A client can lend a session
 its machine (a command run there) or its network (TCP connections to
 subnets it names, dialled from the client). It ships in two halves:
 **Commands is whole**, from the program in the session to the chip in the
-footer; of the network the wire, the relay's end and the window's (which
-networks, the dial) exist, nothing in a window switches it on and no session
-is launched able to route. Both go over **streams** the
+footer; of the network everything exists but the switch: a session can be
+launched able to route and a window can dial, and nothing in a window lends a
+network yet. Both go over **streams** the
 service opens to the client on a third WebSocket, the **reach channel** (`channel: "reach"` on the sync
 channel's rules; it carries `reach.open`, `reach.result`, `reach.credit`,
 `reach.close` and the `TAG_REACH` (`0x05`) frames and nothing else, and
@@ -520,9 +520,12 @@ pipe is closed, or it would end a living window's commands.
 relay's streams), `reach.sock` in a directory of its own that every box is
 given whole and read-only, so that a kept box finds the next service's
 socket (never the file alone, as `mcp.sock` is bound, and nothing else is
-ever put in there), on which a program of a session asks for a command (`op: "exec"`, the one op
-served) and then carries its three streams and its exit status as
-records. Who asks is the kernel's pid, held to the process that connected
+ever put in there), on which a program of a session asks for a command (`op:
+"exec"`) and then carries its three streams and its exit status as records,
+and on which a ready session's forwarder registers itself (`forwarder`: told
+the routes at each change) and asks for its connections (`tcp`); those two are
+served to a process descending from the shell of the pty it names and to no
+other. Who asks is the kernel's pid, held to the process that connected
 by a pidfd taken at accept (`peer_of`), looked up once by
 `ServiceCore._reach_caller` (the agent's own tree, else a panel shell's
 `Pty.owner`) and never read off the request; a program no live session
@@ -534,8 +537,9 @@ reader has to stop for; after any other nothing more, and no exit record.
 A socket that cannot be bound costs no session anything. The connections
 held are bounded (`CONNECTIONS_MAX`; a full house drops the longest-silent
 one, never a stream), and a kernel that cannot pin a caller (before Linux
-6.5, `reachserver.pins_callers`) serves no commands at all: no socket, no
-`reach-exec` in the hello, whatever the setting says.
+6.5, `reachserver.pins_callers`) serves nobody at all: no socket, no
+`reach-exec` in the hello, whatever the setting says, and no session launched
+able to route.
 **The program that asks** is `collins-client` (`collins/reachexec.py`,
 standard library only, nothing of `collins` imported): the command's three
 streams and exit status relayed, 255 and a sentence for everything that
@@ -584,10 +588,29 @@ it while `service.status`'s `reach` (`reachstatus.service_reach`) is not
 a stream through the debug API (`ServiceCore.debug_reach_*` through
 `debug.sandbox`, target `core`); the conformance kit's `client reach` group
 holds the published rules from outside, `collins-client` run in its fake
-session. The namespace launch that makes a session `ready`, and
-`reach.restart`'s restart, come in the PRs after (until then
-`service.status`'s `reach` is never "available" and a session asked to
-launch ready launches plainly, `reason: "unavailable"`).
+session. **The launch able to route** (`ready`) is a session's own
+network namespace: the typed line starts with `python3 <…>/collins/reachrun.py
+<config> -- ` (`Provider.reach_prefix`, outside the sandbox's wrapper; standard
+library only, named by file as `sandboxrun.py` is), a supervisor that has
+`pasta` make the namespace **beside** the session, never above it, and joins the
+session to it with `nsenter` and `unshare`; in the namespace `reachfwd.py`, as
+its uid 0, keeps an nftables rule that redirects TCP for the routes offered
+**now** to itself and carries each connection to `reach.sock`, serving only what
+the redirect sent it. Everything else goes out natively, and with nobody serving
+nothing is redirected. **Any step that fails is a plain launch** (`reason`
+`unavailable` where the service knew, `failed` when the forwarder is not there
+10 s after the CLI is), a session not asked types byte for byte the line it
+always did (a test holds it), and the supervisor signals nothing at
+the end: what a session leaves behind stays. Which sessions: the `spawn`
+request's `reach`, else a resume's record (`reach_sessions`; none is plain),
+else, for a new one, `reach_new_sessions`; a `start_session` child of a session
+asked to be is asked too, a `--continue` and a `claude attach` never are
+(`ServiceCore._reach_wanted`, `Session._settle_reach`). `reach.restart` exits
+the CLI and resumes it either way (`Session.restart_reach`, *Restart to
+apply*'s road). Whether the machine can is `reach.probe`, the same launch with
+nothing in it, run once at the start: `service.status`'s `reach` and
+`collins-service --check`'s `reach:` line. `scripts/check_reach_launch.py` holds
+it with real namespaces, and skips where the probe says no (CI's container).
 
 **The web interface** (the `web` family; `~/specs/collins/mobile-web.md` is
 the design, `collins-web-interface` the skill) is HTTPS pages for a phone's
@@ -845,6 +868,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | The client reach socket, alone in its directory (0700; every sandboxed box is given it read-only) | `$XDG_RUNTIME_DIR/collins/<app id>/sock/reach.sock` |
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
+| What a session's launch able to route needs (the tools found, the reach socket, the pty; the launcher reads it once) and what `pasta` said beside it (`.err`) | `$XDG_RUNTIME_DIR/collins/<app id>/reach/<uuid>.json` (0600 in a 0700 directory; no box may be given it; removed with the launch, the rest swept at a service start; with no runtime dir, `~/.local/state/collins/reach/<app id>/`) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |
 | The web interface's certificate, its key and what it was made for (`cert.pem`, `cert.key` 0600, `cert.json`; `webcert.py`) | `~/.local/share/collins/<app id>/web/` (0700) |
 | The phones paired with it (device id → name, times, source and a SHA-256 of its token, never the token; `webauth.DeviceFile`) | `devices.json` (0600) in the same directory, the service's alone |
@@ -870,7 +894,8 @@ e2e checks: `COLLINS_APP_ID`, `COLLINS_PROJECTS_DIR`, `COLLINS_CLAUDE_CONFIG`,
 `COLLINS_PR_STATUS_CACHE`, `COLLINS_SANDBOX_ROOT`, `COLLINS_BWRAP` (a fake
 bubblewrap, like the fake `claude`), `COLLINS_BINDFS` and
 `COLLINS_FUSERMOUNT` (the two tools a live grant is mounted with; a path
-that doesn't exist says "not installed"), `COLLINS_WEB_DIR` (the web interface's
+that doesn't exist says "not installed"), `COLLINS_PASTA` and `COLLINS_NFT`
+(the same, for the launch able to route), `COLLINS_WEB_DIR` (the web interface's
 certificate) and `COLLINS_OPENSSL` (a fake `openssl`; a path that doesn't
 exist says "not installed"), `COLLINS_PTY_STATE_DIR` (where
 the service saves pty models), `COLLINS_UPLOADS_DIR` (the uploads; the one override that lets an instance on a staged `COLLINS_PROJECTS_DIR` run the orphan sweep; the headless wrapper sets a scratch one for its whole run when the caller set none, and the e2e runner gives every check a scratch one of its own inside whatever the environment names, since two checks count their pending uploads), `COLLINS_DEBUG_API=1` (the service serves the
@@ -1010,7 +1035,7 @@ spec's `%changelog`.
 | Session discovery, the store and its mirror, sidebar, state.json and its mirror, titles, worktrees, background agents, busy detection, adding and cloning projects | `sessions` `providers` `store` `remotestore` `models` `state` `remotestate` `sidebar` `titles` `bgstatus` `bgblock` `service/bgagents` `activity` `trust` `chats` `projecticons` `remoteicons` `uploads` `clonerepo` `clonedialog` | `collins-sessions-and-sidebar` |
 | The session tab: VTE, spawn/resume/attach, close flows, prompt-line reading, links (the click resolved on the service, the transcript's tail read there, the root's names), the "is this a git checkout" question, footer, transcript resolver | `terminal` `window` `shellinput` `linkpatterns` `transcriptlinks` `service/transcripttail` `checkouts` `transcript` `vtehtml` `proctree` `taborder` | `collins-terminal-tab` |
 | Service (the split): `collins-service`'s process (lock, login-shell capture, stop sequence, `--check`); the keeper (every pty child's parent, the masters handed over its socket, the adoption and the repaint at the next start); the pty stream filter, query responder and mode tracker; the screen model of record with its goldens, parity check and redraw; the pty server (spawn, the read loop and write queue, attach by redraw, the active client's size, sinks and their flow control, exit, the saved model, the `ptys` table); the request router; a session on the service (`Session`, its hosted record and pushed facts, the busy and finish tracker, background agents); the socket (server, client with its sync channel, the connection manager and its reconnect); the client's mirror of a session, the childless VTE and its ports; the API's message table, validation, framing, binary header, protocol version; the debug API | `service/main` `service/keeper` `service/core` `service/termstream` `service/termscreen` `service/ptyserver` `service/storefeed` `service/jobs` `service/diffs` `service/gitfeed` `service/files` `service/session` `service/hosting` `service/ports` `service/tracking` `service/finish` `service/bgagents` `api/protocol` `api/server` `api/client` `apilink` `versionmismatch` `connection` `clientsession` `ptyclient` `jobclient` `remotediffs` `remotegit` `blobcache` `remotestore` `remotestate` `sandboxstatus` `bgblock` | `collins-terminal-tab` (the stream, the screen model, the pty server, Session, the client side, detach and reopen), `collins-panel-dock` (panel shells on the pty server, the history the service writes), `collins-session-mcp-tools` (the protocol), `collins-sessions-and-sidebar` (the store and state over the API, the mirrors, running rows, background agents), `collins-sandboxed-sessions` (the sandbox host on the service), `collins-testing` (the per-check service, the debug API) |
-| Client reach: a session running commands on the machine of the window that shows it (its network later): the relay (offers, the serving client, streams and their windows, the `reach` event), the socket a session's programs ask on and who is answered, `collins-client` and its environment, the window's end (what a session is lent, the commands it runs here, the connections it has dialled here and their ends), which networks this device lends, the guard for a window that dies, the footer's Client access chip | `service/reach` `service/reachserver` `reachexec` `reachclient` `reachroutes` `reachguard` `reachchip` `reachstatus` | `collins-client-reach` |
+| Client reach: a session running commands on the machine of the window that shows it, or launched able to use its network (which no window lends yet): the relay (offers, the serving client, streams and their windows, the `reach` event), the socket a session's programs ask on and who is answered, `collins-client` and its environment, the window's end (what a session is lent, the commands it runs here, the connections it has dialled here and their ends), which networks this device lends, the guard for a window that dies, the launch in a namespace with its forwarder and the probe, the footer's Client access chip | `service/reach` `service/reachserver` `reachrun` `reachfwd` `reachexec` `reachclient` `reachroutes` `reachguard` `reachchip` `reachstatus` | `collins-client-reach` |
 | The web interface: the HTTPS listener in the service for a phone's browser on a private network, its settings and life, the certificate it makes, who may connect and who counts as the machine itself, the bounds on bodies and connections, the pages, pairing (codes, devices, cookies, CSRF, `Origin`), `web.pair` and `--web-pair`, revoking, the renewal, the QR code, `web.status` and its words, its rows in Preferences, the projects and sessions a phone lists, what it starts, and the drafts it shares with the windows | `service/web` `service/weblists` `service/weblaunch` `service/webdrafts` `webauth` `webcert` `webpages` `webstatus` `websettings` `qrrender` `qrcodegen` | `collins-web-interface` |
 | Sandboxed sessions: the bubblewrap mount plan, the host launcher, the sticky flag and per-project override, the new-chat checkbox, trust mirroring, the /bg and attach refusals, the probe and the Preferences group, the footer chip with its grants and restart, live grants (a directory allowed while a session runs, mounted into the running box), the sandboxed panel shell, the session tools a sandboxed session is offered and the policy for the ones that reach the host, a worktree launch narrowed to its worktree | `sandboxplan` `sandboxrun` `sandboxgrants` `sandboxchip` `sandboxstatus` `service/sandbox` | `collins-sandboxed-sessions` |
 | Panel docking: strips, splits, DnD, layout persistence, sizes | `docktree` `dockzones` `paneldock` `panelstrip` `paneldnd` `tabguard` `panellayout` `panelhistory` `panedsizer` `panelsizing` `panelkeys` | `collins-panel-dock` |

@@ -2,28 +2,32 @@
 name: collins-client-reach
 description: >-
   How client reach works in Collins: a session on a remote service running
-  commands on the machine of the window that shows it (the Commands half, all
-  that exists today), and where the network half will go. Covers the relay on
+  commands on the machine of the window that shows it (the Commands half), and
+  launched able to use that machine's network (built, but for the window's
+  switch). Covers the relay on
   the service (service/reach.py), the reach socket a session's programs ask on
   (service/reachserver.py, reach.sock), collins-client and the environment it
-  is found through (reachexec.py, reach-bin, COLLINS_REACH_SOCKET), the
-  window's end that starts and ends the commands and dials the connections
+  is found through (reachexec.py, reach-bin, COLLINS_REACH_SOCKET), the launch
+  in a network namespace and its forwarder (reachrun.py, reachfwd.py, pasta,
+  nftables, the probe, reach.restart), the window's end that starts and ends the commands and dials the connections
   (reachclient.py), which networks it lends (reachroutes.py), the guard
   process for a window that dies (reachguard.py), the footer's Client access
   chip (reachchip.py, reachstatus.py), the reach channel, offers, streams,
   windows and credit. Use when changing any of those modules, adding a
   view.attach or view.detach to the tab, a refusal reason or a way for a
-  stream to end, building PR-R3 or PR-R4b on top, or debugging
+  stream to end, building PR-R4b on top, or debugging
   "collins-client: not in a Collins session", "the Collins window has not
-  allowed commands", a chip that is missing or a command that outlived its
-  window.
+  allowed commands", "pasta is not installed", a session that reads
+  "unavailable" or "failed", a chip that is missing or a command that outlived
+  its window.
 ---
 
 # Client reach
 
 A session runs where the service is. **Client reach** lets the client that
-shows it lend it something of its own machine: commands run there (built), or
-its network (the two ends of a stream are built, nothing switches it on). The
+shows it lend it something of its own machine: commands run there, or its
+network (built on the service and in the window, but nothing there switches it
+on yet). The
 design and its rulings are
 `~/specs/collins/client-reach.md`; the contract is `docs/api/sessions.md`,
 *Client reach*, whose rules 1 to 12 the spec calls R1 to R12. The page is MIT
@@ -34,6 +38,8 @@ moves the table, the page and the conformance kit with it (AGENTS.md).
 window (reachclient)  <-- reach channel -->  ReachRelay  <-- reach.sock -->  collins-client
   set_session, _spawn     reach.open ...     (reach.py)     ExecEnd, records   in the session
   guard (reachguard)      0x05 frames                       (reachserver.py)
+  _dial (reachroutes)                        TcpEnd, routes  <-- reach.sock -->  reachfwd
+                                                                             in the namespace
 ```
 
 What must stay true (the spec's invariants, §3.1): **the client decides** (the
@@ -47,21 +53,19 @@ each way as counts).
 
 ## What exists, and what does not (the interval)
 
-Commands are whole. The network half is two ends with nothing between them and
-nobody to switch it on, until its PRs:
+Commands are whole. Of the network, everything but the person's switch:
 
 | Surface | Now | Changes in |
 | --- | --- | --- |
 | hello's caps | `reach` always; `reach-exec` while `reach_exec` is on **and** the kernel can pin a caller | never |
-| `service.status`'s `reach` | `core.REACH_UNAVAILABLE`. It speaks of the network alone: never read from it whether commands are served | PR-R3 |
-| the `reach` event | `ready: false`, `reason` `off` or `unavailable` | PR-R3 |
-| `reach.restart` | refused | PR-R3 |
-| a `tcp` stream | the relay has it, and only the debug API asks for one; the window dials it, for a pty whose network is on, which only a test can say (`set_session(net=True)`) | PR-R3, PR-R4b |
+| `service.status`'s `reach` | the probe's verdict, or why the socket is not served (`ServiceCore.reach_status`). It speaks of the network alone: never read from it whether commands are served | never |
+| the `reach` event | `ready` with the forwarder there; else `reason` `off`, `unavailable` or `failed` | never |
+| `reach.restart` | restarts, either way; nothing in a window asks for it | PR-R4b |
+| a `tcp` stream | the forwarder asks for one; the window dials it, for a pty whose network is on, which only a test can say (`set_session(net=True)`) | PR-R4b |
 | Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none yet; and while a session is lent one, at once on an edit and every 15 s | PR-R4b |
 | `reach_net` (`AppState.set_reach_net`) | a record in `ui-state.json` nobody writes or reads; its entries keep keys this version does not know | PR-R4b |
-| `reach.sock` | the one op `exec`; `tcp` and `forwarder` get `error` like any unknown op | PR-R3 |
 | the chip | the Commands box alone | PR-R4b |
-| Preferences' *Client network for new sessions* | insensitive, with the service's words under it | PR-R3 |
+| Preferences' *Client network for new sessions* | a switch where the probe says yes; else insensitive, with the service's words under it | never |
 
 `ReachRelay.open_exec` never asks `ready`: commands need no namespace, no
 `passt`, no probe.
@@ -126,7 +130,14 @@ payload). `ExecEnd` is the `LocalEnd` over it.
 - **The kernel floor** (D26). Before Linux 6.5 there is no such pidfd, and
   then no commands at all: `pins_callers()` False means no socket, no helper,
   no `reach-exec`, whatever the setting says. A window therefore reads the
-  **cap**, never the `reach_exec` setting. Client network does not depend on it.
+  **cap**, never the `reach_exec` setting. With no socket there is no forwarder
+  either, so `reach_status` says "it needs Linux 6.5 or later" there.
+- **`forwarder` and `tcp` name a pty, and the name is only checked, never
+  believed**: the caller has to descend from that pty's shell (`_reach_shell`,
+  the same pid and pidfd as above). A program of the session is let in too: it
+  can register as its own session's forwarder, and gets what the session has.
+  The newest forwarder of a pty is the one told the routes. `tcp`'s `TcpEnd` is
+  bytes with no records: end of stream is the close.
 - **At most `CONNECTIONS_MAX` (128) are held**, over all callers, since every
   box can open them. A full house drops the connection silent the longest,
   else the one closing the longest, and refuses the newcomer (`limit`) only
@@ -175,6 +186,60 @@ numbers are copied and held equal by `tests/test_reachexec.py`.
 - The agent hears of it by the `client_access` part of the MCP instructions,
   sent only where `ServiceCore.reach_bin` is set
   (`collins-session-mcp-tools`).
+
+## The launch able to route (`reachrun.py`, `reachfwd.py`)
+
+```
+the pty's shell
+└─ reachrun.py <config> -- CMD…          the supervisor (the user, outside)
+   ├─ pasta …                            a session of its own, no terminal
+   │  └─ reachrun.py --holder <config>   uid 0 of the namespace: reachfwd.serve
+   └─ nsenter … unshare … CMD…           the session, the terminal's job
+```
+
+- **Beside, never above** (spec §2.6, D2). pasta in the terminal's foreground
+  group dies of a Ctrl+C at a cooked-mode program and takes the network with it,
+  and makes the session pid 1 of a pid namespace. Joined by pid, the session
+  differs from a plain one in its user and network namespaces alone.
+- **It fails soft, at every step.** Before the session is started, whatever goes
+  wrong ends what was started, prints one line and execs the command as it was
+  handed over. The two ends that are no fallback: a Ctrl+C before the session is
+  up (130, as for any command), and a command that is not there (its own error).
+- **It signals nothing at the end** (the user's answer to O2) but its own pasta.
+  A daemon the session left behind lives on in a namespace with no way out.
+- **A plain line is byte for byte what it was**
+  (`tests/test_session.py`). The prefix is `Provider.reach_prefix`, outermost,
+  before the sandbox's, and only when the options carry a config:
+  `Session._settle_reach` writes one as the launch is typed or says why not
+  (`reach_refused`), and removes the last. `reach_asked` is what was asked, the
+  options what was typed.
+- **The decision** is `ServiceCore._reach_wanted`, in order: the request's
+  `reach`; a resume's record (no record is plain, whatever the setting); a
+  `--continue` is plain; a new session has `reach_new_sessions`. `start_session`
+  passes its parent's `reach_asked` on. A resume of a session the CLI's daemon
+  runs (`claude attach`) is never launched so: the daemon has its own network.
+- **The config** (`reach.write_config`) names the tools as the probe found them,
+  the socket and the pty, so it is written once the pty has its id, with the
+  path settled before; a config that is missing is one more plain launch. No box
+  may be given the directory (`sandboxplan`'s protected list). It lives as long
+  as the launch; the start-up sweep spares the adopted sessions'.
+- **The forwarder serves only what the redirect sent it.** A connection whose
+  original destination is its own listener came another way (the namespace's
+  loopback, pasta's from the machine's) and is closed unread; one outside its
+  list too, on its own copy and not on what nft holds. While the control
+  connection is down the list is empty and everything goes out natively. It
+  holds at most `CONNECTIONS_MAX` and tries again every `RETRY_S`.
+- **`ready` is the forwarder being there**, nothing else. `ReadyWatch` gives a
+  launch 10 s from when its CLI is seen up (or its forwarder lost), then says
+  `failed` once; until then the reason is `off`. A restarted service gets the
+  forwarder back within 2 s: it reconnects, `_reach_adopted` reads the row.
+- **`proctree` knows the wrapper** (`argv_is_agent` reads the command after
+  `--`), so busy, close and the shim's ancestry hold; the namespace's processes
+  are ordinary descendants of the pty's shell.
+- **The probe** (`reach.probe`) is the launch with nothing in it, once per
+  service on a thread; who asks before it has landed waits until 2 s after its
+  start. `pasta --help` says which options this pasta knows, since it ends at an
+  unknown one.
 
 ## The window's end (`reachclient.py`)
 
@@ -408,6 +473,10 @@ The footer's **Client access** chip decides nothing.
 | its wiring in the core, and a real program under a session's pty | `tests/test_reach_core.py` (`ASKER`) |
 | the socket's end, on socketpairs | `tests/test_reachserver.py` |
 | the helper | `tests/test_reachexec.py` |
+| the launcher on stand-ins, its fallbacks / the forwarder on socketpairs | `tests/test_reachrun.py` / `tests/test_reachfwd.py` |
+| the probe, a tool missing or refusing | `tests/test_reach_probe.py` |
+| the launch and its restart: the line, the record, the soft failures | `tests/test_session.py`, `tests/test_reach_core.py` |
+| **the launch for real**: a namespace, routes, a connection carried, a box, a restart, nothing left behind | `scripts/check_reach_launch.py` (exit 77, a skip with the probe's reason, where the probe says no: CI's container, always) |
 | the window's end: a fake link, real processes and sockets; `Live`, a real service | `tests/test_reach_client.py` (`Lan` maps the lent subnet to 127.0.0.1, which no offer may name) |
 | which networks are lent, on canned `ip` output | `tests/test_reach_routes.py` |
 | the guard against real deaths | `tests/test_reach_guard.py`, driving `tests/reach_window.py` |
@@ -421,6 +490,11 @@ The footer's **Client access** chip decides nothing.
   check that compares a session's MCP *instructions* too (`check_show_diff.py`):
   the `client_access` part comes and goes with it. The stub can only turn it
   on; for the other answer hand the service a `COLLINS_E2E_STUBS` module.
+- **Nothing in CI makes a namespace** (O1: no job for it). Run
+  `check_reach_launch.py` and `check_reach_probe.py` on a machine with `passt`
+  after any change to the launcher, the forwarder or the join. A check that
+  needs one verdict or the other sets `COLLINS_PASTA` to a path that does not
+  exist, or the stub `reach_probe`.
 - **A check whose window reconnects becomes local again**, and then has no chip
   and sends no offers: the reconnect proves itself. Replace `link.prove_local`
   (`check_reach_chip.py`), or call `e2e_service.drop_local` again after it
