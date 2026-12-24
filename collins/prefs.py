@@ -636,7 +636,8 @@ class PreferencesDialog(Adw.Dialog):
             title=_("Reopen the last session"),
             subtitle=_(
                 "Open the session that was active when the app was last "
-                "closed. Off, the app launches with no session open"
+                "closed, even if it had ended. Off, only one that was still "
+                "running comes back"
             ),
         )
         self._restore_session_row.set_active(bool(state.get_setting("restore_last_session")))

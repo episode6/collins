@@ -2110,9 +2110,9 @@ class MainWindow(Adw.ApplicationWindow):
     def restore_last_session(self) -> None:
         """Reopen the session that was in the active tab when the app was last
         closed, unless the setting (on by default) is off: then a launch
-        starts with no session open. Called only for a launch's first window;
-        the store scans in the background, so the open may wait for its first
-        refresh."""
+        with no `open_tabs` starts with no session open. Called only for a
+        launch's first window; the store scans in the background, so the open
+        may wait for its first refresh."""
         if not self.state.get_setting("restore_last_session"):
             return
         session_id = self.state.get_setting("last_active_session")

@@ -490,9 +490,10 @@ Enter opens, Esc closes.
   (only *Keep Running* keeps it). Closing one of several windows
   says that window closes; its sessions run on. A tab already closing finishes its close; a tab whose agent
   has exited, and a New Thread whose first prompt was never sent, end
-  with the window (nothing of theirs is left to keep running, and neither
-  is brought back). A session whose agent is still starting is detached
-  like any other. The preference's choices are
+  with the window (nothing of theirs is left to keep running). The New
+  Thread is not brought back; the exited session, if it was in front, is
+  resumed at the next launch while **Reopen the last session** is on. A
+  session whose agent is still starting is detached like any other. The preference's choices are
   *Leave Running* (the default; an install that had *Ask* moves to it
   once), *Ask*, *Stop Sessions* and *Hide Window* (a *Background Session*
   saved by an older version reads as *Leave Running*). **When archiving a
@@ -528,10 +529,11 @@ Enter opens, Esc closes.
   the changes.
 - The window title names the focused session, and the sidebar is
   **resizable**, its width remembered. The next launch reopens the session
-  that was in front when Collins quit; with none
-  recorded, it opens the one you had focused — or, with **Reopen the last
-  session** off (Preferences → Session behavior; on by default), no
-  session — and the window comes back at its last size.
+  that was in front when Collins quit, and the window comes back at its
+  last size. With **Reopen the last session** off (Preferences → Session
+  behavior; on by default), it does so only if that session was still
+  running, and otherwise starts with none: after *Stop Sessions and Quit*,
+  say, or with a new-chat draft in front.
 
 ## Prompt composer
 

@@ -264,6 +264,6 @@ and the session will show up automatically.
 
 Later launches reopen the session you had focused when you closed the window.
 With **Reopen the last session** off (Preferences → Session behavior; on by
-default), a launch that finds no open tab recorded starts with no session.
+default), they do so only if that session was still running when you quit.
 
 ![The main window on first run](/img/main-window.png)
