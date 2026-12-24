@@ -2032,7 +2032,7 @@ def test_a_look_that_finds_no_network_ends_what_is_dialled_at_once(net, lan):
 
 
 @pytest.mark.parametrize("unread", [None, ["fails"]])
-def test_an_offer_asked_for_names_no_network_it_could_not_read(net, lan, unread):
+def test_an_offer_asked_for_that_cannot_read_the_networks_names_what_the_session_has(net, lan, unread):
     reads = Reads()
     reads.routes = unread
     net.client._routes = reads
@@ -2043,8 +2043,89 @@ def test_an_offer_asked_for_names_no_network_it_could_not_read(net, lan, unread)
     assert net.link.primary[-1]["routes"] == [] and net.link.primary[-1]["net"] is True
     net.client.set_session(PTY, "s", exec_=True)
     net.settle()
-    assert net.client.state(PTY) == {"net": True, "exec": True, "routes": []}
-    assert net.link.primary[-1]["routes"] == [] and cut_off(peer)
+    assert net.client.state(PTY) == {"net": True, "exec": True, "routes": [LAN]}
+    assert net.link.primary[-1]["routes"] == [LAN] and net.link.primary[-1]["exec"] is True
+    net.feed(b"still", flags=EOF)
+    assert everything(peer) == b"still"
+
+
+@pytest.mark.parametrize("when", ["before the read", "during the read"])
+def test_a_network_switched_off_and_on_again_has_none_that_was_not_read(net, lan, when):
+    """What it had went with the switch: a read that fails brings none of it back."""
+    peer = connect(net, lan)
+    sent, asked = len(net.link.primary), []
+
+    def off_and_on():
+        net.client.set_session(PTY, "s", net=False)
+        net.client.set_session(PTY, "s", net=True)
+
+    def routes():
+        asked.append(1)
+        if when == "during the read" and len(asked) == 1:
+            off_and_on()
+
+    net.client._routes = routes
+    if when == "before the read":
+        off_and_on()
+    else:
+        net.client.set_session(PTY, "s", exec_=True)
+    assert cut_off(peer)
+    net.settle()
+    net.settle()
+    said = net.link.primary[sent:]
+    assert said and all(offer["routes"] == [] for offer in said) and said[-1]["net"] is True
+    assert net.client.state(PTY)["routes"] == []
+    ask(net, 22, stream=2)
+    assert net.link.result(2) == (False, "policy")
+
+
+def test_an_offer_asked_for_before_an_edit_is_looked_at_names_none_it_could_not_read(net, lan):
+    """The edit comes while the offer's own read is under way: the look it is
+    owed runs after that offer has gone out."""
+    peer = connect(net, lan)
+    sent, asked = len(net.link.primary), []
+
+    def routes():
+        asked.append(net.client.state(PTY)["routes"])
+        if len(asked) == 1:
+            net.client.routes_changed()
+
+    net.client._routes = routes
+    net.client.set_session(PTY, "s", exec_=True)
+    net.settle()
+    assert cut_off(peer)
+    assert asked == [[LAN], []]  # the look found it taken back already
+    assert [offer["routes"] for offer in net.link.primary[sent:]] == [[]]
+
+
+def test_an_offer_asked_for_is_no_look(net, lan):
+    """One that cannot read the networks neither counts as one nor starts the
+    count over; and past the fourth there is nothing left for it to keep."""
+    peer = connect(net, lan)
+    net.routes = None
+    for _ in range(3):
+        look(net)
+    net.client.set_session(PTY, "s", exec_=True)
+    net.settle()
+    assert net.link.primary[-1]["routes"] == [LAN] and net.client._connections
+    look(net)
+    assert cut_off(peer) and net.link.primary[-1]["routes"] == []
+    net.client.set_session(PTY, "s", exec_=False)
+    net.settle()
+    assert net.link.primary[-1] == {"t": "reach.offer", "pty": PTY, "net": True, "routes": [], "exec": False}
+    assert net.client.state(PTY)["routes"] == []
+
+
+def test_a_channel_that_closes_alone_leaves_a_session_the_networks_it_has(net, lan):
+    peer = connect(net, lan)
+    net.routes = None
+    net.link.close_reach()
+    assert cut_off(peer)
+    assert wait_for(lambda: net.link.reach_open)
+    net.client.set_session(PTY, "s", exec_=True)
+    net.settle()
+    assert net.link.primary[-1]["routes"] == [LAN] == net.client.state(PTY)["routes"]
+    connect(net, lan, stream=2)
 
 
 def test_a_failed_read_is_a_failed_one_for_whoever_asks_next(net, monkeypatch):

@@ -383,9 +383,14 @@ goes off).
 - **A read that failed (None) is not a device on no network (`[]`)**, and what it
   does depends on who asked. The look every `ROUTES_CHECK_S` leaves everything as
   it is, since a slow `ip` is no Wi-Fi gone; the fourth such look in a row
-  (`ROUTES_UNREAD_MAX`) offers nothing to everybody. An offer the person asked
-  for and the look right after an edit (`_edited`) name nothing they could not
-  read. `[]` is offered at once, whoever asked.
+  (`ROUTES_UNREAD_MAX`) offers nothing to everybody, and the look right after an
+  edit (`_edited`) does at once. An offer the person asked for names what the
+  session has, so a tick of *Commands* cuts nothing; it is no look, so what it
+  keeps still goes at the fourth. That list is the record's, read in the hold of
+  the lock where a read's answer would be written, and `[]` while an edit waits
+  for its look: never a copy from before the read, or a failed read could lend
+  again what was switched off or taken off the list meanwhile. `[]` read is
+  offered at once, whoever asked.
 
 **`reachroutes.py`** keeps a route only if it is private, with no gateway, over
 a device that is up, reads `ether` and has no `info_kind` (every software device

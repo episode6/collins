@@ -1136,8 +1136,8 @@ class ReachClient:
         session whose last offer named others. A look that could not read them
         leaves every session what it has, `ROUTES_UNREAD_MAX - 1` times in a
         row: a slow `ip` is no network gone. Not so after an edit, when what was
-        offered may be what the person took off the list: like an offer they
-        asked for, that one names nothing it could not read."""
+        offered may be what the person took off the list: that one names nothing
+        it could not read."""
         with self._lock:
             due = self._next_check_locked()
             if due is None or time.monotonic() < due:
@@ -1177,10 +1177,14 @@ class ReachClient:
         offer for a pty forgotten since, or for a link that went, is not
         sent: the service has forgotten it by the same end.
 
-        An offer of the network reads what that is now (nothing, when that
+        An offer of the network reads what that is now (what it has, when that
         fails), and from here on that and nothing else can be dialled: a
         connection to an address it no longer holds ends, as it does on the
-        service when the offer is there.
+        service when the offer is there. What it has is the record's own list
+        as it stands after the reading, which was read with its network on:
+        empty for a network just switched on, or off and on again. While an edit
+        of the person's list waits for its look a failed reading does name
+        nothing, since the edit may have taken off what it has.
 
         An offer nobody asked for (`_follow_networks`: *net* and *exec_* None,
         with the *routes* it read) says the switches as they are at the last
@@ -1193,7 +1197,7 @@ class ReachClient:
         if (net or exec_ or not asked) and not self._open_channel():
             self._retry_later(epoch, first=True)
         if routes is None:
-            routes = (self._current_routes() or []) if net else []
+            routes = self._current_routes() if net else []
         moved = False
         with self._lock:
             if self._records.get(pty_id) is not record:
@@ -1202,7 +1206,10 @@ class ReachClient:
                 if not asked:
                     return
                 routes = []  # switched off since: the offer that says so is behind this one
+            elif routes is None and not self._edited:
+                routes = list(record.routes)  # (never a copy from before the read)
             elif net or not asked:
+                routes = routes or []
                 moved, record.routes = record.routes != routes, routes
         if net or not asked:
             networks = [ipaddress.IPv4Network(route) for route in routes]
