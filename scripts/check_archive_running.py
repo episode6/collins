@@ -206,6 +206,18 @@ def steps():
     check("tabless: the row slides at once", win.sidebar._rows[sid].has_css_class("archiving"))
     win._flush_landing_archives()
     check("a closing window lands what waits", win.state.is_archived(sid) and not win._landing_archives)
+    win._undo_archive_now()
+    for _ in range(50):
+        if sid in win.sidebar._rows:
+            break
+        yield 100
+
+    # So does a switch of connections, before it leaves the old service.
+    win.archive_session(sid)
+    waiting = sid in win._landing_archives
+    win.detach_all_tabs()
+    check("a connection switch lands what waits, before it moves on",
+          waiting and win.state.is_archived(sid) and not win._landing_archives)
 
 
 gen = steps()

@@ -389,7 +389,8 @@ ghost (`.archiving`). An archive's row leaves only once the session has
 stopped: `MainWindow._archive_confirmed` greys it out while the tab's
 graceful exit drains (`hold_for_archive`), the tab's final close slides it
 out, and `_land_archive` archives when the slide has played (at once in a
-quit or with "show archived" on; a closing window flushes what waits).
+quit or with "show archived" on; a closing window
+or a switch of connections flushes what waits).
 
 **Row menus outlive the rows.** A rebuild (`_rebuild_rows`, an archive
 landing among its causes) destroys every row, and a popover parented on one

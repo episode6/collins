@@ -6099,6 +6099,9 @@ class MainWindow(Adw.ApplicationWindow):
                 self._confirmed_closes.add(page)
         for page in pages:
             self.tab_view.close_page(page)
+        # An archive one of them carried, or one already sliding, is the old
+        # service's: it lands now, on its link, not after the switch.
+        self._flush_landing_archives()
 
     def _open_connect_dialog(self) -> None:
         app = self.get_application()
