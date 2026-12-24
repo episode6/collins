@@ -879,7 +879,7 @@ session (`bgstatus.BLOCK_SANDBOXED`, `open_session`'s attach path, `ClaudeProvid
 `options.sandbox`): the daemon respawns jobs on the host, and its job
 record has no wrapper seam (`respawnFlags` allowlist, `bgIsolation`
 none|worktree, measured on 2.1.268). The window offers no /bg at all
-(its Detach buttons keep a sandboxed session running in its box on the
+(its Detach keeps a sandboxed session running in its box on the
 service, like any other).
 
 **The probe.** `sandboxplan.probe()` runs `bwrap --unshare-user

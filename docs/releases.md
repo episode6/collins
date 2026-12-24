@@ -39,6 +39,18 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **A running session looks the same with or without a tab.** The yellow
+  guide line and yellow barber pole of a detached session are gone: every
+  running row has a full-strength title and a blue guide line, the blue
+  barber pole while its agent works, and the green pulse when a run
+  finished that you have not looked at (a `/bg` agent with no tab does
+  not pulse). The pole in the sidebar header runs for every working session too, tab
+  or no tab.
+- **Detach is what closing a tab does by default.** Opening another session
+  already leaves the one you were on running, so the *Detach* buttons (the
+  header's, the sidebar rows') and menu items are gone, and *Detach
+  Session* is the close dialog's default answer. Archiving a running
+  session still defaults to *Exit Session*.
 - **Preview Markdown in the editor.** With a `.md` file open, the eye
   button in the editor's footer shows it rendered, drawn like a pull
   request's description: headings, tables, task lists, highlighted code

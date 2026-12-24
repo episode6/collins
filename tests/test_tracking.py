@@ -333,8 +333,8 @@ def test_a_detaching_sessions_parting_clear_is_a_handoff_not_a_turn():
 
 
 def test_a_detached_row_with_no_tab_keeps_its_status_line():
-    """A row running as a background agent with no tab: its line is the
-    yellow of its status, never a flag — but the finish is real (the
+    """A row running as a background agent with no tab: its line is
+    its status's, never a flag — but the finish is real (the
     agent list said so) and the clients still hear it, as the window's
     `_refresh_prs_after_run` ran for it too."""
     store, state = FakeStore(SID), FakeState()

@@ -405,7 +405,7 @@ tabbar tab:not(:selected) label { opacity: 0.6; }
    the session row it summarises (see row.session-child.unread above), over
    a faint accent wash -- so the sheet reads as a list of the sidebar's
    pulses, which is what it is. The kind marks are the guide line's colours:
-   the sidebar's finished green for a run, the detached yellow for a bell. */
+   the sidebar's finished green for a run, a yellow for a bell. */
 .notification-sheet .toolbar { padding: 6px 6px 6px 6px; }
 .notification-section { padding: 10px 12px 2px 12px; }
 .notification-section:first-child { padding-top: 4px; }
@@ -462,12 +462,11 @@ tabbar tab:not(:selected) label { opacity: 0.6; }
   --card-shade-color: rgb(0 0 6 / 36%);
 }
 
-/* a session with something going on -- a tab open, or running detached -- is
-   drawn as an outlined card with a left guide line; what a running one adds
-   is a full-strength title (every other row's dims), and (for a detached one)
-   a status color on that line. Every idle row keeps this same box with its
+/* a session with something going on -- a tab open, or running with none -- is
+   drawn as an outlined card with a blue left guide line and a full-strength
+   title (every other row's dims). Every idle row keeps this same box with its
    borders turned transparent -- all but the red guide line of an interrupted
-   one (see the :not(.running):not(.detached) rules below) -- so the border
+   one (see the :not(.running) rules below) -- so the border
    box is identical in every status and a row never
    shifts or resizes as its status changes; the selected tab's row is the one
    exception, and it changes only horizontally (see .active-tab below).
@@ -593,15 +592,16 @@ row.session-child:hover {
   background-color: alpha(currentColor, 0.1);
   border-color: alpha(currentColor, 0.3);
 }
-/* sessions running in an open tab are the ones the panel is really about, and
-   they say so through their titles: theirs read at full strength while every
-   other row's dims back. No fill carries this: the resting card looks the
+/* running sessions are the ones the panel is really about, and they say so
+   through their titles: theirs read at full strength while every other row's
+   dims back. No fill carries this: the resting card looks the
    same in every status, so the only filled rows in the list are the selected
    tab's (orange, below) and whichever one the pointer is on, and neither has
    to compete with a wash of gray for attention.
 
-   Detached (/bg) sessions dim with the rest. They are running, but there is no
-   tab to return to, and their guide line is what says they are still going. */
+   Running is running, tab or no tab: a window shows one session and the rest
+   run on in the service (or as /bg agents), so a row with no tab here is
+   drawn exactly as one with. */
 row.session-child:not(.running) .session-title {
   opacity: 0.55;
 }
@@ -612,6 +612,12 @@ row.session-child:not(.running) .session-title {
 .session-title {
   transition: opacity 200ms ease;
 }
+/* the still guide line of a running session: the darker of the busy pole's two
+   blues, so the line starts and stops moving without changing hue. First of
+   the line colors on purpose: they are of equal specificity, so the green and
+   the red below outrank it on source order. */
+row.session-child.running { border-left-color: #1c71d8; }
+
 /* a finished run nobody has looked at yet (see SessionItem.unread): the guide
    line breathes green -- the run is done and its result is waiting -- until
    the user returns to the tab. It held that green still until the pull
@@ -621,14 +627,14 @@ row.session-child:not(.running) .session-title {
    moving. Nothing else in a row moves slowly, which is the whole signal.
 
    Two rules, and the split is load-bearing. The color alone sits on the plain
-   .unread selector, where the .detached and .interrupted rules below still
-   outrank it on source order, exactly as they did when it was still. The
+   .unread selector, where the .interrupted rule below still outranks it on
+   source order, exactly as it did when it was still. The
    animation cannot ride along: an animated property beats every normal
    declaration in the cascade, so keyframes on that selector would repaint the
-   line green right over the yellow and red those rules set. The pulse is
-   therefore fenced off from all three of the statuses that outrank it --
-   .busy (whose barber pole would also lose its own animation to this one,
-   the selector being more specific) and the two colors below.
+   line green right over the red that rule sets. The pulse is therefore
+   fenced off from both of the statuses that outrank it -- .busy (whose barber
+   pole would also lose its own animation to this one, the selector being more
+   specific) and the red below.
 
    The pulse is slow where the busy pole is fast, so the two never read as the
    same signal: blue stripes climbing means an agent is working, one green
@@ -643,22 +649,15 @@ row.session-child:not(.running) .session-title {
   100% { border-left-color: #26a269; }
 }
 row.session-child.unread { border-left-color: #2ec27e; }
-row.session-child.unread:not(.busy):not(.detached):not(.interrupted) {
+row.session-child.unread:not(.busy):not(.interrupted) {
   animation: unread-pulse 3s ease-in-out infinite;
 }
 
-/* running detached (/bg): the one status the guide line still speaks for.
-   Below the .unread rule so yellow wins the line: a detached session is
-   running, not sitting on a result -- green is a tab-only signal, and
-   window.py keeps the flag itself off tabless rows (see _sync_status), so
-   this order is the paint-level backstop for the same rule. */
-row.session-child.detached { border-left-color: #e5a50a; }
-
 /* the user stopped Claude mid-task and nothing has happened since (see
    SessionItem.state): the guide line turns red. Deliberately last of the
-   equal-specificity line colors (.unread, .detached), so the interruption,
+   equal-specificity line colors (.running, .unread), so the interruption,
    the most actionable "needs you" signal, takes the line when the stopped
-   run is also detached or unseen -- state is scanned for every session, so
+   run is also running or unseen -- state is scanned for every session, so
    a /bg row whose transcript ends in an interruption is a reachable
    combination, not a hypothetical. The .busy pole rule still beats it (one
    more class on its selector) for the same reason it beats unread: a
@@ -668,7 +667,7 @@ row.session-child.detached { border-left-color: #e5a50a; }
    this one out. */
 row.session-child.interrupted { border-left-color: #e01b24; }
 
-/* nothing going on: no tab open, and not running detached either. Those rows
+/* nothing going on: no tab open, and not running without one either. Those rows
    are most of a long list -- every session ever started is still in it -- and
    drawn as cards they stack up into a wall of outlines that the few rows
    actually doing something have to compete with. So the card is only drawn
@@ -683,15 +682,15 @@ row.session-child.interrupted { border-left-color: #e01b24; }
    in the second, and only for a row with nothing to say on it -- an
    interrupted session keeps its red whether or not a tab is open, since being
    stopped mid-task outlives the tab it was stopped in and is the one thing an
-   otherwise idle row still needs to flag. The other two line colors above
-   never reach an idle row anyway (.detached is a running status by
-   definition, and window._sync_status drops .unread from any row whose tab is
-   gone), and .busy only paints alongside .running, so the barber pole below
+   otherwise idle row still needs to flag. The blue never reaches an idle row
+   (it is .running itself), the green does when a session finished and then
+   exited with no tab open to look at it, and .busy only paints alongside .running, so the barber pole below
    stays out of this too.
 
-   Both rules are more specific than every border rule above, so order among
-   them doesn't matter -- but the red itself is still set once, up at
-   .interrupted, and simply left standing here.
+   The first rule is only as specific as :hover and the line colors above, so
+   it has to stay below them: moved up, :hover would draw the card back in.
+   The red itself is still set once, up at .interrupted, and simply left
+   standing here.
 
    The stand-in row under an empty project (see NewThreadRow) falls in here
    for free: it stands for no session, so it carries no status class, and an
@@ -700,20 +699,20 @@ row.session-child.interrupted { border-left-color: #e01b24; }
    Hover still fills -- the row is clickable and says so -- but does not draw
    the card back in around it, which would read as the row changing rather
    than as the pointer arriving. */
-row.session-child:not(.running):not(.detached) {
+row.session-child:not(.running) {
   border-top-color: transparent;
   border-right-color: transparent;
   border-bottom-color: transparent;
 }
-row.session-child:not(.running):not(.detached):not(.interrupted) {
+row.session-child:not(.running):not(.interrupted) {
   border-left-color: transparent;
 }
 
 /* An agent producing output right now (see activity.py) turns its row's guide
    line into a barber pole: stripes climbing while work is happening, still the
-   moment it stops. Only sessions in a tab pole: a detached (/bg) one has no
-   terminal to listen to, so it keeps the still yellow line of the .detached
-   rule above whatever its agent is doing.
+   moment it stops. The verdict is the service's, so a session with no tab here
+   poles like any other; only a /bg agent with no tab has no source to listen
+   to, and keeps the still line of the .running rule above.
 
    The pole is painted, never laid out: the row keeps its 2px border-left (made
    transparent so the stripes show through it) and the gradient is a background
@@ -748,21 +747,6 @@ row.session-child.running.busy {
   animation: barber-pole 900ms linear infinite;
   background-image: repeating-linear-gradient(135deg,
     #1c71d8 0px, #1c71d8 4.243px, #99c1f1 4.243px, #99c1f1 8.485px);
-}
-
-/* A session the Collins service runs with no tab on this device (a running
-   row, split-service spec section 3.21) has its busy verdict from the service
-   all the same: the pole climbs in the detached yellow, on the same tile and
-   timing as the blue one above. A /bg agent's row has no such source and
-   never carries .busy, so it keeps the still yellow line. */
-row.session-child.detached.busy {
-  border-left-color: transparent;
-  background-clip: border-box;
-  background-repeat: repeat-y;
-  background-size: 2px 12px;
-  animation: barber-pole 900ms linear infinite;
-  background-image: repeating-linear-gradient(135deg,
-    #e5a50a 0px, #e5a50a 4.243px, #f9f06b 4.243px, #f9f06b 8.485px);
 }
 
 /* The same pole, standing in the sidebar header beside the server switcher:

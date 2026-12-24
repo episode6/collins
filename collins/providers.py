@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 """Agent providers: each adapts one AI coding-agent CLI to the app's Session model.
 
@@ -881,8 +881,8 @@ class ClaudeProvider(Provider):
         view buckets these as "Completed") keeps its process resident and
         keeps showing up here with `"kind": "background"` regardless of
         `--all` — only `state` says it is actually done. Left uncounted,
-        such a job never leaves `background_agents()`: the sidebar's yellow
-        "running detached" guide line has no other source and no exit path
+        such a job never leaves `background_agents()`: the "running"
+        look of its sidebar row has no other source and no exit path
         ever clears it (see BackgroundStatusPoller). `include_finished`
         keeps them in, for the callers where finished-but-listed still
         matters: /bg-handoff pairing (see the base docstring) and

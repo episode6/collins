@@ -63,7 +63,7 @@ notification its delivery table flagged) — and refuses `busy`,
 
 **The background agents are the service's** (§3.22, PR-1.12d,
 `bgagents.BackgroundAgents`, `start_background`): the agent list's poller
-and the rows' yellow-line fact (`background`), the /bg handoff a session's
+and the rows' `background` fact, the /bg handoff a session's
 ``close {mode: background}`` starts (the fork watch, the pending detach,
 the rows' `backgrounding`), the gate (`can_background`), the replay at
 start, the repair (the ``session.repair`` job) and the busy feed into the

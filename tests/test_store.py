@@ -123,7 +123,7 @@ def test_rows_representing_covers_a_fork_with_no_row(store):
 
     # Nothing discoverable to scan, so the fork has no row of its own and the
     # forward reads as stale — the row it forked from goes on standing in for
-    # it, and has to carry its status (the yellow "running detached" line).
+    # it, and has to carry its status (the "background" of a running row).
     assert store.forward_state(store.sessions[original]) == ""
     assert store.rows_representing(fork) == [original]
     assert store.rows_representing(original) == [original]

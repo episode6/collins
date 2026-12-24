@@ -90,36 +90,36 @@ _GHOSTTY = shutil.which("ghostty")
 _ELLIPSIZE_END = 3  # Pango.EllipsizeMode.END
 _ELLIPSIZE_START = 1  # Pango.EllipsizeMode.START
 
-# Row treatment per session status. Both tab statuses share one class (see
-# row.session-child.running in app.py) — read or unread, the session has a tab
-# open, and its title reads at full strength while every other row's dims.
-# "background", i.e. running detached, colors the guide line instead and dims
-# with the rest, as there is no tab to return to.
+# Row treatment per session status: every running session wears one class (see
+# row.session-child.running in app.py), read or unread, in a tab or with none
+# ("background": a /bg agent, and see _on_status_changed for a session the
+# service runs). Its title reads at full strength and its guide line is blue,
+# while every other row's dims.
 _STATUS_CSS = {
     "open": "running",
     "attention": "running",
-    "background": "detached",
+    "background": "running",
 }
 # The statuses that mean "this session has a tab open right now".
 _IN_TAB_STATUSES = ("open", "attention")
 # Set while the agent is producing output (see activity.py), on top of the
 # status class: it is `.running.busy` that turns the guide line into a moving
 # barber pole, so a stale flag on a row that is no longer running paints
-# nothing. Only tab sessions ever get it — a detached (/bg) row has no
-# activity source and keeps its still yellow line.
+# nothing. A /bg agent with no tab has no activity source and keeps its still
+# blue line.
 _BUSY_CSS = "busy"
 # A finished run nobody has looked at yet: sets the guide line pulsing slowly
 # in green until the user returns to the session's tab (see
 # SessionItem.unread).
-# A tab-only signal: window._sync_status drops the flag from any row whose tab
-# is gone, and the detached yellow outranks it in CSS besides, so a
-# backgrounded session never pulses. The busy pole outranks it too, so a
+# window._sync_status drops the flag from a row whose tab goes away; a run the
+# service sees finish after that flags the row again, tab or no tab (never a
+# /bg agent's: service.tracking). The busy pole outranks it, so a
 # session that starts a new turn unread moves again and goes back to pulsing
 # when that turn also runs out.
 _UNREAD_CSS = "unread"
 # The user stopped Claude mid-task and nothing has happened since (see
 # sessions.py's transcript scan): paints the guide line red, the same channel
-# the detached and unread colors use. The busy pole outranks it too, so a
+# the running and unread colors use. The busy pole outranks it too, so a
 # resumed session moves instead of sitting on a stale interruption.
 _INTERRUPTED_CSS = "interrupted"
 
@@ -545,8 +545,8 @@ class PlaceholderRow(Gtk.ListBoxRow):
         box.append(mark)
 
         title = Gtk.Label(label=label or _("New Thread"), xalign=0.0, hexpand=True)
-        # Full strength, like the real rows with a tab open: dimming now means
-        # "no tab", and a placeholder is standing in for one that is starting.
+        # Full strength, like every running row: dimming means "not running",
+        # and a live placeholder is standing in for one that is starting.
         title.add_css_class("session-title")
         title.set_ellipsize(_ELLIPSIZE_END)
         box.append(title)
@@ -593,11 +593,11 @@ class NewThreadRow(Gtk.ListBoxRow):
     A project with nothing under it is all header and no list, and the one
     thing to do there is start a thread — so the space where its first session
     will go says so. It stands for no session, so it reads like every row
-    without a tab open, and gets that for free from the two rules keyed on the
+    that isn't running, and gets that for free from the two rules keyed on the
     status classes it never carries (both in app.py): dimmed, through
     row.session-child:not(.running) .session-title, and without the card
-    outline a running or detached row is drawn in, through
-    row.session-child:not(.running):not(.detached) — the group is empty, and
+    outline a running row is drawn in, through
+    row.session-child:not(.running) — the group is empty, and
     an outlined row there would say otherwise.
 
     `arriving` plays the row in rather than having it appear — what the offer
@@ -741,8 +741,7 @@ class SessionRow(Gtk.ListBoxRow):
         time_label.add_css_class("dim-label")
         time_label.add_css_class("caption")
 
-        # Stop / detach act on the tab this session is open in — the same
-        # two operations as the header buttons, for a row that isn't
+        # Stop acts on the tab this session is open in, for a row that isn't
         # necessarily the focused tab. Hidden unless a tab is actually open on
         # the session (see _on_status_changed).
         # A stop square, not an X: exiting a session isn't deleting anything,
@@ -757,20 +756,6 @@ class SessionRow(Gtk.ListBoxRow):
             lambda *_: self.activate_action("win.stop-session", GLib.Variant("s", item.session_id)),
         )
         self._stop_btn = stop_btn
-
-        # Detach (§3.21): the tab closes and the session runs on in the
-        # Collins service, its row turning yellow. Never a /bg: a detached
-        # session is reattached by opening it, with nothing to pair or repair.
-        detach_btn = Gtk.Button(icon_name="document-save-symbolic", valign=Gtk.Align.CENTER)
-        detach_btn.add_css_class("flat")
-        detach_btn.set_tooltip_text(_("Detach session and close tab"))
-        detach_btn.connect(
-            "clicked",
-            lambda *_: self.activate_action(
-                "win.detach-session", GLib.Variant("s", item.session_id)
-            ),
-        )
-        self._detach_btn = detach_btn
 
         # Archive, or Restore for a row listed by "Show archived sessions".
         # Its face is read off the live state (_sync_archive_btn) each time
@@ -829,7 +814,6 @@ class SessionRow(Gtk.ListBoxRow):
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         actions.append(stop_btn)
-        actions.append(detach_btn)
         actions.append(archive_btn)  # rightmost: the one action every row has
 
         # Timestamp and row actions share one slot, so the row reads as either
@@ -1065,7 +1049,7 @@ class SessionRow(Gtk.ListBoxRow):
         """
         if not 0 <= y <= self.get_height():
             return None  # dragged off the row: no click
-        for btn in (self._pr_btn, self._stop_btn, self._detach_btn, self._archive_btn):
+        for btn in (self._pr_btn, self._stop_btn, self._archive_btn):
             if not btn.get_mapped() or not btn.get_sensitive():
                 continue
             hit, bounds = btn.compute_bounds(self)
@@ -1240,11 +1224,11 @@ class SessionRow(Gtk.ListBoxRow):
         self.set_sensitive(True)
 
     def _on_status_changed(self, item: SessionItem, _pspec) -> None:
-        # The row itself carries the status: a session running in a tab keeps
-        # its title at full strength (the class the dimming rule tests for),
-        # and one running detached colors its left guide line instead. So
-        # does one the Collins service runs with no tab here (`running`,
-        # §3.21): the yellow line, and the pole while it works.
+        # The row itself carries the status: a running session keeps its title
+        # at full strength (the class the dimming rule tests for) and wears
+        # the blue guide line, the pole while it works — in a tab, as a /bg
+        # agent, or run by the Collins service with no tab here (`running`,
+        # §3.21).
         for css in _STATUS_CSS.values():
             self.remove_css_class(css)
         status_css = _STATUS_CSS.get(item.status)
@@ -1253,18 +1237,14 @@ class SessionRow(Gtk.ListBoxRow):
         if status_css is not None:
             self.add_css_class(status_css)
 
-        # Stopping and detaching both work on the session's tab, so they
-        # only make sense while one is open: a detached or idle session has
-        # no tab to exit or detach.
-        in_tab = item.status in _IN_TAB_STATUSES
-        self._stop_btn.set_visible(in_tab)
-        self._detach_btn.set_visible(in_tab)
+        # Stopping works on the session's tab, so it only makes sense while
+        # one is open: a detached or idle session has no tab to exit.
+        self._stop_btn.set_visible(item.status in _IN_TAB_STATUSES)
 
     def _on_busy_changed(self, item: SessionItem, _pspec) -> None:
-        # Only the class goes on and off here: which pole a busy row gets —
-        # blue in a tab, yellow detached — is the status class's business, so
-        # a session that backgrounds itself mid-turn keeps moving and simply
-        # changes color.
+        # Only the class goes on and off here: whether a busy row poles is the
+        # status class's business (`.running.busy`), so a session detached
+        # mid-turn keeps moving.
         if item.busy:
             self.add_css_class(_BUSY_CSS)
         else:
@@ -1278,7 +1258,7 @@ class SessionRow(Gtk.ListBoxRow):
 
     def _on_state_changed(self, item: SessionItem, _pspec) -> None:
         # Interrupted is a status, so it speaks through the guide line like the
-        # other statuses that color it (detached, unread).
+        # other statuses that color it (running, unread).
         if item.state == "interrupted":
             self.add_css_class(_INTERRUPTED_CSS)
         else:
@@ -1754,8 +1734,8 @@ class SessionSidebar(Gtk.Box):
     def apply_families(self) -> None:
         """A hello listed the service's families: the panel and the menu items
         built from the last one's follow (`MainWindow.apply_families`), and so
-        do the rows when the families moved: a row's background button and the
-        Chats header are read as the rows are built, and a refresh rebuilds
+        do the rows when the families moved: the Chats header
+        is read as the rows are built, and a refresh rebuilds
         them only when the order changed, which a restart under the same rows
         does not. Every other menu here is built as it opens, and asks then."""
         self._sync_usage_panel()
@@ -2189,13 +2169,11 @@ class SessionSidebar(Gtk.Box):
             self._menu.remove(index)
 
     def set_sessions_working(self, working: bool) -> None:
-        """Run the header's barber pole while any session in this window is
+        """Run the header's barber pole while any session is
         working, and blank it again when none is.
 
-        Which sessions count is the window's call, not this panel's — it owns
-        the activity tracker, and it is the one that knows a row's
-        conversation has been handed to the background (see
-        Window._sync_working_pole). The pole keeps its slot beside the title
+        Which sessions count is the window's call, not this panel's (see
+        MainWindow._sync_working_pole). The pole keeps its slot beside the title
         either way; what goes is the paint and the animation with it, so
         nothing is left moving behind a header with nothing to say. The
         tooltip goes too — an unpainted slot has nothing to explain.
@@ -2806,12 +2784,6 @@ class SessionSidebar(Gtk.Box):
             # over to a fresh one instead — the agent keeps running, its
             # terminal is only reparented.
             open_section.append_item(item(_("Move to new window"), "move-session-new-window"))
-        can_detach = getattr(self.get_root(), "can_detach_session", None)
-        if row.item.status in _IN_TAB_STATUSES and (can_detach is None or can_detach(session_id)):
-            # Stop looking without ending it (§3.21): the tab closes, the
-            # session runs on in the Collins service, and the row says so.
-            # Not while a close is under way, nor for a shell whose CLI left.
-            open_section.append_item(item(_("Detach"), "detach-session"))
         # The local extras (§3.12): Ghostty, the "Open In…" apps and the
         # file manager's Reveal run on this device, on the service's paths.
         # A window that is not on the service's machine (`apilink.is_local`,

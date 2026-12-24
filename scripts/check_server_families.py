@@ -478,9 +478,6 @@ while True:
             check("the catalog is empty, not an error", modelcatalog.cache_failed() is False)
             check("the pickers have the static list", bool(claudemodels.FALLBACK_MODELS))
             check("the CLI's defaults answer nothing", modelcatalog.cli_default_model(PROJECT) is None)
-        elif cap == protocol.CAP_BACKGROUND:
-            # Detach is core: the row's and the header's Detach stay.
-            check("the header's Detach stays", win.detach_btn.get_visible())
         elif cap == protocol.CAP_SHELLS:
             win.lookup_action("toggle-panel").activate(None)
             check("Ctrl+J opens no shell", not tab._dock.shell_pages())

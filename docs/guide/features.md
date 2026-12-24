@@ -444,12 +444,12 @@ Enter opens, Esc closes.
   `Ctrl+Shift+C` / `Ctrl+Shift+V` always work.
 - Closing a session asks the agent to **exit cleanly** (Claude Code's
   `Ctrl+C` `Ctrl+C`, which works from whatever the agent happens to be
-  showing) in the background first — or the dialog offers to **detach
-  the session** instead, leaving it running in the Collins service to
-  re-attach to later. While a session is focused, two header buttons (and
-  the same two on its sidebar row) do the same directly, skipping the
+  showing) in the background first — or, the dialog's default,
+  **detaches the session** instead, leaving it running in the Collins
+  service to re-attach to later (archiving keeps *Exit Session* the default). While a session is focused, the header's stop button (and
+  the same one on its sidebar row) exits it directly, skipping the
   dialog. Collins never sends the CLI's `/bg`: a background agent you
-  started yourself still gets its yellow line, and opening it attaches.
+  started yourself still shows as a running row, and opening it attaches.
 - **Closing the window doesn't have to end anything.** The close-window
   dialog's third answer, **Keep Running (Hide Window)**, hides the window
   and leaves every session exactly as it is — panels, scrollback and all.
@@ -458,23 +458,21 @@ Enter opens, Esc closes.
   sessions** preference set to *Hide Window* hides without asking, and the
   menu's explicit Quit always really quits (the sessions keep running in
   the service).
-- **Detach** (the close dialog, the header and row buttons, the tab menu,
-  and the row menu of a session with a tab open)
+- **Detach** (the close dialog's default)
   stops looking without ending anything, and it is what
   [opening another session](#one-session-a-window) does to the one you
-  leave: the tab closes with no question,
+  leave: the tab closes,
   the session keeps running in the Collins service, and its row becomes a
-  **running row** — the yellow line, climbing in yellow stripes while the
-  agent works. Opening a running row **attaches** a tab to the session's
+  **running row** — drawn as one with a tab is: a full-strength title and a
+  blue guide line, climbing in stripes while the agent works. Opening a running row **attaches** a tab to the session's
   terminal as it stands (scrollback, a turn mid-stream and all) instead of
   resuming it a second time. A brand-new session that has not named itself
   yet shows as a running **New session** row under its project. Unsaved
   editor buffers still get their *Save Changes?* first; the terminal
   panel's shells end with the tab, their scrollback kept as on a close.
-  Detach is not offered while the tab is already closing (an exit runs
-  to its end), and a tab whose agent has exited simply
+  A tab whose agent has exited simply
   closes: a shell alone is no running session, and its row is not a
-  running row. **Close** keeps its meaning: the agent is asked to exit.
+  running row. The dialog's *Exit Session* asks the agent to exit.
 - **Quitting leaves the sessions running.** *Quit* closes the window and
   every tab detaches: the agents keep working in the service, and the next
   launch brings back the session you had in front of you — attached where
@@ -1871,7 +1869,7 @@ is hidden rather than greyed out:
 | `tools` | The attachments panel, the session tool switches; a drop or an upload says no in a toast |
 | `jobs` | *Clone repository…*, *Generate Icon*, new scratch chats, *Repair session link* |
 | `usage` | The usage panel, the *Token use* group, *Generate Icon*; the model menus use a built-in list |
-| `background` | The yellow lines of the CLI's own background agents, *Repair session link*, the background poll |
+| `background` | The running rows of the CLI's own background agents, *Repair session link*, the background poll |
 | `shells` | The terminal panel, its toggle and Ctrl+J |
 | `composer` | Typing into the composer: keys go to the agent, Send and the model and effort menus type into an empty box only, and a closed draft is kept rather than put back |
 | `internal` | *Restart service* and the CLI path row |

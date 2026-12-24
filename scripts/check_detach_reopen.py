@@ -5,7 +5,7 @@
 A first Collins, in a child process, starts a session against a `claude`
 stub and types into it, then *Detaches* it: the tab closes, the service
 still runs its pty, and the sidebar row is a running row (the item's
-`running`, the yellow `detached` class). Activating the row attaches a tab
+`running`, the same `running` class a row with a tab wears). Activating the row attaches a tab
 to the same pty (D31) — the screen still holds what was typed — and the
 quit dialog's *Quit* closes the window while the session keeps running.
 `open_tabs` names the session. A second Collins, in this process, on the
@@ -191,15 +191,36 @@ def steps():
         if app.store.pty_running(pty):
             break
         yield 200
-    # Detach, from the row menu's action.
-    win.activate_action("win.detach-session", GLib.Variant("s", sid))
+    # An archive asks with Exit Session as the default; cancelled here.
+    win.archive_session(sid)
+    for _ in range(50):
+        if win.get_visible_dialog() is not None:
+            break
+        yield 100
+    dialog = win.get_visible_dialog()
+    say("archive-default", dialog.get_default_response(), dialog.has_response("extra"))
+    dialog.close()
+    for _ in range(30):
+        if win.get_visible_dialog() is None:
+            break
+        yield 100
+    # Detach, the close dialog's default answer.
+    win.tab_view.close_page(win._page_for(sid))
+    for _ in range(30):
+        if win.get_visible_dialog() is not None:
+            break
+        yield 100
+    dialog = win.get_visible_dialog()
+    say("close-default", dialog.get_default_response())
+    dialog.set_close_response("extra")
+    dialog.close()
     yield 800
     say("detached-tab-gone", win._page_for(sid) is None)
     say("detached-pty-runs", app.store.pty_running(pty), app.store.pty_for(sid) == pty)
     item = app.store.get_item(sid)
     say("detached-item-running", bool(item and item.running))
     row = win.sidebar._rows.get(sid)
-    say("detached-row-yellow", bool(row and row.has_css_class("detached")))
+    say("detached-row-running", bool(row and row.has_css_class("running")))
     status = app._service_link.call({"t": "service.status"})
     say("detached-service-ptys", status.get("ptys"))
     # Activate the row: a tab over the same pty, not a second one.
@@ -284,13 +305,16 @@ first.wait(30)
 session_id = (said.get("session") or [None])[0]
 pty_id = int(said["session"][2]) if said.get("session") and said["session"][2].isdigit() else None
 check("the first Collins started a session", bool(session_id) and pty_id is not None, said.get("session"))
+check("Detach is the close dialog's default", said.get("close-default") == ["extra"], said.get("close-default"))
+check("an archive's default is Exit Session, with Detach offered",
+      said.get("archive-default") == ["confirm", "True"], said.get("archive-default"))
 check("Detach closed the tab", said.get("detached-tab-gone") == ["True"], said.get("detached-tab-gone"))
 check("the service still runs the pty", said.get("detached-pty-runs") == ["True", "True"],
       said.get("detached-pty-runs"))
 check("the row is a running row", said.get("detached-item-running") == ["True"],
       said.get("detached-item-running"))
-check("the running row wears the yellow line", said.get("detached-row-yellow") == ["True"],
-      said.get("detached-row-yellow"))
+check("the running row is drawn as one with a tab", said.get("detached-row-running") == ["True"],
+      said.get("detached-row-running"))
 check("activating the row attaches to the same pty", said.get("reattached-same-pty") == ["True"],
       said.get("reattached-same-pty"))
 check("no second pty was spawned", said.get("reattached-ptys") == said.get("detached-service-ptys"),

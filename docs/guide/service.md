@@ -105,9 +105,9 @@ its banner has the button.
 
 A tab is a view over a session's terminal on the service.
 
-- **Detach** (the tab menu, a session row's menu) closes the view and
-  leaves the session running. The row becomes a *running row* (yellow, with
-  the barber pole while the agent works); opening it attaches to the
+- **Detach** (the close dialog's default answer) closes the view and
+  leaves the session running. The row becomes a *running row* (a blue guide
+  line, the barber pole while the agent works); opening it attaches to the
   session as it stands, mid-turn included. **Opening another session**
   detaches the one the window shows, with no question: a window shows one
   session at a time. A tab with unsaved editor changes, a command running
@@ -115,8 +115,8 @@ A tab is a view over a session's terminal on the service.
   stays open instead, and a toast says so; see
   [One session a window](./features#one-session-a-window). A new session
   nobody used ends instead of being detached.
-- **Close** is unchanged: the agent is asked to exit, with the same
-  confirmations. A session you asked to stop (a tab's close, *Stop
+- **Exit Session** (the close dialog, the header's stop button) asks the
+  agent to exit. A session you asked to stop (an exit, *Stop
   Sessions and Quit*) stops even if its window goes before the agent has
   left: the service runs the graceful exit and, when the agent ignores
   it, ends the session itself.

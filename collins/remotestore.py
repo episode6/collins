@@ -34,7 +34,7 @@ window's handlers on the store's signals (the green row's rise,
 PR-1.12d): a row's `background` (its conversation runs as a /bg agent),
 `backgrounding` (a /bg in flight) and `can_background` (the gate) arrive
 as `item` fields only, and each move of one is `background-changed`, what
-the window's yellow lines and quit-time /bg queue follow. `forgotten` is
+the window's running rows and quit-time /bg queue follow. `forgotten` is
 the service letting go of a session's records by itself (the archive
 sweep): the window drops what this device kept for it.
 

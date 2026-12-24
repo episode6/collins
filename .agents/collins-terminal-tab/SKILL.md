@@ -378,8 +378,8 @@ whose CLI has exited, a replay, a new session nobody used) or `KEEP`. It does no
 ## Closing a tab
 
 **The window never sends `/bg`.** Every "keep it running" affordance — the
-header's and the sidebar row's Detach buttons, the close dialog's *Detach
-Session*, the tab and row menus' *Detach*, `archive_running_session` =
+close dialog's *Detach
+Session* (its default answer, except under an archive), `archive_running_session` =
 `detach` — is a Detach (`detach_page`, `_detached_pages`): the tab closes
 and the pty runs on in the service. `ClientSession.begin_close` only ever
 asks `close {mode: "exit"}`; the service still serves `mode: "background"`
@@ -418,20 +418,18 @@ because a shell inherits input the CLI never read (VTE mouse reports), and a
 bare kill-line at column 0 rings the bell — and force-closes if the shell
 ignores it. Keys fed to the *CLI* get no reset (raw-mode TUI). A `/bg` close
 (`close {mode: background}`) has the service mark the row `backgrounding`
-(yellow, disabled) until the daemon lists the job or a timeout, and its fork
+(shown running, disabled) until the daemon lists the job or a timeout, and its fork
 watch (`service/bgagents.py`) handles older CLIs that fork.
 
-**Detach** (spec §3.21, D12): `win.detach-session` (the tab
-menu's item targets "" = the menu's page; the row menu's names the
-session, routed to its owner window) → `MainWindow.detach_page` → the
+**Detach** (spec §3.21, D12): the close dialog's default answer, or a
+switch of sessions (`_make_room`) → `MainWindow.detach_page` → the
 editor's Save Changes? only → the page goes into `_detached_pages` and
 `close_page` → `_on_close_page` skips every ask and the graceful close and
 calls `TerminalTab.detach_pty()` (a `detach`, the client closed) instead of
 `release_pty()` (`detach_page` refuses a page mid-close, `_page_settling`,
 and closes a tab whose CLI has exited instead: by `cli_exited()`, since
 `has_running_command()` is False too until an attach's first facts land, and
-a close there ends the session; the row menu asks
-`can_detach_session`); the panel shells still end (their history written by the
+a close there ends the session); the panel shells still end (their history written by the
 service). On the service, a shell alone nobody shows is closed
 (`SessionRecord.close_if_orphan_shell`, from `client_detached` on the last
 `detach` / `client_gone` and from `cli_changed(False)`): the client's

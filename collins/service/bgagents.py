@@ -9,14 +9,14 @@ What `MainWindow` did about /bg until PR-1.12d, moved whole to the machine
 whose agent CLI and transcripts it reads, built by
 `ServiceCore.start_background()`:
 
-- **The yellow lines.** `bgstatus.BackgroundStatusPoller` keeps the set of
+- **The listed agents.** `bgstatus.BackgroundStatusPoller` keeps the set of
   session ids the agent CLI lists as background agents (``claude agents
   --json``), woken by Gio monitors on each provider's watch directory and,
   behind the `background_status_poll` setting (read here, on the service),
   a timed poll. A row's conversation runs as a background agent when any id
   of its forward chain is listed ("running") or a /bg fed for it waits for
   the list to say so ("pending"): the row item's `background`, which a
-  client reads for the yellow line of a row it has no tab for.
+  client reads to draw a row it has no tab for as running.
 - **The handoff.** `handoff(record)` runs when a session's ``close {mode:
   background}`` arrives: the pending detach is written to the state (what
   a restart replays), the agents listed so far are noted, and a thread asks
@@ -325,7 +325,7 @@ class BackgroundAgents:
 
     def handoff(self, record) -> str:
         """A session's ``close {mode: background}``: watch for its agent and
-        treat it as backgrounded right away (the yellow line, the rows
+        treat it as backgrounded right away (drawn running, the rows
         disabled) until the agent list confirms it. Returns "" when the
         handoff started, else why not (`blocker`'s reasons: one handoff of
         a session at a time, never a sandboxed one or a fork)."""
@@ -423,7 +423,7 @@ class BackgroundAgents:
 
     def mark_backgrounding(self, session_id: str) -> None:
         """A /bg was just fed: treat the session as backgrounded right away
-        — the yellow line, its rows disabled — until the agent list reports
+        — drawn running, its rows disabled — until the agent list reports
         it, the watch gives up, or the safety timer fires."""
         if session_id in self.pending:
             return
@@ -439,7 +439,7 @@ class BackgroundAgents:
     def confirm_backgrounding(self, session_id: str) -> None:
         """The detach is confirmed: the rows are enabled again (opening one
         attaches to the live agent); the assumed-detached state, and so the
-        yellow line, stays until the agent list catches up."""
+        running look, stays until the agent list catches up."""
         if session_id not in self.detaching:
             return
         log.info("bg-pending: %s row re-enabled (detach confirmed)", session_id)
