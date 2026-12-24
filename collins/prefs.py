@@ -1460,6 +1460,10 @@ class PreferencesDialog(Adw.Dialog):
         self._networks_row.set_text(reachroutes.join_routes(routes))
         if routes != self._state.get_setting("reach_routes"):
             self._state.set_setting("reach_routes", routes)
+            # What is lent already follows at once, a connection included.
+            reach = getattr(Gio.Application.get_default(), "reach_client", None)
+            if reach is not None:
+                reach.routes_changed()
             self._on_change()
 
     def _on_networks_detect(self, button: Gtk.Button) -> None:

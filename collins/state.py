@@ -218,8 +218,9 @@ DEFAULT_SETTINGS = {
     # The networks this device lends a session whose network is on (client
     # reach), as CIDR strings. Empty: detected, the private networks this
     # device is on by Ethernet or Wi-Fi (reachroutes.detect_routes). Read by
-    # reachclient at each offer, through reachroutes.current_routes; edited
-    # in Preferences → Client access.
+    # reachclient at each offer and, while a session is lent the network, at
+    # once on an edit and every 15 s, through reachroutes.current_routes;
+    # edited in Preferences → Client access.
     "reach_routes": [],
     # The web interface (service/web.py, `WebFront`): the service listens on
     # one address of a private network and serves pages over HTTPS to the

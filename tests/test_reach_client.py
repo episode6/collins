@@ -1778,10 +1778,10 @@ def ask(world, port, host=HOST, stream=1, pty=PTY):
     world.link.on_reach_event(event)
 
 
-def connect(world, lan, stream=1, pty=PTY):
+def connect(world, lan, stream=1, pty=PTY, host=HOST):
     """An open connection: the device's end of it."""
     server = lan.listen()
-    ask(world, server.getsockname()[1], stream=stream, pty=pty)
+    ask(world, server.getsockname()[1], host=host, stream=stream, pty=pty)
     peer = lan.accept(server)
     assert world.link.result(stream) == (True, "")
     return peer
@@ -1867,6 +1867,181 @@ def test_an_offer_that_no_longer_holds_an_address_ends_what_is_dialled_there(net
     assert cut_off(peer)
     net.settle()
     assert not net.client._connections and net.link.events("reach.close") == []
+
+
+# -- the networks are followed
+
+
+@pytest.mark.parametrize("by", ["an edit", "the check"])
+def test_a_lent_network_is_offered_anew_when_it_moves(net, lan, monkeypatch, by):
+    outside, inside = connect(net, lan), connect(net, lan, stream=2, host="192.168.77.130")
+    net.allow()
+    nap = net.nap()
+    pid = net.start("sleep", nap, stream=3)
+    sent = len(net.link.primary)
+    net.routes = ["192.168.77.128/25"]
+    if by == "an edit":
+        net.client.routes_changed()
+    else:
+        monkeypatch.setattr(reachclient, "ROUTES_CHECK_S", 0.05)
+        net.client._check_at = None  # (the one already set was 15 s away)
+        net.settle()
+    assert cut_off(outside)
+    assert wait_for(lambda: len(net.link.primary) > sent)
+    assert net.link.primary[sent:] == [
+        {"t": "reach.offer", "pty": PTY, "net": True, "routes": ["192.168.77.128/25"], "exec": True}
+    ]
+    ask(net, 22, stream=4)
+    assert net.link.result(4) == (False, "policy")
+    net.feed(b"still", stream=2, flags=EOF)
+    assert everything(inside) == b"still"
+    assert process_state(pid) not in (None, "Z") and net.link.events("reach.close") == []
+
+
+def test_networks_that_did_not_move_are_offered_once(net, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_CHECK_S", 0.02)
+    reads = Reads(LAN)
+    net.client._routes = reads
+    net.client._check_at = None
+    net.settle()
+    assert wait_for(lambda: len(reads.threads) >= 4)
+    assert len(net.link.primary) == 1
+    assert threading.current_thread() not in reads.threads and len(set(reads.threads)) == 1
+
+
+@pytest.mark.parametrize("lends", ["nothing", "commands", "the network, before"])
+def test_nothing_is_read_while_no_session_has_the_network(world, monkeypatch, lends):
+    monkeypatch.setattr(reachclient, "ROUTES_CHECK_S", 0.02)
+    reads = Reads(LAN)
+    world.build(routes=reads)
+    if lends == "commands":
+        world.allow()
+    elif lends == "the network, before":
+        world.client.set_session(PTY, "s", net=True)
+        world.settle()
+        world.client.set_session(PTY, "s", net=False)
+    world.settle()
+    reads.threads.clear()
+    world.client.routes_changed()
+    world.settle()
+    time.sleep(0.1)
+    assert reads.threads == []
+    assert world.client._patience() is None
+
+
+def test_nothing_is_read_after_the_link_has_gone(net, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_CHECK_S", 0.02)
+    reads = Reads(LAN)
+    net.client._routes = reads
+    net.client._check_at = None
+    net.settle()
+    assert wait_for(lambda: reads.threads)
+    net.client.link_lost()
+    net.settle()
+    reads.threads.clear()
+    time.sleep(0.1)
+    assert reads.threads == [] and net.client._patience() is None
+
+
+@pytest.mark.parametrize("facts", [{"local": True}, {"family": False}])
+def test_an_edit_is_nothing_to_a_client_that_lends_nothing(world, facts):
+    world.build(**facts)
+    world.client.routes_changed()
+    assert world.client._thread is None and world.client._check_at is None
+
+
+def test_a_child_is_offered_anew_as_its_parent_is(net):
+    net.client.child_started(child_event())
+    net.settle()
+    sent = len(net.link.primary)
+    net.routes = ["10.0.0.0/8"]
+    net.client.routes_changed()
+    net.settle()
+    assert [(m["pty"], m["net"], m["routes"]) for m in net.link.primary[sent:]] == [
+        (PTY, True, ["10.0.0.0/8"]), (8, True, ["10.0.0.0/8"]),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("gone", [[], ["fails"]])
+def test_a_network_that_went_and_came_back(net, lan, gone):
+    reads = Reads(*gone)
+    net.client._routes = reads
+    peer = connect(net, lan)
+    net.client.routes_changed()
+    assert cut_off(peer)
+    net.settle()
+    assert net.link.primary[-1]["net"] is True and net.link.primary[-1]["routes"] == []
+    ask(net, 22, stream=2)
+    assert net.link.result(2) == (False, "policy")
+    reads.routes = [LAN]
+    net.client.routes_changed()
+    net.settle()
+    assert net.link.primary[-1]["routes"] == [LAN]
+    connect(net, lan, stream=3)
+
+
+def test_an_edit_is_read_however_fresh_the_last_read_is(net, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    net.routes = ["10.0.0.0/8"]
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    assert net.client.state(PTY)["routes"] == [LAN]
+    net.client.routes_changed()
+    net.settle()
+    assert net.client.state(PTY)["routes"] == ["10.0.0.0/8"]
+
+
+def test_an_edit_during_a_read_is_read_too(net, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    gave = iter([[LAN], ["10.0.0.0/8"]])
+
+    def routes():
+        found = next(gave)
+        if found == [LAN]:
+            net.client.routes_changed()  # the list was written behind this read's back
+        return found
+
+    net.client._routes = routes
+    net.client.routes_changed()
+    net.settle()
+    assert net.link.primary[-1]["routes"] == ["10.0.0.0/8"] == net.client.state(PTY)["routes"]
+
+
+@pytest.mark.parametrize("where", ["the read", "the open"])
+@pytest.mark.parametrize("off", ["exec_", "net"])
+def test_the_checks_offer_never_says_a_switch_that_went_off(net, where, off):
+    """The person's word comes on another thread while the check reads, or
+    waits for the channel: from then on no offer says it is on."""
+    net.allow()
+    after = []
+
+    def switch_off():
+        after.append(len(net.link.primary))
+        switch = threading.Thread(target=net.client.set_session, args=(PTY, "s"), kwargs={off: False})
+        switch.start()
+        switch.join(WAIT_S)
+
+    def routes():
+        if where == "the read" and not after:
+            switch_off()
+        return ["10.0.0.0/8"]
+
+    real_open = net.link.open_reach
+
+    def open_reach():
+        if where == "the open" and not after:
+            switch_off()
+        return real_open()
+
+    net.client._routes = routes
+    net.link.open_reach = open_reach
+    net.client.routes_changed()
+    net.settle()
+    net.settle()
+    said = net.link.primary[after[0] :]
+    assert said and all(offer["exec" if off == "exec_" else "net"] is False for offer in said), said
 
 
 def test_an_offer_names_only_what_one_may(world, lan):

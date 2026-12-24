@@ -145,6 +145,9 @@ FLUSH_S = 10.0
 # How long this device's networks, once read, are not read again: a session and
 # those it started are offered them in one go.
 ROUTES_FRESH_S = 1.0
+# How often they are looked at while a session is lent the network: a laptop
+# that changes its Wi-Fi stops lending the old one.
+ROUTES_CHECK_S = 15.0
 # What a dial that failed is refused with; any other failure is an `error`.
 _DIAL_REASONS = {
     errno.ECONNREFUSED: "refused",
@@ -356,6 +359,8 @@ class ReachClient:
         self._networks: list[str] | None = None
         self._networks_at: float | None = None
         self._networks_dropped = 0
+        # When they are next looked at; None while no session has the network.
+        self._check_at: float | None = None
         self._commands_lock = threading.Lock()
         self._commands: dict[int, _Command] = {}
         self._connections: set[_Connection] = set()  # dialled, or about to be, and not yet closed
@@ -411,6 +416,19 @@ class ReachClient:
             if self._stopped:
                 return
         self._queue(self._read_networks)
+
+    def routes_changed(self) -> None:
+        """The person's own list of networks was written: every session lent
+        the network is offered it as it is now, and a connection outside it
+        ends. Behind this call, which never waits; any thread."""
+        if not self._has_family(protocol.CAP_REACH) or self._is_local():
+            return
+        with self._lock:
+            if self._stopped:
+                return
+            self._drop_networks_locked()
+            self._check_at = time.monotonic()
+        self._wake()
 
     def _tell(self, *ptys: int | None) -> None:
         for pty in ptys:
@@ -1038,6 +1056,8 @@ class ReachClient:
                 if pipe in self._selector.get_map():  # (this turn may have stopped watching it)
                     self._step(stream, move, pipe)
         while True:
+            # (Before each: what is asked for after an edit is held to it.)
+            self._guard(self._follow_networks)
             try:
                 job = self._jobs.get_nowait()
             except queue.Empty:
@@ -1054,8 +1074,9 @@ class ReachClient:
 
     def _patience(self) -> float | None:
         """How long the loop may sleep: a tick while there is a process that
-        has to be looked at, until the channel's next try or the guard's or a
-        connection is given up, or until it is woken."""
+        has to be looked at, until the channel's next try or the guard's, the next
+        look at the networks or a connection is given up, or until it is
+        woken."""
         waits = []
         with self._commands_lock:
             if self._guards_to_reap or any(c.killed or c.finished for c in self._commands.values()):
@@ -1068,6 +1089,8 @@ class ReachClient:
         with self._lock:
             if self._retry_at is not None:
                 waits.append(max(0.0, self._retry_at - time.monotonic()))
+            if (check_at := self._next_check_locked()) is not None:
+                waits.append(max(0.0, check_at - time.monotonic()))
         return min(waits) if waits else None
 
     def _guard(self, call: Callable, *args) -> None:
@@ -1127,7 +1150,39 @@ class ReachClient:
         if self._current_routes() != before:
             self._tell(None)
 
-    def _offer(self, epoch: int, pty_id: int, record: _Record, net: bool, exec_: bool) -> None:
+    def _next_check_locked(self) -> float | None:
+        """When this device's networks are looked at next: never while no
+        session is lent them."""
+        if not any(record.net for record in self._records.values()):
+            self._check_at = None
+        elif self._check_at is None:
+            self._check_at = time.monotonic() + ROUTES_CHECK_S
+        return self._check_at
+
+    def _follow_networks(self) -> None:
+        """Look at the networks when that is due, and offer them anew to each
+        session whose last offer named others."""
+        with self._lock:
+            due = self._next_check_locked()
+            if due is None or time.monotonic() < due:
+                return
+            self._check_at = time.monotonic() + ROUTES_CHECK_S  # (first: an edit meanwhile is due again)
+        routes = self._current_routes()
+        with self._lock:
+            epoch = self._link_epoch
+            behind = [(pty, one) for pty, one in self._records.items() if one.net and one.routes != routes]
+        for pty_id, record in behind:
+            self._guard(self._offer, epoch, pty_id, record, None, None, routes)
+
+    def _offer(
+        self,
+        epoch: int,
+        pty_id: int,
+        record: _Record,
+        net: bool | None,
+        exec_: bool | None,
+        routes: list[str] | None = None,
+    ) -> None:
         """Send an offer, the channel its streams would come on opened
         first. One that fails to open costs the offer nothing: the service
         keeps it, and serves nobody by it until the channel is there. An
@@ -1136,26 +1191,41 @@ class ReachClient:
 
         An offer of the network reads what that is now, and from here on that
         and nothing else can be dialled: a connection to an address it no
-        longer holds ends, as it does on the service when the offer is there."""
+        longer holds ends, as it does on the service when the offer is there.
+
+        An offer nobody asked for (`_follow_networks`: *net* and *exec_* None,
+        with the *routes* it read) says the switches as they are at the last
+        moment, never as they were when it began: nothing at all with the
+        network off by then, since the offer that says that is behind this
+        one."""
+        asked = net is not None
         if not apilink.has(protocol.CAP_REACH) or not self._stands(pty_id, record):
             return
-        if (net or exec_) and not self._open_channel():
+        if (net or exec_ or not asked) and not self._open_channel():
             self._retry_later(epoch, first=True)
-        routes = self._current_routes() if net else []
+        if routes is None:
+            routes = self._current_routes() if net else []
         moved = False
         with self._lock:
             if self._records.get(pty_id) is not record:
                 return  # (the open, or the reading, can have outlived either)
             if not record.net:
+                if not asked:
+                    return
                 routes = []  # switched off since: the offer that says so is behind this one
-            elif net:
+            elif net or not asked:
                 moved, record.routes = record.routes != routes, routes
-        if net:
+        if net or not asked:
             networks = [ipaddress.IPv4Network(route) for route in routes]
             for stream in self._connection_streams():
                 if stream.connection.pty == pty_id and _inside(stream.connection.host, networks) is None:
                     self._guard(self._end, stream)
-        if self._stands(pty_id, record):
+        with self._lock:
+            stands = self._records.get(pty_id) is record
+            if not asked:
+                net, exec_ = record.switches()
+                stands = stands and net
+        if stands:
             self._link.send_event(
                 {"t": "reach.offer", "pty": pty_id, "net": net, "routes": routes, "exec": exec_}
             )

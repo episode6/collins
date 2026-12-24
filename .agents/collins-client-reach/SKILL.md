@@ -57,7 +57,7 @@ nobody to switch it on, until its PRs:
 | the `reach` event | `ready: false`, `reason` `off` or `unavailable` | PR-R3 |
 | `reach.restart` | refused | PR-R3 |
 | a `tcp` stream | the relay has it, and only the debug API asks for one; the window dials it, for a pty whose network is on, which only a test can say (`set_session(net=True)`) | PR-R3, PR-R4b |
-| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none. A change re-offers nothing: a live session keeps the routes of its last offer | PR-R4b |
+| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none yet; and while a session is lent one, at once on an edit and every 15 s | PR-R4b |
 | `reach_net` (`AppState.set_reach_net`) | a record in `ui-state.json` nobody writes or reads; its entries keep keys this version does not know | PR-R4b |
 | `reach.sock` | the one op `exec`; `tcp` and `forwarder` get `error` like any unknown op | PR-R3 |
 | the chip | the Commands box alone | PR-R4b |
@@ -275,8 +275,21 @@ goes off).
   cuts that short too, so the flush and `link_lost` never both close it.
 - Nothing is watched for a socket that waits on the service alone. One whose far
   end hung up reads ready for ever.
-- `ip` runs on the reactor, twice, 2 s each at worst, for each offer of the
-  network and never for one of commands alone.
+- **The networks are followed while they are lent** (`_follow_networks`): a
+  session whose last offer named others than the reactor reads now is offered
+  them anew, which cuts what is outside on both sides. Due every
+  `ROUTES_CHECK_S`, and at once by `routes_changed()`, which Preferences calls
+  after a write. It runs before every job of a turn, so what the service asks
+  for after an edit is held to it. Such an offer has no switches of its own: it
+  says the record's, read right before it is sent, and nothing at all once the
+  network is off. Never give it a copy taken earlier. With no session lent the
+  network nothing is read and the reactor does not tick.
+- **One place reads them**, `_current_routes`, on the reactor alone: `ip` twice,
+  1 s each at worst, no stream's bytes moving meanwhile. The answer stands for
+  `ROUTES_FRESH_S`, for a parent and its heirs; `routes_changed` and
+  `link_lost` drop it, a read under way included. A failed read is no network:
+  a stale one is what this exists for. `networks()` is the last answer and
+  `read_networks()` asks for one with nothing lent, both for a surface to show.
 
 **`reachroutes.py`** keeps a route only if it is private, with no gateway, over
 a device that is up, reads `ether` and has no `info_kind` (every software device
