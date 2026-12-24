@@ -24,7 +24,9 @@ copy, not what nft holds. The service checks the address again, and the
 client a third time.
 
 A program whose connection is refused sees a reset after a connect that
-succeeded: the redirect completes the connect before anybody was asked.
+succeeded: the redirect completes the connect before anybody was asked. It
+sees one too when its connection is cut off (the offer taken back, the
+window gone), so that a transfer cut short does not read as a whole one.
 
 One `selectors` loop, no threads, at most `CONNECTIONS_MAX` connections.
 Standard library only, nothing of the collins package, and nothing of a
@@ -449,6 +451,12 @@ class Forwarder:
         """Pass a finished direction's end on, drop a finished pair, and
         watch both sockets for what is wanted of them now."""
         if pair not in self.pairs or pair.service is None:
+            return
+        if pair.down.ended and not pair.down.shut and not pair.up.shut and _hung_up(pair.service):
+            # Closed whole while the program could still send: cut off. (After
+            # both ends the service closes too, but then the program's has gone
+            # up first.) What is held for the program goes with it.
+            self._drop(pair, reset=True)
             return
         for pipe, sink in ((pair.up, pair.service), (pair.down, pair.app)):
             if pipe.ended and not pipe.held and not pipe.shut:

@@ -294,6 +294,8 @@ def test_bytes_both_ways_and_each_half_ended(bench):
 
 
 def test_the_other_half_first(bench):
+    """The device ended its direction alone: an end, and the program goes on
+    sending."""
     bench.control("192.168.1.0/24")
     app, end = bench.joined()
     end.sendall(b"banner\n")
@@ -378,12 +380,77 @@ def test_an_answer_that_never_comes(bench):
 
 def test_the_service_dropping_an_open_stream(bench):
     """The offer was taken back: the service closes its end whole, and the
-    program's connection ends with it, idle or not."""
+    program's connection is reset, idle or not: no transfer reads as whole
+    that was cut."""
     bench.control("192.168.1.0/24")
     app, end = bench.joined()
     end.close()
     bench.spin()
-    assert ended(app) in ("end", "reset") and not bench.forwarder.pairs
+    assert ended(app) == "reset" and not bench.forwarder.pairs
+
+
+@pytest.mark.parametrize("half_first", [False, True])
+def test_a_cut_drops_what_is_held(bench, half_first):
+    """...and what the program had not taken yet is not delivered, also when
+    the device had ended its direction before the cut."""
+    bench.control("192.168.1.0/24")
+    app = socket.socket()
+    bench.open.append(app)
+    app.settimeout(5)
+    app.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    app.connect(bench.address)
+    bench.spin()
+    end = bench.accept()
+    end.recv(4096)
+    end.sendall(b'{"ok":true}\n')
+    bench.spin()
+    (pair,) = bench.forwarder.pairs
+    pair.app.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    size = 150_000
+    end.settimeout(0)
+    sent = 0
+    while sent < size:
+        try:
+            sent += end.send(bytes(size - sent))
+        except BlockingIOError:
+            bench.spin(1)
+    bench.spin()
+    held = len(pair.down.held)
+    assert 0 < held < reachfwd._BUFFER_MAX and pair.up.held == b""
+    if half_first:
+        end.shutdown(socket.SHUT_WR)
+        bench.spin()
+        assert pair.down.ended and not pair.down.shut and bench.forwarder.pairs
+    end.close()
+    got = 0
+    if half_first:
+        # Nothing is read from the service any more: the cut is noticed as the
+        # program takes enough for more to be written.
+        while bench.forwarder.pairs:
+            got += len(app.recv(1024))
+            bench.spin(1)
+    else:
+        bench.spin()
+        assert not bench.forwarder.pairs
+    with pytest.raises(ConnectionResetError):
+        while data := app.recv(65536):
+            got += len(data)
+    assert got < size
+
+
+def test_a_clean_end_is_an_end(bench):
+    """The program ended its direction first: the service has both ends, and
+    closes whole behind the last bytes."""
+    bench.control("192.168.1.0/24")
+    app, end = bench.joined()
+    app.sendall(b"GET /\n")
+    app.shutdown(socket.SHUT_WR)
+    bench.spin()
+    assert end.recv(100) == b"GET /\n" and end.recv(100) == b""
+    end.sendall(b"all of it")
+    end.close()
+    bench.spin()
+    assert app.recv(100) == b"all of it" and ended(app) == "end" and not bench.forwarder.pairs
 
 
 def test_dropped_after_the_service_had_said_its_end(bench):
