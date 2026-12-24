@@ -253,8 +253,8 @@ def test_the_relay_imports_no_gi_and_only_the_protocol_of_collins():
     assert imported == {
         "__future__", "ipaddress", "logging", "re", "time", "collections", "collections.abc", "typing",
         "..api",
-        # The question to the machine (`probe`), beside the relay.
-        "os", "shutil", "subprocess", "sys", "threading", "dataclasses", "..",
+        # The question to the machine and a launch's config, beside the relay.
+        "os", "shutil", "subprocess", "sys", "threading", "dataclasses", "json", "..",
     }  # fmt: skip
 
 
@@ -1658,3 +1658,28 @@ def test_an_offer_that_cannot_be_read_withdraws(world):
     world.relay.offer_unread(client, PTY)
     world.relay.offer_unread(Client("stranger"), None)
     assert world.relay.snapshot(PTY)["device"] == "other"
+
+
+# ---- a launch without its forwarder ----------------------------------------
+
+
+def test_a_forwarder_is_waited_for_once_and_missed_once():
+    timers, failed = {}, []
+
+    def timeout_add(ms, callback):
+        assert ms == reach.READY_GRACE_S * 1000 == 10_000
+        timers[len(timers) + 1] = callback
+        return len(timers)
+
+    watch = reach.ReadyWatch(failed.append, timeout_add, timers.__delitem__)
+    assert watch.settle(7) is False
+    watch.expect(7)
+    watch.expect(7)
+    watch.expect(8)
+    assert list(timers) == [1, 2]
+    assert timers.pop(1)() is False and failed == [7]
+    watch.expect(7)  # said again: it has failed
+    assert list(timers) == [2]
+    assert watch.settle(7) is True and watch.settle(8) is True and timers == {}
+    watch.expect(7)
+    assert len(timers) == 1 and failed == [7]

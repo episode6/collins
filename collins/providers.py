@@ -250,6 +250,13 @@ def sandboxrun_path() -> str:
     return str(Path(__file__).resolve().parent / "sandboxrun.py")
 
 
+def reachrun_path() -> str:
+    """The launcher of a session that can route to a client's network as a
+    file, `collins/reachrun.py` (see Provider.reach_prefix), named by path
+    for the reasons `sandboxrun_path` is."""
+    return str(Path(__file__).resolve().parent / "reachrun.py")
+
+
 def sandboxed_shell_argv(plan: str, shell: str) -> list[str]:
     """The argv of a sandboxed panel shell (terminal.PanelTerminal): the
     same launcher a sandboxed session's typed line starts with, around
@@ -286,6 +293,13 @@ class SessionOptions:
     sandbox: bool = False
     sandbox_plan: str = ""
     sandbox_box: str = ""
+    # Run the CLI in a network namespace of its own, able to route to a
+    # client's network (see reachrun). `reach_config` is the launcher's
+    # config, which the service names as it settles the launch; the wrapper
+    # is typed once both are set. What was asked for is the session's to
+    # know (Session.reach_asked): these say what was typed.
+    reach: bool = False
+    reach_config: str = ""
 
 
 def replace_options(options: SessionOptions, **changes) -> SessionOptions:
@@ -315,10 +329,11 @@ def options_from_record(record: object) -> SessionOptions | None:
     if "add_dirs" in kwargs:
         dirs = kwargs["add_dirs"]
         kwargs["add_dirs"] = tuple(str(d) for d in dirs) if isinstance(dirs, (list, tuple)) else ()
-    for name in ("model", "effort", "permission_mode", "worktree_name", "sandbox_plan", "sandbox_box"):
+    for name in ("model", "effort", "permission_mode", "worktree_name", "sandbox_plan", "sandbox_box",
+                 "reach_config"):
         if name in kwargs and not isinstance(kwargs[name], str):
             kwargs[name] = ""
-    for name in ("worktree", "sandbox"):
+    for name in ("worktree", "sandbox", "reach"):
         if name in kwargs:
             kwargs[name] = bool(kwargs[name])
     try:
@@ -462,6 +477,21 @@ class Provider:
             f"{shlex.quote(options.sandbox_plan)} -- "
         )
 
+    def reach_prefix(self, options) -> str:
+        """What the typed line of a session launched able to route to a
+        client's network starts with: the launcher that makes the
+        namespace and starts the rest of the line in it
+        (`python3 <…>/collins/reachrun.py <config> -- `), or "" for any
+        other launch. In front of `sandbox_prefix`: the box is built inside
+        the namespace. It runs the rest of the line as it stands when it
+        can't make one."""
+        if not options or not options.reach or not options.reach_config:
+            return ""
+        return (
+            f"{shlex.quote(sys.executable)} {shlex.quote(reachrun_path())} "
+            f"{shlex.quote(options.reach_config)} -- "
+        )
+
     def session_flags(self, options) -> str:
         """The flags a *resumed or continued* session takes from its
         options — the permission mode, so a sandboxed resume runs with
@@ -480,7 +510,8 @@ class Provider:
         if fork and self.supports_fork:
             cmd += " --fork-session"
         return (
-            self.sandbox_prefix(options)
+            self.reach_prefix(options)
+            + self.sandbox_prefix(options)
             + cmd
             + self.session_flags(options)
             + self._mcp_config_flag()
@@ -494,14 +525,16 @@ class Provider:
     def new_command(self, options=None, session_id: str | None = None) -> str | None:
         """Shell command to start a fresh session, optionally with the
         SessionOptions' CLI flags (model / effort / permission-mode / extra
-        dirs / worktree), inside a sandbox when the options say so.
+        dirs / worktree), inside a sandbox, and in a namespace that can
+        route to a client's network, when the options say so.
         *session_id* is the id the session is to have, for a CLI that takes
         one (`supports_session_id`)."""
         cli = self.cli_path()
         if cli is None:
             return None
         return (
-            self.sandbox_prefix(options)
+            self.reach_prefix(options)
+            + self.sandbox_prefix(options)
             + " ".join(
                 [
                     shlex.quote(cli),
@@ -522,8 +555,8 @@ class Provider:
 
     def continue_command(self, options=None) -> str | None:
         """Shell command to continue the most recent session in the cwd.
-        The session on the service prepends the sandbox wrapper and appends
-        `session_flags` itself at spawn (the plan is only known then), so
+        The session on the service prepends the launch's wrappers and appends
+        `session_flags` itself at spawn (they are only known then), so
         *options* is unused here and kept for symmetry."""
         cli = self.cli_path()
         if cli is None:
@@ -972,6 +1005,9 @@ class ClaudeProvider(Provider):
         # process outside any box, so a listed id is resumed plainly inside
         # the box instead — and if the daemon still refuses, it says so on
         # screen rather than the session quietly escaping its sandbox.
+        # A session that was to route to a client's network does attach:
+        # the job is there already, in the daemon's network, and the line
+        # names no launcher (Session._launch_command drops the request).
         cmd = super().resume_command(session_id, fork=fork, options=options)
         if cmd is None or fork or (options is not None and options.sandbox):
             return cmd

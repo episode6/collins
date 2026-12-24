@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 import json
 import time
@@ -1640,7 +1640,7 @@ def test_the_flat_pty_table_of_a_keeperless_service_is_dropped(app_state):
 
 def test_a_sessions_reach_choice_is_recorded_read_and_forgotten(app_state):
     state = app_state.AppState()
-    assert state.reach_session("s1") is None  # nothing recorded: the caller's default
+    assert state.reach_session("s1") is None  # nothing recorded: plainly
     assert state.reach_session("") is None
     state.set_reach_session("s1", True)
     state.set_reach_session("s2", False)

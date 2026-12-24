@@ -56,6 +56,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 VERSION = 1
+ERR_SUFFIX = ".err"  # beside the config: what pasta says
 # pasta's options a launch may use, in the order it is given them; the config
 # has the ones this pasta knows. Only the first is one it can't do without.
 PASTA_FLAGS = ("--config-net", "--quiet", "--no-map-gw", "--host-lo-to-ns-lo")
@@ -314,7 +315,7 @@ def _shown(why: str) -> str:
 
 def errors_path(config_path: str) -> str:
     """Where pasta and the holder write their stderr."""
-    return config_path + ".err"
+    return config_path + ERR_SUFFIX
 
 
 def _read_errors(path: str) -> str:

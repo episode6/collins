@@ -2516,6 +2516,292 @@ def test_the_shells_exit_releases_the_box(launch, tmp_path):
     assert ("release", "box-1") in box_host.calls and ("forget", "box-1") in box_host.calls
 
 
+# -- a launch able to route to a client's network ------------------------------------------
+
+
+class RealLines(ClaudeProvider):
+    """Claude Code with the lines it really types, for a `claude` that isn't
+    looked for and an agent list that isn't asked for."""
+
+    jobs: tuple = ()
+
+    def cli_path(self):
+        return "/opt/my claude/claude"
+
+    def background_agents(self, include_finished=False):
+        return list(self.jobs)
+
+
+@pytest.fixture
+def network(launch, tmp_path, monkeypatch):
+    """`launch`, on a machine that can make a launch able to route while
+    `make.available`: `make.configs` are the configs it named."""
+    from collins import providers
+
+    monkeypatch.setattr(providers, "MCP_CONFIG_PATH", "/run/collins/mcp.json")
+
+    def make(asked=True, **kwargs):
+        session, term, host, clock = launch(**kwargs)
+        session.provider = RealLines()
+        session.reach_asked = asked
+
+        def config():
+            if not make.available:
+                return None
+            path = tmp_path / f"config {len(make.configs)}.json"
+            path.write_text("{}")
+            make.configs.append(str(path))
+            return str(path)
+
+        if asked is not None:
+            host.reach_config = config
+            host.reach_settled = lambda: host.events.append(("reach", session.reach_refused))
+        else:
+            session.reach_asked = False
+        return session, term, host, clock
+
+    make.available, make.configs = True, []
+    return make
+
+
+def typed(session, term, cwd, session_id=None) -> str:
+    session.spawn(str(cwd), session_id)
+    _spawned(session, term)
+    (line,) = term.writes
+    return line
+
+
+CLAUDE = "'/opt/my claude/claude'"
+MCP = " --mcp-config /run/collins/mcp.json"
+WORKTREE = """ --settings '{"worktree":{"baseRef":"fresh"}}' -w"""
+
+
+def launcher(config: str) -> str:
+    import sys
+
+    return f"{sys.executable} {os.path.dirname(session_mod.__file__)[:-8]}/reachrun.py '{config}' -- "
+
+
+def test_a_plain_sessions_line_is_what_it_was(network, tmp_path):
+    """To the byte, for every kind of launch: the host of these has nothing
+    of client reach to be asked (I-default)."""
+    from collins.providers import SessionOptions
+
+    def line(sid=None, **kwargs):
+        session, term, _host, clock = network(asked=None, **kwargs)
+        session.spawn(str(tmp_path), sid)
+        _spawned(session, term)
+        clock.advance(0)
+        return term.writes
+
+    assert line() == [f"{CLAUDE}{MCP}\n"]
+    assert line(options=SessionOptions(model="opus", effort="high", add_dirs=("/x y",))) == [
+        f"{CLAUDE} --model opus --effort high --add-dir '/x y'{MCP}\n"
+    ]
+    assert line(options=SessionOptions(worktree=True)) == [f"{CLAUDE}{WORKTREE}{MCP}\n"]
+    assert line("sid", session_id="sid") == [f"{CLAUDE} --resume sid{MCP}\n"]
+    assert line("sid", session_id="sid", fork=True) == [f"{CLAUDE} --resume sid --fork-session{MCP}\n"]
+    assert line(continue_recent=True) == [f"{CLAUDE} --continue{MCP}\n"]
+    assert network.configs == []
+
+
+def test_a_session_able_to_route_starts_behind_the_launcher(network, tmp_path):
+    session, term, host, _clock = network()
+    line = typed(session, term, tmp_path)
+    assert line == f"{launcher(network.configs[0])}{CLAUDE}{MCP}\n"
+    assert session.options.reach and session.options.reach_config == network.configs[0]
+    assert host.events == [("reach", False), ("sandbox",)]  # the facts sent name it
+
+
+@pytest.mark.parametrize(
+    "kwargs, sid, command",
+    [
+        ({"session_id": "sid"}, "sid", f"{CLAUDE} --resume sid{MCP}"),
+        ({"session_id": "sid", "fork": True}, "sid", f"{CLAUDE} --resume sid --fork-session{MCP}"),
+        ({"continue_recent": True}, None, f"{CLAUDE} --continue{MCP}"),
+    ],
+)
+def test_a_resume_able_to_route_starts_behind_it_too(network, tmp_path, kwargs, sid, command):
+    session, term, _host, _clock = network(**kwargs)
+    assert typed(session, term, tmp_path, sid) == f"{launcher(network.configs[0])}{command}\n"
+
+
+@pytest.mark.parametrize("continued", [False, True])
+def test_the_network_goes_around_the_box(network, tmp_path, continued):
+    """`reachrun.py … -- sandboxrun.py … -- claude`: the box is built in the
+    namespace."""
+    from collins.providers import SessionOptions
+
+    session, term, _host, _clock = network(
+        options=SessionOptions(sandbox=True), sandbox_host=lambda: FakeSandboxHost(tmp_path),
+        continue_recent=continued,
+    )
+    line = typed(session, term, tmp_path)
+    boxed = session.provider.sandbox_prefix(session.options)
+    assert "sandboxrun.py" in boxed
+    flag = " --continue" if continued else ""
+    assert line == f"{launcher(network.configs[0])}{boxed}{CLAUDE}{flag}{MCP}\n"
+
+
+def test_where_it_cannot_be_the_session_is_launched_plainly(network, tmp_path):
+    network.available = False
+    session, term, host, _clock = network()
+    assert typed(session, term, tmp_path) == f"{CLAUDE}{MCP}\n"
+    assert session.reach_asked and session.reach_refused
+    assert session.options is None and ("reach", True) in host.events
+
+
+def test_a_job_the_cli_runs_already_is_attached_to_plainly(network, tmp_path):
+    from types import SimpleNamespace
+
+    session, term, host, _clock = network(session_id="sid")
+    session.provider.jobs = (SimpleNamespace(session_id="sid", job_id="ab12"),)
+    assert typed(session, term, tmp_path, "sid") == f"{CLAUDE} attach ab12\n"
+    assert not session.options.reach and not session.reach_refused
+    assert not os.path.exists(network.configs[0])
+
+
+def test_the_shells_exit_removes_the_config(network, tmp_path):
+    session, term, _host, _clock = network()
+    typed(session, term, tmp_path)
+    errors = network.configs[0] + ".err"
+    open(errors, "w").close()
+    session.shell_exited(0)
+    assert not os.path.exists(network.configs[0]) and not os.path.exists(errors)
+
+
+def test_a_worktree_that_is_refused_is_retried_on_the_same_config(network, tmp_path, agent):
+    from collins.providers import SessionOptions
+
+    session, term, _host, clock = network(options=SessionOptions(worktree=True))
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    clock.advance(0)
+    assert term.writes == [f"{launcher(network.configs[0])}{CLAUDE}{WORKTREE}{MCP}\n"]
+    session.relaunch_without_worktree()
+    assert term.writes[-1] == f"{launcher(network.configs[0])}{CLAUDE}{MCP}\n"
+    assert os.path.exists(network.configs[0]) and len(network.configs) == 1
+
+
+def restarted(session, term, clock, ready: bool) -> str:
+    """The line a restart types, once the CLI has gone."""
+    assert session.restart_reach(ready)
+    assert term.writes[-1] == "\x03\x03"
+    clock.advance(session_mod.RESTART_POLL_MS)
+    assert term.writes[-1] == "\x03\x03"
+    term.foreground = SHELL_PID
+    clock.advance(session_mod.RESTART_POLL_MS)
+    term.foreground = AGENT_PGRP
+    return term.writes[-1]
+
+
+def test_a_plain_session_is_restarted_able_to_route_and_back(network, tmp_path):
+    session, term, host, clock = network(asked=False, session_id="sid")
+    assert typed(session, term, tmp_path, "sid") == f"{CLAUDE} --resume sid{MCP}\n"
+    assert not session.can_restart_sandboxed() and session.can_restart()
+    line = restarted(session, term, clock, True)
+    assert line == f"{launcher(network.configs[0])}{CLAUDE} --resume sid{MCP}\n"
+    assert "able to use a client's network" in host.painted()[-1]
+    # Again: a config of its own, the last one gone.
+    line = restarted(session, term, clock, True)
+    assert line == f"{launcher(network.configs[1])}{CLAUDE} --resume sid{MCP}\n"
+    assert not os.path.exists(network.configs[0])
+    line = restarted(session, term, clock, False)
+    assert line == f"{CLAUDE} --resume sid{MCP}\n"
+    assert not os.path.exists(network.configs[1]) and not session.options.reach
+    assert ("stale",) not in host.events  # no box, so no shells in one
+
+
+def test_a_restart_where_it_cannot_be_ends_in_a_plain_session(network, tmp_path):
+    network.available = False
+    session, term, host, clock = network(asked=False, session_id="sid")
+    typed(session, term, tmp_path, "sid")
+    assert restarted(session, term, clock, True) == f"{CLAUDE} --resume sid{MCP}\n"
+    assert session.reach_refused
+    # Asked for no longer, it is refused no longer.
+    restarted(session, term, clock, False)
+    assert not session.reach_refused and host.events.count(("reach", False)) == 1
+
+
+def test_a_restart_for_the_network_rebuilds_the_box(network, tmp_path):
+    from collins.providers import SessionOptions
+
+    session, term, host, clock = network(
+        asked=False, session_id="sid", options=SessionOptions(sandbox=True),
+        sandbox_host=lambda: FakeSandboxHost(tmp_path),
+    )
+    typed(session, term, tmp_path, "sid")
+    line = restarted(session, term, clock, True)
+    assert line.startswith(launcher(network.configs[0])) and "sandboxrun.py" in line
+    assert ("stale",) in host.events
+
+
+def test_what_cannot_be_restarted(network, tmp_path):
+    from collins.providers import SessionOptions
+
+    def able(sid="sid", **kwargs):
+        session, term, _host, _clock = network(asked=False, session_id=sid, **kwargs)
+        typed(session, term, tmp_path, sid)
+        return session.can_restart(), session.restart_reach(True)
+
+    assert able() == (True, True)
+    assert able(None, continue_recent=True) == (True, True)
+    assert able(None) == (False, False)  # no id yet
+    assert able(fork=True) == (False, False)
+    # A sandboxed session on the plan of the one that started it: the
+    # rebuilt box would be another.
+    plan = tmp_path / "parents.json"
+    plan.write_text("{}")
+    adopted = {
+        "options": SessionOptions(sandbox=True, sandbox_plan=str(plan), sandbox_box="b"),
+        "sandbox_host": lambda: FakeSandboxHost(tmp_path),
+    }
+    assert able(**adopted) == (False, False)
+    session, term, _host, _clock = network(asked=False, session_id="sid")
+    typed(session, term, tmp_path, "sid")
+    assert session.restart_reach(True) and not session.restart_reach(False)  # one at a time
+    assert session.reach_asked
+
+
+def test_a_restart_the_cli_ignores_gives_up_and_says_so(network, tmp_path):
+    session, term, host, clock = network(asked=False, session_id="sid")
+    typed(session, term, tmp_path, "sid")
+    session.restart_reach(True)
+    clock.advance(session_mod.RESTART_POLL_MS * session_mod.RESTART_GIVE_UP_TICKS)
+    assert "it wasn't restarted" in host.painted()[-1] and "sandbox" not in host.painted()[-1]
+    assert session.can_restart() and network.configs == []
+
+
+@pytest.mark.parametrize("launched_in", ["checkout", "worktree"])
+@pytest.mark.parametrize("back", [True, False])
+def test_a_restart_puts_back_the_worktree_the_cli_reaped(
+    network, tmp_path, monkeypatch, launched_in, back
+):
+    """The CLI removes an untouched worktree as it exits, and the resume
+    would leave the session in the checkout."""
+    worktree = tmp_path / ".claude" / "worktrees" / "wt"
+    worktree.mkdir(parents=True)
+    cwd = tmp_path if launched_in == "checkout" else worktree
+    session, term, host, clock = network(asked=False, session_id="sid")
+    typed(session, term, cwd, "sid")
+    worktree.rmdir()
+    monkeypatch.setattr(
+        session_mod, "recreatable_worktree", lambda path, where: {"worktreePath": str(worktree)}
+    )
+    monkeypatch.setattr(
+        session_mod, "recreate_worktree", lambda state: worktree.mkdir() is None if back else False
+    )
+    line = restarted(session, term, clock, True)
+    assert line.endswith(f"-- {CLAUDE} --resume sid{MCP}\n")
+    entered = [w for w in term.writes if "cd " in w]
+    if launched_in == "checkout":
+        assert entered == []
+    else:
+        # The shell's own directory went; the new one has its name.
+        assert len(entered) == 1 and entered[0].endswith(f"cd {worktree if back else tmp_path}\n")
+    assert any("couldn't be recreated" in line for line in host.painted()) is not back
+
+
 # -- closing -----------------------------------------------------------------------------
 
 

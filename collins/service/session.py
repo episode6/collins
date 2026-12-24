@@ -101,7 +101,7 @@ from .. import activity, composerkeys, dropimages, proctree, projectfiles, sandb
 from ..formatting import display_path
 from ..gitinfo import current_branch
 from ..i18n import N_, _
-from ..providers import EnteredPrompt, Provider
+from ..providers import EnteredPrompt, Provider, SessionOptions
 from ..prstatus import (
     PullRequest,
     discover_pr,
@@ -120,7 +120,7 @@ from ..sessions import (
 from ..shellinput import shell_command
 from ..transcript import TranscriptModel
 from ..worktreebase import freshen
-from . import termstream
+from . import reach, termstream
 from .ports import PtyPort, ScreenPort
 
 log = logging.getLogger(__name__)
@@ -503,6 +503,18 @@ class SessionHost(Protocol):
         follows."""
         ...
 
+    def reach_config(self) -> str | None:
+        """The config of a launch able to route to a client's network
+        (`reach.write_config`), a file of its own, or None when this machine
+        can't make one. Asked, as the two below, only of a session that was
+        to launch so."""
+        ...
+
+    def reach_settled(self) -> None:
+        """How this launch is typed is settled, as far as the network goes:
+        its options say it, and `reach_refused`."""
+        ...
+
     def recorded_cwd(self) -> str | None:
         """The directory the session's transcript says it started in (the
         store's row), None when there is no row: a fallback for a launch
@@ -783,6 +795,15 @@ class Session:
         self.sandbox_defaults_owed = False
         self.reserved_worktree = ""
         self.restart_ticks: int | None = None
+        # What a restart under way says: when the CLI wouldn't exit, and as
+        # it types the resume.
+        self._restart_words = ("", "")
+        # Whether this session is to launch able to route to a client's
+        # network, as it was asked (`ServiceCore`, `restart_reach`); its
+        # options' `reach` is whether the line it typed says so. *refused*:
+        # the last launch asked, and this machine can't.
+        self.reach_asked = False
+        self.reach_refused = False
 
         # The graceful close in flight (see begin_close): whether one is,
         # its poll's tick count, whether it is a /bg handoff, what forces
@@ -2779,12 +2800,13 @@ class Session:
         if self.options is not None and self.options.sandbox:
             fresh = session_id is None and not self.continue_recent
             self.options = self._sandbox_options(cwd, fresh=fresh)
+        self._settle_reach(self.reach_asked)
         self.host.sandbox_changed()
         resume_first = restart and session_id is not None
         if self.continue_recent or session_id is not None:
             self.minted_id = None  # neither command below carries one
         if self.continue_recent and not resume_first:
-            # The wrapper in front, and the flags an existing conversation
+            # The wrappers in front, and the flags an existing conversation
             # takes from the settled options (the permission mode) behind —
             # settled, so a box that couldn't be built never leaves a
             # bypass flag typed.
@@ -2792,13 +2814,17 @@ class Session:
             if command is None:
                 return None
             return (
-                self.provider.sandbox_prefix(self.options)
+                self.provider.reach_prefix(self.options)
+                + self.provider.sandbox_prefix(self.options)
                 + command
                 + self.provider.session_flags(self.options)
             )
         if session_id is not None:
             command = self.provider.resume_command(session_id, fork=self.fork, options=self.options)
             self.attached_background = bool(command) and self.provider.is_attach_command(command)
+            if self.attached_background:
+                # The CLI's daemon runs that session, in its own network.
+                self._settle_reach(False)
             return command
         return self._fresh_command()
 
@@ -2821,11 +2847,53 @@ class Session:
             self.host.minted(self.minted_id)
         return command
 
-    # -- the sandbox ------------------------------------------------------------
+    # -- a launch able to route to a client's network ------------------------------
 
-    def can_restart_sandboxed(self) -> bool:
-        """Whether *Restart to apply* is on offer: a sandboxed session with a
-        conversation to resume and a box of its own to rebuild.
+    def _settle_reach(self, wanted: bool) -> None:
+        """Whether this launch is made able to route to a client's network:
+        with *wanted*, when the host has a config for it, and the options
+        then say so, which is all that puts the launcher in the line. The
+        config of the launch before goes. A session that was never to
+        launch so is left exactly as it is, and its line with it."""
+        had = self.options is not None and bool(self.options.reach_config)
+        if not (wanted or had or self.reach_refused):
+            return
+        self._release_reach_config()
+        config = self.host.reach_config() if wanted else None
+        self.reach_refused = wanted and not config
+        if config:
+            self.options = replace(self.options or SessionOptions(), reach=True, reach_config=config)
+        self.host.reach_settled()
+
+    def _release_reach_config(self) -> None:
+        """Remove the config this session launched on (the launcher read it
+        once), and forget it."""
+        if self.options is not None and self.options.reach_config:
+            reach.release_config(self.options.reach_config)
+            self.options = replace(self.options, reach=False, reach_config="")
+
+    def restart_reach(self, ready: bool) -> bool:
+        """Exit the CLI and resume the session in the same shell, able to
+        route to a client's network or (*ready* False) no longer. A
+        sandboxed session gets its box rebuilt with it, as *Restart to
+        apply* does. False when it can't be restarted."""
+
+        def prepare() -> None:
+            self.reach_asked = ready
+
+        if ready:
+            typing = _("restarting the session, able to use a client's network")
+        else:
+            typing = _("restarting the session without a client's network")
+        gave_up = _("the session didn't exit, so it wasn't restarted. "
+                    "Exit it and resume it yourself to apply the change")
+        return self._restart_with(prepare, gave_up, typing)
+
+    # -- a restart: the CLI exited and the session resumed in the same shell -------
+
+    def can_restart(self) -> bool:
+        """Whether this session can be restarted: there is a conversation to
+        resume, and for a sandboxed one a box of its own to rebuild.
 
         Never a fork, whose own id the session doesn't hold (a resume would
         fork the origin a second time). Never before the session knows what
@@ -2836,12 +2904,15 @@ class Session:
         parent's workspace, and a restart rebuilds for this session's own
         cwd, which would silently narrow it."""
         return (
-            self.sandboxed
-            and not self.fork
-            and not self.sandbox_plan_adopted
+            not self.fork
+            and not (self.sandboxed and self.sandbox_plan_adopted)
             and (self.session_id is not None or self.continue_recent)
             and self.restart_ticks is None
         )
+
+    def can_restart_sandboxed(self) -> bool:
+        """Whether *Restart to apply* is on offer."""
+        return self.sandboxed and self.can_restart()
 
     def restart_sandboxed(self) -> bool:
         """The footer chip's *Restart to apply*: ask the CLI to exit
@@ -2851,8 +2922,25 @@ class Session:
         The same shell, the same tab, the same row: only the box changes.
         False when nothing can be restarted (an unsandboxed session, a
         fork, one already restarting)."""
-        if not self.can_restart_sandboxed():
+        if not self.sandboxed:
             return False
+        return self._restart_with(
+            lambda: None,
+            _("the session didn't exit, so the sandbox wasn't restarted — "
+              "exit it and resume it yourself to apply the change"),
+            _("restarting the session with the sandbox's new plan"),
+        )
+
+    def _restart_with(self, prepare: Callable[[], None], gave_up: str, typing: str) -> bool:
+        """The restart both kinds are: *prepare* changes what the resume is
+        launched with, once it is sure that there will be a restart;
+        *gave_up* and *typing* are what the terminal is told when the CLI
+        never exits and as the resume is typed. False when the session
+        can't be restarted."""
+        if not self.can_restart():
+            return False
+        prepare()
+        self._restart_words = (gave_up, typing)
         self.restart_ticks = 0
         if self.has_running_command():
             exit_text = self.provider.graceful_exit()
@@ -2879,10 +2967,7 @@ class Session:
                     self.write_text(exit_text)
             if self.restart_ticks >= RESTART_GIVE_UP_TICKS:
                 self.restart_ticks = None
-                self.host.paint(
-                    _("the session didn't exit, so the sandbox wasn't restarted — "
-                      "exit it and resume it yourself to apply the change")
-                )
+                self.host.paint(self._restart_words[0])
                 return GLib.SOURCE_REMOVE
             return GLib.SOURCE_CONTINUE
         # The shell has the terminal back. What was mounted into the old
@@ -2927,7 +3012,52 @@ class Session:
 
             self.scheduler.background(recreate)
             return GLib.SOURCE_REMOVE
+        if not self.sandboxed and self._recreate_for_restart():
+            return GLib.SOURCE_REMOVE
         return self._type_restart()
+
+    def _recreate_for_restart(self) -> bool:
+        """The same for a session with no box, which has no reserved
+        directory to go by: a worktree its transcript left it in and the CLI
+        reaped as it exited is put back, or the resume would leave the
+        session at work in the checkout. False when there is none to put
+        back, else the resume is typed once that is done."""
+        state = recreatable_worktree(self.transcript.path, self.cwd or "")
+        if state is None:
+            return False
+        worktree = str(state["worktreePath"])
+        self.host.paint(_("recreating removed worktree {path}").format(path=display_path(worktree)))
+
+        def back(there: bool) -> bool:
+            if not there:
+                self.host.paint(
+                    _("warning: the worktree {path} couldn't be recreated").format(
+                        path=display_path(worktree)
+                    )
+                )
+            if self.host.alive() and self.cwd and _within(worktree, self.cwd):
+                # The shell started in it, so its directory is the one that
+                # went: the new one has to be entered.
+                if not Path(self.cwd).is_dir():
+                    root = worktree_project_root(worktree)
+                    target = next(
+                        (d for d in (worktree, root) if d and Path(d).is_dir()), str(Path.home())
+                    )
+                    self.host.paint(
+                        _("warning: project dir {cwd} no longer exists, starting in {fallback}").format(
+                            cwd=self.cwd, fallback=target
+                        )
+                    )
+                    self.cwd = target
+                self.write_text(shell_command(f"cd {shlex.quote(self.cwd)}\n"))
+            return self._type_restart()
+
+        def recreate() -> None:
+            there = recreate_worktree(state)
+            self.scheduler.idle_add(back, there, priority=GLib.PRIORITY_DEFAULT)
+
+        self.scheduler.background(recreate)
+        return True
 
     def _type_restart(self, lost: bool = False) -> bool:
         """Type the resume. *lost* is a reaped worktree that couldn't be
@@ -2952,14 +3082,18 @@ class Session:
         # start where it was launched — the checkout — to find it. A
         # launch narrowed to its worktree binds that worktree again
         # (_sandbox_options); any other has it inside its workspace.
+        boxed = self.sandboxed
         command = self._launch_command(self.cwd or str(Path.home()), self.session_id, restart=True)
         if command is None:
             return GLib.SOURCE_REMOVE
-        self.host.mark_stale_shells()
-        self.host.paint(_("restarting the session with the sandbox's new plan"))
+        if boxed:
+            self.host.mark_stale_shells()
+        self.host.paint(self._restart_words[1])
         self.initial_command = command
         self.write_text(f"{command}\n")
         return GLib.SOURCE_REMOVE
+
+    # -- the sandbox ------------------------------------------------------------
 
     def _sandbox_options(self, cwd: str, fresh: bool = False):
         """The launch options with the sandbox plan written for *cwd* — or,
@@ -3122,6 +3256,7 @@ class Session:
         held = self.sandbox_plan_path is not None and bool(box)
         sandboxplan.release_plan(self.sandbox_plan_path)
         self.sandbox_plan_path = None
+        self._release_reach_config()
         if self.reserved_worktree:
             # What the CLI's own removal of the worktree couldn't finish
             # from inside the box: the emptied directory, and its branch.

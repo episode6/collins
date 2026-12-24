@@ -23,7 +23,7 @@ import inproc as loopback
 import pytest
 from gi.repository import GLib
 
-from collins import mcptools
+from collins import mcptools, reachrun, sandboxplan
 from collins.api import protocol
 from collins.service import core as core_mod
 from collins.service import reach, reachserver
@@ -246,7 +246,8 @@ class Machine:
     def __init__(self, verdict="available"):
         self.probed = reach.Probed(
             verdict,
-            {name: f"/usr/bin/{name}" for name in reach.TOOLS},
+            # No tool of these is there, so nothing here can start one.
+            {name: f"/nowhere/{name}" for name in reach.TOOLS},
             ("--config-net", "--quiet"),
         )
 
@@ -270,6 +271,279 @@ def test_the_status_is_the_machines_word_and_the_sockets(served, monkeypatch):
     assert status() == "available"
     served.core._reach_probe = Machine("nft is not installed")
     assert status() == "nft is not installed"
+
+
+def session_of(served, pty):
+    return served.core.sessions[pty].session
+
+
+@pytest.fixture
+def able(served, reach_socket, app_state):
+    """The served core on a machine that can launch a session able to
+    route, with the state such a launch is recorded in."""
+    served.core.app_id = APP
+    served.core._reach_probe = Machine()
+    served.core.state = app_state.AppState()
+    return served
+
+
+def test_a_launch_able_to_route_reads_a_config_that_names_its_pty(able, reach_socket):
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    options = session_of(able, pty).options
+    path = options.reach_config
+    assert options.reach and os.path.dirname(path) == sandboxplan.reach_config_dir(APP)
+    assert os.path.dirname(path) == os.path.join(mcptools.runtime_dir(APP), "reach")
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+    with open(path) as fh:
+        assert json.load(fh) == {
+            "v": 1, "pasta": "/nowhere/pasta", "nft": "/nowhere/nft", "nsenter": "/nowhere/nsenter",
+            "unshare": "/nowhere/unshare", "pasta_flags": ["--config-net", "--quiet"],
+            "socket": reach_socket, "pty": pty, "uid": os.getuid(), "gid": os.getgid(),
+        }  # fmt: skip
+    line = session_of(able, pty).initial_command
+    assert line.startswith(f"{sys.executable} {reachrun.__file__} {path} -- ")
+    # What a later service adopts it by.
+    assert able.core.ptys.get(pty).options["reach_config"] == path
+    assert client.ends.of("reach", pty)[-1]["reason"] == "off"  # till its forwarder is there
+    # Gone with the shell; and another session's is its own.
+    other = session_of(able, able.agent(client, reach=True)).options.reach_config
+    assert other != path
+    able.core.force_close(pty)
+    assert pump(10, lambda: not os.path.exists(path)) and os.path.exists(other)
+
+
+def test_a_plain_launch_is_none_of_it(able):
+    client = able.client("laptop")
+    pty = able.agent(client)
+    assert session_of(able, pty).options is None
+    assert able.core.ptys.get(pty).options is None
+    assert not os.path.exists(sandboxplan.reach_config_dir(APP))
+    assert able.core.state.reach_sessions == {}
+
+
+@pytest.mark.parametrize(
+    "setting, recorded, request_, ready",
+    [
+        # A new session: the request, else the setting.
+        (False, None, {}, False),
+        (True, None, {}, True),
+        (True, None, {"reach": False}, False),
+        (False, None, {"reach": True}, True),
+        # A resume: the request, else what it was last launched with.
+        (True, None, {"session": "s"}, False),
+        (False, True, {"session": "s"}, True),
+        (True, False, {"session": "s"}, False),
+        (False, True, {"session": "s", "reach": False}, False),
+        (False, False, {"session": "s", "reach": True}, True),
+        # A fork launches as the session it forks did.
+        (False, True, {"session": "s", "fork": True}, True),
+        (True, None, {"session": "s", "fork": True}, False),
+        # Which one a --continue resumes is not known: no new session.
+        (True, True, {"continue_recent": True}, False),
+        (False, None, {"continue_recent": True, "reach": True}, True),
+    ],
+)
+def test_which_sessions_launch_able_to_route(able, setting, recorded, request_, ready):
+    able.settings["reach_new_sessions"] = setting
+    sid = "5c0d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e11"
+    if recorded is not None:
+        able.core.state.set_reach_session(sid, recorded)
+    if "session" in request_:
+        request_ = {**request_, "session": sid}
+    client = able.client("laptop")
+    session = session_of(able, able.agent(client, **request_))
+    assert session.reach_asked is ready
+    assert bool(session.options and session.options.reach) is ready
+    assert ("reachrun.py" in session.initial_command) is ready
+    # What a resume was launched with is what the next one follows.
+    if "session" in request_ and not request_.get("fork"):
+        expected = ready if ready or "reach" in request_ else recorded
+        assert able.core.state.reach_session(sid) is expected
+    else:
+        assert able.core.state.reach_session(sid) is recorded
+
+
+def test_a_sessions_launch_is_recorded_as_its_id_resolves(able):
+    client = able.client("laptop")
+    for asked, sid in ((True, "ready"), (False, "plain")):
+        record = able.core.sessions[able.agent(client, reach=asked)]
+        able.core.session_resolved(record, sid)
+    assert able.core.state.reach_sessions == {"ready": True}
+    # One asked for that this machine could not make is still wanted.
+    able.core._reach_probe = Machine("nft is not installed")
+    record = able.core.sessions[able.agent(client, reach=True)]
+    assert client.ends.of("reach", record.pty_id)[-1]["reason"] == "unavailable"
+    assert record.session.options is None
+    able.core.session_resolved(record, "later")
+    assert able.core.state.reach_session("later") is True
+
+
+@pytest.mark.parametrize(
+    "broken", ["_reach_wanted", "reach_status", "_write_reach_config", "reach_launch_settled"]
+)
+def test_nothing_of_it_can_stop_a_launch(able, monkeypatch, broken):
+    def boom(*_args):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(able.core, broken, boom)
+    if broken == "_write_reach_config":  # as it fails: the file is missing
+        monkeypatch.setattr(able.core, broken, lambda path, pty: False)
+    client = able.client("laptop")
+    session = session_of(able, able.agent(client, reach=True))
+    assert session.initial_command.endswith("claude")
+    if broken in ("_reach_wanted", "reach_status"):
+        assert "reachrun" not in session.initial_command
+
+
+def running(able, pty, up=True):
+    """The service finds the CLI of *pty* running, or gone."""
+    record = able.core.sessions[pty]
+    record._sent["agent_running"] = up
+    able.core.cli_changed(record, up)
+
+
+def test_a_launch_whose_forwarder_never_comes_reads_failed(able, monkeypatch):
+    monkeypatch.setattr(reach, "READY_GRACE_S", 0)
+    client = able.client("laptop")
+    pty, plain = able.agent(client, reach=True), able.agent(client)
+
+    def reason(which=pty):
+        return client.ends.of("reach", which)[-1]["reason"]
+
+    pump(0.2)
+    assert reason() == "off"  # its CLI isn't up yet: nothing counts
+    running(able, pty)
+    running(able, plain)
+    assert pump(5, lambda: reason() == "failed")
+    assert client.ends.of("reach", pty)[-1]["ready"] is False
+    running(able, pty)  # each poll says so again
+    pump(0.1)
+    assert reason() == "failed" and reason(plain) == "off"
+    # Its forwarder comes after all.
+    able.core._reach_forwarder(pty, types.SimpleNamespace(set_routes=lambda routes: None))
+    assert client.ends.of("reach", pty)[-1]["ready"] is True and reason() == ""
+    # Lost while the CLI runs (pasta died under it), and never back.
+    able.core._reach_forwarder(pty, None)
+    assert reason() == "off"
+    assert pump(5, lambda: reason() == "failed")
+    # The CLI has gone: the shell is owed no forwarder.
+    running(able, pty, up=False)
+    assert reason() == "off" and able.core._reach_watch._waiting == {}
+
+
+def test_a_forwarder_that_leaves_with_its_session_is_no_failure(able, monkeypatch):
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    running(able, pty)
+    able.core._reach_forwarder(pty, types.SimpleNamespace(set_routes=lambda routes: None))
+    assert able.core._reach_watch._waiting == {}
+    able.core._reach_forwarder(pty, None)
+    assert list(able.core._reach_watch._waiting) == [pty]
+    running(able, pty, up=False)
+    assert able.core._reach_watch._waiting == {}
+    # Nor is one that goes with the pty.
+    other = able.agent(client, reach=True)
+    running(able, other)
+    assert list(able.core._reach_watch._waiting) == [other]
+    able.core.force_close(other)
+    assert pump(10, lambda: other not in able.core.sessions)
+    assert able.core._reach_watch._waiting == {}
+
+
+def test_a_restart_is_recorded_and_typed(able):
+    client = able.client("laptop")
+    sid = "5c0d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e11"
+    pty = able.agent(client, session=sid)
+    session = session_of(able, pty)
+    assert "reachrun" not in session.initial_command
+    assert client.request({"t": "reach.restart", "pty": pty, "ready": True}) == {}
+    assert able.core.state.reach_session(sid) is True
+    assert pump(10, lambda: "reachrun" in session.initial_command)
+    config = session.options.reach_config
+    with open(config) as fh:
+        assert json.load(fh)["pty"] == pty
+    assert able.core.ptys.get(pty).options["reach_config"] == config  # the row follows
+    assert client.request({"t": "reach.restart", "pty": pty, "ready": False}) == {}
+    assert able.core.state.reach_session(sid) is False
+    # One at a time.
+    with pytest.raises(loopback.RequestRefused) as twice:
+        client.request({"t": "reach.restart", "pty": pty, "ready": True})
+    assert twice.value.msgid == core_mod.REACH_RESTART_REFUSED_MSGID
+    assert able.core.state.reach_session(sid) is False
+    assert pump(10, lambda: "reachrun" not in session.initial_command)
+    assert not os.path.exists(config)
+    assert able.core.ptys.get(pty).options["reach"] is False
+
+
+def test_what_cannot_be_restarted_is_refused_and_nothing_recorded(able):
+    client = able.client("laptop")
+    sid = "5c0d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e11"
+    unnamed, fork = able.agent(client), able.agent(client, session=sid, fork=True)
+    for pty in (unnamed, fork, able.shell(client)):
+        for ready in (True, False):
+            with pytest.raises(loopback.RequestRefused) as refused:
+                client.request({"t": "reach.restart", "pty": pty, "ready": ready})
+            assert refused.value.error == protocol.ERROR_REFUSED
+            assert refused.value.msgid == core_mod.REACH_RESTART_REFUSED_MSGID
+    assert able.core.state.reach_sessions == {}
+
+
+def test_the_configs_of_sessions_that_are_over_are_removed(able):
+    client = able.client("laptop")
+    path = session_of(able, able.agent(client, reach=True)).options.reach_config
+    directory = os.path.dirname(path)
+    for name in ("old.json", "old.json.err", "older.json.err", os.path.basename(path) + ".err"):
+        open(os.path.join(directory, name), "w").close()
+    able.core.keeper_unread = True
+    able.core._sweep_reach_configs()
+    assert len(os.listdir(directory)) == 5  # whose they are is not known
+    able.core.keeper_unread = False
+    able.core._sweep_reach_configs()
+    assert sorted(os.listdir(directory)) == [os.path.basename(path), os.path.basename(path) + ".err"]
+
+
+def test_an_adopted_session_has_as_long_for_its_forwarder(able, monkeypatch, tmp_path):
+    """The next service, over the rows and the masters: a session launched
+    able to route waits for its forwarder from the socket's start, one this
+    machine could not launch so says so again, and their configs stay."""
+    old, client = able.core, able.client("laptop")
+    sids = [f"5c0d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e1{n}" for n in range(3)]
+    ready = able.agent(client, session=sids[0], reach=True)
+    old._reach_probe = Machine("nft is not installed")
+    unable, plain = able.agent(client, session=sids[1], reach=True), able.agent(client, session=sids[2])
+    rows = json.loads(json.dumps(old.ptys.rows()))
+    path = rows[str(ready)]["options"]["reach_config"]
+    held = {pty: (os.dup(old.ptys.get(pty).master), old.ptys.get(pty).pid) for pty in old.ptys.ptys}
+    old.ptys.suspend()
+    old.reach_server.stop()
+    old.reach_server = None
+    fresh = ServiceCore(state=old.state, state_dir=tmp_path / "pty-2", app_id=APP)
+    try:
+        for pty, (master, pid) in held.items():
+            record = fresh.adopt_session(fresh.ptys.adopt(pty, master, pid, rows[str(pty)]))
+            fresh._cli_running[record.pty_id] = True
+        assert fresh.reach.snapshot(unable)["reason"] == "unavailable"
+        assert [fresh.sessions[pty].session.reach_asked for pty in (ready, unable, plain)] == [
+            True, True, False,
+        ]  # fmt: skip
+        assert fresh._reach_watch._waiting == {}
+        assert fresh.start_reach(APP) is True
+        assert list(fresh._reach_watch._waiting) == [ready]
+        assert os.path.exists(path)
+        fresh._reach_forwarder(ready, types.SimpleNamespace(set_routes=lambda routes: None))
+        assert fresh._reach_watch._waiting == {} and fresh.reach.snapshot(ready)["ready"]
+    finally:
+        if fresh.reach_server is not None:
+            fresh.reach_server.stop()
+        fresh.shutdown()
+        for _master, pid in held.values():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        pump(0.3)
 
 
 def test_the_machine_is_asked_with_the_environment_sessions_get(served, monkeypatch):

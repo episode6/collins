@@ -46,7 +46,9 @@ the service's main loop.
 
 The module also asks the machine whether a session can be launched able to
 route at all (`probe`, and `MachineProbe`, which asks once on a thread of
-its own): the launch is `collins/reachrun.py`'s, and so is the asking.
+its own), writes the config each such launch reads (`write_config`) and
+says which of them came up without its forwarder (`ReadyWatch`): the launch
+is `collins/reachrun.py`'s, and so is the asking.
 
 **Nothing of a stream is kept.** The relay holds bytes only while a
 window is full, and bounds that; it writes none to a file, a log or
@@ -58,6 +60,7 @@ and at the end the reason, the seconds and the byte counts.
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -71,7 +74,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from .. import reachrun
+from .. import reachrun, sandboxplan
 from ..api import protocol
 
 log = logging.getLogger(__name__)
@@ -449,6 +452,10 @@ class ReachRelay:
             self._forwarders[pty_id] = forwarder
             self._pushed.pop(pty_id, None)
         self._refresh(pty_id)
+
+    def has_forwarder(self, pty_id: int) -> bool:
+        """Whether *pty_id* is `ready`."""
+        return pty_id in self._forwarders
 
     def set_reason(self, pty_id: int, reason: str) -> None:
         """Why *pty_id* cannot route while it has no forwarder: one of
@@ -1041,6 +1048,11 @@ _PROBE_S = 8
 # How long whoever asks for the verdict waits for one that has not landed,
 # counted from the probe's start: it takes about 0.1 s.
 PROBE_WAIT_S = 2.0
+# How long a session launched able to route may be without its forwarder
+# before it reads `failed`: a forwarder that lost the service is back within
+# about 2 s of the next one's socket, and one that never comes was a launch
+# that fell back to a plain one.
+READY_GRACE_S = 10
 NOT_ASKED = "this machine has not been asked yet"
 
 
@@ -1158,3 +1170,96 @@ class MachineProbe:
         began, whoever asks and however often."""
         self._landed.wait(max(0.0, self._until - time.monotonic()))
         return self._answer if self._landed.is_set() else Probed(NOT_ASKED)
+
+
+# ---- a launch's config -------------------------------------------------------------
+
+
+def write_config(path: str, probed: Probed, socket: str, pty_id: int) -> bool:
+    """Write what `reachrun.py` needs to launch *pty_id*'s session able to
+    route: the tools as the machine was *probed*, the reach socket its
+    forwarder connects to and whose session it is. 0600, in a directory of
+    this user's own, never over a file. False when it can't be: the
+    launcher then finds no config and starts the session plainly."""
+    config = {
+        "v": reachrun.VERSION,
+        **probed.tools,
+        "pasta_flags": list(probed.flags or ()),
+        "socket": socket,
+        "pty": pty_id,
+        "uid": os.getuid(),
+        "gid": os.getgid(),
+    }
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(config, fh)
+    except OSError as exc:
+        log.warning("reach: pty %d: the launch's config can't be written (%s)", pty_id, exc.strerror)
+        return False
+    return True
+
+
+def release_config(path: str | None) -> None:
+    """Remove a config a launch is done with, and what pasta said beside it."""
+    for name in (path, reachrun.errors_path(path)) if path else ():
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
+
+def sweep_configs(app_id: str, keep: Iterable[str]) -> int:
+    """Remove the configs a killed service's sessions left; *keep* are those
+    of the sessions that run on. How many went."""
+    directory = sandboxplan.reach_config_dir(app_id)
+    kept = {os.path.basename(path) for path in keep if path}
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return 0
+    stale = {name.removesuffix(reachrun.ERR_SUFFIX) for name in names} - kept
+    for name in stale:
+        release_config(os.path.join(directory, name))
+    return len(stale)
+
+
+# ---- a launch that came up without its forwarder -----------------------------------
+
+
+class ReadyWatch:
+    """Who has waited too long for its forwarder. A session launched able to
+    route has `READY_GRACE_S`, from when its CLI is seen running or its
+    forwarder is lost, to have one; then *failed(pty_id)* is called, once.
+    *timeout_add* and *source_remove* are `ReachRelay`'s."""
+
+    def __init__(
+        self,
+        failed: Callable[[int], None],
+        timeout_add: Callable[[int, Callable[[], object]], object],
+        source_remove: Callable[[object], None],
+    ) -> None:
+        self._failed, self._timeout_add, self._source_remove = failed, timeout_add, source_remove
+        self._waiting: dict[int, object] = {}  # pty -> its timer, None once it has failed
+
+    def expect(self, pty_id: int) -> None:
+        """*pty_id* should have a forwarder and has none. Said again while
+        it is waited for, or after it failed, it changes nothing."""
+        if pty_id not in self._waiting:
+            self._waiting[pty_id] = self._timeout_add(READY_GRACE_S * 1000, lambda: self._over(pty_id))
+
+    def settle(self, pty_id: int) -> bool:
+        """*pty_id* has its forwarder, or is owed none any more. Whether it
+        was being waited for, or had failed."""
+        if pty_id not in self._waiting:
+            return False
+        timer = self._waiting.pop(pty_id)
+        if timer is not None:
+            self._source_remove(timer)
+        return True
+
+    def _over(self, pty_id: int) -> bool:
+        self._waiting[pty_id] = None
+        self._failed(pty_id)
+        return False

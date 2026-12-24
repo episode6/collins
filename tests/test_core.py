@@ -4922,7 +4922,7 @@ def _late_rig(app_state, tmp_path, monkeypatch, shell, hold_s=600.0, first="", s
     parent = SimpleNamespace(
         provider=get_provider("claude"), sandboxed=False, handle="s-parent", session_id="parent",
         current_agent_cwd=lambda: str(work), current_permission_mode=lambda: None,
-        current_model=lambda: "", current_effort=lambda: "",
+        current_model=lambda: "", current_effort=lambda: "", reach_asked=False,
     )
 
     def call(prompt, **args):
