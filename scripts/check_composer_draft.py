@@ -5,7 +5,7 @@ Exercises the whole loop the GTK-free unit tests can only see the ends of
 (tests/test_composerkeys.py for the two rules, tests/test_state.py for the
 store): a real TerminalTab stashes a draft, the window it lives in files it
 under the tab's session in a real state.json, and the next composer opened
-on that session takes it back out and empties the entry behind it.
+on that session takes it back out, the entry going once the draft is spent.
 
 Both of the tab's two-jobs calls are real ones here: a tab that stashes
 before its session id lands (the ordinary case for a fresh session) has the
@@ -60,7 +60,7 @@ _SHIM = r"""#!/usr/bin/env python3
 import sys, time
 if "--help" in sys.argv:
     sys.exit(0)
-sys.stdout.write("❯ ")  # the CLI's idle prompt: ❯ + no-break space
+sys.stdout.write("\r\x1b[K\u276f\u00a0")  # the CLI's idle prompt: ❯ + no-break space
 sys.stdout.flush()
 while True:
     time.sleep(3600)
@@ -204,19 +204,26 @@ def adopt_a_saved_draft() -> bool:
     tab.probe_set("session_id", "sid-saved")
     tab.probe_call("host.session_resolved", "sid-saved")
     e2e_service.settle()  # the session event lands over the socket a moment later
-    check("the tab adopts the saved draft", tab._composer_stash == "what the last run was writing")
+    e2e_service.wait_until(tab.composer_open)
+    check("the tab adopts the saved draft and opens its composer", tab.composer_open())
 
-    composer = tab._ensure_composer()
-    tab._restore_stashed_draft(composer)
+    composer = tab._composer
     check(
-        "opening a composer puts it in the box",
+        "...with the draft in the box",
         composer.peek_text() == "what the last run was writing",
         composer.peek_text(),
     )
     e2e_service.settle()  # the write lands over the socket a moment later
     check("…and the stash is spent", not tab._composer_stash, tab._composer_stash)
-    e2e_service.settle()  # the write lands over the socket a moment later
-    check("…and so is the entry on disk", "sid-saved" not in saved_drafts(), saved_drafts())
+    e2e_service.wait_until(lambda: "sid-saved" in saved_drafts())  # past the mirror's debounce
+    check(
+        "…the saved copy staying until the draft is spent",
+        saved_drafts().get("sid-saved") == "what the last run was writing",
+        saved_drafts(),
+    )
+    tab.probe_call("host.session_resolved", "sid-saved")
+    e2e_service.settle()
+    check("…and not adopted a second time", not tab._composer_stash, tab._composer_stash)
 
     # Whatever arrives with the open — the cut of the CLI's box, the
     # keystroke that raised the composer — lands after the draft, cursor at

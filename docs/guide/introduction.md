@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 
 # What is Collins?
@@ -61,8 +61,8 @@ with respect to your agents' data — names, favorites, and all app state live i
 - **Write prompts like a person, and park them.** A multi-line, spell-checked
   composer opens the moment you start typing at an agent's prompt, takes
   pasted images — and keeps whatever you haven't sent. Close the tab, quit
-  Collins, come back tomorrow: the draft is waiting in that session's
-  composer, or under a **Draft** row in the sidebar for a session you
+  Collins, come back tomorrow: that session's composer opens with the draft
+  in it, or it waits under a **Draft** row in the sidebar for a session you
   haven't started yet. The bare CLI drops an unsent prompt the moment it
   exits.
 - **Review the diff where it happens.** A git page beside the session,
