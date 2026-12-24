@@ -2025,6 +2025,19 @@ def test_an_offer_asked_for_names_no_network_it_could_not_read(net, lan, unread)
     assert net.link.primary[-1]["routes"] == [] and cut_off(peer)
 
 
+def test_a_failed_read_is_a_failed_one_for_whoever_asks_next(net, monkeypatch):
+    """...while it is fresh, and never the list read before it."""
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    assert net.client.networks() == [LAN]
+    net.routes = None
+    net.client.routes_changed()
+    net.settle()
+    net.routes = [LAN]  # not read again yet
+    net.client.child_started(child_event())
+    net.settle()
+    assert net.link.primary[-1]["pty"] == 8 and net.link.primary[-1]["routes"] == []
+
+
 def test_an_edit_is_no_look_that_may_fail(net, lan):
     """The list may have named what it no longer does: nothing of it stands. And
     an edit made while nothing was lent is not kept for a later look."""
