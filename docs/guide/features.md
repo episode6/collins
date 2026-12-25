@@ -1881,7 +1881,7 @@ The service can offer pages to a phone's browser over HTTPS, on a private
 network: your LAN, or a VPN such as WireGuard or Tailscale. It is off until you
 switch it on, and nothing of Collins is on a network before that. A paired phone
 lists your projects and their sessions, starts and resumes them, and opens a running
-one in the Claude app. **Prompting a running session from the phone comes next.**
+one in the Claude app, which is where you type to it.
 
 It is set up in Preferences → *Service* → **Web interface**:
 
@@ -1896,10 +1896,11 @@ It is set up in Preferences → *Service* → **Web interface**:
 - **Names** are names the machine has on your network, if you use one in the
   address bar.
 
-`collins-service --check` has a `web:` line that says whether it listens, and
-what is in the way if not; Preferences does not show it yet. The certificate is
-made with `openssl`, which the packages recommend: if it was missing, install it
-and switch the web interface off and on again.
+Below them, **Status** says whether it listens, at which address, and what is in
+the way if it does not or if nobody is let in, with the certificate's fingerprint
+and the day it runs out. `collins-service --check` has a `web:` line for a box with
+no window. The certificate is made with `openssl`, which the packages recommend: if
+it was missing, install it and switch the web interface off and on again.
 
 A phone needs two things, once each: to trust the certificate, and to be paired.
 
@@ -1910,9 +1911,9 @@ told to trust it, once. It can vouch for that address (and your names) and
 nothing else: it cannot sign a certificate for any other site.
 
 Open `https://192.168.1.20:7443/cert` on the phone and go past the warning. The
-page shows the certificate's fingerprint. Compare it with the one
-`collins-service --web-pair` prints on the service's machine before you install
-anything.
+page shows the certificate's fingerprint. Compare it with the one in Preferences
+(*Status*), or the one `collins-service --web-pair` prints on the service's
+machine, before you install anything.
 
 - **Android**: *Download the certificate*, then in Settings search for *CA
   certificate*, choose *Install anyway* and pick the file.
@@ -1921,9 +1922,13 @@ anything.
   then switch it on under General → About → *Certificate Trust Settings*.
 
 Open the page again and the warning is gone. **Another address or other names
-make a new certificate**, and so does its renewal (it lasts a little over two
-years): each phone has to trust the new one, and the
-old one can be removed from it.
+make a new certificate**: each phone has to trust the new one, and the old one can
+be removed from it. *Status* says when it last changed.
+
+The certificate lasts a little over two years, and *Status* warns from 30 days
+before its end. **Renew certificate** in Preferences makes the next one, for the same
+address: each phone shows the warning again until it trusts that one, and stays
+paired. If it cannot be made, the old one goes on being served.
 
 Don't run another HTTPS service that the phone trusts on the same address or
 name, on whatever port: to a browser the two are one site in what matters for
@@ -1932,13 +1937,14 @@ cookies, and that service would be sent the one Collins gives the phone.
 ### Pair a phone
 
 An allowed source gets the certificate's page and the pairing page, and nothing
-else until its browser is paired. On the service's machine:
+else until its browser is paired. Press **Pair a phone** in Preferences, or on the
+service's machine:
 
 ```bash
 collins-service --web-pair
 ```
 
-It prints an address, a code, the certificate's fingerprint and a QR code. Scan
+Either shows an address, a code, the certificate's fingerprint and a QR code. Scan
 the QR code with the phone's camera (or open the address and type the code), give
 the phone a name and press *Pair*. The code is good once, for ten minutes, and
 opening the page does not use it up: the button does.
@@ -1950,27 +1956,26 @@ opening the page does not use it up: the button does.
   With no window attached it runs the [notification
   command](#knowing-what-s-happening), if you have set one, and the next window
   that connects announces it. The name at the end is the phone's own choice.
-- **If you did not just pair a phone, somebody else did.** Until Collins can
-  revoke a phone by itself: quit its windows (one that is open would start the
-  service again), stop the service, delete the list of paired phones and start it.
-  No session ends. It unpairs every phone, yours included:
+- **If you did not just pair a phone, somebody else did: revoke it.** Preferences
+  lists the **Paired phones**, the one seen last first, each with its name, when it
+  was last seen, when it was paired and from which address, and a *Revoke*;
+  *Revoke all* puts out every one. On the service's machine:
 
   ```bash
-  systemctl --user stop collins-service.service
-  rm ~/.local/share/collins/com.episode6.Collins/web/devices.json
-  collins-service --web-pair    # starts it, and pairs yours again
+  collins-service --web-devices       # id, name, paired, last seen, from
+  collins-service --web-unpair ID     # that one, or `all`
   ```
 
-  A service a window started itself is stopped [another
-  way](./service#restarting-and-stopping). Switching the web interface off unpairs
-  nobody: a paired phone is let in again when it is back on.
+  A revoked phone is refused at its next request, whatever page it has open. The
+  sessions it started run on. Switching the web interface off unpairs nobody: a
+  paired phone is let in again when it is back on.
 - **Ten wrong codes pause pairing for ten minutes**, for everybody and for a right
   code too, which is a notification as well. A paired phone goes on working.
 - **Unpair this phone** on its page ends its pairing there and then. The phone's
   name, when it was paired and from where are kept beside the certificate, in
   `devices.json`; the secret its browser holds is not, only a hash of it. There is
   room for 20 phones, and one that lost its cookie, or was paired before you
-  changed the port, still counts.
+  changed the port, still counts and is still listed, until you revoke it.
 - The phone's browser has to be a browser: a form that does not say it comes from
   Collins' own page is refused, so a script cannot pair, nor another site do
   anything with your phone's pairing.
