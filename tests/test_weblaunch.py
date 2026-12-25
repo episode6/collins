@@ -19,7 +19,7 @@ from collins.api.protocol import ALREADY_RUNNING_MSGID
 from collins.models import CHATS_GROUP
 from collins.providers import ClaudeProvider
 from collins.remotelink import LinkCache
-from collins.service import startsession, weblaunch
+from collins.service import startsession, webdrafts, weblaunch
 from collins.service.core import HELD_BY_KEEPER_MSGID
 from collins.service.startsession import DEADLINE_MS, GIVE_UP_MS, SessionStarter
 from collins.service.storefeed import StoreFeed
@@ -259,7 +259,9 @@ def test_a_form_that_is_wrong_comes_back(rig, fields, said):
     assert form["effort"] == fields.get("effort", "")
     assert form["model"] in (fields.get("model", ""), "")
     assert form["boxes"] == {"sandboxed": False}  # as it was sent
-    assert rig.core.drafts() == []
+    # What was refused with no text, or too much of it, is on the page alone.
+    keeps = form["prompt"] == "my words"
+    assert [draft["text"] for draft in rig.core.drafts()] == (["my words"] if keeps else [])
 
 
 def test_a_level_nobody_can_say_a_model_does_not_take_is_taken(rig):
@@ -685,10 +687,15 @@ def test_a_chat_starts_in_a_folder_of_its_own(rig):
 
 
 @pytest.mark.parametrize("wrong", [{"prompt": ""}, {"effort": "medium"}, {"model": "x"}])
-def test_a_chat_that_is_refused_has_no_folder(rig, wrong):
-    assert rig.start(key=CHATS_GROUP, **wrong)[0] == "" and not chats.CHATS_DIR.exists()
+def test_a_chat_that_is_refused_has_the_folder_of_its_draft_at_most(rig, wrong):
+    assert rig.start(key=CHATS_GROUP, **wrong)[0] == ""
+    texts = [draft["text"] for draft in rig.core.drafts()]
+    assert texts == (["do it"] if "prompt" not in wrong else [])
     rig.core.cli = ""
-    assert rig.start(key=CHATS_GROUP)[0] == "" and not chats.CHATS_DIR.exists()
+    assert rig.start("other words", key=CHATS_GROUP)[0] == ""
+    folders = [str(chats.CHATS_DIR / name) for name in os.listdir(chats.CHATS_DIR)]
+    assert sorted(folders) == sorted(draft["cwd"] for draft in rig.core.drafts())
+    assert len(folders) == len(texts) + 1
 
 
 def test_a_chats_folder_goes_with_its_start_and_no_other_does(rig, monkeypatch):
@@ -701,11 +708,12 @@ def test_a_chats_folder_goes_with_its_start_and_no_other_does(rig, monkeypatch):
     monkeypatch.setattr(chats, "trust_chat_dir", raises)
     launch, form = rig.start("my words", key=CHATS_GROUP)
     assert launch == "" and form["prompt"] == "my words"
-    assert os.listdir(chats.CHATS_DIR) == ["chat-other"]
+    assert os.listdir(chats.CHATS_DIR) == ["chat-other"] and form["unsaved"] == (webdrafts.NOT_WRITTEN, {})
     monkeypatch.setattr(chats, "trust_chat_dir", lambda _cwd: None)
     monkeypatch.setattr(rig.core.starter, "start_unparented", lambda *_a, **_kw: "refused")
     assert rig.start("my words", key=CHATS_GROUP)[1]["notice"][0] == "refused"
-    assert os.listdir(chats.CHATS_DIR) == ["chat-other"]
+    [draft] = rig.core.drafts()  # which has one
+    assert set(os.listdir(chats.CHATS_DIR)) == {"chat-other", os.path.basename(draft["cwd"])}
     monkeypatch.setattr(chats, "create_chat_dir", lambda: raises(""))
     assert rig.start("my words", key=CHATS_GROUP)[1]["notice"][0] == weblaunch.NO_CHAT_DIR
 
@@ -917,3 +925,239 @@ def test_a_folder_in_a_worktree_trusts_its_repository(rig, home):
 def test_an_archived_project_is_not_added_out_of_sight(rig, home):
     rig.core.state.set_project_archived("thing", True)
     assert rig.launcher.add_project({"path": "~/dev/thing"}) == ("", (weblaunch.ARCHIVED, {}))
+
+
+@pytest.mark.parametrize("where", ["", ".config"])
+def test_a_form_trusts_nothing_that_holds_our_own_files(rig, home, where):
+    """A window's own project can be the home folder. A trust of it is one of
+    everything below it (`Add project` has the same rule)."""
+    cwd = home / where
+    cwd.mkdir(exist_ok=True)
+    (cwd / ".git").mkdir()
+    rig.core.store.add_project(str(cwd))
+    key = ("proj", cwd.name)
+    trusted = set(rig.trusted)
+    form = rig.launcher.form(key)
+    assert set(form["boxes"]) == {"sandboxed", "worktree"} and form["untrusted"] == weblaunch.TRUST_ELSEWHERE
+    launch, form = rig.start("my words", key, trust="1")
+    assert launch == "" and form["notice"] == (weblaunch.TRUST_ELSEWHERE, {})
+    assert form["prompt"] == "my words" and "trust" not in form["boxes"]
+    assert rig.trusted == trusted and rig.core.asked == []
+    rig.trusted.add(str(cwd))  # in a window, since
+    assert rig.launcher.form(key)["untrusted"] == "" and rig.start("my words", key)[0]
+
+
+# -- a draft in the form, and started (§3.8a) ---------------------------------------------------------------
+
+
+def drafted(rig, text="my words", key=ALPHA, **kw):
+    """A draft as a window writes it: its id."""
+    draft = newchat.new_draft_id()
+    fields = {"cwd": str(rig.work), "provider": "claude", "worktree": None, "layout": None, "created": 5.0}
+    rig.core.state.set_new_chat_draft(draft, newchat.draft_record(text=text, **{**fields, **kw}))
+    return draft
+
+
+def sent(form, **fields):
+    """The fields of a *form* that is posted as it is, with *fields* over it."""
+    ticked = {name: "1" for name, on in form["boxes"].items() if on}
+    touched = {f"{slot}_touched": "1" if on else "" for slot, on in form["touched"].items()}
+    names = ("prompt", "model", "effort", "draft", "base", "once")
+    kept = {name: form[name] for name in names}
+    return {**kept, "boxes": " ".join(form["boxes"]), **touched, **ticked, **fields}
+
+
+def test_a_draft_in_the_form(rig):
+    (rig.work / ".git").mkdir()
+    rig.core.state.set_project_worktree("alpha", True)
+    draft = drafted(rig, model="claude-opus-9", effort="max", sandbox=True)
+    form = rig.launcher.form(ALPHA, draft=draft)
+    assert (form["prompt"], form["model"], form["effort"]) == ("my words", "claude-opus-9", "max")
+    assert form["boxes"] == {"sandboxed": True, "worktree": True}
+    assert form["touched"] == {"sandbox": True, "worktree": False} and form["notice"] is None
+    assert (form["draft"], form["base"]) == (draft, newchat.draft_fingerprint(rig.core.drafts()[0]))
+    assert rig.launcher.form(ALPHA)["draft"] == rig.launcher.form(ALPHA)["base"] == ""
+    # As the window's screen shows it: a choice of its own, or the project's.
+    rig.core.state.set_project_worktree("alpha", False)
+    rig.core.state.set_project_sandbox("alpha", False)
+    assert rig.launcher.form(ALPHA, draft=draft)["boxes"] == {"sandboxed": True, "worktree": False}
+
+
+@pytest.mark.parametrize("key, draft", [(ALPHA, "draft-none"), (CHATS_GROUP, None), (ALPHA, "nonsense")])
+def test_a_draft_that_is_not_there(rig, key, draft):
+    form = rig.launcher.form(key, draft=draft or drafted(rig))
+    assert form["notice"] == (weblaunch.DRAFT_GONE, {})
+    assert (form["prompt"], form["draft"], form["base"]) == ("", "", "")
+
+
+def test_a_draft_is_its_own_folders(rig, tmp_path):
+    """Two projects can have one name, and a draft is of the one it was written in."""
+    other = tmp_path / "else" / "alpha"
+    (other / ".git").mkdir(parents=True)
+    draft = drafted(rig, cwd=str(other))
+    form = rig.launcher.form(ALPHA, draft=draft)
+    assert set(form["boxes"]) == {"sandboxed", "worktree", "trust"}
+    saved, _form = rig.launcher.save_form(ALPHA, sent(form, prompt="more words"))
+    assert saved.draft == draft and rig.core.drafts()[0]["cwd"] == str(other)
+    form = rig.launcher.form(ALPHA, draft=draft)
+    assert rig.launcher.start(ALPHA, "phone", sent(form, trust="1"))[0]
+    assert rig.core.asked[0]["cwd"] == str(other) and rig.trusted == {str(rig.work), str(other)}
+
+
+def test_a_started_draft_is_gone(rig):
+    draft = drafted(rig)
+    form = rig.launcher.form(ALPHA, draft=draft)
+    # With a change that was not saved: it is the form that is started.
+    launch, _form = rig.launcher.start(ALPHA, "phone", sent(form, prompt="my last words"))
+    assert launch and rig.core.drafts() == []
+    rig.core.last().box = True
+    rig.wait(2000)
+    assert rig.core.last().typed == ["my last words"]
+    # The same form again is that launch, whatever it says of a draft.
+    again = sent(form, prompt="my last words", draft="", base="other")
+    assert rig.launcher.start(ALPHA, "phone", again) == (launch, None) and len(rig.core.asked) == 1
+
+
+def test_a_started_draft_that_somebody_wrote_since_stays(rig):
+    draft = drafted(rig)
+    form = rig.launcher.form(ALPHA, draft=draft)
+    theirs = newchat.draft_record(str(rig.work), "claude", "theirs", None, None, 5.0)
+    rig.core.state.set_new_chat_draft(draft, theirs)
+    assert rig.launcher.start(ALPHA, "phone", sent(form))[0]
+    assert rig.core.drafts() == [theirs]
+
+
+def test_a_draft_that_was_started_elsewhere_starts_nothing(rig):
+    draft = drafted(rig)
+    form = rig.launcher.form(ALPHA, draft=draft)
+    rig.core.state.remove_new_chat_draft(draft)
+    launch, again = rig.launcher.start(ALPHA, "phone", sent(form))
+    assert launch == "" and again["notice"] == (weblaunch.NOT_ITS_DRAFT, {}) and rig.core.asked == []
+    assert again["prompt"] == "my words" and again["draft"] not in ("", draft) and again["unsaved"] is None
+    [kept] = rig.core.drafts()
+    assert kept["text"] == "my words" and kept["web"] is True
+    assert rig.launcher.start(ALPHA, "phone", sent(again))[0] and rig.core.drafts() == []
+
+
+@pytest.mark.parametrize("had", [False, True])
+@pytest.mark.parametrize(
+    "why, fields",
+    [
+        (weblaunch.NO_SUCH_EFFORT, {"effort": "extreme", "model": "claude-opus-9"}),
+        (weblaunch.NO_SUCH_MODEL, {"model": "claude-opus-7", "effort": "high"}),
+        (weblaunch.NOT_TRUSTED, {}),
+        (startsession.NO_CLI, {}),
+        (weblaunch.BROKEN, {}),
+    ],
+)
+def test_a_form_that_comes_back_is_saved(rig, monkeypatch, why, fields, had):
+    if why == weblaunch.NOT_TRUSTED:
+        rig.trusted.clear()
+    if why == startsession.NO_CLI:
+        rig.core.cli = ""
+    if why == weblaunch.BROKEN:
+        monkeypatch.setattr(rig.core, "_session_starter", lambda: 1 / 0)
+    draft = drafted(rig, "before") if had else ""
+    form = sent(rig.launcher.form(ALPHA, draft=draft), prompt="my <words>", sandbox_touched="1", **fields)
+    launch, again = rig.launcher.start(ALPHA, "phone", form)
+    assert launch == "" and again["notice"][0].startswith(why.partition("{")[0]) and again["unsaved"] is None
+    [kept] = rig.core.drafts()
+    assert kept["text"] == again["prompt"] == "my <words>"
+    assert kept["web"] is True and kept["sandbox"] is False
+    assert kept.get("model", "") == ("claude-opus-9" if why == weblaunch.NO_SUCH_EFFORT else "")
+    assert kept.get("effort", "") == ("high" if why == weblaunch.NO_SUCH_MODEL else "")
+    [(there, _record)] = rig.core.state.get_new_chat_drafts().items()
+    assert again["draft"] == there == (draft or there) and again["base"] == newchat.draft_fingerprint(kept)
+
+
+def test_a_form_that_comes_back_and_cannot_be_saved_says_so(rig, monkeypatch):
+    draft = drafted(rig, "before")
+    form = sent(rig.launcher.form(ALPHA, draft=draft), prompt="w" * (weblaunch.PROMPT_MAX + 1))
+    _launch, again = rig.launcher.start(ALPHA, "phone", form)
+    assert again["notice"][0] == again["unsaved"][0] == weblaunch.LONG_PROMPT
+    assert again["prompt"] == form["prompt"] and again["draft"] == draft
+    assert [kept["text"] for kept in rig.core.drafts()] == ["before"]
+    monkeypatch.setattr(rig.core.state, "save", lambda: 1 / 0)
+    _launch, again = rig.launcher.start(ALPHA, "phone", {**form, "prompt": "my words", "effort": "extreme"})
+    assert again["unsaved"] == (webdrafts.NOT_WRITTEN, {}) and again["prompt"] == "my words"
+    assert [kept["text"] for kept in rig.core.drafts()] == ["before"]
+
+
+@pytest.mark.parametrize("touched", [False, True])
+def test_a_box_is_a_choice_once_it_was_touched(rig, touched):
+    """With no script the form can only tell by a box that is not at its default."""
+    form = rig.launcher.form(ALPHA)
+    fields = sent(form, prompt="x", **({"sandbox_touched": "1"} if touched else {}))
+    rig.launcher.save_form(ALPHA, fields)
+    assert rig.core.drafts()[0].get("sandbox") is (False if touched else None)
+    rig.launcher.save_form(ALPHA, sent(form, prompt="y", sandboxed="1"))
+    assert rig.core.drafts()[1]["sandbox"] is True
+
+
+def test_a_save_of_the_script(rig):
+    body = {"text": "a\r\nb \ud800", "model": "claude-opus-9", "effort": "max", "worktree": None,
+            "sandbox": True, "draft": "", "base": "", "page": "ab", "seq": 1}  # fmt: skip
+    saved = rig.launcher.save(ALPHA, body, "phone")
+    [record] = rig.core.drafts()
+    assert record["text"] == "a\nb ?" and (record["model"], record["effort"]) == ("claude-opus-9", "max")
+    assert record["sandbox"] is True and "worktree" not in record and record["cwd"] == str(rig.work)
+    later = rig.launcher.save(ALPHA, {**body, "text": "c", "seq": 2}, "phone")
+    assert (later.draft, later.copied) == (saved.draft, "")
+    assert rig.launcher.save(ALPHA, {**body, "text": "b", "seq": 1}, "phone").stale
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"text": None}, {"text": 5}, {"model": ["x"]}, {"draft": "nonsense"}, {"draft": 3}, {"base": {}},
+        {"worktree": "yes"}, {"sandbox": 1}, {"seq": "1"}, {"seq": True}, {"seq": 1.5}, {"page": "x" * 300},
+        {"model": "claude-opus-7"}, {"effort": "extreme"}, {"model": "claude-haiku-9", "effort": "low"},
+        {"text": "w" * (weblaunch.PROMPT_MAX + 1)}, {"draft": "beta's"},
+    ],
+)  # fmt: skip
+def test_a_save_that_is_wrong_keeps_nothing(rig, wrong):
+    if wrong.get("draft") == "beta's":  # a draft of another project
+        wrong = {"draft": drafted(rig, "theirs", cwd="/w/beta")}
+    before = rig.core.drafts()
+    with pytest.raises(webdrafts.Unsaved) as refused:
+        rig.launcher.save(ALPHA, {"text": "x", "page": "ab", "seq": 1, **wrong}, "phone")
+    assert refused.value.status == 400 and rig.core.drafts() == before
+
+
+def test_white_space_around_a_text_does_not_count(rig):
+    text = " " * 100 + "w" * weblaunch.PROMPT_MAX
+    rig.launcher.save(ALPHA, {"text": text}, "phone")
+    assert rig.core.drafts()[0]["text"] == text
+
+
+def test_a_chats_draft_starts_in_its_own_folder(rig, monkeypatch):
+    trusted = []
+    monkeypatch.setattr(chats, "trust_chat_dir", trusted.append)
+    saved = rig.launcher.save(CHATS_GROUP, {"text": "hello", "page": "ab", "seq": 1}, "phone")
+    cwd = rig.core.drafts()[0]["cwd"]
+    os.rmdir(cwd)  # swept, as an empty one is
+    form = rig.launcher.form(CHATS_GROUP, draft=saved.draft)
+    assert form["prompt"] == "hello" and form["boxes"] == {}
+    assert rig.launcher.start(CHATS_GROUP, "phone", sent(form))[0]
+    assert rig.core.asked[0]["cwd"] == cwd and os.path.isdir(cwd) and trusted == [cwd, cwd]
+    assert rig.core.drafts() == []
+    # One a window made. The folder that all share is nobody's to start in.
+    shared = str(chats.fallback_chat_dir())
+    form = rig.launcher.form(CHATS_GROUP, draft=drafted(rig, "theirs", cwd=shared))
+    assert form["prompt"] == "theirs" and rig.launcher.start(CHATS_GROUP, "phone", sent(form))[0]
+    assert rig.core.asked[-1]["cwd"] not in (cwd, shared)
+
+
+@pytest.mark.parametrize("own, default", [(True, False), (False, True)])
+def test_a_drafts_choice_of_a_box_the_form_did_not_have_yet(rig, monkeypatch, own, default):
+    """The probe lands between the two, as in the window."""
+    rig.core.state.set_project_sandbox("alpha", default)
+    draft = drafted(rig, sandbox=own)
+    with monkeypatch.context() as patch:
+        patch.setattr(sandboxplan, "probe_reason", lambda: None)
+        form = rig.launcher.form(ALPHA, draft=draft)
+    assert "sandboxed" not in form["boxes"]
+    saved = rig.launcher.save(ALPHA, {"text": "x", "draft": draft, "base": form["base"]}, "phone")
+    assert rig.core.drafts()[0]["sandbox"] is own
+    assert rig.launcher.start(ALPHA, "phone", sent(form, prompt="x", base=saved.base))[0]
+    assert bool(rig.core.asked[0].get("sandbox")) is own

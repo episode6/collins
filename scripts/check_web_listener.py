@@ -490,8 +490,12 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
     status, _where, page, _form = send(here, f"{here}/new", prompt=prompt)
     check("nothing starts in a folder nobody trusts", status == 422 and "Trust this folder" in page, status)
     check("and the prompt is still in the form", "Build &lt;b&gt;it&lt;/b&gt;" in page and sent() == [])
+    # It is a draft by now, and that page is the form of it.
+    draft = re.search(r'name="draft" value="(draft-\w+)"', page)
+    drafts = service.link.call({"t": "state.get", "key": "new_chat_drafts"})["value"]
+    check("and kept", draft and list(drafts) == [draft[1]], (draft, drafts))
     wanted = {"model": "opus", "effort": "high", "trust": "1"}
-    status, launch, _page, form = send(here, f"{here}/new", prompt=prompt, **wanted)
+    status, launch, _page, form = send(f"{here}?draft={draft[1]}", f"{here}/new", prompt=prompt, **wanted)
     started = status == 303 and re.fullmatch(r"/launch/[0-9a-f]{16}", launch)
     check("trusted, it starts", started, (status, launch))
     status, page = get(launch)
@@ -512,6 +516,8 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
     cookies, phone.cookies = phone.cookies, {}
     check("nobody else's page", get(launch)[0] == 303)
     phone.cookies = cookies
+
+    check_draft(service, phone, get, send, until, here, work)
 
     status, launch, _page, _form = send("/chats", "/chats/new", prompt="Just asking")
     check("a chat starts", status == 303 and until(lambda: link in get(launch)[1]), (status, get(launch)[1]))
@@ -559,6 +565,51 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
     check("it is sandboxed still, in the same box", boxes.get(ids[0]) == box, boxes)
     phone.post("/logout", {"csrf": form["csrf"]}, page="/")
     time.sleep(1)  # the rate
+
+
+def check_draft(service: Service, phone: web_client.Phone, get, send, until, here: str, work: str) -> None:
+    """One is saved as the page's script does, opened, and started."""
+    prompt = "Write <b>it</b> down\n\u201cfirst\u201d"
+    SECRETS.append("Write <b>it</b> down")
+    _status, html = get(here)
+    hidden = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', html))
+    page = hidden["once"]
+
+    def save(**said):
+        body = {"project": "work shop", "draft": "", "base": "", "page": page, "text": prompt, **said}
+        headers = {"Content-Type": "application/json", "X-Collins-CSRF": hidden["csrf"]}
+        time.sleep(0.06)
+        status, _headers, answer = phone.request(
+            "POST", "/drafts/save", json.dumps(body).encode(), headers=headers, page=here, fetch=True
+        )
+        return status, json.loads(answer or b"{}")
+
+    def on_disk():
+        with open(f"{os.environ['XDG_CONFIG_HOME']}/collins/state.json", encoding="utf-8") as fh:
+            return json.load(fh).get("new_chat_drafts") or {}
+
+    status, first = save(text="Write", seq=1)
+    status, said = save(seq=2, sandbox=False)  # whose page has not heard of the first
+    check("a script saves a draft", status == 200 and said.get("draft") == first.get("draft"), (status, said))
+    drafts = on_disk()
+    record = drafts.get(said["draft"]) or {}
+    shape = {"cwd": work, "provider": "claude", "text": prompt, "sandbox": False, "web": True}
+    kept = {name: value for name, value in record.items() if name != "created"}
+    check("it is on disk, as a window writes one", len(drafts) == 1 and kept == shape, drafts)
+    status, headers, _body = phone.request(
+        "POST", "/drafts/save", b"{}", headers={"Content-Type": "application/json", "X-Collins-CSRF": "x"},
+        page=here, fetch=True,
+    )  # fmt: skip
+    check("not for a page that is not this device's", status == 403 and on_disk() == drafts, status)
+    opened = f"{here}?draft={said['draft']}"
+    page = get(here)[1]
+    check("the project lists it", opened in page and "Write &lt;b&gt;it&lt;/b&gt; down" in page, page)
+    page = get(opened)[1]
+    check("it opens in the form", "\u201cfirst\u201d</textarea>" in page and said["base"] in page)
+    status, launch, _page, _form = send(opened, f"{here}/new", prompt=prompt.replace("\n", "\r\n"))
+    check("it is started", status == 303 and launch.startswith("/launch/"), (status, launch))
+    check("and is gone", on_disk() == {}, on_disk())
+    check("into a session", until(lambda: "claude.ai/code/" in get(launch)[1]), get(launch)[1])
 
 
 def web_pair(**extra: str) -> subprocess.CompletedProcess:

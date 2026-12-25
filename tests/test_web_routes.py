@@ -21,8 +21,8 @@ from test_weblaunch import LaunchCore
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from collins import chats, i18n, remotelink, trust, webauth, webcert, webpages  # noqa: E402
-from collins.service import web, weblists  # noqa: E402
+from collins import chats, i18n, newchat, remotelink, trust, webauth, webcert, webpages  # noqa: E402
+from collins.service import web, webdrafts, weblists  # noqa: E402
 
 # What a browser sends is said once, for these and for the checks.
 _SPEC = importlib.util.spec_from_file_location(
@@ -532,7 +532,7 @@ def test_every_route_asks_for_what_it_should(make):
         if "POST" in methods:
             for form in ({}, {"csrf": ""}, {"csrf": "0" * 32}, {"csrf": "é"}):
                 msg = ask(front, path, form=form, Cookie=cookie)
-                assert msg.status == 403 and "out of date" in msg.text
+                assert msg.status == 403 and ("out of date" in msg.text or path == "/drafts/save")
 
 
 # -- the lists (§3.6) ---------------------------------------------------------------------------
@@ -716,6 +716,199 @@ def test_a_prompt_that_is_refused_is_on_the_page_that_says_so(lists, tmp_path):
     msg = lists.post("/p/gone/new", prompt="my <words>")
     assert msg.status == 404 and "my &lt;words&gt;" in msg.text
     assert lists.core.asked == []
+
+
+# -- drafts (§3.8a) -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def alpha(lists, tmp_path):
+    """A project of `lists`, its address, and `save(**fields)`: a save as the
+    script of its page sends it, and `drafts()`: what is kept."""
+    work = tmp_path / "alpha"
+    work.mkdir()
+    lists.stage(("first", str(work)))
+
+    def save(headers=None, body=None, seq=1, **fields):
+        said = {"project": "alpha", "draft": "", "base": "", "page": "ab", "seq": seq, "text": "", **fields}
+        sent = json.dumps(said).encode() if body is None else body
+        browser = web_client.browser_headers("POST", HOST, page="/p/alpha", fetch=True)
+        ours = {"Content-Type": "application/json", "X-Collins-CSRF": csrf(lists.cookie)}
+        asked = {**browser, **ours, **(headers or {})}
+        return lists.get(
+            "/drafts/save", form=sent, browser=False, **{k.replace("-", "_"): v for k, v in asked.items()}
+        )
+
+    lists.save, lists.work = save, str(work)
+    lists.drafts = lists.core.state.get_new_chat_drafts
+    return lists
+
+
+def test_a_script_saves_a_draft(alpha):
+    msg = alpha.save(text="Fix the <parser>\nand more", sandbox=True)
+    assert msg.status == 200 and msg.response.get_one("Content-Type") == "application/json"
+    assert msg.response.get_one("Cache-Control") == "no-store"
+    said = json.loads(msg.text)
+    [(draft, record)] = alpha.drafts().items()
+    assert said == {"draft": draft, "base": newchat.draft_fingerprint(record)}
+    assert (record["cwd"], record["text"]) == (alpha.work, "Fix the <parser>\nand more")
+    page = alpha.get("/p/alpha")
+    assert f'href="/p/alpha?draft={draft}"' in page.text and "Fix the &lt;parser&gt;</span>" in page.text
+    assert f'name="draft" value="{draft}"' not in page.text
+    page = alpha.get(f"/p/alpha?draft={draft}")
+    assert f'name="draft" value="{draft}"' in page.text and "and more</textarea>" in page.text
+    assert f'name="base" value="{said["base"]}"' in page.text
+    assert "connect-src 'self'" in page.response.get_one("Content-Security-Policy")
+    assert "That draft is gone" in alpha.get("/p/alpha?draft=draft-none").text
+    # Written elsewhere since, it says where the text went.
+    theirs = newchat.draft_record(alpha.work, "claude", "theirs", None, None, 1.0)
+    alpha.core.state.set_new_chat_draft(draft, theirs)
+    said = json.loads(alpha.save(text="mine", seq=2).text)
+    assert said["copied"] == "changed" and said["draft"] != draft and len(alpha.drafts()) == 2
+    assert json.loads(alpha.save(text="", seq=3).text) == {"draft": "", "removed": True}
+    assert json.loads(alpha.save(text="late", seq=2).text)["stale"] is True and len(alpha.drafts()) == 1
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": None},
+        {"Origin": "null"},
+        {"Origin": "https://evil.example"},
+        {"Sec-Fetch-Site": "cross-site"},
+    ],
+)
+def test_a_save_is_from_a_page_of_ours(alpha, headers):
+    msg = alpha.save(headers, text="x")
+    assert msg.early == 403 and msg.body is None
+    draft = {"csrf": csrf(alpha.cookie), "project": "alpha", "prompt": "x", "base": ""}
+    changed = {name.replace("-", "_"): value for name, value in headers.items()}
+    for path in ("/drafts/save-form", "/drafts/draft-1/delete"):
+        assert alpha.get(path, form=draft, **changed).early == 403
+    assert alpha.drafts() == {}
+
+
+@pytest.mark.parametrize(
+    "status, wrong",
+    [
+        (403, {"headers": {"X-Collins-CSRF": None}}),
+        (403, {"headers": {"X-Collins-CSRF": "0" * 32}}),
+        (400, {"headers": {"Content-Type": "text/plain"}}),
+        (400, {"headers": {"Content-Type": web.FORM}}),
+        (400, {"headers": {"Content-Type": None}}),
+        (400, {"body": b"{"}),
+        (400, {"body": b"\xff"}),
+        (400, {"body": b"[" * 100_000}),
+        (400, {"body": b"[]"}),
+        (400, {"project": "nope"}),
+        (400, {"project": 5}),
+        (400, {"project": None}),
+        (400, {"draft": "x"}),
+        (400, {"effort": "extreme"}),
+        (400, {"text": "w" * 40_000}),
+    ],
+)
+def test_a_save_that_is_not_taken_says_so_in_json(alpha, status, wrong):
+    msg = alpha.save(**{"text": "x", **wrong})
+    assert msg.status == status and msg.response.get_one("Content-Type") == "application/json"
+    assert (json.loads(msg.text) == {}) is (status == 403) and alpha.drafts() == {}
+    if "text" in wrong:
+        assert "40000 characters" in json.loads(msg.text)["error"]
+
+
+def test_a_browser_that_is_paired_no_more_saves_nothing(alpha):
+    alpha.front.devices.revoke(alpha.front.status()["devices"][0]["id"])
+    msg = alpha.save(text="x")
+    assert (msg.status, msg.response.get_one("Location")) == (303, "/pair") and alpha.drafts() == {}
+
+
+def test_saves_that_come_too_often_or_are_too_many_or_break(alpha, monkeypatch):
+    monkeypatch.setattr(webdrafts, "GROUP_DRAFTS_MAX", 0)
+    msg = alpha.save(text="x")
+    assert msg.status == 409 and json.loads(msg.text) == {
+        "limit": True, "error": "Too many drafts: delete some first",
+    }  # fmt: skip
+    monkeypatch.undo()
+    monkeypatch.setattr(alpha.core.state, "save", lambda: 1 / 0)
+    msg = alpha.save(text="x")
+    assert msg.status == 500 and "write it down" in json.loads(msg.text)["error"]
+    monkeypatch.setattr(alpha.front.launcher, "save", lambda *_a: 1 / 0)
+    assert alpha.save(text="x").status == 500
+    monkeypatch.setattr(alpha.front.launcher.drafts, "may_save", lambda _device: False)
+    msg = alpha.save(text="x")
+    assert msg.status == 429 and "Too many requests" in json.loads(msg.text)["error"]
+    msg = alpha.post("/drafts/save-form", project="alpha", prompt="my <words>")
+    assert msg.status == 429 and "my &lt;words&gt;</textarea>" in msg.text
+    assert "Not saved: Too many" in msg.text
+
+
+def test_a_draft_with_no_script(alpha):
+    to = location(alpha.post("/drafts/save-form", project="alpha", prompt="my\r\nwords"))
+    [(draft, record)] = alpha.drafts().items()
+    assert to == f"/p/alpha?draft={draft}&kept=saved" and record["text"] == "my\nwords"
+    page = alpha.get(to)
+    assert "my\nwords</textarea>" in page.text and re.search(r'id="saved"[^>]*>Saved</p>', page.text)
+    said = {"project": "alpha", "draft": draft, "base": newchat.draft_fingerprint(record)}
+    theirs = newchat.draft_record(alpha.work, "claude", "theirs", None, None, 1.0)
+    alpha.core.state.set_new_chat_draft(draft, theirs)
+    to = location(alpha.post("/drafts/save-form", **said, prompt="mine"))
+    assert to.endswith("&kept=changed") and draft not in to
+    assert re.search(r'id="told"[^>]*>This draft was changed somewhere else', alpha.get(to).text)
+    msg = alpha.post("/drafts/save-form", project="alpha", prompt="w" * 40_000)
+    assert msg.status == 422 and "w" * 40_000 in msg.text and "Not saved: " in msg.text
+    # A project that has left the list meanwhile.
+    msg = alpha.post("/drafts/save-form", project="gone", prompt="my <words>")
+    assert msg.status == 404 and "my &lt;words&gt;" in msg.text and len(alpha.drafts()) == 2
+    # Emptied, it is the plain form again.
+    said = {"project": "alpha", "draft": draft, "base": newchat.draft_fingerprint(theirs)}
+    assert location(alpha.post("/drafts/save-form", **said, prompt="")) == "/p/alpha"
+    assert draft not in alpha.drafts()
+
+
+def test_a_draft_is_deleted(alpha):
+    said = json.loads(alpha.save(text="Fix it").text)
+    here = f"/drafts/{said['draft']}/delete"
+    page = alpha.get(f"{here}?project=alpha")
+    assert page.status == 200 and "<blockquote>Fix it</blockquote>" in page.text
+    alpha.save(text="Fix that", seq=2)
+    msg = alpha.post(here, project="alpha", base=said["base"])
+    assert msg.status == 409 and "Fix that</blockquote>" in msg.text and "changed since" in msg.text
+    assert len(alpha.drafts()) == 1
+    base = re.search(r'name="base" value="(\w+)"', msg.text)[1]
+    assert location(alpha.post(here, project="alpha", base=base)) == "/p/alpha" and alpha.drafts() == {}
+    # Gone, it is the project's page again; or home, for a project that is gone too.
+    assert location(alpha.get(f"{here}?project=alpha")) == "/p/alpha"
+    assert location(alpha.post(here, chats="1", base=base)) == "/chats"
+    assert location(alpha.get(here)) == "/" == location(alpha.get(f"{here}?project=nope"))
+
+
+def test_a_delete_that_cannot_be_written_deletes_nothing(alpha, monkeypatch):
+    said = json.loads(alpha.save(text="Fix it").text)
+    monkeypatch.setattr(alpha.core.state, "save", lambda: 1 / 0)
+    assert alpha.post(f"/drafts/{said['draft']}/delete", base=said["base"]).status == 500
+    assert len(alpha.drafts()) == 1
+
+
+def test_a_draft_is_started(alpha):
+    said = json.loads(alpha.save(text="Fix it").text)
+    fields = {"prompt": "Fix it", "draft": said["draft"], "base": said["base"], "boxes": ""}
+    msg = alpha.post("/p/alpha/new", **{**fields, "effort": "extreme"})
+    assert msg.status == 422 and f'name="draft" value="{said["draft"]}"' in msg.text
+    base = re.search(r'name="base" value="(\w+)"', msg.text)[1]
+    location(alpha.post("/p/alpha/new", **{**fields, "base": base}))
+    assert alpha.drafts() == {} and len(alpha.core.asked) == 1
+    # Another page of it, which does not know.
+    msg = alpha.post("/p/alpha/new", **{**fields, "once": "cd"})
+    assert msg.status == 422 and "started or deleted somewhere else" in msg.text
+    assert [record["text"] for record in alpha.drafts().values()] == ["Fix it"] and len(alpha.core.asked) == 1
+
+
+def test_a_chats_draft_is_with_the_chats(alpha):
+    said = json.loads(alpha.save(project=None, chats=True, text="hello").text)
+    assert f"/chats?draft={said['draft']}" in alpha.get("/chats").text
+    assert said["draft"] not in alpha.get("/p/alpha").text
+    assert "hello</textarea>" in alpha.get(f"/chats?draft={said['draft']}").text
+    assert "That draft is gone" in alpha.get(f"/p/alpha?draft={said['draft']}").text
 
 
 def test_a_chat_is_started(lists):

@@ -625,18 +625,25 @@ BUCKETS_MAX = 256
 
 
 class TokenBucket:
-    """*rate* requests a second, and as many at once after a quiet second."""
+    """*rate* requests a second, and *burst* at once after a quiet while (as many
+    as *rate*, unless told)."""
 
-    def __init__(self, rate: float = REQUESTS_PER_S, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        rate: float = REQUESTS_PER_S,
+        clock: Callable[[], float] = time.monotonic,
+        burst: float | None = None,
+    ) -> None:
         self._rate = rate
         self._clock = clock
-        self._left = float(rate)
+        self._burst = float(rate if burst is None else burst)
+        self._left = self._burst
         self._at = clock()
 
     def take(self) -> bool:
         """Whether one more request may be answered now."""
         now = self._clock()
-        self._left = min(float(self._rate), self._left + max(0.0, now - self._at) * self._rate)
+        self._left = min(self._burst, self._left + max(0.0, now - self._at) * self._rate)
         self._at = now
         if self._left < 1:
             return False

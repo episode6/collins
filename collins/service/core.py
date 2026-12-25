@@ -205,6 +205,7 @@ from . import sandbox as sandbox_mod
 from . import startsession as startsession_mod
 from . import tools as tools_mod
 from . import web as web_mod
+from . import webdrafts as webdrafts_mod
 from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID
 
 # The refusal a client translates (§3.14) when it names a transcript the
@@ -2276,6 +2277,7 @@ class ServiceCore:
             )
         state = self.state
         before = state.export_key(name)
+        kept: list[tuple[str, dict, str]] = []
         if entry is None:
             if name == "settings":
                 return protocol.refuse(
@@ -2286,6 +2288,8 @@ class ServiceCore:
                 return protocol.refuse(
                     message.id, protocol.ERROR_REFUSED, "{key} does not take that value", {"key": name}
                 )
+            if name == "new_chat_drafts":
+                value, kept = self._unseen_drafts(None, value)
             state.import_key(name, value)
         else:
             if key.form != MAP:
@@ -2299,6 +2303,8 @@ class ServiceCore:
                     "{setting} is a setting of this device, not of the service",
                     {"setting": entry},
                 )
+            if name == "new_chat_drafts":
+                value, kept = self._unseen_drafts(entry, value)
             if not state.import_entry(name, entry, value):
                 if name == "settings":
                     return protocol.refuse(
@@ -2310,8 +2316,12 @@ class ServiceCore:
                 return protocol.refuse(
                     message.id, protocol.ERROR_REFUSED, "{key} does not take that value", {"key": name}
                 )
+        for draft_id, record, _msgid in kept:
+            state.new_chat_drafts[draft_id] = record
         if state.export_key(name) != before:
-            state.save()
+            state.save()  # the write and what was kept of the drafts, in one
+            for _draft_id, _record, msgid in kept:
+                self._tell_of_draft(msgid)
             if name == "settings":
                 # A client's answer to "where is claude" (the welcome, or
                 # Preferences) goes on this PATH at once: the next spawn,
@@ -2330,6 +2340,21 @@ class ServiceCore:
                     # serves it commands, which this switch decides.
                     self._reach_tell("exec_switched")
         return protocol.reply(message.id)
+
+    def _unseen_drafts(self, entry: str | None, value) -> tuple[object, list[tuple[str, dict, str]]]:
+        """`webdrafts.before_client_write`, which can be the end of no client's
+        write: one it fails on goes on as it came."""
+        try:
+            return webdrafts_mod.before_client_write(self.state.new_chat_drafts, entry, value)
+        except Exception:
+            log.exception("a client's write of a draft: what it replaces could not be looked at")
+            return value, []
+
+    def _tell_of_draft(self, msgid: str) -> None:
+        try:
+            self._web_notify(msgid, {})
+        except Exception:
+            log.exception("a kept draft could not be told of")
 
     def _req_store_lookup(self, message: protocol.Message, client: Client) -> dict:
         record = self.feed.send_one(client, message.get("session"))

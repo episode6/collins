@@ -3933,7 +3933,7 @@ What `state.get` and `state.set` may name. A `map` is a JSON object whose entrie
 | `session_prs` | map | yes | Session id to its pull request records. |
 | `session_attachments` | map | yes | Session id to its attachment records. |
 | `session_drafts` | map | yes | Session id to its unsent prompt. |
-| `new_chat_drafts` | map | yes | Draft id to a new chat not started yet. |
+| `new_chat_drafts` | map | yes | Draft id to a new chat not started yet. A record's `web: true` marks text written from the web interface that no client has shown. |
 | `process_baselines` | map | yes | Session id to the processes that don't count as it being busy. |
 | `session_forwards` | map | yes | A session id to the id it continued under. |
 | `pending_detaches` | map | yes | Session id to a background handoff still to be replayed. |

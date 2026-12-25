@@ -1,5 +1,9 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 
+import hashlib
+
+import pytest
+
 from collins import newchat
 
 
@@ -169,3 +173,46 @@ def test_valid_draft_repairs_the_effort_slot():
     assert "effort" not in newchat.valid_draft({"cwd": "/p", "effort": 3})
     assert "effort" not in newchat.valid_draft({"cwd": "/p", "effort": "  "})
     assert newchat.valid_draft({"cwd": "/p", "effort": " low "})["effort"] == "low"
+
+
+# -- a draft that is written from two sides (the web's, and a window's) ----------------------------
+
+
+@pytest.mark.parametrize("mark, kept", [(True, True), (False, False), (1, False), ("yes", False)])
+def test_the_webs_mark_is_true_or_nothing(mark, kept):
+    record = newchat.draft_record("/p", "claude", "hi", None, None, 1.0)
+    assert "web" not in record
+    clean = newchat.valid_draft({**record, "web": mark})
+    assert clean == ({**record, "web": True} if kept else record)
+    assert newchat.seen_draft(clean) == record
+
+
+def test_what_a_person_edits_of_a_draft():
+    bare = {"cwd": "/p"}
+    assert newchat.draft_content(bare) == ["", "", "", None, None]
+    record = newchat.draft_record("/p", "claude", "é", True, None, 1.0, "m", "high", sandbox=False)
+    assert newchat.draft_content(record) == ["é", "m", "high", True, False]
+    base = newchat.draft_fingerprint(record)
+    assert base == hashlib.sha256(b'["\\u00e9","m","high",true,false]').hexdigest()
+    beside = {"created": 9.0, "cwd": "/q", "provider": "other", "layout": {"mode": "right"}, "web": True}
+    assert newchat.draft_fingerprint({**record, **beside}) == base
+    others = {"text": "e", "model": "", "effort": "low", "worktree": None, "sandbox": True}
+    for slot, value in others.items():
+        assert newchat.draft_fingerprint({**record, slot: value}) != base, slot
+
+
+def test_a_screen_with_nothing_new_is_stale_when_the_draft_moved():
+    def of(text):
+        return newchat.draft_record("/p", "claude", text, None, None, 1.0)
+
+    shown, typed = newchat.draft_content(of("shown")), newchat.draft_content(of("typed"))
+    for now, stated, existing, stale in (
+        (shown, shown, of("shown"), False),  # nobody else wrote
+        (shown, shown, of("theirs"), True),
+        (shown, shown, None, True),  # started, or deleted, elsewhere
+        (typed, shown, of("theirs"), False),  # the person typed since
+        (typed, shown, None, False),
+        (shown, None, of("theirs"), False),  # it never said what it shows
+        (shown, None, None, False),
+    ):
+        assert newchat.screen_is_stale(now, stated, existing) is stale, (now, stated, existing)

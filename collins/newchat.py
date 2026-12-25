@@ -21,10 +21,20 @@ can reach them.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 
 DRAFT_PREFIX = "draft-"
+
+# A record's mark, True or not there: its text was last written from the web
+# interface, and no window has shown it on a screen since. Set by the web's own
+# saves (service/webdrafts.py) and taken off every record a client writes, so a
+# window that shows a draft clears it by writing the record back
+# (`seen_draft`), and the service knows what it may drop with no copy made
+# (`webdrafts.before_client_write`).
+WEB_MARK = "web"
 
 # How much of a draft's first line a sidebar row shows. Rows ellipsize on
 # their own; this is the cap on what is handed to them, so a pasted wall of
@@ -133,7 +143,47 @@ def valid_draft(record: object) -> dict | None:
     layout = record.get("layout")
     if isinstance(layout, dict) and layout:
         clean["layout"] = layout
+    if record.get(WEB_MARK) is True:
+        clean[WEB_MARK] = True
     return clean
+
+
+def seen_draft(record: dict) -> dict:
+    """*record* without the web's mark."""
+    return {key: value for key, value in record.items() if key != WEB_MARK}
+
+
+def draft_content(record: object) -> list:
+    """What a person edits of a draft: its text, model, effort, worktree and
+    sandbox. Not in it: when it was made, its folder, the dock beside it and
+    the web's mark, so a window that shows a draft, or moves a panel, has not
+    changed it."""
+    clean = valid_draft(record) or {}
+    return [
+        clean.get("text", ""),
+        clean.get("model", ""),
+        clean.get("effort", ""),
+        clean.get("worktree"),
+        clean.get("sandbox"),
+    ]
+
+
+def draft_fingerprint(record: object) -> str:
+    """`draft_content` as a page of the web can hand it back: what it last saw
+    of a draft, or wrote."""
+    return hashlib.sha256(json.dumps(draft_content(record), separators=(",", ":")).encode()).hexdigest()
+
+
+def screen_is_stale(now: list, stated: list | None, existing: object) -> bool:
+    """Whether a window's screen has nothing of its own to write: what is on it
+    (*now*, a `draft_content`) is what it last *stated*, by restoring a record
+    or writing one, and the draft has other content by now (*existing*, None for
+    one that is gone). Somebody else wrote it since, or started it, and the
+    screen would put an older text over theirs. One that never stated anything
+    (None) is always written."""
+    if stated is None or now != stated:
+        return False
+    return existing is None or draft_content(existing) != stated
 
 
 def draft_label(text: str, fallback: str) -> str:

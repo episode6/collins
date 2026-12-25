@@ -9,9 +9,11 @@ checked of what comes back, and what became of each start.
 function that screen asks, for the same state, and no rule is written again here.
 
 **A prompt is typed, or it is a draft, or it is still in the form.** A form that
-is refused comes back with its text. Once `SessionStarter.start_unparented` has
-taken it, the starter keeps what it cannot type as a draft of the project. A
-draft that could not be written is on the launch's page, to copy.
+is refused comes back with its text, which is a draft by then too
+(`Launcher._comes_back`; `webdrafts` has the rules). Once
+`SessionStarter.start_unparented` has taken it, the draft it came from goes, if it
+is still what the page saw, and the starter keeps what it cannot type as a new one.
+A draft that could not be written is on the launch's page, to copy.
 
 **A session that was to be sandboxed is, or it does not run.** One that asked for
 a box and got none is ended before anything is typed into it, whether it was
@@ -38,7 +40,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .. import chats, claudemodels, mcptools, newchat, providers, sandboxplan, trust, uploads
@@ -47,17 +49,18 @@ from ..i18n import N_
 from ..models import CHATS_GROUP
 from ..remotelink import LinkCache
 from ..sessions import project_name_for_cwd
-from . import files, ptyserver, startsession
+from . import files, ptyserver, startsession, webdrafts
 
 log = logging.getLogger(__name__)
 
 PROMPT_MAX = 32_768
+WORD_MAX = 256  # characters in any other text of a save
 LAUNCHES_MAX = 50
 LAUNCH_LIFE_S = 30 * 60
 MODELS_AGAIN_S = 300  # a catalog that could not be had is asked for again; longer than one try takes
 SLOW_S = 60  # how long a launch's page looks again by itself
 
-NO_FOLDER = N_("This project has no folder recorded")
+NO_FOLDER = webdrafts.NO_FOLDER
 NO_PROMPT = N_("Write a prompt first")
 LONG_PROMPT = N_("The prompt has {count} characters, more than the {most} it may have")
 NO_SUCH_MODEL = N_("Choose a model from the list")
@@ -65,6 +68,16 @@ NO_SUCH_EFFORT = N_("Choose an effort level from the list")
 NOT_ITS_EFFORT = N_("{model} doesn't take {level} effort")
 NO_EFFORT = N_("This model has no effort setting")
 NOT_TRUSTED = N_("This folder isn't trusted yet")
+TRUST_ELSEWHERE = N_(
+    "This folder isn't trusted yet. It holds Claude Code's or Collins' own files, so it can't be trusted "
+    "from here: trust it in a Collins window, or start Claude Code in it once."
+)
+DRAFT_GONE = N_("That draft is gone: it was started or deleted.")
+NOT_ITS_DRAFT = N_(
+    "This draft was started or deleted somewhere else. Your text is kept here: press Start to start it."
+)
+UNREADABLE = N_("Collins could not read what was sent.")
+TOO_OFTEN = N_("Too many requests. Wait a moment, then try again.")
 NO_CHAT_DIR = N_("Could not create chat directory")
 BROKEN = N_("Collins could not start it. Its log says why.")
 ENDED = N_("The session ended before it could start.")
@@ -89,6 +102,9 @@ ARCHIVED = N_("That project is archived. Unarchive it in a Collins window first.
 
 # A text for the person: a msgid, and its args.
 Notice = tuple[str, dict]
+
+# The boxes a draft keeps a choice of, by their names in the form.
+CHOICES = {"sandboxed": "sandbox", "worktree": "worktree"}
 
 
 @dataclass(eq=False)
@@ -149,17 +165,25 @@ class Launcher:
         self._run = run
         self._models_asked: float | None = None
         self._launches: dict[str, Launch] = {}
+        # What was written on a phone and not started yet.
+        self.drafts = webdrafts.Desk(core.state, self._folder, clock) if core is not None else None
 
     # -- the form ----------------------------------------------------------------------
 
-    def _cwd(self, key: tuple[str, str]) -> str:
-        """Where a session of the group *key* starts, "" for nowhere known. A
-        chat's folder is made when it starts, so its defaults are read as the
-        chats' own directory has them, which is none."""
-        if key == CHATS_GROUP:
-            return str(chats.CHATS_DIR)
+    def _folder(self, key: tuple[str, str]) -> str:
+        """A project's folder, "" for none known."""
         cwd = self._core.store.project_cwd(key[1])
         return cwd or self._core.state.get_virtual_projects().get(key[1]) or ""
+
+    def _cwd(self, key: tuple[str, str], record: dict | None = None) -> str:
+        """Where a session of the group *key* starts, "" for nowhere known: in
+        the folder of its draft, if it is started from one, since two projects
+        can have one name. A chat's folder is made when it starts, or its draft
+        is, so its defaults are read as the chats' own directory has them, which
+        is none."""
+        if record is not None:
+            return record["cwd"]
+        return str(chats.CHATS_DIR) if key == CHATS_GROUP else self._folder(key)
 
     def _boxes(self, key: tuple[str, str], cwd: str) -> dict[str, bool]:
         """The boxes the form has, each with its default."""
@@ -170,27 +194,50 @@ class Launcher:
             boxes["sandboxed"] = newchat.effective_sandbox(None, state.sandbox_for_project(key[1]), True)
         if os.path.exists(os.path.join(cwd, ".git")):
             boxes["worktree"] = newchat.effective_worktree(None, state.worktree_for_project(key[1]), True)
-        if not (chats.is_chat_cwd(cwd) or trust.is_trusted(trust.trust_root(cwd))):
+        if not self._trusted(key, cwd) and self._may_trust(cwd):
             boxes["trust"] = False
         return boxes
+
+    @staticmethod
+    def _trusted(key: tuple[str, str], cwd: str) -> bool:
+        """Whether nobody has to be asked about the folder."""
+        if key == CHATS_GROUP or not cwd or chats.is_chat_cwd(cwd):
+            return True
+        return trust.is_trusted(trust.trust_root(cwd))
+
+    def _may_trust(self, cwd: str) -> bool:
+        """Whether a phone may: not with a tree of ours in it, above it or below
+        it, as for Add project."""
+        return not _touches(os.path.realpath(trust.trust_root(cwd)), own_trees(self._core.app_id))
 
     def form(
         self,
         key: tuple[str, str],
         fields: dict[str, str] | None = None,
         notice: Notice | None = None,
+        draft: str = "",
+        unsaved: Notice | None = None,
     ) -> dict | None:
         """The form of a group's page, as `webpages` takes it: its own defaults,
-        or what is in *fields*, which came back with *notice* to say. None for a
-        group nothing starts in."""
+        what the draft *draft* holds, or what is in *fields*, which came back
+        with *notice* to say and is kept in *draft*, or is not and *unsaved* says
+        why. None for a group nothing starts in."""
         if key != CHATS_GROUP and key[0] != "proj":
             return None
         self._look_for_models()
-        cwd = self._cwd(key)
+        record = self.drafts.get(draft, key)
+        if draft and record is None and fields is None:
+            notice = DRAFT_GONE, {}
+        cwd = self._cwd(key, record)
         catalog = _catalog()
         settings = claudemodels.cli_settings(cwd or None)  # read once for them all
         own = claudemodels.cli_default_model(cwd or None, settings)
-        kept, boxes = fields or {}, self._boxes(key, cwd)
+        kept, boxes = fields, self._boxes(key, cwd)
+        if kept is None:
+            kept = self._fields_of(record, boxes) if record is not None else {}
+        untrusted = ""
+        if not self._trusted(key, cwd):
+            untrusted = NOT_TRUSTED if "trust" in boxes else TRUST_ELSEWHERE
         listed = {model.id for model in catalog}
         picked = kept.get("model", "")
         return {
@@ -218,8 +265,32 @@ class Launcher:
             "model": picked if picked in listed else "",
             "effort": kept.get("effort", ""),
             "boxes": _ticked(kept, boxes),
+            "touched": {slot: _choice(kept, boxes, name) is not None for name, slot in CHOICES.items()},
+            "untrusted": untrusted,
+            "draft": draft if record is not None else "",
+            "base": newchat.draft_fingerprint(record) if record is not None else "",
+            "unsaved": unsaved,
             "once": secrets.token_hex(8),
         }
+
+    @staticmethod
+    def _fields_of(record: dict, boxes: dict[str, bool]) -> dict[str, str]:
+        """The form that a draft would have been sent as: a choice it holds, and
+        the default where it holds none."""
+        fields = {
+            "prompt": record["text"],
+            "model": record.get("model", ""),
+            "effort": record.get("effort", ""),
+            "boxes": " ".join(boxes),
+        }
+        for name, default in boxes.items():
+            slot = CHOICES.get(name)
+            if slot is not None and slot in record:
+                fields[f"{slot}_touched"] = "1"
+                default = record[slot]
+            if default:
+                fields[name] = "1"
+        return fields
 
     def _look_for_models(self) -> None:
         """Have a catalog that is missing or stale asked for, on a thread and
@@ -238,13 +309,18 @@ class Launcher:
     def start(self, key: tuple[str, str], device: str, fields: dict[str, str]) -> tuple[str, dict | None]:
         """Start what the posted form *fields* asks for in the group *key*: the
         launch's id, or "" and the form to show again."""
-        fields = {name: text for name, text in fields.items() if name != "csrf"}
+        draft, base = fields.get("draft", ""), fields.get("base", "")
+        fields = {name: text for name, text in fields.items() if name not in ("csrf", "draft", "base")}
         already = self._already(device, key, fields)
         if already:
             return already, None
         before = set(self._launches)
         try:
-            notice = self._start(key, device, fields)
+            if draft and self.drafts.get(draft, key) is None and fields.get("prompt", "").strip():
+                # Somebody started it, or meant it to go. This page did not know.
+                notice = NOT_ITS_DRAFT, {}
+            else:
+                notice = self._start(key, device, fields, self.drafts.get(draft, key))
         except Exception:
             log.exception("web interface: a session could not be started")
             notice = BROKEN, {}
@@ -252,16 +328,69 @@ class Launcher:
         # what comes of it.
         made = [launch for launch in self._launches if launch not in before]
         if made:
+            if draft:
+                self._spend(draft, base)
             return made[-1], None
-        return "", self.form(key, fields, notice or (BROKEN, {}))
+        return "", self._comes_back(key, fields, notice or (BROKEN, {}), draft, base)
 
-    def _start(self, key: tuple[str, str], device: str, fields: dict[str, str]) -> Notice | None:
-        cwd, chat = self._cwd(key), key == CHATS_GROUP
+    def _spend(self, draft: str, base: str) -> None:
+        """The draft was started. One that somebody wrote since its page saw it
+        stays: that text was not what was started."""
+        try:
+            if not self.drafts.remove(draft, base):
+                log.info("web interface: a draft that was started stays: it was changed since")
+        except webdrafts.Unsaved:
+            pass  # it is logged, and there still
+
+    def _comes_back(
+        self, key: tuple[str, str], fields: dict[str, str], notice: Notice, draft: str, base: str
+    ) -> dict | None:
+        """The form again, for one that started nothing, with what is in it kept
+        as a draft: whatever the page's script did, or if it has none."""
+        unsaved = None
+        try:
+            draft = self.drafts.save(key, self._body(key, fields, draft, base, strict=False)).draft
+        except webdrafts.Unsaved as err:
+            # What was too long to start is too long to keep, and said already.
+            unsaved = err.notice
+        except Exception:
+            log.exception("web interface: a form that came back could not be kept")
+            unsaved = webdrafts.NOT_WRITTEN, {}
+        return self.form(key, fields, notice, draft, unsaved)
+
+    def _body(
+        self, key: tuple[str, str], fields: dict[str, str], draft: str, base: str, strict: bool = True
+    ) -> webdrafts.Body:
+        """The posted form as a save of a draft; `webdrafts.Unsaved` for what the
+        form would not take. For a form that comes back, not *strict*, a pick that
+        is none is left out and the text kept."""
+        record = self.drafts.get(draft, key)
+        misnamed = not newchat.is_draft_id(draft) or self.drafts.get(draft) is not None
+        if draft and record is None and misnamed:  # it is no draft's, or one's of another project
+            raise webdrafts.Unsaved(400, (UNREADABLE, {}))
+        cwd = self._cwd(key, record)
+        text, model, effort = _prose(fields), fields.get("model", ""), fields.get("effort", "")
+        if len(text.strip()) > PROMPT_MAX:
+            raise webdrafts.Unsaved(400, _wrong_prompt(text.strip()))
+        wrong = _wrong_model(cwd, model, effort)
+        if wrong is not None and strict:
+            raise webdrafts.Unsaved(400, wrong)
+        if wrong is not None:
+            model = "" if _wrong_model(cwd, model, "") is not None else model
+            effort = "" if _wrong_model(cwd, model, effort) is not None else effort
+        boxes = self._boxes(key, cwd)
+        choices = {slot: _choice(fields, boxes, name) for name, slot in CHOICES.items()}
+        return webdrafts.Body(text, model, effort, draft=draft, base=base, **choices)
+
+    def _start(
+        self, key: tuple[str, str], device: str, fields: dict[str, str], record: dict | None
+    ) -> Notice | None:
+        cwd, chat = self._cwd(key, record), key == CHATS_GROUP
         if not cwd:
             return NO_FOLDER, {}
         if not chat and not os.path.isdir(cwd):
             return f"No such directory: {cwd}", {}
-        prompt = fields.get("prompt", "").replace("\r\n", "\n").strip()
+        prompt = _prose(fields).strip()
         model, effort = fields.get("model", ""), fields.get("effort", "")
         wrong = _wrong_prompt(prompt) or _wrong_model(cwd, model, effort)
         if wrong is not None:
@@ -269,11 +398,15 @@ class Launcher:
         if not self._core.cli_found():
             return startsession.NO_CLI.format(name=providers.get_provider("claude").name), {}
         boxes = self._boxes(key, cwd)
+        if "trust" not in boxes and not self._trusted(key, cwd):
+            return TRUST_ELSEWHERE, {}
         if boxes.pop("trust", None) is not None:
             # Last: nothing is trusted for a start that is refused.
             if "trust" not in fields or not trust.trust_dir(trust.trust_root(cwd)):
                 return NOT_TRUSTED, {}
-        wanted = _ticked(fields, boxes)
+        # For a box the form did not have yet: what its draft says goes first.
+        said = {name: (record or {}).get(CHOICES.get(name, ""), default) for name, default in boxes.items()}
+        wanted = _ticked(fields, said)
         launch = Launch(device, key, self._clock(), fields)
 
         def queued(spawn) -> None:
@@ -295,7 +428,15 @@ class Launcher:
                 on_spawn=queued,
             )
 
-        refusal = self._in_a_chat_dir(begin, launch) if chat else begin(cwd)
+        if chat and record is not None and not chats.is_fallback_chat_dir(cwd):
+            # The draft's own folder, which was swept if nothing was in it yet.
+            chats.ensure_chat_dir(cwd)
+            if not os.path.isdir(cwd):
+                return NO_CHAT_DIR, {}
+            chats.trust_chat_dir(cwd)
+            refusal = begin(cwd)
+        else:
+            refusal = self._in_a_chat_dir(begin, launch) if chat else begin(cwd)
         return (refusal, {}) if refusal else None
 
     @staticmethod
@@ -317,6 +458,37 @@ class Launcher:
                     os.rmdir(cwd)
                 except OSError as err:
                     log.info("web interface: a chat's folder was left: %s", err)
+
+    # -- a draft -------------------------------------------------------------------------
+
+    def save_form(
+        self, key: tuple[str, str], fields: dict[str, str]
+    ) -> tuple[webdrafts.Saved | None, dict | None]:
+        """Keep the posted form as a draft, for a browser with no script: what
+        became of it, or the form to show again."""
+        draft, base = fields.get("draft", ""), fields.get("base", "")
+        try:
+            return self.drafts.save(key, self._body(key, fields, draft, base)), None
+        except webdrafts.Unsaved as err:
+            return None, self.form(key, fields, None, draft, err.notice)
+
+    def save(self, key: tuple[str, str], sent: dict, device: str) -> webdrafts.Saved:
+        """A script's save, *sent* as it came; `webdrafts.Unsaved` when it is not
+        kept."""
+        texts = {name: sent.get(name, "") for name in ("text", "model", "effort", "draft", "base", "page")}
+        choices = {slot: sent.get(slot) for slot in CHOICES.values()}
+        seq = sent.get("seq")
+        in_order = (
+            all(isinstance(text, str) for text in texts.values())
+            and all(len(texts[name]) <= WORD_MAX for name in texts if name != "text")
+            and all(choice is None or isinstance(choice, bool) for choice in choices.values())
+            and (seq is None or (isinstance(seq, int) and not isinstance(seq, bool)))
+        )
+        if not in_order:
+            raise webdrafts.Unsaved(400, (UNREADABLE, {}))
+        fields = {"prompt": texts["text"], "model": texts["model"], "effort": texts["effort"]}
+        body = replace(self._body(key, fields, texts["draft"], texts["base"]), **choices)
+        return self.drafts.save(key, body, device, texts["page"], seq)
 
     # -- a resume ------------------------------------------------------------------------
 
@@ -489,6 +661,24 @@ class Launcher:
         return name, None
 
 
+def _prose(fields: dict[str, str]) -> str:
+    """The prompt of a form, with a phone's line ends made ours, and fit for
+    UTF-8: a script can send half a surrogate pair."""
+    text = fields.get("prompt", "").replace("\r\n", "\n")
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _choice(fields: dict[str, str], boxes: dict[str, bool], name: str) -> bool | None:
+    """What a draft keeps of the box *name*: None while nobody touched it, so
+    that it goes on following the project's default, and for one the form did
+    not have. With no script only a box that is not at its default shows that it
+    was touched."""
+    if name not in boxes or name not in fields.get("boxes", "").split():
+        return None
+    ticked = name in fields
+    return ticked if fields.get(f"{CHOICES[name]}_touched") or ticked != boxes[name] else None
+
+
 def _catalog() -> list[claudemodels.ClaudeModel]:
     return claudemodels.cached_models() or list(claudemodels.FALLBACK_MODELS)
 
@@ -528,7 +718,7 @@ def _wrong_model(cwd: str, model: str, effort: str) -> Notice | None:
         return None
     if effort not in claudemodels.EFFORT_LEVELS:
         return NO_SUCH_EFFORT, {}
-    runs = model or claudemodels.cli_default_model(cwd) or ""
+    runs = model or claudemodels.cli_default_model(cwd or None) or ""
     takes = claudemodels.model_efforts(runs)
     if takes is None or effort in takes:
         return None

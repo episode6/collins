@@ -59,6 +59,7 @@ one are let in.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -77,10 +78,10 @@ import gi
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from .. import qrrender, remotelink, webauth, webcert, webpages  # noqa: E402
+from .. import newchat, qrrender, remotelink, webauth, webcert, webpages  # noqa: E402
 from ..i18n import N_  # noqa: E402
 from ..models import CHATS_GROUP, FAV_GROUP  # noqa: E402
-from . import weblaunch, weblists  # noqa: E402
+from . import webdrafts, weblaunch, weblists  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +92,7 @@ CONNECTIONS_MAX = 32
 CONNECTION_IDLE_S = 30
 CONNECTION_TOTAL_S = 60
 SWEEP_S = 10  # how often the connections are held to CONNECTION_TOTAL_S
+JSON = "application/json"
 BODY_MAX = 512 * 1024  # the longest prompt, each byte of it percent-encoded
 FORM = "application/x-www-form-urlencoded"
 FIELD_MAX = 32_768  # characters in one field of a form
@@ -298,6 +300,9 @@ class WebFront:
             "/s/*": {"GET": self._session},
             "/s/*/resume": {"POST": self._resume},
             "/launch/*": {"GET": self._launch},
+            "/drafts/save": {"POST": self._save_draft},
+            "/drafts/save-form": {"POST": self._save_draft_form},
+            "/drafts/*/delete": {"GET": self._delete_page, "POST": self._delete_draft},
             "/projects/new": {"GET": self._project_page, "POST": self._add_project},
             "/static/newsession.js": {"GET": self._script},
             "/logout": {"POST": self._logout},
@@ -704,7 +709,8 @@ class WebFront:
         """A paired device's route for *path*, as it was sent, and the name in
         it: one whole segment, whatever is in it. None for no route."""
         parts, name = path.split("/"), ""
-        if len(parts) > 2 and parts[1] in ("p", "s", "launch"):
+        named = parts[1] in ("p", "s", "launch") if len(parts) > 2 else False
+        if named or (len(parts) == 4 and parts[1] == "drafts"):  # /drafts/save names none
             try:
                 # A project's name can be half a surrogate pair (`group_path`).
                 parts[2], name = "*", unquote(parts[2], errors="surrogatepass")
@@ -862,10 +868,16 @@ class WebFront:
     def _group(
         self, msg: Soup.ServerMessage, asked: _Asked, key: tuple, form: dict | None = None, status: int = 200
     ) -> None:
-        """A group's page; *form* is its form come back, with what is wrong."""
+        """A group's page; *form* is its form come back, with what is wrong.
+        The address can name a draft for the form to hold."""
         model = weblists.group(self._feed(), key, asked.query.get("page") or "", self.links)
         if model is not None:
-            model["form"] = form or self.launcher.form(key)
+            model["form"] = form or self.launcher.form(key, draft=asked.query.get("draft") or "")
+            model["drafts"] = []
+            if model["form"] is not None:
+                drafts = self.launcher.drafts.of(key)
+                model["drafts"] = [{"id": id_, "text": record["text"]} for id_, record in drafts.items()]
+            model["kept"] = asked.query.get("kept") or ""
         self._show(msg, asked, webpages.render_group, model, status)
 
     def _session_of(self, asked: _Asked) -> dict | None:
@@ -880,19 +892,114 @@ class WebFront:
 
     def _new_session(self, msg: Soup.ServerMessage, asked: _Asked, key: tuple) -> None:
         fields = self._own_form(msg, asked, prose="prompt")
-        if fields is None:
-            return
-        if not weblists.listed(self._feed(), key):
-            # Archived since its page was loaded, say. The prompt is on no
-            # other page.
-            prompt = fields.get("prompt", "").strip()
-            self._show(msg, asked, webpages.render_unsent, {"prompt": prompt} if prompt else None, 404)
+        if fields is None or self._unlisted(msg, asked, key, fields):
             return
         launch, form = self.launcher.start(key, asked.device, fields)
         if launch:
             self._see_other(msg, f"/launch/{launch}")
         else:
             self._group(msg, asked, key, form, 422)
+
+    def _unlisted(self, msg: Soup.ServerMessage, asked: _Asked, key: tuple, fields: dict[str, str]) -> bool:
+        """Whether the group a form is for has left the list since its page was
+        loaded: archived, say. The prompt may be on no other page."""
+        if weblists.listed(self._feed(), key):
+            return False
+        prompt = fields.get("prompt", "").strip()
+        self._show(msg, asked, webpages.render_unsent, {"prompt": prompt} if prompt else None, 404)
+        return True
+
+    # -- drafts (§3.8a)
+
+    @staticmethod
+    def _group_in(said: dict) -> tuple[str, str]:
+        """The group that a form, an address or a script's save names."""
+        name = said.get("project")
+        return CHATS_GROUP if said.get("chats") else ("proj", name if isinstance(name, str) else "")
+
+    def _save_draft(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        """A script's save, which is answered in JSON whatever comes of it."""
+        headers = msg.get_request_headers()
+        if not webauth.csrf_matches(asked.token, headers.get_list("X-Collins-CSRF")):
+            self._respond(msg, 403, JSON, "{}")
+            return
+        status, answer = 200, {}
+        try:
+            content_type, _params = headers.get_content_type()
+            sent = None
+            if (content_type or "").lower() == JSON:
+                try:
+                    sent = json.loads(msg.get_request_body().flatten().get_data() or b"")
+                except (ValueError, RecursionError):  # UnicodeDecodeError is one
+                    pass
+            if not isinstance(sent, dict):
+                raise webdrafts.Unsaved(400, (weblaunch.UNREADABLE, {}))
+            if not self.launcher.drafts.may_save(asked.device):
+                raise webdrafts.Unsaved(429, (weblaunch.TOO_OFTEN, {}))
+            key = self._group_in(sent)
+            if not weblists.listed(self._feed(), key):
+                raise webdrafts.Unsaved(400, (webpages.NOT_LISTED, {}))
+            answer = self.launcher.save(key, sent, asked.device).reply()
+        except webdrafts.Unsaved as err:
+            status, answer = err.status, {"error": webpages.said(self._language(msg), err.notice)}
+            if err.status == 409:
+                answer["limit"] = True
+        except Exception:
+            log.exception("web interface: a draft's save failed")
+            status, answer = 500, {"error": webpages.said(self._language(msg), (webdrafts.NOT_WRITTEN, {}))}
+        self._respond(msg, status, JSON, json.dumps(answer))
+
+    def _save_draft_form(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        """The same from a page with no script."""
+        fields = self._own_form(msg, asked, prose="prompt")
+        if fields is None:
+            return
+        key = self._group_in(fields)
+        if self._unlisted(msg, asked, key, fields):
+            return
+        if not self.launcher.drafts.may_save(asked.device):
+            form = self.launcher.form(key, fields, None, fields.get("draft", ""), (weblaunch.TOO_OFTEN, {}))
+            self._group(msg, asked, key, form, 429)
+            return
+        saved, form = self.launcher.save_form(key, fields)
+        if saved is None:
+            self._group(msg, asked, key, form, 422)
+            return
+        self._see_other(msg, webpages.draft_path(key, saved.draft, saved.copied or "saved"))
+
+    def _delete_page(
+        self, msg: Soup.ServerMessage, asked: _Asked, said: dict | None = None, changed: bool = False
+    ) -> None:
+        """Asks first, quoting the draft as it is now. One that is gone, by its
+        page's address or form *said*, is the project's page again."""
+        said = asked.query if said is None else said
+        record = self.launcher.drafts.get(asked.name)
+        if record is None:
+            key = self._group_in(said)
+            self._see_other(msg, webpages.group_path(*key) if weblists.listed(self._feed(), key) else "/")
+            return
+        kind, name = webdrafts.group_of(record)
+        model = {
+            "group": {"kind": kind, "name": name},
+            "id": asked.name,
+            "text": record["text"],
+            "base": newchat.draft_fingerprint(record),
+            "changed": changed,
+        }
+        self._show(msg, asked, webpages.render_delete_draft, model, 409 if changed else 200)
+
+    def _delete_draft(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        fields = self._own_form(msg, asked)
+        if fields is None:
+            return
+        try:
+            gone = self.launcher.drafts.remove(asked.name, fields.get("base", ""))
+        except webdrafts.Unsaved as err:
+            self._refuse(msg, err.status)
+            return
+        self._delete_page(msg, asked, fields, changed=not gone)
+
+    # -- a resume, and what came of a start
 
     def _resume(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
         if self._own_form(msg, asked) is None:
