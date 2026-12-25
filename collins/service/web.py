@@ -101,6 +101,7 @@ FIELD_MAX = 32_768  # characters in one field of a form
 FIELDS_MAX = 32
 
 LISTEN_RETRY_S = 60
+DEVICES_RETRY_S = 60  # how often a revoke that could not be saved is tried again
 DAY_S = 86_400
 REFUSED_LOG_S = 60  # one line per refused address in this long
 REFUSED_LOG_MAX = 256  # addresses remembered for it
@@ -280,7 +281,7 @@ class WebFront:
         self._buckets = webauth.SourceBuckets(clock=clock)
         self._notify = notify
         self._device_file = webauth.DeviceFile(self.webdir / webcert.DEVICES_FILE)
-        self.devices = webauth.DeviceBook(self._device_file.read, self._device_file.write)
+        self.devices = webauth.DeviceBook(self._device_file.read, self._write_device)
         self.codes = webauth.PairingCodes(on_locked=self._on_locked)
         self._feed = feed
         self.links = remotelink.LinkCache()
@@ -315,6 +316,7 @@ class WebFront:
         self._retry_source = 0
         self._sweep_source = 0
         self._daily_source = 0
+        self._devices_source = 0  # there only while a revoke is unsaved
 
     # -- the settings and the listener's life (§3.2)
 
@@ -324,10 +326,13 @@ class WebFront:
 
     def stop(self) -> None:
         """No listener, no connection, no timer; a certificate still being made
-        lands on nothing."""
+        lands on nothing. And no revoke left unsaved."""
         self.running = False
-        self._close_listener()
-        self._stop_timer("_daily_source")
+        try:
+            self._close_listener()
+            self._stop_timer("_daily_source")
+        finally:
+            self._settle_devices()
 
     def _read_settings(self) -> Settings:
         def text(key: str) -> str:
@@ -884,13 +889,60 @@ class WebFront:
         """`web.revoke`: how many devices were unpaired, by id or with
         `protocol.WEB_EVERY_DEVICE` all of them. Their next request is
         `/pair`'s, whatever they have open: the cookie is asked about at every
-        one. OSError when that could not be saved, and they are out all the
-        same until this service ends."""
+        one. OSError when that could not be saved: they are out all the same,
+        and it is tried again (`_write_device`)."""
         every = device == protocol.WEB_EVERY_DEVICE
         count = self.devices.revoke_all() if every else int(self.devices.revoke(device))
         if count:
             log.info("web interface: %d device(s) unpaired", count)
         return count
+
+    # -- a revoke outlives the service (D64)
+
+    def _write_device(self, device: str | None, row: dict | None) -> None:
+        """Every write of the table: `DeviceFile.write`, with a timer for as
+        long as a revoke is not on disk. Any write that works ends it."""
+        try:
+            self._device_file.write(device, row)
+        finally:
+            if not self._device_file.unsaved:
+                self._stop_timer("_devices_source")
+            elif not self._devices_source:
+                self._devices_source = GLib.timeout_add_seconds(DEVICES_RETRY_S, self._retry_devices)
+
+    def _retry_devices(self) -> bool:
+        try:
+            self._device_file.save()
+        except OSError as err:
+            log.debug("web interface: a revoke is still not saved: %s", err)
+            return GLib.SOURCE_CONTINUE
+        self._devices_source = 0
+        log.info("web interface: the revoke is saved")
+        return GLib.SOURCE_REMOVE
+
+    def _settle_devices(self) -> None:
+        """At the stop: a revoke that is not on disk is written, or the file
+        goes, so that the next service lets no revoked phone back in."""
+        self._stop_timer("_devices_source")
+        if not self._device_file.unsaved:
+            return
+        try:
+            self._device_file.save()
+            return
+        except OSError as err:
+            why = err
+        try:
+            self._device_file.discard()
+        except OSError as err:
+            log.error(
+                "web interface: a revoke could not be saved (%s), nor the list of phones removed (%s): "
+                "the next service lets the revoked phone in until it is revoked again", why, err,
+            )  # fmt: skip
+        else:
+            log.warning(
+                "web interface: a revoke could not be saved (%s): the list of phones is removed, and "
+                "every phone has to be paired again", why,
+            )  # fmt: skip
 
     # -- the lists (§3.6)
 
@@ -1183,6 +1235,7 @@ class WebFront:
                 {"id": device, **{key: row[key] for key in ("name", "created", "last_seen", "source")}}
                 for device, row in self._device_file.read().items()
             ],
+            "devices_unsaved": self._device_file.unsaved,
         }
         if self._certificate is not None:
             result = self._certificate.result

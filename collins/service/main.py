@@ -574,7 +574,8 @@ def web_devices(app_id: str, out=sys.stdout, err=sys.stderr) -> int:
     switched on or not."""
 
     def ask(link: api_client.SocketLink) -> int:
-        found = webstatus.devices(link.call({"t": "web.status"}))
+        status = link.call({"t": "web.status"})
+        found = webstatus.devices(status)
         for device in found:
             # The phone chose the name: `repr` leaves nothing in it that a
             # terminal would act on.
@@ -585,6 +586,8 @@ def web_devices(app_id: str, out=sys.stdout, err=sys.stderr) -> int:
             )
         if not found:
             print("no phone is paired", file=out)
+        if webstatus.unsaved_text(status):
+            print(webstatus.unsaved_text(status), file=out)
         return 0
 
     return web_asked(app_id, "--web-devices", ask, err)
@@ -611,7 +614,9 @@ def refusal_text(refused: apilink.RequestRefused) -> str:
         return f"the running service cannot do that. {RESTART_IT}"
     if refused.details.get("reason") == protocol.WEB_NOT_LISTENING:
         return "the web interface has just stopped listening. `collins-service --check` says why."
-    return f"the service refused: {english(refused.msgid, refused.details)}"
+    said = english(refused.msgid, refused.details)
+    # `failed` is no refusal: a phone whose revoke could not be saved is out.
+    return said if refused.error == protocol.ERROR_FAILED else f"the service refused: {said}"
 
 
 def pairing_lines(status: Mapping, pair: Mapping, *, plain: bool) -> list[str]:

@@ -1969,6 +1969,12 @@ opening the page does not use it up: the button does.
   A revoked phone is refused at its next request, whatever page it has open. The
   sessions it started run on. Switching the web interface off unpairs nobody: a
   paired phone is let in again when it is back on.
+- **A revoke that could not be saved** (a full disk) still holds: the phone is out,
+  Preferences and `--web-devices` say *A revoke is not saved yet*, and the service
+  tries again every minute. If it stops first, it removes the list of phones, and
+  every phone has to be paired again. The one gap: a service that is killed, or
+  crashes, before the revoke is saved starts again with the old list, and lets the
+  phone back in. Revoke it again then.
 - **Ten wrong codes pause pairing for ten minutes**, for everybody and for a right
   code too, which is a notification as well. A paired phone goes on working.
 - **Unpair this phone** on its page ends its pairing there and then. The phone's

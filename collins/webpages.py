@@ -1013,8 +1013,8 @@ _ERRORS = {
 def render_unpaired(model: dict, lang: str) -> str:
     """Unpaired, but the disk still says otherwise."""
     text = N_(
-        "This phone is unpaired, but Collins could not write that down: its log says why. Until it can, "
-        "the phone may count as paired again when Collins starts again."
+        "This phone is unpaired, but Collins could not write that down: its log says why. It tries again "
+        "every minute. If it is killed before it can, the phone may count as paired again when it starts."
     )
     return _page(lang, _ERRORS[500][0], _paragraph(lang, text))
 

@@ -573,11 +573,14 @@ certificate's fingerprint; it is good once, spent by the POST and never by a
 GET, and ten wrong ones pause pairing for ten minutes. `web.revoke` (a device's
 id, or `all`; Preferences' Revoke, `collins-service --web-unpair`) refuses the
 device in memory before it is written, so its next request is `/pair`'s whatever it
-has open. `web.renew-cert` has the worker make another certificate and swaps it
-under the listener: every phone has to trust it, all stay paired, and one that
-fails leaves the old one served with `problem` `openssl` or `cert` while it
-listens. The `web.*` requests are any client's of `api.sock`, and only theirs: no
-session tool reaches them, no box is given the socket. Each pairing and each
+has open; one that could not be written is tried again every 60 s
+(`web.status`' `devices_unsaved`), and a stop with it still unsaved removes
+`devices.json`, so that no revoked phone comes back. `web.renew-cert` has the worker
+make another certificate and swaps it under the listener: every phone has to trust
+it, all stay paired, and one that fails leaves the old one served with `problem`
+`openssl` or `cert` while it listens. The `web.*` requests are any client's of
+`api.sock`, and only theirs: no session tool reaches them, no box is given the
+socket. Each pairing and each
 pause is a notification of kind `web`, a row with no session
 (`notifycenter.KIND_WEB`, posted by the service alone), which also runs the
 `notify_command` when no client is subscribed and, alone among kinds, is announced

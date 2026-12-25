@@ -99,11 +99,19 @@ def replaced_text(status: Mapping) -> str:
     return _("The certificate changed on {date}: every phone has to trust this one").format(date=day)
 
 
+def unsaved_text(status: Mapping) -> str:
+    """That a phone is out in the service's memory alone, for now."""
+    return _("A revoke is not saved yet") if status.get("devices_unsaved") else ""
+
+
 def lines(status: Mapping, now: float) -> list[str]:
-    """Preferences' status: how it is doing, then the certificate it serves,
-    which is nobody's business while it is switched off."""
+    """Preferences' status: how it is doing, a revoke that is not saved, then
+    the certificate it serves, which is nobody's business while it is switched
+    off."""
     said = summary(status)
     out = [said[:1].upper() + said[1:]]
+    if unsaved_text(status):
+        out.append(unsaved_text(status))
     if status.get("enabled") and status.get("cert_sha256"):
         out.append(_("Certificate (SHA-256): {fingerprint}").format(fingerprint=status["cert_sha256"]))
         soon = expiry_text(status, now)

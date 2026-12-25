@@ -1615,6 +1615,125 @@ def test_nothing_to_renew_for(make):
     assert asked == [False] or asked == [False, False]
 
 
+# -- a revoke that cannot be written ---------------------------------------------------
+
+
+def _no_room(front):
+    """No write of `devices.json` works from here on, and removing it does: what
+    is in the way of the temporary file is a directory. What puts that right."""
+    blocked = front.webdir / f"{webcert.DEVICES_FILE}.tmp"
+    blocked.mkdir()
+    return blocked.rmdir
+
+
+def _on_file(front):
+    return webauth.DeviceFile(front.webdir / webcert.DEVICES_FILE).read()
+
+
+def _names(devices):
+    return sorted(row["name"] for row in devices.values())
+
+
+def test_an_unsaved_revoke_is_tried_again_until_it_is_saved(make):
+    front = make()
+    lost, kept = pair(front, "Lost"), pair(front, "Kept")
+    assert front.status()["devices_unsaved"] is False and not front._devices_source
+    room = _no_room(front)
+    device = webauth.parse_cookie(lost, 7443)[0]
+    with pytest.raises(OSError):
+        front.revoke(device)
+    assert ask(front, "/", Cookie=lost).status == 303 and ask(front, "/", Cookie=kept).status == 200
+    assert front.status()["devices_unsaved"] is True and _names(_on_file(front)) == ["Kept", "Lost"]
+    timer = front._devices_source
+    assert timer and GLib.MainContext.default().find_source_by_id(timer)
+    assert front._retry_devices() is GLib.SOURCE_CONTINUE
+    assert front._devices_source == timer and front.status()["devices_unsaved"] is True
+    with pytest.raises(OSError):
+        front.revoke(webauth.parse_cookie(kept, 7443)[0])
+    assert front._devices_source == timer  # one timer, whatever is unsaved
+    room()
+    GLib.source_remove(timer)  # as its callback's answer does
+    assert front._retry_devices() is GLib.SOURCE_REMOVE
+    assert not front._devices_source and front.status()["devices_unsaved"] is False and _on_file(front) == {}
+
+
+def test_a_later_pairing_saves_the_revoke_too(make):
+    front = make()
+    lost = pair(front, "Lost")
+    room = _no_room(front)
+    msg = ask(front, "/logout", form={"csrf": csrf(lost)}, Cookie=lost)  # a revoke as any other
+    assert msg.status == 500 and front._devices_source and front.status()["devices_unsaved"]
+    timer = front._devices_source
+    room()
+    pair(front, "New")
+    assert _names(_on_file(front)) == ["New"] and front.status()["devices_unsaved"] is False
+    assert not front._devices_source and not GLib.MainContext.default().find_source_by_id(timer)
+
+
+def test_a_stop_saves_the_revoke_if_it_can(make, caplog):
+    front = make()
+    lost = pair(front, "Lost")
+    pair(front, "Kept")
+    room = _no_room(front)
+    with pytest.raises(OSError):
+        front.revoke(webauth.parse_cookie(lost, 7443)[0])
+    room()
+    front.stop()
+    assert _names(_on_file(front)) == ["Kept"] and not front._devices_source and caplog.records == []
+
+
+def test_a_stop_with_the_revoke_unsaved_removes_the_file(make, caplog):
+    front = make()
+    lost, kept = pair(front, "Lost"), pair(front, "Kept")
+    room = _no_room(front)
+    with pytest.raises(OSError):
+        front.revoke(webauth.parse_cookie(lost, 7443)[0])
+    front._close_listener = lambda: 1 / 0  # whatever else goes wrong with the stop
+    with pytest.raises(ZeroDivisionError):
+        front.stop()
+    del front._close_listener
+    assert not (front.webdir / webcert.DEVICES_FILE).exists() and not front._devices_source
+    [said] = caplog.records
+    assert said.levelname == "WARNING" and "every phone has to be paired again" in said.getMessage()
+    room()
+    again = webauth.DeviceFile(front.webdir / webcert.DEVICES_FILE)
+    book = webauth.DeviceBook(again.read, again.write)
+    assert again.read() == {} and not book.check(lost, 7443) and not book.check(kept, 7443)
+
+
+def test_a_stop_that_can_neither_write_nor_remove_says_so(make, caplog, monkeypatch):
+    front = make()
+    lost = pair(front, "Lost")
+    room = _no_room(front)
+    with pytest.raises(OSError):
+        front.revoke(webauth.parse_cookie(lost, 7443)[0])
+    monkeypatch.setattr(front._device_file, "discard", lambda: (_ for _ in ()).throw(OSError("read-only")))
+    front.stop()
+    [said] = caplog.records
+    assert said.levelname == "ERROR" and "read-only" in said.getMessage()
+    assert _names(_on_file(front)) == ["Lost"]
+    room()
+
+
+@pytest.mark.parametrize("stamp", [False, True])
+def test_a_stop_with_no_revoke_unsaved_touches_nothing(make, monkeypatch, stamp):
+    front = make()
+    cookie = pair(front, "Kept")
+    path = front.webdir / webcert.DEVICES_FILE
+    if stamp:  # last_seen could not be written: that lets nobody back in
+        room = _no_room(front)
+        device = webauth.parse_cookie(cookie, 7443)[0]
+        front._device_file._devices[device]["last_seen"] = 0
+        front.devices.touch(device)
+        assert front._device_file._behind and not front._devices_source
+        assert front.status()["devices_unsaved"] is False
+        room()
+    before = path.stat()
+    front.stop()
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
 def test_the_worker_never_raises(tmp_path):
     def broken(*_a, **_k):
         raise RuntimeError("boom")
@@ -1851,10 +1970,15 @@ def test_a_client_revokes_and_renews(app_state, projects_dir, tmp_path, monkeypa
             with pytest.raises(RequestRefused) as refused:
                 revoke(two)
             assert refused.value.error == "failed" and refused.value.details == {"error": "full"}
-            assert [row["id"] for row in client.request({"t": "web.status"})["devices"]] == [three]
+            assert refused.value.msgid.endswith("If the service restarts before this is saved, revoke again.")
+            status = client.request({"t": "web.status"})
+            assert [row["id"] for row in status["devices"]] == [three] and status["devices_unsaved"] is True
         saved = tmp_path / "web" / webcert.DEVICES_FILE
         assert set(json.loads(saved.read_text())) == {two, three}
+        assert core.web._devices_source
         assert revoke("all") == 1 and json.loads(saved.read_text()) == {} and revoke("all") == 0
+        assert not core.web._devices_source
+        assert client.request({"t": "web.status"})["devices_unsaved"] is False
         # Switched off, it has no address to make a certificate for.
         with pytest.raises(RequestRefused) as refused:
             client.request({"t": "web.renew-cert"})

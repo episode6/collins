@@ -327,7 +327,7 @@ Pages the server itself offers a phone's browser on the local network. The setti
 - `web.pair`: `code` is two groups of four digits and upper-case letters, `XXXX-XXXX`. It is good once, and until `expires` (seconds since the epoch). `url` is under `web.status`'s and carries the code to the pairing page.
 - `web.pair`: `qr` is `url` as a square QR code: a string for each row of modules, `1` a dark one and `0` a light one, its light border included.
 - `web.pair`: `paused` is the seconds for which no code is taken, a right one included, because too many wrong ones were tried; 0 when pairing is open. A code can be had meanwhile, and its time runs.
-- `web.revoke`: from the reply on, the phone is refused like one that was never paired, whatever page it has open. An id that is no device's is refused `invalid`; `all` with none paired answers 0. Refused `failed`, the phone is out all the same, but the server could not save that and may let it in again after a restart; a later `web.revoke` that is answered saves both.
+- `web.revoke`: from the reply on, the phone is refused like one that was never paired, whatever page it has open. An id that is no device's is refused `invalid`; `all` with none paired answers 0. Refused `failed`, the phone is out all the same, but the server could not save that yet: it tries again by itself, and `web.status`'s `devices_unsaved` is true until it has. A server that stops before then forgets every phone, so that none it unpaired comes back; only one that is killed in between, or cannot do that either, may let the phone in again.
 - `web.renew-cert`: answered at once. The new certificate is served when `web.status`'s `cert_sha256` is another; phones warn until they trust it, and stay paired. With no address to make one for it is refused `refused`, `args.reason` `not-listening` and `args.problem` what `web.status` says: the pages are switched off, or its `problem` is `bind` or `port`.
 - A phone being paired, and pairing being paused after too many wrong codes, each add a `notify` row of kind `web`, which names no session.
 
@@ -3835,6 +3835,7 @@ No fields.
 | `devices[].created` | finite number | required |
 | `devices[].last_seen` | finite number | required |
 | `devices[].source` | string, at most 255 characters | required |
+| `devices_unsaved` | boolean | required |
 
 ### `web.pair`
 

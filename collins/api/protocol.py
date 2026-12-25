@@ -3250,6 +3250,9 @@ _TABLE: tuple[MessageType, ...] = (
                 # paired from and when it was paired and last seen (to within
                 # an hour).
                 "devices": _req(Field(K_LIST, high=WEB_DEVICES_MAX, item=_WEB_DEVICE)),
+                # Whether a phone that was unpaired is not yet so on the
+                # server's disk: it is out, and the server tries again.
+                "devices_unsaved": _req(_BOOL),
             }
         ),
     ),
@@ -3919,7 +3922,9 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "`web.revoke`: from the reply on, the phone is refused like one that was never paired, whatever "
             "page it has open. An id that is no device's is refused `invalid`; `all` with none paired "
             "answers 0. Refused `failed`, the phone is out all the same, but the server could not save that "
-            "and may let it in again after a restart; a later `web.revoke` that is answered saves both.",
+            "yet: it tries again by itself, and `web.status`'s `devices_unsaved` is true until it has. A "
+            "server that stops before then forgets every phone, so that none it unpaired comes back; only "
+            "one that is killed in between, or cannot do that either, may let the phone in again.",
             "`web.renew-cert`: answered at once. The new certificate is served when `web.status`'s "
             "`cert_sha256` is another; phones warn until they trust it, and stay paired. With no address to "
             f"make one for it is refused `refused`, `args.reason` `{WEB_NOT_LISTENING}` and `args.problem` "

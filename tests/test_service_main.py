@@ -1090,6 +1090,9 @@ def test_web_devices_lists_them_with_nothing_a_terminal_acts_on(web_cli):
     ]
     code, text, _err = web_cli(_FakeLink({**off, "devices": []}), service_main.web_devices)
     assert (code, text) == (0, "no phone is paired\n")
+    unsaved = _FakeLink({**off, "devices": [], "devices_unsaved": True})
+    code, text, _err = web_cli(unsaved, service_main.web_devices)
+    assert (code, text) == (0, "no phone is paired\nA revoke is not saved yet\n")
 
 
 def test_web_unpair(web_cli):
@@ -1103,6 +1106,13 @@ def test_web_unpair(web_cli):
     link.call = nobody
     code, out, err = web_cli(link, service_main.web_unpair, "aa")
     assert (code, out, err) == (1, "", "collins-service: the service refused: No such device is paired\n")
+
+    def full(_message):
+        raise service_main.apilink.RequestRefused("failed", "Out, not saved ({error})", {"error": "full"})
+
+    link.call = full
+    code, out, err = web_cli(link, service_main.web_unpair, "aa")
+    assert (code, out, err) == (1, "", "collins-service: Out, not saved (full)\n")
     old = _FakeLink({})
     old.families = frozenset()
     code, _out, err = web_cli(old, service_main.web_unpair, "all")

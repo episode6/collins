@@ -295,6 +295,7 @@ class DeviceFile:
         self._path = Path(path)
         self._devices: dict[str, dict] | None = None  # once read
         self._behind = False  # the file, after a write that failed
+        self._on_file: frozenset[str] = frozenset()  # whom it lists, as far as we know
 
     def read(self) -> dict[str, dict]:
         """The devices by id, a copy. Read from the file once; one that is
@@ -308,7 +309,8 @@ class DeviceFile:
 
         OSError when the file could not be written, with the change standing
         in memory: a revoked device is out for the service's life even on a
-        full disk, and the next write that works takes it off the disk.
+        full disk, and the next write that works, whatever it is for, takes it
+        off the disk (`unsaved` until then).
         ValueError, and nothing changed, for a row that is not whole."""
         devices = dict(self._table())
         if row is not None:
@@ -324,8 +326,27 @@ class DeviceFile:
             return
         self._devices = devices
         self._behind = True
+        self.save()
+
+    @property
+    def unsaved(self) -> bool:
+        """Whether the file still lists a device that is out: a revoke that a
+        service reading it now would not know of. Not so for a stamp that could
+        not be written, which costs nobody anything."""
+        return bool(self._on_file.difference(self._devices or ()))
+
+    def save(self) -> None:
+        """Write the table as it is in memory. OSError as in `write`."""
+        devices = self._table()
         self._save(devices)
-        self._behind = False
+        self._behind, self._on_file = False, frozenset(devices)
+
+    def discard(self) -> None:
+        """Remove the file, and with it every device: what is left when a
+        revoke cannot be written (removing takes no room on a full disk).
+        OSError, and nothing changed, when that cannot be done either."""
+        self._path.unlink(missing_ok=True)
+        self._devices, self._behind, self._on_file = {}, False, frozenset()
 
     def _table(self) -> dict[str, dict]:
         if self._devices is None:
@@ -337,6 +358,7 @@ class DeviceFile:
                 log.warning("webauth: no devices read from %s: %s", self._path, err)
                 raw = None
             self._devices = clean_devices(raw)
+            self._on_file = frozenset(self._devices)
         return self._devices
 
     def _save(self, devices: dict[str, dict]) -> None:

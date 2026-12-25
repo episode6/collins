@@ -1370,6 +1370,7 @@ REPLIES = {
                 "source": "192.168.1.21",
             }
         ],
+        "devices_unsaved": False,
     },
     "web.pair": {
         "code": "7K3M-9QXV",

@@ -264,8 +264,14 @@ def step_renewal(win, asked, rows) -> None:
     said = rows.status_row.get_subtitle()
     check("one that failed says that the old one stays",
           said.startswith("Listening on") and "openssl is not installed. The old one stays" in said, said)  # fmt: skip
+    asked.canned["web.status"] = {**rows.status, "problem": "", "devices_unsaved": True}
+    rows.refresh()
+    wait(lambda: "A revoke is not saved yet" in rows.status_row.get_subtitle())
+    said = rows.status_row.get_subtitle()
+    check("so does a revoke that is not on disk", "A revoke is not saved yet" in said, said)
+    check("which is a warning", rows._warning.get_visible())
     soon = time.time() + 20 * 86400
-    asked.canned["web.status"] = {**rows.status, "problem": "", "cert_expires": soon}
+    asked.canned["web.status"] = {**rows.status, "problem": "", "devices_unsaved": False, "cert_expires": soon}
     rows.refresh()
     wait(lambda: "runs out on" in rows.status_row.get_subtitle())
     check("one about to run out is a warning",

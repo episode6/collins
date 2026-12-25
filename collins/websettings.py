@@ -265,7 +265,8 @@ class WebRows:
         status, now = self.status, time.time()
         self._settle_renewal()
         self.status_row.set_subtitle("\n".join(webstatus.lines(status, now)))
-        self._warning.set_visible(bool(status["problem"] or webstatus.expiry_text(status, now)))
+        wrong = status["problem"] or webstatus.unsaved_text(status) or webstatus.expiry_text(status, now)
+        self._warning.set_visible(bool(wrong))
         self.pair_button.set_sensitive(status["listening"])
         self._show_devices(webstatus.devices(status))
         self._show_renewal()
@@ -372,7 +373,7 @@ class WebRows:
             row.revoke_button.set_sensitive(True)
         # Gone already is what was wanted: somebody else revoked it.
         if refused.error != protocol.ERROR_INVALID:
-            self._tell(_("Not revoked for good"), _refusal(refused))
+            self._tell(_("The revoke is not saved"), _refusal(refused))
         self.refresh()
 
     # -- the certificate

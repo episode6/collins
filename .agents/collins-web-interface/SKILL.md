@@ -161,8 +161,15 @@ answers a 303 to `/` with the cookie.
   off, and nothing else does: switching it off unpairs nobody, and no row is ever
   dropped by itself (a port can be changed back). `devices.json` is read once and
   written back whole, so editing it under a running service does nothing. `all` is
-  one write, made even with nobody listed: that is how a revoke whose write failed
-  (`failed`: out in memory, still on disk) gets to the disk.
+  one write, made even with nobody listed.
+- **A revoke outlives the service** (D64). One whose write failed is `failed` to the
+  caller, out in memory and still on disk: `DeviceFile.unsaved`, which is *the file
+  lists somebody who is out* and not *the file is old*, or a stamp that could not be
+  written would unpair everybody at the next stop. `_write_device` is the one road to
+  the file from `DeviceBook` and holds the timer (60 s, there only while it is
+  unsaved); any write that works ends it. `stop` tries once more and else unlinks
+  `devices.json`. A service killed in between is the one gap, and so is a directory
+  where the unlink fails too (a disk gone read-only): an ERROR in the log.
 - **Who can ask**: every `web.*` request is any client's of `api.sock`, with no rule
   of its own. That is a program of the user's own uid outside a box, which could
   read the key and `devices.json` as well. No session tool, no reach channel and no

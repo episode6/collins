@@ -383,7 +383,7 @@ The sequence the Collins window follows, which any client can:
    address, with which certificate, and which phones are paired; `web.pair`
    answers a code (and the QR code of an address that carries it) that pairs
    one phone's browser, `web.revoke` puts a phone out again, and
-  `web.renew-cert` has another certificate made. A client switches the pages on and off with the
+   `web.renew-cert` has another certificate made. A client switches the pages on and off with the
    `web_` settings and never needs the family for its own work. The
    service's own requests sit beside them: `service.status`, which every
    server answers, and `service.restart`.

@@ -605,6 +605,7 @@ def check_web(run: Run, client: apiclient.Client, notes: list[str]) -> None:
         ("cert_sha256", str),
         ("cert_expires", numbers),
         ("devices", list),
+        ("devices_unsaved", bool),
     ):
         value = reply.get(name)
         if not isinstance(value, kind) or (kind is numbers and isinstance(value, bool)):

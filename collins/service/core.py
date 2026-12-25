@@ -297,7 +297,8 @@ WEB_NOT_LISTENING_MSGID = N_("The web interface is not listening")
 WEB_NO_ADDRESS_MSGID = N_("The web interface has no address to make a certificate for")
 WEB_NO_DEVICE_MSGID = N_("No such device is paired")
 WEB_NOT_SAVED_MSGID = N_(
-    "Unpaired, but only until the service restarts: that could not be saved ({error})"
+    "Unpaired, but that is not saved yet ({error}). If the service restarts before this is saved, "
+    "revoke again."
 )
 WEB_TITLE = N_("Web interface")
 

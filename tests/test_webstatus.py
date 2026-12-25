@@ -68,6 +68,9 @@ def test_the_lines_of_preferences():
     ]
     off = on(enabled=False, listening=False, cert_expires=NOW)
     assert webstatus.lines(off, NOW) == ["Off"] and webstatus.expiry_text(off, NOW) == ""
+    # A revoke that is not on disk is said whatever else is, off or not.
+    assert webstatus.lines({**off, "devices_unsaved": True}, NOW) == ["Off", "A revoke is not saved yet"]
+    assert webstatus.lines(on(devices_unsaved=False), NOW) == webstatus.lines(on(), NOW)
     changed = webstatus.lines(on(cert_replaced=NOW - DAY), NOW)[-1]
     assert changed == f"The certificate changed on {day(NOW - DAY)}: every phone has to trust this one"
     changed = webstatus.lines(on(cert_replaced=0), NOW)[-1]
