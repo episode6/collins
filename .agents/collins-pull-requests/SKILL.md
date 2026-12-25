@@ -172,7 +172,9 @@ transcript never names are deleted. All three parts exist twice:
   tab was opened to fork, at the announcement and for a page owed. Chips, marks
   and the saved list are untouched. A tab opened later over a running fork is an
   attach and has no `fork_origin`: a fork put away before its first prompt,
-  reopened from its row and then prompted opens them.
+  reopened from its row and then prompted opens them. So does one shown by
+  another window or by a window started since, and one bound with no tab open
+  (as pages owed): each inherited PR once.
 - A read lands the list with the restored PRs merged in
   (`Session._apply_update` reads it back off `tracked_prs`), or a restore that
   came during the read would be undone by its save, and the PRs announced as

@@ -87,9 +87,9 @@ downloads of each version, see the
   ID from the start (with a Claude Code that has `--session-id`), so its tab,
   row, title, drafts and pull requests are its own from its first prompt on,
   opening its row finds the one that runs, *Restart to apply* works in it, and
-  archiving or trashing it stops it and leaves the one you forked alone. The
-  pull requests it starts with are those of the one you forked, and their pages
-  don't open by themselves.
+  archiving or trashing it stops it and leaves the one you forked alone. A
+  fork starts with the pull requests of the session it was forked from, and the
+  tab you forked in opens no page for them.
 - **Sessions archived while they ran are left running** when you update.
   Collins says so once, in a notification that lists them and offers to stop
   them; *Show archived sessions* finds them later too.

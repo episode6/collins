@@ -441,9 +441,10 @@ Enter opens, Esc closes.
   is a session of its own from its first prompt on: its own ID and row, and
   archiving, trashing or restarting it does nothing to the one you forked, nor
   the other way round. Until that prompt it has no ID yet, as any new session,
-  and shows as a *New session* row when you switch away. Its pull requests
-  start as those of the session you forked, and their pages don't open by
-  themselves; one the fork opens does. (With a Claude Code that has no
+  and shows as a *New session* row when you switch away. A fork's pull
+  requests start as those of the session you forked. Their pages don't open by
+  themselves in the tab you forked in; a fork you open again before its first
+  prompt, or in another window, may open them once. (With a Claude Code that has no
   `--session-id`, Collins doesn't learn an unsandboxed fork's ID while it runs.)
   **Shift+Enter** inserts a newline in the
   agent's prompt, and **in-terminal search** (`Ctrl+Shift+G`) covers the
