@@ -8,21 +8,25 @@ description: >-
   the "machine itself" rule, the host, cookie, CSRF, pairing-code and rate rules
   (webauth.py), the body and connection bounds, the pages with no JavaScript
   (webpages.py), pairing a phone (web.pair, collins-service --web-pair, the QR
-  code, devices.json, the notification), web.status and its words
-  (webstatus.py), the Preferences group.
+  code, devices.json, the notification), the projects and sessions it lists
+  (service/weblists.py) with the claude.ai link and the Remote Control banner
+  (remotelink.py), web.status and its words (webstatus.py), the Preferences
+  group.
   Use when changing any of those modules, adding a route, a page or a header,
   adding a problem or a web.* request, building a later PR of
   ~/specs/collins/mobile-web.md on top, or debugging "Not listening", "Refusing
   everybody", a phone that is closed before any page, a certificate a phone
-  trusted and no longer does, a 421, a form that is a 403, or a phone sent back
-  to /pair.
+  trusted and no longer does, a 421, a form that is a 403, a phone sent back
+  to /pair, a project or session that is a 404, or a phone's list that is not the
+  sidebar's.
 ---
 
 # The web interface
 
 `~/specs/collins/mobile-web.md` is the design. Built so far: the listener, its
-gate and the certificate's pages (PR-W2), pairing (PR-W2b). The session pages and
-the status, QR code and device list in Preferences come in the PRs after.
+gate and the certificate's pages (PR-W2), pairing (PR-W2b), the projects and
+sessions, read-only (PR-W3). What a phone does to a session, and the status, QR
+code and device list in Preferences, come in the PRs after.
 
 It is the only thing of Collins' that listens on a network, and it runs **on the
 main loop of the process that owns every session's pty**. Nothing in it may
@@ -33,6 +37,8 @@ block, raise out of a callback, or leave a descriptor behind.
 | Module | What |
 | --- | --- |
 | `service/web.py` | `WebFront`: the settings, the accept loop, both handlers, the routes, `status()`. The one module here with Gio and Soup |
+| `service/weblists.py` | What the lists hold, as plain dicts, from the store and `StoreFeed.item_fields` |
+| `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and what the CLI's settings say of turning Remote Control on by itself (`on_at_startup`: `RC_ON`, `RC_OFF_MANAGED`, `RC_OFF`, `RC_UNSET`) |
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
 | `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
 | `webpages.py` | The pages: strings in, HTML out. No Soup, no service object |
@@ -73,8 +79,10 @@ Measured on libsoup 3.6.6 and glib-networking:
   the client asks. Nothing may come to depend on keep-alive, and a long poll costs
   a handshake each time.
 - **An early handler's status does not stop libsoup reading the body**, into
-  memory. So `_on_early` calls `_bound_body` for *every* request: only an accepted
-  POST's body is kept, everything else is `set_accumulate(False)`, and past
+  memory. So `_on_started` calls `_bound_body` first, for *every* request, which
+  starts with `set_accumulate(False)`, and closes the connection of one it cannot
+  put under the rules; `_on_early` turns it on for an accepted POST
+  alone, whose body libsoup then keeps whole (measured), and past
   `BODY_MAX` (128 KiB) the connection is closed with no answer. A request whose
   connection is not in `_connections` cannot be bounded, and gets a 500.
 - **`conn.is_closed()` turns true** on the accepted `Gio.SocketConnection` when
@@ -91,6 +99,11 @@ Measured on libsoup 3.6.6 and glib-networking:
   burst past it waits a second for a SYN to be sent again.
 - libsoup answers a request it cannot parse by itself, with no handler asked.
   The headers are on that answer because they are set at `request-started` too.
+- **PyGObject cannot hand a handler a path or a query that is not UTF-8**: it
+  raises before the handler runs, and libsoup answers a bare 500. That is why the
+  body is bounded at `request-started`. `raw_paths=True` (a constructor's
+  property) keeps the path as it was sent, so only a query can still do it, and
+  `%2F` in a project's name is not a slash: `_find` splits first and decodes after.
 
 ## The gate
 
@@ -160,6 +173,34 @@ answers a 303 to `/` with the cookie.
   names both colours, since an inverted QR code is not read; `NO_COLOR` draws for a
   dark background and says so. It never asks the terminal anything.
 
+## The lists
+
+- **The order has one source**: `weblists.groups` is what the `rows` event is made
+  of (`store.row_items`, `resolved_project_order`) under the sidebar's own three
+  steps, Favorites, Chats, projects. When the sidebar's grouping changes, this
+  changes with it, and `check_web_sidebar.py` says so.
+- **What is out of sight is not there**: not listed, and its `/s/<id>` a 404, even
+  while a window shows the archive.
+- **A project's name is looked up, never used**: a name in an address is compared
+  with the store's, and no path is made of it. `webpages.group_path` writes every
+  address. Favorites and Chats have paths of their own, since a project can be
+  called either.
+- **`<id>` meets `SESSION_ID` before the store is asked.**
+- **The link is `remotelink`'s, for `running` rows alone**: a transcript keeps its
+  record after the session ends, and the link then leads nowhere. `/` reads none.
+- **The banner reads the CLI's settings once a minute** (`REMOTE_CONTROL_S`): the
+  managed file, then the user's (`claudemodels.cli_settings_read`, the one reader
+  of the CLI's settings files). The CLI ignores a project's `true`, so a project
+  is not asked (a `false` there is not seen); neither are `managed-settings.d` nor
+  settings from a server.
+- **Unset is not off, and shows nothing** (D48): the default that holds then (the
+  organization's, or Claude Code's own) is in no file, and a file that cannot be
+  read counts as unset. `webpages.REMOTE_CONTROL_OFF` has the two texts there are;
+  the managed one never says `/config`, which would not work.
+- `/` costs about 20 us a session on the main loop, 40 ms for 2000, nearly all of
+  it `item_fields`; the pty table is asked once (`StoreFeed.running`). Nothing may
+  be added per session that reads a file.
+
 ## Rules that hold for every later PR
 
 - Never a plain-HTTP listener, a wildcard or public bind, or a certificate that
@@ -180,9 +221,11 @@ answers a 303 to `/` with the cookie.
 | What | Where |
 | --- | --- |
 | both handlers, the accept, the sweep, the settings' life, on fakes (headers and addresses are libsoup's and Gio's own) | `tests/test_web_routes.py` |
+| the lists, on a real store / the pages, on hostile text | `tests/test_weblists.py` / `tests/test_webpages.py` |
+| the phone's list is the sidebar's: a real window and a paired phone | `scripts/check_web_sidebar.py` |
 | the rules / the certificate | `tests/test_webauth.py` / `tests/test_webcert.py` |
 | the words | `tests/test_webstatus.py` |
-| the real thing: sockets, TLS, pairing, `--web-pair`, the log, memory, descriptors | `scripts/check_web_listener.py` (18 s, no window) |
+| the real thing: sockets, TLS, pairing, the lists, `--web-pair`, the log, memory, descriptors | `scripts/check_web_listener.py` (24 s, no window) |
 | the notification in a window | `scripts/check_tabless_notifications.py` |
 | `--web-pair`'s text | `tests/test_service_main.py` |
 | no box reaches it | `tests/test_sandboxplan.py` |

@@ -472,6 +472,7 @@ class ServiceCore:
                 webcert.web_dir(self.app_id),
                 state.get_setting,
                 notify=self._web_notify,
+                feed=lambda: self.feed,
                 debug=self.debug,
             )
         self._started = time.time()

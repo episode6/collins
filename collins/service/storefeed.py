@@ -301,11 +301,22 @@ class StoreFeed:
 
     # -- items ------------------------------------------------------------------
 
-    def item_fields(self, session) -> dict:
+    def running(self) -> set[str]:
+        """The ids of the sessions an agent pty on the service runs, worked out
+        from the pty table: once for many `item_fields`, when they are asked for
+        together."""
+        try:
+            return self._running()
+        except Exception:
+            log.exception("store: the running sessions could not be read")
+            return set()
+
+    def item_fields(self, session, running: set[str] | None = None) -> dict:
         """Everything a client holds for one session: the `Session` it is
         rebuilt as, the row's bindable properties (off the store's item
         when the session has a row, worked out the same way when not), the
-        forward state that needs this machine's disk, and the flags."""
+        forward state that needs this machine's disk, and the flags. *running*
+        is `running()`'s answer, for a caller that asks for many."""
         store = self.store
         session_id = session.session_id
         item = store.get_item(session_id)
@@ -347,11 +358,7 @@ class StoreFeed:
             fields[name] = _clamp(value, protocol.SHORT_MAX) if name in _TEXT_FLAGS else bool(value)
         # Whether an agent pty on the service runs this session: a fact of
         # the pty table, not of the item, so worked out on every rebuild.
-        try:
-            fields["running"] = session_id in self._running()
-        except Exception:
-            log.exception("store: the running sessions could not be read")
-            fields["running"] = False
+        fields["running"] = session_id in (self.running() if running is None else running)
         return fields
 
     def _sync_item(self, sub: Subscriber, session, force: bool = False) -> bool:

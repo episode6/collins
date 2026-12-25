@@ -1879,9 +1879,9 @@ for every client with *Commands on clients* in [Preferences](#preferences).
 
 The service can offer pages to a phone's browser over HTTPS, on a private
 network: your LAN, or a VPN such as WireGuard or Tailscale. It is off until you
-switch it on, and nothing of Collins is on a network before that. **So far a
-phone can trust its certificate and pair, and sees nothing of your sessions
-yet**: reading and prompting them comes next.
+switch it on, and nothing of Collins is on a network before that. A paired phone
+lists your projects and their sessions, and opens a running one in the Claude app.
+**Starting, resuming and prompting a session from the phone come next.**
 
 It is set up in Preferences → *Service* → **Web interface**:
 
@@ -1974,6 +1974,26 @@ opening the page does not use it up: the button does.
 - The phone's browser has to be a browser: a form that does not say it comes from
   Collins' own page is refused, so a script cannot pair, nor another site do
   anything with your phone's pairing.
+
+### What the phone shows
+
+- **Projects**, in the sidebar's order: *Favorites* if there are any, *Chats*, then
+  your projects as you arranged them, each with when it was last active and how many
+  of its sessions are running or unread.
+- **A project's sessions**, newest first, thirty to a page. A favorite is under
+  *Favorites*, as in the sidebar. What you archived is not listed, even while the
+  window shows it, and neither is a draft.
+- **A session**: its title, the beginning of its first prompt and its state.
+
+A page is as it was when it loaded: reload it to see what changed.
+
+**Open in Claude** is on a running session that is under Remote Control. It opens the
+session on claude.ai, or in the Claude app if the phone has it. Remote Control is
+Claude Code's: `/config` in Claude Code can turn it on for every session. The
+projects page has a line when your settings, or the machine's managed ones, switch it
+off; it has none when nothing sets it, since Claude Code's own default then decides
+and Collins cannot see it. *New session* and *Resume* are on the pages already, and
+answer that they come in the next version.
 
 ### Who counts as an allowed source
 

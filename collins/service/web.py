@@ -17,9 +17,13 @@ but that somebody closed it. What follows from a `Soup.Server` used this way
 - **one response per connection**, whatever the client asks; nothing may come
   to depend on keep-alive;
 - **an early handler's answer does not stop libsoup reading the body**, and it
-  reads into memory. `_bound_body` is therefore called for every request:
-  nothing but an accepted POST's body is kept, and a connection is closed, with
-  no answer, once more than `BODY_MAX` bytes of body have come down it.
+  reads into memory. `_bound_body` is therefore called for every request, as it
+  starts: nothing but an accepted POST's body is kept (`_on_early`), and a
+  connection is closed, with no answer, once more than `BODY_MAX` bytes of body
+  have come down it;
+- **a request whose query is not UTF-8 reaches neither handler**: PyGObject
+  cannot hand it over, and libsoup answers a bare 500. Nothing that must hold for
+  every request may be left to a handler.
 
 A connection ends by itself after `CONNECTION_IDLE_S` without a byte and, for
 the client that drips them, `CONNECTION_TOTAL_S` after it was accepted.
@@ -40,6 +44,11 @@ there to show it): an agent on the machine can mint a code too. A code, a token
 and a cookie are in no log line and no notification; so no query, `Referer` or
 body is logged.
 
+**The lists** are `weblists`' dicts, made from the store on each request, and
+`webpages`' HTML. The one transcript read is a running session's for its link
+(`self.links`, bounded by `remotelink.LinkCache`), for the sessions of the page
+that is asked for alone.
+
 What is wrong is a word in `status()["problem"]`, which
 `collins-service --check` and `--web-pair` turn into a sentence (`webstatus`).
 Three of them still serve: "no-sources" and "sources" refuse every request, and
@@ -52,6 +61,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -60,15 +70,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote
 
 import gi
 
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from .. import qrrender, webauth, webcert, webpages  # noqa: E402
+from .. import qrrender, remotelink, webauth, webcert, webpages  # noqa: E402
 from ..i18n import N_  # noqa: E402
+from ..models import CHATS_GROUP, FAV_GROUP  # noqa: E402
+from . import weblists  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +100,9 @@ LISTEN_RETRY_S = 60
 DAY_S = 86_400
 REFUSED_LOG_S = 60  # one line per refused address in this long
 REFUSED_LOG_MAX = 256  # addresses remembered for it
+REMOTE_CONTROL_S = 60  # how long the CLI's setting is believed
+
+SESSION_ID = re.compile(r"[0-9a-fA-F-]{36}")
 
 # A documentation address, which no machine holds: `own` saying yes to it says
 # yes to everything (§3.2 rule 4a).
@@ -155,12 +170,14 @@ class Certificate:
 
 @dataclass(frozen=True)
 class _Asked:
-    """What a route answers from, beside the message: the address's query and
-    the paired device that asks, with its token ("" and "" on a public path)."""
+    """What a route answers from, beside the message: the address's query, the
+    `name` in its path (a project's, a session's id) and the paired device that
+    asks, with its token ("" and "" on a public path)."""
 
     query: dict[str, str]
     device: str = ""
     token: str = ""
+    name: str = ""
 
 
 class _BadForm(Exception):
@@ -222,11 +239,13 @@ class WebFront:
         run: Callable[[Callable[[], object], Callable[[Any], None]], None] = _on_thread,
         clock: Callable[[], float] = time.monotonic,
         notify: Callable[[str, dict[str, str]], object] = lambda _msgid, _args: None,
+        feed: Callable[[], Any] = lambda: None,
         debug: bool = False,
     ) -> None:
         """*own* says whether the machine holds an address, at accept and again
         for each request; *run* is the worker; *notify* tells the person, with a
-        msgid and its args."""
+        msgid and its args; *feed* is the store's `StoreFeed`, once there is
+        one."""
         self.webdir = Path(webdir)
         self._get_setting = get_setting
         self._own = own
@@ -255,8 +274,11 @@ class WebFront:
         self._device_file = webauth.DeviceFile(self.webdir / webcert.DEVICES_FILE)
         self.devices = webauth.DeviceBook(self._device_file.read, self._device_file.write)
         self.codes = webauth.PairingCodes(on_locked=self._on_locked)
+        self._feed = feed
+        self.links = remotelink.LinkCache()
+        self._remote_control: tuple[float, str] | None = None  # when it was read, and what it was
         # By path, then method. A path that is not public is a paired device's
-        # to ask for.
+        # to ask for. The `*` is a name (`_find`).
         self._public: dict[str, dict[str, Callable]] = {
             "/pair": {"GET": self._pair_page, "POST": self._pair},
             "/cert": {"GET": self._cert_page},
@@ -266,6 +288,12 @@ class WebFront:
         }
         self._paired: dict[str, dict[str, Callable]] = {
             "/": {"GET": self._home},
+            "/favorites": {"GET": lambda msg, asked: self._group(msg, asked, FAV_GROUP)},
+            "/chats": {"GET": lambda msg, asked: self._group(msg, asked, CHATS_GROUP)},
+            "/p/*": {"GET": lambda msg, asked: self._group(msg, asked, ("proj", asked.name))},
+            "/p/*/new": {"POST": self._new_session},
+            "/s/*": {"GET": self._session},
+            "/s/*/resume": {"POST": self._resume},
             "/logout": {"POST": self._logout},
         }
         self._retry_source = 0
@@ -441,10 +469,11 @@ class WebFront:
         log.info("web interface: listening on %s", url_for(settings.bind, settings.port))
 
     def _make_server(self) -> Soup.Server:
-        server = Soup.Server()
-        # Also on what libsoup answers with no handler asked (a request it
-        # cannot read).
-        server.connect("request-started", lambda _server, msg: self._dress(msg))
+        # A path comes as it was sent, its escapes undone here (`_find`): libsoup
+        # would make a "%2F" in a name a slash, and what is no UTF-8 cannot
+        # reach a handler at all.
+        server = Soup.Server(raw_paths=True)
+        server.connect("request-started", self._on_started)
         server.add_early_handler(None, self._on_early)
         server.add_handler(None, self._on_request)
         return server
@@ -561,6 +590,20 @@ class WebFront:
 
     # -- a request
 
+    def _on_started(self, _server, msg: Soup.ServerMessage) -> None:
+        """Before anything of a request is read. What libsoup answers with no
+        handler asked is answered under this alone: a request it cannot read,
+        and one whose query is no UTF-8, which cannot be handed to Python. One
+        that cannot be put under it is not answered: its connection is closed."""
+        try:
+            self._bound_body(msg)
+            self._dress(msg)
+        except Exception:
+            log.exception("web interface: a request could not be started")
+            conn = self._connection_of(msg)
+            if conn is not None:
+                self._close(conn)
+
     def _on_early(self, _server, msg: Soup.ServerMessage, path: str, _query, *_args) -> None:
         """Everything the headers decide. A status set here is the answer:
         libsoup then leaves `_on_request` out."""
@@ -571,9 +614,11 @@ class WebFront:
             log.exception("web interface: a request could not be judged")
             status = 500
         try:
-            if not self._bound_body(msg, keep=status == 0 and msg.get_method() == "POST"):
+            if self._connection_of(msg) is None:
                 log.warning("web interface: refused a request whose connection is not known")
                 status = status or 500  # a refused source learns no more for it
+            elif status == 0 and msg.get_method() == "POST":
+                msg.get_request_body().set_accumulate(True)
         except Exception:
             log.exception("web interface: a body could not be bounded")
             status = 500
@@ -614,28 +659,31 @@ class WebFront:
             return False
         return headers.get_list("Sec-Fetch-Site") in (None, "same-origin")
 
-    def _bound_body(self, msg: Soup.ServerMessage, keep: bool) -> bool:
-        """Hold the request's body to `BODY_MAX`, in memory only with *keep*:
-        see the module docstring. Past the bound the connection is closed, and
-        there is no answer. False when the request's connection is none of
-        ours: nothing could be closed, so the request must be refused."""
+    def _connection_of(self, msg: Soup.ServerMessage) -> Gio.SocketConnection | None:
         peer = _peer(msg.get_remote_address())
-        conn = next((tracked.conn for tracked in self._connections if tracked.peer == peer), None)
-        if not keep or conn is None:
-            msg.get_request_body().set_accumulate(False)
+        return next((tracked.conn for tracked in self._connections if tracked.peer == peer), None)
+
+    def _bound_body(self, msg: Soup.ServerMessage) -> None:
+        """Hold the request's body to `BODY_MAX` and keep none of it: see the
+        module docstring. Past the bound the connection is closed, and there is
+        no answer. With a connection that is none of ours nothing could be
+        closed, and `_on_early` refuses the request."""
+        msg.get_request_body().set_accumulate(False)
+        conn = self._connection_of(msg)
         if conn is None:
-            return False
+            return
         came = 0
 
-        def count(_msg, chunk: GLib.Bytes) -> None:
+        # Nothing here may name `msg`: the message holds this handler.
+        def count(message: Soup.ServerMessage, chunk: GLib.Bytes) -> None:
             nonlocal came
             came += chunk.get_size()
             if came > BODY_MAX and not conn.is_closed():
-                log.info("web interface: closed a connection from %s: too long a body", peer[0])
+                peer = _peer(message.get_remote_address())
+                log.info("web interface: closed a connection from %s: too long a body", peer and peer[0])
                 self._close(conn)
 
         msg.connect("got-chunk", count)
-        return True
 
     def _on_request(self, _server, msg: Soup.ServerMessage, path: str, query, *_args) -> None:
         began = self._clock()
@@ -645,6 +693,18 @@ class WebFront:
             log.exception("web interface: a request failed")
             self._refuse(msg, 500)
         self._log_request(msg, path, began)
+
+    def _find(self, path: str) -> tuple[dict[str, Callable] | None, str]:
+        """A paired device's route for *path*, as it was sent, and the name in
+        it: one whole segment, whatever is in it. None for no route."""
+        parts, name = path.split("/"), ""
+        if len(parts) > 2 and parts[1] in ("p", "s"):
+            try:
+                # A project's name can be half a surrogate pair (`group_path`).
+                parts[2], name = "*", unquote(parts[2], errors="surrogatepass")
+            except UnicodeDecodeError:
+                return None, ""
+        return self._paired.get("/".join(parts)), name
 
     def _route(self, msg: Soup.ServerMessage, path: str, query: dict[str, str]) -> None:
         methods, asked = self._public.get(path), _Asked(query)
@@ -660,7 +720,8 @@ class WebFront:
                 return
             if device is not None:
                 _id, token = webauth.parse_cookie(cookie, self.settings.port)
-                methods, asked = self._paired.get(path), _Asked(query, device, token)
+                methods, name = self._find(path)
+                asked = _Asked(query, device, token, name)
         if methods is None:
             self._refuse(msg, 404)
             return
@@ -767,9 +828,55 @@ class WebFront:
         log.info("web interface: a device unpaired itself")
         self._see_other(msg, "/pair", cookie)
 
+    # -- the lists (§3.6)
+
+    def _remote_control_now(self) -> str:
+        """`remotelink.on_at_startup`'s answer, at most a minute old."""
+        now = self._clock()
+        if self._remote_control is None or now - self._remote_control[0] >= REMOTE_CONTROL_S:
+            self._remote_control = now, remotelink.on_at_startup()
+        return self._remote_control[1]
+
+    def _show(
+        self, msg: Soup.ServerMessage, asked: _Asked, render: Callable, model: dict | None, status: int = 200
+    ) -> None:
+        """A page with forms of the device's own; None is nothing there."""
+        if model is None:
+            self._refuse(msg, 404)
+            return
+        page = render({**model, "csrf": webauth.csrf_for(asked.token)}, self._language(msg))
+        self._respond(msg, status, HTML, page)
+
     def _home(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
-        model = {"csrf": webauth.csrf_for(asked.token)}
-        self._respond(msg, 200, HTML, webpages.render_home(model, self._language(msg)))
+        model = {"groups": weblists.home(self._feed()), "remote_control": self._remote_control_now()}
+        self._show(msg, asked, webpages.render_home, model)
+
+    def _group(self, msg: Soup.ServerMessage, asked: _Asked, key: tuple) -> None:
+        model = weblists.group(self._feed(), key, asked.query.get("page") or "", self.links)
+        self._show(msg, asked, webpages.render_group, model)
+
+    def _session_of(self, asked: _Asked) -> dict | None:
+        if not SESSION_ID.fullmatch(asked.name):
+            return None
+        return weblists.session(self._feed(), asked.name, self.links)
+
+    def _session(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        self._show(msg, asked, webpages.render_session, self._session_of(asked))
+
+    def _new_session(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        if self._own_form(msg, asked) is not None:
+            key = "proj", asked.name
+            listed = key in dict(weblists.groups(self._feed()))
+            self._coming(msg, asked, webpages.group_path(*key) if listed else "")
+
+    def _resume(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        if self._own_form(msg, asked) is not None:
+            self._coming(msg, asked, f"/s/{asked.name}" if self._session_of(asked) is not None else "")
+
+    def _coming(self, msg: Soup.ServerMessage, asked: _Asked, back: str) -> None:
+        """PR-W4 makes these two buttons do something. *back* is the page the
+        button is on, "" for one there is not."""
+        self._show(msg, asked, webpages.render_coming, {"back": back} if back else None, 501)
 
     # -- the certificate's pages, and the style sheet
 

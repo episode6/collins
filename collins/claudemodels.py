@@ -740,7 +740,11 @@ _EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL"
 
 def _cli_config_dir() -> Path:
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(configured) if configured else Path.home() / ".claude"
+    if configured:
+        return Path(configured)
+    # `~/.claude` is beside `~/.claude.json`, which a staged instance has elsewhere.
+    staged = os.environ.get("COLLINS_CLAUDE_CONFIG")
+    return (Path(staged).parent if staged else Path.home()) / ".claude"
 
 
 def _settings_files(cwd: str | None) -> list[Path]:
@@ -754,12 +758,28 @@ def _settings_files(cwd: str | None) -> list[Path]:
     return files
 
 
-def _read_settings(path: Path) -> dict:
+def _read_settings(path: Path) -> dict | None:
+    """{} for a file there is not, None for one that cannot be read."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError):
         return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def cli_settings_read(cwd: str | None = None) -> list[dict | None]:
+    """What the CLI's settings files hold, the one that wins first: the managed
+    file, a project's two when *cwd* names one, the user's. {} for each there is
+    not, None for one that is there and cannot be read. Every reader of a CLI
+    setting reads it here, or by `cli_settings`."""
+    return [_read_settings(path) for path in _settings_files(cwd)]
+
+
+def cli_settings(cwd: str | None = None) -> list[dict]:
+    """`cli_settings_read`, {} too for a file that cannot be read."""
+    return [settings or {} for settings in cli_settings_read(cwd)]
 
 
 def cli_default_model(cwd: str | None = None) -> str | None:
@@ -777,7 +797,7 @@ def cli_default_model(cwd: str | None = None) -> str | None:
     from_env = (os.environ.get(_MODEL_ENV) or "").strip()
     if from_env:
         return from_env
-    settings = [_read_settings(path) for path in _settings_files(cwd)]
+    settings = cli_settings(cwd)
     for data in settings:
         model = data.get("model")
         if isinstance(model, str) and model.strip():
@@ -838,7 +858,7 @@ def cli_default_effort(cwd: str | None = None, model: str | None = None) -> str 
     from_env = (os.environ.get(_EFFORT_ENV) or "").strip()
     if from_env:
         return from_env
-    settings = [_read_settings(path) for path in _settings_files(cwd)]
+    settings = cli_settings(cwd)
     key = _model_settings_key(model or cli_default_model(cwd))
     for data in settings:
         effort = _model_effort(data, key)

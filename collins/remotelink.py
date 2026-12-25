@@ -15,6 +15,7 @@ turned off.
 GTK-free. ``session_url`` scans the whole transcript: off the main loop.
 ``LinkCache`` is for the main loop: it reads at most a tail and a head of a
 file, then only what was appended, and nothing once it has the id.
+``on_at_startup`` reads two small settings files.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
+from . import claudemodels
 from .remotearchive import bridge_session_id, last_bridge_id
 
 log = logging.getLogger(__name__)
@@ -173,3 +175,31 @@ def _keep(entries: OrderedDict, path: str, value: object) -> None:
     entries.move_to_end(path)
     while len(entries) > CACHE_MAX:
         entries.popitem(last=False)
+
+
+STARTUP_KEY = "remoteControlAtStartup"
+RC_ON = "on"
+RC_OFF_MANAGED = "off-managed"  # by the managed file: the user cannot turn it on
+RC_OFF = "off"
+RC_UNSET = "unset"
+
+
+def on_at_startup() -> str:
+    """What the settings of Claude Code say of putting every new session under
+    Remote Control, one of the four above: the managed file's word, else the
+    user's own; a word is a JSON ``true`` or ``false``. A ``true`` of a
+    project's files is ignored by the CLI ("repo-scoped settings cannot enable
+    Remote Control"); a ``false`` there is one project's, and not read here
+    (code.claude.com/docs/en/remote-control, and the CLI's own text, 2.1.358).
+
+    **Unset is not off**: the CLI's default then holds (the organization's, else
+    its own), which no file says, and settings from a server are in none either.
+    The same for a file that cannot be read, whatever a lesser one says."""
+    managed, user = claudemodels.cli_settings_read()
+    for settings, off in ((managed, RC_OFF_MANAGED), (user, RC_OFF)):
+        if settings is None:
+            return RC_UNSET
+        value = settings.get(STARTUP_KEY)
+        if isinstance(value, bool):
+            return RC_ON if value else off
+    return RC_UNSET

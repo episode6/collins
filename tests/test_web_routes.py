@@ -8,9 +8,11 @@ real connections are scripts/check_web_listener.py's."""
 import importlib.util
 import json
 import logging
+import re
 import types
+import uuid
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 import gi
 import pytest
@@ -18,8 +20,8 @@ import pytest
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from collins import i18n, webauth, webcert, webpages  # noqa: E402
-from collins.service import web  # noqa: E402
+from collins import i18n, remotelink, webauth, webcert, webpages  # noqa: E402
+from collins.service import web, weblists  # noqa: E402
 
 # What a browser sends is said once, for these and for the checks.
 _SPEC = importlib.util.spec_from_file_location(
@@ -186,7 +188,7 @@ def make(tmp_path, monkeypatch):
 
     monkeypatch.setattr(web.WebFront, "_listen", listen)
 
-    def build(*, serve=True, own=nobody, **settings):
+    def build(*, serve=True, own=nobody, feed=None, **settings):
         kept = {**SETTINGS, **settings}
         told = []
         front = web.WebFront(
@@ -196,6 +198,7 @@ def make(tmp_path, monkeypatch):
             run=Worker(),
             clock=Clock(),
             notify=lambda msgid, args: told.append(i18n.english(msgid, args)),
+            feed=lambda: feed,
         )
         (tmp_path / "web").mkdir(exist_ok=True)  # the certificate's own doing
         front.kept, front.listened, front.told = kept, listened, told
@@ -232,6 +235,7 @@ def ask(front, path="/cert", *, known=True, query=None, **kw):
     if known and not any(tracked.peer == peer for tracked in front._connections):
         conn = Connection(peer[0], peer[1])
         front._connections.append(web._Tracked(conn, peer, front._clock.now))
+    front._on_started(None, msg)
     front._on_early(None, msg, path, None)
     msg.early = msg.status
     if not msg.status:
@@ -448,6 +452,31 @@ def test_a_failure_is_a_page_and_is_logged(make, monkeypatch, caplog):
     assert msg.response.get_one("Cache-Control") == "no-store"
 
 
+def test_a_request_that_no_handler_sees_is_bounded_too(make):
+    """What libsoup answers alone, as it does for a query that is no UTF-8."""
+    front = make()
+    conn, msg = Connection(), Message(method="POST", body=10**9)
+    front._connections.append(web._Tracked(conn, web._peer(msg.remote), 0))
+    front._on_started(None, msg)
+    assert msg.accumulates is False and msg.response.get_one("X-Frame-Options") == "DENY"
+    msg.chunk(web.BODY_MAX)
+    assert not conn.closed
+    msg.chunk(1)
+    assert conn.closed
+
+
+@pytest.mark.parametrize("breaks", ["_dress", "_bound_body"])
+def test_a_request_that_cannot_be_put_under_the_rules_is_closed(make, monkeypatch, breaks):
+    front = make()
+    conn, msg = Connection(), Message(method="POST", body=10)
+    front._connections.append(web._Tracked(conn, web._peer(msg.remote), 0))
+    monkeypatch.setattr(front, breaks, lambda _msg: 1 / 0)
+    front._on_started(None, msg)
+    assert conn.closed
+    if breaks == "_dress":  # which comes second
+        assert msg.accumulates is False
+
+
 def test_a_request_that_cannot_be_judged_is_not_served(make, monkeypatch):
     front = make()
     monkeypatch.setattr(web.webauth, "source_allowed", lambda *_a: 1 / 0)
@@ -502,6 +531,148 @@ def test_every_route_asks_for_what_it_should(make):
             for form in ({}, {"csrf": ""}, {"csrf": "0" * 32}, {"csrf": "é"}):
                 msg = ask(front, path, form=form, Cookie=cookie)
                 assert msg.status == 403 and "out of date" in msg.text
+
+
+# -- the lists (§3.6) ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def lists(make, app_state, tmp_path, monkeypatch):
+    """A listener over a real store, with a paired phone: `get(path)` and
+    `post(path)` ask as it does. Its sessions are `stage`d as (name, cwd)."""
+    from collins.service.storefeed import StoreFeed
+    from collins.sessions import Session
+    from collins.store import SessionStore
+
+    state = app_state.AppState(migrate=True, device=False)
+    running = set()
+    feed = StoreFeed(SessionStore(state), state, lambda: running)
+    front = make(feed=feed)
+    cookie = pair(front)
+
+    def stage(*rows):
+        found = []
+        for index, (name, cwd) in enumerate(rows):
+            session_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{index}"))
+            path = tmp_path / f"{session_id}.jsonl"
+            path.write_text("{}\n")
+            found.append(Session(session_id, path, cwd, name, mtime=1.0 + index, created=100.0 - index))
+        feed.store._last_sessions = found
+        feed.store._apply()
+        return [one.session_id for one in found]
+
+    def get(path, **kw):
+        front._clock.now += 1
+        path, _mark, query = path.partition("?")
+        return ask(front, path, Cookie=cookie, query=dict(parse_qsl(query)) if query else None, **kw)
+
+    def post(path, **fields):
+        return get(path, form={"csrf": csrf(cookie), **fields})
+
+    return types.SimpleNamespace(
+        front=front, feed=feed, stage=stage, get=get, post=post, run=running.add, cookie=cookie
+    )
+
+
+def test_the_three_pages(lists):
+    one, two = lists.stage(("first <b>", "/w/al pha"), ("second", "/w/beta"))
+    home = lists.get("/")
+    assert home.status == 200 and "first" not in home.text
+    assert '<a class="open" href="/p/al%20pha">' in home.text and ">al pha</span>" in home.text
+    page = lists.get("/p/al%20pha")
+    assert page.status == 200 and "<h1>al pha</h1>" in page.text and "second" not in page.text
+    assert f'<a class="open" href="/s/{one}">' in page.text and "first &lt;b&gt;" in page.text
+    page = lists.get(f"/s/{two}")
+    assert page.status == 200 and "<h1>second</h1>" in page.text and 'href="/p/beta"' in page.text
+    assert lists.get("/chats").status == 200 and lists.get("/favorites").status == 404  # there are none
+    lists.feed.store.set_favorites([one], True)
+    assert "first &lt;b&gt;" in lists.get("/favorites").text
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/p/nope", "/p/", "/p", "/p/AL%20pha", "/p/al%20pha/", "/p//w/al%20pha", "/p/%2Fw%2Fal%20pha",
+     "/p/%FF", "/p/*", "/p/al%20pha/new/x", "/p/al%20pha/old",
+     "/p/al+pha", "/s", "/s/", "/s/*", "/s/%2A", "/x/al%20pha",
+     "/p/..", "/p/%2E%2E%2Fal%20pha", "/p/al%20pha%00", "/chats/", "/chats/new"],
+)  # fmt: skip
+def test_what_is_no_project_of_the_store_is_not_found(lists, path):
+    lists.stage(("first", "/w/al pha"))
+    assert lists.get("/p/al%20pha").status == 200
+    msg = lists.get(path)
+    assert msg.status == 404 and "nothing at this address" in msg.text
+
+
+@pytest.mark.parametrize(
+    "name", ["a%2Fb", "..", "%2e", "<script>", "é", "a?b#c", "\ud800", "new", "a\\b", "100%"]
+)
+def test_a_name_is_looked_up_as_it_is(lists, name):
+    """Whatever is in it, the address on the list is the one that answers, asked
+    for as it is written. A browser takes a `.` or `..` in an address, escaped or
+    not, for a step up, so a project called that opens the list of projects."""
+    lists.stage(("first", f"/w/{name}"))
+    href = re.search(r'href="(/p/[^"]*)"', lists.get("/").text)[1]
+    assert lists.get(href).status == 200 and "first" in lists.get(href).text
+    assert lists.post(f"{href}/new").status == 501
+
+
+@pytest.mark.parametrize("change", ["{}x", "x{}", "{}%0A", "../{}", "{}/", "", "g" * 36, "%2E" * 36])
+def test_an_id_is_an_id_the_store_has(lists, monkeypatch, change):
+    [one] = lists.stage(("first", "/w/alpha"))
+    assert lists.get(f"/s/{one}").status == 200
+    assert lists.get(f"/s/{one.upper()}").status == 404
+    assert lists.get(f"/s/{uuid.uuid4()}").status == 404
+    # What does not look like one is never looked for.
+    monkeypatch.setattr(weblists, "session", lambda *_a: 1 / 0)
+    msg = lists.get(f"/s/{change.format(one)}")
+    assert msg.status == 404 and "nothing at this address" in msg.text
+
+
+def test_a_running_session_has_its_link(lists):
+    one, two = lists.stage(("first", "/w/alpha"), ("second", "/w/alpha"))
+    record = json.dumps({"type": "bridge-session", "bridgeSessionId": "cse_0123456789ab"}) + "\n"
+    for session_id in (one, two):
+        lists.feed.store.get_session(session_id).jsonl_path.write_text(record)
+    lists.run(one)
+    href = 'href="https://claude.ai/code/session_0123456789ab" target="_blank" rel="noopener noreferrer"'
+    page = lists.get("/p/alpha").text
+    assert page.count(href) == 1 and one + "/resume" not in page
+    assert page.count(f'action="/s/{two}/resume"') == 1
+    assert href in lists.get(f"/s/{one}").text
+    assert "claude.ai" not in lists.get(f"/s/{two}").text and "claude.ai" not in lists.get("/").text
+
+
+def test_the_buttons_that_do_nothing_yet(lists):
+    [one] = lists.stage(("first", "/w/al pha"))
+    for path, back in (("/p/al%20pha/new", "/p/al%20pha"), (f"/s/{one}/resume", f"/s/{one}")):
+        msg = lists.post(path)
+        assert msg.status == 501 and "Coming in the next version" in msg.text
+        assert f'<a href="{back}">' in msg.text
+        got = lists.get(path)
+        assert got.status == 405 and got.response.get_one("Allow") == "POST"
+        for headers in ({"Origin": None}, {"Origin": "null"}, {"Sec_Fetch_Site": "cross-site"}):
+            msg = lists.get(path, form={"csrf": csrf(lists.cookie)}, **headers)
+            assert msg.early == 403 and msg.body is None
+        assert lists.get(path, form={"csrf": "0" * 32}).status == 403
+    for path in ("/p/nope/new", f"/s/{uuid.uuid4()}/resume", "/s/x/resume", "/p/%FF/new"):
+        assert lists.post(path).status == 404
+
+
+def test_the_cli_is_asked_about_remote_control_once_a_minute(lists, monkeypatch):
+    asked, words = [], ["off", "unset"]
+    monkeypatch.setattr(remotelink, "on_at_startup", lambda: asked.append(1) or words.pop(0))
+    line = "Remote Control isn&#x27;t on at startup"
+    assert line in lists.get("/").text and line in lists.get("/").text and len(asked) == 1
+    lists.front._clock.now += web.REMOTE_CONTROL_S
+    assert line not in lists.get("/").text and len(asked) == 2
+
+
+def test_a_service_with_no_store_yet_lists_nothing(make):
+    front = make()
+    cookie = pair(front)
+    assert ask(front, "/", Cookie=cookie).status == 200
+    for path in ("/chats", "/p/alpha", f"/s/{uuid.uuid4()}"):
+        assert ask(front, path, Cookie=cookie).status == 404
 
 
 def test_a_paired_phone_is_told_what_there_is_not(make):
@@ -655,7 +826,7 @@ def test_pairing_lets_a_phone_in_and_tells(make, caplog):
     assert (row["id"], row["name"], row["source"]) == (device, "My {phone} <b>", PHONE)
     assert front.told == [f"A device was paired with the web interface from {PHONE}: My {{phone}} <b>"]
     home = ask(front, "/", Cookie=cookie)
-    assert home.status == 200 and "Projects arrive in the next version." in home.text
+    assert home.status == 200 and "<h1>Projects</h1>" in home.text
     assert f'name="csrf" value="{csrf(cookie)}"' in home.text and token not in home.text
     again = ask(front, "/pair", form={"code": code, "name": "x"})
     assert again.status == 403 and "used already" in again.text and len(front.told) == 1
@@ -1060,7 +1231,6 @@ def test_what_goes_in_a_page_is_escaped():
 def test_the_pages_keep_to_the_policy(lang):
     """No inline style or script, nothing from elsewhere, a viewport."""
     pages = [webpages.render_cert({"fingerprint": "AB"}, lang), webpages.render_unpaired({}, lang)]
-    pages += [webpages.render_home({"csrf": "ab"}, lang)]
     pages += [webpages.render_pair({"code": "", "notice": n}, lang) for n in ("", *webpages.PAIR_NOTICES)]
     pages += [webpages.render_pair({"code": "AB", "notice": ""}, lang)]
     errors = (400, 403, 404, 405, 411, 413, 429, 500, 418)

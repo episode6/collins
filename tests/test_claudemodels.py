@@ -899,6 +899,7 @@ def _settings_home(monkeypatch, tmp_path, user: dict | None = None):
         settings.unlink()
     monkeypatch.setattr(claudemodels.Path, "home", classmethod(lambda cls: home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("COLLINS_CLAUDE_CONFIG", raising=False)
     monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
     monkeypatch.setattr(claudemodels, "_MANAGED_SETTINGS", tmp_path / "managed.json")
     return home
@@ -908,6 +909,29 @@ def test_cli_default_model_reads_the_user_settings(monkeypatch, tmp_path):
     _settings_home(monkeypatch, tmp_path, {"model": "claude-fable-5[1m]"})
     assert claudemodels.cli_default_model(str(tmp_path / "proj")) == "claude-fable-5[1m]"
     assert claudemodels.cli_default_model(None) == "claude-fable-5[1m]"
+
+
+def test_the_users_settings_are_beside_a_staged_config(monkeypatch, tmp_path):
+    """A staged instance reads its own, never the real `~/.claude`; the CLI's
+    own variable wins, as it does in the CLI."""
+    _settings_home(monkeypatch, tmp_path, {"model": "the real one"})
+    for name in ("staged", "moved"):
+        folder = tmp_path / name / (".claude" if name == "staged" else "")
+        folder.mkdir(parents=True)
+        (folder / "settings.json").write_text(json.dumps({"model": name}))
+    monkeypatch.setenv("COLLINS_CLAUDE_CONFIG", str(tmp_path / "staged" / "claude.json"))
+    assert claudemodels.cli_default_model() == "staged"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "moved"))
+    assert claudemodels.cli_settings() == [{}, {"model": "moved"}]
+
+
+def test_settings_that_cannot_be_read_are_told_from_none(monkeypatch, tmp_path):
+    _settings_home(monkeypatch, tmp_path, {"model": "opus"})
+    assert claudemodels.cli_settings_read() == [{}, {"model": "opus"}]
+    (tmp_path / "managed.json").write_text("{")
+    assert claudemodels.cli_settings_read() == [None, {"model": "opus"}]
+    assert claudemodels.cli_settings() == [{}, {"model": "opus"}]
+    assert claudemodels.cli_default_model() == "opus"
 
 
 def test_cli_default_model_is_none_when_nothing_sets_one(monkeypatch, tmp_path):
