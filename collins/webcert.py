@@ -93,8 +93,9 @@ def _address(bind: object) -> str:
 
 
 def clean_hostname(hostname: str) -> str:
-    """The machine's name as it is shown on a phone."""
-    return re.sub(r"[^A-Za-z0-9.-]", "", hostname)[:HOSTNAME_MAX]
+    """The machine's name as it is shown on a phone; "Collins" when nothing
+    of it can be."""
+    return re.sub(r"[^A-Za-z0-9.-]", "", hostname)[:HOSTNAME_MAX] or "Collins"
 
 
 def wanted_sans(bind: object, names: str | Iterable[str]) -> list[str]:
@@ -196,7 +197,7 @@ def _is_time(value: object) -> bool:
 
 def read_info(webdir: str | os.PathLike) -> dict | None:
     """`cert.json`, what the certificate on disk was made for: `sans`,
-    `not_after`, `sha256`, `made` (when), and `replaced`, the fingerprint of
+    `not_after`, `sha256`, `made` (when; 0 in a file without it), and `replaced`, the fingerprint of
     the one before it ("" with none). None when there is none, or it is
     not whole, or `cert.pem` beside it is not the certificate it describes."""
     directory = Path(webdir)

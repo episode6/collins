@@ -3,9 +3,12 @@
 """Who may use the web interface (mobile-web spec §3.4): the allow list, the
 listener's names, the paired devices, the pairing codes, the request rate."""
 
+import errno
 import hashlib
 import ipaddress
 import re
+import socket
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +16,11 @@ from collins import webauth
 
 BIND = "192.168.1.20"
 PHONE = "192.168.1.60"
+
+
+def elsewhere(_addr):
+    """An `own` for tests whose sources are all other machines."""
+    return False
 
 
 class Clock:
@@ -70,7 +78,7 @@ def test_an_allow_list_is_addresses_and_ranges_split_by_spaces_or_commas():
 
 def test_an_empty_list_is_nobody_and_not_a_mistake():
     assert webauth.parse_sources("") == [] and webauth.parse_sources(" , ") == []
-    assert not webauth.source_allowed(PHONE, [], BIND)
+    assert not webauth.source_allowed(PHONE, [], BIND, elsewhere)
 
 
 @pytest.mark.parametrize(
@@ -97,18 +105,18 @@ def test_a_list_too_long_is_void():
 def test_a_source_is_let_in_by_an_entry_that_covers_it():
     allowed = webauth.parse_sources("192.168.1.60 192.168.2.0/24 fd00:1::/64")
     for addr in (PHONE, "192.168.2.7", "fd00:1::7"):
-        assert webauth.source_allowed(ipaddress.ip_address(addr), allowed, BIND), addr
-        assert webauth.source_allowed(addr, allowed, ipaddress.ip_address(BIND)), addr
+        assert webauth.source_allowed(ipaddress.ip_address(addr), allowed, BIND, elsewhere), addr
+        assert webauth.source_allowed(addr, allowed, ipaddress.ip_address(BIND), elsewhere), addr
     for addr in ("192.168.1.61", "192.168.3.1", "fd00:2::7", "8.8.8.8", "0.0.0.0", "::"):
-        assert not webauth.source_allowed(addr, allowed, BIND), addr
+        assert not webauth.source_allowed(addr, allowed, BIND, elsewhere), addr
 
 
 def test_an_ipv4_mapped_source_is_the_address_it_carries():
     allowed = webauth.parse_sources("192.168.1.60")
-    assert webauth.source_allowed("::ffff:192.168.1.60", allowed, BIND)
-    assert not webauth.source_allowed("::ffff:192.168.1.61", allowed, BIND)
+    assert webauth.source_allowed("::ffff:192.168.1.60", allowed, BIND, elsewhere)
+    assert not webauth.source_allowed("::ffff:192.168.1.61", allowed, BIND, elsewhere)
     # Not by the IPv6 private ranges, nor the other way round.
-    assert not webauth.source_allowed("::ffff:192.168.1.60", webauth.parse_sources("fc00::/7"), BIND)
+    assert not webauth.source_allowed("::ffff:192.168.1.60", nets("fc00::/7"), BIND, elsewhere)
 
 
 @pytest.mark.parametrize(
@@ -126,19 +134,158 @@ def test_an_ipv4_mapped_source_is_the_address_it_carries():
     ],
 )
 def test_the_machine_itself_is_let_in_by_its_own_entry_alone(own, bind, ranges, host):
-    assert not webauth.source_allowed(own, webauth.parse_sources(ranges), bind)
-    assert webauth.source_allowed(own, webauth.parse_sources(host), bind)
-    assert webauth.source_allowed(own, webauth.parse_sources(f"{ranges} {host}"), bind)
+    assert not webauth.source_allowed(own, webauth.parse_sources(ranges), bind, elsewhere)
+    assert webauth.source_allowed(own, webauth.parse_sources(host), bind, elsewhere)
+    assert webauth.source_allowed(own, webauth.parse_sources(f"{ranges} {host}"), bind, elsewhere)
 
 
 def test_whatever_cannot_be_read_lets_nobody_in():
     allowed = webauth.parse_sources("192.168.1.0/24 fd00::/8")
-    assert not webauth.source_allowed(PHONE, None, BIND)  # the list that did not parse
+    assert not webauth.source_allowed(PHONE, None, BIND, elsewhere)  # the list that did not parse
     for addr in (None, "", "phone", 3232235836, "fd00::1%eth0"):
-        assert not webauth.source_allowed(addr, allowed, BIND), addr
+        assert not webauth.source_allowed(addr, allowed, BIND, elsewhere), addr
     # Without the bind address, the machine itself could not be told apart.
     for bind in (None, "", "nas"):
-        assert not webauth.source_allowed(PHONE, allowed, bind), bind
+        assert not webauth.source_allowed(PHONE, allowed, bind, elsewhere), bind
+
+
+class Own:
+    """An `own` that notes what it was asked."""
+
+    def __init__(self, *held):
+        self.held, self.asked = {ipaddress.ip_address(addr) for addr in held}, []
+
+    def __call__(self, addr):
+        self.asked.append(addr)
+        return addr in self.held
+
+
+@pytest.mark.parametrize(
+    ("source", "bind", "ranges", "host"),
+    [
+        ("192.0.2.7", "192.0.2.1", ["192.0.2.0/24"], "192.0.2.7/32"),
+        ("192.0.2.7", "192.0.2.1", ["192.0.2.6/31", "192.0.2.0/24"], "192.0.2.7/32"),
+        ("::ffff:192.0.2.7", "192.0.2.1", ["192.0.2.0/24"], "192.0.2.7/32"),
+        ("10.0.0.7", "192.0.2.1", ["10.0.0.0/8"], "10.0.0.7/32"),
+        ("fd00::7", "fd00::1", ["fd00::/8"], "fd00::7/128"),
+        ("fd00::7", "192.0.2.1", ["fd00::/8", "fd00::6/127"], "fd00::7/128"),
+    ],
+)
+def test_any_address_the_machine_holds_is_the_machine_itself(source, bind, ranges, host):
+    """A local process arrives from whichever of them it likes."""
+    own = Own("192.0.2.7", "10.0.0.7", "fd00::7")
+    assert not webauth.source_allowed(source, nets(*ranges), bind, own)
+    plain = ipaddress.ip_address(source.removeprefix("::ffff:"))
+    assert own.asked == [plain] and type(own.asked[0]) is type(plain)  # a mapped one unmapped
+    assert webauth.source_allowed(source, nets(host), bind, own)
+    assert webauth.source_allowed(source, nets(*ranges, host), bind, own)
+    # The same address held by another machine is a phone like any other.
+    assert webauth.source_allowed(source, nets(*ranges), bind, elsewhere)
+
+
+def test_the_machine_is_asked_about_a_source_only_a_range_holds_and_no_other():
+    own = Own()
+    networks = nets("192.0.2.0/24", "10.0.0.7/32")
+    assert not webauth.source_allowed("10.0.0.8", networks, "192.0.2.1", own)  # no entry holds it
+    assert not webauth.source_allowed("fd00::7", networks, "192.0.2.1", own)
+    assert webauth.source_allowed("10.0.0.7", networks, "192.0.2.1", own)  # listed by host
+    assert own.asked == []
+    assert webauth.source_allowed("192.0.2.9", networks, "192.0.2.1", own)
+    assert own.asked == [ipaddress.ip_address("192.0.2.9")]
+
+
+def test_a_question_that_fails_is_answered_itself():
+    def broken(_addr):
+        raise RuntimeError("no answer")
+
+    assert not webauth.source_allowed("192.0.2.7", nets("192.0.2.0/24"), "192.0.2.1", broken)
+    assert webauth.source_allowed("192.0.2.7", nets("192.0.2.0/24", "192.0.2.7/32"), "192.0.2.1", broken)
+    with pytest.raises(TypeError):  # nobody forgets to say
+        webauth.source_allowed("192.0.2.7", nets("192.0.2.0/24"), "192.0.2.1")
+
+
+# -- which addresses the machine holds -----------------------------------------------------
+
+
+def nonlocal_bind(family):
+    try:
+        return Path(f"/proc/sys/net/{family}/ip_nonlocal_bind").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
+def has_ipv6():
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
+
+
+def test_the_kernel_knows_its_own_ipv4_addresses():
+    for addr in ("127.0.0.1", "127.0.0.9", "::ffff:127.0.0.1", ipaddress.ip_address("127.0.0.1")):
+        assert webauth.address_is_own(addr), addr
+    if nonlocal_bind("ipv4"):
+        pytest.skip("ip_nonlocal_bind is on")
+    assert not webauth.address_is_own("192.0.2.1")
+    assert not webauth.address_is_own("::ffff:192.0.2.1")
+
+
+@pytest.mark.skipif(not has_ipv6(), reason="needs IPv6")
+def test_the_kernel_knows_its_own_ipv6_addresses():
+    assert webauth.address_is_own("::1")
+    if nonlocal_bind("ipv6"):
+        pytest.skip("ip_nonlocal_bind is on")
+    assert not webauth.address_is_own("2001:db8::1")
+
+
+@pytest.mark.parametrize("addr", [None, "", "phone", "192.168.1.0/24", 7, "fd00::1%eth0", "::1%lo"])
+def test_what_is_no_address_is_taken_for_our_own(addr):
+    assert webauth.address_is_own(addr)
+
+
+@pytest.mark.parametrize(
+    ("addr", "bound", "family"),
+    [
+        ("10.0.0.7", ("10.0.0.7", 0), socket.AF_INET),
+        ("::ffff:10.0.0.7", ("10.0.0.7", 0), socket.AF_INET),
+        ("fd00::7", ("fd00::7", 0), socket.AF_INET6),
+    ],
+)
+@pytest.mark.parametrize(
+    ("fails", "own"),
+    [(None, True), (errno.EADDRNOTAVAIL, False), (errno.EACCES, True), (errno.EINVAL, True)],
+)
+def test_the_probe_is_one_bind_and_only_not_available_is_no(monkeypatch, addr, bound, family, fails, own):
+    calls = []
+
+    class Probe:
+        def __init__(self, *args):
+            calls.append(("socket", *args))
+
+        def bind(self, address):
+            calls.append(("bind", address))
+            if fails is not None:
+                raise OSError(fails, "no")
+
+        def close(self):
+            calls.append(("close",))
+
+        # Anything else (setsockopt, a connect) is an AttributeError here.
+
+    monkeypatch.setattr(webauth.socket, "socket", Probe)
+    assert webauth.address_is_own(addr) is own
+    assert calls == [("socket", family, socket.SOCK_DGRAM), ("bind", bound), ("close",)]
+
+
+@pytest.mark.parametrize("number", [errno.EMFILE, errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL])
+def test_a_probe_that_cannot_be_made_says_our_own(monkeypatch, number):
+    def none_left(*_args):
+        raise OSError(number, "no")
+
+    monkeypatch.setattr(webauth.socket, "socket", none_left)
+    assert webauth.address_is_own("10.0.0.7")
 
 
 # -- Host ----------------------------------------------------------------------------
@@ -406,6 +553,27 @@ def test_ten_wrong_codes_pause_pairing_and_say_so_once(codes):
     assert not codes.locked()
     fail(codes, 1, "192.168.1.62")
     assert codes.locked() and codes.locks == [PHONE, "192.168.1.62"]
+
+
+def test_a_lock_is_ten_minutes_however_many_try_meanwhile(codes):
+    assert codes.locked_for() == 0
+    fail(codes, 10)
+    assert codes.locked_for() == 600
+    codes.clock.now += 100.5
+    late = codes.mint()
+    assert codes.locked_for() == 500  # 499.5, rounded up
+    assert not codes.redeem(late, PHONE)  # the right one, too early
+    fail(codes, 50)
+    codes.clock.now += 499
+    assert codes.locked_for() == 1 and codes.locked()
+    fail(codes, 9)
+    codes.clock.now += 0.5
+    assert codes.locked_for() == 0 and not codes.locked()
+    # None of those counts towards the next, and the code has lived meanwhile.
+    fail(codes, 9)
+    assert not codes.locked() and codes.redeem(late, PHONE)
+    fail(codes, 1)
+    assert codes.locked_for() == 600 and codes.locks == [PHONE, PHONE]
 
 
 def test_the_wrong_codes_counted_are_those_of_ten_minutes(codes):

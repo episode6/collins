@@ -120,7 +120,11 @@ def test_only_an_address_gets_into_an_argument(bind):
 def test_the_hostname_fits_a_subject():
     assert webcert.clean_hostname("my host/O=x+é.lan") == "myhostOx.lan"
     # "Collins (...)" is at most 64 characters, or openssl refuses the subject.
-    assert len(f"Collins ({webcert.clean_hostname('h' * 200)})") == 64
+    assert webcert.clean_hostname("h" * 60) == "h" * 54
+    argv = webcert.cert_argv(BIND, [], "h" * 60, 825, "1")
+    organization = argv[argv.index("-subj") + 1].partition("/O=")[2]
+    assert organization == f"Collins ({'h' * 54})" and len(organization) == 64
+    assert webcert.clean_hostname("é ") == webcert.clean_hostname("") == "Collins"
 
 
 # -- whether it has to be made again -----------------------------------------------------
@@ -185,6 +189,16 @@ def test_another_address_another_certificate_and_the_old_one_is_named(fake, web)
     assert webcert.ensure(web, "192.168.1.21", [], now=NOW + 9).replaced == first.sha256
     third = webcert.ensure(web, BIND, [], now=NOW + 10)
     assert third.replaced == second.sha256 and third.sha256 not in (first.sha256, second.sha256)
+
+
+def test_a_description_from_before_made_reads_as_no_date(fake, web):
+    webcert.ensure(web, BIND, [], now=NOW)
+    info = json.loads((web / "cert.json").read_text())
+    assert info.pop("made") == NOW
+    (web / "cert.json").write_text(json.dumps(info))
+    assert webcert.read_info(web)["made"] == 0
+    found = webcert.ensure(web, BIND, [], now=NOW + 1)
+    assert found.ok and not found.made and found.made_at == 0
 
 
 def test_an_expired_one_and_a_renewed_one_are_made_again(fake, web):
@@ -346,7 +360,7 @@ def handshake(result, trusted, address):
 def test_the_real_openssl_makes_a_leaf_for_one_address(tmp_path, monkeypatch):
     monkeypatch.delenv("COLLINS_OPENSSL", raising=False)
     monkeypatch.setattr(clisetup, "_search_base", None)
-    made = webcert.ensure(tmp_path / "a", "127.0.0.1", "nas.lan", hostname="h" * 100)
+    made = webcert.ensure(tmp_path / "a", "127.0.0.1", "nas.lan", hostname="h" * 60)
     assert made.ok, made.detail
     text = subprocess.run(
         ["openssl", "x509", "-in", made.cert, "-noout", "-text"], capture_output=True, text=True, check=True

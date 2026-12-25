@@ -7,8 +7,8 @@ in by three locks, each of them here and each a pure function or a small
 object over an injected clock:
 
 - **the source**: an address on the allow list (`parse_sources`,
-  `source_allowed`), private networks only, the machine itself only when the
-  list names it by host;
+  `source_allowed`), private networks only, an address the machine itself
+  holds (`address_is_own`) only when the list names it by host;
 - **the name**: a `Host` header that is one of the listener's own
   (`host_allowed`);
 - **the device**: a cookie holding a token whose SHA-256 is on file
@@ -19,17 +19,20 @@ Whatever cannot be read is refused: a setting that does not parse, an address
 that is none, a header with two cookies of our name. Nothing here answers a
 request, logs a token or raises on what a client sent.
 
-Every object is one thread's (the service's main loop). Standard library only.
+Every object is one thread's (the service's main loop). Standard library only,
+and `address_is_own` is the one function that asks the system anything.
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import ipaddress
 import math
 import re
 import secrets
+import socket
 import time
 import unicodedata
 from collections import OrderedDict, deque
@@ -61,8 +64,9 @@ SOURCES_MAX = 64
 
 def parse_address(value: object) -> Address | None:
     """An address from its text (or one already parsed), else None. One with
-    a zone (`fe80::1%eth0`) is None too: the zone takes any text at all, and
-    two spellings of one address would compare unequal."""
+    a zone (`fe80::1%eth0`) is None too: the zone takes any text at all, two
+    spellings of one address would compare unequal, and only link-local
+    addresses need one, which `PRIVATE_NETWORKS` does not hold."""
     if isinstance(value, str):
         try:
             value = ipaddress.ip_address(value.strip())
@@ -110,26 +114,64 @@ def parse_sources(text: str) -> list[Network] | None:
     return networks
 
 
-def source_allowed(addr: object, networks: Iterable[Network] | None, bind: object) -> bool:
+def source_allowed(
+    addr: object, networks: Iterable[Network] | None, bind: object, own: Callable[[Address], bool]
+) -> bool:
     """Whether a connection from *addr* may talk to the listener on *bind*.
 
-    An IPv4-mapped IPv6 address is the IPv4 one it carries. The machine
-    itself (the bind address, or any loopback) is let in only by an entry
-    that is exactly that host: every process on the box connects from there,
-    a sandboxed session's agent included, so a range written for phones must
-    not cover it. *networks* None (a list that did not parse) lets nobody in,
-    and so does an *addr* or a *bind* that is no address."""
-    source, own = parse_address(addr), parse_address(bind)
-    if source is None or own is None:
+    An address in none of *networks* may not, one that an entry names by host
+    may, and one that only a range holds may unless it is the machine itself:
+    *bind*, any loopback, or whatever *own* says the machine holds (the
+    listener passes `address_is_own`). A local process, a sandboxed session's
+    agent included, arrives from whichever of the machine's addresses it
+    likes, so a range written for phones must cover none of them.
+
+    An IPv4-mapped IPv6 address is the IPv4 one it carries. Refused for want
+    of an answer: *networks* None (a list that did not parse), an *addr* or a
+    *bind* that is no address, an *own* that raises. *own* is asked last, so a
+    stranger costs nothing."""
+    source, listener = parse_address(addr), parse_address(bind)
+    if source is None or listener is None or networks is None:
         return False
-    source, own = _unmapped(source), _unmapped(own)
-    entries = [network for network in networks or () if network.version == source.version]
-    if source == own or source.is_loopback:
-        return any(
-            network.prefixlen == network.max_prefixlen and network.network_address == source
-            for network in entries
-        )
-    return any(source in network for network in entries)
+    source, listener = _unmapped(source), _unmapped(listener)
+    entries = [network for network in networks if source in network]
+    if not entries:
+        return False
+    if any(network.prefixlen == network.max_prefixlen for network in entries):
+        return True
+    if source == listener or source.is_loopback:
+        return False
+    try:
+        return not own(source)
+    except Exception:
+        return False
+
+
+def address_is_own(addr: object) -> bool:
+    """Whether the machine holds *addr* at this instant, asked of the kernel:
+    a UDP socket can be bound to an address of the machine (one of an
+    interface that is down, a VPN's and all of 127.0.0.0/8 included) and to no
+    other. Nothing is sent, no TCP port is taken and it does not block.
+
+    True is the strict answer (`source_allowed` then wants a host entry), so
+    it is the answer to everything but the kernel's own "not available": no
+    descriptors left, no such family, an *addr* that is no address. A box with
+    `ip_nonlocal_bind` on says True to every address."""
+    address = parse_address(addr)
+    if address is None:
+        return True
+    address = _unmapped(address)
+    try:
+        probe = socket.socket(socket.AF_INET6 if address.version == 6 else socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError:
+        return True
+    try:
+        probe.bind((str(address), 0))
+    except OSError as err:
+        return err.errno != errno.EADDRNOTAVAIL
+    finally:
+        probe.close()
+    return True
 
 
 def _unmapped(address: Address) -> Address:
@@ -373,9 +415,10 @@ class PairingCodes:
     A code is good for `CODE_LIFE_S`, once; a fourth drops the oldest.
     `FAILURES_MAX` wrong codes within `FAILURE_WINDOW_S` void every live one
     and refuse all pairing for `LOCK_S`, *on_locked* being called once with
-    the source of the last. An attempt made while it is locked is refused
-    unread and counts for nothing, so a lock always ends. A code can be
-    minted meanwhile; it cannot be used before the lock is over."""
+    the source of the last. An attempt made while it is locked, a right one
+    included, is refused unread and counts for nothing, so a lock always ends
+    when it said it would (`locked_for`). A code can be minted meanwhile; it
+    cannot be used before the lock is over, and its own time runs."""
 
     def __init__(
         self,
@@ -398,11 +441,20 @@ class PairingCodes:
             self._codes.popitem(last=False)
         return f"{code[:4]}-{code[4:]}"
 
-    def locked(self) -> bool:
-        """Whether pairing is paused after too many wrong codes."""
-        if self._locked_until is not None and self._clock() >= self._locked_until:
+    def locked_for(self) -> int:
+        """The seconds, rounded up, for which pairing is still paused after
+        too many wrong codes; 0 when it is not."""
+        if self._locked_until is None:
+            return 0
+        left = math.ceil(self._locked_until - self._clock())
+        if left <= 0:
             self._locked_until = None
-        return self._locked_until is not None
+            return 0
+        return left
+
+    def locked(self) -> bool:
+        """Whether pairing is paused (`locked_for`)."""
+        return self.locked_for() > 0
 
     def redeem(self, text: str, source: str) -> bool:
         """Use the code typed as *text*, from *source*. True exactly once per
