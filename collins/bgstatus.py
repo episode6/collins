@@ -178,6 +178,7 @@ class BackgroundStatusPoller:
         self._refresh_pending = False
         self._forgotten = 0  # how often `forget` was called: an older reading is stale
         self.read_once = False  # a reading has landed (an empty one counts, a failed one does not)
+        self._first_read: Callable[[], None] | None = None  # told once, when it has
         self._debounce_source: int | None = None
         self._poll_source: int | None = None
         self._stopped = False
@@ -186,6 +187,11 @@ class BackgroundStatusPoller:
         """Replace the listener a change in the ids runs (the service's
         `BackgroundAgents` takes over a poller built for it)."""
         self._on_change = on_change
+
+    def on_first_read(self, told: Callable[[], None]) -> None:
+        """Have *told* called, once, when the first reading lands: with one
+        that already has, never."""
+        self._first_read = told
 
     def start(self, watch_dirs: list[Path]) -> None:
         """Monitor the watch dirs as refresh triggers and do a first refresh.
@@ -209,6 +215,7 @@ class BackgroundStatusPoller:
         for monitor in self._monitors:
             monitor.cancel()
         self._monitors = []
+        self._first_read = None
         for source in (self._debounce_source, self._poll_source):
             if source is not None:
                 GLib.source_remove(source)
@@ -264,8 +271,10 @@ class BackgroundStatusPoller:
             return GLib.SOURCE_REMOVE
         if forgotten is not None and forgotten != self._forgotten:
             ids, self._refresh_pending = None, True  # read before the stop: ask again
+        told = None
         if ids is not None:
             self.read_once = True
+            told, self._first_read = self._first_read, None
             changed = ids ^ self.background_ids
             self.background_ids = ids
             if changed:
@@ -277,6 +286,8 @@ class BackgroundStatusPoller:
                 self._on_change(changed)
             else:
                 log.debug("bgstatus: refresh found no membership change")
+        if told is not None:
+            told()
         if self._refresh_pending:
             self._refresh_pending = False
             self.refresh()

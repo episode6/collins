@@ -141,6 +141,36 @@ def test_an_unread_list_leaves_what_was_known(fake_threads, monkeypatch):
     assert poller.background_ids == {"a"} and not poller.read_once
 
 
+def test_the_first_reading_is_told_of_once(fake_threads, monkeypatch):
+    landed, told = [], []
+    monkeypatch.setattr(bgstatus.GLib, "idle_add", lambda fn, *args, **_kw: landed.append((fn, args)))
+    answers = [ListUnreadable("no"), {"a"}, {"b"}]
+
+    def fetch():
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    poller = BackgroundStatusPoller(fetch=fetch)
+    poller.on_first_read(lambda: told.append((poller.read_once, set(poller.background_ids))))
+    for so_far in ([], [(True, {"a"})], [(True, {"a"})]):
+        poller.refresh()
+        fake_threads[-1].target()
+        fn, args = landed.pop()
+        fn(*args)
+        assert told == so_far
+
+
+def test_a_stopped_poller_tells_nobody(fake_threads):
+    told = []
+    poller = BackgroundStatusPoller(fetch=set)
+    poller.on_first_read(lambda: told.append(1))
+    poller.stop()
+    poller._apply(set())
+    assert told == []
+
+
 def test_what_was_forgotten_is_not_brought_back_by_an_older_reading(fake_threads, monkeypatch):
     landed, changes = [], []
     monkeypatch.setattr(bgstatus.GLib, "idle_add", lambda fn, *args, **_kw: landed.append((fn, args)))
