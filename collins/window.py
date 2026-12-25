@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
@@ -2096,12 +2096,111 @@ class MainWindow(Adw.ApplicationWindow):
                 return _("A command is still running in a terminal panel and will be terminated.")
         return ""
 
-    def _save_then_close(self, pages: list[Adw.TabPage], proceed: Callable[[], None]) -> None:
+    def _save_then_close(
+        self,
+        pages: list[Adw.TabPage],
+        proceed: Callable[[], None],
+        cancelled: Callable[[], None] | None = None,
+    ) -> None:
         """The unsaved files of *pages* asked about, in one question whose
         Cancel cancels the gesture; then *proceed*. Nothing has ended until
         then."""
         tabs = [tab for page in pages if isinstance(tab := page.get_child(), TerminalTab)]
-        self._ask_save_editors(tabs, proceed)
+        self._ask_save_editors(tabs, proceed, cancelled)
+
+    def _pages_elsewhere(self, session_ids: Iterable[str]) -> list[Adw.TabPage]:
+        """The tabs other windows have of what a gesture on these ends."""
+        session_ids = list(session_ids)
+        return [
+            page for window in self._main_windows()[1:] for page in window._put_away_pages(session_ids, [])
+        ]
+
+    def _ask_every_window(
+        self,
+        session_ids: Iterable[str],
+        pages: list[Adw.TabPage],
+        proceed: Callable[[], None],
+        confirm_label: str = "",
+        cancelled: Callable[[], None] | None = None,
+    ) -> None:
+        """What closing *pages* loses, asked before an agent of *session_ids*
+        is stopped, by the window that has each: the unsaved files, and in
+        another window, with *confirm_label*, the command its panel runs, which
+        no dialog here has shown. Then *proceed*; a Cancel in any of them is
+        one of the whole gesture (*cancelled*)."""
+        asked = [sid for sid in session_ids if sid not in self._archive_asking]
+        self._archive_asking.update(asked)
+        windows = [window for window in self._main_windows() if any(map(window._holds_page, pages))]
+
+        def over(go: Callable[[], None] | None) -> None:
+            self._archive_asking.difference_update(asked)
+            if go is not None:
+                go()
+
+        def ask_next() -> None:
+            if self.get_application() is None:
+                over(cancelled)  # the window has gone meanwhile, and its question with it
+            elif not windows:
+                over(proceed)
+            else:
+                window = windows.pop(0)
+                held = [page for page in pages if window._holds_page(page)]
+                if window is self:
+                    self._save_then_close(held, ask_next, lambda: over(cancelled))
+                else:
+                    window._ask_for_another(held, confirm_label, ask_next, lambda: over(cancelled))
+
+        ask_next()
+
+    def _ask_for_another(
+        self,
+        pages: list[Adw.TabPage],
+        confirm_label: str,
+        proceed: Callable[[], None],
+        cancelled: Callable[[], None],
+    ) -> None:
+        """`_ask_every_window`'s questions about this window's *pages*, for a
+        gesture made in another: this one comes forward with them. One that is
+        up already about such a tab is left alone, and is a Cancel."""
+        if not self._close_asking.isdisjoint(pages):
+            self.present()
+            cancelled()
+            return
+        busy = self._panel_sentence(pages) if confirm_label else ""
+        if busy or self._unsaved(pages):
+            self.present()
+        self._close_asking.update(pages)
+
+        def over(go: Callable[[], None]) -> None:
+            self._close_asking.difference_update(pages)
+            go()
+
+        def after_editors() -> None:
+            said = self._panel_sentence(pages) if confirm_label else ""
+            if not said:
+                over(proceed)
+                return
+            dialogs.confirm_dialog(
+                self,
+                _("Stop this background agent?"),
+                said,
+                confirm_label,
+                lambda: over(proceed),
+                on_dismiss=lambda: over(cancelled),
+            )
+
+        self._save_then_close(pages, after_editors, lambda: over(cancelled))
+
+    def _close_settled_elsewhere(
+        self, session_ids: Iterable[str], settled: set[tuple[Adw.TabPage, str]] | None = None
+    ) -> None:
+        """Close the tabs other windows have of these sessions, which
+        `_ask_every_window` has asked about: with *settled*, those with no
+        unsaved file but the ones in it."""
+        for page in self._pages_elsewhere(session_ids):
+            if settled is None or self._unsaved([page]) <= settled:
+                for window in self._main_windows():
+                    window._close_settled(page)
 
     def _close_settled(self, page: Adw.TabPage) -> None:
         """Close a tab whose every question has been answered."""
@@ -2134,18 +2233,19 @@ class MainWindow(Adw.ApplicationWindow):
         with the ids and those of them that ran. The rows go at once: the
         question has said what will stop, and the service stops it, tab or no
         tab. A session whose agent runs on is left out and named afterwards;
-        with *whole* (a project's) nothing is archived then.
+        with *whole* (a project's) nothing is archived then, and those whose
+        agents were stopped before it are named too.
 
         The tabs go first, so that the service finds their sessions already
         leaving and does not type the exit keys a second time."""
 
-        def stayed(why: dict[str, str]) -> None:
-            if why:
-                dialogs.error_dialog(
-                    self,
-                    _("The project was not archived") if whole else _("Some sessions were not archived"),
-                    self._reasons(why),
-                )
+        def stayed(why: dict[str, str], over: Sequence[str] = ()) -> None:
+            if why and whole:
+                names = [self._name_of_one([sid]) for sid in over]
+                said = archiverules.project_stays(self._reasons(why), names)
+                dialogs.error_dialog(self, _("Background agent not stopped"), said)
+            elif why:
+                dialogs.error_dialog(self, _("Some sessions were not archived"), self._reasons(why))
 
         def checked(agents: dict[str, archiverules.Agent]) -> None:
             left = self._agents_left(agents)
@@ -2155,6 +2255,7 @@ class MainWindow(Adw.ApplicationWindow):
             chosen = [sid for sid in session_ids if sid not in left]
             stopping = {sid: agent for sid, agent in agents.items() if sid not in left}
             pages = self._put_away_pages(chosen, ptys)
+            every_page = [*pages, *self._pages_elsewhere(stopping)]
             said = []
             if self.state.get_setting("archive_running_session") == "ask":
                 running, busy = self._running_counts([sid for sid in chosen if sid not in agents])
@@ -2171,7 +2272,10 @@ class MainWindow(Adw.ApplicationWindow):
             )
 
             def proceed() -> None:
-                self._stop_agents(stopping, self._unsaved(pages), pages, stopped, whole)
+                self._stop_agents(stopping, self._unsaved(every_page), every_page, stopped, whole)
+
+            def ask_first() -> None:
+                self._ask_every_window(stopping, every_page, proceed, _("Stop and Archive"))
 
             def stopped(over: list[str], failed: dict[str, archiverules.Agent]) -> None:
                 left.update(self._agents_left(failed))
@@ -2180,21 +2284,16 @@ class MainWindow(Adw.ApplicationWindow):
                     ran = [sid for sid in going if sid in over or self.store.pty_for(sid) is not None]
                     for page in self._put_away_pages(going, ptys):
                         self._close_settled(page)
+                    self._close_settled_elsewhere(over)
                     archive(going, ran)
-                stayed(left)
+                stayed(left, over)
 
             if left and not chosen:
                 stayed(left)
             elif not body:
-                self._save_then_close(pages, proceed)
+                ask_first()
             else:
-                dialogs.confirm_dialog(
-                    self,
-                    heading,
-                    body,
-                    _("Stop and Archive"),
-                    lambda: self._save_then_close(pages, proceed),
-                )
+                dialogs.confirm_dialog(self, heading, body, _("Stop and Archive"), ask_first)
 
         self._check_agents(session_ids, checked)
 
@@ -2251,8 +2350,8 @@ class MainWindow(Adw.ApplicationWindow):
         called with the sessions whose agent is over and with what stood in
         the way of each other one; with *whole* the first failure is the last
         stop tried. It is called at once with no agent, and not at all when a
-        file was edited in *pages* meanwhile (one that is not of *unsaved*) and
-        the question about it is cancelled."""
+        file was edited meanwhile in *pages*, any window's (one that is not of
+        *unsaved*), and the question about it is cancelled."""
         session_ids = list(agents)
         waiting = list(agents)
         over: list[str] = []
@@ -2270,11 +2369,11 @@ class MainWindow(Adw.ApplicationWindow):
                 return  # the window has gone meanwhile, and its rows with it
             if removed:
                 self.show_toast(archiverules.removed_title(removed))
-            alive = [page for page in pages if self._page_alive(page)]
+            alive = self._still_open(pages)
             if self._unsaved(alive) <= unsaved:
                 then(over, failed)
             else:
-                self._save_then_close(alive, lambda: then(over, failed))
+                self._ask_every_window(session_ids, alive, lambda: then(over, failed))
 
         def landed(event: jobclient.JobEvent) -> None:
             if not event.finished:
@@ -2287,7 +2386,10 @@ class MainWindow(Adw.ApplicationWindow):
             else:
                 # Refused is the service's own look, right before the stop.
                 failed[session_id] = agents[session_id]._replace(
-                    shared=event.state == protocol.JOB_REFUSED, can_stop=False, why=event.text
+                    shared=event.state == protocol.JOB_REFUSED,
+                    finished=event.args.get("finished") is True,
+                    can_stop=False,
+                    why=event.text,
                 )
             stop_next()
 
@@ -2299,50 +2401,58 @@ class MainWindow(Adw.ApplicationWindow):
 
         stop_next()
 
+    def _still_open(self, pages: list[Adw.TabPage]) -> list[Adw.TabPage]:
+        """Those of *pages* that some window still has."""
+        return [page for page in pages if any(w._holds_page(page) for w in self._main_windows())]
+
     def _stop_agent_first(
         self, session_id: str, confirm_label: str, archiving: bool, then: Callable[[bool, bool], None]
     ) -> None:
         """What stands in front of the archive, trash or delete of one session:
         with a background agent running it, the question, whatever the settings
         say, and then the stop. *then* is called with whether an agent was
-        stopped and whether anything was asked, which covers its tab's unsaved
-        files and its panel's command: neither with no agent there, both after
-        a stop, the second alone when, *archiving*, the person left the agent
-        running. Not called at all when the gesture is over: cancelled, or an
-        agent that is not stopped."""
-        pages = self._put_away_pages([session_id], [])
+        stopped and whether anything was asked, which covers the unsaved files
+        and the panel's command of its tab, in whichever window: neither with
+        no agent there, both after a stop, the second alone when, *archiving*,
+        the person left the agent running. Not called at all when the gesture
+        is over: cancelled, or an agent that is not stopped."""
 
         def stands(agent: archiverules.Agent) -> None:
             heading = _("Background agent not stopped")
-            if agent.shared or not archiving:
-                body = (
-                    archiverules.agent_stands(agent)
-                    if agent.shared
-                    else archiverules.cannot_stop_sentence(agent.why, False)
-                )
+            body = (
+                archiverules.agent_stands(agent)
+                if agent.shared
+                else archiverules.cannot_stop_sentence(agent.why, archiving)
+            )
+            # Nothing of a session at work there is touched. A finished one is
+            # no reason not to archive this one and leave its agent alone.
+            if not archiving or (agent.shared and not agent.finished):
                 dialogs.info_dialog(self, heading, body, close_label=_("Close"))
                 return
+            ask(heading, body, _("Archive Only"), lambda _pages: then(False, True), destructive=False)
+
+        def ask(
+            heading: str,
+            body: str,
+            label: str,
+            go: Callable[[list[Adw.TabPage]], None],
+            destructive: bool,
+        ) -> None:
+            """The question, then those of the tabs, and *go* with them."""
+            own = self._put_away_pages([session_id], [])
+            pages = [*own, *self._pages_elsewhere([session_id])]
             self._archive_asking.add(session_id)
             dialogs.confirm_dialog(
                 self,
                 heading,
-                "\n\n".join(
-                    filter(
-                        None,
-                        [
-                            archiverules.cannot_stop_sentence(agent.why, True),
-                            self._panel_sentence(alive()),
-                        ],
-                    )
+                "\n\n".join(filter(None, [body, self._panel_sentence(own)])),
+                label,
+                lambda: self._ask_every_window(
+                    [session_id], pages, lambda: answered(lambda: go(pages)), label, answered
                 ),
-                _("Archive Only"),
-                lambda: answered(lambda: self._save_then_close(alive(), lambda: then(False, True))),
                 on_dismiss=answered,
-                destructive=False,
+                destructive=destructive,
             )
-
-        def alive() -> list[Adw.TabPage]:
-            return [page for page in pages if self._page_alive(page)]
 
         def answered(go: Callable[[], None] | None = None) -> None:
             self._archive_asking.discard(session_id)
@@ -2359,9 +2469,8 @@ class MainWindow(Adw.ApplicationWindow):
             if archiverules.agent_stands(agent):
                 stands(agent)
                 return
-            pages[:] = self._put_away_pages([session_id], [])
 
-            def stop() -> None:
+            def stop(pages: list[Adw.TabPage]) -> None:
                 self._stop_agents(agents, self._unsaved(pages), pages, stopped)
 
             def stopped(_over: list[str], failed: dict[str, archiverules.Agent]) -> None:
@@ -2370,17 +2479,11 @@ class MainWindow(Adw.ApplicationWindow):
                 else:
                     then(True, True)
 
-            self._archive_asking.add(session_id)
-            name = self._name_of_one([session_id])
-            dialogs.confirm_dialog(
-                self,
+            ask(
                 _("Stop this background agent?"),
-                "\n\n".join(
-                    filter(None, [archiverules.agent_sentence(name, agent), self._panel_sentence(pages)])
-                ),
+                archiverules.agent_sentence(self._name_of_one([session_id]), agent),
                 confirm_label,
-                lambda: answered(lambda: self._save_then_close(pages, stop)),
-                on_dismiss=answered,
+                stop,
                 destructive=not archiving or agent.dirty,
             )
 
@@ -2436,6 +2539,7 @@ class MainWindow(Adw.ApplicationWindow):
         stopping = {sid: agent for sid, agent in agents.items() if sid not in left}
         session_ids = [sid for sid in names if sid not in left]
         pages = self._put_away_pages(session_ids, [])
+        every_page = [*pages, *self._pages_elsewhere(stopping)]
         counts = self._running_counts([sid for sid in session_ids if sid not in agents])
         stops = " ".join(
             filter(
@@ -2449,18 +2553,18 @@ class MainWindow(Adw.ApplicationWindow):
             if stop_label:
                 self._stop_agent_first(session_ids[0], stop_label, False, agent_settled)
             else:
-                self._save_then_close(pages, stop)
+                self._ask_every_window(stopping, every_page, stop, confirm_label)
 
         def agent_settled(_stopped: bool, asked: bool) -> None:
             if asked:
-                remove([], {})
+                remove(list(session_ids), {})
             else:
                 self._save_then_close(pages, stop)
 
         def stop() -> None:
-            self._stop_agents(stopping, self._unsaved(pages), pages, remove)
+            self._stop_agents(stopping, self._unsaved(every_page), every_page, remove)
 
-        def remove(_over: list[str], failed: dict[str, archiverules.Agent]) -> None:
+        def remove(over: list[str], failed: dict[str, archiverules.Agent]) -> None:
             left.update(self._agents_left(failed))
             session_ids[:] = [sid for sid in session_ids if sid not in left]
             if not session_ids:
@@ -2471,6 +2575,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self._apply_keep_projects(keep._replace(projects=gone))
             for page in self._put_away_pages(session_ids, []):
                 self._close_settled(page)
+            self._close_settled_elsewhere(over)
             for session_id in session_ids:
                 self.sidebar.hold_for_archive(session_id)
             send(session_ids, answered)
@@ -4610,31 +4715,33 @@ class MainWindow(Adw.ApplicationWindow):
         session_id: str,
         going: Callable[[], None] | None = None,
         cancelled: Callable[[], None] | None = None,
+        settled: set[tuple[Adw.TabPage, str]] | None = None,
     ) -> None:
         """Exit the session's own tab, whether or not it is the focused one —
         same no-dialog behavior as the header button. A session with no open
         tab has nothing to close (_stop_session ends one of those).
-        *going* and *cancelled* are `_close_tab_direct`'s."""
+        *going*, *cancelled* and *settled* are `_close_tab_direct`'s."""
         page = self._row_page(session_id)
         if page is None:
             return
-        self._close_tab_direct(page, going, cancelled)
+        self._close_tab_direct(page, going, cancelled, settled)
 
     def _stop_session(
         self,
         session_id: str,
         going: Callable[[], None] | None = None,
         cancelled: Callable[[], None] | None = None,
+        settled: set[tuple[Adw.TabPage, str]] | None = None,
     ) -> None:
         """Sidebar row's stop button, and what an archive of a session with no
         tab here stops it with: end the session, wherever it runs — its
         tab here, its tab in another window (whose editor may have edits to
         ask about), or with no tab at all, in the service alone. *going* is
         called when nothing can cancel it any more, *cancelled* when the
-        person did."""
+        person did; *settled* is `_close_tab_direct`'s."""
         window = next((w for w in self._main_windows() if w._row_page(session_id) is not None), None)
         if window is not None:
-            window._close_session_tab(session_id, going, cancelled)
+            window._close_session_tab(session_id, going, cancelled, settled)
             return
         pty = self.store.pty_for(session_id)
         if pty is not None:
@@ -4697,6 +4804,7 @@ class MainWindow(Adw.ApplicationWindow):
         page: Adw.TabPage,
         going: Callable[[], None] | None = None,
         cancelled: Callable[[], None] | None = None,
+        settled: set[tuple[Adw.TabPage, str]] | None = None,
     ) -> None:
         """Shared tail of the no-dialog close paths above. The click confirmed
         exiting the *session* — it said nothing about unsaved
@@ -4709,13 +4817,21 @@ class MainWindow(Adw.ApplicationWindow):
         Cancel here, and of a question already open here (which it leaves
         alone). The tab's panel is a thing that window could not show, so a
         command running in it is asked about too, and this window comes
-        forward with its questions. *going* is called once none is left."""
+        forward with its questions. *going* is called once none is left.
+        With *settled*, the unsaved files somebody has said to lose, both were
+        asked about already (`_ask_every_window`), and only a file that is not
+        among them asks again."""
         tab = page.get_child()
         terminal = tab if isinstance(tab, TerminalTab) else None
         if page in self._close_asking:
             self.present()
             if cancelled is not None:
                 cancelled()
+            return
+        if settled is not None and self._unsaved([page]) <= settled:
+            if going is not None:
+                going()
+            self._close_settled(page)
             return
         if (
             cancelled is not None
@@ -7490,15 +7606,18 @@ class MainWindow(Adw.ApplicationWindow):
         self.store.set_unread(session_id, False)
         self.sidebar.hold_for_archive(session_id)
 
-    def _stop_then_archive(self, session_id: str) -> None:
+    def _stop_then_archive(self, session_id: str, settled: set | None = None) -> None:
         """Archive a session this window has no tab of, stopping it first when
         the service runs it. Its row stays, greyed out, until the session has
         gone (a row that is gone means a session that is), looked for on every
         move of the pty table and on a timer. Past `ARCHIVE_STOP_WAIT_S` the
         archive lands all the same and the service ends what is left. A tab
-        another window has of it asks its questions there: until they are
+        another window has of it asks its questions there, unless they were
+        with the agent's (*settled*: see `_archive_past_agent`): until they are
         answered nothing counts down, and a Cancel cancels the archive."""
         if self._quitting or self.store.pty_for(session_id) is None:
+            if settled is not None:
+                self._close_settled_elsewhere([session_id], settled)
             self._land_archive(session_id)
             return
         waiting = _StoppingArchive()
@@ -7546,7 +7665,7 @@ class MainWindow(Adw.ApplicationWindow):
         waiting.land = land
         waiting.source = GLib.timeout_add(_ARCHIVE_STOP_LOOK_MS, look_on_timer)
         waiting.handler = self.store.connect("running-changed", look_soon)
-        self._stop_session(session_id, going, cancelled)
+        self._stop_session(session_id, going, cancelled, settled)
 
     def _archive_called_off(self, session_id: str) -> None:
         """An archive was declined: the row is an ordinary one again, and the
@@ -7629,17 +7748,16 @@ class MainWindow(Adw.ApplicationWindow):
         def agent_settled(stopped: bool, asked: bool) -> None:
             if stopped:
                 self._archive_stops.add(session_id)
-            page = self._row_page(session_id)
-            unsaved = self._unsaved([page] if page is not None else [])
-            self._archive_past_agent(session_id, unsaved if asked else None)
+            pages = [*self._put_away_pages([session_id], []), *self._pages_elsewhere([session_id])]
+            self._archive_past_agent(session_id, self._unsaved(pages) if asked else None)
 
         self._stop_agent_first(session_id, _("Stop and Archive"), True, agent_settled)
 
     def _archive_past_agent(self, session_id: str, settled: set | None) -> None:
         """Archive a session once nothing is left to ask about a background
         agent that runs it. *settled* is not None when one was asked about: the
-        questions of its tab went with that, and it is the unsaved files the
-        person said to lose."""
+        questions of its tab, in whichever window, went with that, and it is
+        the unsaved files the person said to lose."""
         if self.state.get_setting("archive_worktree") == "ask":
             # The worktree question comes first: it has a Cancel, and a
             # cancelled archive must leave the session exactly where it is —
@@ -7788,7 +7906,7 @@ class MainWindow(Adw.ApplicationWindow):
             or not self._row_working(session_id)
             or self.state.get_setting("archive_running_session") != "ask"
         ):
-            self._stop_then_archive(session_id)
+            self._stop_then_archive(session_id, settled)
             return
         self._archive_asking.add(session_id)
 
@@ -8114,8 +8232,15 @@ class MainWindow(Adw.ApplicationWindow):
                 dialogs.info_dialog(self, heading, body, close_label=_("Close"))
                 return
 
+            # The command in a panel is in the question above, whosever it is.
+            of_agents = [*self._put_away_pages(list(stopping), []), *self._pages_elsewhere(stopping)]
+
+            def stop() -> None:
+                self._stop_agents(stopping, self._unsaved(of_agents), of_agents, stopped)
+
             def stopped(over: list[str], failed: dict[str, archiverules.Agent]) -> None:
-                self._stop_put_away([sid for sid in ends if sid not in failed], over)
+                settled = self._unsaved(self._still_open(of_agents))
+                self._stop_put_away([sid for sid in ends if sid not in failed], over, settled)
                 if failed:
                     dialogs.error_dialog(self, heading, self._reasons(self._agents_left(failed)))
 
@@ -8124,22 +8249,25 @@ class MainWindow(Adw.ApplicationWindow):
                 heading,
                 body,
                 _("Stop Them"),
-                lambda: self._stop_agents(stopping, set(), [], stopped),
+                lambda: self._ask_every_window(stopping, of_agents, stop),
                 cancel_label=_("Close"),
             )
 
         self._check_agents(list(names), checked)
 
-    def _stop_put_away(self, session_ids: list[str], agents: list[str]) -> None:
+    def _stop_put_away(
+        self, session_ids: list[str], agents: list[str], settled: set[tuple[Adw.TabPage, str]]
+    ) -> None:
         """*Stop Them*: stop each of these that still runs, as its row's stop
         button does, and say so once they have gone, or what still runs after
         `ARCHIVE_STOP_WAIT_S`. The background agents of those in *agents* have
-        been stopped already. Nothing is archived: one that is out of sight
+        been stopped already, and *settled* is the unsaved files their tabs may
+        lose. Nothing is archived: one that is out of sight
         only because its project is would stay hidden when the project comes
         back."""
         ptys = {sid: pty for sid in session_ids if (pty := self.store.pty_for(sid)) is not None}
         for session_id in ptys:
-            self._stop_session(session_id)
+            self._stop_session(session_id, settled=settled if session_id in agents else None)
         count = len({*ptys, *agents})
         if not count:
             return

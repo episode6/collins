@@ -76,7 +76,8 @@ ASK = (
     "/bg agents: the CLI stops it, and may delete its worktree."
 )
 CLEAN = {
-    "job": "ab12", "cwd": TREE, "worktree": TREE, "dirty": False, "shared": False, "can_stop": True,
+    "job": "ab12", "cwd": TREE, "worktree": TREE, "dirty": False, "shared": False, "finished": False,
+    "can_stop": True,
 }
 
 
@@ -84,6 +85,8 @@ def test_the_agent_off_the_services_check():
     assert archiverules.agent_of(True, CLEAN) == archiverules.Agent(worktree=TREE)
     assert archiverules.agent_of(True, {**CLEAN, "worktree": None}) == archiverules.Agent()
     assert archiverules.agent_of(True, {**CLEAN, "job": None}) is None  # none runs any more
+    over = archiverules.agent_of(True, {**CLEAN, "shared": True, "finished": True})
+    assert over == archiverules.Agent(worktree=TREE, shared=True, finished=True)
 
 
 def test_an_agent_nobody_can_tell_about_cannot_be_stopped():
@@ -129,6 +132,12 @@ def test_why_an_agent_stays():
     assert stands(archiverules.Agent(TREE, dirty=True)) == ""
     assert stands(archiverules.Agent(TREE, shared=True)) == shared
     assert stands(archiverules.Agent(TREE, shared=True, can_stop=False, why="no")) == shared
+    finished = (
+        f"Not stopped: a finished background agent is still listed in {TREE}. Remove it in the "
+        "CLI's agent view, or archive the session and leave the agent running."
+    )
+    assert stands(archiverules.Agent(TREE, shared=True, finished=True)) == finished
+    assert stands(archiverules.Agent(TREE, shared=True, finished=True, can_stop=False)) == finished
     assert stands(archiverules.Agent(can_stop=False)) == "Collins cannot stop this background agent."
 
 
@@ -140,6 +149,14 @@ def test_only_an_archive_can_go_on_without_the_stop():
     )
     assert archiverules.cannot_stop_sentence("", False) == (
         "Collins cannot stop this background agent. Stop it with the CLI first."
+    )
+
+
+def test_a_project_that_stays_says_what_was_stopped_and_what_was_not():
+    assert archiverules.project_stays("Bad: no", []) == "Bad: no\n\nThe project was not archived."
+    assert archiverules.project_stays("Bad: no\nWorse: no", ["One", "Two"]) == (
+        "Background agents that were stopped: 2.\nOne\nTwo\n\n"
+        "Bad: no\nWorse: no\n\nThe project was not archived."
     )
 
 

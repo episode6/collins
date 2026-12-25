@@ -118,6 +118,7 @@ class Agent(NamedTuple):
     worktree: str = ""  # the git worktree it works in
     dirty: bool = False  # which has uncommitted changes, or could not be read
     shared: bool = False  # and in which another session works
+    finished: bool = False  # or, of those, only an agent that is over and still listed
     can_stop: bool = True
     why: str = ""  # it cannot be stopped, in words
 
@@ -137,6 +138,7 @@ def agent_of(ok: bool, result: Mapping, text: str = "") -> Agent | None:
         worktree=worktree if isinstance(worktree, str) else "",
         dirty=result.get("dirty") is not False,
         shared=result.get("shared") is not False,
+        finished=result.get("finished") is True,
         can_stop=can_stop,
         why=translate(why) if isinstance(why, str) else "",
     )
@@ -180,6 +182,11 @@ def agents_sentence(agents: Iterable[Agent]) -> str:
 def agent_stands(agent: Agent) -> str:
     """Why an agent is not stopped, as one line; "" when it can be. Another
     session in its worktree comes before everything else."""
+    if agent.shared and agent.worktree and agent.finished:
+        return _(
+            "Not stopped: a finished background agent is still listed in {path}. Remove it in the "
+            "CLI's agent view, or archive the session and leave the agent running."
+        ).format(path=agent.worktree)
     if agent.shared and agent.worktree:
         return _("Not stopped: another session is working in {path}.").format(path=agent.worktree)
     if agent.can_stop and not agent.shared:
@@ -199,6 +206,17 @@ def cannot_stop_sentence(why: str, archiving: bool) -> str:
         else _("Collins cannot stop this background agent. Stop it with the CLI first.")
     )
     return "\n\n".join(filter(None, [said, why]))
+
+
+def project_stays(why: str, stopped: Sequence[str]) -> str:
+    """What a project's archive says when an agent stood in its way: *why*, a
+    line for each that did, and the sessions whose agents were *stopped* before
+    it, which nothing brings back."""
+    said = [why, _("The project was not archived.")]
+    if stopped:
+        count = _("Background agents that were stopped: {n}.").format(n=len(stopped))
+        said.insert(0, f"{count}\n{names_list(stopped)}")
+    return "\n\n".join(said)
 
 
 def removed_title(worktrees: Sequence[str]) -> str:

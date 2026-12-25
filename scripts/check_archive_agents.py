@@ -14,13 +14,15 @@ here, all of it with *Never Ask* set:
   CLI took is told of; one with uncommitted changes is said to have them;
 - an archive no window asked about (another client's) leaves the agent;
 - one whose worktree another session works in is not stopped nor archived,
-  found so at the question or only at the stop;
+  found so at the question or only at the stop; beside an agent that is over
+  and still listed it says that, and can be archived without the stop;
 - a stop that fails archives nothing and says what the CLI said, and *Archive
   Only* there, or where there is no stop to be had, leaves the agent running;
 - the tab attached to an agent closes with it, its unsaved files asked about
-  before the stop;
+  before the stop; one in another window has its questions there, before the
+  stop too, and a Cancel of either is one of the whole gesture;
 - a bulk archive asks once, archives the rest and names the one that stayed; a
-  project's is all or nothing;
+  project's is all or nothing, and says which were stopped before it stayed;
 - a trash and a delete ask after their own confirmation, and never take the
   file of an agent that runs on;
 - *Stop Them* stops an agent archived while it ran, and archives nothing.
@@ -158,7 +160,7 @@ DIRTY = session("Dirty", tree("dirty"))
 SHARED, SHARER = session("Shared", tree("both")), session("Sharer", tree("both"))
 FAILS = session("Fails", tree("fails"))
 ODD = session("Odd", ALPHA)
-SHOWN = session("Shown", ALPHA)
+SHOWN, OTHERS = session("Shown", ALPHA), session("Others", ALPHA)
 ONE, TWO, PLAIN = session("One", tree("one")), session("Two", ALPHA), session("Plain", ALPHA)
 GONE, KEPT = session("Gone", ALPHA), session("Kept", ALPHA)
 B_GOOD, B_BAD = session("Good", tree("good", BETA)), session("Bad", BETA)
@@ -192,7 +194,7 @@ def check(label: str, ok: object, detail: object = "") -> None:
 
 
 def watchdog() -> None:
-    time.sleep(110)
+    time.sleep(200)
     print("timed out", file=sys.stderr, flush=True)
     e2e_service._stop_all()
     os._exit(3)
@@ -307,6 +309,8 @@ STANDS = "Background agent not stopped"
 CANNOT = ("Collins cannot stop this background agent. Stop it with the CLI first, or archive the "
           "session and leave the agent running.")
 CANNOT_TAKE = "Collins cannot stop this background agent. Stop it with the CLI first."
+FINISHED = ("Not stopped: a finished background agent is still listed in {path}. Remove it in the CLI's "
+            "agent view, or archive the session and leave the agent running.")
 REFUSED = "Claude Code did not stop the background agent: error: unknown command 'stop'"
 
 
@@ -372,6 +376,24 @@ def not_stopped(win):
         STANDS, f"Not stopped: another session is working in {path}.", ["Close"]), said)
     yield from answer(win, "ok")
     check("...and nothing was stopped or archived", here(win, SHARED) and stops() == [])
+    with open(LISTED, "w", encoding="utf-8") as fh:
+        json.dump([{"sessionId": sid, "id": job, "cwd": path, "kind": "background", **over}
+                   for sid, job, over in ((SHARED, "both1", {}), (SHARER, "both2", {"state": "done"}))], fh)
+    win.activate_action("win.trash-session", GLib.Variant("s", SHARED))
+    yield from question(win)
+    yield from answer(win, "confirm")
+    said = yield from question(win)
+    check("beside an agent that has finished it says so", said == (
+        STANDS, FINISHED.format(path=path), ["Close"]) and files_of(SHARED) == 1, said)
+    yield from answer(win, "ok")
+    win.archive_session(SHARED)
+    said = yield from question(win)
+    check("...an archive offering to leave the agent, as it says", said == (
+        STANDS, FINISHED.format(path=path), ["Cancel", "Archive Only"]), said)
+    yield from answer(win, "confirm")
+    yield from until(lambda: win.state.is_archived(SHARED))
+    check("...which stops nothing", win.state.is_archived(SHARED) and stops() == [] and len(listed()) == 2)
+    yield from back(win, SHARED)
 
     path = tree("fails")
     goes("fails1", "refuses")
@@ -399,12 +421,11 @@ def not_stopped(win):
     yield from back(win, ODD)
 
 
-def in_a_tab(win):
-    yield from agents(win, (SHOWN, "shown1", ALPHA))
-    win.open_session(win.store.get_session(SHOWN))
-    yield from until(lambda: win.store.pty_for(SHOWN) is not None and win._page_for(SHOWN) is not None)
-    pty = win.store.pty_for(SHOWN)
-    tab = win._page_for(SHOWN).get_child()
+def shown_in(window, sid: str):
+    """The session's tab in *window*, with an unsaved file."""
+    window.open_session(window.store.get_session(sid))
+    yield from until(lambda: window.store.pty_for(sid) is not None and window._page_for(sid) is not None)
+    tab = window._page_for(sid).get_child()
     yield from until(tab.takes_prompt)
     tab.open_in_editor(f"{ALPHA}/notes.txt")
     yield from until(tab._editor.open_paths)
@@ -412,6 +433,13 @@ def in_a_tab(win):
     yield from until(opened.view.get_editable)
     opened.buffer.insert(opened.buffer.get_end_iter(), "typed\n")
     yield from until(tab.editor_dirty_count)
+    return tab
+
+
+def in_a_tab(win):
+    yield from agents(win, (SHOWN, "shown1", ALPHA))
+    yield from shown_in(win, SHOWN)
+    pty = win.store.pty_for(SHOWN)
     win.archive_session(SHOWN)
     said = yield from question(win)
     check("one with a tab attached to it is asked about", said and said[:2] == (STOP, says("Shown")), said)
@@ -430,6 +458,103 @@ def in_a_tab(win):
     check("answered, it is archived with nothing asked twice, its tab and its pty gone",
           win.state.is_archived(SHOWN) and stops() == ["stop shown1"] and win._page_for(SHOWN) is None
           and not win.store.pty_running(pty) and not asked_in(win), asked_in(win))
+
+
+def in_another_window(win):
+    other = app.open_new_window()
+    yield 500
+    yield from agents(win, (OTHERS, "others1", ALPHA))
+    tab = yield from shown_in(other, OTHERS)
+    pty = win.store.pty_for(OTHERS)
+    shell = tab.open_panel_shell()
+    yield from until(lambda: shell._view.pty is not None)
+    shell.run_command("sleep 1000")
+    yield from until(tab.panel_has_running_command)
+
+    for cancels in ("Save Changes?", STOP):
+        win.archive_session(OTHERS)
+        said = yield from question(win)
+        yield from answer(win, "confirm")
+        file = yield from question(other)
+        check("a tab in another window: its unsaved file is asked about there, before the stop",
+              said and said[:2] == (STOP, says("Others")) and file and file[0] == "Save Changes?"
+              and stops() == [] and asked_in(win) is None, (said, file))
+        win.archive_session(OTHERS)
+        yield 300
+        check("...and a second gesture meanwhile asks nothing", asked_in(win) is None)
+        if cancels == STOP:
+            yield from answer(other, "discard")
+            panel = yield from question(other)
+            check("...then the command in its panel", panel == (
+                STOP, "A command is still running in a terminal panel and will be terminated.",
+                ["Cancel", "Stop and Archive"]) and stops() == [], panel)
+        yield from answer(other, "cancel")
+        yield 300
+        check(f"...and Cancel at “{cancels}” leaves all as it was", here(win, OTHERS) and stops() == []
+              and len(listed()) == 1 and win.store.pty_running(pty) and other._page_for(OTHERS) is not None
+              and not asked_in(win) and not asked_in(other))
+    win.archive_session(OTHERS)
+    yield from question(win)
+    yield from answer(win, "confirm")
+    yield from question(other)
+    yield from answer(other, "discard")
+    yield from question(other)
+    yield from answer(other, "confirm")
+    yield from until(lambda: win.state.is_archived(OTHERS) and other._page_for(OTHERS) is None)
+    yield 300
+    check("answered, the agent is stopped, the tab there gone, and nothing is asked twice",
+          win.state.is_archived(OTHERS) and stops() == ["stop others1"] and other._page_for(OTHERS) is None
+          and not win.store.pty_running(pty) and not asked_in(win) and not asked_in(other),
+          (asked_in(win), asked_in(other)))
+    yield from back(win, OTHERS)
+
+    # Several, and a trash: the same questions, there.
+    yield from agents(win, (OTHERS, "others2", ALPHA))
+    yield from shown_in(other, OTHERS)
+    items = [win.store.get_item(sid) for sid in (OTHERS, PLAIN)]
+    for gesture in (win._on_sidebar_archive_many, win._on_sidebar_trash_many):
+        gesture(win.sidebar, items)
+        yield from question(win)
+        yield from answer(win, "confirm")
+        said = yield from question(other)
+        check("a gesture on several asks there too, before the stop",
+              said and said[0] == "Save Changes?" and stops() == [], said)
+        yield from answer(other, "cancel")
+        yield 300
+        check("...and Cancel there cancels it", here(win, OTHERS, PLAIN) and stops() == [] and files_of(PLAIN) == 1)
+    win._on_sidebar_archive_many(win.sidebar, items)
+    yield from question(win)
+    yield from answer(win, "confirm")
+    yield from question(other)
+    yield from answer(other, "discard")
+    yield from until(lambda: win.state.is_archived(OTHERS) and other._page_for(OTHERS) is None)
+    yield 300
+    check("answered, all of them are archived", stops() == ["stop others2"] and win.state.is_archived(PLAIN)
+          and win.state.is_archived(OTHERS) and other._page_for(OTHERS) is None and not asked_in(other))
+    yield from back(win, OTHERS, PLAIN)
+
+    # Archived with its agent running, by somebody else: Stop Them.
+    yield from agents(win, (OTHERS, "others3", ALPHA))
+    yield from shown_in(other, OTHERS)
+    win.state.set_archived(OTHERS, True)
+    yield from until(lambda: win.state.is_archived(OTHERS))
+    for reply in ("cancel", "discard"):
+        win.activate_action("win.stop-archived-running", None)
+        yield from question(win)
+        yield from answer(win, "confirm")
+        said = yield from question(other)
+        check("Stop Them asks about a file open there before the stop",
+              said and said[0] == "Save Changes?" and stops() == [] and len(listed()) == 1, said)
+        yield from answer(other, reply)
+        yield 300
+    yield from until(lambda: listed() == [] and other._page_for(OTHERS) is None)
+    yield 300
+    check("...and then stops it, asking nothing twice", stops() == ["stop others3"]
+          and other._page_for(OTHERS) is None and not asked_in(other) and not asked_in(win))
+    other.close()
+    yield from until(lambda: other not in app.get_windows(), 5)
+    win.state.set_archived(OTHERS, False)
+    yield from until(lambda: here(win, OTHERS))
 
 
 def several(win):
@@ -461,8 +586,11 @@ def several(win):
           and all(map(win.state.is_archived, (ONE, TWO, PLAIN))))
 
     good = tree("good", BETA)
-    goes("bad1", "refuses")
-    yield from agents(win, (B_GOOD, "good1", good), (B_BAD, "bad1", BETA))
+    in_order = [item.session_id for item in win.store.row_items() if item.session_id in (B_GOOD, B_BAD)]
+    places = {B_GOOD: ("good1", good), B_BAD: ("bad1", BETA)}
+    first, last = in_order
+    goes(places[last][0], "refuses")
+    yield from agents(win, *((sid, *place) for sid, place in places.items()))
     archive = GLib.Variant("s", "beta")
     win.activate_action("win.archive-project", archive)
     said = yield from question(win)
@@ -470,19 +598,20 @@ def several(win):
           and said[1].startswith("Background agents (/bg) among them: 2."), said)
     yield from answer(win, "confirm")
     said = yield from question(win)
-    check("one that would not stop keeps the project in the list, and is named", said and said[:2] == (
-        "The project was not archived", f"Bad: {REFUSED}") and not win.state.is_project_archived("beta")
-        and here(win, B_GOOD, B_BAD), said)
+    check("one that would not stop keeps the project in the list: what was stopped, what was not and why",
+          said and said[:2] == (STANDS, f"Background agents that were stopped: 1.\n{NAMES[first]}\n\n"
+                                f"{NAMES[last]}: {REFUSED}\n\nThe project was not archived.")
+          and not win.state.is_project_archived("beta") and here(win, B_GOOD, B_BAD), said)
     yield from answer(win, "ok")
-    stops()
-    goes("bad1", "")
-    yield from agents(win, (B_BAD, "bad1", BETA))
+    check("...in that order", stops() == [f"stop {places[sid][0]}" for sid in in_order])
+    goes(places[last][0], "")
+    yield from agents(win, (last, *places[last]))
     win.activate_action("win.archive-project", archive)
     yield from question(win)
     yield from answer(win, "confirm")
     yield from until(lambda: win.state.is_project_archived("beta"))
     check("with every agent stopped it is archived",
-          win.state.is_project_archived("beta") and stops() == ["stop bad1"] and not asked_in(win))
+          win.state.is_project_archived("beta") and stops() == [f"stop {places[last][0]}"] and not asked_in(win))
 
 
 def removed(win):
@@ -576,6 +705,7 @@ def steps():
     yield from one_agent(win, toasts)
     yield from not_stopped(win)
     yield from in_a_tab(win)
+    yield from in_another_window(win)
     yield from several(win)
     yield from removed(win)
     yield from stop_them(win, toasts)
