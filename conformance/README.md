@@ -142,7 +142,8 @@ and a detail too), `sandbox` (a clean refusal of what does not exist), `tools`
 (the blob and upload endpoints, and which client a tool call reaches: the
 one attached to the session, none once it has detached, or for
 `open_in_browser` another subscribed one then), `jobs` (an unknown kind is `invalid`), `usage`
-(`models.defaults`), `background` (answered), `shells` (a shell pty, `clear`,
+(`models.defaults`), `background` (answered, and `agent.check` and `agent.stop` where no
+agent runs), `shells` (a shell pty, `clear`,
 `panel.key`), `composer` (a cut, a draft restored, a send), `web`
 (`web.status`'s shape, and that its parts agree; `web.pair`'s refusal with
 nothing listening, or its reply's shape and that the code, the address and the

@@ -186,9 +186,13 @@ each taken from the code the message replaces:
   background agents are the service's, PR-1.12a and PR-1.12d, whose
   verdicts arrive as `item` fields, `background` among them).
   The ``worktree.check`` job reads the worktree a session's transcript
-  still records (the archive's ask) and `store.forget` lets go of what the
-  service kept for a session whose transcript went; `forgotten` tells the
-  clients the service did that by itself (the archive sweep).
+  still records (the archive's ask), ``agent.check`` what a person is told
+  before a background agent is stopped (``{job, cwd, worktree, dirty,
+  shared, can_stop}``, and ``error``) and ``agent.stop`` stops it
+  (``{worktree_removed}``), started only on that person's word.
+  `store.forget` lets go of what the service kept for a session whose
+  transcript went; `forgotten` tells the clients the service did that by
+  itself (the archive sweep).
   `trust.check` and `trust.grant` are the CLI's folder trust
   (`trust.py`), which only the service's machine can read and write.
 - `pr` carries a session's PR records in `prstatus.to_record`'s shape, as
@@ -238,9 +242,9 @@ each taken from the code the message replaces:
   every other client as an event, so unread is one number everywhere.
 - `job.start` starts a long-running operation on the service (a clone, the
   repository list a clone picks from, a worktree's trash or restore, a
-  chat folder's trust, an icon's generation, a login repair) and answers
-  with its id at once; `job` events then report it to the client that
-  started it: `state` (``running``, then one of ``done``, ``failed``,
+  chat folder's trust, an icon's generation, a login repair, a background
+  agent's stop) and answers with its id at once; `job` events then report
+  it to the client that started it: `state` (``running``, then one of ``done``, ``failed``,
   ``refused`` or ``cancelled``), the progress or the failure as `msgid`
   and `args`, and the `result` (a JSON object; a ``running`` event may
   carry a partial one, such as the repositories listed so far).
@@ -731,6 +735,10 @@ JOB_KINDS = frozenset(
         # an archive would trash, read off the transcript (PR-1.12d).
         "session.repair",
         "worktree.check",
+        # What a person is told before the CLI's background agent of a row is
+        # stopped, and its stop.
+        "agent.check",
+        "agent.stop",
     }
 )
 JOB_RUNNING = "running"
@@ -3846,7 +3854,7 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
     CAP_BACKGROUND: Conformance(
         "Background agents",
         "Handing a session to the CLI's background agents and following it there.",
-        ("`close`: the mode `background`.",),
+        ("`close`: the mode `background`.", "`job.start`: the kinds `agent.check` and `agent.stop`."),
         state_keys=("session_forwards", "pending_detaches"),
         item_fields=("background", "backgrounding", "can_background", "forward"),
     ),

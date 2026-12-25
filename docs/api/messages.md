@@ -79,7 +79,7 @@ This document and the module it is generated from are licensed
 - `CHUNKED_JSON_FIELDS`: The chunked fields that are lists (their JSON is what travels).  
   `entries`, `names`, `paths`, `results`
 - `JOB_KINDS`: The long-running operations `job.start` starts.  
-  `chats.trust`, `clone`, `clone.repos`, `icon`, `login.repair`, `session.repair`, `worktree.check`, `worktree.restore`, `worktree.trash`
+  `agent.check`, `agent.stop`, `chats.trust`, `clone`, `clone.repos`, `icon`, `login.repair`, `session.repair`, `worktree.check`, `worktree.restore`, `worktree.trash`
 - `JOB_STATES`: The states a `job` event reports.  
   `cancelled`, `done`, `failed`, `refused`, `running`
 - `POST_KINDS`: The notification kinds a client may post with `notify.post`.  
@@ -264,6 +264,7 @@ Handing a session to the CLI's background agents and following it there.
 **Also:**
 
 - `close`: the mode `background`.
+- `job.start`: the kinds `agent.check` and `agent.stop`.
 
 ### Family `shells`: Panel shells
 
@@ -2564,7 +2565,7 @@ Family: `jobs` · Level 3
 
 | Field | Value | Presence |
 | --- | --- | --- |
-| `kind` | string, one of `chats.trust`, `clone`, `clone.repos`, `icon`, `login.repair`, `session.repair`, `worktree.check`, `worktree.restore`, `worktree.trash` | required |
+| `kind` | string, one of `agent.check`, `agent.stop`, `chats.trust`, `clone`, `clone.repos`, `icon`, `login.repair`, `session.repair`, `worktree.check`, `worktree.restore`, `worktree.trash` | required |
 | `args` | JSON object (bounded: see [Free JSON](./index#free-json)) | optional |
 
 **Reply fields (on `ok: true`)**

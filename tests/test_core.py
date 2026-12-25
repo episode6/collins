@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -71,9 +72,10 @@ def pump(seconds=0.5, until=None):
 _CLI: dict = {}
 
 
-def stage_cli(body: str | None = "exit 0", lists: str = "") -> str:
+def stage_cli(body: str | None = "exit 0", lists: str = "", agents: str = 'echo "[]"') -> str:
     """Make the staged `claude` run *body* (a line of sh) for anything but
-    `agents`, which answers no background agent at once, and `--help`, which
+    `agents`, which answers no background agent at once unless *agents* (a
+    line of sh too) says otherwise, and `--help`, which
     says *lists* (nothing: a CLI that takes no `--session-id`, so its sessions
     are bound by folder); None takes it away (no `claude` on the PATH at all: a
     CLI that never comes up)."""
@@ -91,7 +93,7 @@ def stage_cli(body: str | None = "exit 0", lists: str = "") -> str:
     # the earlier CLI is seen running.
     staged = path + ".new"
     with open(staged, "w", encoding="utf-8") as fh:
-        fh.write(f'#!/bin/sh\nif [ "$1" = agents ]; then echo "[]"; exit 0; fi\n'
+        fh.write(f'#!/bin/sh\nif [ "$1" = agents ]; then {agents}; exit 0; fi\n'
                  f'if [ "$1" = --help ]; then echo "{lists}"; exit 0; fi\n{body}\n')
     os.chmod(staged, 0o755)
     os.replace(staged, path)
@@ -6522,3 +6524,140 @@ def test_a_service_start_over_archived_running_sessions_ends_nothing(away, tmp_p
         assert fresh.sessions[pty].session.has_running_command()
     finally:
         fresh.shutdown()
+
+
+# -- a session that runs on as a background agent of the CLI's -----------------------------
+
+
+@pytest.fixture
+def agent(away, tmp_path):
+    """`away`, with alpha1 listed as a background agent of a staged `claude`:
+    `job1`, at work in a worktree of alpha. Its `stop` is logged, and takes the
+    job off the list."""
+    root = tmp_path / "alpha"
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull}
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, env=env)
+
+    git("init", "-q")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+    tree = root / ".claude" / "worktrees" / "oasis"
+    git("worktree", "add", "-q", "-b", "worktree-oasis", str(tree))
+    listing, stops = tmp_path / "agents.json", tmp_path / "stops"
+    sid = away.ids["alpha1"]
+    entry = {"sessionId": sid, "id": "job1", "kind": "background", "cwd": str(tree)}
+    listing.write_text(json.dumps([entry]))
+    lists = f"cat '{listing}'"
+    stop = f"[ \"$1\" = stop ] && {{ echo \"$*\" >> '{stops}'; echo '[]' > '{listing}'; exit 0; }}; "
+
+    def run(session=None, cwd="alpha", up=True, **extra):
+        stage_cli(stop + "exec sleep 300", agents=lists)
+        fields = {"session": session, **extra} if session else extra
+        pty = spawn_agent(away.client, tmp_path / cwd, **fields)["pty"]
+        assert pump(5, lambda: away.core.ptys.get(pty).has_running_command())
+        away.core.sessions[pty].refresh_process_facts()
+        return pty
+
+    def job(kind, session=sid):
+        """The job's last event."""
+        started = away.client.request({"t": "job.start", "kind": kind, "args": {"session": session}})["job"]
+
+        def over():
+            return [e for e in away.ends.of("job") if e["job"] == started and e["state"] != "running"]
+
+        assert pump(15, lambda: bool(over()))
+        return over()[-1]
+
+    stage_cli(stop + "exit 0", agents=lists)
+    away.core.start_activity()
+    away.core.start_background(fetch_busy=set, watch_dirs=lambda: [])
+    assert pump(5, lambda: away.core.background.background_ids == {sid})
+    return SimpleNamespace(
+        sid=sid, tree=tree, run=run, job=job,
+        stops=lambda: stops.read_text().split("\n")[:-1] if stops.exists() else [],
+    )
+
+
+def test_a_bare_archive_leaves_the_agent_and_ends_what_is_attached(away, agent):
+    pty = agent.run(agent.sid)
+    away.archive(agent.sid)
+    assert away.gone(pty)
+    away.client.request({"t": "store.archive-project", "project": "alpha", "archived": True})
+    pump(0.5)
+    assert away.state.is_archived(agent.sid) and agent.stops() == []
+    assert away.core.background.background_ids == {agent.sid}
+
+
+def test_a_trash_and_a_delete_leave_an_agents_transcript(away, agent):
+    said = {agent.sid: "The session runs as a background agent"}
+    assert away.trash(agent.sid, away.ids["alpha2"]) == said
+    assert away.path(agent.sid) is not None and away.path(away.ids["alpha2"]) is None
+    reply = away.client.request({"t": "store.delete", "session": agent.sid})
+    assert reply["error"] == said[agent.sid] and away.path(agent.sid) is not None
+    assert agent.stops() == []
+
+
+def test_a_bg_on_its_way_keeps_its_transcript_too(away, agent):
+    away.core.background.mark_backgrounding(away.ids["alpha2"])
+    assert away.trash(away.ids["alpha2"]) == {away.ids["alpha2"]: "The session runs as a background agent"}
+
+
+def test_a_later_rows_agent_does_not_hold_an_earlier_row(away, agent):
+    """The mark is the conversation's; the file is the row's."""
+    away.state.forward_session(away.ids["alpha2"], agent.sid)
+    assert away.trash(away.ids["alpha2"]) == {}
+
+
+def test_the_stop_is_a_job_and_the_trash_goes_through_after_it(away, agent):
+    said = agent.job("agent.check")
+    assert said["state"] == "done"
+    assert said["result"] == {
+        "job": "job1", "cwd": str(agent.tree), "worktree": str(agent.tree),
+        "dirty": False, "shared": False, "can_stop": True,
+    }
+    assert agent.stops() == []
+    assert agent.job("agent.stop")["result"] == {"worktree_removed": False}
+    assert agent.stops() == ["stop job1"]
+    assert away.trash(agent.sid) == {} and away.path(agent.sid) is None
+
+
+def test_a_client_names_the_session_and_nothing_else(away, agent):
+    """What a request says of the agent is not read."""
+    args = {"session": away.ids["beta1"], "job": "job1", "inputs": {"own": [agent.sid], "session": agent.sid}}
+    started = away.client.request({"t": "job.start", "kind": "agent.stop", "args": args})["job"]
+
+    def over():
+        return [e for e in away.ends.of("job") if e["job"] == started and e["state"] != "running"]
+
+    assert pump(10, lambda: bool(over()))
+    assert over()[-1]["result"] == {"worktree_removed": False} and agent.stops() == []
+    assert agent.job("agent.stop", session="nobody")["state"] == "refused"
+
+
+@pytest.mark.parametrize("who", ["another session", "one with no id", "a shell left behind"])
+def test_an_agent_pty_in_the_worktree_holds_the_stop(away, agent, who):
+    where = "alpha/.claude/worktrees/oasis"
+    if who == "another session":
+        pty = agent.run(away.ids["beta1"], cwd=where)
+    else:
+        pty = agent.run(cwd=where)
+    if who == "a shell left behind":
+        os.killpg(os.tcgetpgrp(away.core.ptys.get(pty).master), signal.SIGKILL)
+        assert pump(5, lambda: not away.core.ptys.get(pty).has_running_command())
+    assert agent.job("agent.check")["result"]["shared"] is True
+    told = agent.job("agent.stop")
+    assert told["state"] == "refused" and told["args"] == {"path": str(agent.tree)}
+    assert agent.stops() == [] and pty in away.core.ptys.ptys
+
+
+def test_the_agents_own_attached_tab_does_not_hold_the_stop(away, agent):
+    agent.run(agent.sid, cwd="alpha/.claude/worktrees/oasis")
+    assert agent.job("agent.check")["result"]["shared"] is False
+    assert agent.job("agent.stop")["state"] == "done" and agent.stops() == ["stop job1"]
+
+
+def test_an_unread_keeper_may_hold_a_session_in_the_worktree(away, agent):
+    away.core.mark_keeper_unread("a test")
+    assert agent.job("agent.check")["result"]["can_stop"] is False
+    assert agent.job("agent.stop")["state"] == "failed" and agent.stops() == []
