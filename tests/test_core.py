@@ -2798,6 +2798,122 @@ def test_a_resume_that_waits_for_its_worktree_outlives_the_hold(tmp_path, monkey
         pump(0.3)
 
 
+def _seen_up_and_gone_in_the_spawn(monkeypatch):
+    """Stage the race inside a `spawn`: `refresh_facts` looks at the
+    foreground twice, and here its first look waits for the CLI to be up and
+    its second for it to be gone, whatever the machine's speed."""
+    from collins.service import hosting
+
+    refresh, box = hosting.SessionRecord.refresh_facts, hosting.SessionRecord.box_facts
+    seen = []
+
+    def late_box(self):
+        deadline = time.monotonic() + 10
+        while self.session.has_running_command() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        return box(self)
+
+    def slow_refresh(self):
+        deadline = time.monotonic() + 10
+        while not self.session.agent_is_running() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        seen.append(self.session.agent_is_running())
+        monkeypatch.setattr(hosting.SessionRecord, "box_facts", late_box)
+        refresh(self)
+        monkeypatch.setattr(hosting.SessionRecord, "box_facts", box)
+        monkeypatch.setattr(hosting.SessionRecord, "refresh_facts", refresh)
+
+    monkeypatch.setattr(hosting.SessionRecord, "refresh_facts", slow_refresh)
+    return seen
+
+
+def _known_up_then_gone(core, pty, tmp_path):
+    """A CLI held by `_until_seen` is let go once the record knows it ran
+    (`cli_ever_ran`, which a look that finds the agent by name sets: asked
+    for here, since nothing polls), and is waited for until it has left."""
+    record = core.sessions[pty]
+    assert pump(20, lambda: _tick(core, pty) or record.cli_ever_ran), "the CLI was never seen up"
+    (tmp_path / "seen").touch()
+    assert pump(20, lambda: _tick(core, pty) or not record.session.has_running_command())
+    return record
+
+
+def test_a_cli_gone_inside_the_spawn_leaves_its_pty_for_the_client_that_asked(tmp_path, monkeypatch):
+    """The CLI is seen up and has left again before the `spawn` is answered
+    (a bad option, no login): its shell is no shell alone, the client that
+    asked attaches to it next and shows what the CLI said. Detached, it is
+    one."""
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    seen = _seen_up_and_gone_in_the_spawn(monkeypatch)
+    stage_cli("echo 'no such option'; sleep 0.2; exit 1")
+    try:
+        reply = spawn_agent(client, tmp_path)
+        pty = reply["pty"]
+        record = core.sessions.get(pty)
+        assert seen == [True], "the staging never saw the CLI up"
+        assert record is not None and record.cli_ever_ran and not record.session.has_running_command()
+        assert pty in core.ptys.ptys, "ended inside the spawn that asked for it"
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        assert pump(5, lambda: "no such option" in core.ptys.get(pty).screen.capture_contents())
+        assert pty in core.ptys.ptys
+        client.request({"t": "detach", "pty": pty})
+        assert pump(5, lambda: pty not in core.ptys.ptys), "the shell alone was kept"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_a_cli_gone_before_the_attach_leaves_its_pty_for_the_client_that_asked(tmp_path, monkeypatch):
+    """The same with the loop turning between the reply and the attach: the
+    CLI is seen up and seen gone, and the pty is there to attach to."""
+    from collins.service import hosting
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 600.0)
+    stage_cli(f"{_until_seen(tmp_path)}; echo 'no such option'; exit 1")
+    try:
+        pty = spawn_agent(client, tmp_path)["pty"]
+        _known_up_then_gone(core, pty, tmp_path)
+        pump(0.3, lambda: _tick(core, pty))
+        assert pty in core.ptys.ptys, "ended before the attach"
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        pump(0.3)
+        assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("asker", ["goes", "never attaches", "is the service"])
+def test_a_cli_gone_with_nobody_coming_is_closed(tmp_path, monkeypatch, asker):
+    """The wait is for a client on its way and nobody else: one that went
+    ends it, one that never attaches has ATTACH_WAIT_S, and a spawn the
+    service made of itself (start_session's sibling, a phone's session) is
+    not waited for at all."""
+    from collins.service import hosting
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 1.0 if asker == "never attaches" else 600.0)
+    stage_cli(f"{_until_seen(tmp_path)}; exit 1")
+    try:
+        message = {"t": "spawn", "kind": "agent", "cwd": str(tmp_path), "cols": 80, "rows": 24}
+        reply = core.ask(message) if asker == "is the service" else client.request(message)
+        pty = reply["pty"]
+        _known_up_then_gone(core, pty, tmp_path)
+        if asker == "is the service":
+            assert pump(10, lambda: _tick(core, pty)), "kept for a client that was never coming"
+            return
+        pump(0.3, lambda: _tick(core, pty))
+        assert pty in core.ptys.ptys
+        if asker == "goes":
+            client.close()
+        # No tick from here: what closes it must not need one.
+        assert pump(10, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
 def _restarted(old, tmp_path):
     """The service restarted over a keeper: a fresh core that adopts what
     *old* held, from its rows and duplicates of its masters."""
@@ -2935,10 +3051,14 @@ def _refused_rig(
     the staged CLI runs *refusal* when it is asked for a worktree and
     *retry* when it is not. The watch looks every *look_ms* (its budget as
     many looks as ever): 50 for a quick test, 500 as it really does."""
+    from collins.service import hosting
     from collins.service import session as session_mod
 
     monkeypatch.setattr(session_mod, "freshen", fetch)
     monkeypatch.setattr(session_mod, "WORKTREE_LAUNCH_POLL_MS", look_ms)
+    # Nobody is coming: the rig asks as a client where start_session asks
+    # with none, so its client is not waited for (`await_attach`).
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 0.0)
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=hold_s)
     stage_cli(f'case " $* " in *" -w "*) {refusal};; esac\n{retry}')
     (tmp_path / ".git").mkdir()

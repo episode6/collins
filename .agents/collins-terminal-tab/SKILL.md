@@ -532,6 +532,17 @@ plain Quit detaches such a tab, and a session detached while its CLI runs
 is left a bare shell when the CLI quits by itself; neither has a running
 row or anything that would attach to it, so the service ends it rather
 than keep it for its life. A pty mid-close is left to its close flow.
+**The wait for the client that asked:** a pty made by a client's `spawn` is
+not ended as a shell alone until that client has attached, has gone, or
+`hosting.ATTACH_WAIT_S` (2 s) have passed (`SessionRecord.await_attach`,
+called by `_spawn_agent` when the request has a client). A CLI that dies at
+once (a bad option, no login) can be seen up and seen gone inside the `spawn`
+request itself (`refresh_facts` looks twice), or before the `attach` lands,
+and `cli_changed` would end the pty the tab was about to show, with the
+CLI's last words. A spawn the service makes of itself (`ServiceCore.ask`:
+start_session's sibling, a session a phone started) has no client and no
+wait: its shell alone is ended at once, as before. In a test the rig's client
+stands for nobody only if it says so (`_refused_rig` sets the wait to 0).
 **The startup hold:** `has_running_command` is the pty's foreground group,
 the shell's own until its rc has run and it forks the typed command (bash
 or zsh with a heavy rc: a second or more), so a pty whose CLI has never

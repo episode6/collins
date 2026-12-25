@@ -851,6 +851,7 @@ class ServiceCore:
                 # whose budget this client was told of is forced once no
                 # client is left to answer (`client_detached`).
                 record.client_gone(sink)
+                record.asker_gone(client)
             self.ptys.detach(pty_id, sink)
             if record is not None:
                 record.client_detached()
@@ -1117,6 +1118,12 @@ class ServiceCore:
         # made again rather than the spawn falling back to $HOME (what the
         # window did before it opened the tab, PR-1.12d).
         chats.ensure_chat_dir(message.get("cwd"))
+        if client is not None:
+            # Its tab attaches when it has the reply: a CLI seen up and gone
+            # before that (inside this request, even) leaves a shell that is
+            # the tab's to show, not one alone (`ask` has no client: nobody
+            # is coming, and that shell is ended at once).
+            record.await_attach(client)
         try:
             session.spawn(message.get("cwd"), message.get("session"))
             if record.spawn_error is not None:
