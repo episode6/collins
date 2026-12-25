@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 """SessionStore: the single source of truth between disk and UI.
 
@@ -175,16 +175,23 @@ class SessionStore(GObject.Object):
         # Same for cli_title_sessions: apply_cli_titles re-projects only when
         # the switch actually moved.
         self._cli_titles_on = bool(state.get_setting("cli_title_sessions"))
-        self._monitors: list[Gio.FileMonitor] = []
+        # One per watched folder, by path, kept for as long as the folder is
+        # listed: a cancelled monitor delivers nothing, so one replaced at a
+        # landing takes with it the event of a file written since that scan
+        # looked.
+        self._monitors: dict[str, Gio.FileMonitor] = {}
         self._refresh_queued = False
         self._scanning = False
+        # Another scan has to start after the one under way, which may have
+        # looked already. Main loop only, like the two above.
+        self._rescan = False
         self._force_rebuild = False
 
     # -- discovery -----------------------------------------------------------
 
     def start(self) -> None:
+        self._setup_monitors()  # watch, then look
         self.refresh()
-        self._setup_monitors()
 
     def refresh(self, force_rebuild: bool = False) -> None:
         """Rescan every agent's sessions off the main thread.
@@ -192,15 +199,25 @@ class SessionStore(GObject.Object):
         *force_rebuild* makes the resulting `refreshed` signal report an
         order change even when nothing moved, so listeners rebuild rows
         whose construction bakes in on-disk state (e.g. project icons).
+
+        Main loop only. Asked during a scan, any number of times, it is one
+        more scan once that one has landed.
         """
         if force_rebuild:
             self._force_rebuild = True
         if self._scanning:
+            self._rescan = True
             return
         self._scanning = True
+        self._rescan = False  # this one starts after all that was asked so far
 
         def work() -> None:
-            sessions = discover_sessions()
+            sessions: list[Session] | None = None
+            try:
+                sessions = discover_sessions()
+            except Exception:
+                # It lands all the same: the gate must open again.
+                log.exception("the scan of the sessions failed")
             # PRIORITY_DEFAULT, not idle: this landing resets the _scanning
             # gate, and an idle-priority callback can be starved for the
             # life of the process where the frame clock never goes quiet
@@ -209,8 +226,21 @@ class SessionStore(GObject.Object):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_scanned(self, sessions: list[Session]) -> bool:
+    def _on_scanned(self, sessions: list[Session] | None) -> bool:
+        """Land a scan; None is one that failed, and the rows stand. It starts
+        another only for a `refresh` asked meanwhile or a folder it has just
+        begun to watch: were a file event a reason too, a session that writes
+        all the time would have scans run back to back."""
         self._scanning = False
+        if sessions is None:
+            self._setup_monitors()
+        else:
+            self._land_sessions(sessions)
+        if self._rescan:
+            self.refresh()
+        return GLib.SOURCE_REMOVE
+
+    def _land_sessions(self, sessions: list[Session]) -> None:
         self._last_sessions = sessions
         self._record_cli_titles(sessions)
         if self._first_scan:
@@ -228,7 +258,6 @@ class SessionStore(GObject.Object):
         self._setup_monitors()  # pick up new project dirs
         self._request_titles(sessions)
         self._request_prompt_prs(sessions)
-        return GLib.SOURCE_REMOVE
 
     def _adopt_worktree_archives(self) -> None:
         """Migration: worktree sessions used to group under phantom projects
@@ -531,21 +560,34 @@ class SessionStore(GObject.Object):
     # -- file monitoring -------------------------------------------------------
 
     def _setup_monitors(self) -> None:
-        for monitor in self._monitors:
-            monitor.cancel()
-        self._monitors = []
-        paths: list = []
-        for provider in discoverable_providers():
-            paths += provider.watch_dirs()
-        for path in paths:
-            try:
-                monitor = Gio.File.new_for_path(str(path)).monitor_directory(
-                    Gio.FileMonitorFlags.NONE, None
-                )
-            except GLib.Error:
-                continue
+        """Watch what the providers list now: a monitor for each folder that has
+        none, and those of folders no longer listed cancelled. The others are
+        left alone. A new one asks for a scan (`_rescan`), since what was
+        written in its folder before it has no event."""
+        wanted = {
+            str(path)
+            for provider in discoverable_providers()
+            for path in provider.watch_dirs()
+        }
+        for path in self._monitors.keys() - wanted:
+            self._monitors.pop(path).cancel()
+        for path in wanted - self._monitors.keys():
+            monitor = self._watch(path)
+            if monitor is None:
+                continue  # asked for again at the next landing
             monitor.connect("changed", self._on_fs_event)
-            self._monitors.append(monitor)
+            self._monitors[path] = monitor
+            self._rescan = True
+
+    def _watch(self, path: str) -> Gio.FileMonitor | None:
+        """A monitor of one folder, or None where none can be made."""
+        try:
+            return Gio.File.new_for_path(path).monitor_directory(
+                Gio.FileMonitorFlags.NONE, None
+            )
+        except GLib.Error as err:
+            log.debug("a watch of %s was refused: %s", path, err.message)
+            return None
 
     def _on_fs_event(self, _monitor, _file, _other, _event) -> None:
         if self._refresh_queued:
@@ -554,6 +596,10 @@ class SessionStore(GObject.Object):
         GLib.timeout_add(_DEBOUNCE_MS, self._debounced_refresh)
 
     def _debounced_refresh(self) -> bool:
+        if self._scanning:
+            # The scan may have looked before the change. Asked again a
+            # debounce later, and not at the landing (`_on_scanned`).
+            return GLib.SOURCE_CONTINUE
         self._refresh_queued = False
         self.refresh()
         return GLib.SOURCE_REMOVE

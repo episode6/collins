@@ -92,7 +92,35 @@ CLI's self-update swaps its binary under `PATH`, and a scan gated on finding
 it once listed no session and dropped every monitor, leaving the sidebar
 empty until a manual refresh. The client's sidebar builds from the mirror's
 first `rows` (`RemoteStore.applied`), not from a non-empty model, so a store
-with no row still draws the Chats header. `SessionItem` properties the sidebar binds to:
+with no row still draws the Chats header.
+
+**A transcript changed after a scan looked is followed by a scan that starts
+after the change, by itself** (`tests/test_store.py`'s `scanned_store`, which
+holds scans, landings and timers until the test runs them). Four rules hold it:
+
+- **A monitor lives as long as its folder is listed** (`_monitors`, by path;
+  `_setup_monitors` adds and drops, and replaces none). A cancelled
+  `Gio.FileMonitor` delivers nothing, an event already under way included, so
+  replacing them all at each landing lost the file written since that scan had
+  looked. `_watch` is the one place that makes one; a folder it is refused for
+  is asked for again at the next landing.
+- **Watch, then look.** `start()` makes the monitors before its one scan, and a
+  monitor made at a landing (a new project folder) asks for a scan after it.
+- **A `refresh()` during a scan is one more scan after it** (`_rescan`), however
+  often it is asked. That and a monitor just made are the only reasons for a
+  landing to start a scan.
+- **A debounce due during a scan stays queued** (`SOURCE_CONTINUE`) and is asked
+  again a debounce later. Never make it set `_rescan`: a session that writes all
+  the time would run scans back to back once a scan outlasts the debounce.
+
+A scan that raises is logged and lands None: the rows stand, the gate opens, and
+nothing retries before the next event or refresh. A folder removed and made again
+between two landings keeps its monitor, which is blind there for up to about 4.6 s
+(GLib 2.88's poll of missing paths, measured) and then reports the folder itself
+as created, which is a scan; its parent's monitor has reported it at once. So a
+file written there in that time is late by seconds, never lost.
+
+`SessionItem` properties the sidebar binds to:
 `display_name`, `subtitle`, `preview`, `favorite`, `status` (`""` | `open` |
 `attention` | `background`), `state` (`""` | `interrupted`), `busy`, `unread`,
 `syncing`, `backgrounding`, `can_background`, `background` (`""` |
