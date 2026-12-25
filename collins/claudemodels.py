@@ -58,12 +58,19 @@ import os
 import threading
 import time
 import urllib.request
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import N_
+
 log = logging.getLogger(__name__)
 
-CREDENTIALS_PATH = Path.home() / ".claude" / ".credentials.json"
+# The variable is `usage.credentials_path`'s too: a check's service, which asks
+# for the models of a page it serves, must not find the person's own login.
+CREDENTIALS_PATH = Path(
+    os.environ.get("COLLINS_CLAUDE_CREDENTIALS") or Path.home() / ".claude" / ".credentials.json"
+)
 _MODELS_URL = "https://api.anthropic.com/v1/models"
 _TIMEOUT_S = 10
 _CACHE_TTL_S = 86_400  # a day: the catalog changes a few times a year
@@ -107,6 +114,14 @@ _DISPLAY_ORDER = ("mythos", "fable", "opus", "sonnet", "haiku")
 # The Models API reports which of these each model supports (see
 # `ClaudeModel.efforts`); the CLI is the one that names them.
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+# What a picker calls each, as a msgid.
+EFFORT_LABELS = {
+    "low": N_("Low"),
+    "medium": N_("Medium"),
+    "high": N_("High"),
+    "xhigh": N_("Extra high"),
+    "max": N_("Max"),
+}
 
 
 @dataclass(frozen=True)
@@ -520,6 +535,14 @@ def cached_models() -> list[ClaudeModel] | None:
         return sort_models(_cached) if _cached is not None else None
 
 
+def refresh_is_due() -> bool:
+    """Whether `available_models` would ask the API now: nothing is cached, or
+    what is has gone stale. A query that has just failed holds the next one back
+    only where there is a stale list to go on with. Never the network."""
+    _load_disk_once()
+    return _serve_cache() is None
+
+
 def cache_fetched_at() -> float:
     """When the cached list was fetched (unix time), or 0.0 with no cache at
     all. What Preferences dates its "12 models, updated 3h ago" line from."""
@@ -659,6 +682,24 @@ def short_name(model_id: str) -> str:
     return " ".join(filter(None, (tier.capitalize(), ".".join(version))))
 
 
+def model_label(model_id: str, catalog: Iterable[ClaudeModel]) -> str:
+    """What a launch picker calls a model, a pick or the CLI's default as its
+    settings write it: the display name of the *catalog* row the id resolves to
+    (`catalog_id`, so an ``opus`` alias reads as the Opus it stands for), else
+    the short name read off the id."""
+    models = list(catalog)
+    listed = catalog_id(model_id, models)
+    for model in models:
+        if model.id == listed:
+            return model.display_name
+    return short_name(model_id) or model_id
+
+
+def family_name(model_id: str) -> str:
+    """What the family `grouped_models` puts a model in is called: "Opus"."""
+    return _model_group(model_id).capitalize()
+
+
 def _tier(model_id: str) -> int:
     for rank, name in enumerate(_TIERS):
         if name in model_id:
@@ -738,7 +779,8 @@ _EFFORT_KEY = "effortLevel"
 _EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL"
 
 
-def _cli_config_dir() -> Path:
+def cli_config_dir() -> Path:
+    """The CLI's own directory: `~/.claude`, or where it was moved."""
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
     if configured:
         return Path(configured)
@@ -754,7 +796,7 @@ def _settings_files(cwd: str | None) -> list[Path]:
             Path(cwd) / ".claude" / "settings.local.json",
             Path(cwd) / ".claude" / "settings.json",
         ]
-    files.append(_cli_config_dir() / "settings.json")
+    files.append(cli_config_dir() / "settings.json")
     return files
 
 
@@ -782,7 +824,7 @@ def cli_settings(cwd: str | None = None) -> list[dict]:
     return [settings or {} for settings in cli_settings_read(cwd)]
 
 
-def cli_default_model(cwd: str | None = None) -> str | None:
+def cli_default_model(cwd: str | None = None, settings: list[dict] | None = None) -> str | None:
     """The model a ``claude`` launched in *cwd* with no ``--model`` runs on,
     as far as it can be told from outside the CLI (see the module docstring
     for the chain), or None when nothing sets one and the CLI's own built-in
@@ -793,11 +835,13 @@ def cli_default_model(cwd: str | None = None) -> str | None:
     things ``--model`` takes, and short_name reads any of them. A settings
     file's ``env`` block can set ``ANTHROPIC_MODEL`` too, and that counts
     after every file's own ``model`` key, since the CLI applies those blocks
-    to the environment before it looks."""
+    to the environment before it looks. *settings* is what `cli_settings(cwd)`
+    gave a caller that asks several questions of one reading."""
     from_env = (os.environ.get(_MODEL_ENV) or "").strip()
     if from_env:
         return from_env
-    settings = cli_settings(cwd)
+    if settings is None:
+        settings = cli_settings(cwd)
     for data in settings:
         model = data.get("model")
         if isinstance(model, str) and model.strip():
@@ -843,7 +887,9 @@ def _model_effort(data: dict, key: str | None) -> str | None:
     return found
 
 
-def cli_default_effort(cwd: str | None = None, model: str | None = None) -> str | None:
+def cli_default_effort(
+    cwd: str | None = None, model: str | None = None, settings: list[dict] | None = None
+) -> str | None:
     """The effort a ``claude`` launched in *cwd* with no ``--effort`` runs
     at — on *model* (a ``--model`` as written, or None for the settings'
     own default model) — read the way cli_default_model reads the model:
@@ -854,12 +900,14 @@ def cli_default_effort(cwd: str | None = None, model: str | None = None) -> str 
     leaves an older top-level key standing), then the files' ``env``
     blocks. None when nothing sets one and the CLI's own built-in default
     applies. Handed back as written, unchecked against EFFORT_LEVELS: it is
-    a name to show, never a value passed on."""
+    a name to show, never a value passed on. *settings* as cli_default_model
+    takes it."""
     from_env = (os.environ.get(_EFFORT_ENV) or "").strip()
     if from_env:
         return from_env
-    settings = cli_settings(cwd)
-    key = _model_settings_key(model or cli_default_model(cwd))
+    if settings is None:
+        settings = cli_settings(cwd)
+    key = _model_settings_key(model or cli_default_model(cwd, settings))
     for data in settings:
         effort = _model_effort(data, key)
         if effort:

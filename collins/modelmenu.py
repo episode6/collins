@@ -157,17 +157,10 @@ def _append_families(menu: Gio.Menu, models: list[claudemodels.ClaudeModel] | No
 
 
 def model_label(model_id: str) -> str:
-    """What the launch picker calls a model — a pick, or the CLI's default
-    as its settings write it: the display name of the catalog row the id
-    resolves to (claudemodels.catalog_id, so an ``opus`` alias reads as the
-    Opus it stands for, the row the picker marks), else the short name read
-    off the id."""
-    catalog = list(modelcatalog.cached_models() or claudemodels.FALLBACK_MODELS)
-    listed = claudemodels.catalog_id(model_id, catalog)
-    for model in catalog:
-        if model.id == listed:
-            return model.display_name
-    return claudemodels.short_name(model_id) or model_id
+    """What the launch picker calls a model (`claudemodels.model_label`)."""
+    return claudemodels.model_label(
+        model_id, modelcatalog.cached_models() or claudemodels.FALLBACK_MODELS
+    )
 
 
 def _launch_mark(
@@ -242,14 +235,8 @@ def new_launch_model_popover(
 def effort_label(level: str) -> str:
     """What the menus call an effort level: a word for each of the CLI's
     own, and the CLI's spelling for one this build doesn't know."""
-    names = {
-        "low": _("Low"),
-        "medium": _("Medium"),
-        "high": _("High"),
-        "xhigh": _("Extra high"),
-        "max": _("Max"),
-    }
-    return names.get(level, level)
+    label = claudemodels.EFFORT_LABELS.get(level)
+    return _(label) if label else level
 
 
 def _append_efforts(menu: Gio.Menu, allowed: tuple[str, ...] | None) -> None:

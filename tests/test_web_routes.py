@@ -16,11 +16,12 @@ from urllib.parse import parse_qsl, urlencode
 
 import gi
 import pytest
+from test_weblaunch import LaunchCore
 
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from collins import i18n, remotelink, webauth, webcert, webpages  # noqa: E402
+from collins import chats, i18n, remotelink, trust, webauth, webcert, webpages  # noqa: E402
 from collins.service import web, weblists  # noqa: E402
 
 # What a browser sends is said once, for these and for the checks.
@@ -188,7 +189,7 @@ def make(tmp_path, monkeypatch):
 
     monkeypatch.setattr(web.WebFront, "_listen", listen)
 
-    def build(*, serve=True, own=nobody, feed=None, **settings):
+    def build(*, serve=True, own=nobody, feed=None, core=None, **settings):
         kept = {**SETTINGS, **settings}
         told = []
         front = web.WebFront(
@@ -199,6 +200,7 @@ def make(tmp_path, monkeypatch):
             clock=Clock(),
             notify=lambda msgid, args: told.append(i18n.english(msgid, args)),
             feed=lambda: feed,
+            core=core,
         )
         (tmp_path / "web").mkdir(exist_ok=True)  # the certificate's own doing
         front.kept, front.listened, front.told = kept, listened, told
@@ -539,15 +541,17 @@ def test_every_route_asks_for_what_it_should(make):
 @pytest.fixture
 def lists(make, app_state, tmp_path, monkeypatch):
     """A listener over a real store, with a paired phone: `get(path)` and
-    `post(path)` ask as it does. Its sessions are `stage`d as (name, cwd)."""
-    from collins.service.storefeed import StoreFeed
+    `post(path)` ask as it does. Its sessions are `stage`d as (name, cwd), and
+    `core` starts none of them for real."""
     from collins.sessions import Session
-    from collins.store import SessionStore
 
-    state = app_state.AppState(migrate=True, device=False)
-    running = set()
-    feed = StoreFeed(SessionStore(state), state, lambda: running)
-    front = make(feed=feed)
+    monkeypatch.setattr(trust, "is_trusted", lambda _cwd: True)
+    monkeypatch.setattr(trust, "trust_dir", lambda _cwd: True)
+    monkeypatch.setattr(chats, "CHATS_DIR", tmp_path / "chats")
+    core = LaunchCore(app_state)
+    feed, running = core.feed, core.ids
+    front = make(feed=feed, core=core)
+    front.launcher._run = lambda _work: None  # asks nobody for models
     cookie = pair(front)
 
     def stage(*rows):
@@ -566,11 +570,11 @@ def lists(make, app_state, tmp_path, monkeypatch):
         path, _mark, query = path.partition("?")
         return ask(front, path, Cookie=cookie, query=dict(parse_qsl(query)) if query else None, **kw)
 
-    def post(path, **fields):
-        return get(path, form={"csrf": csrf(cookie), **fields})
+    def post(address, /, **fields):
+        return get(address, form={"csrf": csrf(cookie), **fields})
 
     return types.SimpleNamespace(
-        front=front, feed=feed, stage=stage, get=get, post=post, run=running.add, cookie=cookie
+        front=front, feed=feed, core=core, stage=stage, get=get, post=post, run=running.add, cookie=cookie
     )
 
 
@@ -579,6 +583,7 @@ def test_the_three_pages(lists):
     home = lists.get("/")
     assert home.status == 200 and "first" not in home.text
     assert '<a class="open" href="/p/al%20pha">' in home.text and ">al pha</span>" in home.text
+    assert 'href="/projects/new"' in home.text and lists.get("/projects/new").status == 200
     page = lists.get("/p/al%20pha")
     assert page.status == 200 and "<h1>al pha</h1>" in page.text and "second" not in page.text
     assert f'<a class="open" href="/s/{one}">' in page.text and "first &lt;b&gt;" in page.text
@@ -594,7 +599,9 @@ def test_the_three_pages(lists):
     ["/p/nope", "/p/", "/p", "/p/AL%20pha", "/p/al%20pha/", "/p//w/al%20pha", "/p/%2Fw%2Fal%20pha",
      "/p/%FF", "/p/*", "/p/al%20pha/new/x", "/p/al%20pha/old",
      "/p/al+pha", "/s", "/s/", "/s/*", "/s/%2A", "/x/al%20pha",
-     "/p/..", "/p/%2E%2E%2Fal%20pha", "/p/al%20pha%00", "/chats/", "/chats/new"],
+     "/p/..", "/p/%2E%2E%2Fal%20pha", "/p/al%20pha%00", "/chats/", "/chats/new/x",
+     "/launch", "/launch/", "/launch/0123456789abcdef", "/launch/*",
+     "/projects", "/projects/", "/projects/x"],
 )  # fmt: skip
 def test_what_is_no_project_of_the_store_is_not_found(lists, path):
     lists.stage(("first", "/w/al pha"))
@@ -613,7 +620,7 @@ def test_a_name_is_looked_up_as_it_is(lists, name):
     lists.stage(("first", f"/w/{name}"))
     href = re.search(r'href="(/p/[^"]*)"', lists.get("/").text)[1]
     assert lists.get(href).status == 200 and "first" in lists.get(href).text
-    assert lists.post(f"{href}/new").status == 501
+    assert lists.post(f"{href}/new").status == 422  # with no prompt
 
 
 @pytest.mark.parametrize("change", ["{}x", "x{}", "{}%0A", "../{}", "{}/", "", "g" * 36, "%2E" * 36])
@@ -642,20 +649,107 @@ def test_a_running_session_has_its_link(lists):
     assert "claude.ai" not in lists.get(f"/s/{two}").text and "claude.ai" not in lists.get("/").text
 
 
-def test_the_buttons_that_do_nothing_yet(lists):
+def test_a_post_that_starts_something_is_from_a_page_of_ours(lists):
     [one] = lists.stage(("first", "/w/al pha"))
-    for path, back in (("/p/al%20pha/new", "/p/al%20pha"), (f"/s/{one}/resume", f"/s/{one}")):
-        msg = lists.post(path)
-        assert msg.status == 501 and "Coming in the next version" in msg.text
-        assert f'<a href="{back}">' in msg.text
-        got = lists.get(path)
-        assert got.status == 405 and got.response.get_one("Allow") == "POST"
+    for path in ("/p/al%20pha/new", "/chats/new", f"/s/{one}/resume", "/projects/new"):
+        if path != "/projects/new":
+            got = lists.get(path)
+            assert got.status == 405 and got.response.get_one("Allow") == "POST"
+        good = {"csrf": csrf(lists.cookie), "prompt": "x", "path": "/tmp"}
         for headers in ({"Origin": None}, {"Origin": "null"}, {"Sec_Fetch_Site": "cross-site"}):
-            msg = lists.get(path, form={"csrf": csrf(lists.cookie)}, **headers)
+            msg = lists.get(path, form=good, **headers)
             assert msg.early == 403 and msg.body is None
-        assert lists.get(path, form={"csrf": "0" * 32}).status == 403
-    for path in ("/p/nope/new", f"/s/{uuid.uuid4()}/resume", "/s/x/resume", "/p/%FF/new"):
+        assert lists.get(path, form={**good, "csrf": "0" * 32}).status == 403
+    for path in ("/favorites/new", "/p/nope/new", f"/s/{uuid.uuid4()}/resume", "/s/x/resume", "/p/%FF/new"):
         assert lists.post(path).status == 404
+    assert lists.core.asked == [] and not chats.CHATS_DIR.exists()
+
+
+def location(msg):
+    assert msg.status == 303, msg.text
+    return msg.response.get_one("Location")
+
+
+def test_a_session_is_started_and_looked_at(lists, tmp_path):
+    work = tmp_path / "al pha"
+    work.mkdir()
+    lists.stage(("first", str(work)))
+    form = re.search(r'name="once" value="(\w+)"', lists.get("/p/al%20pha").text)[1]
+    sent = {"prompt": "do\r\nit", "once": form, "model": "", "effort": "", "boxes": ""}
+    launch = location(lists.post("/p/al%20pha/new", **sent))
+    assert re.fullmatch(r"/launch/[0-9a-f]{16}", launch)
+    [spawn] = lists.core.asked
+    assert spawn["cwd"] == str(work)
+    page = lists.get(launch)
+    assert page.status == 200 and "Starting…" in page.text and 'content="2"' in page.text
+    assert "script" not in page.response.get_one("Content-Security-Policy").replace("script-src 'self'", "")
+    # A second tap, and the page loaded again: that same one.
+    assert location(lists.post("/p/al%20pha/new", **sent)) == launch and lists.get(launch).status == 200
+    assert len(lists.core.asked) == 1 and len(lists.front.launcher._launches) == 1
+    # Another phone has no such launch.
+    lists.front._clock.now += 1
+    assert ask(lists.front, launch, Cookie=pair(lists.front, "Tablet")).status == 404
+
+
+def test_the_longest_prompt_fits_in_any_script(lists, tmp_path):
+    lists.stage(("first", str(tmp_path)))
+    prompt = "\U00020000" * web.FIELD_MAX
+    body = urlencode({"csrf": csrf(lists.cookie), "prompt": prompt, "boxes": ""})
+    assert 384 * 1024 <= len(body) <= web.BODY_MAX
+    location(lists.post(webpages.group_path("proj", tmp_path.name) + "/new", prompt=prompt, boxes=""))
+    session = lists.core.last()
+    session.box = True
+    lists.core.clock.advance(2000)
+    assert session.typed == [prompt]
+
+
+def test_a_prompt_that_is_refused_is_on_the_page_that_says_so(lists, tmp_path):
+    lists.stage(("first", str(tmp_path)))
+    here = webpages.group_path("proj", tmp_path.name)
+    msg = lists.post(f"{here}/new", prompt="my <words>", effort="extreme")
+    assert msg.status == 422 and "my &lt;words&gt;</textarea>" in msg.text and 'class="notice"' in msg.text
+    # One too long for a session, which is more than any other field may have.
+    msg = lists.post(f"{here}/new", prompt="w" * 40_000)
+    assert msg.status == 422 and "w" * 40_000 in msg.text and "40000 characters" in msg.text
+    assert lists.post(f"{here}/new", prompt="x", effort="e" * 40_000).status == 400
+    # A project that has left the list meanwhile.
+    msg = lists.post("/p/gone/new", prompt="my <words>")
+    assert msg.status == 404 and "my &lt;words&gt;" in msg.text
+    assert lists.core.asked == []
+
+
+def test_a_chat_is_started(lists):
+    assert "New chat" in lists.get("/chats").text
+    launch = location(lists.post("/chats/new", prompt="hello"))
+    assert 'href="/chats"' in lists.get(launch).text
+    assert lists.core.asked[0]["cwd"].startswith(str(chats.CHATS_DIR))
+
+
+def test_a_session_is_resumed(lists):
+    one, two = lists.stage(("first", "/w/alpha"), ("second", "/w/alpha"))
+    launch = location(lists.post(f"/s/{one}/resume"))
+    assert launch.startswith("/launch/") and "Starting…" in lists.get(launch).text
+    lists.run(one)
+    assert "Waiting for Remote Control" in lists.get(launch).text
+    assert location(lists.post(f"/s/{one}/resume")) == f"/s/{one}" and len(lists.core.asked) == 1
+    lists.core.refusal = {"code": "refused", "msgid": "no {what}", "args": {"what": "pty"}}
+    assert "no pty" in lists.get(location(lists.post(f"/s/{two}/resume"))).text
+
+
+def test_a_project_is_added(lists, tmp_path):
+    thing = tmp_path / "a thing"
+    thing.mkdir()
+    msg = lists.post("/projects/new", path=" thing<", trust="1")
+    assert msg.status == 422 and 'value=" thing&lt;"' in msg.text and " checked>" in msg.text
+    assert location(lists.post("/projects/new", path=str(thing))) == "/p/a%20thing"
+    assert lists.get("/p/a%20thing").status == 200
+    assert location(lists.post("/projects/new", path=str(thing))) == "/p/a%20thing"  # and again
+
+
+def test_the_script_is_a_file_of_ours(lists):
+    msg = lists.get("/static/newsession.js")
+    assert msg.status == 200 and msg.text == webpages.NEW_SESSION_JS
+    assert msg.response.get_one("Content-Type") == "text/javascript; charset=utf-8"
 
 
 def test_the_cli_is_asked_about_remote_control_once_a_minute(lists, monkeypatch):

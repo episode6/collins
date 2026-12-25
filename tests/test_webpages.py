@@ -64,7 +64,40 @@ def session(**kw):
     }
 
 
-def a_group(*sessions, kind="proj", name="alpha", page=1, pages=1):
+def a_model(model_id="claude-opus-9", label="Opus 9", efforts=("low", "high"), own_effort="high"):
+    return {"id": model_id, "label": label, "efforts": efforts, "own_effort": own_effort}
+
+
+def a_form(**kw):
+    return {
+        "prompt": "",
+        "notice": None,
+        "own_model": a_model(""),
+        "families": [
+            {"name": "Opus", "models": [a_model(), a_model("claude-opus-8", "Opus 8", None, "")]},
+            {"name": "Haiku", "models": [a_model("claude-haiku-9", "Haiku 9", (), "")]},
+        ],
+        "model": "",
+        "effort": "",
+        "boxes": {"sandboxed": True, "worktree": False, "trust": False},
+        "once": "cd",
+        **kw,
+    }
+
+
+def launched(state, name="alpha", kind="proj", **kw):
+    return {
+        "csrf": "ab", "group": {"kind": kind, "name": name}, "state": state, "text": None, "link": "",
+        "slow": False, "kept": None, "session": "", "remote_control": "on", "resumed": False,
+        "prompt": "", **kw,
+    }  # fmt: skip
+
+
+def adding(**kw):
+    return {"csrf": "ab", "path": "", "trust": False, "notice": None, **kw}
+
+
+def a_group(*sessions, kind="proj", name="alpha", page=1, pages=1, form=None):
     return {
         "csrf": "ab",
         "kind": kind,
@@ -72,6 +105,7 @@ def a_group(*sessions, kind="proj", name="alpha", page=1, pages=1):
         "page": page,
         "pages": pages,
         "sessions": list(sessions),
+        "form": None if kind == "fav" else form or a_form(),
     }
 
 
@@ -89,7 +123,8 @@ def of(name="alpha", kind="proj", last="1h ago", running=0, unread=0):
 
 TAGS = {
     "html", "head", "meta", "title", "link", "body", "main", "h1", "nav", "a", "ul", "li", "span", "svg",
-    "circle", "form", "input", "button", "p", "blockquote",
+    "circle", "form", "input", "button", "p", "blockquote", "h2", "label", "textarea", "select", "optgroup",
+    "option", "div", "script",
 }  # fmt: skip
 
 
@@ -100,14 +135,34 @@ def test_somebody_elses_text_is_text(text):
         "home": webpages.render_home(home(of(text, last=text)), "en"),
         "group": webpages.render_group(a_group(session(title=text, subtitle=text), name=text, pages=3), "en"),
         "session": webpages.render_session(one(name=text, title=text, subtitle=text, preview=text), "en"),
+        "form": webpages.render_group(
+            a_group(
+                form=a_form(
+                    prompt=text,
+                    notice=("{level}: {it}", {"it": text, "level": "low"}),
+                    families=[{"name": text, "models": [a_model(text, text, (text,), "")]}],
+                    own_model=a_model("", text),
+                )
+            ),
+            "en",
+        ),
+        "launch": webpages.render_launch(launched("failed", text, text=(text, {}), session=ID), "en"),
+        "lost": webpages.render_launch(
+            launched("failed", text=("no", {}), kept=False, prompt=text, session=ID), "en"
+        ),
+        "unsent": webpages.render_unsent({"csrf": "ab", "prompt": text}, "en"),
+        "add": webpages.render_add_project(adding(path=text, notice=(text, {})), "en"),
     }
     for which, html in pages.items():
         page = Page(html)
         assert {tag for tag, _attrs in page.tags} <= TAGS, which
+        scripts = [attrs for tag, attrs in page.tags if tag == "script"]
+        assert scripts in ([], [{"src": "/static/newsession.js", "defer": None}]), which
+        assert page.all("meta", "http-equiv") == []
         assert not any(name.startswith("on") or name == "style" for _t, attrs in page.tags for name in attrs)
         assert page.text.replace("\ufffd", "\x00").count(shown) >= 1, (which, page.text)
         assert all(href.startswith("/") for href in page.all("a", "href")), page.all("a", "href")
-        ours = re.compile(r"/(logout|[ps]/[^/?#]+/(new|resume))")
+        ours = re.compile(r"/(logout|projects/new|[ps]/[^/?#]+/(new|resume))")
         assert all(ours.fullmatch(action) for action in page.all("form", "action"))
 
 
@@ -125,7 +180,10 @@ def test_favorites_and_chats_are_no_project_of_that_name():
     for name in ("favorites", "Favorites", "chats", "Chats"):
         assert webpages.group_path("proj", name) == f"/p/{name}"
     page = Page(webpages.render_group(a_group(kind="chats", name=""), "en"))
-    assert page.all("form", "action") == [] and "Chats" in page.text and "No sessions" in page.text
+    assert page.all("form", "action") == ["/chats/new"] and "New chat" in page.text
+    assert "Chats" in page.text and "No sessions" in page.text
+    page = Page(webpages.render_group(a_group(kind="fav", name=""), "en"))
+    assert page.all("form", "action") == [] and page.all("script", "src") == []
     assert "Favoriten" in Page(webpages.render_group(a_group(kind="fav", name=""), "de")).text
     # A name is not a string of ours to translate.
     assert "Favoriten" not in Page(webpages.render_group(a_group(name="Favorites"), "de")).text
@@ -185,11 +243,12 @@ def test_every_form_has_the_devices_field():
         webpages.render_home(home(of()), "en"),
         webpages.render_group(a_group(session()), "en"),
         webpages.render_session(one(), "en"),
+        webpages.render_add_project(adding(), "en"),
     ):
-        page = Page(html)
-        fields = [attrs for tag, attrs in page.tags if tag == "input"]
-        assert len(fields) == len(page.all("form", "method")) >= 1
-        assert all(field == {"type": "hidden", "name": "csrf", "value": "ab"} for field in fields)
+        forms = re.findall(r"<form method=\"post\"[^>]*>(.*?)</form>", html, re.DOTALL)
+        assert len(forms) == html.count("<form") >= 1
+        for form in forms:
+            assert form.count('name="csrf"') == form.count('type="hidden" name="csrf" value="ab">') == 1
 
 
 def test_the_pages_of_a_long_list():
@@ -229,9 +288,188 @@ def test_every_language_has_the_pages(lang):
         webpages.render_home(home(of(), remote_control="off-managed"), lang),
         webpages.render_group(a_group(session(running=True, link=LINK), pages=2), lang),
         webpages.render_session(one(), lang),
-        webpages.render_coming({"back": "/p/a"}, lang),
+        webpages.render_unsent({"csrf": "ab", "prompt": "x"}, lang),
+        webpages.render_add_project(adding(notice=("This folder isn't trusted yet", {})), lang),
+        webpages.render_launch(launched("failed", text=("no", {}), kept=True), lang),
+        webpages.render_launch(launched("failed", text=("no", {}), kept=False, prompt="x"), lang),
+        webpages.render_launch(launched("starting", slow=True, resumed=True), lang),
+        *(
+            webpages.render_launch(launched(state, slow=slow, remote_control="unset", link=LINK), lang)
+            for state in ("queued", "starting", "running", "link")
+            for slow in (False, True)
+        ),
     ):
         assert html.startswith("<!DOCTYPE html>") and f'<html lang="{lang}">' in html
-        assert "style=" not in html and "<style" not in html and "<script" not in html
+        assert "style=" not in html and "<style" not in html
+        assert html.count("<script") == html.count('<script src="/static/newsession.js" defer></script>') <= 1
         assert re.findall(r"https?://[^/\"]+", html) in ([], ["https://claude.ai"])
         assert html.count("<h1>") == 1
+
+
+# -- the New session form (§3.8) ----------------------------------------------------------------
+
+
+def options(html, name):
+    """The options of a picker, by value: its attributes and its text."""
+    [inner] = re.findall(rf'<select id="{name}".*?</select>', html, re.DOTALL)
+    found = {}
+    for attrs, text in re.findall(r"<option([^>]*)>([^<]*)</option>", inner):
+        [(_tag, named)] = Page(f"<option{attrs}>").tags
+        found[named["value"]] = {**named, "text": text}
+    return found
+
+
+def test_the_models_say_what_the_effort_list_needs():
+    html = webpages.render_group(a_group(form=a_form()), "en")
+    models = options(html, "model")
+    assert list(models) == ["", "claude-opus-9", "claude-opus-8", "claude-haiku-9"]
+    assert models[""]["text"] == "Default (Opus 9)" and models[""]["data-efforts"] == "low high"
+    assert models["claude-opus-9"]["data-default-effort"] == "high"
+    assert "data-efforts" not in models["claude-opus-8"]  # nobody can say
+    assert models["claude-haiku-9"]["data-efforts"] == ""  # none at all
+    assert "data-default-effort" not in models["claude-haiku-9"]
+    assert Page(html).all("optgroup", "label") == ["Opus", "Haiku"]
+
+
+@pytest.mark.parametrize(
+    "model, own, marked",
+    [
+        ("", "Default (High)", ["medium", "xhigh", "max"]),
+        ("claude-opus-9", "Default (High)", ["medium", "xhigh", "max"]),
+        ("claude-opus-8", "Default", []),
+        ("claude-haiku-9", "Default", ["low", "medium", "high", "xhigh", "max"]),
+    ],
+)
+def test_with_no_script_the_levels_a_model_does_not_take_say_so(model, own, marked):
+    efforts = options(webpages.render_group(a_group(form=a_form(model=model, effort="low")), "en"), "effort")
+    assert efforts[""]["text"] == own and efforts["low"]["selected"] is None
+    names = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"}
+    for level, name in names.items():
+        assert efforts[level]["data-label"] == name
+        assert efforts[level]["text"] == (f"{name} (not for this model)" if level in marked else name)
+
+
+def test_the_form_as_it_was_sent():
+    form = a_form(prompt="\n two\nlines ", model="claude-opus-9", effort="high", boxes={"trust": True})
+    form["notice"] = ("{model} doesn't take {level} effort", {"model": "Opus 9", "level": "xhigh"})
+    html = webpages.render_group(a_group(form=form), "en")
+    assert "Opus 9 doesn&#x27;t take Extra high effort" in html
+    # A browser drops one newline.
+    assert 'rows="4" maxlength="32768" required>\n\n two\nlines </textarea>' in html
+    assert options(html, "model")["claude-opus-9"]["selected"] is None
+    assert "This folder isn't trusted yet" in Page(html).text
+    refused = a_form(notice=("This folder isn't trusted yet", {}))
+    assert Page(webpages.render_group(a_group(form=refused), "en")).text.count("trusted yet") == 1
+    inputs = [attrs for tag, attrs in Page(html).tags if tag == "input"]
+    boxes = {attrs["name"]: "checked" in attrs for attrs in inputs if attrs["type"] == "checkbox"}
+    assert boxes == {"trust": True}
+    sent = {attrs["name"]: attrs["value"] for attrs in inputs if attrs["type"] == "hidden"}
+    assert sent == {"csrf": "ab", "once": "cd", "boxes": "trust"}
+
+
+def test_the_script():
+    script = webpages.NEW_SESSION_JS
+    assert script.count("\n") < 80 and script.isascii()
+    for word in ("eval", "innerHTML", "insertAdjacent", "outerHTML", "document.write", "XMLHttpRequest",
+                 "localStorage", "sessionStorage", "Function(", "import", "http", "cookie"):  # fmt: skip
+        assert word not in script, word
+    # When it asks the service for something, that is the drafts' (PR-W4b).
+    assert re.findall(r"fetch\((.{14})", script) in ([], ['"/drafts/save"'])
+    # It says nothing of its own: a string in it is a name.
+    code = re.sub(r"//.*", "", script)
+    strings = set(re.findall(r'"([^"]*)"', code)) - {"use strict", " "}
+    assert strings and all(re.fullmatch(r"\{?[A-Za-z]*\}?", text) and text != "Default" for text in strings)
+    # And what it names is there.
+    html = webpages.render_group(a_group(), "en")
+    assert all(f'id="{name}"' in html for name in re.findall(r'getElementById\("(\w+)"\)', script))
+    for name in ("default-label", "plain-label", "none-label", "label", "efforts", "default-effort"):
+        dashed = re.sub(r"-(\w)", lambda found: found[1].upper(), name)
+        assert f"dataset.{dashed}" in script or f"facts.{dashed}" in script, name
+        assert f"data-{name}=" in html, name
+
+
+# -- a launch (§3.8) ----------------------------------------------------------------------------
+
+
+def shown(state, lang="en", **kw):
+    html = webpages.render_launch(launched(state, **kw), lang)
+    page = Page(html)
+    refresh = [attrs["content"] for tag, attrs in page.tags if attrs.get("http-equiv") == "refresh"]
+    assert page.all("a", "href")[0] == "/p/alpha" and page.all("form", "action") == []
+    return page.text, refresh, page.all("a", "href")[1:]
+
+
+def test_a_launch_on_its_way():
+    for state, text in (
+        ("queued", "Starting…"),
+        ("starting", "Starting…"),
+        ("running", "Started. Waiting for Remote Control…"),
+    ):
+        said, refresh, links = shown(state, session=ID)
+        assert text in said and refresh == ["2"] and links == []
+
+
+def test_a_launch_that_takes_a_minute():
+    said, refresh, links = shown("starting", slow=True)
+    assert "Claude Code may be waiting for an answer in its terminal" in said and refresh == links == []
+    assert "Starting…" in shown("queued", slow=True)[0] and shown("queued", slow=True)[1] == ["2"]
+    said, refresh, links = shown("running", slow=True, session=ID)
+    assert "Started, but no Remote Control link yet" in said and refresh == [] and links == [f"/s/{ID}"]
+    assert shown("running", slow=True)[2] == []
+
+
+@pytest.mark.parametrize(
+    "word, line",
+    [
+        ("on", None),
+        ("unset", "Remote Control may not be on for this session."),
+        ("off", "Remote Control isn't on at startup"),
+        ("off-managed", "switched off by this machine's managed settings"),
+    ],
+)
+def test_no_link_and_what_the_settings_say_of_it(word, line):
+    said, _refresh, _links = shown("running", slow=True, remote_control=word)
+    assert (line in said) if line else "startup" not in said
+    assert "startup" not in shown("running", remote_control=word)[0]
+
+
+def test_a_launch_with_its_link():
+    said, refresh, links = shown("link", link=LINK, session=ID, slow=True)
+    assert "Open in Claude" in said and refresh == [] and links == [LINK, f"/s/{ID}"]
+
+
+def test_a_launch_that_failed():
+    said, refresh, links = shown("failed", text=("no {what}", {"what": "pty"}), kept=True, session=ID)
+    assert "no pty" in said and "Your prompt is kept as a draft" in said
+    assert refresh == [] and links == [f"/s/{ID}"]
+    assert "draft" not in shown("failed", text=("no", {}))[0]
+
+
+def test_a_prompt_that_is_nowhere_else_is_there_to_copy():
+    html = webpages.render_launch(
+        launched("failed", text=("no", {}), kept=False, prompt="\n<b> & more"), "en"
+    )
+    assert 'rows="8" readonly>\n\n&lt;b&gt; &amp; more</textarea>' in html
+    assert "could not be saved as a draft. Copy it from here:" in Page(html).text
+    # Nobody copies off a page that loads itself again.
+    said, refresh, _links = shown("running", kept=False, prompt="my words")
+    assert "my words" in said and refresh == []
+
+
+def test_a_resume_speaks_of_no_prompt():
+    assert "draft" in shown("starting", slow=True)[0]
+    said, refresh, _links = shown("starting", slow=True, resumed=True)
+    assert "waiting for an answer in its terminal" in said and "draft" not in said and refresh == []
+
+
+def test_a_chat_leads_back_to_the_chats():
+    page = Page(webpages.render_launch(launched("queued", name="", kind="chats"), "en"))
+    assert page.all("a", "href") == ["/chats"] and "New chat" in page.text
+    assert "Resume session" in shown("running", resumed=True)[0]
+
+
+def test_adding_a_project():
+    assert "/projects/new" in Page(webpages.render_home(home(), "en")).all("a", "href")
+    html = webpages.render_add_project(adding(path="~/x", trust=True, notice=("no", {})), "en")
+    assert 'value="~/x"' in html and " checked>" in html and '<p class="notice">no</p>' in html
+    assert " checked>" not in webpages.render_add_project(adding(), "en")

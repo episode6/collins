@@ -44,6 +44,7 @@ os.environ["COLLINS_DEBUG_API"] = "1"  # the e2e probe (debug.*): served only wi
 os.environ["COLLINS_APP_ID"] = f"com.episode6.Collins.E2E.{RUN}"
 os.environ["COLLINS_PROJECTS_DIR"] = f"{E2E}/projects"
 os.environ["COLLINS_CLAUDE_CONFIG"] = f"{E2E}/claude.json"
+os.environ["COLLINS_CLAUDE_CREDENTIALS"] = f"{E2E}/credentials.json"  # there is none
 os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
 os.environ["COLLINS_UPLOADS_DIR"] = f"{E2E}/uploads"
 os.environ["COLLINS_WEB_DIR"] = f"{E2E}/web"

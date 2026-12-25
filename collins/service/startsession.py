@@ -35,6 +35,14 @@ time it is typed into (`Session.rebaseline_resolver`), and that no prompt is
 typed while another session this started in the root has been sent its own
 and has no id yet (`SessionStarter.may_send`).
 
+**The web interface starts sessions here too** (`start_unparented`): one with no
+parent, for a person at a phone whose words are gone from the screen once they
+are sent. So a prompt of its that is not typed is a draft whatever went wrong
+(`_Spawn._unsent`), where an agent that is refused still has its prompt and is
+told so. It waits in the same queues. And one that was to be sandboxed and got
+no box is ended with nothing typed into it (`_Spawn._no_box`): the warning
+`Session._sandbox_options` paints is in a terminal the phone does not see.
+
 The directory's two stats (is it a directory, is it a checkout) are read
 inline on the main loop, as `tools.resolve_file` reads a tool's path: a
 call names one directory, and the reply waits on it either way.
@@ -111,6 +119,14 @@ NOT_SENT = (
     "the session again."
 )
 FAILED = "Collins couldn't start the session: {reason}"
+NO_SANDBOX = (
+    "No sandbox could be made for this session, so it was not started. Your "
+    "prompt is kept as a draft. Open the project in a Collins window to see "
+    "why, or start it without Sandboxed."
+)
+NO_CLI = "The {name} CLI isn't available to start a session."
+# The answers that say the session goes on, and nothing of it failed.
+GOING_ON = frozenset({STILL_STARTING, NO_ID, SENT_NO_ID})
 
 
 class _Spawn:
@@ -118,14 +134,19 @@ class _Spawn:
     with the id (or why not). Whatever the outcome the session stays: a
     failed call is unreported, not undone. The poll outlives the answer
     while the prompt is still to be typed, and while the id it leads to is
-    still to come."""
+    still to come. *parent* is the session that asked, None for a person at a
+    web page; *answer* is called once, with whether it went well and the text.
+    With *strict_sandbox* a session that asked for a sandbox and has none is
+    ended, its prompt a draft."""
 
     def __init__(
-        self, starter, parent, root, cwd, options, worktree, prompt, deferred, on_done
+        self, starter, parent, root, cwd, options, worktree, prompt, answer, on_done,
+        strict_sandbox=False,
     ) -> None:
         self._starter = starter
         self._core = starter.core
         self._parent = parent
+        self._provider = parent.provider if parent is not None else providers.get_provider("claude")
         self.root = root
         self._cwd = cwd
         self._options = options
@@ -133,11 +154,14 @@ class _Spawn:
         self._wanted = False
         self._is_git = False
         self._prompt = prompt
-        self._deferred = deferred
+        self._tell = answer
         self._on_done = on_done
+        self._boxed_only = strict_sandbox and options.sandbox
+        self._refused_box = False
         self._record = None
         self._pty = None
         self._held = True  # the prompt is still to be typed, or kept
+        self._kept: bool | None = None
         self._source = 0
         self._deadline = 0
         self._answered = False
@@ -145,6 +169,28 @@ class _Spawn:
         # typed, the box empty at every look, the shell idle at every look.
         self._late_ms = self._sent_ms = self._empty_ms = self._idle_ms = 0
         self._typed = 0  # what somebody had typed in it by the last look, counted
+
+    @property
+    def record(self):
+        """The session's `SessionRecord` once it is spawned, else None."""
+        return self._record
+
+    @property
+    def held(self) -> bool:
+        """Whether the prompt is still to be typed, or kept."""
+        return self._held
+
+    @property
+    def kept(self) -> bool | None:
+        """Whether the prompt became a draft: None while it is held and once it
+        is typed, False when the draft could not be written."""
+        return self._kept
+
+    @property
+    def refused_box(self) -> bool:
+        """Whether the session was ended for want of its sandbox, which may be
+        after the answer (a worktree refused late is a second launch)."""
+        return self._refused_box
 
     @property
     def _late(self) -> bool:
@@ -190,7 +236,7 @@ class _Spawn:
             "t": "spawn",
             "kind": "agent",
             "cwd": cwd,
-            "provider": self._parent.provider.id,
+            "provider": self._provider.id,
             "cols": cols,
             "rows": rows,
             "model": options.model,
@@ -213,9 +259,15 @@ class _Spawn:
             return
         self._record = record
         self._pty = record.pty()
+        if self._boxed_only and not record.session.sandboxed:
+            self._no_box()
+            self._stop()
+            return
         self._starter.looking(self)
         self._source = self._starter.timeout_add(POLL_MS, self._tick)
         self._deadline = self._starter.timeout_add(DEADLINE_MS, self._on_deadline)
+        if self._parent is None:
+            return
         # A window attached: one that shows no session opens a tab on this
         # one. The session is the service's either way.
         try:
@@ -257,11 +309,13 @@ class _Spawn:
             status = getattr(self._pty, "exit_status", None)
             if self._late:
                 self._keep_prompt("its shell ended")
+            self._unsent("its shell ended")
             self._answer(False, EXITED.format(status=-1 if status is None else status))
             return False
         if self._late and not self._poll_late(session):
             return False
         if session.session_id:
+            self._unsent("somebody sent it a prompt of their own")
             self._answer(
                 True,
                 mcptools.start_session_reply(
@@ -280,6 +334,11 @@ class _Spawn:
             self._sent_ms += POLL_MS
             return not self._answered or self._sent_ms < DEADLINE_MS
         if self._box_is_free(session) and self._starter.may_send(self):
+            if self._boxed_only and not session.sandboxed:
+                # A worktree that was refused is a second launch, with the
+                # sandbox settled again.
+                self._no_box()
+                return False
             # The id only comes after this: a fresh session's transcript is
             # written when its first prompt is submitted.
             if self._late:  # siblings may have come and gone since it began
@@ -337,13 +396,27 @@ class _Spawn:
         self._empty_ms += POLL_MS
         return not (self._late and typed) or self._empty_ms > TOUCHED_MS
 
+    def _no_box(self) -> None:
+        """The session was to run in a sandbox and does not: it ends, with
+        nothing typed into it."""
+        self._refused_box = True
+        self._keep_prompt("no sandbox could be made")
+        self._starter.end(self._record)
+        self._answer(False, NO_SANDBOX)
+
+    def _unsent(self, why: str) -> None:
+        """A prompt that will not be typed and whose caller has not been
+        answered: with no parent, nobody else has it."""
+        if self._held and self._parent is None:
+            self._keep_prompt(why)
+
     def _keep_prompt(self, why: str) -> None:
         """The prompt will not be typed: it becomes a new chat's draft in
         the project, a row of the sidebar whoever is attached, with what the
         session was launched with. (A session's own stash is an attached
         window's to keep, and there may be none.) Cleaned as the paste would
         have cleaned it: whoever opens the draft types it."""
-        self._held = False
+        self._held = self._kept = False
         log.info("start_session: the prompt for %s was not sent, %s", self._cwd, why)
         state, options = self._core.state, self._options
         if state is None:
@@ -353,7 +426,7 @@ class _Spawn:
                 newchat.new_draft_id(),
                 newchat.draft_record(
                     cwd=self._cwd,
-                    provider=self._parent.provider.id,
+                    provider=self._provider.id,
                     text=plain_text(self._prompt),
                     worktree=self._asked,
                     layout=None,
@@ -363,6 +436,7 @@ class _Spawn:
                     sandbox=options.sandbox,
                 ),
             )
+            self._kept = True
         except Exception:
             log.exception("start_session: the prompt could not be kept as a draft")
 
@@ -378,6 +452,7 @@ class _Spawn:
 
     def _finish(self, ok: bool, text: str) -> None:
         self._stop()
+        self._unsent("it was not started")
         self._answer(ok, text)
 
     def _stop(self) -> None:
@@ -397,7 +472,7 @@ class _Spawn:
             self._starter.source_remove(self._deadline)
             self._deadline = 0
         try:
-            self._deferred.resolve(ok, text)
+            self._tell(ok, text)
         finally:
             self._on_done()
 
@@ -468,6 +543,12 @@ class SessionStarter:
         reply = self.core.ask(message)
         if not reply.get("ok"):
             log.info("sandbox.drop %s refused: %s", options.sandbox_box, reply.get("msgid"))
+
+    def end(self, record) -> None:
+        """End a session nobody will use, as a window's forced close does."""
+        reply = self.core.ask({"t": "close", "pty": record.pty_id, "mode": "kill"})
+        if not reply.get("ok"):
+            log.warning("pty %d could not be closed: %s", record.pty_id, reply.get("msgid"))
 
     # -- the call ---------------------------------------------------------------
 
@@ -552,18 +633,59 @@ class SessionStarter:
         )
         if not self.core.cli_found():
             self.drop_box(options)
-            return False, f"The {provider.name} CLI isn't available to start a session."
+            return False, NO_CLI.format(name=provider.name)
 
         deferred = mcptools.DeferredResult()
+        self._queue(session, cwd, options, args.get("worktree"), args["prompt"], deferred.resolve)
+        return deferred
+
+    def start_unparented(
+        self,
+        cwd: str,
+        prompt: str,
+        *,
+        model: str,
+        effort: str,
+        sandboxed: bool,
+        worktree: bool,
+        on_answer: Callable[[bool, str], object],
+        on_spawn: Callable[[_Spawn], object] = lambda _spawn: None,
+    ) -> str | None:
+        """A session no session asked for, for the web interface: the refusal,
+        with nothing started and the prompt still the caller's, or None once it
+        is queued. From then on the prompt is typed or a draft. *on_spawn* gets
+        the `_Spawn`, to look at, before anything of it runs; *on_answer* what a
+        start_session's caller is answered. The choices are made by now, and a
+        sandboxed session makes its own box (`Session.spawn`), or does not run."""
+        if not os.path.isdir(cwd):
+            return f"No such directory: {cwd}"
+        cwd = worktree_project_root(cwd) or cwd
+        if not self.core.cli_found():
+            return NO_CLI.format(name=providers.get_provider("claude").name)
+        bypass = sandboxed and self.core._get_setting("sandbox_bypass_permissions")
+        options = providers.SessionOptions(
+            model=model,
+            effort=effort,
+            permission_mode="bypassPermissions" if bypass else "",
+            sandbox=sandboxed,
+        )
+        self._queue(None, cwd, options, worktree, prompt, on_answer, on_spawn, strict_sandbox=True)
+        return None
+
+    def _queue(
+        self, parent, cwd, options, worktree, prompt, answer, on_spawn=lambda _spawn: None,
+        strict_sandbox=False,
+    ) -> None:
+        """The spawn behind its root's others; the first begins at once."""
         root = os.path.normpath(cwd)
         spawn = _Spawn(
-            self, session, root, cwd, options, args.get("worktree"), args["prompt"], deferred,
-            on_done=lambda: self._advance(root),
+            self, parent, root, cwd, options, worktree, prompt, answer,
+            on_done=lambda: self._advance(root), strict_sandbox=strict_sandbox,
         )
+        on_spawn(spawn)
         self._chains.setdefault(root, deque()).append(spawn)
         if len(self._chains[root]) == 1:
             spawn.begin()
-        return deferred
 
     # -- the prompts still to go ------------------------------------------------
 

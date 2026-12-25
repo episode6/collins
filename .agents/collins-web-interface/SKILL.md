@@ -6,8 +6,8 @@ description: >-
   (service/web.py, WebFront). Covers the settings and the listener's life, the
   certificate it makes with openssl (webcert.py), the source gate before TLS and
   the "machine itself" rule, the host, cookie, CSRF, pairing-code and rate rules
-  (webauth.py), the body and connection bounds, the pages with no JavaScript
-  (webpages.py), pairing a phone (web.pair, collins-service --web-pair, the QR
+  (webauth.py), the body and connection bounds, the pages and their one script
+  (webpages.py), starting, resuming and adding a project (service/weblaunch.py), pairing a phone (web.pair, collins-service --web-pair, the QR
   code, devices.json, the notification), the projects and sessions it lists
   (service/weblists.py) with the claude.ai link and the Remote Control banner
   (remotelink.py), web.status and its words (webstatus.py), the Preferences
@@ -17,16 +17,17 @@ description: >-
   ~/specs/collins/mobile-web.md on top, or debugging "Not listening", "Refusing
   everybody", a phone that is closed before any page, a certificate a phone
   trusted and no longer does, a 421, a form that is a 403, a phone sent back
-  to /pair, a project or session that is a 404, or a phone's list that is not the
-  sidebar's.
+  to /pair, a project or session that is a 404, a phone's list that is not the
+  sidebar's, or a prompt from the phone that was not typed.
 ---
 
 # The web interface
 
 `~/specs/collins/mobile-web.md` is the design. Built so far: the listener, its
 gate and the certificate's pages (PR-W2), pairing (PR-W2b), the projects and
-sessions, read-only (PR-W3). What a phone does to a session, and the status, QR
-code and device list in Preferences, come in the PRs after.
+sessions (PR-W3), starting and resuming them (PR-W4). Drafts saved as you type
+(PR-W4b), prompting a running session, and the status, QR code and device list in
+Preferences come in the PRs after.
 
 It is the only thing of Collins' that listens on a network, and it runs **on the
 main loop of the process that owns every session's pty**. Nothing in it may
@@ -38,10 +39,11 @@ block, raise out of a callback, or leave a descriptor behind.
 | --- | --- |
 | `service/web.py` | `WebFront`: the settings, the accept loop, both handlers, the routes, `status()`. The one module here with Gio and Soup |
 | `service/weblists.py` | What the lists hold, as plain dicts, from the store and `StoreFeed.item_fields` |
+| `service/weblaunch.py` | `Launcher`: the New session form and its check, the launches and what their page says, a resume's spawn request, `own_trees` and `project_path` |
 | `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and what the CLI's settings say of turning Remote Control on by itself (`on_at_startup`: `RC_ON`, `RC_OFF_MANAGED`, `RC_OFF`, `RC_UNSET`) |
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
 | `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
-| `webpages.py` | The pages: strings in, HTML out. No Soup, no service object |
+| `webpages.py` | The pages: strings in, HTML out. No Soup, no service object. `NEW_SESSION_JS` is the one script |
 | `webstatus.py` | `web.status` in words, for `--check` and `--web-pair` (no window shows them yet) |
 | `qrrender.py` | A string as a QR code's rows (over the vendored `qrcodegen.py`), and those as terminal text |
 | `service/main.py` | `web_pair` and `pairing_lines`: `--web-pair`, which prints the fingerprint too |
@@ -83,7 +85,8 @@ Measured on libsoup 3.6.6 and glib-networking:
   starts with `set_accumulate(False)`, and closes the connection of one it cannot
   put under the rules; `_on_early` turns it on for an accepted POST
   alone, whose body libsoup then keeps whole (measured), and past
-  `BODY_MAX` (128 KiB) the connection is closed with no answer. A request whose
+  `BODY_MAX` (512 KiB: the longest prompt in a 4-byte script, percent-encoded) the
+  connection is closed with no answer. A request whose
   connection is not in `_connections` cannot be bounded, and gets a 500.
 - **`conn.is_closed()` turns true** on the accepted `Gio.SocketConnection` when
   the TLS stream over it ends, however it ends. That is how a place among the 32
@@ -201,13 +204,67 @@ answers a 303 to `/` with the cookie.
   it `item_fields`; the pty table is asked once (`StoreFeed.running`). Nothing may
   be added per session that reads a file.
 
+## What a phone starts
+
+- **The form has no rule of its own.** Its boxes are `newchat.effective_sandbox` and
+  `effective_worktree`, its models `claudemodels.grouped_models`, its defaults
+  `cli_default_model` and `cli_default_effort` for the folder: what the window's
+  screen asks. A choice the window grows is added there, then here.
+- **Where a prompt ends.** Refused by the form or by `start_unparented`: on the page,
+  in the form (422; for a project that has left the list, a page that quotes it).
+  Taken: typed, or a draft. A spawn with no parent keeps its prompt whatever goes
+  wrong (`_Spawn._unsent`), where an agent's failed start_session keeps none, since
+  the agent has it. The prompt is the one field let past `FIELD_MAX`, so that too
+  long a one comes back too; a body past `BODY_MAX` is closed before any form is
+  read, and only the browser's Back has it then. `_Spawn.kept` is None until the
+  prompt is typed or kept, and False when its draft could not be written: the
+  launch's page then has the prompt in a read-only box, and does not reload itself.
+- **`STILL_STARTING`, `NO_ID` and `SENT_NO_ID` are answers, not failures**
+  (`startsession.GOING_ON`): the session is there. One that ends after such an answer
+  has its page's text from `Launch.failed`, off the spawn.
+- **Twice is once** (`Launcher._already`): the page's `once` and every other field the
+  same is the launch there is. One that failed is tried again. A resume needs none
+  of it: the service refuses a second CLI, and that is a 303 to the session.
+- **An unticked box is not in a form**, so `boxes` says which the form had. One it had
+  not (the sandbox's probe lands late) has its default: a project that is sandboxed
+  never starts a session outside by that.
+- **Trust is written last**, after everything else is checked, and only with the box
+  ticked. A chat's folder is made after the checks, and removed with `os.rmdir` while
+  nothing was started in it.
+- **Sandboxed or not at all, for the phone alone.** Where no box can be made the
+  service starts the session with none, and its warning is painted in a terminal the
+  phone does not see. So a spawn with no parent is `strict_sandbox`: with
+  `session.sandboxed` false once it is up, or right before the prompt would be typed
+  (a worktree that is refused is a second launch, with its box settled again), the
+  prompt is a draft and the pty is closed (`_Spawn._no_box`). A resume is closed the
+  same way (`Launcher._awaits_box`), looked at until its launch is typed: a worktree
+  that is gone is checked out first, and the box made after it. The session's record
+  keeps its sandbox and its box. An agent's start_session and the window go on as
+  they did.
+- **Add project keeps off what touches a tree of ours** (`own_trees`: the CLI's
+  directory and Collins' own, with this service's overrides): the tree, all in it and
+  all above it, since a trust is inherited. A new place Collins keeps files in goes
+  there. What is trusted is `trust.trust_root`, the folder the form asks about.
+- **The CLI's settings are read once for a form** (`cli_settings`, handed to
+  `cli_default_model` and `cli_default_effort`), not once for each model.
+- **A launch is the device's that made it**, in memory, 30 minutes, 50 of them. The
+  page reloads itself with a `<meta refresh>` until it has something to say, a minute
+  at most from when the session is spawned (a queue's wait is not counted).
+- **`newsession.js` has no text**: each is a `data-` attribute of the page. With
+  scripting off every level is listed and those the picked model lacks say so. The
+  server's check is the rule either way.
+- **The catalog is asked for on a thread**, at most every five minutes
+  (`MODELS_AGAIN_S`): with nothing cached, `claudemodels` itself asks at every call.
+  It reads the CLI's login, so a check that opens a project's page sets
+  `COLLINS_CLAUDE_CREDENTIALS`, or it asks with the person's own.
+
 ## Rules that hold for every later PR
 
 - Never a plain-HTTP listener, a wildcard or public bind, or a certificate that
   can sign another.
 - Every response goes through `_respond` or `_refuse`, which put `HEADERS` on it.
   The policy forbids inline script and style: a page has neither, nor anything
-  from another origin.
+  from another origin. A page works with scripting off.
 - No GET changes anything.
 - Everything that goes into a page is escaped by `_h`; a translated string by
   `_t`. A page is written in the browser's language (`language_for`), so its
@@ -222,10 +279,11 @@ answers a 303 to `/` with the cookie.
 | --- | --- |
 | both handlers, the accept, the sweep, the settings' life, on fakes (headers and addresses are libsoup's and Gio's own) | `tests/test_web_routes.py` |
 | the lists, on a real store / the pages, on hostile text | `tests/test_weblists.py` / `tests/test_webpages.py` |
+| the form's defaults, each road of a prompt, a launch's states, a resume, a path | `tests/test_weblaunch.py` |
 | the phone's list is the sidebar's: a real window and a paired phone | `scripts/check_web_sidebar.py` |
 | the rules / the certificate | `tests/test_webauth.py` / `tests/test_webcert.py` |
 | the words | `tests/test_webstatus.py` |
-| the real thing: sockets, TLS, pairing, the lists, `--web-pair`, the log, memory, descriptors | `scripts/check_web_listener.py` (24 s, no window) |
+| the real thing: sockets, TLS, pairing, the lists, a session started, a chat, a resume, `--web-pair`, the log, memory, descriptors | `scripts/check_web_listener.py` (45 s, no window) |
 | the notification in a window | `scripts/check_tabless_notifications.py` |
 | `--web-pair`'s text | `tests/test_service_main.py` |
 | no box reaches it | `tests/test_sandboxplan.py` |
@@ -239,5 +297,8 @@ answers a 303 to `/` with the cookie.
   sends (`browser_headers`; the route tests' fake request uses it too). A bare
   `http.client` POST is the "no browser" case and a 403. When a header starts to
   matter, measure a real browser and put it there first.
+- **The script is tested in a browser by hand**: no test runs it. Firefox's
+  `geckodriver` does, headless, with `acceptInsecureCerts` and a scratch service on
+  loopback; do so again after a change to it.
 - From the machine itself, only an address listed by itself is served. On
   loopback list `127.0.0.1`, not `127.0.0.0/8`.
