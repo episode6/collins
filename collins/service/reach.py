@@ -95,10 +95,13 @@ CLOSE_REASONS = frozenset(
 # Every other reason is an abort, and what is held is dropped.
 CLEAN_CLOSES = frozenset({"eof", "exit"})
 # Why a session cannot route (`reach`'s `reason` while `ready` is false).
+# `starting` is the one that passes by itself: launched able to, its forwarder
+# is on its way, or on its way back.
 REASON_OFF = "off"
+REASON_STARTING = "starting"
 REASON_UNAVAILABLE = "unavailable"
 REASON_FAILED = "failed"
-READY_REASONS = frozenset({REASON_OFF, REASON_UNAVAILABLE, REASON_FAILED})
+READY_REASONS = frozenset({REASON_OFF, REASON_STARTING, REASON_UNAVAILABLE, REASON_FAILED})
 
 # How long a client has to answer `reach.open` before the relay gives up:
 # the client's own bound, and room for the answer to cross.

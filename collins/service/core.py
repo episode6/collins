@@ -1368,15 +1368,20 @@ class ServiceCore:
 
     def reach_launch_settled(self, record: hosting.SessionRecord) -> None:
         """A launch asked to be able to route, or one after it, is about to
-        be typed (`SessionHost.reach_settled`): why it can't, when it can't,
-        is its `reach` event's reason, a wait for the forwarder of the
-        launch before is over, and the pty's row carries the options as they
-        are now, for the service that adopts it."""
+        be typed (`SessionHost.reach_settled`): its `reach` event says
+        `starting` when the line has the launcher in it, `unavailable` when
+        that was asked for and could not be, `off` otherwise (never asked, or
+        attached to an agent the CLI's daemon runs). A wait for the forwarder
+        of the launch before is over, and the pty's row carries the options
+        as they are now, for the service that adopts it."""
         pty = record.pty()
         if pty is None:
             return  # the spawn's own: `_spawn_agent` comes back to it
         self._reach_watch.settle(pty.id)
-        reason = reach.REASON_UNAVAILABLE if record.session.reach_refused else reach.REASON_OFF
+        if record.session.reach_refused:
+            reason = reach.REASON_UNAVAILABLE
+        else:
+            reason = reach.REASON_STARTING if self._reach_owed(record) else reach.REASON_OFF
         self._reach_tell("set_reason", pty.id, reason)
         pty.options = providers.options_record(record.session.options)
         self.ptys._record_row(pty)
@@ -3134,15 +3139,29 @@ class ServiceCore:
     def _reach_forwarder(self, pty_id: int, forwarder) -> None:
         """The forwarder of *pty_id* came (or, None, went): `ready` is
         whether it is there. One that went from a session still running has
-        a while to come back (pasta may have died under it)."""
+        a while to come back (pasta may have died under it), and the session
+        is `starting` meanwhile. A reason is set while the forwarder is there,
+        where nobody sees it, so that each of these is one event."""
         if self._reach_pty(pty_id) is None:
             return
         if forwarder is not None:
             self._reach_watch.settle(pty_id)
+            self._reach_tell("register_forwarder", pty_id, forwarder)
             self._reach_tell("set_reason", pty_id, reach.REASON_OFF)
-        self._reach_tell("register_forwarder", pty_id, forwarder)
-        if forwarder is None and self._cli_running.get(pty_id):
-            self._reach_expected(self.sessions.get(pty_id))
+            return
+        record = self.sessions.get(pty_id)
+        back = bool(self._cli_running.get(pty_id)) and self._reach_owed(record)
+        if back:
+            self._reach_tell("set_reason", pty_id, reach.REASON_STARTING)
+        self._reach_tell("register_forwarder", pty_id, None)
+        if back:
+            self._reach_expected(record)
+
+    @staticmethod
+    def _reach_owed(record: hosting.SessionRecord | None) -> bool:
+        """Whether *record*'s line had the network launcher in it."""
+        options = record.session.options if record is not None else None
+        return options is not None and bool(options.reach)
 
     def _reach_expected(self, record: hosting.SessionRecord | None) -> None:
         """*record*'s CLI is up: when its line had the network launcher in
@@ -3151,8 +3170,7 @@ class ServiceCore:
         plainly, and has nobody else to tell.)"""
         if record is None or record.pty_id is None:
             return
-        options = record.session.options
-        if options is not None and options.reach and not self.reach.has_forwarder(record.pty_id):
+        if self._reach_owed(record) and not self.reach.has_forwarder(record.pty_id):
             self._reach_watch.expect(record.pty_id)
 
     def _reach_failed(self, pty_id: int) -> None:
@@ -4142,10 +4160,11 @@ class ServiceCore:
 
     def debug_reach_forwarder(self, pty_id: int, on: bool = True) -> None:
         """Register (or take away) a forwarder for *pty_id* that only
-        records the routes it is pushed: the pty reads `ready` meanwhile."""
+        records the routes it is pushed: the pty reads `ready` meanwhile, and
+        as after any forwarder's loss once it is taken away."""
         if not on:
             self._debug_reach_routes.pop(pty_id, None)
-            self.reach.register_forwarder(pty_id, None)
+            self._reach_forwarder(pty_id, None)
             return
         if self._reach_pty(pty_id) is None:
             raise KeyError(pty_id)
@@ -4156,7 +4175,7 @@ class ServiceCore:
             def set_routes(routes: list[str]) -> None:
                 pushes.append(list(routes))
 
-        self.reach.register_forwarder(pty_id, _Recorder())
+        self._reach_forwarder(pty_id, _Recorder())
 
     def debug_reach_routes(self, pty_id: int) -> list[list[str]]:
         """Every route list the recording forwarder was pushed, in order."""
