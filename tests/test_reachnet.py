@@ -373,3 +373,22 @@ def test_every_way_a_session_is_put_away_or_a_link_goes_is_told_to_it() -> None:
         ("terminal", "_reach_start", "stored"),
         ("window", "_forget_on_device", "forget_session"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("module", "name"), [("app", "take_back_access"), ("reachchip", "_on_net_toggled")]
+)
+def test_what_the_person_takes_back_is_forgotten_before_it_is_offered(module, name) -> None:
+    """The offer is what can fail, or be the last thing this process does."""
+    path = Path(reachnet.__file__).parent / f"{module}.py"
+    function = next(
+        node
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    )
+    at = {
+        call.func.attr: call.lineno
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+    }
+    assert at["forget_pty"] < at["set_session"]
