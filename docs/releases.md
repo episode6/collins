@@ -73,6 +73,13 @@ downloads of each version, see the
   from it (an install that had it now asks). Undo brings the row back, not
   the process. A trash is refused when something Collins can't stop may
   still be writing the file.
+- **A background agent (`/bg`) is stopped too, after a question.** Archiving,
+  trashing or deleting a session you sent to the background asks every time,
+  *Never Ask* or not, and then has the CLI stop the agent. Collins does not
+  fully support `/bg` agents: the CLI may delete the agent's worktree, so the
+  question names it and says whether it has uncommitted changes. An agent that
+  shares its worktree with another session is never stopped, and one Collins
+  can't stop can be left running with *Archive Only*.
 - **Sessions archived while they ran are left running** when you update.
   Collins says so once, in a notification that lists them and offers to stop
   them; *Show archived sessions* finds them later too.

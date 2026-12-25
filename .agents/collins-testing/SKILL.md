@@ -136,7 +136,9 @@ forcing `ClaudeProvider.available()` True), `app_state` (an `AppState`
 isolated to a temp config dir, panel-history dir redirected), and an autouse
 fixture clearing `prstatus._listeners` (every `SessionStore` a test builds
 registers a `PrStore` there). `make_transcript_lines(cwd, text)` builds
-realistic JSONL entries. Modules with injectable transports (`usage`,
+realistic JSONL entries. **No test runs a command of the real CLI**: `conftest`
+refuses any `providers.run_cli` whose program is not one staged under pytest's
+own directories, a `claude stop` above all. Modules with injectable transports (`usage`,
 `remotearchive`, `remoteimages`, `updatecheck`, `claudemodels`) are tested
 against fakes or a local HTTP server, never the network.
 
@@ -475,7 +477,10 @@ starts a session, SIGKILLs the app, starts a second app on the same service
 and opens the running row (the screen compared with `debug.screen`);
 `check_archive_running.py` holds an archived row in place until its CLI has
 exited, and `check_archive_stops.py` everything else a session put away does
-(who is asked, what is ended and what is not, trashes, the one notification); `check_detach_reopen.py` covers detach, the running row, reopen on attach,
+(who is asked, what is ended and what is not, trashes, the one notification),
+`check_archive_agents.py` having the background agents, off a list of agents that
+is a file of the check's (a touch in the scratch home's `~/.claude/jobs` wakes the
+service's look at it); `check_detach_reopen.py` covers detach, the running row, reopen on attach,
 *Stop Sessions* (`service.status.ptys` empty) and `open_tabs` surviving a
 relaunch. A check that needs the service's own files finds them where
 `api.server` says: `api.sock`, `service.lock` and `local-proof` under

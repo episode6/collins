@@ -208,6 +208,13 @@ What a gesture ends is `session_ptys`: the ptys of the row's `own_chain` and no
 others; no sweep, restore, service start or automatic delete ends anything.
 A window asks (`collins/archiverules.py` words it) and holds the row until the
 pty is gone.
+**A background agent of the CLI's (`/bg`) is no pty, and none of those requests
+stops one**: only the `agent.stop` job does (`service/bgagents.py`), which a
+window starts for one session after a person answered its dialog, whatever the
+settings say (`agent.check` first; `MainWindow._stop_agents` is the only
+caller). The service reads the list again right before it, never stops one that
+shares its worktree or that it cannot tell about, and refuses the trash of a
+session whose agent runs. The CLI's own commands go through `providers.run_cli`.
 
 **The wire.** `api/protocol.py` (stdlib-only) is the message table (types,
 direction, fields and bounds), `validate` / `validate_response`, JSON

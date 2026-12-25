@@ -1732,8 +1732,22 @@ flipped the switch is refused if it calls it anyway.
     a trash can be refused: because the session would not stop, because a
     session was `/clear`ed into this one, or because a session Collins has no
     ID for runs in the same project.
-  - What it can't stop yet: a **background agent** you started yourself with
-    `/bg` runs on. So does a **fork** whose ID Collins doesn't know, and a
+  - A session that runs on as a **background agent**, because you sent it there
+    with `/bg`, is **always asked about**, *Never Ask* or not. Collins does not
+    fully support `/bg` agents: it has the CLI stop the agent
+    (`claude stop`), and the CLI may delete the agent's worktree with it,
+    uncommitted changes and all. The question names the worktree and says
+    whether anything there is uncommitted. Only once the agent has stopped is
+    the session archived, trashed or deleted.
+    - While another session works in that worktree, the agent is not stopped
+      and nothing is archived.
+    - Where Collins can't stop it, or can't tell whether it stopped, it says
+      so and offers *Archive Only*, which leaves the agent running. A trash or
+      a delete is never done under a running agent.
+    - Archiving several asks once for all of them, and names the ones that
+      stayed in the list. A project is archived only when every agent in it
+      was stopped.
+  - What it can't stop yet: a **fork** whose ID Collins doesn't know, and a
     session after **`/clear`**, when you archive the new row they write to;
     stop those from their tab, or with the stop button of the row that shows
     them running.

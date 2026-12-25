@@ -429,6 +429,35 @@ for whoever asks; `scripts/check_archive_stops.py`):
   answer for a session with no row too, as `page_archived_again` last fetched
   them.
 
+**A background agent is stopped only by a person's answer**
+(`scripts/check_archive_agents.py`). An archive, a trash, a delete and *Stop
+Them* of a session whose `background` is set go through two jobs of
+`service/bgagents.py`, and no `store.*` request, setting or timer starts them:
+
+- `agent.check {session}` reads `claude agents --json` afresh and answers `{job,
+  cwd, worktree, dirty, shared, can_stop[, error]}`. `job` null beside a true
+  `can_stop` is "no agent runs it" (`background` is chain-wide, the check goes by
+  `own_chain`): the gesture goes on as for any session.
+- `agent.stop {session}` reads and judges everything again, refuses a shared
+  worktree, runs `Provider.stop_background_argv` (`claude stop <job id>`, the id
+  off that reading, held to `_JOB_ID`; never `kill`, `rm` or `respawn`), then
+  reads the list up to three times: done means the job is gone from it or
+  terminal. The CLI's exit status is documented nowhere and is not asked.
+- **What cannot be told is not stopped.** `Provider.read_agents` is None for a
+  list that could not be read; `background_agents()`'s `[]` for that would read
+  as "no agent", so never use it to decide a stop. A worktree `git status` fails
+  in is dirty and cannot be stopped. *Shared* counts every other listed job, a
+  finished one too (the CLI keeps it to be opened again there), a foreground
+  session of another terminal, and any pty of the service's in that directory.
+- In the window: `_check_agents` (all of a gesture's, before anything is asked),
+  the dialog, the tabs' unsaved files, then `_stop_agents`, one after another,
+  **the stop first and the archive only after it**. `_stop_agent_first` is the
+  road of one session, in front of `_set_archived` and behind a trash's own
+  confirmation; several have the agents' sentence in the one dialog. A project
+  is all or nothing.
+- `store.archive` from anyone leaves the agent running, and `store.trash` is
+  refused while one runs (`BackgroundAgents.runs_as_agent`).
+
 **Row menus outlive the rows.** A rebuild (`_rebuild_rows`, an archive
 landing among its causes) destroys every row, and a popover parented on one
 dies with it. So a right-click menu is parented on the sidebar, its click
