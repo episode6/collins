@@ -8,11 +8,12 @@ Three things, all GTK-free (`tests/test_reachstatus.py`):
   session can be launched there able to route to a client's network. The app
   sets it as it reads the status, Preferences reads it, on `sandboxstatus`'
   pattern: None while nothing was heard, `AVAILABLE`, else why not.
-- **what the footer's chip says** (`reachchip.ReachChip`) of one session's
-  commands: who serves them, off the last `reach` event the service sent,
-  and the rows of what ran here (`ReachClient.commands`). Whether this device
-  lends itself is `ReachClient.state`'s to say and never the event's; who
-  serves is the event's and never the state's.
+- **what the footer's chip says** (`reachchip.ReachChip`) of one session: its
+  Network box (`network_box`), who serves it, off the last `reach` event the
+  service sent (`serving`), how many connections it has open, and the rows of
+  what ran here (`ReachClient.commands`). Whether this device lends itself is
+  `ReachClient.state`'s to say and never the event's; who serves is the event's
+  and never the state's.
 - **what a sidebar row says** of a session this device lends something, a tab
   open on it or not: the mark's colour and its tooltip.
 """
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Mapping
+from typing import NamedTuple
 
 from .i18n import _
 from .sizerole import device_label
@@ -100,11 +102,18 @@ def lent_sentences(state: Mapping) -> str:
     a sentence for each of the two that is on, "" with neither."""
     lines = []
     if state["net"]:
-        networks = ", ".join(state["routes"])
-        lines.append(_("This session can reach {networks} through this device").format(networks=networks))
+        lines.append(network_sentence(state["routes"]))
     if state["exec"]:
         lines.append(_("This session can run commands on this device"))
     return "\n".join(lines)
+
+
+def network_sentence(routes: Iterable[str]) -> str:
+    """What a session with the network on may do. *routes* is empty until its
+    first offer has gone out, and while this device is on no network."""
+    if networks := ", ".join(routes):
+        return _("This session can reach {networks} through this device").format(networks=networks)
+    return _("This session can reach this device's networks")
 
 
 def put_away_ptys(
@@ -138,7 +147,55 @@ def left_ptys(
     ]
 
 
-# -- one session's commands ----------------------------------------------------
+# -- one session's network -----------------------------------------------------
+
+
+class NetworkBox(NamedTuple):
+    """How the chip's Network box stands: whether it can be moved, the caption
+    under it ("" for none), and whether *Restart to enable* is offered."""
+
+    sensitive: bool
+    caption: str
+    restart: bool
+
+
+def network_box(
+    word: str | None, networks: Iterable[str] | None, event: Mapping | None, upcoming: bool = False
+) -> NetworkBox:
+    """The Network box of a session (or, *upcoming*, of the one a new-chat
+    screen will start). *word* is `service_reach`, *networks* what the session
+    is lent, or would be (None: not read yet), *event* the last `reach` event
+    for its pty.
+
+    The service's machine comes first: one that cannot launch a session able to
+    route has no restart to offer. Then the session, which was launched able to
+    or not (`ready`). Then this device, which needs a network to lend."""
+    if word != AVAILABLE:
+        why = word and _("The service's machine cannot do this: {reason}").format(reason=_(word))
+        return NetworkBox(False, why or "", False)
+    ready = True if upcoming else None if event is None else event.get("ready")
+    if networks is None:
+        caption = ""
+    elif names := ", ".join(networks):
+        routed = _("Route this session's connections to {networks} through this device")
+        caption = routed.format(networks=names)
+    else:
+        caption = _("No networks found. Set them in Preferences.")
+    return NetworkBox(ready is True and bool(networks), caption, ready is False)
+
+
+def connections_open(event: Mapping | None) -> str:
+    """How many connections the session has open through whoever serves its
+    network, "" for none: its streams less its commands."""
+    counts = [(event or {}).get(name) for name in ("streams", "commands")]
+    streams, commands = (n if isinstance(n, int) else 0 for n in counts)
+    count = streams - commands
+    if count <= 0:
+        return ""
+    return _("1 connection open") if count == 1 else _("{n} connections open").format(n=count)
+
+
+# -- who serves one session ----------------------------------------------------
 
 # What `serving` answers.
 NOBODY = "nobody"  # nothing to say: nobody serves, or this device does
@@ -147,21 +204,27 @@ WAITING = "waiting"  # this device lends itself, and the service uses nobody
 
 
 def serving(
-    event: Mapping | None, lends: bool, device: str, since_offer: float | None = None
+    event: Mapping | None, lends: bool, device: str, since_offer: float | None = None, kind: str = "exec"
 ) -> tuple[str, str]:
-    """Who runs a session's commands: (`NOBODY` | `OTHER` | `WAITING`, the
-    other client's name as it is shown, "" when it has none).
+    """Who serves a session's *kind* ("exec", its commands, or "net"):
+    (`NOBODY` | `OTHER` | `WAITING`, the other client's name as it is shown, ""
+    when it has none or is not known).
 
     *event* is the last `reach` event for its pty (None before the first),
-    *lends* whether this device offers to run them, *device* what this client
+    *lends* whether this device offers that kind, *device* what this client
     called itself in its hello, *since_offer* the seconds since the
     service was sent what this device lends (None: it still waits to go,
     behind a reach channel that opens or fails to). An event names a client by its
     device alone, so another window on a device of the same name is told from
-    this one only while this one lends nothing."""
+    this one only while this one lends nothing. And it names one client for
+    both kinds, the network's when there is one: who runs the commands of a
+    session whose network is served as well is nowhere said, so with this
+    device lending them nothing is claimed, and without it no name is."""
     settled = since_offer is not None and since_offer >= SETTLE_S
-    if event is None or event.get("exec") is not True:
+    if event is None or event.get(kind) is not True:
         return (WAITING, "") if lends and settled and event is not None else (NOBODY, "")
+    if kind == "exec" and event.get("net") is True:
+        return (OTHER, "") if not lends and settled else (NOBODY, "")
     name = event.get("device")
     if name == device and (lends or not settled):
         return NOBODY, ""

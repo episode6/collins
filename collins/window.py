@@ -8392,6 +8392,9 @@ class MainWindow(Adw.ApplicationWindow):
             self.tab_view.close_page(page)
         self.state.set_panel_layout(session_id, None)
         self.state.set_editor_state(session_id, None)
+        memory = getattr(self.get_application(), "reach_memory", None)
+        if memory is not None:
+            memory.forget_session(session_id)  # the network it was lent
         self._drop_undo([session_id])
         self._sync_trash_archived_action()
 

@@ -3,31 +3,40 @@
 """The footer's *Client access* chip: what this device lends one session.
 
 A `Gtk.MenuButton` built like the Sandboxed chip beside it, on the footer of
-every agent tab whose client is on another machine than the service and whose
-service carries commands (`TerminalTab._sync_reach_chip`). Its popover holds
-one switch, **Commands**: while it is ticked the session may run commands on
-this device, as the person at it. It takes effect at once, with no dialog,
+every agent tab whose client is on another machine than the service, where the
+service has the family (`TerminalTab._sync_reach_chip`). Its popover holds two
+switches. **Network**: while it is ticked the session's connections to the
+networks this device is on are made from here. **Commands**, where the service
+carries them (`reach-exec`): while it is ticked the session may run commands on
+this device, as the person at it. Each takes effect at once, with no dialog,
 and outlives the tab: the session keeps it with no tab here, its sidebar row
-says so, and the next tab finds the box ticked. It is never remembered past
-the connection, which starts with it off for everybody (client-reach spec D3).
+says so, and the next tab finds the box ticked. Network is remembered for the
+session on this device (`reachnet.NetMemory`), Commands never past the
+connection, which starts with them off for everybody (client-reach spec D3).
+
+A session is launched able to use a client's network or it is not, so Network
+can also be out of reach: *Restart to enable* is then under it, or the word of
+a service whose machine cannot do it at all (`reachstatus.network_box`).
 
 On the new-chat screen there is no session to lend to yet, so a tick there is
 the person's word for the one Send starts: held here, in the tab's memory
 alone, spent by the first attach of its pty (`take_ahead`), before the first
 prompt is typed, and dropped with the screen or the connection.
 
-The chip draws and decides nothing. The box shows what
+The chip draws and decides nothing. The boxes show what
 `reachclient.ReachClient.state` says of this tab's pty and nothing else, read
-again after every toggle, so it is never ticked for commands that are off
-(before there is a pty, it shows the tick that waits for one);
+again after every toggle, so none is ever ticked for what is off
+(before there is a pty, they show the ticks that wait for one);
 who serves the session is the service's word, the last `reach` event
-(`reachstatus.serving`); and what ran here is `ReachClient.commands`.
+(`reachstatus.serving`); what ran here is `ReachClient.commands`; and the
+networks named are the ones lent, or `ReachClient.networks` while none is.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from typing import NamedTuple
 
 import gi
 
@@ -35,7 +44,8 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 from . import apilink, reachstatus  # noqa: E402
-from .i18n import _  # noqa: E402
+from .api import protocol  # noqa: E402
+from .i18n import _, translate  # noqa: E402
 
 # A filled path in data/icons/hicolor/scalable/actions/.
 ICON = "collins-client-access-symbolic"
@@ -54,25 +64,39 @@ def user_name() -> str:
     return GLib.get_user_name()
 
 
+class Ahead(NamedTuple):
+    """What the person ticked on the new-chat screen."""
+
+    net: bool
+    exec: bool
+
+
 class ReachChip(Gtk.MenuButton):
     """See the module docstring. *pty* is the agent pty of the tab (None with
     none to lend to), *session* its session's id, *client* the app's
-    `ReachClient` (None with no app behind the tab), *upcoming* whether the tab
-    is a new-chat screen, whose Send starts the session a tick is for."""
+    `ReachClient` and *memory* its `NetMemory` (None with no app behind the
+    tab), *upcoming* whether the tab is a new-chat screen, whose Send starts
+    the session a tick is for, *on_toast* what says a refusal."""
 
     def __init__(
         self,
         pty: Callable[[], int | None],
         session: Callable[[], str | None],
         client: Callable[[], object | None],
+        memory: Callable[[], object | None],
+        on_toast: Callable[[str], None],
         upcoming: Callable[[], bool] = lambda: False,
     ) -> None:
         super().__init__()
         self._pty = pty
         self._session = session
         self._client = client
+        self._memory = memory
+        self._on_toast = on_toast
         self._upcoming = upcoming
-        self._ahead = False  # ticked on the new-chat screen, for its session
+        # Ticked on the new-chat screen, for its session.
+        self._ahead_net = False
+        self._ahead = False
         self._event: dict | None = None
         self._rows: list | None = None
         self._ticker = 0
@@ -89,6 +113,14 @@ class ReachChip(Gtk.MenuButton):
 
         title = Gtk.Label(label=_("Client access"), xalign=0.0)
         title.add_css_class("heading")
+        self._net_box = Gtk.CheckButton(label=_("Network"))
+        self._net_toggled = self._net_box.connect("toggled", self._on_net_toggled)
+        self._net_caption = _caption("")
+        self._restart = Gtk.Button(label=_("Restart to enable"), halign=Gtk.Align.START)
+        self._restart.add_css_class("suggested-action")
+        self._restart.connect("clicked", self._on_restart)
+        self._net_note = _caption("")
+        self._open = _caption("")
         self._box = Gtk.CheckButton(label=_("Commands"))
         self._toggled = self._box.connect("toggled", self._on_toggled)
         self._note = _caption("")
@@ -101,16 +133,24 @@ class ReachChip(Gtk.MenuButton):
             self._content.set_margin_end,
         ):
             set_margin(6)
-        self._content.append(title)
-        self._content.append(self._box)
-        self._content.append(
-            _caption(_("Let this session run commands on this device as {user}").format(user=user_name()))
-        )
-        self._content.append(self._note)
-        self._content.append(self._log)
+        # What goes with a service that carries no commands.
+        self._commands = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        lets = _("Let this session run commands on this device as {user}").format(user=user_name())
+        for widget in (self._box, _caption(lets), self._note, self._log):
+            self._commands.append(widget)
+        for widget in (
+            title,
+            self._net_box,
+            self._net_caption,
+            self._restart,
+            self._net_note,
+            self._open,
+            self._commands,
+        ):
+            self._content.append(widget)
         popover = Gtk.Popover()
         popover.set_child(self._content)
-        popover.connect("show", lambda *_a: self.sync())  # before it is measured
+        popover.connect("show", self._on_show)
         # Not for as long as it is "visible": a tab that goes with its popover
         # open leaves it so for good, and only takes it off the screen.
         popover.connect("map", lambda *_a: self._start_ticking())
@@ -133,15 +173,27 @@ class ReachChip(Gtk.MenuButton):
         say, which an exit and a lost connection have dropped already and a
         detach keeps.)"""
         self._event = None
-        self._ahead = False
+        self._ahead_net = self._ahead = False
         self.sync()
 
-    def take_ahead(self) -> bool:
-        """Whether the person ticked the box on the new-chat screen, for the
-        session just started. Good once, and only while the chip shows: a
-        tick nobody can see or take back grants nothing."""
-        ahead, self._ahead = self._ahead and self.get_visible(), False
+    def take_ahead(self) -> Ahead:
+        """What the person ticked on the new-chat screen, for the session just
+        started. Good once, and only while the chip shows and the box can be
+        moved: a tick nobody can see or take back grants nothing."""
+        shown = self.get_visible()
+        ahead = Ahead(
+            net=shown and self._ahead_net and self._net_look(upcoming=True).sensitive,
+            exec=shown and self._ahead and self._commands.get_visible(),
+        )
+        self._ahead_net = self._ahead = False
         return ahead
+
+    def read_networks(self) -> None:
+        """Have this device's networks read anew: the chip is about to be
+        looked at. What comes of it lands in a `sync`."""
+        client = self._client()
+        if client is not None:
+            client.read_networks()
 
     # -- the drawing ------------------------------------------------------------
 
@@ -151,46 +203,103 @@ class ReachChip(Gtk.MenuButton):
             return self._ahead and self._upcoming()
         return client is not None and client.state(pty)["exec"] is True
 
+    def _lends_net(self) -> bool:
+        pty, client = self._pty(), self._client()
+        if pty is None:
+            return self._ahead_net and self._upcoming()
+        return client is not None and client.state(pty)["net"] is True
+
     def _can_lend(self) -> bool:
-        return (
-            (self._pty() is not None or self._upcoming())
-            and self._client() is not None
-            and bool(getattr(apilink.current(), "connected", False))
+        return (self._pty() is not None or self._upcoming()) and self._connected()
+
+    def _connected(self) -> bool:
+        return self._client() is not None and bool(getattr(apilink.current(), "connected", False))
+
+    def _networks(self) -> list[str] | None:
+        """What the session is lent, and until its first offer has gone out
+        with the network on, or with it off, what it would be."""
+        pty, client = self._pty(), self._client()
+        if client is None:
+            return None
+        if pty is not None and self._lends_net():
+            routes = client.state(pty)["routes"]
+            if routes or client.offered_at(pty) is not None:
+                return routes
+        return client.networks()
+
+    def _net_look(self, upcoming: bool) -> reachstatus.NetworkBox:
+        """The Network box; *upcoming*: of the session a new-chat screen will
+        start, or is just starting."""
+        look = reachstatus.network_box(
+            reachstatus.service_reach(), self._networks(), self._event, upcoming=upcoming
         )
+        if self._connected() and (upcoming or self._pty() is not None):
+            return look
+        return look._replace(sensitive=False, restart=False)
 
     def sync(self) -> None:
         """Draw the chip and its popover from what is so now."""
-        lends = self._lends()
-        self._label.set_visible(lends)
-        self._face.remove_css_class("dim-label" if lends else "warning")
-        self._face.add_css_class("warning" if lends else "dim-label")
-        if not lends:
-            tooltip = _("Client access")
-        elif self._pty() is None:
-            tooltip = _("This session can run commands on this device once it starts")
-        else:
-            tooltip = _("This session can run commands on this device")
-        self.set_tooltip_text(tooltip)
-        self._box.handler_block(self._toggled)
-        self._box.set_active(lends)
-        self._box.handler_unblock(self._toggled)
+        look = self._net_look(upcoming=self._pty() is None and self._upcoming())
+        net, lends = self._lends_net(), self._lends()
+        if self._pty() is None:
+            net = net and look.sensitive  # `take_ahead` grants no other
+        self._label.set_text(_("Client access") if lends else _("Client network"))
+        self._label.set_visible(net or lends)
+        now = "warning" if lends else "accent" if net else "dim-label"
+        for css in ("dim-label", "accent", "warning"):
+            if css == now:
+                self._face.add_css_class(css)
+            else:
+                self._face.remove_css_class(css)
+        self.set_tooltip_text(self._tooltip(net, lends) or _("Client access"))
+        for box, handler, active in (
+            (self._net_box, self._net_toggled, net),
+            (self._box, self._toggled, lends),
+        ):
+            box.handler_block(handler)
+            box.set_active(active)
+            box.handler_unblock(handler)
+        self._net_box.set_sensitive(look.sensitive)
         self._box.set_sensitive(self._can_lend())
-        self._sync_note(lends)
+        self._restart.set_visible(look.restart)
+        _say(self._net_caption, look.caption)
+        _say(self._open, reachstatus.connections_open(self._event))
+        self._sync_note(self._net_note, "net", net)
+        self._commands.set_visible(apilink.has(protocol.CAP_REACH) and apilink.has(protocol.CAP_REACH_EXEC))
+        self._sync_note(self._note, "exec", lends)
         self._sync_log()
 
-    def _sync_note(self, lends: bool) -> None:
+    def _tooltip(self, net: bool, lends: bool) -> str:
+        if self._pty() is not None:
+            return reachstatus.lent_sentences({"net": net, "exec": lends, "routes": self._networks() or []})
+        lines = []
+        if net:
+            networks = ", ".join(self._networks() or [])
+            lines.append(
+                _("This session can reach {networks} through this device once it starts").format(
+                    networks=networks
+                )
+            )
+        if lends:
+            lines.append(_("This session can run commands on this device once it starts"))
+        return "\n".join(lines)
+
+    def _sync_note(self, note: Gtk.Label, kind: str, lends: bool) -> None:
+        """Who serves this *kind* of the session, under its box, when that is
+        not this device."""
         pty, client = self._pty(), self._client()
         offered = client.offered_at(pty) if pty is not None and client is not None else None
         since = None if offered is None else time.monotonic() - offered
         device = str(getattr(apilink.current(), "device", "") or "")
-        who, name = reachstatus.serving(self._event, lends, device, since)
+        who, name = reachstatus.serving(self._event, lends, device, since, kind)
         text = ""
         if who == reachstatus.OTHER:
             text = _("Served by {device}").format(device=name) if name else _("Served by another device")
+        elif who == reachstatus.WAITING and kind == "net":
+            text = _("Not in effect: the service is passing no connections to this device")
         elif who == reachstatus.WAITING:
             text = _("Not in effect: the service is passing no commands to this device")
-        self._note.set_text(text)
-        self._note.set_visible(bool(text))
+        _say(note, text)
 
     def _sync_log(self) -> None:
         pty, client = self._pty(), self._client()
@@ -207,9 +316,37 @@ class ReachChip(Gtk.MenuButton):
 
     # -- the person -------------------------------------------------------------
 
+    def _on_net_toggled(self, box: Gtk.CheckButton) -> None:
+        """The person moved the Network switch, and nothing else does: `sync`
+        holds this handler off while it draws. An untick is out of the record
+        before anything else, so that no reconnect brings it back."""
+        pty, client, memory = self._pty(), self._client(), self._memory()
+        if pty is not None and client is not None:
+            if memory is not None and not box.get_active():
+                memory.forget_pty(pty, self._session())
+            client.set_session(pty, self._session(), net=box.get_active())
+            if memory is not None and box.get_active():
+                memory.ticked(pty)
+        elif self._can_lend():
+            self._ahead_net = box.get_active()
+        self.sync()
+
+    def _on_restart(self, _button: Gtk.Button) -> None:
+        """Exit the CLI and resume it able to use a client's network. It
+        lends nothing: the box is the person's to tick once it can be."""
+        self.get_popover().popdown()
+        pty, link = self._pty(), apilink.current()
+        if pty is None or link is None or not apilink.has(protocol.CAP_REACH):
+            return
+        link.send(
+            {"t": "reach.restart", "pty": pty, "ready": True},
+            lambda _reply: None,
+            lambda refusal: self._on_toast(translate(refusal.msgid, refusal.details)),
+        )
+
     def _on_toggled(self, box: Gtk.CheckButton) -> None:
-        """The person moved the switch, and nothing else does: `sync` holds
-        this handler off while it draws."""
+        """The person moved the Commands switch; as `_on_net_toggled`, but it
+        is remembered nowhere."""
         pty, client = self._pty(), self._client()
         if pty is not None and client is not None:
             client.set_session(pty, self._session(), exec_=box.get_active())
@@ -218,6 +355,10 @@ class ReachChip(Gtk.MenuButton):
         self.sync()
 
     # -- the clock of an open popover -------------------------------------------
+
+    def _on_show(self, _popover: Gtk.Popover) -> None:
+        self.sync()  # before it is measured
+        self.read_networks()
 
     def _start_ticking(self) -> None:
         self.sync()
@@ -241,6 +382,11 @@ def _caption(text: str) -> Gtk.Label:
     label.set_wrap(True)
     label.set_max_width_chars(_CAPTION_CHARS)
     return label
+
+
+def _say(label: Gtk.Label, text: str) -> None:
+    label.set_text(text)
+    label.set_visible(bool(text))
 
 
 def _command_row(line: str, whole: str, status: str) -> Gtk.Widget:

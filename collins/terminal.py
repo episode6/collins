@@ -190,6 +190,12 @@ def _reach_client():
     return getattr(Gio.Application.get_default(), "reach_client", None)
 
 
+def _reach_memory():
+    """Which sessions this device goes on lending its network to
+    (`App.reach_memory`), None as above."""
+    return getattr(Gio.Application.get_default(), "reach_memory", None)
+
+
 # The environment an agent tab's shell spawns with — the app's own plus the
 # two declarations that coax the CLI's progress announcements out for VTE —
 # is the session's now (service.session.agent_environment, which says why);
@@ -2715,9 +2721,13 @@ class TerminalTab(Gtk.Box):
                 request["sandbox_box"] = options.sandbox_box
             if options.sandbox_plan:
                 request["sandbox_plan"] = options.sandbox_plan
-        # The new-chat screen's tick, spent however the spawn ends: it was for
-        # the session this starts, never for one found running already.
+        # The new-chat screen's ticks, spent however the spawn ends: they were
+        # for the session this starts, never for one found running already.
+        # With Network ticked it is launched able to use it; without, the
+        # service's own setting decides that, and lends nothing.
         ahead = self._reach_chip.take_ahead()
+        if ahead.net:
+            request["reach"] = True
         try:
             reply = self._client.request(request)
             session.pty = int(reply["pty"])
@@ -2726,7 +2736,7 @@ class TerminalTab(Gtk.Box):
             self._fresh_spawn = fresh
             # Sent behind this call. The prompt waits for the CLI's start-up,
             # not for the offer, which a slow reach channel can hold up.
-            self._reach_start(exec_=ahead)
+            self._reach_start(net=ahead.net, exec_=ahead.exec)
             self._land_where_the_service_says(request["cwd"], reply.get("cwd"))
             # The shells opened before the spawn (the new-chat screen's)
             # learn the session they belong to, so the service re-files
@@ -3244,12 +3254,15 @@ class TerminalTab(Gtk.Box):
             on_toast=lambda text: self.emit("toast", text),
         )
         self._sandbox_chip.set_visible(False)
-        # What this device lends the session (reachchip): its Commands box,
-        # for a client that is not on the service's machine (_sync_reach_chip).
+        # What this device lends the session (reachchip): its network and its
+        # commands, for a client that is not on the service's machine
+        # (_sync_reach_chip).
         self._reach_chip = reachchip.ReachChip(
             pty=lambda: self.pty_id,
             session=self._reach_session,
             client=_reach_client,
+            memory=_reach_memory,
+            on_toast=lambda text: self.emit("toast", text),
             upcoming=lambda: self.is_new_chat,
         )
         self._reach_chip.set_visible(False)
@@ -3689,13 +3702,14 @@ class TerminalTab(Gtk.Box):
     def _sync_reach_chip(self) -> None:
         """Show the footer's Client access chip to a client on another
         machine than the service (§3.8: one on it has nothing to lend) whose
-        service carries commands: the family, and `reach-exec`, since the
-        Commands box is all the popover holds and is gone without it."""
-        self._reach_chip.set_visible(
-            apilink.has(protocol.CAP_REACH)
-            and apilink.has(protocol.CAP_REACH_EXEC)
-            and not apilink.is_local()
-        )
+        service has the family. Without `reach-exec` its popover holds the
+        Network box alone."""
+        shown = apilink.has(protocol.CAP_REACH) and not apilink.is_local()
+        self._reach_chip.set_visible(shown)
+        if shown and self.is_new_chat:
+            # Which networks a tick would lend is on the chip before it is
+            # opened: whether there is one decides whether the box moves.
+            self._reach_chip.read_networks()
         self._reach_chip.sync()
         self._sync_footer_seps()
 
@@ -3704,17 +3718,19 @@ class TerminalTab(Gtk.Box):
         it is lent: a fork's own, never its origin's."""
         return (self.session.forked or None) if self.fork else self.session_id
 
-    def _reach_start(self, exec_: bool = False) -> None:
+    def _reach_start(self, net: bool = False, exec_: bool = False) -> None:
         """This tab has just attached its pty, first or again after a
         reconnect. What the session is lent on this connection already (an
-        earlier tab's box, a parent's access) stands and is only drawn; with
-        nothing said of it yet it is lent nothing until the person says so
-        (D3: a lost link leaves nothing standing), and the service is told
-        so. *exec_* is that word given ahead, on the new-chat screen this pty
+        earlier tab's boxes, a parent's access) stands and is only drawn. With
+        nothing said of it yet it is lent the network if the person left that
+        on for this session (`reachnet`), and no commands until they say so
+        (D3: a lost link leaves none standing); the service is told so. *net*
+        and *exec_* are that word given ahead, on the new-chat screen this pty
         was spawned from (`ReachChip.take_ahead`), and nothing else's."""
-        client, pty = _reach_client(), self.pty_id
-        if client is not None and pty is not None and not client.has(pty):
-            client.set_session(pty, self._reach_session(), exec_=exec_)
+        client, memory, pty = _reach_client(), _reach_memory(), self.pty_id
+        if client is not None and memory is not None and pty is not None and not client.has(pty):
+            session = memory.session_of(pty, self._reach_session())
+            client.set_session(pty, session, net=net or memory.stored(session), exec_=exec_)
         self._reach_chip.sync()
 
     def _reach_forget(self) -> None:
@@ -3722,8 +3738,9 @@ class TerminalTab(Gtk.Box):
         what its session was lent goes, the commands it runs here end, and
         the chip knows of nobody serving it. Never for a detach: what is lent
         to a session outlives its tab (client reach)."""
-        client, pty = _reach_client(), self._view.pty
-        if client is not None and pty is not None:
+        client, memory, pty = _reach_client(), _reach_memory(), self._view.pty
+        if client is not None and memory is not None and pty is not None:
+            memory.over(pty)
             client.forget(pty)
         self._reach_chip.forget()
 
