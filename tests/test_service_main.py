@@ -951,6 +951,9 @@ class _FakeLink:
         self.asked.append(message["t"])
         if message["t"] == "web.pair":
             return {**_PAIR, "qr": service_main.qrrender.matrix(_PAIR["url"])}
+        if message["t"] == "web.revoke":
+            self.revoked = message["device"]
+            return {"revoked": 2}
         return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
 
     def shutdown(self):
@@ -1055,6 +1058,72 @@ def test_web_pair_says_why_it_was_refused(web_pair, error, msgid, details, said)
     link.call = call
     code, out, err = web_pair(link)
     assert (code, out) == (1, "") and said in err and "did not answer" not in err
+
+
+@pytest.fixture
+def web_cli(monkeypatch):
+    monkeypatch.setattr(service_main, "print_socket", lambda app_id, out: 0)
+
+    def run(link, do, *args):
+        monkeypatch.setattr(service_main.api_client, "SocketLink", link)
+        out, err = io.StringIO(), io.StringIO()
+        code = do("com.example.Web", *args, out=out, err=err)
+        assert link.shut
+        return code, out.getvalue(), err.getvalue()
+
+    return run
+
+
+def test_web_devices_lists_them_with_nothing_a_terminal_acts_on(web_cli):
+    def device(key, name, seen):
+        row = {"id": key, "name": name, "created": 1_700_000_000, "last_seen": seen}
+        return {**row, "source": "192.168.1.31"}
+
+    off = {"enabled": False, "listening": False, "url": "", "problem": ""}
+    rows = [device("aa", "Old", 1_700_000_000), device("bb", "x\x1b[2J\u202ey'z\u2066\u00ad", 1_700_090_000)]
+    code, text, err = web_cli(_FakeLink({**off, "devices": rows}), service_main.web_devices)
+    paired = service_main.webstatus.when(1_700_000_000)
+    seen = service_main.webstatus.when(1_700_090_000)
+    assert (code, err) == (0, "") and text.splitlines() == [
+        f"bb  \"x[2Jy'z\"  paired {paired}  last seen {seen}  from 192.168.1.31",
+        f"aa  'Old'  paired {paired}  last seen {paired}  from 192.168.1.31",
+    ]
+    code, text, _err = web_cli(_FakeLink({**off, "devices": []}), service_main.web_devices)
+    assert (code, text) == (0, "no phone is paired\n")
+    unsaved = _FakeLink({**off, "devices": [], "devices_unsaved": True})
+    code, text, _err = web_cli(unsaved, service_main.web_devices)
+    assert (code, text) == (0, "no phone is paired\nA revoke is not saved yet\n")
+
+
+def test_web_unpair(web_cli):
+    link = _FakeLink({})
+    assert web_cli(link, service_main.web_unpair, "aa") == (0, "unpaired: 2\n", "")
+    assert (link.asked, link.revoked) == (["web.revoke"], "aa")
+
+    def nobody(_message):
+        raise service_main.apilink.RequestRefused("invalid", "No such device is paired", {})
+
+    link.call = nobody
+    code, out, err = web_cli(link, service_main.web_unpair, "aa")
+    assert (code, out, err) == (1, "", "collins-service: the service refused: No such device is paired\n")
+
+    def full(_message):
+        raise service_main.apilink.RequestRefused("failed", "Out, not saved ({error})", {"error": "full"})
+
+    link.call = full
+    code, out, err = web_cli(link, service_main.web_unpair, "aa")
+    assert (code, out, err) == (1, "", "collins-service: Out, not saved (full)\n")
+    old = _FakeLink({})
+    old.families = frozenset()
+    code, _out, err = web_cli(old, service_main.web_unpair, "all")
+    assert code == 1 and "restart the service" in err and old.asked == []
+
+
+def test_main_dispatches_the_devices(monkeypatch):
+    monkeypatch.setattr(service_main, "web_devices", lambda app_id: 7)
+    monkeypatch.setattr(service_main, "web_unpair", lambda app_id, device: (app_id, device))
+    assert service_main.main(["--web-devices", "--app-id", "com.example.X"]) == 7
+    assert service_main.main(["--web-unpair", "all", "--app-id", "com.example.X"]) == ("com.example.X", "all")
 
 
 def test_main_dispatches_web_pair(monkeypatch):

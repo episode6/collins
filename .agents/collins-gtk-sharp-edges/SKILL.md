@@ -196,6 +196,11 @@ Feature-specific traps live in the feature skills; these are the general ones.
 - `GtkSource.Buffer` defaults to the light `classic` scheme, not to none.
 - VTE's default colors are 75% grey on black under both schemes;
   `get_color_background_for_draw` is the only color getter.
+- A `Gtk.DrawingArea` draw function (`set_draw_func`) draws nothing without
+  python3-gi-cairo: PyGObject cannot hand it the `cairo.Context`, and says
+  `Couldn't find foreign struct converter` on stderr alone. The `.deb` does not
+  depend on that package and the CI image has it, so CI cannot tell. Draw in
+  `do_snapshot` with `append_color` instead (`websettings.QrCode`).
 
 ## Images
 

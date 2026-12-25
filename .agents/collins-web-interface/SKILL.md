@@ -8,10 +8,10 @@ description: >-
   the "machine itself" rule, the host, cookie, CSRF, pairing-code and rate rules
   (webauth.py), the body and connection bounds, the pages and their one script
   (webpages.py), starting, resuming and adding a project (service/weblaunch.py), pairing a phone (web.pair, collins-service --web-pair, the QR
-  code, devices.json, the notification), the projects and sessions it lists
+  code, devices.json, the notification), revoking one (web.revoke, --web-devices, --web-unpair), renewing the certificate (web.renew-cert), the projects and sessions it lists
   (service/weblists.py) with the claude.ai link and the Remote Control banner
   (remotelink.py), web.status and its words (webstatus.py), the Preferences
-  group.
+  group (websettings.py).
   Use when changing any of those modules, adding a route, a page or a header,
   adding a problem or a web.* request, building a later PR of
   ~/specs/collins/mobile-web.md on top, or debugging "Not listening", "Refusing
@@ -26,8 +26,9 @@ description: >-
 `~/specs/collins/mobile-web.md` is the design. Built so far: the listener, its
 gate and the certificate's pages (PR-W2), pairing (PR-W2b), the projects and
 sessions (PR-W3), starting and resuming them (PR-W4), drafts saved as you type
-(PR-W4b). Prompting a running session, and the status, QR code and device list in
-Preferences come in the PRs after.
+(PR-W4b), and the status, QR code, paired phones and renewal in Preferences with
+revoking from the command line (PR-W5). A running session is not prompted from the
+web: its page opens it in the Claude app. What was left out is the spec's §7.
 
 It is the only thing of Collins' that listens on a network, and it runs **on the
 main loop of the process that owns every session's pty**. Nothing in it may
@@ -45,9 +46,10 @@ block, raise out of a callback, or leave a descriptor behind.
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
 | `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
 | `webpages.py` | The pages: strings in, HTML out. No Soup, no service object. `NEW_SESSION_JS` is the one script |
-| `webstatus.py` | `web.status` in words, for `--check` and `--web-pair` (no window shows them yet) |
+| `webstatus.py` | `web.status` in words, for Preferences and `--check`, `--web-pair`, `--web-devices` |
+| `websettings.py` | Preferences' rows under the settings: `WebRows` (the status, the phones, the renewal) and `PairDialog`. The one client module, and GTK |
 | `qrrender.py` | A string as a QR code's rows (over the vendored `qrcodegen.py`), and those as terminal text |
-| `service/main.py` | `web_pair` and `pairing_lines`: `--web-pair`, which prints the fingerprint too |
+| `service/main.py` | `web_asked`, which the three share, `web_pair` with `pairing_lines`, `web_devices`, `web_unpair` |
 
 `ServiceCore.web` is a `WebFront` (None on a core with no state, whose hello then
 lists no `web`). `Service` calls `start_web` after the API socket listens and
@@ -68,6 +70,17 @@ of `web.SETTINGS` changed; a failure there never fails the write.
 - A bind that fails (`listen`) is tried again every 60 s, a certificate that
   fails (`openssl`, `cert`) once a day or on the next settings change, which
   the `openssl` sentence tells the user to make.
+- **A renewal is the same road with `renew`** (`renew_certificate`, answered at
+  once): the swap is `_certificate`, which every later accept wraps with, so the
+  listener and its connections stay. One asked for while another certificate is made
+  waits for it; twice is once; a switch-off forgets it. One that fails is
+  `_not_renewed` and never `_failure`: the old certificate is served on, and the
+  problem is `openssl` or `cert` **with `listening` true**, for which `webstatus` has
+  other sentences (`NOT_RENEWED`). The next renewal or settings change clears it.
+  With no certificate yet a renewal clears `_failure` instead: `web.status` is then
+  what it is at a start (enabled, not listening, no problem), which is how a window
+  knows that one is being made. A renewal that waits (`_renew`) is dropped with the
+  address or the names it was for.
 - `status()["problem"]` is one of `protocol.WEB_PROBLEMS`. A new one needs its
   sentence in `webstatus.PROBLEMS` (a test holds the two together) and
   `docs/api/`.
@@ -148,10 +161,25 @@ answers a 303 to `/` with the cookie.
   `/`, the code not read, spent or counted. A second row for one browser is one no
   phone can present, and it counts toward the 20 (`DEVICES_MAX`) like those of a
   changed port, whose cookies have another name.
-- **Nothing on the service's side revokes a device yet** (PR-W5: `web.revoke`,
-  Preferences, `--web-devices`, `--web-unpair`). `devices.json` is read once and
-  written back whole, so deleting it works only with the service stopped, which is
-  what the guide says; switching the interface off unpairs nobody.
+- **`WebFront.revoke` puts out one device or `all`**, whether the interface is on or
+  off, and nothing else does: switching it off unpairs nobody, and no row is ever
+  dropped by itself (a port can be changed back). `devices.json` is read once and
+  written back whole, so editing it under a running service does nothing. `all` is
+  one write, made even with nobody listed.
+- **A revoke outlives the service** (D64). One whose write failed is `failed` to the
+  caller, out in memory and still on disk: `DeviceFile.unsaved`, which is *the file
+  lists somebody who is out* and not *the file is old*, or a stamp that could not be
+  written would unpair everybody at the next stop. Asked again for the same id
+  (`DeviceFile.pending`), it is written again: `failed` again, or done, and only then
+  "no such device". `_write_device` is the one road to
+  the file from `DeviceBook` and holds the timer (60 s, there only while it is
+  unsaved); any write that works ends it. `stop` tries once more and else unlinks
+  `devices.json`. A service killed in between is the one gap, and so is a directory
+  where the unlink fails too (a disk gone read-only): an ERROR in the log.
+- **Who can ask**: every `web.*` request is any client's of `api.sock`, with no rule
+  of its own. That is a program of the user's own uid outside a box, which could
+  read the key and `devices.json` as well. No session tool, no reach channel and no
+  `ServiceCore.ask` reaches them, and no box is given the socket. Keep it so.
 - **The person is told wherever they are** (`ServiceCore._web_notify`): the row, and
   with no client subscribed the notify command; a window that connects later
   announces the unread row (`collins-notifications-and-tray`).
@@ -176,6 +204,26 @@ answers a 303 to `/` with the cookie.
 - `--web-pair` prints the same whether or not a terminal reads it: `ansi_blocks`
   names both colours, since an inverted QR code is not read; `NO_COLOR` draws for a
   dark background and says so. It never asks the terminal anything.
+
+## In Preferences
+
+- `WebRows` asks for `web.status` between the group's `map` and `unmap` alone: every
+  5 s, every second while it starts or a certificate is made, and at once after a
+  `web_*` setting (`_save_web_setting`), a revoke or a renewal. The setting and the
+  status go down the same socket in order, so no wait is needed between them. All of
+  it is `send`: nothing on the GTK main thread waits.
+- Each request asks `apilink.has` in its own function. A hello that lost or got the
+  family reaches an open dialog by `MainWindow.apply_families` →
+  `PreferencesDialog.apply_families`, which hides or shows the group.
+- **Every row is plain text** (`use_markup=False`): a phone names itself, and the
+  service may be another machine's. On a terminal the name is a `repr`.
+- The QR code is black on white in either scheme, on whole pixels, its border from
+  the rows. It is a `Gtk.DrawingArea` that draws in `do_snapshot`: a draw function is
+  handed a cairo context, which PyGObject refuses without python3-gi-cairo, which
+  the .deb does not ask for (the dev box has none, the CI image has it), and the code
+  is then a blank square with an error on stderr. The ten minutes are counted here from the reply's arrival: the service's
+  clock may be another machine's.
+- `Adw.ExpanderRow.set_enable_expansion(True)` opens the row; close it again.
 
 ## The lists
 
@@ -328,11 +376,12 @@ notices. The records are the window's (`collins-composer-and-new-chat`).
 | the phone's list is the sidebar's: a real window and a paired phone | `scripts/check_web_sidebar.py` |
 | the rules / the certificate | `tests/test_webauth.py` / `tests/test_webcert.py` |
 | the words | `tests/test_webstatus.py` |
-| the real thing: sockets, TLS, pairing, the lists, a session started, a draft saved and started, a chat, a resume, `--web-pair`, the log, memory, descriptors | `scripts/check_web_listener.py` (45 s, no window) |
+| the real thing: sockets, TLS, pairing, the lists, a session started, a draft saved and started, a chat, a resume, `--web-pair`, a revoke and a renewal, the log, memory, descriptors | `scripts/check_web_listener.py` (45 s, no window) |
 | the notification in a window | `scripts/check_tabless_notifications.py` |
-| `--web-pair`'s text | `tests/test_service_main.py` |
+| `--web-pair`'s, `--web-devices`' and `--web-unpair`'s text | `tests/test_service_main.py` |
+| Preferences: the status, a problem that goes, the phones, a renewal, the QR code read back, the family gone | `scripts/check_prefs_web.py` (20 s) |
 | no box reaches it | `tests/test_sandboxplan.py` |
-| the published `web.status` and `web.pair` | the kit's families check (`conformance/`) |
+| the published `web.*` | the kit's families check (`conformance/`) |
 
 - **Ports come from the kernel** (`free_port`), never from a constant: other
   sessions run checks at the same time, and one could take it in between, so

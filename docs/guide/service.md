@@ -349,7 +349,10 @@ changes nothing. It never makes `--check` exit 1.
 `collins-service --web-pair` is the other half of it: it starts the service if
 none runs, and prints a code that [pairs a phone](./features#pair-a-phone), with
 the certificate's fingerprint and a QR code. It exits 1, saying why, when the
-web interface is not listening.
+web interface is not listening. `collins-service --web-devices` lists the phones
+that are paired, and `collins-service --web-unpair ID` puts one of them
+[out again](./features#pair-a-phone), or with `all` every one. Both start the
+service too, and work with the web interface switched off.
 
 `units:` names the file the user manager would load
 `collins-service.service` from (your own under `~/.config/systemd/user/`

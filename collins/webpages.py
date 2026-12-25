@@ -428,8 +428,8 @@ def render_cert(model: dict, lang: str) -> str:
             lang,
             N_(
                 "Compare it with the one your phone shows when it installs the certificate, and with the one "
-                "“collins-service --web-pair” prints on the computer Collins runs on. If they differ, do "
-                "not install it."
+                "in Collins' Preferences, under Web interface, or that “collins-service --web-pair” prints "
+                "on the computer Collins runs on. If they differ, do not install it."
             ),
         ),
         "<h2>Android</h2>",
@@ -467,7 +467,10 @@ def render_cert(model: dict, lang: str) -> str:
 PAIR_NOTICES = {
     "wrong": N_("That code is wrong, was used already or has run out. Get a new one and try again."),
     "paused": N_("Pairing is paused for a few minutes: too many wrong codes were tried."),
-    "full": N_("As many phones are paired as Collins allows. Once one of them is unpaired, get a new code."),
+    "full": N_(
+        "As many phones are paired as Collins allows. Revoke one in Collins' Preferences, under Web "
+        "interface, or with “collins-service --web-unpair”, then get a new code."
+    ),
     "unsaved": N_(
         "Collins could not save this phone, so it is not paired. Its log says why. Get a new code to try "
         "again."
@@ -489,8 +492,9 @@ def render_pair(model: dict, lang: str) -> str:
             _paragraph(
                 lang,
                 N_(
-                    "Run “collins-service --web-pair” on the computer Collins runs on. It shows a code that "
-                    "is good for ten minutes, once."
+                    "Choose “Pair a phone” in Collins' Preferences, under Web interface, or run "
+                    "“collins-service --web-pair” on the computer Collins runs on. It shows a code that is "
+                    "good for ten minutes, once."
                 ),
             ),
             f'<label for="code">{_t(lang, N_("Pairing code"))}</label>',
@@ -1009,8 +1013,8 @@ _ERRORS = {
 def render_unpaired(model: dict, lang: str) -> str:
     """Unpaired, but the disk still says otherwise."""
     text = N_(
-        "This phone is unpaired, but Collins could not write that down: its log says why. Until it can, "
-        "the phone may count as paired again when Collins starts again."
+        "This phone is unpaired, but Collins could not write that down: its log says why. It tries again "
+        "every minute. If it is killed before it can, the phone may count as paired again when it starts."
     )
     return _page(lang, _ERRORS[500][0], _paragraph(lang, text))
 

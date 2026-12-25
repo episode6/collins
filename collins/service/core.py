@@ -290,9 +290,16 @@ BELL_FLOOR_S = 5.0
 REACH_UNAVAILABLE = "not supported by this version of the service"
 REACH_RESTART_UNAVAILABLE_MSGID = "Client network is not available on this service: {reason}"
 REACH_RESTART_REFUSED_MSGID = "This session cannot be restarted"
-# `web.pair` with no listener, and the title of the web interface's own rows in
-# the notification history (`_web_notify`).
+# `web.pair` with no listener, what `web.renew-cert` and `web.revoke` are
+# refused, and the title of the web interface's own rows in the notification
+# history (`_web_notify`).
 WEB_NOT_LISTENING_MSGID = N_("The web interface is not listening")
+WEB_NO_ADDRESS_MSGID = N_("The web interface has no address to make a certificate for")
+WEB_NO_DEVICE_MSGID = N_("No such device is paired")
+WEB_NOT_SAVED_MSGID = N_(
+    "Unpaired, but that is not saved yet ({error}). If the service restarts before this is saved, "
+    "revoke again."
+)
 WEB_TITLE = N_("Web interface")
 
 
@@ -2746,6 +2753,33 @@ class ServiceCore:
                 {"reason": protocol.WEB_NOT_LISTENING, "problem": self.web.status()["problem"]},
             )
         return protocol.reply(message.id, **minted)
+
+    def _req_web_revoke(self, message: protocol.Message, client: Client) -> dict:
+        if self.web is None:
+            return self._no_web(message)
+        device = message.get("device")
+        try:
+            revoked = self.web.revoke(device)
+        except OSError as err:
+            log.warning("web.revoke: not saved: %s", err)
+            said = str(err)[: protocol.ARG_TEXT_MAX]
+            return protocol.refuse(message.id, protocol.ERROR_FAILED, WEB_NOT_SAVED_MSGID, {"error": said})
+        if not revoked and device != protocol.WEB_EVERY_DEVICE:
+            return protocol.refuse(message.id, protocol.ERROR_INVALID, WEB_NO_DEVICE_MSGID)
+        return protocol.reply(message.id, revoked=revoked)
+
+    def _req_web_renew_cert(self, message: protocol.Message, client: Client) -> dict:
+        """Answered at once: openssl is a worker's (`WebFront.renew_certificate`)."""
+        if self.web is None:
+            return self._no_web(message)
+        if not self.web.renew_certificate():
+            return protocol.refuse(
+                message.id,
+                protocol.ERROR_REFUSED,
+                WEB_NO_ADDRESS_MSGID,
+                {"reason": protocol.WEB_NOT_LISTENING, "problem": self.web.status()["problem"]},
+            )
+        return protocol.reply(message.id)
 
     def _req_web_status(self, message: protocol.Message, client: Client) -> dict:
         if self.web is None:

@@ -40,7 +40,7 @@ import socket
 import time
 import unicodedata
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -295,34 +295,62 @@ class DeviceFile:
         self._path = Path(path)
         self._devices: dict[str, dict] | None = None  # once read
         self._behind = False  # the file, after a write that failed
+        self._on_file: frozenset[str] = frozenset()  # whom it lists, as far as we know
 
     def read(self) -> dict[str, dict]:
         """The devices by id, a copy. Read from the file once; one that is
         missing, unreadable or no table is no devices, and phones pair again."""
         return {device_id: dict(row) for device_id, row in self._table().items()}
 
-    def write(self, device_id: str, row: dict | None) -> None:
-        """Keep a device's row, or with None forget the device: in memory
-        first, then the whole file, unless that would change nothing.
+    def write(self, device_id: str | None, row: dict | None) -> None:
+        """Keep a device's row, or with None forget the device, with no id
+        every one of them: in memory first, then the whole file, unless that
+        would change nothing.
 
         OSError when the file could not be written, with the change standing
         in memory: a revoked device is out for the service's life even on a
-        full disk, and the next write that works takes it off the disk.
+        full disk, and the next write that works, whatever it is for, takes it
+        off the disk (`unsaved` until then).
         ValueError, and nothing changed, for a row that is not whole."""
         devices = dict(self._table())
-        if row is None:
-            devices.pop(device_id, None)
-        else:
+        if row is not None:
             clean = clean_devices({device_id: row})
             if not clean:
                 raise ValueError("not a whole device row")
             devices.update(clean)
+        elif device_id is None:
+            devices.clear()
+        else:
+            devices.pop(device_id, None)
         if devices == self._devices and not self._behind:
             return
         self._devices = devices
         self._behind = True
+        self.save()
+
+    def pending(self) -> frozenset[str]:
+        """The devices that are out and that the file still lists: revokes that
+        a service reading it now would not know of."""
+        return self._on_file.difference(self._devices or ())
+
+    @property
+    def unsaved(self) -> bool:
+        """Whether there is such a revoke. Not so for a stamp that could not be
+        written, which costs nobody anything."""
+        return bool(self.pending())
+
+    def save(self) -> None:
+        """Write the table as it is in memory. OSError as in `write`."""
+        devices = self._table()
         self._save(devices)
-        self._behind = False
+        self._behind, self._on_file = False, frozenset(devices)
+
+    def discard(self) -> None:
+        """Remove the file, and with it every device: what is left when a
+        revoke cannot be written (removing takes no room on a full disk).
+        OSError, and nothing changed, when that cannot be done either."""
+        self._path.unlink(missing_ok=True)
+        self._devices, self._behind, self._on_file = {}, False, frozenset()
 
     def _table(self) -> dict[str, dict]:
         if self._devices is None:
@@ -334,6 +362,7 @@ class DeviceFile:
                 log.warning("webauth: no devices read from %s: %s", self._path, err)
                 raw = None
             self._devices = clean_devices(raw)
+            self._on_file = frozenset(self._devices)
         return self._devices
 
     def _save(self, devices: dict[str, dict]) -> None:
@@ -421,18 +450,21 @@ class TooManyDevices(Exception):
 class DeviceBook:
     """The paired devices, over `DeviceFile.read` and `DeviceFile.write`:
     *read* returns the table, *write* puts one row in it or, with None, takes
-    it out. A token is returned once, by `pair`, and only its SHA-256 is ever
-    stored."""
+    it out, and with no id either takes out all. A token is returned once, by
+    `pair`, and only its SHA-256 is ever stored."""
 
     def __init__(
         self,
         read: Callable[[], Mapping[str, dict]],
-        write: Callable[[str, dict | None], None],
+        write: Callable[[str | None, dict | None], None],
         clock: Callable[[], float] = time.time,
+        pending: Callable[[], Collection[str]] = frozenset,
     ) -> None:
+        """*pending* is `DeviceFile.pending`."""
         self._read = read
         self._write = write
         self._clock = clock
+        self._pending = pending
 
     def pair(self, name: str, source: str) -> tuple[str, str]:
         """A new device: `(its id, its token)`. *source* is the address it
@@ -492,11 +524,20 @@ class DeviceBook:
 
     def revoke(self, device_id: str) -> bool:
         """Forget a device; False when there is no such one. What the write
-        raises is raised, with the device already refused."""
-        if device_id not in self._read():
+        raises is raised, with the device already refused; asked again, it is
+        written again, until it is on disk."""
+        if device_id not in self._read() and device_id not in self._pending():
             return False
         self._write(device_id, None)
         return True
+
+    def revoke_all(self) -> int:
+        """Forget every device: how many there were. Written with none there
+        too, which a file that has everything makes nothing of: what an earlier
+        write left on disk goes."""
+        count = len(self._read())
+        self._write(None, None)
+        return count
 
 
 # -- pairing codes ---------------------------------------------------------------

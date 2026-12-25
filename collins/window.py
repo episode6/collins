@@ -429,6 +429,7 @@ class MainWindow(Adw.ApplicationWindow):
         # dirty counts and state capture keep working through it.
         self._editor_windows: dict[TerminalTab, EditorWindow] = {}
         self._switcher: QuickSwitcher | None = None
+        self._preferences: PreferencesDialog | None = None  # while it is open
         self._quickopen: QuickOpenDialog | None = None
         # Set while the app pushes shared Caffeine state into this window's
         # toggle, so the resulting "toggled" isn't mistaken for a click and
@@ -1131,6 +1132,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.sync_legacy_banner()
         self._sync_new_menu()
         self.sidebar.apply_families()
+        if self._preferences is not None:
+            self._preferences.apply_families()
         for index in range(self.tab_view.get_n_pages()):
             tab = self.tab_view.get_nth_page(index).get_child()
             if isinstance(tab, TerminalTab):
@@ -7564,9 +7567,15 @@ class MainWindow(Adw.ApplicationWindow):
         dialog has (see PreferencesDialog.show_group); on the whole page
         otherwise, which is also what a group that isn't built yet gets."""
         dialog = PreferencesDialog(self.state, self.apply_preferences)
+        self._preferences = dialog
+        dialog.connect("closed", self._on_preferences_closed)
         dialog.present(self)
         if group is not None:
             dialog.show_group(group)
+
+    def _on_preferences_closed(self, dialog: PreferencesDialog) -> None:
+        if self._preferences is dialog:
+            self._preferences = None
 
     def _show_welcome(self) -> None:
         """The first-launch welcome again, on demand — the debug menu's

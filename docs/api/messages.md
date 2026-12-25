@@ -313,20 +313,22 @@ A session reaching a network of one of its clients, or running a command on that
 
 ### Family `web`: The web interface
 
-Pages the server itself offers a phone's browser on the local network. The settings whose names start with `web_` configure it, and this family says how it is doing and lets a phone in.
+Pages the server itself offers a phone's browser on the local network. The settings whose names start with `web_` configure it, and this family says how it is doing, lets a phone in and puts one out.
 
-**Message types:** `web.status`, `web.pair`
+**Message types:** `web.status`, `web.pair`, `web.revoke`, `web.renew-cert`
 
 **Also:**
 
 - The [service settings](#service-settings) `web_enabled`, `web_bind`, `web_port`, `web_allowed_sources` and `web_names`.
 - `web.status`: `url` is an `https` address exactly while `listening` is true, and switched off (`enabled` false) nothing listens and nothing is a problem.
 - `web.status`: a `problem` with nothing listening is `bind` (the address is none, or not of a private network), `port` (out of range), `openssl` (none is installed, and it makes the certificate), `cert` (it could not make one) or `listen` (the system refused: the port is taken, or the address is not this machine's; the server tries again by itself).
-- `web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program use any address, so no range lets anybody in and only addresses listed one by one do).
+- `web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program use any address, so no range lets anybody in and only addresses listed one by one do). `openssl` or `cert` while it listens is a `web.renew-cert` that failed: the certificate it had is still the one it serves.
 - `web.pair`: a phone gets no page but the pairing one, and the certificate's, until its browser is paired with a code, and this request is the only way to one. With nothing listening it is refused `refused`, `args.reason` `not-listening` and `args.problem` what `web.status` says.
 - `web.pair`: `code` is two groups of four digits and upper-case letters, `XXXX-XXXX`. It is good once, and until `expires` (seconds since the epoch). `url` is under `web.status`'s and carries the code to the pairing page.
 - `web.pair`: `qr` is `url` as a square QR code: a string for each row of modules, `1` a dark one and `0` a light one, its light border included.
 - `web.pair`: `paused` is the seconds for which no code is taken, a right one included, because too many wrong ones were tried; 0 when pairing is open. A code can be had meanwhile, and its time runs.
+- `web.revoke`: from the reply on, the phone is refused like one that was never paired, whatever page it has open. An id that is no device's is refused `invalid`; `all` with none paired answers 0. Refused `failed`, the phone is out all the same, but the server could not save that yet, and `web.status`'s `devices_unsaved` is true until it has. It tries again by itself, and at once when the same id is asked for again, which is `failed` again or answers 1. A server that stops before then forgets every phone, so that none it unpaired comes back; only one that is killed in between, or cannot do that either, may let the phone in again.
+- `web.renew-cert`: answered at once. The new certificate is served when `web.status`'s `cert_sha256` is another; phones warn until they trust it, and stay paired. With no address to make one for it is refused `refused`, `args.reason` `not-listening` and `args.problem` what `web.status` says: the pages are switched off, or its `problem` is `bind` or `port`.
 - A phone being paired, and pairing being paused after too many wrong codes, each add a `notify` row of kind `web`, which names no session.
 
 ### Family `debug`: The debug probe
@@ -3833,6 +3835,7 @@ No fields.
 | `devices[].created` | finite number | required |
 | `devices[].last_seen` | finite number | required |
 | `devices[].source` | string, at most 255 characters | required |
+| `devices_unsaved` | boolean | required |
 
 ### `web.pair`
 
@@ -3857,6 +3860,46 @@ No fields.
 | `qr` | list of 1–177 items of: string, 1–177 characters | required |
 | `expires` | finite number | required |
 | `paused` | integer, 0–2^31 − 1 | required |
+
+### `web.revoke`
+
+Unpair a phone, or every phone.
+
+Family: `web` · Level 3
+
+*Optional for another client.* Only for a client that shows or changes the web interface's settings.
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `device` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | required |
+
+**Reply fields (on `ok: true`)**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `revoked` | integer, 0–2^31 − 1 | required |
+
+### `web.renew-cert`
+
+Make another certificate for the same address, which every phone has to trust again.
+
+Family: `web` · Level 3
+
+*Optional for another client.* Only for a client that shows or changes the web interface's settings.
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+No fields.
+
+**Reply fields (on `ok: true`)**
+
+No fields.
 
 ## Git builders
 

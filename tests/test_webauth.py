@@ -578,6 +578,79 @@ def test_a_revoke_holds_when_it_cannot_be_written(path, monkeypatch):
     assert set(webauth.DeviceFile(path).read()) == {other_id}
 
 
+def test_revoking_them_all_is_one_write_and_holds_when_it_fails(path, monkeypatch):
+    devices = webauth.DeviceFile(path)
+    book = webauth.DeviceBook(devices.read, devices.write)
+    paired = [book.pair(name, PHONE) for name in ("Pixel", "Tablet")]
+    with monkeypatch.context() as broken:
+        broken.setattr(webauth.os, "replace", full_disk)
+        with pytest.raises(OSError):
+            book.revoke_all()
+    assert not any(book.check(cookie(*device), PORT) for device in paired) and devices.read() == {}
+    assert len(webauth.DeviceFile(path).read()) == 2
+    # Asked again, there is nobody left to revoke and it is written.
+    assert book.revoke_all() == 0 and webauth.DeviceFile(path).read() == {}
+    paired = [book.pair(name, PHONE) for name in ("Pixel", "Tablet")]
+    assert book.revoke_all() == 2 and webauth.DeviceFile(path).read() == {} and book.revoke_all() == 0
+
+
+def test_a_revoke_asked_again_is_written_again(path, monkeypatch):
+    devices = webauth.DeviceFile(path)
+    book = webauth.DeviceBook(devices.read, devices.write, pending=devices.pending)
+    one, two = (book.pair(name, PHONE)[0] for name in ("Pixel", "Tablet"))
+    with monkeypatch.context() as broken:
+        broken.setattr(webauth.os, "replace", full_disk)
+        for _again in range(2):
+            with pytest.raises(OSError):
+                book.revoke(one)
+            assert devices.pending() == {one}
+        assert not book.revoke("0" * 16)  # another id is nobody's all the same
+    assert book.revoke(one) and not devices.unsaved
+    assert set(webauth.DeviceFile(path).read()) == {two}
+    assert not book.revoke(one)  # it is saved: there is no such device
+
+
+def test_unsaved_is_somebody_out_whom_the_file_still_lists(path, monkeypatch):
+    clock = Clock()
+    devices = webauth.DeviceFile(path)
+    assert not devices.unsaved  # nothing read yet
+    book = webauth.DeviceBook(devices.read, devices.write, clock)
+    one, two = (book.pair(name, PHONE)[0] for name in ("Pixel", "Tablet"))
+    devices = webauth.DeviceFile(path)  # as the next service finds it
+    book = webauth.DeviceBook(devices.read, devices.write, clock)
+    with monkeypatch.context() as broken:
+        broken.setattr(webauth.os, "replace", full_disk)
+        # Neither a stamp nor a pairing that failed lets anybody back in.
+        clock.now += 3600
+        book.touch(one)
+        with pytest.raises(OSError):
+            book.pair("Third", PHONE)
+        assert not devices.unsaved
+        with pytest.raises(OSError):
+            book.revoke(one)
+        assert devices.unsaved
+        with pytest.raises(OSError):
+            devices.save()
+        assert devices.unsaved
+    third, _token = book.pair("Third", PHONE)  # any write that works saves the revoke
+    assert not devices.unsaved and set(webauth.DeviceFile(path).read()) == {two, third}
+
+
+def test_a_revoke_is_saved_by_itself_or_the_file_goes(path, monkeypatch):
+    devices = webauth.DeviceFile(path)
+    book = webauth.DeviceBook(devices.read, devices.write)
+    one, two = (book.pair(name, PHONE)[0] for name in ("Pixel", "Tablet"))
+    with monkeypatch.context() as broken:
+        broken.setattr(webauth.os, "replace", full_disk)
+        with pytest.raises(OSError):
+            book.revoke(one)
+    devices.save()
+    assert not devices.unsaved and set(webauth.DeviceFile(path).read()) == {two}
+    devices.discard()
+    assert list(path.parent.iterdir()) == [] and devices.read() == webauth.DeviceFile(path).read() == {}
+    devices.discard()  # gone already is as good
+
+
 def test_no_token_is_handed_out_for_a_device_not_on_disk(path, monkeypatch):
     devices = webauth.DeviceFile(path)
     book = webauth.DeviceBook(devices.read, devices.write)

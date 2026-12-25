@@ -145,8 +145,9 @@ one attached to the session, none once it has detached, or for
 `panel.key`), `composer` (a cut, a draft restored, a send), `web`
 (`web.status`'s shape, and that its parts agree; `web.pair`'s refusal with
 nothing listening, or its reply's shape and that the code, the address and the
-QR code agree in what can be told; the kit switches nothing on, and uses no
-code up). `internal` and
+QR code agree in what can be told; `web.revoke` of no device, and
+`web.renew-cert` with the pages switched off, refused; the kit switches nothing
+on, uses no code up, unpairs nobody and renews nothing). `internal` and
 `debug` are Collins' own and are skipped.
 
 **Client reach.** The `reach` family has a group of its own, against the

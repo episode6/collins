@@ -49,12 +49,13 @@ body is logged.
 (`self.links`, bounded by `remotelink.LinkCache`), for the sessions of the page
 that is asked for alone.
 
-What is wrong is a word in `status()["problem"]`, which
+What is wrong is a word in `status()["problem"]`, which Preferences,
 `collins-service --check` and `--web-pair` turn into a sentence (`webstatus`).
-Three of them still serve: "no-sources" and "sources" refuse every request, and
+Some of them still serve: "no-sources" and "sources" refuse every request,
 "nonlocal-bind" says that this kernel lets a program bind any address, so that
 every source counts as the machine itself and only the addresses listed one by
-one are let in.
+one are let in, and "openssl" or "cert" with a listener there is a renewal that
+failed (`renew_certificate`), the certificate before it still served.
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
 from .. import newchat, qrrender, remotelink, webauth, webcert, webpages  # noqa: E402
+from ..api import protocol  # noqa: E402
 from ..i18n import N_  # noqa: E402
 from ..models import CHATS_GROUP, FAV_GROUP  # noqa: E402
 from . import webdrafts, weblaunch, weblists  # noqa: E402
@@ -99,6 +101,7 @@ FIELD_MAX = 32_768  # characters in one field of a form
 FIELDS_MAX = 32
 
 LISTEN_RETRY_S = 60
+DEVICES_RETRY_S = 60  # how often a revoke that could not be saved is tried again
 DAY_S = 86_400
 REFUSED_LOG_S = 60  # one line per refused address in this long
 REFUSED_LOG_MAX = 256  # addresses remembered for it
@@ -266,6 +269,9 @@ class WebFront:
         self._nonlocal_bind = False
         self._warned_nonlocal = False
         self._ensuring = False
+        self._renew = False  # another certificate is wanted, whatever there is
+        self._renewing = False  # and that is what is being made
+        self._not_renewed: tuple[str, str] = ("", "")  # why the last renewal made none
         self._certificate: Certificate | None = None  # the one served
         self._server: Soup.Server | None = None
         self._service: Gio.SocketService | None = None
@@ -275,7 +281,9 @@ class WebFront:
         self._buckets = webauth.SourceBuckets(clock=clock)
         self._notify = notify
         self._device_file = webauth.DeviceFile(self.webdir / webcert.DEVICES_FILE)
-        self.devices = webauth.DeviceBook(self._device_file.read, self._device_file.write)
+        self.devices = webauth.DeviceBook(
+            self._device_file.read, self._write_device, pending=self._device_file.pending
+        )
         self.codes = webauth.PairingCodes(on_locked=self._on_locked)
         self._feed = feed
         self.links = remotelink.LinkCache()
@@ -310,6 +318,7 @@ class WebFront:
         self._retry_source = 0
         self._sweep_source = 0
         self._daily_source = 0
+        self._devices_source = 0  # there only while a revoke is unsaved
 
     # -- the settings and the listener's life (§3.2)
 
@@ -319,10 +328,13 @@ class WebFront:
 
     def stop(self) -> None:
         """No listener, no connection, no timer; a certificate still being made
-        lands on nothing."""
+        lands on nothing. And no revoke left unsaved."""
         self.running = False
-        self._close_listener()
-        self._stop_timer("_daily_source")
+        try:
+            self._close_listener()
+            self._stop_timer("_daily_source")
+        finally:
+            self._settle_devices()
 
     def _read_settings(self) -> Settings:
         def text(key: str) -> str:
@@ -345,11 +357,15 @@ class WebFront:
         one of `SETTINGS` changes."""
         if not self.running:
             return
-        wanted = self.settings = self._read_settings()
-        self._failure = ("", "")
+        before, wanted = self.settings, self._read_settings()
+        self.settings = wanted
+        if wanted.bind is None or wanted.port is None or wanted.certificate != before.certificate:
+            self._renew = False  # asked for another address, or for none there is now
+        self._failure = self._not_renewed = ("", "")
         if self._certificate is not None and self._certificate.bind != wanted.bind:
             self._certificate = None  # another address's
         if not wanted.enabled:
+            self._renew = False
             self._close_listener()
             self._stop_timer("_daily_source")
             return
@@ -408,18 +424,50 @@ class WebFront:
         if self._ensuring:
             return
         self._ensuring = True
+        renew, self._renew = self._renew, False
+        self._renewing = renew
         asked = self.settings
         try:
-            self._run(lambda: self._obtain(asked), lambda got: self._obtained(asked, got))
+            self._run(lambda: self._obtain(asked, renew), lambda got: self._obtained(asked, got, renew))
         except Exception as err:  # no thread to be had
-            self._ensuring = False
-            self._fail(webcert.PROBLEM_CERT, str(err))
+            self._ensuring = self._renewing = False
+            self._no_certificate(webcert.PROBLEM_CERT, str(err), renew)
 
-    def _obtain(self, asked: Settings) -> Certificate:
+    def renew_certificate(self) -> bool:
+        """`web.renew-cert`: have another certificate made for the same address
+        and names, and serve it from the next connection on. Whoever trusted
+        the old one has to trust it again; who is paired stays so. At once, the
+        making is the worker's: `status` tells of it, by another fingerprint or
+        a problem. Where there is none to serve meanwhile, it says what it says
+        of any start: not listening, and no problem yet. False, with nothing
+        done, when the settings name no address to make one for."""
+        wanted = self.settings
+        if not self.running or not wanted.enabled or wanted.bind is None or wanted.port is None:
+            return False
+        self._not_renewed = ("", "")
+        if self._certificate is None:
+            self._failure = ("", "")  # why the last try made none
+        if not self._renewing:  # asked for twice, one is made
+            self._renew = True
+            self._ensure()
+        return True
+
+    def _no_certificate(self, problem: str, detail: str, renewing: bool) -> None:
+        """None could be made. A renewal leaves the one there is, which was
+        never touched, to go on serving."""
+        self._renew = False
+        if renewing and self._certificate is not None:
+            self._not_renewed = (problem, detail)
+            log.warning("web interface: the certificate was not renewed (%s): %s", problem, detail)
+            return
+        self._certificate = None
+        self._fail(problem, detail)
+
+    def _obtain(self, asked: Settings, renew: bool = False) -> Certificate:
         """The worker's half: blocks, touches nothing of this object's that
         changes, and never raises."""
         try:
-            result = self._ensure_certificate(self.webdir, asked.bind, asked.names)
+            result = self._ensure_certificate(self.webdir, asked.bind, asked.names, renew=renew)
             if not result.ok:
                 return Certificate(result)
             tls = Gio.TlsCertificate.new_from_files(str(result.cert), str(result.key))
@@ -429,8 +477,8 @@ class WebFront:
             log.exception("web interface: no certificate")
             return Certificate(webcert.Result(ok=False, problem=webcert.PROBLEM_CERT, detail=str(err)))
 
-    def _obtained(self, asked: Settings, got: Certificate) -> None:
-        self._ensuring = False
+    def _obtained(self, asked: Settings, got: Certificate, renewed: bool = False) -> None:
+        self._ensuring = self._renewing = False
         wanted = self.settings
         if not self.running or not wanted.enabled or wanted.bind is None or wanted.port is None:
             return
@@ -438,14 +486,17 @@ class WebFront:
             self._ensure()  # the settings moved while it was made
             return
         if got.tls is None:
-            self._certificate = None
-            self._fail(got.result.problem, got.result.detail)
+            self._no_certificate(got.result.problem, got.result.detail, renewed)
             return
         self._failure = ("", "")
+        if got.result.made:
+            self._not_renewed = ("", "")
         self._certificate = got  # every later accept's
         if got.result.made:
             log.info("web interface: made a certificate for %s", ", ".join(got.result.sans))
         self._listen()
+        if self._renew:  # asked for while this one was made
+            self._ensure()
 
     # -- listening
 
@@ -842,6 +893,65 @@ class WebFront:
         log.info("web interface: a device unpaired itself")
         self._see_other(msg, "/pair", cookie)
 
+    def revoke(self, device: str) -> int:
+        """`web.revoke`: how many devices were unpaired, by id or with
+        `protocol.WEB_EVERY_DEVICE` all of them. Their next request is
+        `/pair`'s, whatever they have open: the cookie is asked about at every
+        one. OSError when that could not be saved: they are out all the same,
+        and it is tried again (`_write_device`)."""
+        every = device == protocol.WEB_EVERY_DEVICE
+        count = self.devices.revoke_all() if every else int(self.devices.revoke(device))
+        if count:
+            log.info("web interface: %d device(s) unpaired", count)
+        return count
+
+    # -- a revoke outlives the service (D64)
+
+    def _write_device(self, device: str | None, row: dict | None) -> None:
+        """Every write of the table: `DeviceFile.write`, with a timer for as
+        long as a revoke is not on disk. Any write that works ends it."""
+        try:
+            self._device_file.write(device, row)
+        finally:
+            if not self._device_file.unsaved:
+                self._stop_timer("_devices_source")
+            elif not self._devices_source:
+                self._devices_source = GLib.timeout_add_seconds(DEVICES_RETRY_S, self._retry_devices)
+
+    def _retry_devices(self) -> bool:
+        try:
+            self._device_file.save()
+        except OSError as err:
+            log.debug("web interface: a revoke is still not saved: %s", err)
+            return GLib.SOURCE_CONTINUE
+        self._devices_source = 0
+        log.info("web interface: the revoke is saved")
+        return GLib.SOURCE_REMOVE
+
+    def _settle_devices(self) -> None:
+        """At the stop: a revoke that is not on disk is written, or the file
+        goes, so that the next service lets no revoked phone back in."""
+        self._stop_timer("_devices_source")
+        if not self._device_file.unsaved:
+            return
+        try:
+            self._device_file.save()
+            return
+        except OSError as err:
+            why = err
+        try:
+            self._device_file.discard()
+        except OSError as err:
+            log.error(
+                "web interface: a revoke could not be saved (%s), nor the list of phones removed (%s): "
+                "the next service lets the revoked phone in until it is revoked again", why, err,
+            )  # fmt: skip
+        else:
+            log.warning(
+                "web interface: a revoke could not be saved (%s): the list of phones is removed, and "
+                "every phone has to be paired again", why,
+            )  # fmt: skip
+
     # -- the lists (§3.6)
 
     def _remote_control_now(self) -> str:
@@ -1117,6 +1227,8 @@ class WebFront:
                 problem = PROBLEM_SOURCES
             elif not settings.networks:
                 problem = PROBLEM_NO_SOURCES
+            elif self._not_renewed[0]:
+                problem, detail = self._not_renewed
             elif self._nonlocal_bind:
                 problem = PROBLEM_NONLOCAL_BIND
         status = {
@@ -1131,6 +1243,7 @@ class WebFront:
                 {"id": device, **{key: row[key] for key in ("name", "created", "last_seen", "source")}}
                 for device, row in self._device_file.read().items()
             ],
+            "devices_unsaved": self._device_file.unsaved,
         }
         if self._certificate is not None:
             result = self._certificate.result
