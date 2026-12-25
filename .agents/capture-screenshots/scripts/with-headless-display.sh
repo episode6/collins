@@ -33,6 +33,16 @@ if [ "${HEADLESS_AUDIO:-0}" != 1 ]; then
     export CANBERRA_DRIVER=null
 fi
 
+# Nor does it ask the desktop's portals. GTK and libadwaita read a handful of
+# them as they start, each blocking until it answers, and on a session bus whose
+# xdg-desktop-portal is stuck that is 25 s a question (D-Bus' own timeout): 75 s
+# from GTK and 25 to 100 s from libadwaita, before a first window, which is most
+# of a check's own deadline. Both switches are needed, each library having its
+# own; the settings then come from GSettings, where the portal takes them from.
+# (run_e2e.py sets the same, for a run with no wrapper: CI's.)
+export ADW_DISABLE_PORTAL=1
+export GDK_DEBUG="${GDK_DEBUG:+$GDK_DEBUG,}no-portals"
+
 if [ "$#" -eq 0 ]; then
     echo "usage: with-headless-display.sh <command> [args...]" >&2
     exit 2

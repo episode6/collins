@@ -2798,6 +2798,222 @@ def test_a_resume_that_waits_for_its_worktree_outlives_the_hold(tmp_path, monkey
         pump(0.3)
 
 
+def _seen_up_and_gone_in_the_spawn(monkeypatch):
+    """Stage the race inside a `spawn`: `refresh_facts` looks at the
+    foreground twice, and here its first look waits for the CLI to be up and
+    its second for it to be gone, whatever the machine's speed."""
+    from collins.service import hosting
+
+    refresh, box = hosting.SessionRecord.refresh_facts, hosting.SessionRecord.box_facts
+    seen = []
+
+    def late_box(self):
+        deadline = time.monotonic() + 10
+        while self.session.has_running_command() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        return box(self)
+
+    def slow_refresh(self):
+        deadline = time.monotonic() + 10
+        while not self.session.agent_is_running() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        seen.append(self.session.agent_is_running())
+        monkeypatch.setattr(hosting.SessionRecord, "box_facts", late_box)
+        refresh(self)
+        monkeypatch.setattr(hosting.SessionRecord, "box_facts", box)
+        monkeypatch.setattr(hosting.SessionRecord, "refresh_facts", refresh)
+
+    monkeypatch.setattr(hosting.SessionRecord, "refresh_facts", slow_refresh)
+    return seen
+
+
+def _known_up_then_gone(core, pty, tmp_path):
+    """A CLI held by `_until_seen` is let go once the record knows it ran
+    (`cli_ever_ran`, which a look that finds the agent by name sets: asked
+    for here, since nothing polls), and is waited for until it has left."""
+    record = core.sessions[pty]
+    assert pump(20, lambda: _tick(core, pty) or record.cli_ever_ran), "the CLI was never seen up"
+    (tmp_path / "seen").touch()
+    assert pump(20, lambda: _tick(core, pty) or not record.session.has_running_command())
+    return record
+
+
+def test_a_cli_gone_inside_the_spawn_leaves_its_pty_for_the_client_that_asked(tmp_path, monkeypatch):
+    """The CLI is seen up and has left again before the `spawn` is answered
+    (a bad option, no login): its shell is no shell alone, the client that
+    asked attaches to it next and shows what the CLI said. Detached, it is
+    one."""
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    seen = _seen_up_and_gone_in_the_spawn(monkeypatch)
+    stage_cli("echo 'no such option'; sleep 0.2; exit 1")
+    try:
+        reply = spawn_agent(client, tmp_path)
+        pty = reply["pty"]
+        record = core.sessions.get(pty)
+        assert seen == [True], "the staging never saw the CLI up"
+        assert record is not None and record.cli_ever_ran and not record.session.has_running_command()
+        assert pty in core.ptys.ptys, "ended inside the spawn that asked for it"
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        assert pump(5, lambda: "no such option" in core.ptys.get(pty).screen.capture_contents())
+        assert pty in core.ptys.ptys
+        client.request({"t": "detach", "pty": pty})
+        assert pump(5, lambda: pty not in core.ptys.ptys), "the shell alone was kept"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def _slow_spawn(tmp_path, monkeypatch, wait_s):
+    """A `spawn` that takes longer than the wait for the client that asked
+    (*wait_s*), and whose CLI is seen up and gone inside it: the rig and the
+    reply, with no turn of the loop after it."""
+    from collins.service import hosting
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", wait_s)
+    seen = _seen_up_and_gone_in_the_spawn(monkeypatch)
+    stage_cli(f"echo 'no such option'; sleep {wait_s + 0.3}; exit 1")
+    started = time.monotonic()
+    pty = spawn_agent(client, tmp_path)["pty"]
+    assert seen == [True], "the staging never saw the CLI up"
+    assert time.monotonic() - started > wait_s, "the staging was not slow"
+    return srv, core, client, pty
+
+
+def test_a_spawn_slower_than_the_wait_leaves_its_pty_for_the_client_that_asked(tmp_path, monkeypatch):
+    """The launch takes nothing from the wait, which counts from the reply:
+    the pty is there to attach to, and stays once it is shown."""
+    srv, core, client, pty = _slow_spawn(tmp_path, monkeypatch, wait_s=0.3)
+    try:
+        assert pty in core.ptys.ptys, "ended inside the spawn that asked for it"
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        pump(0.8)  # past where the wait would have ended
+        assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("asker", ["never attaches", "goes"])
+def test_a_slow_spawn_nobody_comes_for_is_closed_after_its_reply(tmp_path, monkeypatch, caplog, asker):
+    """What asked for the shell alone to be ended did so inside the request,
+    and nothing asks again by itself (no tick here): the wait's own end does,
+    counted from the reply and saying what it waited for. A client that goes
+    ends the wait at once."""
+    caplog.set_level("INFO", logger="collins.service.hosting")
+    wait_s = 1.0
+    srv, core, client, pty = _slow_spawn(tmp_path, monkeypatch, wait_s=wait_s)
+    replied = time.monotonic()
+    try:
+        assert pty in core.ptys.ptys
+        if asker == "goes":
+            client.close()
+            assert core.sessions[pty].pty().master < 0, "still awaited with its client gone"
+        assert pump(10, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
+        if asker == "never attaches":
+            assert time.monotonic() - replied >= wait_s
+        ended = [r.getMessage() for r in caplog.records if "a shell alone with no client" in r.getMessage()]
+        assert len(ended) == 1 and "startup hold" not in ended[0]
+        assert ("the client that asked for it never attached" in ended[0]) is (asker == "never attaches")
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("fails", ["refused", "before the pty", "after it", "at the end"])
+def test_a_failed_spawn_leaves_nothing_awaited_for_good(tmp_path, monkeypatch, fails):
+    """However the launch ends, the wait has an end: a pty still there after a
+    failure (nobody was told of it) is awaited no longer than any other."""
+    from collins.service import hosting, ptyserver
+    from collins.service import session as session_mod
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("staged")
+
+    def refused(*_args, **_kwargs):
+        raise ptyserver.SpawnError("staged")
+
+    records = []
+    init = hosting.SessionRecord.__init__
+
+    def noted(self, *args, **kwargs):
+        records.append(self)
+        init(self, *args, **kwargs)
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=0.3)
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 0.3)
+    monkeypatch.setattr(hosting.SessionRecord, "__init__", noted)
+    if fails == "refused":
+        monkeypatch.setattr(core.ptys, "spawn", refused)
+    elif fails == "before the pty":
+        monkeypatch.setattr(session_mod.Session, "spawn", boom)
+    elif fails == "after it":
+        monkeypatch.setattr(session_mod.Session, "start_resolver", boom)
+    else:
+        monkeypatch.setattr(core, "publish_pty", boom)
+    stage_cli(None)
+    try:
+        with pytest.raises(loopback.RequestRefused):
+            spawn_agent(client, tmp_path)
+        (record,) = records
+        assert record._awaited is not None and record._awaited[1] is not None, "awaited for good"
+        assert pump(10, lambda: not core.ptys.ptys and not core.sessions), "its pty was kept for good"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+def test_a_cli_gone_before_the_attach_leaves_its_pty_for_the_client_that_asked(tmp_path, monkeypatch):
+    """The same with the loop turning between the reply and the attach: the
+    CLI is seen up and seen gone, and the pty is there to attach to."""
+    from collins.service import hosting
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 600.0)
+    stage_cli(f"{_until_seen(tmp_path)}; echo 'no such option'; exit 1")
+    try:
+        pty = spawn_agent(client, tmp_path)["pty"]
+        _known_up_then_gone(core, pty, tmp_path)
+        pump(0.3, lambda: _tick(core, pty))
+        assert pty in core.ptys.ptys, "ended before the attach"
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        pump(0.3)
+        assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("asker", ["goes", "never attaches", "is the service"])
+def test_a_cli_gone_with_nobody_coming_is_closed(tmp_path, monkeypatch, asker):
+    """The wait is for a client on its way and nobody else: one that went
+    ends it, one that never attaches has ATTACH_WAIT_S, and a spawn the
+    service made of itself (start_session's sibling, a phone's session) is
+    not waited for at all."""
+    from collins.service import hosting
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 1.0 if asker == "never attaches" else 600.0)
+    stage_cli(f"{_until_seen(tmp_path)}; exit 1")
+    try:
+        message = {"t": "spawn", "kind": "agent", "cwd": str(tmp_path), "cols": 80, "rows": 24}
+        reply = core.ask(message) if asker == "is the service" else client.request(message)
+        pty = reply["pty"]
+        _known_up_then_gone(core, pty, tmp_path)
+        if asker == "is the service":
+            assert pump(10, lambda: _tick(core, pty)), "kept for a client that was never coming"
+            return
+        pump(0.3, lambda: _tick(core, pty))
+        assert pty in core.ptys.ptys
+        if asker == "goes":
+            client.close()
+        # No tick from here: what closes it must not need one.
+        assert pump(10, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
 def _restarted(old, tmp_path):
     """The service restarted over a keeper: a fresh core that adopts what
     *old* held, from its rows and duplicates of its masters."""
@@ -2861,9 +3077,9 @@ def test_a_shell_asked_about_for_good_is_asked_in_the_same_words(tmp_path, monke
     asked = []
     schedule = hosting.SessionRecord._schedule_orphan_recheck
 
-    def scheduled(self, delay_s, why):
+    def scheduled(self, delay_s, why, *over):
         asked.append(why)
-        schedule(self, delay_s, why)
+        schedule(self, delay_s, why, *over)
 
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=0.2)
     monkeypatch.setattr(hosting.SessionRecord, "_schedule_orphan_recheck", scheduled)
@@ -2935,10 +3151,14 @@ def _refused_rig(
     the staged CLI runs *refusal* when it is asked for a worktree and
     *retry* when it is not. The watch looks every *look_ms* (its budget as
     many looks as ever): 50 for a quick test, 500 as it really does."""
+    from collins.service import hosting
     from collins.service import session as session_mod
 
     monkeypatch.setattr(session_mod, "freshen", fetch)
     monkeypatch.setattr(session_mod, "WORKTREE_LAUNCH_POLL_MS", look_ms)
+    # Nobody is coming: the rig asks as a client where start_session asks
+    # with none, so its client is not waited for (`await_attach`).
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 0.0)
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=hold_s)
     stage_cli(f'case " $* " in *" -w "*) {refusal};; esac\n{retry}')
     (tmp_path / ".git").mkdir()

@@ -156,7 +156,9 @@ time first: a shell whose `claude` has never been seen running is held for
 still at work, with the typed command unread) and checked again at the
 hold's end, so neither a slow `.zshrc` nor a detach or a crash of the window
 right after Send closes a healthy launch; attaching cancels the check, and a
-restart of the service begins the hold again. A `claude` stopped with Ctrl+Z
+restart of the service begins the hold again. A session a window has just
+asked for is that window's to show: if its `claude` ends at once, the shell
+is kept until the window attaches, for 2 s at most. A `claude` stopped with Ctrl+Z
 is kept as well, though no running row shows it. The service refuses to
 spawn a second CLI on a session that is already running ("This session is
 already running in the Collins service"); the window attaches instead.

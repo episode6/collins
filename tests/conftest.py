@@ -1,11 +1,14 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 import json
 import os
+import shutil
 import sys
+import tempfile
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -160,6 +163,53 @@ def _ask_no_real_cli_for_its_help(monkeypatch, tmp_path_factory):
         "_help_lists_session_id",
         lambda cli: os.path.realpath(cli).startswith(staged) and ask(cli),
     )
+
+
+@pytest.fixture
+def short_runtime(monkeypatch):
+    """An `XDG_RUNTIME_DIR` of the test's own, with a short path and removed
+    with it: for a test that binds a socket where the product would. One under
+    `tmp_path` is short enough or not by where pytest's base directory is, and
+    when it is not the product goes to its stand-in, which is no part of
+    `tmp_path` (`_nothing_left_in_the_stand_in`)."""
+    directory = tempfile.mkdtemp(prefix="cr-")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", directory)
+    yield Path(directory)
+    shutil.rmtree(directory, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_left_in_the_stand_in(monkeypatch):
+    """No test leaves a file in the runtime directory's stand-in.
+
+    A runtime directory too long for a socket is replaced by
+    `<tmp>/collins-<uid>/<hash of its path>` (`api.server._short_runtime_dir`):
+    outside pytest's base directory, so nothing clears it, and the same place
+    again for a run at the same base directory. Eight tests of
+    `test_service_main.py` left their sockets there, and the next run found
+    them ("Address already in use", 'stale' where 'none' was meant). What a
+    test made there is removed with it, and a file in it is that test's
+    error: it wants `short_runtime`."""
+    try:
+        from collins.api import server as api_server
+    except (ImportError, ValueError):  # no gi, or no libsoup typelib
+        yield  # nothing here can bind a socket: only the tests that need it fail
+        return
+
+    short, made = api_server._short_runtime_dir, set()
+
+    def noted(intended):
+        directory = short(intended)
+        if not os.path.lexists(directory):
+            made.add(directory)
+        return directory
+
+    monkeypatch.setattr(api_server, "_short_runtime_dir", noted)
+    yield
+    left = [os.path.join(d, name) for d in made if os.path.isdir(d) for name in os.listdir(d)]
+    for directory in made:
+        shutil.rmtree(directory, ignore_errors=True)
+    assert not left, f"left outside pytest's directory, for the next run to find: {left}"
 
 
 @pytest.fixture(autouse=True)

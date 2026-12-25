@@ -56,6 +56,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -222,6 +223,15 @@ def discover(only):
 SKIP_EXIT = 77
 
 
+def no_portals(env):
+    """Keep a check's GTK (`GDK_DEBUG`) and its libadwaita (the other) from
+    asking the desktop's portals as they start: each question to one that does
+    not answer blocks for 25 s, and a check has a deadline of its own. The
+    headless wrapper does the same, and says more."""
+    env["ADW_DISABLE_PORTAL"] = "1"
+    env["GDK_DEBUG"] = ",".join(filter(None, [env.get("GDK_DEBUG"), "no-portals"]))
+
+
 def run_check(path, timeout, use_dbus, env=None):
     """Run one check script; return (status, seconds) where status is
     'pass', 'skip', 'fail', or 'timeout'."""
@@ -233,6 +243,7 @@ def run_check(path, timeout, use_dbus, env=None):
     # the service serves only with this in its environment (D27); every
     # check sets it too, since the service is in-process.
     env = {**(env if env is not None else os.environ), "COLLINS_DEBUG_API": "1"}
+    no_portals(env)
     # A check stages its own sessions (COLLINS_PROJECTS_DIR), and few of
     # them move the uploads: a scratch directory per check (per attempt,
     # a retry included), so no check's service reads or sweeps the user's
@@ -259,16 +270,72 @@ def run_check(path, timeout, use_dbus, env=None):
 def _run_check(cmd, timeout, env, start):
     # A check spawns real children (VTEs, shims); its own process group lets
     # a timeout take the whole tree down rather than orphaning them.
-    proc = subprocess.Popen(cmd, start_new_session=True, env=env)
+    # And a SIGHUP that ends a process, or everything a check starts under a
+    # `nohup` of this runner is deaf to one (e2e_service._child_of_the_check);
+    # in its own session a check hears of no terminal closing.
+    mark = uuid.uuid4().hex
+    proc = subprocess.Popen(
+        cmd, start_new_session=True, env={**env, MARK: mark},
+        preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL),
+    )  # fmt: skip
     try:
         code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
         return "timeout", time.monotonic() - start
+    finally:
+        if proc.poll() is None:  # the timeout, or a Ctrl+C here
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        end_leftovers(mark)
     if code == SKIP_EXIT:
         return "skip", time.monotonic() - start
     return ("pass" if code == 0 else "fail"), time.monotonic() - start
+
+
+# Set to a value of its own in the environment of each check's run, which
+# every process the run starts inherits: whose a process is, whatever became
+# of its parents, and never somebody else's.
+MARK = "COLLINS_E2E_RUN"
+# How long what a check started has to go by itself. A check that was killed
+# leaves its service and its keeper a SIGTERM, and a keeper gives what it
+# holds 3 s before it kills it.
+LEFTOVER_WAIT_S = 8.0
+
+
+def marked(mark):
+    """{pid: command line} of the living processes of the run *mark*. The
+    mark is read from `/proc/<pid>/environ`, the environment as it was at the
+    process's exec: one started with a scrubbed environment (`env -i`, bwrap's
+    `--clearenv`) carries none and is missed, and so is what it starts. This
+    is the backstop, not what ends a check's processes."""
+    entry = f"{MARK}={mark}".encode()
+    found = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as fh:
+                if entry not in fh.read().split(b"\0"):
+                    continue
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                found[int(pid)] = fh.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        except OSError:
+            continue  # gone meanwhile, a zombie, or another user's
+    return found
+
+
+def end_leftovers(mark, wait_s=None):
+    """End what a check's run left running, once it had its time to go, and
+    say what it was: a check ends what it starts, so each line printed here is
+    a fault of the check's, of `e2e_service`'s or of the service's."""
+    deadline = time.monotonic() + (LEFTOVER_WAIT_S if wait_s is None else wait_s)
+    while (left := marked(mark)) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    for pid, command in left.items():
+        print(f"=== left running, ended: {pid} {command[:160]} ===", flush=True)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    return left
 
 
 def write_github_summary(results, shard_spec=None):
@@ -294,6 +361,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=300, metavar="SECS")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
+    # So that a SIGTERM too runs what `_run_check` does on the way out.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
 
     checks = discover(args.only)
     if args.shard:

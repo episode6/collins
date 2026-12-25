@@ -1,10 +1,15 @@
 """scripts/run_e2e.py's --shard deal: every check lands in exactly one
 shard, the shards are balanced by the weight table, and a check the table
-has never heard of still runs somewhere."""
+has never heard of still runs somewhere. And what a check is run in: its
+environment, and nothing it started left running once it is over."""
 
 import argparse
 import importlib.util
 import os
+import signal
+import subprocess
+import sys
+import time
 
 import pytest
 
@@ -145,3 +150,127 @@ def test_every_check_gets_a_scratch_uploads_directory_of_its_own(tmp_path, monke
     monkeypatch.setenv("COLLINS_UPLOADS_DIR", str(tmp_path / "later" / "uploads"))
     assert run_e2e.run_check(str(script), timeout=60, use_dbus=False)[0] == "pass"
     assert out.read_text().split("\n")[1] == "True"
+
+
+def _run(script, source, **kwargs):
+    script.write_text(source)
+    return run_e2e.run_check(str(script), use_dbus=False, **{"timeout": 60, **kwargs})[0]
+
+
+def test_no_check_asks_the_desktops_portals(tmp_path, monkeypatch):
+    """A portal that does not answer holds a GTK start for 25 s a question.
+    Each library has a switch of its own; what `GDK_DEBUG` said is kept."""
+    out = tmp_path / "seen"
+    source = (
+        "import os\n"
+        f"open({str(out)!r}, 'w').write(os.environ['ADW_DISABLE_PORTAL'] + os.environ['GDK_DEBUG'])\n"
+    )
+    monkeypatch.delenv("GDK_DEBUG", raising=False)
+    assert _run(tmp_path / "check_env.py", source) == "pass"
+    assert out.read_text() == "1no-portals"
+    monkeypatch.setenv("GDK_DEBUG", "events")
+    assert _run(tmp_path / "check_env.py", source) == "pass"
+    assert out.read_text() == "1events,no-portals"
+
+
+def test_a_check_hears_a_hang_up_under_nohup_too(tmp_path):
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        source = "import signal, sys\nsys.exit(signal.getsignal(signal.SIGHUP) != signal.SIG_DFL)\n"
+        assert _run(tmp_path / "check_hup.py", source) == "pass"
+    finally:
+        signal.signal(signal.SIGHUP, before)
+
+
+# A check that starts a process in a session of its own, deaf to a hang-up,
+# as a fake `claude` was left under `nohup`; its pid goes to a file.
+_LEAVES_ONE = """
+import signal, subprocess, sys, time
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+left = subprocess.Popen(["sleep", "300"], start_new_session=True)
+open(sys.argv[0] + ".pid", "w").write(str(left.pid))
+"""
+
+
+@pytest.mark.parametrize(
+    ("ends", "status"), [("", "pass"), ("sys.exit(1)", "fail"), ("time.sleep(300)", "timeout")]
+)
+def test_what_a_check_leaves_running_is_ended_with_it(tmp_path, monkeypatch, capsys, ends, status):
+    """However it ends. Only its own: a process started beside it lives on."""
+    monkeypatch.setattr(run_e2e, "LEFTOVER_WAIT_S", 0.2)
+    script = tmp_path / "check_leaves.py"
+    beside = subprocess.Popen(["sleep", "300"])
+    try:
+        assert _run(script, _LEAVES_ONE + ends, timeout=60 if status != "timeout" else 3) == status
+        pid = (tmp_path / "check_leaves.py.pid").read_text()
+        assert f"left running, ended: {pid} sleep 300" in capsys.readouterr().out
+        deadline = time.monotonic() + 5
+        while _runs(pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert not _runs(pid)
+        assert beside.poll() is None
+    finally:
+        beside.kill()
+        beside.wait()
+
+
+def _runs(pid):
+    """Not gone, nor a zombie (CI's container has no init to reap one)."""
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def test_a_check_that_leaves_nothing_waits_for_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(run_e2e, "LEFTOVER_WAIT_S", 60.0)
+    start = time.monotonic()
+    assert _run(tmp_path / "check_clean.py", "") == "pass"
+    assert time.monotonic() - start < 30 and "left running" not in capsys.readouterr().out
+
+
+# A check started under `nohup`, killed outright once a session runs on its
+# keeper: a shell with a job in a process group of its own, as an interactive
+# one runs `claude`. Prints the job's pid.
+_KILLED = """
+import os, signal, sys, time
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+sys.path[:0] = [sys.argv[1]]
+import e2e_service
+from collins.api import server
+from collins.service import keeper
+app_id = os.environ["COLLINS_APP_ID"]
+e2e_service.start_keeper(app_id, dict(os.environ))
+client = keeper.KeeperClient(server.keeper_socket_path(app_id))
+client.connect()
+pid, _master = client.spawn(1, ["bash", "-ic", "sleep 300; :"], "/", dict(os.environ), 80, 24)
+deadline = time.monotonic() + 20
+def waited_for(what):
+    if time.monotonic() > deadline:
+        sys.exit(f"20 s and still waiting for {what}")
+    time.sleep(0.02)
+while not (jobs := open(f"/proc/{pid}/task/{pid}/children").read().split()):
+    waited_for("the shell to start its job")
+while open(f"/proc/{jobs[0]}/comm").read().strip() != "sleep":
+    waited_for("the job to be the sleep")
+print(jobs[0], flush=True)
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+def test_a_killed_check_takes_its_sessions_along_under_nohup_too(tmp_path, short_runtime):
+    env = {**os.environ, "COLLINS_APP_ID": "com.example.E2EKilled", "HOME": str(tmp_path)}
+    run = subprocess.run(
+        [sys.executable, "-c", _KILLED, run_e2e.SCRIPTS_DIR],
+        env=env, capture_output=True, text=True, timeout=60, check=False,
+    )  # fmt: skip
+    assert run.returncode == -signal.SIGKILL, run.stderr
+    job = run.stdout.strip()
+    deadline = time.monotonic() + 10
+    while _runs(job) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    left = _runs(job)
+    if left:
+        os.kill(int(job), signal.SIGKILL)
+    assert not left, "the job outlived the check that started it"

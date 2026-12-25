@@ -302,6 +302,13 @@ class SessionRecord:
         # Whether that hold is ADOPTED_HOLD_S instead: a shell taken over from
         # the last service, until a client shows it.
         self._adopted_hold = False
+        # The client whose `spawn` request made this pty and has not attached
+        # to it yet, with the moment it stops being waited for (`await_attach`):
+        # None until the request is answered.
+        self._awaited: tuple[Any, float | None] | None = None
+        # Who asked for the shell alone to be ended before that answer, which
+        # is when the re-check is scheduled (`spawn_answered`).
+        self._asked_unanswered: str | None = None
         self._orphan_recheck: int | None = None  # the hold's one re-check, while scheduled
         self.on_settled: Callable[[SessionRecord], None] | None = None  # the tracker's hook
         self.session = Session(
@@ -917,7 +924,7 @@ class SessionRecord:
             return
         self.close_if_orphan_shell("the last client detached")
 
-    def close_if_orphan_shell(self, why: str, held: bool = False) -> bool:
+    def close_if_orphan_shell(self, why: str, over: str = "") -> bool:
         """A shell alone with no client showing it is nothing the service
         keeps: the CLI never came up (no `claude` on PATH, a bad
         `claude_cli_path`, a sandbox launch that failed) and the tab was
@@ -939,15 +946,25 @@ class SessionRecord:
         (`client_attached`). A program in the foreground that is not the CLI
         is a startup file's (zsh gives each the foreground) or a CLI nothing
         finds by name: never closed under, and asked about again. A CLI seen
-        running and then gone is closed at once. *why* is who asked first, and
-        *held* that this is the re-check of it: a shell kept for good is asked
-        about for good, so nothing is added to the words. Returns whether it
-        was closed."""
+        running and then gone is closed at once, unless a client asked for
+        the pty and is still on its way to it (`await_attach`): a spawn the
+        service made of itself has nobody coming, a client's has its tab.
+        *why* is who asked first, and *over*, for the re-check of it, what was
+        waited for (HOLD_OVER, ATTACH_WAIT_OVER): a shell kept for good is
+        asked about for good, so it is said beside the words and never added
+        to them. Returns whether it was closed."""
         pty = self.pty()
         if pty is None or pty.attachments or self.session.closing or self.exited:
             return False
         if pty.master < 0:
             return False  # already closing (the master is gone): no second force
+        if self._awaited is not None and self._awaited[1] is None:
+            self._asked_unanswered = why  # inside the `spawn` request: asked again after its answer
+            return False
+        left = self._attach_wait_left()
+        if left > 0:
+            self._recheck_after_the_wait(left, why)
+            return False
         if self.session.worktree_launch:
             return False
         if self.session.has_running_command():
@@ -971,7 +988,7 @@ class SessionRecord:
         self._cancel_orphan_recheck()
         log.info(
             "session %s: a shell alone with no client, %s%s: the pty is ended",
-            self.handle, why, "; the startup hold is over" if held else "",
+            self.handle, why, f"; {over}" if over else "",
         )
         self.core.force_close(pty.id)
         return True
@@ -1017,6 +1034,52 @@ class SessionRecord:
                 return True  # somebody else's (a `sudo` asking for a password)
         return False
 
+    def await_attach(self, client) -> None:
+        """*client* asked for this pty (its `spawn` request) and attaches
+        once it has the reply: until it does, goes, or ATTACH_WAIT_S have
+        passed since that reply (`spawn_answered`), the pty is not ended as a
+        shell alone, whatever its CLI did meanwhile. A CLI that dies at once
+        (a bad option, no login) is seen up and gone inside the request
+        itself, or in the loop's next turn, and its tab is where its last words are read. Never called for a
+        spawn with no client behind it (`ServiceCore.ask`: start_session's
+        sibling, a session a phone started), which nobody is on the way to."""
+        self._awaited = (client, None)
+
+    def spawn_answered(self) -> None:
+        """The `spawn` request is about to be answered, with the pty or a
+        refusal: ATTACH_WAIT_S count from here, however long the launch took
+        (a sandbox's box, a worktree check). What asked for the shell alone
+        to be ended meanwhile is asked again when they are over."""
+        why, self._asked_unanswered = self._asked_unanswered, None
+        if self._awaited is None:
+            return  # attached, or gone
+        self._awaited = (self._awaited[0], time.monotonic() + ATTACH_WAIT_S)
+        if why is not None and self.pty() is not None:
+            self._recheck_after_the_wait(ATTACH_WAIT_S, why)
+
+    def asker_gone(self, client) -> None:
+        """*client* went away: a pty it asked for and never attached to is
+        awaited by nobody (the caller asks `client_detached` next)."""
+        if self._awaited is not None and self._awaited[0] is client:
+            self._awaited = None
+
+    def _recheck_after_the_wait(self, left_s: float, why: str) -> None:
+        """Ask again once the client that asked for the pty is waited for no
+        longer, under every rule of `close_if_orphan_shell`. A hold's own
+        re-check, which may be the later, gives way to it and is scheduled
+        again from there if the hold still stands."""
+        self._cancel_orphan_recheck()
+        self._schedule_orphan_recheck(left_s, why, ATTACH_WAIT_OVER)
+
+    def _attach_wait_left(self) -> float:
+        if self._awaited is None or self._awaited[1] is None:
+            return 0.0
+        left = self._awaited[1] - time.monotonic()
+        if left <= 0:
+            self._awaited = None
+            return 0.0
+        return left
+
     def begin_startup_hold(self, why: str) -> None:
         """The shell is starting, from now, with its re-check scheduled:
         at its spawn and at a CLI started again."""
@@ -1053,7 +1116,7 @@ class SessionRecord:
             self.cli_ever_ran = True
         self.close_if_orphan_shell("its worktree launch is over")
 
-    def _schedule_orphan_recheck(self, delay_s: float, why: str) -> None:
+    def _schedule_orphan_recheck(self, delay_s: float, why: str, over: str | None = None) -> None:
         if self._orphan_recheck is not None:
             return  # one re-check per hold
 
@@ -1061,7 +1124,7 @@ class SessionRecord:
 
         def recheck() -> bool:
             self._orphan_recheck = None
-            self.close_if_orphan_shell(why, held=True)
+            self.close_if_orphan_shell(why, HOLD_OVER if over is None else over)
             return GLib.SOURCE_REMOVE
 
         self._orphan_recheck = GLib.timeout_add(int(delay_s * 1000) + 50, recheck)
@@ -1146,6 +1209,7 @@ class SessionRecord:
         adopted one's longer hold: the client it was for has had its chance."""
         self._cancel_orphan_recheck()
         self._adopted_hold = False
+        self._awaited = None  # shown: from here a detach is what asks
         self.send_to(sink, self.snapshot())
         self.session.arm_resolver()
 
@@ -1172,6 +1236,16 @@ ORPHAN_HOLD_S = 30.0
 # minute, a laptop that slept through the restart is back in the morning. Work
 # ended in a shell is lost, and an idle shell kept a day costs next to nothing.
 ADOPTED_HOLD_S = 24 * 60 * 60.0
+# How long a pty a client's `spawn` made is kept for that client's `attach`,
+# whatever its CLI did meanwhile (`SessionRecord.await_attach`), counted from
+# the reply: the launch itself, however slow, takes nothing from it. A window
+# attaches as soon as it has the reply, so this is a round trip over a slow
+# link and a main loop that was busy, no more; past it the pty is whatever
+# it would have been with nobody coming.
+ATTACH_WAIT_S = 2.0
+# What the log says a re-check waited for.
+HOLD_OVER = "the startup hold is over"
+ATTACH_WAIT_OVER = "the client that asked for it never attached"
 
 
 def sandbox_plan_of(records: Callable[[], list], box: str) -> str | None:

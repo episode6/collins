@@ -222,6 +222,13 @@ downloads of each version, see the
   starts the session without one. With no tab on it, as for a sibling
   started with `start_session`, the session was ended before that retry.
 
+- **A `claude` that quits as it starts no longer takes its terminal along.**
+  When Claude Code ended in the moment between a window asking for a session
+  and attaching to it (an option it refuses, no login), the service could end
+  the session's terminal first. It now keeps that terminal for the window that
+  asked for it. One that no window comes for is ended 2 seconds later; that of
+  a session started by another session or from a phone still ends at once.
+
 - **A slow shell startup no longer ends a session no window shows.** With
   zsh, a program run by your `.zshrc` could make Collins think Claude Code
   had come and gone, and a session started with `start_session` was ended

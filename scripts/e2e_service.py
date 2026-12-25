@@ -74,9 +74,16 @@ _keepers: list[subprocess.Popen] = []  # the keepers this harness started (start
 _keeper_ids: set[str] = set()  # the app ids whose keeper this check's services run on
 
 
-def _die_with_parent() -> None:
+def _child_of_the_check() -> None:
+    """In a service or a keeper before its exec (each in a session of its
+    own): SIGTERM when the check goes, however it goes, and a hang-up that
+    ends a process again. A check started where SIGHUP is ignored (under
+    `nohup`) handed that down to every session, and a hang-up is how a keeper
+    ends what a shell runs: the shells went and each fake `claude`, in a
+    process group of its own, stayed for good."""
     import ctypes
 
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
     PR_SET_PDEATHSIG = 1
     try:
         ctypes.CDLL("libc.so.6", use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
@@ -123,7 +130,8 @@ def start_keeper(app_id: str, env: dict, wait_s: float = WAIT_S) -> subprocess.P
         env=env,
         cwd=REPO,
         stdin=subprocess.DEVNULL,
-        preexec_fn=_die_with_parent,
+        preexec_fn=_child_of_the_check,
+        start_new_session=True,
     )
     deadline = time.monotonic() + wait_s
     while keeper.read_pid(path) is None:
@@ -274,7 +282,8 @@ def start_service(
         # A check that dies on its deadline (os._exit, no atexit) takes
         # its service with it: the kernel sends SIGTERM when the parent
         # goes (PR_SET_PDEATHSIG).
-        preexec_fn=_die_with_parent,
+        preexec_fn=_child_of_the_check,
+        start_new_session=True,
     )
     _services.append(proc)
     deadline = time.monotonic() + wait_s
