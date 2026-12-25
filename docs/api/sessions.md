@@ -1238,18 +1238,20 @@ state's own, or a log.
 other records when the session is deleted. A fork is another session and starts
 with none of its own.
 
-**How Collins does it** (informative). The launcher that puts the CLI in the
-session's network hands it `reach_session_env` as it does so; the shell that the
-command was typed into, outside that network, never has the list. For the seconds
-in which a launch that came up plain still reads `starting`, a terminal opened
-then has it and the agent does not. A name in that list has the value a new
-terminal would start with, a line of the session's own over it included. A
-program keeps the id it was started with through a `/clear`. A session's own lines follow it to the id
-a background hand-over gives it. A sandboxed session has the variables as any
-other does, but for the few its sandbox takes away or sets itself (`HOME`, and an
-ssh or gpg agent's socket among them). An agent that the CLI's own daemon runs in
-the background was started by that daemon, and has the daemon's environment, not
-these.
+**How Collins does it** (informative). A session is known once its conversation
+exists (`session` is set, or the list has its row); until then both requests
+answer `gone`. The launcher that puts the CLI in the session's network hands it
+`reach_session_env` as it does so; the shell that the command was typed into,
+outside that network, never has the list. For the seconds in which a launch that
+came up plain still reads `starting`, a terminal opened then has it and the
+agent does not. A name in that list has the value a new terminal would start
+with, a line of the session's own over it included. A program keeps the id it
+was started with through a `/clear`. A session's own lines follow it to the id a
+background hand-over gives it. A sandboxed session has the variables as any
+other does, but for the few its sandbox takes away or sets itself (`HOME`, and
+an ssh or gpg agent's socket among them). An agent that the CLI's own daemon
+runs in the background was started by that daemon, and has the daemon's
+environment, not these.
 
 ## A checklist for a server
 

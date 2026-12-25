@@ -1520,9 +1520,21 @@ class ServiceCore:
 
         `{port}` is picked the first time a variable asks for it and kept
         with the agent's pty (`_row_options`), so the session's terminals,
-        and a service that adopts them, say the same one."""
+        and a service that adopts them, say the same one.
+
+        Nothing of this can stop a pty: on any failure it starts with none of
+        them, never with some, which is said without what was in the lists."""
         if record is None:
             return {}
+        try:
+            return self._build_session_env(record, ready)
+        except Exception as exc:  # its text could hold a value
+            log.warning(
+                "session %s: started without its variables (%s)", record.handle, type(exc).__name__
+            )
+            return {}
+
+    def _build_session_env(self, record: hosting.SessionRecord, ready: bool | None) -> dict[str, str]:
         session, own = record.session, []
         session_id = self._env_session_id(record)
         if session_id and self.state is not None:
@@ -4219,13 +4231,12 @@ class ServiceCore:
     # -- a session's own variables (docs/api/sessions.md, Session environment)
 
     def _env_session(self, message: protocol.Message) -> dict | None:
-        """The refusal of a request about a session nobody here knows: its
-        lines would never be read, nor removed."""
-        session_id = message.get("session")
-        if self.state is not None and (
-            blobs_mod.known_session(self, session_id)
-            or any(self._env_session_id(record) == session_id for record in self._records())
-        ):
+        """The refusal of a request about a session nobody here knows, one
+        that is only launched included: the id a launch is given is another
+        when its line is typed again, and no trash ever names one that got no
+        transcript, so lines kept under it would be read by nobody and removed
+        by nothing."""
+        if self.state is not None and blobs_mod.known_session(self, message.get("session")):
             return None
         return protocol.refuse(message.id, protocol.ERROR_GONE, NO_SUCH_SESSION_MSGID)
 

@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -20,7 +21,7 @@ import inproc as loopback
 import pytest
 from gi.repository import GLib
 
-from collins import claudemodels, mcptools, sandboxplan, sandboxrun, sessionenv, sessions, trust
+from collins import claudemodels, mcptools, providers, sandboxplan, sandboxrun, sessionenv, sessions, trust
 from collins.api import protocol
 from collins.providers import SessionOptions
 from collins.service import core as core_mod
@@ -400,6 +401,32 @@ def test_nothing_of_the_list_can_stop_a_launch_or_be_logged(able, monkeypatch, c
     assert "s3cret" not in caplog.text
 
 
+def test_variables_that_cannot_be_built_start_the_pty_without_them(served, monkeypatch, caplog):
+    """None of them, never some, on each of the roads a pty is spawned by."""
+    served.settings["session_env"] = ["TOKEN=secret", "PATH=/mine"]
+    served.core.state.set_session_env(SID, ["OWN=secret"])
+    served.core.reach_bin, served.core.reach_socket = "/data/reach-bin", "/run/reach.sock"
+    monkeypatch.setattr(served.core, "_sandbox_plan", lambda box: "/plan")
+    monkeypatch.setattr(providers, "sandboxed_shell_argv", lambda plan, shell: [CAT])
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("TOKEN=secret")
+
+    monkeypatch.setattr(sessionenv, "build", broken)
+    with caplog.at_level(logging.DEBUG):
+        agent = served.agent(session=SID)
+        panel = served.panel(agent)
+        served.session(agent).sandbox_box = "box"
+        boxed = served.core._spawn_tool_shell(served.session(agent), True)
+    for pty in (agent, panel, boxed):
+        env = served.env(pty)
+        assert not {"TOKEN", "OWN"} & set(env) and env["TERM"] == "xterm-256color"
+        path = env["PATH"].split(":")
+        assert path[0] == "/data/reach-bin" and "/mine" not in path
+    assert caplog.text.count("started without its variables (RuntimeError)") == 3
+    assert "secret" not in caplog.text
+
+
 def test_a_terminal_of_a_session_that_failed_has_no_network_list(able):
     able.settings["reach_session_env"] = ["NET=1"]
     agent = able.agent(session=SID, reach=True)
@@ -579,10 +606,25 @@ def test_a_session_nobody_knows_has_no_variables_to_set(served):
     assert served.core.state.session_envs == {}
 
 
-def test_a_new_session_is_known_by_the_id_it_was_launched_with(served):
+def test_a_session_only_launched_has_no_variables_to_set(served):
+    """Its id is another once the line is typed again, and no trash names it."""
+    minted = served.session(served.agent()).minted_id
+    assert minted
+    for request in ({"t": "env.get"}, {"t": "env.set", "lines": ["A=1"]}):
+        assert served.refused(session=minted, **request).error == protocol.ERROR_GONE
+    assert served.core.state.session_envs == {}
+
+
+def test_a_session_is_known_once_it_is_bound(served, projects_dir):
     agent = served.agent()
-    minted = served.session(agent).minted_id
+    session = served.session(agent)
+    minted = session.minted_id
+    folder = projects_dir[0] / re.sub(r"[^A-Za-z0-9]", "-", str(served.tmp_path))
+    folder.mkdir()
+    (folder / f"{minted}.jsonl").write_text("{}\n")
+    assert pump(10, until=lambda: session.session_id == minted)
     assert served.client.request({"t": "env.set", "session": minted, "lines": ["A=1"]})["lines"] == ["A=1"]
+    assert served.client.request({"t": "env.get", "session": minted})["lines"] == ["A=1"]
     assert served.env(served.panel(agent))["A"] == "1"
 
 

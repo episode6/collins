@@ -380,7 +380,11 @@ road of `_req_spawn` (the session is the one its `handle` names, `_owner_of`) an
   `_row_options`, or the port is lost to the next service, and `adopt_session`
   takes it off the row before the rest is read as options.
 - **The id is `_env_session_id`'s**: a fork under its origin's id has none, and a
-  variable that asks for one is left out.
+  variable that asks for one is left out. **`env.get` and `env.set` go by
+  `blobs.known_session` instead**, a bound id or a row of the store: lines filed
+  under an id that is only launched would outlive it.
+- **`_session_env` fails to no variables at all**, with a warning that names the
+  exception's type alone: its text could hold a value.
 - `sessionenv.PROTECTED` has to hold what `SPAWN_ENV_STRIPPED` strips (a test).
 - Tests: `tests/test_sessionenv.py`, `tests/test_session_env_core.py` (real ptys,
   read off `/proc`), `scripts/check_session_env.py`, the kit's `env` check.
