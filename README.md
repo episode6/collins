@@ -278,7 +278,9 @@ from the spec; the service and the window themselves stay GPL.
 The sandbox's mount plan (`collins/sandboxplan.py`) is a port of
 [**aibox**](https://github.com/EricKuck/dotfiles/tree/main/packages/aibox)
 by Eric Kuck, MIT-licensed, copied with the author's blessing; the module
-carries its notice.
+carries its notice. The QR encoder (`collins/qrcodegen.py`) is
+[**Project Nayuki**'s](https://github.com/nayuki/QR-Code-generator), MIT-licensed
+and vendored with its notice.
 
 Everything Collins is built on is disclosed in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) — the same document the app
