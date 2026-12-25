@@ -180,6 +180,19 @@ def test_a_new_session_and_a_fork_go_by_the_id_that_is_theirs(served, monkeypatc
     assert env["WHO"] != SID and "OWN" not in env
 
 
+def test_a_fork_wearing_its_origins_id_has_none_of_its_variables(served, tmp_path):
+    """On a CLI that takes no session id a fork has its origin's until the
+    service finds its own: it is not the origin, whose lines are its alone."""
+    (tmp_path / "bin" / "claude").write_text("#!/bin/sh\necho '  --resume <id>'\n")
+    served.settings["session_env"] = ["WHO={session}"]
+    served.core.state.set_session_env(SID, ["OWN=mine"])
+    fork = served.agent(session=SID, fork=True)
+    assert served.session(fork).fork and served.session(fork).session_id == SID
+    for pty in (fork, served.panel(fork)):
+        env = served.env(pty)
+        assert env["WHO"] == "" and "OWN" not in env
+
+
 # -- the variables of a session able to route -------------------------------------------
 
 
@@ -352,6 +365,13 @@ def test_the_lines_round_trip_and_what_is_dropped_is_said(served, app_state, cap
     assert served.client.request(asked)["port"] == served.session(agent).env_port > 0
     served.client.request({"t": "env.set", "session": SID, "lines": []})
     assert app_state.AppState().session_envs == {}
+
+
+def test_the_lines_go_with_the_sessions_other_records(served, app_state):
+    served.core.state.set_session_env(SID, ["A=1"])
+    served.core.state.set_session_env(OTHER, ["B=1"])
+    served.core.forget_session(SID)
+    assert app_state.AppState().session_envs == {OTHER: ["B=1"]}
 
 
 def test_a_session_nobody_knows_has_no_variables_to_set(served):
