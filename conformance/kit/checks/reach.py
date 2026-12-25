@@ -485,6 +485,17 @@ def coming_up_fault(events: list[dict]) -> str | None:
     return None
 
 
+def coming_back_fault(events: list[dict]) -> str | None:
+    """The same of a session that was launched again, from the first event
+    that is not ready: one that was ready before is to be `starting` too."""
+    stands = _stands(events)
+    while stands and stands[0][0] is True:
+        stands.pop(0)
+    if not stands:
+        return "it was `ready: true` throughout, never `starting`"
+    return coming_up_fault([{"ready": ready, "reason": reason} for ready, reason in stands])
+
+
 def check_detached(r: Reach, notes: list[str]) -> None:
     """Rules 1, 2 and 10: an offer stands through a detach and needs no
     attach, its client serves, and is told by the event as long as it offers."""
@@ -630,7 +641,7 @@ def check_restart(r: Reach, notes: list[str]) -> None:
         if ready:
             for client, (before, first) in stood.items():  # attached all along: told of every step
                 said = [e.fields for e in r.events(client, first)]
-                if fault := coming_up_fault([before, *said]):
+                if fault := coming_back_fault([before, *said]):
                     raise CheckFailed(f"{what}: {client.device}: {fault}")
         # The fake counts its own turns: the first of a new process.
         reply = r.s.prompt("a turn, after the restart")
