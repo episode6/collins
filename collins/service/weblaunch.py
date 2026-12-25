@@ -34,6 +34,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from .. import chats, claudemodels, mcptools, newchat, providers, sandboxplan, trust
 from ..api.protocol import ALREADY_RUNNING_MSGID
@@ -84,9 +85,16 @@ class Launch:
     fields: dict[str, str]
     spawn: startsession._Spawn | None = None
     answered: tuple[bool, str] | None = None
+    sandboxed: bool = False  # what was asked for
     session: str = ""  # a resume's
+    resumed: Any = None  # and its `SessionRecord`
     refusal: Notice | None = None
     began: float | None = None  # when its page first found it spawned
+
+    @property
+    def record(self) -> Any:
+        """The `SessionRecord`, once there is one."""
+        return self.spawn.record if self.spawn is not None else self.resumed
 
     @property
     def failed(self) -> Notice | None:
@@ -240,7 +248,7 @@ class Launcher:
             if "trust" not in fields or not trust.trust_dir(trust.trust_root(cwd)):
                 return NOT_TRUSTED, {}
         wanted = _ticked(fields, boxes)
-        launch = Launch(device, key, self._clock(), fields)
+        launch = Launch(device, key, self._clock(), fields, sandboxed=wanted.get("sandboxed", False))
 
         def queued(spawn) -> None:
             launch.spawn = spawn
@@ -255,7 +263,7 @@ class Launcher:
                 prompt,
                 model=model,
                 effort=effort,
-                sandboxed=wanted.get("sandboxed", False),
+                sandboxed=launch.sandboxed,
                 worktree=wanted.get("worktree", False),
                 on_answer=answer,
                 on_spawn=queued,
@@ -319,7 +327,15 @@ class Launcher:
             return ""
         item = core.store.get_item(session_id)
         group = item.group_key if item is not None else ("proj", session.project_name)
-        launch = Launch(device, tuple(group), self._clock(), {}, session=session_id)
+        launch = Launch(
+            device,
+            tuple(group),
+            self._clock(),
+            {},
+            sandboxed=request.get("sandbox", False),
+            session=session_id,
+            resumed=core.sessions.get(reply.get("pty")),
+        )
         if not reply.get("ok"):
             launch.refusal = reply.get("msgid") or BROKEN, reply.get("args") or {}
         return self._keep(launch)
@@ -359,17 +375,15 @@ class Launcher:
         launch = self._launches.get(launch_id)
         if launch is None or launch.device != device:
             return None
-        session_id = launch.session
+        session_id, record = launch.session, launch.record
         state, text, link = "queued", launch.failed, ""
-        if text is None and launch.spawn is not None:
-            record = launch.spawn.record
-            if record is not None:
-                session_id, state = record.session.session_id or "", "starting"
-                if not session_id:
-                    if launch.spawn.kept:
-                        text = NOT_TYPED, {}
-                    elif self._core.sessions.get(record.pty_id) is not record:
-                        text = ENDED, {}
+        if text is None and launch.spawn is not None and record is not None:
+            session_id, state = record.session.session_id or "", "starting"
+            if not session_id:
+                if launch.spawn.kept:
+                    text = NOT_TYPED, {}
+                elif self._core.sessions.get(record.pty_id) is not record:
+                    text = ENDED, {}
         if session_id and text is None:
             state = "running"
             if session_id in self._core.feed.running():
@@ -378,10 +392,14 @@ class Launcher:
             launch.began = self._clock()
         return {
             "group": {"kind": launch.group[0], "name": launch.group[1]},
+            "resumed": launch.spawn is None,
             "state": "failed" if text is not None else "link" if link else state,
             "text": text,
             "link": link,
             "slow": launch.began is not None and self._clock() - launch.began >= SLOW_S,
+            # The session goes on without one where none can be made, and says so
+            # in its terminal (`Session._sandbox_options`).
+            "unboxed": launch.sandboxed and record is not None and not record.session.sandboxed,
             "kept": launch.spawn is not None and launch.spawn.kept,
             "session": session_id if self._listed(session_id) else "",
         }

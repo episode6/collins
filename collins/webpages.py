@@ -71,8 +71,8 @@ select:disabled { color: var(--dim); }
 label.box { display: flex; align-items: center; gap: 0.75rem; min-height: 44px; margin: 0.5rem 0 0; }
 label.box { font-weight: 400; }
 label.box input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--accent); }
-.pickers { display: flex; gap: 0.75rem; }
-.pickers > div { flex: 1; min-width: 0; }
+.pickers { display: flex; flex-wrap: wrap; column-gap: 0.75rem; margin-bottom: 0.5rem; }
+.pickers > div { flex: 1 1 14rem; min-width: 0; }
 .notice {
   padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 12px;
   background: var(--card);
@@ -517,7 +517,8 @@ def _new_session(lang: str, here: str, chat: bool, form: dict, csrf: str) -> str
     parts += [_box(lang, name, boxes[name]) for name in ("sandboxed", "worktree") if name in boxes]
     if "trust" in boxes:
         text = N_("This folder isn't trusted yet")
-        parts.append(f'<p class="dim">{_t(lang, text)}</p>')
+        if not form["notice"] or form["notice"][0] != text:
+            parts.append(f'<p class="dim">{_t(lang, text)}</p>')
         parts.append(_box(lang, "trust", boxes["trust"]))
     parts += [f'<button class="row">{_t(lang, N_("Start"))}</button>', "</form>"]
     return "\n".join(part for part in parts if part)
@@ -592,14 +593,19 @@ NO_LINK = {
 
 
 def render_launch(model: dict, lang: str) -> str:
-    """What came of a start. *model*: the `group` it leads back to, its `state`
+    """What came of a start. *model*: the `group` it leads back to, whether it is
+    a session `resumed`, its `state`
     ("queued", "starting", "running", "link" or "failed", with the `text` for
     that: a msgid and its args), its `link`, whether it is `slow` (a minute, and
-    the page no longer looks again), whether its prompt was `kept` as a draft,
+    the page no longer looks again), whether it was to be sandboxed and is `unboxed`,
+    whether its prompt was `kept` as a draft,
     the id of its `session` once that has a page, and `remote_control` (a word
     of `remotelink.on_at_startup`)."""
     state, slow, parts = model["state"], model["slow"], []
     looks = False
+    if model["unboxed"] and state != "failed":
+        text = N_("No sandbox could be made here: this session runs without one.")
+        parts.append(f'<p class="notice">{_t(lang, text)}</p>')
     if state == "failed":
         parts.append(_notice(lang, model["text"]))
     elif state == "link":
@@ -628,7 +634,10 @@ def render_launch(model: dict, lang: str) -> str:
     group = model["group"]
     back = _back(group_path(group["kind"], group["name"]), _group_name(lang, group))
     head = f'<meta http-equiv="refresh" content="{REFRESH_S}">\n' if looks else ""
-    return _page_named(lang, _t(lang, N_("New session")), "\n".join(parts), back, head)
+    heading = N_("New chat") if group["kind"] == "chats" else N_("New session")
+    if model["resumed"]:
+        heading = N_("Resume session")
+    return _page_named(lang, _t(lang, heading), "\n".join(parts), back, head)
 
 
 def render_unsent(model: dict, lang: str) -> str:

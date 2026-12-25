@@ -88,7 +88,8 @@ def a_form(**kw):
 def launched(state, name="alpha", kind="proj", **kw):
     return {
         "csrf": "ab", "group": {"kind": kind, "name": name}, "state": state, "text": None, "link": "",
-        "slow": False, "kept": False, "session": "", "remote_control": "on", **kw,
+        "slow": False, "kept": False, "session": "", "remote_control": "on", "resumed": False,
+        "unboxed": False, **kw,
     }  # fmt: skip
 
 
@@ -351,6 +352,8 @@ def test_the_form_as_it_was_sent():
     assert 'rows="4" required>\n\n two\nlines </textarea>' in html  # a browser drops one newline
     assert options(html, "model")["claude-opus-9"]["selected"] is None
     assert "This folder isn't trusted yet" in Page(html).text
+    refused = a_form(notice=("This folder isn't trusted yet", {}))
+    assert Page(webpages.render_group(a_group(form=refused), "en")).text.count("trusted yet") == 1
     inputs = [attrs for tag, attrs in Page(html).tags if tag == "input"]
     boxes = {attrs["name"]: "checked" in attrs for attrs in inputs if attrs["type"] == "checkbox"}
     assert boxes == {"trust": True}
@@ -437,9 +440,17 @@ def test_a_launch_that_failed():
     assert "draft" not in shown("failed", text=("no", {}))[0]
 
 
+def test_a_session_that_has_no_sandbox_after_all_says_so():
+    for state in ("starting", "running", "link"):
+        assert "runs without one" in shown(state, unboxed=True, link=LINK)[0]
+        assert "sandbox" not in shown(state, link=LINK)[0]
+    assert "sandbox" not in shown("failed", unboxed=True, text=("no", {}))[0]
+
+
 def test_a_chat_leads_back_to_the_chats():
     page = Page(webpages.render_launch(launched("queued", name="", kind="chats"), "en"))
-    assert page.all("a", "href") == ["/chats"]
+    assert page.all("a", "href") == ["/chats"] and "New chat" in page.text
+    assert "Resume session" in shown("running", resumed=True)[0]
 
 
 def test_adding_a_project():

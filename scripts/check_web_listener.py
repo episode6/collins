@@ -516,6 +516,15 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
     listed = until(lambda: re.findall(r'href="/s/([^"]+)"', get("/chats")[1]))
     check("and is one of the chats", len(listed or []) == 1 and "/chats" in get(f"/s/{listed[0]}")[1], listed)
 
+    if 'name="sandboxed"' in get(here)[1]:
+        # Bubblewrap works here, and refuses this check's own tree: /tmp is in
+        # every box. (That a box is made is scripts/check_sandbox_launch.py's.)
+        status, launch, _page, _form = send(here, f"{here}/new", prompt="In a box", sandboxed="1")
+        page = until(lambda: "runs without one" in (page := get(launch)[1]) and page)
+        check("one that gets no sandbox says so on its page", status == 303 and page, get(launch)[1])
+        until(lambda: len(sent()) == 3)
+    typed = len(sent())
+
     status, where, _page, _form = post(f"/s/{ids[0]}/resume", {"csrf": form["csrf"]}, f"/s/{ids[0]}")
     check("a running session is not resumed", (status, where) == (303, f"/s/{ids[0]}"), (status, where))
 
@@ -524,7 +533,7 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
     status, launch, _page, _form = send(f"/s/{ids[0]}", f"/s/{ids[0]}/resume")
     check("one that ended is resumed", status == 303 and launch.startswith("/launch/"), (status, launch))
     check("and has its link", until(lambda: link in get(launch)[1]), get(launch)[1])
-    check("with nothing typed into it", len(sent()) == 2)
+    check("with nothing typed into it", len(sent()) == typed)
     until(service.ended)
     phone.post("/logout", {"csrf": form["csrf"]}, page="/")
     time.sleep(1)  # the rate

@@ -227,6 +227,9 @@ answers a 303 to `/` with the cookie.
 - **Trust is written last**, after everything else is checked, and only with the box
   ticked. A chat's folder is made after the checks, and removed with `os.rmdir` while
   nothing was started in it.
+- **A box that cannot be made is said on the launch's page** (`unboxed`): the
+  service then starts the session with none, for every client, and its own warning is
+  painted in a terminal the phone does not see.
 - **A launch is the device's that made it**, in memory, 30 minutes, 50 of them. The
   page reloads itself with a `<meta refresh>` until it has something to say, a minute
   at most from when the session is spawned (a queue's wait is not counted).

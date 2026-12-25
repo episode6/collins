@@ -2007,6 +2007,8 @@ the two boxes. The effort list follows the model.
   A session with no Remote Control link after a minute says so, with what your
   settings have to say about it. The page is this phone's alone, and forgotten after
   half an hour; the session is in every window's sidebar from the start.
+- **If no sandbox can be made** for a session that asked for one, it starts without
+  one, as in the window, and its page says so.
 - **A folder Claude Code does not trust yet** has to be trusted in the form first,
   with a box that is never ticked for you.
 - **A prompt is not lost.** A form that is refused comes back as you wrote it, and

@@ -48,6 +48,7 @@ class LaunchCore:
         self.asked: list[dict] = []
         self.refusal: dict | None = None
         self.cli = "/bin/claude"
+        self.boxes = True  # one can be made
         self.clock = Clock()
         self.starter = SessionStarter(self, self.clock.timeout_add, self.clock.source_remove)
 
@@ -58,6 +59,7 @@ class LaunchCore:
             return {"ok": False, **self.refusal}
         session = FakeSession(message["cwd"])
         session.transcript_path = None
+        session.sandboxed = bool(message.get("sandbox")) and self.boxes
         session.provider = SimpleNamespace(transcript_for_id=lambda _cwd, _id: None)
         pty = 100 + len(self.asked)
         self.sessions[pty] = SimpleNamespace(
@@ -433,7 +435,7 @@ def test_the_states_of_a_launch(rig, tmp_path):
     launch = started(rig)
     page = rig.page(launch)
     assert (page["state"], page["slow"], page["session"]) == ("starting", False, "")
-    assert page["group"] == {"kind": "proj", "name": "alpha"}
+    assert page["group"] == {"kind": "proj", "name": "alpha"} and not page["resumed"]
     rig.now.s += weblaunch.SLOW_S - 1
     assert not rig.page(launch)["slow"]
     rig.now.s += 1
@@ -452,6 +454,19 @@ def test_the_states_of_a_launch(rig, tmp_path):
     rig.core.store._last_sessions = [Session("one", transcript, str(rig.work), "One", mtime=1.0, created=1.0)]
     rig.core.store._apply()
     assert rig.page(launch)["session"] == "one"
+
+
+def test_a_box_that_could_not_be_made_is_said(rig):
+    """The service then starts the session without one, and says so where only
+    a window sees it."""
+    assert not rig.page(started(rig, sandboxed="1"))["unboxed"]
+    rig.core.sessions.clear()
+    rig.wait(2000)
+    rig.core.boxes = False
+    assert not rig.page(started(rig, "none asked for"))["unboxed"]
+    rig.core.sessions.clear()
+    rig.wait(2000)
+    assert rig.page(started(rig, "one asked for", sandboxed="1"))["unboxed"]
 
 
 def test_a_minute_is_counted_from_the_start_and_not_from_the_queue(rig):
@@ -585,6 +600,7 @@ def test_a_plain_resume(rig, old):
     ]  # fmt: skip
     page = rig.page(launch)
     assert (page["state"], page["session"], page["group"]["name"]) == ("running", "old", "alpha")
+    assert page["resumed"]
     old.resume_dir = "/elsewhere"
     rig.launcher.resume("old", "phone")
     assert rig.core.asked[1]["cwd"] == "/elsewhere"
@@ -598,6 +614,8 @@ def test_a_sandboxed_session_comes_back_into_its_box(rig, old, bypass):
     [spawn] = rig.core.asked
     assert (spawn["sandbox"], spawn["sandbox_box"]) == (True, "ab" * 16)
     assert spawn["permission_mode"] == ("bypassPermissions" if bypass else "")
+    rig.core.boxes = False
+    assert rig.page(rig.launcher.resume("old", "phone"))["unboxed"]
 
 
 def test_a_resume_that_is_refused(rig, old):
