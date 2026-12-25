@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import html
 import re
+from urllib.parse import quote
 
 from . import i18n
 from .i18n import N_
@@ -26,11 +27,13 @@ CSS = """\
   color-scheme: light dark;
   --bg: #fafafa; --fg: #1d1d20; --dim: #5e5c64; --card: #ffffff;
   --line: #deddda; --accent: #1c71d8; --on-accent: #ffffff;
+  --working: #1c71d8; --unread: #26803b; --waiting: #b35c00;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1d1d20; --fg: #f6f5f4; --dim: #c0bfbc; --card: #2e2e32;
     --line: #46464b; --accent: #78aeed; --on-accent: #1d1d20;
+    --working: #78aeed; --unread: #8ff0a4; --waiting: #ffbe6f;
   }
 }
 * { box-sizing: border-box; }
@@ -63,6 +66,30 @@ input[type="text"] {
   padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 12px;
   background: var(--card);
 }
+nav a { display: inline-block; padding: 0.75rem 0; }
+.list { list-style: none; margin: 1rem 0; padding: 0; }
+.item {
+  display: flex; align-items: center; gap: 0.5rem; min-height: 56px; margin: 0.5rem 0;
+  padding-right: 0.5rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card);
+}
+.open { flex: 1; min-width: 0; padding: 0.5rem 0 0.5rem 1rem; color: inherit; text-decoration: none; }
+.name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  font-weight: 600; line-height: 1.3;
+}
+.facts { display: flex; flex-wrap: wrap; gap: 0 0.75rem; font-size: 0.875rem; color: var(--dim); }
+.chip { white-space: nowrap; }
+.chip svg { width: 0.5rem; height: 0.5rem; margin-right: 0.35rem; fill: currentColor; }
+.working { color: var(--working); }
+.unread { color: var(--unread); }
+.waiting { color: var(--waiting); }
+.item .row { flex: none; width: auto; min-height: 44px; margin: 0; padding: 0.25rem 0.75rem; }
+.item .row { font-size: 0.875rem; border-radius: 8px; }
+.pages { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+blockquote {
+  margin: 0.5rem 0 1rem; padding: 0.75rem 1rem; border-left: 4px solid var(--line);
+  background: var(--card); white-space: pre-wrap;
+}
 .fingerprint {
   display: block; padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 12px;
   background: var(--card); font-family: ui-monospace, monospace; font-size: 0.875rem;
@@ -85,7 +112,9 @@ def language_for(accept: str | None) -> str:
 
 
 def _h(text: object) -> str:
-    return html.escape(str(text), quote=True)
+    """Escaped, and fit for UTF-8: half a surrogate pair, which a transcript's
+    JSON can hold, is a question mark and not a page that cannot be sent."""
+    return html.escape(str(text).encode("utf-8", "replace").decode("utf-8"), quote=True)
 
 
 def _t(lang: str, msgid: str, **args: object) -> str:
@@ -95,14 +124,19 @@ def _t(lang: str, msgid: str, **args: object) -> str:
 
 def _page(lang: str, title: str, body: str) -> str:
     """A whole page. *title* is a msgid, *body* markup."""
-    heading = _t(lang, title)
+    return _page_named(lang, _t(lang, title), body)
+
+
+def _page_named(lang: str, heading: str, body: str, back: str = "") -> str:
+    """A whole page with a heading that is markup already, as *body* is, and
+    the way back (`_back`) over it."""
     return (
         "<!DOCTYPE html>\n"
         f'<html lang="{_h(lang)}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{heading} · Collins</title>\n"
         '<link rel="stylesheet" href="/static/app.css">\n'
-        f"</head>\n<body>\n<main>\n<h1>{heading}</h1>\n{body}\n</main>\n</body>\n</html>\n"
+        f"</head>\n<body>\n<main>\n{back}<h1>{heading}</h1>\n{body}\n</main>\n</body>\n</html>\n"
     )
 
 
@@ -215,16 +249,168 @@ def render_pair(model: dict, lang: str) -> str:
     return _page(lang, N_("Pair this phone"), "\n".join(parts))
 
 
+# -- projects and sessions -------------------------------------------------------------
+
+# The groups of the list that are no project, by `kind`: their address and name.
+# A project is `/p/<its name>`, so none can be taken for them.
+SPECIAL_GROUPS = {"fav": ("/favorites", N_("Favorites")), "chats": ("/chats", N_("Chats"))}
+
+
+def group_path(kind: str, name: str) -> str:
+    """The address of a group's page."""
+    if kind in SPECIAL_GROUPS:
+        return SPECIAL_GROUPS[kind][0]
+    return "/p/" + quote(name, safe="", errors="surrogatepass")
+
+
+def _group_name(lang: str, group: dict) -> str:
+    """The name of a group, escaped."""
+    special = SPECIAL_GROUPS.get(group["kind"])
+    return _t(lang, special[1]) if special else _h(group["name"])
+
+
+def _back(path: str, name: str) -> str:
+    """The link back to *path*; *name* is markup."""
+    return f'<nav><a href="{_h(path)}">‹ {name}</a></nav>\n'
+
+
+def _button(lang: str, action: str, label: str, csrf: str, quiet: bool = False) -> str:
+    """A form of one button."""
+    return (
+        f'<form method="post" action="{_h(action)}">'
+        f'<input type="hidden" name="csrf" value="{_h(csrf)}">'
+        f'<button class="row{" quiet" if quiet else ""}">{_t(lang, label)}</button></form>'
+    )
+
+
+def _chip(kind: str, text: str) -> str:
+    """A dot and a word of state; *text* is markup."""
+    dot = '<svg viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4"/></svg>'
+    return f'<span class="chip {kind}">{dot}{text}</span>'
+
+
+def _facts(lang: str, session: dict) -> str:
+    """When the session last did something, and its chips."""
+    parts = [f"<span>{_h(session['subtitle'])}</span>"]
+    if session["busy"]:
+        parts.append(_chip("working", _t(lang, N_("Working"))))
+    elif session["running"]:
+        parts.append(_chip("running", _t(lang, N_("Running"))))
+    if session["unread"]:
+        parts.append(_chip("unread", _t(lang, N_("Unread"))))
+    if session["waiting"]:
+        parts.append(_chip("waiting", _t(lang, N_("Waiting"))))
+    return "".join(parts)
+
+
+def _action(lang: str, session: dict, csrf: str) -> str:
+    """What can be done with a session: its link, or Resume, or nothing."""
+    if session["link"]:
+        return (
+            f'<a class="row" href="{_h(session["link"])}" target="_blank" rel="noopener noreferrer">'
+            f"{_t(lang, N_('Open in Claude'))}</a>"
+        )
+    if session["resumable"]:
+        return _button(lang, f"/s/{quote(session['id'], safe='')}/resume", N_("Resume"), csrf, quiet=True)
+    return ""
+
+
+def _item(href: str, name: str, facts: str, action: str = "") -> str:
+    """A row of a list; all of it is markup but *href*."""
+    return (
+        f'<li class="item"><a class="open" href="{_h(href)}"><span class="name">{name}</span>'
+        f'<span class="facts">{facts}</span></a>{action}</li>'
+    )
+
+
+def _list(items: list[str]) -> str:
+    return '<ul class="list">\n' + "\n".join(items) + "\n</ul>"
+
+
 def render_home(model: dict, lang: str) -> str:
-    """What a paired phone is shown for now. *model*: its `csrf` field."""
-    parts = [
-        _paragraph(lang, N_("Paired. Projects arrive in the next version.")),
-        '<form method="post" action="/logout">',
-        f'<input type="hidden" name="csrf" value="{_h(model["csrf"])}">',
-        f'<button class="row quiet">{_t(lang, N_("Unpair this phone"))}</button>',
-        "</form>",
-    ]
-    return _page(lang, N_("Web interface"), "\n".join(parts))
+    """The projects. *model*: its `csrf` field, whether `remote_control` is on
+    at startup, and the `groups` in order, each with its `kind` and `name`,
+    `last` (when something last happened in it, "" for never) and how many of
+    its sessions are `running` and `unread`."""
+    parts = []
+    if not model["remote_control"]:
+        text = N_(
+            "Remote Control isn't on at startup, so sessions started here can't be opened in the Claude app. "
+            "Turn it on with /config in Claude Code."
+        )
+        parts.append(f'<p class="notice">{_t(lang, text)}</p>')
+    items = []
+    for group in model["groups"]:
+        facts = [f"<span>{_h(group['last']) if group['last'] else _t(lang, N_('No sessions'))}</span>"]
+        if group["running"]:
+            facts.append(_chip("running", _t(lang, N_("{count} running"), count=group["running"])))
+        if group["unread"]:
+            facts.append(_chip("unread", _t(lang, N_("{count} unread"), count=group["unread"])))
+        items.append(
+            _item(group_path(group["kind"], group["name"]), _group_name(lang, group), "".join(facts))
+        )
+    parts.append(_list(items))
+    parts.append(_button(lang, "/logout", N_("Unpair this phone"), model["csrf"], quiet=True))
+    return _page(lang, N_("Projects"), "\n".join(parts))
+
+
+def render_group(model: dict, lang: str) -> str:
+    """The sessions of a project, or of a group that is none. *model*: `csrf`,
+    the group's `kind` and `name`, the `sessions` of this `page` of `pages`
+    (`render_session` says what one is)."""
+    here, csrf = group_path(model["kind"], model["name"]), model["csrf"]
+    parts = []
+    if model["kind"] == "proj":
+        parts.append(_button(lang, f"{here}/new", N_("New session"), csrf))
+    if model["sessions"]:
+        parts.append(
+            _list(
+                [
+                    _item(
+                        f"/s/{quote(session['id'], safe='')}",
+                        _h(session["title"]),
+                        _facts(lang, session),
+                        _action(lang, session, csrf),
+                    )
+                    for session in model["sessions"]
+                ]
+            )
+        )
+    else:
+        parts.append(f'<p class="dim">{_t(lang, N_("No sessions"))}</p>')
+    page, pages = model["page"], model["pages"]
+    if pages > 1:
+        newer = f'<a href="{_h(here)}?page={page - 1}">{_t(lang, N_("Newer"))}</a>' if page > 1 else ""
+        older = f'<a href="{_h(here)}?page={page + 1}">{_t(lang, N_("Older"))}</a>' if page < pages else ""
+        where = _t(lang, N_("Page {page} of {pages}"), page=page, pages=pages)
+        parts.append(f'<nav class="pages"><span>{newer}</span>{where}<span>{older}</span></nav>')
+    return _page_named(
+        lang, _group_name(lang, model), "\n".join(parts), _back("/", _t(lang, N_("Projects")))
+    )
+
+
+def render_session(model: dict, lang: str) -> str:
+    """One session. *model*: `csrf`, the `group` its page leads back to (`kind`
+    and `name`) and the `session`: `id`, `title`, `subtitle`, `preview`, the
+    flags `running`, `busy`, `unread` and `waiting`, its `link` ("" for none)
+    and whether it is `resumable`."""
+    session, group = model["session"], model["group"]
+    parts = [f'<p class="facts">{_facts(lang, session)}</p>']
+    if session["preview"]:
+        parts.append(f"<blockquote>{_h(session['preview'])}</blockquote>")
+    if session["running"] and not session["link"]:
+        text = N_("It has no Remote Control link, so the Claude app cannot open it.")
+        parts.append(f'<p class="dim">{_t(lang, text)}</p>')
+    parts.append(_action(lang, session, model["csrf"]))
+    back = _back(group_path(group["kind"], group["name"]), _group_name(lang, group))
+    return _page_named(lang, _h(session["title"]), "\n".join(parts), back)
+
+
+def render_coming(model: dict, lang: str) -> str:
+    """What a button that does nothing yet answers. *model*: the page it is on,
+    `back`."""
+    body = f'<p><a href="{_h(model["back"])}">{_t(lang, N_("Back"))}</a></p>'
+    return _page(lang, N_("Coming in the next version"), body)
 
 
 # -- for what went wrong ---------------------------------------------------------------

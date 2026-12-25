@@ -15,6 +15,7 @@ turned off.
 GTK-free. ``session_url`` scans the whole transcript: off the main loop.
 ``LinkCache`` is for the main loop: it reads at most a tail and a head of a
 file, then only what was appended, and nothing once it has the id.
+``on_at_startup`` reads two small settings files.
 """
 
 from __future__ import annotations
@@ -26,7 +27,9 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
+from .claudemodels import _MANAGED_SETTINGS, _read_settings
 from .remotearchive import bridge_session_id, last_bridge_id
+from .sessions import CLAUDE_CONFIG
 
 log = logging.getLogger(__name__)
 
@@ -173,3 +176,24 @@ def _keep(entries: OrderedDict, path: str, value: object) -> None:
     entries.move_to_end(path)
     while len(entries) > CACHE_MAX:
         entries.popitem(last=False)
+
+
+STARTUP_KEY = "remoteControlAtStartup"
+
+
+def on_at_startup() -> bool:
+    """Whether the settings of Claude Code put every new session under Remote
+    Control: the managed file's word, else the user's own. A ``true`` of a
+    project's files is ignored by the CLI ("repo-scoped settings cannot enable
+    Remote Control"); a ``false`` there is one project's, and not read here
+    (code.claude.com/docs/en/remote-control, and the CLI's own text, 2.1.358).
+    False too for a file with no word on it, when the CLI's own default holds,
+    which it does not say."""
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    # `~/.claude` beside `~/.claude.json`, wherever that is.
+    user = Path(configured) if configured else CLAUDE_CONFIG.parent / ".claude"
+    for path in (_MANAGED_SETTINGS, user / "settings.json"):
+        value = _read_settings(path).get(STARTUP_KEY)
+        if isinstance(value, bool):
+            return value
+    return False

@@ -1,0 +1,276 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""What the web interface lists (`collins/service/weblists.py`), on a real
+store: the groups and rows the window's sidebar is sent, and a session as a
+client is told of it. The sidebar itself is scripts/check_web_sidebar.py's."""
+
+import json
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+
+from collins import chats, remotelink
+from collins.models import CHATS_GROUP, FAV_GROUP
+from collins.service import weblists
+from collins.service.storefeed import StoreFeed
+from collins.sessions import Session
+from collins.store import SessionStore
+
+NOW = time.time()
+LINK = "https://claude.ai/code/session_0123456789ab"
+
+
+@pytest.fixture
+def staged(app_state, tmp_path, monkeypatch):
+    """A `StoreFeed` over sessions given as (name, cwd, how), newest first; its
+    `ids` by name, and `run` to say which are running."""
+    monkeypatch.setattr(chats, "CHATS_DIR", tmp_path / "chats")
+    state = app_state.AppState(migrate=True, device=False)
+    store = SessionStore(state)
+    running = set()
+    feed = StoreFeed(store, state, lambda: running)
+    feed.ids, feed.run = {}, running.add
+
+    def stage(*rows):
+        found = []
+        for index, (name, cwd) in enumerate(rows):
+            session_id = feed.ids[name] = str(uuid.uuid4())
+            found.append(
+                Session(
+                    session_id=session_id,
+                    jsonl_path=tmp_path / f"{session_id}.jsonl",
+                    cwd=str(cwd),
+                    preview=name,
+                    mtime=NOW - 3600 * (index + 1),
+                    created=NOW - 7200 * (index + 1),
+                )
+            )
+        store._last_sessions = found
+        store._apply()
+
+    feed.stage = stage
+    return feed
+
+
+def full(feed, tmp_path):
+    """One of everything the sidebar groups."""
+    feed.stage(
+        ("a1", "/w/alpha"),
+        ("a2", "/w/alpha"),
+        ("b1", "/w/beta"),
+        ("b2", "/w/beta/.claude/worktrees/wt"),
+        ("starred", "/w/beta"),
+        ("only-starred", "/w/gamma"),
+        ("only-archived", "/w/delta"),
+        ("put-away-project", "/w/epsilon"),
+        ("chat", tmp_path / "chats" / "c1"),
+    )
+    store = feed.store
+    store.set_favorites([feed.ids["starred"], feed.ids["only-starred"]], True)
+    store.set_archived(feed.ids["a2"], True)
+    store.set_archived(feed.ids["only-archived"], True)
+    store.set_project_archived("epsilon", True)
+    store.add_project("/w/zeta")  # a folder with no session yet
+    feed.state.set_project_order(["zeta", "beta", "alpha", "gone"])  # as a drag in the sidebar saves it
+    store._apply()
+
+
+def drawn(feed):
+    """The headers and the rows under them that the window makes of the `rows`
+    event it is sent (`RemoteStore._on_rows`, `SessionSidebar._rebuild_rows`)."""
+    sent = []
+    client = object()
+    feed.subscribe(client, sent.append)
+    feed.unsubscribe(client)
+    [event] = [one for one in sent if one["t"] == "rows"]
+    rows, under = iter(event["rows"]), {}
+    for one in event["groups"]:
+        under[one["kind"], one["name"]] = [next(rows) for _ in range(one["count"])]
+    empty = {(one["kind"], one["name"]) for one in event["empty"]}
+    keys = [FAV_GROUP] if FAV_GROUP in under else []
+    keys += [CHATS_GROUP]
+    keys += [("proj", name) for name in event["order"] if ("proj", name) in under or ("proj", name) in empty]
+    return [(key, under.get(key, [])) for key in keys]
+
+
+def listed(feed):
+    return [(key, [one.session_id for one in rows]) for key, rows in weblists.groups(feed)]
+
+
+def test_the_list_is_what_the_sidebar_is_sent(staged, tmp_path):
+    full(staged, tmp_path)
+    names = {session_id: name for name, session_id in staged.ids.items()}
+    seen = [(key, [names[one] for one in rows]) for key, rows in listed(staged)]
+    assert seen == [
+        (FAV_GROUP, ["starred", "only-starred"]),
+        (CHATS_GROUP, ["chat"]),
+        (("proj", "delta"), []),  # not placed yet: over the ones that are
+        (("proj", "gamma"), []),
+        (("proj", "zeta"), []),
+        (("proj", "beta"), ["b1", "b2"]),
+        (("proj", "alpha"), ["a1"]),
+    ]
+    assert listed(staged) == drawn(staged)
+
+
+def test_a_window_that_shows_the_archive_changes_nothing_here(staged, tmp_path):
+    full(staged, tmp_path)
+    before = listed(staged)
+    staged.store.set_show_archived(True)
+    assert len(staged.store.row_items()) == 9
+    assert listed(staged) == before
+
+
+def test_with_nothing_at_all_there_are_the_chats(staged):
+    staged.stage()
+    assert listed(staged) == drawn(staged) == [(CHATS_GROUP, [])]
+    assert weblists.home(staged) == [{"kind": "chats", "name": "", "last": "", "running": 0, "unread": 0}]
+    assert weblists.groups(None) == [] and weblists.session(None, "x", remotelink.LinkCache()) is None
+
+
+def test_a_group_says_when_and_how_many(staged):
+    staged.stage(("a", "/w/alpha"), ("b", "/w/alpha"), ("c", "/w/alpha"), ("d", "/w/beta"))
+    staged.run(staged.ids["b"])
+    staged.store.set_background(staged.ids["c"], "running")
+    staged.store.set_unread(staged.ids["a"], True)
+    by_name = {one["name"]: one for one in weblists.home(staged)}
+    assert by_name["alpha"] == {"kind": "proj", "name": "alpha", "last": "1h ago", "running": 2, "unread": 1}
+    assert by_name["beta"] == {"kind": "proj", "name": "beta", "last": "4h ago", "running": 0, "unread": 0}
+
+
+class Links:
+    """A `LinkCache` that says who was asked for."""
+
+    def __init__(self):
+        self.asked = []
+
+    def link(self, path):
+        self.asked.append(path)
+        return LINK
+
+
+def test_thirty_to_a_page_and_the_links_of_that_page_alone(staged):
+    staged.stage(*[(f"s{n}", "/w/alpha") for n in range(65)])
+    for name in ("s0", "s31", "s64"):
+        staged.run(staged.ids[name])
+    links = Links()
+    key = ("proj", "alpha")
+    page = weblists.group(staged, key, "2", links)
+    assert (page["page"], page["pages"], page["kind"], page["name"]) == (2, 3, "proj", "alpha")
+    assert [one["title"] for one in page["sessions"]] == [f"s{n}" for n in range(30, 60)]
+    assert links.asked == [staged.store.get_session(staged.ids["s31"]).jsonl_path]
+    assert [one["link"] for one in page["sessions"][:3]] == ["", LINK, ""]
+    for asked, at in (("", 1), ("0", 1), ("-1", 1), ("x", 1), ("3", 3), ("4", 3), ("9" * 5000, 1), ("²", 1)):
+        assert weblists.group(staged, key, asked, Links())["page"] == at, asked[:9]
+    weblists.home(staged)
+    assert len(links.asked) == 1  # none for the projects
+
+
+def test_a_group_that_is_not_listed_is_none(staged, tmp_path):
+    full(staged, tmp_path)
+    for key in (("proj", "nope"), ("proj", "epsilon"), ("proj", ""), ("proj", "/w/beta"), ("proj", "Beta")):
+        assert weblists.group(staged, key, "", Links()) is None, key
+    assert weblists.group(staged, ("proj", "zeta"), "", Links())["sessions"] == []
+
+
+def test_a_session_as_a_client_is_told_of_it(staged):
+    staged.stage(("one", "/w/alpha"))
+    session_id = staged.ids["one"]
+    links = Links()
+
+    def one():
+        return weblists.session(staged, session_id, links)["session"]
+
+    fields = staged.item_fields(staged.store.get_session(session_id))
+    assert one() == {
+        "id": session_id,
+        "title": fields["display_name"],
+        "subtitle": fields["subtitle"],
+        "preview": "one",
+        "running": False,
+        "busy": False,
+        "unread": False,
+        "waiting": False,
+        "link": "",
+        "resumable": True,
+    }
+    assert links.asked == []  # it is not running
+    staged.store.rename(session_id, "Another name")
+    staged.run(session_id)
+    staged.store.set_busy(session_id, True)
+    staged.store.get_session(session_id).state = "waiting"
+    staged.store._apply()
+    now = one()
+    assert (now["title"], now["running"], now["busy"], now["waiting"]) == ("Another name", True, True, True)
+    assert (now["link"], now["resumable"]) == (LINK, False)
+
+
+@pytest.mark.parametrize("flag", ["background", "backgrounding", "syncing"])
+def test_what_is_on_its_way_elsewhere_has_no_button(staged, flag):
+    """A resume of it would be a second agent on one transcript."""
+    staged.stage(("one", "/w/alpha"))
+    staged.store.get_item(staged.ids["one"]).set_property(flag, "running" if flag == "background" else True)
+    one = weblists.session(staged, staged.ids["one"], Links())["session"]
+    assert (one["link"], one["resumable"], one["running"]) == ("", False, flag == "background")
+
+
+def test_where_a_session_leads_back_to(staged, tmp_path):
+    full(staged, tmp_path)
+    links = Links()
+    for name, group in (
+        ("a1", {"kind": "proj", "name": "alpha"}),
+        ("b2", {"kind": "proj", "name": "beta"}),
+        ("starred", {"kind": "fav", "name": ""}),
+        ("chat", {"kind": "chats", "name": ""}),
+    ):
+        assert weblists.session(staged, staged.ids[name], links)["group"] == group
+    for name in ("a2", "only-archived", "put-away-project"):
+        assert weblists.session(staged, staged.ids[name], links) is None
+        staged.store.set_show_archived(True)
+        assert weblists.session(staged, staged.ids[name], links) is None
+    assert weblists.session(staged, str(uuid.uuid4()), links) is None
+
+
+# -- Remote Control's setting ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "managed, user, on",
+    [
+        (None, None, False),
+        (None, {"remoteControlAtStartup": True}, True),
+        (None, {"remoteControlAtStartup": False}, False),
+        (None, {"remoteControlAtStartup": "true"}, False),
+        (None, {"model": "opus"}, False),
+        ({"remoteControlAtStartup": True}, {"remoteControlAtStartup": False}, True),
+        ({"remoteControlAtStartup": False}, {"remoteControlAtStartup": True}, False),
+        ({"model": "opus"}, {"remoteControlAtStartup": True}, True),
+        ([], [], False),
+    ],
+)
+@pytest.mark.parametrize("moved", [False, True])
+def test_whether_a_session_starts_under_remote_control(tmp_path, monkeypatch, managed, user, on, moved):
+    """What the CLI documents: managed over the user's; a project's cannot say
+    yes, and is not read."""
+    folder = tmp_path / ("elsewhere" if moved else ".claude")
+    folder.mkdir()
+    monkeypatch.setattr(remotelink, "CLAUDE_CONFIG", tmp_path / ".claude.json")
+    monkeypatch.setattr(remotelink, "_MANAGED_SETTINGS", tmp_path / "managed.json")
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    if moved:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
+    for path, data in ((tmp_path / "managed.json", managed), (folder / "settings.json", user)):
+        if data is not None:
+            Path(path).write_text(json.dumps(data))
+    assert remotelink.on_at_startup() is on
+
+
+def test_settings_that_cannot_be_read_are_a_no(tmp_path, monkeypatch):
+    monkeypatch.setattr(remotelink, "CLAUDE_CONFIG", tmp_path / ".claude.json")
+    monkeypatch.setattr(remotelink, "_MANAGED_SETTINGS", tmp_path)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_bytes(b"\xff{")
+    assert remotelink.on_at_startup() is False

@@ -43,6 +43,7 @@ def test_the_service_and_the_api_load_no_gtk():
         "hosting", "tracking", "finish",  # PR-1.12a: the session on the service
         "bgagents",  # PR-1.12d: the background agents
         "web",  # the web interface (GLib, Gio and Soup)
+        "weblists",  # and what it lists
         "keeper",  # PR-3.6: the keeper (stdlib only) and its client
     ):
         assert f"collins.service.{name}" in modules, name
