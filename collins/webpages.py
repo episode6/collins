@@ -510,7 +510,9 @@ def _new_session(lang: str, here: str, chat: bool, form: dict, csrf: str) -> str
         _hidden("boxes", " ".join(boxes)),
         f'<label for="prompt">{_t(lang, N_("Prompt"))}</label>',
         # The newline is not the prompt's: a browser drops the first of a textarea.
-        f'<textarea id="prompt" name="prompt" rows="4" required>\n{_h(form["prompt"])}</textarea>',
+        # Nor is the length a rule here: `weblaunch` counts what comes.
+        f'<textarea id="prompt" name="prompt" rows="4" maxlength="32768" required>\n'
+        f'{_h(form["prompt"])}</textarea>',
         f'<div class="pickers">\n<div>{_model_picker(lang, form)}</div>',
         f"<div>{_effort_picker(lang, form)}</div>\n</div>",
     ]
@@ -597,15 +599,13 @@ def render_launch(model: dict, lang: str) -> str:
     a session `resumed`, its `state`
     ("queued", "starting", "running", "link" or "failed", with the `text` for
     that: a msgid and its args), its `link`, whether it is `slow` (a minute, and
-    the page no longer looks again), whether it was to be sandboxed and is `unboxed`,
-    whether its prompt was `kept` as a draft,
+    the page no longer looks again), whether its prompt was `kept` as a draft (None
+    for one that is typed or yet to be; False for a draft that could not be written,
+    with the `prompt` then, which is nowhere else),
     the id of its `session` once that has a page, and `remote_control` (a word
     of `remotelink.on_at_startup`)."""
     state, slow, parts = model["state"], model["slow"], []
     looks = False
-    if model["unboxed"] and state != "failed":
-        text = N_("No sandbox could be made here: this session runs without one.")
-        parts.append(f'<p class="notice">{_t(lang, text)}</p>')
     if state == "failed":
         parts.append(_notice(lang, model["text"]))
     elif state == "link":
@@ -620,14 +620,23 @@ def render_launch(model: dict, lang: str) -> str:
             "Still starting. Claude Code may be waiting for an answer in its terminal: open the session in a "
             "Collins window to see. Your prompt is kept as a draft if it can't be typed."
         )
+        if model["resumed"]:  # with no prompt
+            text = N_(
+                "Still starting. Claude Code may be waiting for an answer in its terminal: open the session "
+                "in a Collins window to see."
+            )
         parts.append(_paragraph(lang, text))
     else:
-        looks = True
+        looks = model["kept"] is not False  # nobody copies off a page that reloads
         text = N_("Started. Waiting for Remote Control…") if state == "running" else N_("Starting…")
         parts.append(_paragraph(lang, text))
     if model["kept"]:
         text = N_("Your prompt is kept as a draft, in the sidebar of every Collins window.")
         parts.append(_paragraph(lang, text))
+    elif model["kept"] is False:
+        text = N_("Your prompt could not be saved as a draft. Copy it from here:")
+        parts.append(f'<label for="prompt">{_t(lang, text)}</label>')
+        parts.append(f'<textarea id="prompt" rows="8" readonly>\n{_h(model["prompt"])}</textarea>')
     if model["session"] and not looks:
         href = f"/s/{quote(model['session'], safe='')}"
         parts.append(f'<p><a href="{href}">{_t(lang, N_("Show the session"))}</a></p>')

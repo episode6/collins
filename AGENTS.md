@@ -560,7 +560,7 @@ is one of 32 at most. **The machine itself is every address it holds**
 range lets it in, only an address listed by itself: a sandboxed agent shares
 the host's network. A connection carries one response and ends after 30 s idle
 or 60 s in all; the early handler decides source, `Host`, method, length and
-rate from the headers, and holds every body to 128 KiB (kept only for an
+rate from the headers, and holds every body to 512 KiB (kept only for an
 accepted POST, the connection closed past it), since libsoup reads a refused
 request's body all the same. The certificate is self-signed, for its address
 and names alone, and can sign nothing. **A browser is let in by pairing**:
@@ -593,6 +593,9 @@ form's defaults (the functions the window's screen asks, `newchat.effective_*` a
 page, a resume, a project put in the list. A new session goes through
 `SessionStarter.start_unparented`, in start_session's queues; **no prompt is lost**:
 a refused form comes back with it, and one the starter took is typed or is a draft.
+A session that asked for a sandbox and got none is ended with nothing typed into it
+(`strict_sandbox`; the phone's alone), and Add project refuses what is, is in or is
+above the CLI's or Collins' own directories (`weblaunch.own_trees`).
 `webpages.py` makes the pages (one script, `newsession.js`, which narrows the effort
 list to the model and holds no text; everything works without it; no inline style;
 the browser's language through `i18n.translate`'s `lang`), `webstatus.py` the words of `web.status`' `problem` for

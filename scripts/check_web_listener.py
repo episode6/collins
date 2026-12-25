@@ -28,7 +28,7 @@ a phone does. On loopback, with this check's address on the list by itself:
   served once it is listed by itself (left out, and said so, on a machine with
   no address of a private network but loopback);
 - a 33rd connection is closed, and a place comes free;
-- the body rule: 64 MiB closed after about 128 KiB with nothing answered and the
+- the body rule: 64 MiB closed after about 512 KiB with nothing answered and the
   service no bigger for it, at an address no handler is asked about too, a
   chunked POST and a refused method answered, one
   that never sends its body closed at the idle timeout, a client that drips a
@@ -219,10 +219,14 @@ class Service:
                 return status
             time.sleep(0.05)
 
+    def agents(self) -> list:
+        """The ptys of the sessions there are."""
+        asked = {"t": "debug.sandbox", "target": "core", "name": "agent_pty_sessions", "args": [True]}
+        return list(self.link.call(asked)["value"])
+
     def ended(self) -> bool:
         """End every session there is; whether there was none."""
-        asked = {"t": "debug.sandbox", "target": "core", "name": "agent_pty_sessions", "args": [True]}
-        ptys = list(self.link.call(asked)["value"])
+        ptys = self.agents()
         for pty in ptys:
             self.link.call({"t": "close", "pty": int(pty), "mode": "kill"})
         return not ptys
@@ -519,10 +523,16 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
     if 'name="sandboxed"' in get(here)[1]:
         # Bubblewrap works here, and refuses this check's own tree: /tmp is in
         # every box. (That a box is made is scripts/check_sandbox_launch.py's.)
+        before, running = len(sent()), len(service.agents())
         status, launch, _page, _form = send(here, f"{here}/new", prompt="In a box", sandboxed="1")
-        page = until(lambda: "runs without one" in (page := get(launch)[1]) and page)
-        check("one that gets no sandbox says so on its page", status == 303 and page, get(launch)[1])
-        until(lambda: len(sent()) == 3)
+        page = get(launch)[1]
+        check("one that gets no sandbox is not started", "so it was not started" in page, (status, page))
+        drafts = service.link.call({"t": "state.get", "key": "new_chat_drafts"})["value"]
+        kept = [(draft["text"], draft["sandbox"]) for draft in drafts.values()]
+        check("its prompt a draft", kept == [("In a box", True)], drafts)
+        time.sleep(1)
+        check("and nothing typed into it", len(sent()) == before, sent())
+        check("nor is it there", until(lambda: len(service.agents()) == running, 5), service.agents())
     typed = len(sent())
 
     status, where, _page, _form = post(f"/s/{ids[0]}/resume", {"csrf": form["csrf"]}, f"/s/{ids[0]}")
@@ -535,6 +545,18 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
     check("and has its link", until(lambda: link in get(launch)[1]), get(launch)[1])
     check("with nothing typed into it", len(sent()) == typed)
     until(service.ended)
+
+    # One that was sandboxed: this check's tree is in /tmp, which every box has,
+    # so there is no box for it to come back into, with bubblewrap or without.
+    box = uuid.uuid4().hex
+    settle = {"target": "host", "name": "settle_box", "args": [ids[0], box, work, False]}
+    service.link.call({"t": "debug.sandbox", **settle})
+    until(lambda: "/resume" in get(f"/s/{ids[0]}")[1])
+    status, launch, _page, _form = send(f"/s/{ids[0]}", f"/s/{ids[0]}/resume")
+    check("a sandboxed one is not resumed without", "so it was not resumed" in get(launch)[1], get(launch)[1])
+    check("and its pty is closed", until(lambda: not service.agents(), 5), service.agents())
+    boxes = service.link.call({"t": "state.get", "key": "sandboxed_sessions"})["value"]
+    check("it is sandboxed still, in the same box", boxes.get(ids[0]) == box, boxes)
     phone.post("/logout", {"csrf": form["csrf"]}, page="/")
     time.sleep(1)  # the rate
 

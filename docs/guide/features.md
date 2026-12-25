@@ -2007,13 +2007,16 @@ the two boxes. The effort list follows the model.
   A session with no Remote Control link after a minute says so, with what your
   settings have to say about it. The page is this phone's alone, and forgotten after
   half an hour; the session is in every window's sidebar from the start.
-- **If no sandbox can be made** for a session that asked for one, it starts without
-  one, as in the window, and its page says so.
+- **If no sandbox can be made** for a session that asked for one, it does not start,
+  and its prompt becomes a draft: nobody at a phone sees the warning a window has in
+  the terminal. A sandboxed session that cannot have its sandbox back is not resumed
+  from the phone either. A Collins window says why.
 - **A folder Claude Code does not trust yet** has to be trusted in the form first,
   with a box that is never ticked for you.
 - **A prompt is not lost.** A form that is refused comes back as you wrote it, and
   what cannot be typed into the session (it never came up, or somebody was there
-  first) becomes a draft of the project, in every window's sidebar.
+  first) becomes a draft of the project, in every window's sidebar. If the draft
+  cannot be saved either, the page has the prompt for you to copy.
 - **Pressing *Start* twice starts one session.**
 - If Claude Code asks something at its terminal before it takes a prompt, the
   phone can't answer: open the session in a Collins window. The prompt is typed
@@ -2024,8 +2027,11 @@ gives the chat a folder of its own. **Resume** is on every session that is not
 running, and brings it back as the window would, into its own sandbox if it has one.
 
 **Add project**, at the end of the projects, takes the whole path of a folder on the
-service's machine (`~/dev/thing`), and can trust it for Claude Code. Your home
-folder itself, `/` and Claude Code's own `~/.claude` are refused, links to them too.
+service's machine (`~/dev/thing`), and can trust it for Claude Code. Folders that
+hold Claude Code's own files (`~/.claude`) or Collins' (`~/.config/collins`, the
+sandboxes) are refused, and so is everything in them and above them, your home folder
+and `~/.config` included: trusting a folder trusts all that is below it. A window can
+still add those.
 
 ### Who counts as an allowed source
 

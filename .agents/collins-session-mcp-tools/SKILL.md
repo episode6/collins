@@ -443,7 +443,9 @@ prompt held there counts as sent, and the late session would claim its
 sibling's transcript. **The web interface starts sessions here too**
 (`start_unparented`: no parent, the choices given, an answer callable in place of the
 deferred reply), in the same queues, and a prompt of its is kept as a draft on every
-road that does not type it (`_Spawn._unsent`; `collins-web-interface`).
+road that does not type it (`_Spawn._unsent`; `collins-web-interface`), and one that
+asked for a sandbox and has none is ended (`strict_sandbox`, False for a call of
+start_session, which goes on without).
 `tests/test_startsession.py` has all of this on a fake
 clock.
 

@@ -39,7 +39,7 @@ block, raise out of a callback, or leave a descriptor behind.
 | --- | --- |
 | `service/web.py` | `WebFront`: the settings, the accept loop, both handlers, the routes, `status()`. The one module here with Gio and Soup |
 | `service/weblists.py` | What the lists hold, as plain dicts, from the store and `StoreFeed.item_fields` |
-| `service/weblaunch.py` | `Launcher`: the New session form and its check, the launches and what their page says, a resume's spawn request, `project_path` |
+| `service/weblaunch.py` | `Launcher`: the New session form and its check, the launches and what their page says, a resume's spawn request, `own_trees` and `project_path` |
 | `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and what the CLI's settings say of turning Remote Control on by itself (`on_at_startup`: `RC_ON`, `RC_OFF_MANAGED`, `RC_OFF`, `RC_UNSET`) |
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
 | `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
@@ -85,7 +85,8 @@ Measured on libsoup 3.6.6 and glib-networking:
   starts with `set_accumulate(False)`, and closes the connection of one it cannot
   put under the rules; `_on_early` turns it on for an accepted POST
   alone, whose body libsoup then keeps whole (measured), and past
-  `BODY_MAX` (128 KiB) the connection is closed with no answer. A request whose
+  `BODY_MAX` (512 KiB: the longest prompt in a 4-byte script, percent-encoded) the
+  connection is closed with no answer. A request whose
   connection is not in `_connections` cannot be bounded, and gets a 500.
 - **`conn.is_closed()` turns true** on the accepted `Gio.SocketConnection` when
   the TLS stream over it ends, however it ends. That is how a place among the 32
@@ -214,10 +215,13 @@ answers a 303 to `/` with the cookie.
   Taken: typed, or a draft. A spawn with no parent keeps its prompt whatever goes
   wrong (`_Spawn._unsent`), where an agent's failed start_session keeps none, since
   the agent has it. The prompt is the one field let past `FIELD_MAX`, so that too
-  long a one comes back too; a body past 128 KiB is closed before any form is read,
-  and only the browser's Back has it then.
-- **`STILL_STARTING` and `NO_ID` are answers, not failures** (`startsession.GOING_ON`):
-  the starter gives them at 12 s and goes on.
+  long a one comes back too; a body past `BODY_MAX` is closed before any form is
+  read, and only the browser's Back has it then. `_Spawn.kept` is None until the
+  prompt is typed or kept, and False when its draft could not be written: the
+  launch's page then has the prompt in a read-only box, and does not reload itself.
+- **`STILL_STARTING`, `NO_ID` and `SENT_NO_ID` are answers, not failures**
+  (`startsession.GOING_ON`): the session is there. One that ends after such an answer
+  has its page's text from `Launch.failed`, off the spawn.
 - **Twice is once** (`Launcher._already`): the page's `once` and every other field the
   same is the launch there is. One that failed is tried again. A resume needs none
   of it: the service refuses a second CLI, and that is a 303 to the session.
@@ -227,9 +231,22 @@ answers a 303 to `/` with the cookie.
 - **Trust is written last**, after everything else is checked, and only with the box
   ticked. A chat's folder is made after the checks, and removed with `os.rmdir` while
   nothing was started in it.
-- **A box that cannot be made is said on the launch's page** (`unboxed`): the
-  service then starts the session with none, for every client, and its own warning is
-  painted in a terminal the phone does not see.
+- **Sandboxed or not at all, for the phone alone.** Where no box can be made the
+  service starts the session with none, and its warning is painted in a terminal the
+  phone does not see. So a spawn with no parent is `strict_sandbox`: with
+  `session.sandboxed` false once it is up, or right before the prompt would be typed
+  (a worktree that is refused is a second launch, with its box settled again), the
+  prompt is a draft and the pty is closed (`_Spawn._no_box`). A resume is closed the
+  same way (`Launcher._awaits_box`), looked at until its launch is typed: a worktree
+  that is gone is checked out first, and the box made after it. The session's record
+  keeps its sandbox and its box. An agent's start_session and the window go on as
+  they did.
+- **Add project keeps off what touches a tree of ours** (`own_trees`: the CLI's
+  directory and Collins' own, with this service's overrides): the tree, all in it and
+  all above it, since a trust is inherited. A new place Collins keeps files in goes
+  there. What is trusted is `trust.trust_root`, the folder the form asks about.
+- **The CLI's settings are read once for a form** (`cli_settings`, handed to
+  `cli_default_model` and `cli_default_effort`), not once for each model.
 - **A launch is the device's that made it**, in memory, 30 minutes, 50 of them. The
   page reloads itself with a `<meta refresh>` until it has something to say, a minute
   at most from when the session is spawned (a queue's wait is not counted).

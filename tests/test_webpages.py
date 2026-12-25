@@ -88,8 +88,8 @@ def a_form(**kw):
 def launched(state, name="alpha", kind="proj", **kw):
     return {
         "csrf": "ab", "group": {"kind": kind, "name": name}, "state": state, "text": None, "link": "",
-        "slow": False, "kept": False, "session": "", "remote_control": "on", "resumed": False,
-        "unboxed": False, **kw,
+        "slow": False, "kept": None, "session": "", "remote_control": "on", "resumed": False,
+        "prompt": "", **kw,
     }  # fmt: skip
 
 
@@ -147,6 +147,9 @@ def test_somebody_elses_text_is_text(text):
             "en",
         ),
         "launch": webpages.render_launch(launched("failed", text, text=(text, {}), session=ID), "en"),
+        "lost": webpages.render_launch(
+            launched("failed", text=("no", {}), kept=False, prompt=text, session=ID), "en"
+        ),
         "unsent": webpages.render_unsent({"csrf": "ab", "prompt": text}, "en"),
         "add": webpages.render_add_project(adding(path=text, notice=(text, {})), "en"),
     }
@@ -288,6 +291,8 @@ def test_every_language_has_the_pages(lang):
         webpages.render_unsent({"csrf": "ab", "prompt": "x"}, lang),
         webpages.render_add_project(adding(notice=("This folder isn't trusted yet", {})), lang),
         webpages.render_launch(launched("failed", text=("no", {}), kept=True), lang),
+        webpages.render_launch(launched("failed", text=("no", {}), kept=False, prompt="x"), lang),
+        webpages.render_launch(launched("starting", slow=True, resumed=True), lang),
         *(
             webpages.render_launch(launched(state, slow=slow, remote_control="unset", link=LINK), lang)
             for state in ("queued", "starting", "running", "link")
@@ -349,7 +354,8 @@ def test_the_form_as_it_was_sent():
     form["notice"] = ("{model} doesn't take {level} effort", {"model": "Opus 9", "level": "xhigh"})
     html = webpages.render_group(a_group(form=form), "en")
     assert "Opus 9 doesn&#x27;t take Extra high effort" in html
-    assert 'rows="4" required>\n\n two\nlines </textarea>' in html  # a browser drops one newline
+    # A browser drops one newline.
+    assert 'rows="4" maxlength="32768" required>\n\n two\nlines </textarea>' in html
     assert options(html, "model")["claude-opus-9"]["selected"] is None
     assert "This folder isn't trusted yet" in Page(html).text
     refused = a_form(notice=("This folder isn't trusted yet", {}))
@@ -359,7 +365,6 @@ def test_the_form_as_it_was_sent():
     assert boxes == {"trust": True}
     sent = {attrs["name"]: attrs["value"] for attrs in inputs if attrs["type"] == "hidden"}
     assert sent == {"csrf": "ab", "once": "cd", "boxes": "trust"}
-    assert "maxlength" not in html  # which would cut a paste short, and say nothing
 
 
 def test_the_script():
@@ -440,11 +445,21 @@ def test_a_launch_that_failed():
     assert "draft" not in shown("failed", text=("no", {}))[0]
 
 
-def test_a_session_that_has_no_sandbox_after_all_says_so():
-    for state in ("starting", "running", "link"):
-        assert "runs without one" in shown(state, unboxed=True, link=LINK)[0]
-        assert "sandbox" not in shown(state, link=LINK)[0]
-    assert "sandbox" not in shown("failed", unboxed=True, text=("no", {}))[0]
+def test_a_prompt_that_is_nowhere_else_is_there_to_copy():
+    html = webpages.render_launch(
+        launched("failed", text=("no", {}), kept=False, prompt="\n<b> & more"), "en"
+    )
+    assert 'rows="8" readonly>\n\n&lt;b&gt; &amp; more</textarea>' in html
+    assert "could not be saved as a draft. Copy it from here:" in Page(html).text
+    # Nobody copies off a page that loads itself again.
+    said, refresh, _links = shown("running", kept=False, prompt="my words")
+    assert "my words" in said and refresh == []
+
+
+def test_a_resume_speaks_of_no_prompt():
+    assert "draft" in shown("starting", slow=True)[0]
+    said, refresh, _links = shown("starting", slow=True, resumed=True)
+    assert "waiting for an answer in its terminal" in said and "draft" not in said and refresh == []
 
 
 def test_a_chat_leads_back_to_the_chats():

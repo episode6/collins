@@ -10,7 +10,12 @@ function that screen asks, for the same state, and no rule is written again here
 
 **A prompt is typed, or it is a draft, or it is still in the form.** A form that
 is refused comes back with its text. Once `SessionStarter.start_unparented` has
-taken it, the starter keeps what it cannot type as a draft of the project.
+taken it, the starter keeps what it cannot type as a draft of the project. A
+draft that could not be written is on the launch's page, to copy.
+
+**A session that was to be sandboxed is, or it does not run.** One that asked for
+a box and got none is ended before anything is typed into it, whether it was
+started (`startsession._Spawn._no_box`) or resumed (`Launcher._awaits_box`).
 
 **A form that is sent twice starts one session.** Each form that is served has a
 word of its own (`once`), and the same form with the same words in it is the
@@ -32,17 +37,17 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from .. import chats, claudemodels, mcptools, newchat, providers, sandboxplan, trust
+from .. import chats, claudemodels, mcptools, newchat, providers, sandboxplan, trust, uploads
 from ..api.protocol import ALREADY_RUNNING_MSGID
 from ..i18n import N_
 from ..models import CHATS_GROUP
 from ..remotelink import LinkCache
 from ..sessions import project_name_for_cwd
-from . import files, startsession
+from . import files, ptyserver, startsession
 
 log = logging.getLogger(__name__)
 
@@ -63,11 +68,23 @@ NOT_TRUSTED = N_("This folder isn't trusted yet")
 NO_CHAT_DIR = N_("Could not create chat directory")
 BROKEN = N_("Collins could not start it. Its log says why.")
 ENDED = N_("The session ended before it could start.")
+IS_OVER = N_("The session has ended.")
 NOT_TYPED = N_("The prompt could not be typed into the session.")
+NOT_RESUMED = N_(
+    "No sandbox could be made for this session, so it was not resumed. Open it in a Collins window to "
+    "see why."
+)
+# `startsession.NO_SANDBOX` where there is no draft either.
+NOT_STARTED = N_(
+    "No sandbox could be made for this session, so it was not started. Open the project in a Collins "
+    "window to see why, or start it without Sandboxed."
+)
 
 NOT_ABSOLUTE = N_("Write the whole path, from / or ~")
 NO_DIRECTORY = N_("There is no folder there that Collins can read")
-NOT_A_PROJECT = N_("That folder can't be a project")
+NOT_A_PROJECT = N_(
+    "That folder holds Claude Code's or Collins' own files and can't be a project here."
+)
 ARCHIVED = N_("That project is archived. Unarchive it in a Collins window first.")
 
 # A text for the person: a msgid, and its args.
@@ -85,7 +102,6 @@ class Launch:
     fields: dict[str, str]
     spawn: startsession._Spawn | None = None
     answered: tuple[bool, str] | None = None
-    sandboxed: bool = False  # what was asked for
     session: str = ""  # a resume's
     resumed: Any = None  # and its `SessionRecord`
     refusal: Notice | None = None
@@ -102,7 +118,16 @@ class Launch:
         if self.refusal is not None:
             return self.refusal
         ok, text = self.answered or (True, "")
-        return None if ok or text in startsession.GOING_ON else (text, {})
+        spawn = self.spawn
+        if ok or text in startsession.GOING_ON:
+            if spawn is None or spawn.kept is None or (spawn.record and spawn.record.session.session_id):
+                return None
+            text = startsession.NO_SANDBOX if spawn.refused_box else NOT_TYPED  # after the answer
+        if text in (startsession.NOT_SENT, startsession.STOPPED):
+            text = NOT_TYPED  # an agent is told not to start it again; a person may
+        elif text == startsession.NO_SANDBOX and spawn is not None and spawn.kept is False:
+            text = NOT_STARTED
+        return text, {}
 
 
 def _on_thread(work: Callable[[], object]) -> None:
@@ -163,7 +188,8 @@ class Launcher:
         self._look_for_models()
         cwd = self._cwd(key)
         catalog = _catalog()
-        own = claudemodels.cli_default_model(cwd or None)
+        settings = claudemodels.cli_settings(cwd or None)  # read once for them all
+        own = claudemodels.cli_default_model(cwd or None, settings)
         kept, boxes = fields or {}, self._boxes(key, cwd)
         listed = {model.id for model in catalog}
         picked = kept.get("model", "")
@@ -173,7 +199,7 @@ class Launcher:
             "own_model": {
                 "id": "",
                 "label": claudemodels.model_label(own, catalog) if own else "",
-                **_effort_facts(cwd, own),
+                **_effort_facts(cwd, own, settings),
             },
             "families": [
                 {
@@ -182,7 +208,7 @@ class Launcher:
                         {
                             "id": model.id,
                             "label": claudemodels.short_name(model.id) or model.id,
-                            **_effort_facts(cwd, model.id),
+                            **_effort_facts(cwd, model.id, settings),
                         }
                         for model in family
                     ],
@@ -248,7 +274,7 @@ class Launcher:
             if "trust" not in fields or not trust.trust_dir(trust.trust_root(cwd)):
                 return NOT_TRUSTED, {}
         wanted = _ticked(fields, boxes)
-        launch = Launch(device, key, self._clock(), fields, sandboxed=wanted.get("sandboxed", False))
+        launch = Launch(device, key, self._clock(), fields)
 
         def queued(spawn) -> None:
             launch.spawn = spawn
@@ -263,7 +289,7 @@ class Launcher:
                 prompt,
                 model=model,
                 effort=effort,
-                sandboxed=launch.sandboxed,
+                sandboxed=wanted.get("sandboxed", False),
                 worktree=wanted.get("worktree", False),
                 on_answer=answer,
                 on_spawn=queued,
@@ -300,9 +326,6 @@ class Launcher:
         makes of it (`MainWindow.open_session`, `TerminalTab._service_spawn`)."""
         core = self._core
         session = core.store.get_session(session_id)
-        if core.store.forward_state(session) == "moved":
-            session_id = core.state.resolve_forward(session_id)
-            session = core.store.get_session(session_id)
         cols, rows = startsession.DEFAULT_SIZE
         request: dict = {
             "t": "spawn",
@@ -332,13 +355,29 @@ class Launcher:
             tuple(group),
             self._clock(),
             {},
-            sandboxed=request.get("sandbox", False),
             session=session_id,
             resumed=core.sessions.get(reply.get("pty")),
         )
         if not reply.get("ok"):
             launch.refusal = reply.get("msgid") or BROKEN, reply.get("args") or {}
+        elif request.get("sandbox") and self._awaits_box(launch):
+            core._session_starter().timeout_add(startsession.POLL_MS, lambda: self._awaits_box(launch))
         return self._keep(launch)
+
+    def _awaits_box(self, launch: Launch) -> bool:
+        """Whether it is still to be seen if the resumed session, which is to be
+        sandboxed, has its box: a worktree that is gone is checked out again
+        first, off the main loop, and the box made after it. One that has none
+        is closed. Nothing was typed into it, and its record keeps its box."""
+        record = launch.resumed
+        if record is None or self._core.sessions.get(record.pty_id) is not record:
+            return False
+        if record.session.launch_pending:
+            return True
+        if not record.session.sandboxed:
+            launch.refusal = NOT_RESUMED, {}
+            self._core._session_starter().end(record)
+        return False
 
     # -- the launches ----------------------------------------------------------------------
 
@@ -364,9 +403,19 @@ class Launcher:
         self._forget_old()
         for launch_id, launch in self._launches.items():
             same = (launch.device, launch.group, launch.fields) == (device, key, fields)
-            if same and "once" in fields and launch.failed is None:
+            if same and "once" in fields and self._failed(launch) is None:
                 return launch_id
         return ""
+
+    def _failed(self, launch: Launch) -> Notice | None:
+        """`Launch.failed`, and a session that is gone: a new one with no id to
+        its name, or one that was resumed."""
+        record = launch.record
+        if launch.failed is not None or record is None or self._core.sessions.get(record.pty_id) is record:
+            return launch.failed
+        if launch.spawn is None:
+            return IS_OVER, {}
+        return None if record.session.session_id else (ENDED, {})
 
     def page(self, launch_id: str, device: str, links: LinkCache) -> dict | None:
         """What a launch has come to, as `webpages.render_launch` takes it; None
@@ -376,20 +425,18 @@ class Launcher:
         if launch is None or launch.device != device:
             return None
         session_id, record = launch.session, launch.record
-        state, text, link = "queued", launch.failed, ""
+        state, text, link = "queued", self._failed(launch), ""
         if text is None and launch.spawn is not None and record is not None:
             session_id, state = record.session.session_id or "", "starting"
-            if not session_id:
-                if launch.spawn.kept:
-                    text = NOT_TYPED, {}
-                elif self._core.sessions.get(record.pty_id) is not record:
-                    text = ENDED, {}
         if session_id and text is None:
-            state = "running"
-            if session_id in self._core.feed.running():
+            runs = session_id in self._core.feed.running()
+            # A new session's id is its CLI's word; a resumed one had it before.
+            state = "running" if runs or launch.spawn is not None else "starting"
+            if runs:
                 link = links.link(self._transcript(launch, session_id))
         if launch.began is None and state != "queued":
             launch.began = self._clock()
+        kept = launch.spawn.kept if launch.spawn is not None else None
         return {
             "group": {"kind": launch.group[0], "name": launch.group[1]},
             "resumed": launch.spawn is None,
@@ -397,10 +444,8 @@ class Launcher:
             "text": text,
             "link": link,
             "slow": launch.began is not None and self._clock() - launch.began >= SLOW_S,
-            # The session goes on without one where none can be made, and says so
-            # in its terminal (`Session._sandbox_options`).
-            "unboxed": launch.sandboxed and record is not None and not record.session.sandboxed,
-            "kept": launch.spawn is not None and launch.spawn.kept,
+            "kept": kept,
+            "prompt": launch.fields.get("prompt", "") if kept is False else "",
             "session": session_id if self._listed(session_id) else "",
         }
 
@@ -426,14 +471,20 @@ class Launcher:
     def add_project(self, fields: dict[str, str]) -> tuple[str, Notice | None]:
         """Put the folder of the posted form in the list: the project's name, or
         "" and why not."""
-        path, wrong = project_path(fields.get("path", ""))
+        trees = own_trees(self._core.app_id)
+        path, wrong = project_path(fields.get("path", ""), trees)
         if wrong is not None:
             return "", wrong
+        # The folder the form of a new session asks about, which for one in a
+        # Claude-managed worktree is the repository.
+        root = trust.trust_root(path)
+        if "trust" in fields and _touches(os.path.realpath(root), trees):
+            return "", (NOT_A_PROJECT, {})
         name = project_name_for_cwd(path)
         if self._core.state.is_project_archived(name):
             return "", (ARCHIVED, {})
         self._core.store.add_project(path)
-        if "trust" in fields and not trust.trust_dir(path):
+        if "trust" in fields and not trust.trust_dir(root):
             log.warning("web interface: a folder's trust could not be written down")
         return name, None
 
@@ -442,10 +493,10 @@ def _catalog() -> list[claudemodels.ClaudeModel]:
     return claudemodels.cached_models() or list(claudemodels.FALLBACK_MODELS)
 
 
-def _effort_facts(cwd: str, model: str | None) -> dict:
+def _effort_facts(cwd: str, model: str | None, settings: list[dict]) -> dict:
     """The levels *model* takes (None: every one, as far as is known) and the
     one the CLI runs it at with nothing picked, "" where nothing says."""
-    level = claudemodels.cli_default_effort(cwd or None, model)
+    level = claudemodels.cli_default_effort(cwd or None, model, settings)
     return {
         "efforts": claudemodels.model_efforts(model or ""),
         "own_effort": level if level in claudemodels.EFFORT_LEVELS else "",
@@ -486,9 +537,33 @@ def _wrong_model(cwd: str, model: str, effort: str) -> Notice | None:
     return NOT_ITS_EFFORT, {"model": claudemodels.model_label(runs, catalog), "level": effort}
 
 
-def project_path(text: str) -> tuple[str, Notice | None]:
+def own_trees(app_id: str) -> frozenset[str]:
+    """The folders the CLI and Collins keep their own files in, wherever this
+    service was told they are, all their links followed."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    trees = (
+        os.path.expanduser("~/.claude"),
+        claudemodels.cli_config_dir(),
+        providers.get_provider("claude").projects_dir,
+        *sandboxplan.protected_paths(app_id),  # the config, state and cache, the web's, the boxes
+        os.path.join(data, "collins"),
+        os.path.dirname(mcptools.runtime_dir(app_id)),
+        chats.CHATS_DIR,
+        uploads.root(),
+        ptyserver.default_state_dir(),
+    )
+    return frozenset(os.path.realpath(tree) for tree in trees)
+
+
+def _touches(path: str, trees: Iterable[str]) -> bool:
+    """Whether *path* is one of *trees*, in one, or above one: a folder that is
+    trusted is trusted with everything below it."""
+    return any(sandboxplan.within(tree, path) or sandboxplan.within(path, tree) for tree in trees)
+
+
+def project_path(text: str, trees: Iterable[str]) -> tuple[str, Notice | None]:
     """The folder that *text*, typed on a phone, names, all its links followed,
-    or why it can be no project (§3.9)."""
+    or why it can be no project (§3.9). *trees* is `own_trees`."""
     asked = files.expand_home(text.strip())
     if not os.path.isabs(asked):
         return "", (NOT_ABSOLUTE, {})
@@ -500,8 +575,6 @@ def project_path(text: str) -> tuple[str, Notice | None]:
         return "", (NO_DIRECTORY, {})
     if not readable:
         return "", (NO_DIRECTORY, {})
-    home = os.path.realpath(os.path.expanduser("~"))
-    agents = os.path.realpath(os.path.join(home, ".claude"))
-    if path in ("/", home, agents) or path.startswith(agents + os.sep):
+    if _touches(path, trees):
         return "", (NOT_A_PROJECT, {})
     return path, None

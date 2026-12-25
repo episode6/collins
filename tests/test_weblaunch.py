@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from test_startsession import Clock, FakeSession
 
-from collins import chats, claudemodels, newchat, sandboxplan, trust
+from collins import chats, claudemodels, newchat, sandboxplan, sessions, trust, webpages
 from collins.api.protocol import ALREADY_RUNNING_MSGID
 from collins.models import CHATS_GROUP
 from collins.providers import ClaudeProvider
@@ -46,19 +46,27 @@ class LaunchCore:
         self.feed = StoreFeed(self.store, self.state, lambda: self.ids)
         self.sessions: dict[int, SimpleNamespace] = {}
         self.asked: list[dict] = []
+        self.closed: list[FakeSession] = []
         self.refusal: dict | None = None
         self.cli = "/bin/claude"
         self.boxes = True  # one can be made
+        self.app_id = "com.example.App"
+        self.pending = False  # a resume's worktree is being put back
         self.clock = Clock()
         self.starter = SessionStarter(self, self.clock.timeout_add, self.clock.source_remove)
 
     def ask(self, message):
+        if message["t"] == "close":
+            assert message["mode"] == "kill"
+            self.closed.append(self.sessions.pop(message["pty"]).session)
+            return {"ok": True}
         assert message["t"] == "spawn"
         self.asked.append(message)
         if self.refusal is not None:
             return {"ok": False, **self.refusal}
         session = FakeSession(message["cwd"])
         session.transcript_path = None
+        session.launch_pending = self.pending
         session.sandboxed = bool(message.get("sandbox")) and self.boxes
         session.provider = SimpleNamespace(transcript_for_id=lambda _cwd, _id: None)
         pty = 100 + len(self.asked)
@@ -100,8 +108,8 @@ def rig(app_state, tmp_path, monkeypatch):
     monkeypatch.setattr(sandboxplan, "probe_reason", lambda: "")
     monkeypatch.setattr(claudemodels, "cached_models", lambda: MODELS)
     monkeypatch.setattr(claudemodels, "refresh_is_due", lambda: False)
-    monkeypatch.setattr(claudemodels, "cli_default_model", lambda cwd=None: "claude-opus-9")
-    monkeypatch.setattr(claudemodels, "cli_default_effort", lambda cwd=None, model=None: "high")
+    monkeypatch.setattr(claudemodels, "cli_default_model", lambda cwd=None, settings=None: "claude-opus-9")
+    monkeypatch.setattr(claudemodels, "cli_default_effort", lambda *_args: "high")
     core = LaunchCore(app_state)
     core.store.add_project(str(work))
     now = SimpleNamespace(s=1000.0)
@@ -153,11 +161,13 @@ def test_a_box_is_there_only_where_it_means_something(rig, monkeypatch):
 def test_the_defaults_are_read_where_the_session_will_run(rig, monkeypatch):
     """The CLI's own default model and effort come from `claudemodels`, as the
     window's pickers have them, for the project's folder and each model."""
-    monkeypatch.setattr(claudemodels, "cli_default_model", lambda cwd=None: f"model-of {cwd}")
+    monkeypatch.setattr(claudemodels, "cli_default_model", lambda cwd=None, settings=None: f"model-of {cwd}")
     levels = {None: "nothing", "claude-opus-9": "max", "claude-opus-8": "bogus"}
     monkeypatch.setattr(
         claudemodels, "cli_default_effort",
-        lambda cwd=None, model=None: levels.get(model, "low") if cwd == str(rig.work) else "",
+        lambda cwd=None, model=None, settings=None: (
+            levels.get(model, "low") if cwd == str(rig.work) else ""
+        ),
     )  # fmt: skip
     form = rig.launcher.form(ALPHA)
     own = f"model-of {rig.work}"
@@ -173,6 +183,34 @@ def test_the_defaults_are_read_where_the_session_will_run(rig, monkeypatch):
     }  # fmt: skip
     chat = rig.launcher.form(CHATS_GROUP)
     assert chat["own_model"]["label"] == claudemodels.model_label(f"model-of {chats.CHATS_DIR}", MODELS)
+
+
+def test_the_settings_are_read_once_and_say_what_the_window_reads(rig, monkeypatch, tmp_path):
+    """Whatever files there are, and one reading of them for every model."""
+    monkeypatch.undo()
+    monkeypatch.setattr(claudemodels, "cached_models", lambda: MODELS)
+    monkeypatch.setattr(claudemodels, "refresh_is_due", lambda: False)
+    monkeypatch.setattr(claudemodels, "_MANAGED_SETTINGS", tmp_path / "managed.json")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    for pinned in ("ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL"):
+        monkeypatch.delenv(pinned, raising=False)
+    (tmp_path / "settings.json").write_text(json.dumps({
+        "model": "claude-opus-8", "effortLevel": "high",
+        "modelSettings": {"claude-opus-9": {"effortLevel": "max"}, "claude-opus-8": {"effortLevel": "low"}},
+    }))  # fmt: skip
+    (rig.work / ".claude").mkdir()
+    (rig.work / ".claude" / "settings.json").write_text(json.dumps({"env": {"ANTHROPIC_MODEL": "x"}}))
+    read, seen = claudemodels.cli_settings, []
+    monkeypatch.setattr(claudemodels, "cli_settings", lambda cwd=None: seen.append(cwd) or read(cwd))
+    form = rig.launcher.form(ALPHA)
+    assert seen == [str(rig.work)]
+    own, cwd = claudemodels.cli_default_model(str(rig.work)), str(rig.work)
+    assert form["own_model"]["label"] == claudemodels.model_label(own, MODELS) == "Claude Opus 8"
+    assert form["own_model"]["own_effort"] == claudemodels.cli_default_effort(cwd, own) == "low"
+    listed = [model for family in form["families"] for model in family["models"]]
+    assert {model["id"]: model["own_effort"] for model in listed} == {
+        model.id: claudemodels.cli_default_effort(cwd, model.id) for model in MODELS
+    } == {"claude-opus-9": "max", "claude-opus-8": "low", "claude-haiku-9": "high"}
 
 
 def test_a_stale_catalog_is_asked_for_on_the_worker_now_and_then(rig, monkeypatch):
@@ -428,6 +466,90 @@ def test_a_service_that_stops_leaves_drafts(rig):
     assert rig.page(launch)["kept"] and rig.page(queued)["kept"]
 
 
+def test_a_draft_that_cannot_be_written_is_on_the_page(rig, monkeypatch):
+    def full(*_args):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(rig.core.state, "set_new_chat_draft", full)
+    words = "my <words>\r\n"
+    launch = started(rig, words)
+    assert (rig.page(launch)["kept"], rig.page(launch)["prompt"]) == (None, "")
+    rig.core.sessions.clear()
+    rig.wait(2000)
+    page = rig.page(launch)
+    assert (page["state"], page["kept"], page["prompt"]) == ("failed", False, words)
+    html = webpages.render_launch({**page, "remote_control": "on"}, "en")
+    assert " readonly>\nmy &lt;words&gt;" in html and "could not be saved as a draft" in html
+    # And none of its texts speaks of a draft that is not there.
+    rig.core.boxes = False
+    text, _args = rig.page(started(rig, "in a box", sandboxed="1"))["text"]
+    assert "sandbox" in text and "draft" not in text
+
+
+@pytest.mark.parametrize("answer", [startsession.NOT_SENT, startsession.STOPPED])
+def test_a_person_is_not_told_what_an_agent_is(rig, answer):
+    launch = started(rig)
+    rig.launcher._launches[launch].answered = False, answer
+    assert rig.page(launch)["text"] == (weblaunch.NOT_TYPED, {})
+
+
+# -- a sandbox that was asked for, or nothing ----------------------------------------------------------
+
+
+def no_box(rig, launch):
+    [closed] = rig.core.closed
+    assert closed.typed == [] and rig.core.sessions == {}
+    draft = kept(rig, launch)
+    assert draft["sandbox"] is True
+    assert rig.page(launch)["text"] == (startsession.NO_SANDBOX, {})
+    return draft
+
+
+def test_no_box_no_session(rig):
+    rig.core.boxes = False
+    launch = started(rig, sandboxed="1")
+    no_box(rig, launch)
+    # The next one in the folder is not held up, and one that asks for none runs.
+    started(rig, "and then")
+    rig.core.last().box = True
+    rig.wait(2000)
+    assert rig.core.last().typed == ["and then"]
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_box_that_is_lost_when_the_worktree_is_refused(rig, late):
+    """The second launch settles the sandbox again, answered or not."""
+    form = {"prompt": "my words", "once": "ab", "boxes": "sandboxed", "sandboxed": "1"}
+    launch, _form = rig.launcher.start(ALPHA, "phone", form)
+    rig.wait(DEADLINE_MS + 1000 if late else 1000)
+    assert rig.core.closed == [] and rig.page(launch)["state"] == "starting"
+    session = rig.core.last()
+    session.sandboxed = False
+    session.box = True
+    rig.wait(2000)
+    no_box(rig, launch)
+    # It came to nothing: the same form is a new attempt.
+    assert rig.launcher.start(ALPHA, "phone", form)[0] != launch
+
+
+def test_an_agents_start_without_its_box_goes_on(rig):
+    """The rule is for the phone, which does not see the terminal's warning."""
+    rig.core.boxes = False
+    rig.core.state.set_project_sandbox("alpha", True)
+    parent = SimpleNamespace(
+        provider=ClaudeProvider(), sandboxed=False,
+        current_agent_cwd=lambda: str(rig.work), current_permission_mode=lambda: None,
+        current_model=lambda: "", current_effort=lambda: "",
+    )  # fmt: skip
+    rig.core.show_pty = lambda *_args: None
+    rig.core.starter.start(parent, {"prompt": "an agent's"})
+    session = rig.core.last()
+    assert rig.core.asked[0]["sandbox"] is True and not session.sandboxed
+    session.box = True
+    rig.wait(2000)
+    assert session.typed == ["an agent's"] and rig.core.closed == [] and rig.core.drafts() == []
+
+
 # -- a launch's page ----------------------------------------------------------------------------------
 
 
@@ -456,19 +578,6 @@ def test_the_states_of_a_launch(rig, tmp_path):
     assert rig.page(launch)["session"] == "one"
 
 
-def test_a_box_that_could_not_be_made_is_said(rig):
-    """The service then starts the session without one, and says so where only
-    a window sees it."""
-    assert not rig.page(started(rig, sandboxed="1"))["unboxed"]
-    rig.core.sessions.clear()
-    rig.wait(2000)
-    rig.core.boxes = False
-    assert not rig.page(started(rig, "none asked for"))["unboxed"]
-    rig.core.sessions.clear()
-    rig.wait(2000)
-    assert rig.page(started(rig, "one asked for", sandboxed="1"))["unboxed"]
-
-
 def test_a_minute_is_counted_from_the_start_and_not_from_the_queue(rig):
     started(rig)
     second = started(rig, "and then")
@@ -486,7 +595,7 @@ def test_a_session_that_ended_with_its_prompt_typed_says_so(rig):
     rig.wait(DEADLINE_MS + 2000)
     rig.core.sessions.clear()
     page = rig.page(launch)
-    assert (page["state"], page["kept"]) == ("failed", False)
+    assert (page["state"], page["kept"], page["prompt"]) == ("failed", None, "")
 
 
 def test_a_launch_is_the_devices_that_made_it_for_half_an_hour(rig):
@@ -528,6 +637,31 @@ def test_one_that_failed_is_tried_again(rig):
     rig.core.refusal = None
     second, _form = rig.launcher.start(ALPHA, "phone", form)
     assert second != first and rig.page(second)["state"] == "starting"
+
+
+def test_one_that_has_its_prompt_is_not_tried_again(rig, monkeypatch):
+    """An error of ours after the typing, which nothing of the session failed."""
+    form = {"prompt": "my words", "once": "ab"}
+    first = rig.launcher.start(ALPHA, "phone", form)
+    session = rig.core.last()
+    session.box = True
+    rig.wait(2000)
+    assert session.typed == ["my words"]
+    monkeypatch.setattr(startsession._Spawn, "_poll", lambda _self: 1 / 0)
+    rig.wait(2000)
+    assert rig.launcher._launches[first[0]].answered == (False, startsession.SENT_NO_ID)
+    assert rig.page(first[0])["state"] == "starting"
+    assert rig.launcher.start(ALPHA, "phone", form) == first and len(rig.core.asked) == 1
+
+
+def test_one_that_ended_at_once_is_tried_again(rig):
+    form = {"prompt": "my words", "once": "ab"}
+    first, _form = rig.launcher.start(ALPHA, "phone", form)
+    rig.core.last().box = True
+    rig.wait(2000)
+    rig.core.sessions.clear()
+    assert rig.page(first)["text"] == (weblaunch.ENDED, {})
+    assert rig.launcher.start(ALPHA, "phone", form)[0] != first
 
 
 def test_a_chat_that_is_sent_twice_has_one_folder(rig):
@@ -599,7 +733,7 @@ def test_a_plain_resume(rig, old):
         }
     ]  # fmt: skip
     page = rig.page(launch)
-    assert (page["state"], page["session"], page["group"]["name"]) == ("running", "old", "alpha")
+    assert (page["state"], page["session"], page["group"]["name"]) == ("starting", "old", "alpha")
     assert page["resumed"]
     old.resume_dir = "/elsewhere"
     rig.launcher.resume("old", "phone")
@@ -614,8 +748,48 @@ def test_a_sandboxed_session_comes_back_into_its_box(rig, old, bypass):
     [spawn] = rig.core.asked
     assert (spawn["sandbox"], spawn["sandbox_box"]) == (True, "ab" * 16)
     assert spawn["permission_mode"] == ("bypassPermissions" if bypass else "")
-    rig.core.boxes = False
-    assert rig.page(rig.launcher.resume("old", "phone"))["unboxed"]
+    assert rig.core.closed == []
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_a_resume_that_gets_no_box_does_not_run(rig, old, pending):
+    """At once, or once a worktree that was gone is there again: the box is made
+    after it."""
+    box = "ab" * 16
+    rig.core.state.set_sandboxed("old", True, box)
+    rig.core.boxes, rig.core.pending = False, pending
+    launch = rig.launcher.resume("old", "phone")
+    if pending:
+        session = rig.core.last()
+        session.sandboxed = True  # what was asked for
+        rig.wait(3000)
+        assert rig.page(launch)["state"] == "starting" and rig.core.closed == []
+        session.launch_pending = session.sandboxed = False
+        rig.wait(1000)
+    assert len(rig.core.closed) == 1 and rig.core.sessions == {}
+    page = rig.page(launch)
+    assert (page["state"], page["text"], page["session"]) == ("failed", (weblaunch.NOT_RESUMED, {}), "old")
+    assert rig.core.state.is_sandboxed("old") and rig.core.state.sandbox_box("old") == box
+    assert not rig.core.clock.sources
+
+
+def test_a_resume_is_looked_at(rig, old):
+    launch = rig.launcher.resume("old", "phone")
+    rig.now.s += weblaunch.SLOW_S
+    assert rig.page(launch)["state"] == "starting"
+    rig.now.s += weblaunch.SLOW_S
+    page = rig.page(launch)
+    assert (page["state"], page["slow"]) == ("starting", True)
+    assert "draft" not in webpages.render_launch({**page, "remote_control": "on"}, "en")
+    record = {"type": "bridge-session", "bridgeSessionId": "cse_0123456789ab"}
+    old.jsonl_path.write_text(json.dumps(record) + "\n")
+    assert rig.page(launch)["state"] == "starting"
+    rig.core.ids.add("old")
+    assert rig.page(launch)["state"] == "link"
+    rig.core.ids.clear()
+    rig.core.sessions.clear()
+    page = rig.page(launch)
+    assert (page["state"], page["text"], page["session"]) == ("failed", (weblaunch.IS_OVER, {}), "old")
 
 
 def test_a_resume_that_is_refused(rig, old):
@@ -635,13 +809,19 @@ def home(tmp_path, monkeypatch):
     (home / ".claude" / "projects").mkdir(parents=True)
     (home / "dev" / "thing").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    for name in list(os.environ):
+        if name.startswith(("XDG_", "COLLINS_", "CLAUDE_")):
+            monkeypatch.delenv(name)
+    monkeypatch.setattr(sessions, "CLAUDE_PROJECTS_DIR", home / ".claude" / "projects")
+    monkeypatch.setattr(chats, "CHATS_DIR", home / ".local" / "share" / "collins" / "chats")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     return home
 
 
 def test_a_folder_is_a_project_by_its_real_path(rig, home):
     (home / "link").symlink_to("dev/thing")
     for typed in ("~/dev/thing", f" {home}/dev/thing/ ", f"{home}/dev/../dev//thing", "~/link"):
-        assert weblaunch.project_path(typed) == (str(home / "dev" / "thing"), None)
+        assert weblaunch.project_path(typed, ()) == (str(home / "dev" / "thing"), None)
     assert rig.launcher.add_project({"path": "~/link"}) == ("thing", None)
     assert rig.core.state.get_virtual_projects()["thing"] == str(home / "dev" / "thing")
     assert str(home / "dev" / "thing") not in rig.trusted
@@ -649,7 +829,16 @@ def test_a_folder_is_a_project_by_its_real_path(rig, home):
     assert str(home / "dev" / "thing") in rig.trusted
 
 
-def test_what_is_no_project(rig, home, tmp_path):
+def refused(rig, wrong):
+    before, trusted = rig.core.state.get_virtual_projects(), set(rig.trusted)
+    for said, paths in wrong.items():
+        for path in paths:
+            name, notice = rig.launcher.add_project({"path": str(path), "trust": "1"})
+            assert (name, notice and notice[0]) == ("", said), path
+    assert rig.core.state.get_virtual_projects() == before and rig.trusted == trusted
+
+
+def test_what_is_no_project(rig, home):
     (home / "file").write_text("")
     for name, target in (("up", "/"), ("me", home), ("agent", home / ".claude" / "projects"), ("no", "gone")):
         (home / name).symlink_to(target)
@@ -661,18 +850,68 @@ def test_what_is_no_project(rig, home, tmp_path):
         weblaunch.NO_DIRECTORY: ["~/gone", "~/file", "~/no", "/a\0b", "/" + "x" * 5000],
         weblaunch.NOT_A_PROJECT: [
             "/", "//", "/..", "~", "~/", "~/dev/..", "~/.claude", "~/.claude/projects",
-            "~/up", "~/me", "~/agent",
+            "~/up", "~/me", "~/agent", home.parent,
         ],
     }  # fmt: skip
     if os.geteuid():
         wrong[weblaunch.NO_DIRECTORY].append("~/closed")
-    before = rig.core.state.get_virtual_projects()
-    for said, paths in wrong.items():
-        for path in paths:
-            name, notice = rig.launcher.add_project({"path": path, "trust": "1"})
-            assert (name, notice and notice[0]) == ("", said), path
+    refused(rig, wrong)
     closed.chmod(0o700)
-    assert rig.core.state.get_virtual_projects() == before and rig.trusted == {str(rig.work)}
+
+
+def test_what_holds_our_own_files_is_no_project_nor_is_what_holds_that(rig, home, tmp_path):
+    """A trust is every folder's below it: of a box's home, say, or of the key's."""
+    share = home / ".local" / "share" / "collins"
+    run = tmp_path / "run" / "collins"
+    trees = [
+        home / ".config" / "collins", share, home / ".cache" / "collins",
+        home / ".local" / "state" / "collins", run,
+    ]  # fmt: skip
+    inside = [
+        share / "sandbox" / ("ab" * 16) / "home", share / "chats" / "chat-x",
+        share / rig.core.app_id / "web", run / rig.core.app_id / "sandbox",
+    ]  # fmt: skip
+    for tree in (*trees, *inside):
+        tree.mkdir(parents=True, exist_ok=True)
+    (home / "into").symlink_to(inside[0])
+    above = [home / ".config", home / ".local", home / ".local" / "share", home / ".cache", tmp_path / "run"]
+    refused(rig, {weblaunch.NOT_A_PROJECT: [*trees, *inside, *above, home / "into"]})
+    for beside in (home / ".config" / "other", home / ".config" / "collins-notes", share.parent / "other"):
+        beside.mkdir()
+        assert rig.launcher.add_project({"path": str(beside)}) == (beside.name, None)
+
+
+@pytest.mark.parametrize(
+    "variable", ["COLLINS_SANDBOX_ROOT", "COLLINS_WEB_DIR", "COLLINS_UPLOADS_DIR", "COLLINS_PTY_STATE_DIR",
+                 "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]
+)  # fmt: skip
+def test_our_files_are_where_this_service_has_them(rig, home, tmp_path, monkeypatch, variable):
+    moved = tmp_path / "moved" / "there"
+    ours = moved / "collins" if variable.startswith("XDG_") else moved
+    ours.mkdir(parents=True)
+    assert rig.launcher.add_project({"path": str(moved)}) == ("there", None)
+    monkeypatch.setenv(variable, str(moved))
+    refused(rig, {weblaunch.NOT_A_PROJECT: [ours, moved, moved.parent]})
+
+
+def test_a_folder_in_a_worktree_trusts_its_repository(rig, home):
+    repository = home / "dev" / "thing"
+    inside = repository / ".claude" / "worktrees" / "one"
+    inside.mkdir(parents=True)
+    name, wrong = rig.launcher.add_project({"path": str(inside), "trust": "1"})
+    assert wrong is None and str(repository) in rig.trusted and str(inside) not in rig.trusted
+    assert "trust" not in rig.launcher.form(("proj", name))["boxes"]
+    # One that is ours all the same is not trusted by way of one in it that is not.
+    ours = home / "dev" / "web"
+    other = ours / ".claude" / "worktrees" / "one"
+    other.mkdir(parents=True)
+    (ours / "own").mkdir()
+    rig.launcher._core.app_id, mine = "x", weblaunch.own_trees
+    weblaunch_trees = lambda app_id: mine(app_id) | {str(ours / "own")}  # noqa: E731
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(weblaunch, "own_trees", weblaunch_trees)
+        refused(rig, {weblaunch.NOT_A_PROJECT: [other]})
+        assert rig.launcher.add_project({"path": str(other)})[1] is None  # not trusted, it may be added
 
 
 def test_an_archived_project_is_not_added_out_of_sight(rig, home):

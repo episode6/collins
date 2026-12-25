@@ -188,7 +188,8 @@ have written itself, into a file Collins owns), builds the plan, **scrubs
 the home** (`scrub_home`) and writes the plan.
 Returns None when no box can be built; the tab then launches unsandboxed
 and says so, dropping a bypass mode the box justified, and discards what
-the attempt left. **Every path under
+the attempt left (one started or resumed from a phone, where nobody sees the
+terminal say it, is ended instead: `collins-web-interface`). **Every path under
 a sandbox home is attacker-controlled** (it is `$HOME` inside):
 the two writes there go through `_replace_private` —
 `lstat` the destination and refuse anything but a regular file or

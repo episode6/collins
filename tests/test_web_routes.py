@@ -691,6 +691,18 @@ def test_a_session_is_started_and_looked_at(lists, tmp_path):
     assert ask(lists.front, launch, Cookie=pair(lists.front, "Tablet")).status == 404
 
 
+def test_the_longest_prompt_fits_in_any_script(lists, tmp_path):
+    lists.stage(("first", str(tmp_path)))
+    prompt = "\U00020000" * web.FIELD_MAX
+    body = urlencode({"csrf": csrf(lists.cookie), "prompt": prompt, "boxes": ""})
+    assert 384 * 1024 <= len(body) <= web.BODY_MAX
+    location(lists.post(webpages.group_path("proj", tmp_path.name) + "/new", prompt=prompt, boxes=""))
+    session = lists.core.last()
+    session.box = True
+    lists.core.clock.advance(2000)
+    assert session.typed == [prompt]
+
+
 def test_a_prompt_that_is_refused_is_on_the_page_that_says_so(lists, tmp_path):
     lists.stage(("first", str(tmp_path)))
     here = webpages.group_path("proj", tmp_path.name)
@@ -716,8 +728,9 @@ def test_a_chat_is_started(lists):
 def test_a_session_is_resumed(lists):
     one, two = lists.stage(("first", "/w/alpha"), ("second", "/w/alpha"))
     launch = location(lists.post(f"/s/{one}/resume"))
-    assert launch.startswith("/launch/") and "Waiting for Remote Control" in lists.get(launch).text
+    assert launch.startswith("/launch/") and "Starting…" in lists.get(launch).text
     lists.run(one)
+    assert "Waiting for Remote Control" in lists.get(launch).text
     assert location(lists.post(f"/s/{one}/resume")) == f"/s/{one}" and len(lists.core.asked) == 1
     lists.core.refusal = {"code": "refused", "msgid": "no {what}", "args": {"what": "pty"}}
     assert "no pty" in lists.get(location(lists.post(f"/s/{two}/resume"))).text

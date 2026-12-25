@@ -246,7 +246,7 @@ SWEEP_POLL_S = 3600
 
 
 # The requests the service makes of itself (`ServiceCore.ask`).
-ASKABLE = frozenset({"spawn", "sandbox.derive", "sandbox.drop"})
+ASKABLE = frozenset({"spawn", "close", "sandbox.derive", "sandbox.drop"})
 
 
 class Client(Protocol):
