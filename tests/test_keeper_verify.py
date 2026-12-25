@@ -224,6 +224,7 @@ def _resolver(directory: Path, held: set[str], since: float | None, minted: str 
     s._transcript_refresh_source = None
     s._poll_source = None
     s._updating = False
+    s._recreating = None
     s.tracked_prs = {}
     s.restored_prs = []
     s.set_transcript_path = lambda p: None
