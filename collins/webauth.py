@@ -301,22 +301,25 @@ class DeviceFile:
         missing, unreadable or no table is no devices, and phones pair again."""
         return {device_id: dict(row) for device_id, row in self._table().items()}
 
-    def write(self, device_id: str, row: dict | None) -> None:
-        """Keep a device's row, or with None forget the device: in memory
-        first, then the whole file, unless that would change nothing.
+    def write(self, device_id: str | None, row: dict | None) -> None:
+        """Keep a device's row, or with None forget the device, with no id
+        every one of them: in memory first, then the whole file, unless that
+        would change nothing.
 
         OSError when the file could not be written, with the change standing
         in memory: a revoked device is out for the service's life even on a
         full disk, and the next write that works takes it off the disk.
         ValueError, and nothing changed, for a row that is not whole."""
         devices = dict(self._table())
-        if row is None:
-            devices.pop(device_id, None)
-        else:
+        if row is not None:
             clean = clean_devices({device_id: row})
             if not clean:
                 raise ValueError("not a whole device row")
             devices.update(clean)
+        elif device_id is None:
+            devices.clear()
+        else:
+            devices.pop(device_id, None)
         if devices == self._devices and not self._behind:
             return
         self._devices = devices
@@ -421,13 +424,13 @@ class TooManyDevices(Exception):
 class DeviceBook:
     """The paired devices, over `DeviceFile.read` and `DeviceFile.write`:
     *read* returns the table, *write* puts one row in it or, with None, takes
-    it out. A token is returned once, by `pair`, and only its SHA-256 is ever
-    stored."""
+    it out, and with no id either takes out all. A token is returned once, by
+    `pair`, and only its SHA-256 is ever stored."""
 
     def __init__(
         self,
         read: Callable[[], Mapping[str, dict]],
-        write: Callable[[str, dict | None], None],
+        write: Callable[[str | None, dict | None], None],
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._read = read
@@ -497,6 +500,14 @@ class DeviceBook:
             return False
         self._write(device_id, None)
         return True
+
+    def revoke_all(self) -> int:
+        """Forget every device: how many there were. Written with none there
+        too, which a file that has everything makes nothing of: what an earlier
+        write left on disk goes."""
+        count = len(self._read())
+        self._write(None, None)
+        return count
 
 
 # -- pairing codes ---------------------------------------------------------------

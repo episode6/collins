@@ -124,7 +124,7 @@ FAMILIES = {
         "reach.offer", "reach", "reach.restart", "reach.open", "reach.result", "reach.credit",
         "reach.close",
     },
-    "web": {"web.status", "web.pair"},
+    "web": {"web.status", "web.pair", "web.revoke", "web.renew-cert"},
 }
 
 
@@ -290,6 +290,8 @@ def test_the_clients_list_and_the_servers_agree():
         "reach.close": "reach",
         "web.status": "web",
         "web.pair": "web",
+        "web.revoke": "web",
+        "web.renew-cert": "web",
     }
     assert p.TYPES["resolver.arm"].level == 1
 
@@ -521,10 +523,12 @@ PHASE_ONE_TYPES = [
     # The claude CLI is the service's to find and judge (the welcome gate,
     # Preferences' CLI row; the D50 record's item 7).
     "cli.check",
-    # The web interface (the `web` cap): how its listener is doing, and a code
-    # that lets a phone in.
+    # The web interface (the `web` cap): how its listener is doing, a code
+    # that lets a phone in, a phone put out, and another certificate.
     "web.status",
     "web.pair",
+    "web.revoke",
+    "web.renew-cert",
 ]
 
 
@@ -1086,6 +1090,8 @@ SAMPLES = {
     ("cli.check", p.REQUEST): {"path": "~/.local/bin/claude"},
     ("web.status", p.REQUEST): {},
     ("web.pair", p.REQUEST): {},
+    ("web.revoke", p.REQUEST): {"device": "0123456789abcdef"},
+    ("web.renew-cert", p.REQUEST): {},
 }
 
 REPLIES = {
@@ -1372,6 +1378,8 @@ REPLIES = {
         "qr": ["00000", "01010", "00100", "01010", "00000"],
         "paused": 0,
     },
+    "web.revoke": {"revoked": 1},
+    "web.renew-cert": {},
 }
 
 # The forms either peer sends: the two events of a reach stream that mean the

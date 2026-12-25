@@ -204,7 +204,7 @@ def make(tmp_path, monkeypatch):
         )
         (tmp_path / "web").mkdir(exist_ok=True)  # the certificate's own doing
         front.kept, front.listened, front.told = kept, listened, told
-        front._obtain = lambda asked: web.Certificate(
+        front._obtain = lambda asked, renew=False: web.Certificate(
             webcert.Result(
                 ok=True,
                 sha256="ab" * 32,
@@ -816,6 +816,39 @@ def test_a_save_that_is_not_taken_says_so_in_json(alpha, status, wrong):
         assert "40000 characters" in json.loads(msg.text)["error"]
 
 
+def test_a_save_that_was_not_taken_can_be_sent_again_with_its_number(alpha, monkeypatch):
+    """The page's script has kept none of it, so the same number says it again:
+    what a page last wrote is moved by a save that was carried out alone."""
+    base = json.loads(alpha.save(text="one", seq=1).text)
+    said = {"draft": base["draft"], "base": base["base"], "seq": 2}
+
+    def again(status):
+        assert msg.status == status
+        assert len(alpha.drafts()) == 1
+
+    msg = alpha.save(text="w" * 40_000, **said)
+    again(400)
+    with monkeypatch.context() as broken:
+        broken.setattr(webdrafts, "GROUP_DRAFTS_MAX", 1)
+        msg = alpha.save(text="new", page="cd", seq=1)  # another page's, which there is no room for
+        again(409)
+    msg = alpha.save(text="", page="cd", seq=1)
+    assert msg.status == 200 and "stale" not in json.loads(msg.text)
+    with monkeypatch.context() as broken:
+        broken.setattr(alpha.front.launcher.drafts, "may_save", lambda _device: False)
+        msg = alpha.save(text="two", **said)
+        again(429)
+    with monkeypatch.context() as broken:
+        broken.setattr(alpha.core.state, "save", lambda: 1 / 0)
+        msg = alpha.save(text="two", **said)
+        again(500)
+    msg = alpha.save(text="two", **said)
+    took = json.loads(msg.text)
+    assert msg.status == 200 and "stale" not in took
+    assert [record["text"] for record in alpha.drafts().values()] == ["two"]
+    assert json.loads(alpha.save(text="late", **said).text)["stale"] is True  # and that one counted
+
+
 def test_a_browser_that_is_paired_no_more_saves_nothing(alpha):
     alpha.front.devices.revoke(alpha.front.status()["devices"][0]["id"])
     msg = alpha.save(text="x")
@@ -1235,6 +1268,23 @@ def test_unpairing_that_cannot_be_saved_says_so_and_holds(make, tmp_path, monkey
     assert json.loads((tmp_path / "web" / webcert.DEVICES_FILE).read_text()) == {}
 
 
+def test_a_revoked_phone_is_out_at_its_next_request(make):
+    front = make()
+    mine, other = pair(front, "mine"), pair(front, "other")
+    assert ask(front, "/", Cookie=mine).status == 200
+    ids = {row["name"]: row["id"] for row in front.status()["devices"]}
+    assert front.revoke(ids["mine"]) == 1 and front.revoke(ids["mine"]) == 0 and front.revoke("nobody") == 0
+    for asked in (
+        ask(front, "/", Cookie=mine),
+        ask(front, "/logout", form={"csrf": csrf(mine)}, Cookie=mine, page="/"),
+    ):
+        assert (asked.status, asked.response.get_one("Location")) == (303, "/pair")
+    assert ask(front, "/", Cookie=other).status == 200
+    pair(front, "third")
+    assert front.revoke("all") == 2 and front.revoke("all") == 0 and front.status()["devices"] == []
+    assert ask(front, "/", Cookie=other).status == 303
+
+
 def test_the_devices_outlive_the_service(make):
     cookie = pair(make())
     assert ask(make(), "/", Cookie=cookie).status == 200
@@ -1443,18 +1493,126 @@ def test_another_address_is_another_listener_and_never_the_old_certificate(make)
 def test_no_certificate_is_no_listener_and_the_reason(make):
     front = make()
     failed = webcert.Result(ok=False, problem="openssl", detail="not there")
-    front._obtain = lambda asked: web.Certificate(failed)
+    front._obtain = lambda asked, renew=False: web.Certificate(failed)
     front.apply_settings()
     front._run.land()
     status = front.status()
     assert not status["listening"] and (status["problem"], status["detail"]) == ("openssl", "not there")
     # Off and on again looks for it at once, as the problem's sentence says.
-    front._obtain = lambda asked: web.Certificate(webcert.Result(ok=False, problem="cert", detail="now"))
+    failed = webcert.Result(ok=False, problem="cert", detail="now")
+    front._obtain = lambda asked, renew=False: web.Certificate(failed)
     for on in (False, True):
         front.kept["web_enabled"] = on
         front.apply_settings()
     front._run.land()
     assert front.status()["problem"] == "cert"
+
+
+def renewed(result, asked=None):
+    """What the worker comes back with, and what it was asked."""
+
+    def obtain(settings, renew=False):
+        if asked is not None:
+            asked.append(renew)
+        good = object() if result.ok else None
+        return web.Certificate(result, settings.bind, good, b"another" if result.ok else b"")
+
+    return obtain
+
+
+NEW = webcert.Result(
+    ok=True, made=True, sans=(f"IP:{BIND}",), not_after=2_100_000_000, made_at=1_800_000_000,
+    replaced="ab" * 32,
+)  # fmt: skip
+
+
+def test_a_renewal_swaps_the_certificate_under_the_listener(make):
+    front = make()
+    cookie, conn, asked = pair(front), _track(front, 40000), []
+    before = front.status()
+    front._obtain = renewed(NEW, asked)
+    assert front.renew_certificate() and front.renew_certificate()  # twice is one
+    assert front.status() == before and len(front._run.jobs) == 1
+    front._run.land()
+    after = front.status()
+    assert asked == [True] and front._run.jobs == []
+    assert after["cert_sha256"] == webcert.fingerprint(b"another") and after["cert_expires"] == NEW.not_after
+    assert after["cert_replaced"] == NEW.made_at and after["problem"] == ""
+    assert after["listening"] and front.listened == [(BIND, 7443)] and not conn.closed
+    assert after["devices"] == before["devices"] and ask(front, "/", Cookie=cookie).status == 200
+
+
+def test_a_renewal_that_fails_leaves_the_old_one_served(make):
+    front = make()
+    before = front.status()
+    front._obtain = renewed(webcert.Result(ok=False, problem="openssl", detail="not there"))
+    assert front.renew_certificate()
+    front._run.land()
+    after = front.status()
+    assert (after.pop("problem"), after.pop("detail")) == ("openssl", "not there")
+    assert after == {key: before[key] for key in after} and after["listening"] and ask(front).status == 200
+    assert front.renew_certificate() and front.status()["problem"] == ""  # until this one says
+    front._obtain = renewed(NEW)
+    front._run.land()
+    assert front.status()["problem"] == "" and front.status()["cert_replaced"]
+    # The daily look finds the certificate as it is: the failure still stands.
+    front._not_renewed = ("cert", "")
+    front._obtain = renewed(webcert.Result(ok=True))
+    front._ensure()
+    front._run.land()
+    assert front.status()["problem"] == "cert"
+    front.apply_settings()
+    assert front.status()["problem"] == ""
+
+
+def test_a_renewal_with_no_thread_to_be_had(make):
+    front = make()
+
+    def none(_work, _landed):
+        raise RuntimeError("can't start new thread")
+
+    front._run = none
+    assert front.renew_certificate()
+    status = front.status()
+    assert status["problem"] == "cert" and "new thread" in status["detail"] and status["listening"]
+    assert not front._ensuring and not front._renewing
+
+
+def test_a_renewal_waits_for_the_certificate_being_made(make):
+    front, asked = make(serve=False), []
+    front._obtain = renewed(NEW, asked)
+    front.start()
+    assert front.renew_certificate() and len(front._run.jobs) == 1
+    front._run.land()
+    assert len(front._run.jobs) == 1
+    front._run.land()
+    assert asked == [False, True] and front._run.jobs == [] and front.listened == [(BIND, 7443)]
+
+
+def test_nothing_to_renew_for(make):
+    front = make(serve=False)
+    assert not front.renew_certificate()  # not started
+    front.start()
+    front._run.land()
+    for key, value in (("web_enabled", False), ("web_bind", "8.8.8.8"), ("web_port", 80)):
+        was, front.kept[key] = front.kept[key], value
+        front.apply_settings()
+        assert not front.renew_certificate(), key
+        front.kept[key] = was
+    # Asked for, and switched off before it was made: not made at the next start.
+    front.apply_settings()
+    while front._run.jobs:
+        front._run.land()
+    asked = []
+    front._obtain = renewed(NEW, asked)
+    front._ensure()
+    assert front.renew_certificate()
+    for on in (False, True):
+        front.kept["web_enabled"] = on
+        front.apply_settings()
+    while front._run.jobs:
+        front._run.land()
+    assert asked == [False] or asked == [False, False]
 
 
 def test_the_worker_never_raises(tmp_path):
@@ -1664,6 +1822,55 @@ def test_a_pairing_and_a_pause_run_the_notify_command_with_nobody_there(
         core.shutdown()
 
 
+def test_a_client_revokes_and_renews(app_state, projects_dir, tmp_path, monkeypatch):
+    import inproc
+
+    from collins.api import protocol
+    from collins.api.protocol import RequestRefused
+    from collins.service.core import ServiceCore
+    from collins.store import SessionStore
+
+    monkeypatch.setenv("COLLINS_WEB_DIR", str(tmp_path / "web"))
+    state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    core.start_store(SessionStore(state))
+    client = inproc.LoopbackServer(core).connect(lambda *_a: None, lambda *_a: None)
+
+    def revoke(device):
+        return client.request({"t": "web.revoke", "device": device})["revoked"]
+
+    try:
+        core.web.webdir.mkdir()
+        one, two, three = (core.web.devices.pair(name, PHONE)[0] for name in ("a", "b", "c"))
+        assert revoke(one) == 1
+        with pytest.raises(RequestRefused) as refused:
+            revoke(one)
+        assert refused.value.error == "invalid"
+        with monkeypatch.context() as broken:
+            broken.setattr(core.web._device_file, "_save", lambda *_a: (_ for _ in ()).throw(OSError("full")))
+            with pytest.raises(RequestRefused) as refused:
+                revoke(two)
+            assert refused.value.error == "failed" and refused.value.details == {"error": "full"}
+            assert [row["id"] for row in client.request({"t": "web.status"})["devices"]] == [three]
+        saved = tmp_path / "web" / webcert.DEVICES_FILE
+        assert set(json.loads(saved.read_text())) == {two, three}
+        assert revoke("all") == 1 and json.loads(saved.read_text()) == {} and revoke("all") == 0
+        # Switched off, it has no address to make a certificate for.
+        with pytest.raises(RequestRefused) as refused:
+            client.request({"t": "web.renew-cert"})
+        assert refused.value.error == "refused"
+        assert refused.value.details == {"reason": protocol.WEB_NOT_LISTENING, "problem": ""}
+        monkeypatch.setattr(core.web, "renew_certificate", lambda: True)
+        assert client.request({"t": "web.renew-cert"}) == {}
+        # No session tool, and nothing the service asks itself for, reaches these.
+        from collins import mcptools
+        from collins.service.core import ASKABLE
+
+        assert not [name for name in (*ASKABLE, *mcptools.TOOLS) if str(name).startswith("web")]
+    finally:
+        core.shutdown()
+
+
 def test_a_core_with_no_state_has_none(tmp_path):
     import inproc
 
@@ -1675,9 +1882,10 @@ def test_a_core_with_no_state_has_none(tmp_path):
     try:
         core.start_web()
         core.stop_web()
-        for request in ("web.status", "web.pair"):
+        for request in ({"t": "web.status"}, {"t": "web.pair"}, {"t": "web.revoke", "device": "all"},
+                        {"t": "web.renew-cert"}):  # fmt: skip
             with pytest.raises(RequestRefused) as refused:
-                client.request({"t": request})
+                client.request(request)
             assert refused.value.error == "unknown"
     finally:
         core.shutdown()

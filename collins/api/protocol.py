@@ -868,7 +868,9 @@ WEB_FINGERPRINT_MAX = 95  # 32 pairs of hex digits and their colons
 WEB_DEVICES_MAX = 20
 WEB_QR_MAX = 177  # modules a side: the largest QR code there is
 WEB_CODE_MAX = 16
-WEB_NOT_LISTENING = "not-listening"  # why a `web.pair` is `refused`: its args' `reason`
+# Why a `web.pair` or a `web.renew-cert` is `refused`: its args' `reason`.
+WEB_NOT_LISTENING = "not-listening"
+WEB_EVERY_DEVICE = "all"  # what `web.revoke` takes in place of an id
 _WEB_DEVICE = Field(
     K_OBJ,
     fields={
@@ -3273,6 +3275,23 @@ _TABLE: tuple[MessageType, ...] = (
             }
         ),
     ),
+    MessageType(
+        "web.revoke",
+        "Unpair a phone, or every phone.",
+        family=CAP_WEB, level=3,
+        request=_request(
+            # The `id` of one of `web.status`'s `devices`, or `all`.
+            {"device": _req(_ID)},
+            # How many were unpaired.
+            reply={"revoked": _req(_COUNT)},
+        ),
+    ),
+    MessageType(
+        "web.renew-cert",
+        "Make another certificate for the same address, which every phone has to trust again.",
+        family=CAP_WEB, level=3,
+        request=_request(),
+    ),
 )
 
 TYPES: Mapping[str, MessageType] = {entry.name: entry for entry in _TABLE}
@@ -3594,6 +3613,8 @@ OPTIONAL_TYPES: Mapping[str, str] = {
     "reach.close": _REACH_OPTIONAL,
     "web.status": "Only for a client that shows or changes the web interface's settings.",
     "web.pair": "Only for a client that shows or changes the web interface's settings.",
+    "web.revoke": "Only for a client that shows or changes the web interface's settings.",
+    "web.renew-cert": "Only for a client that shows or changes the web interface's settings.",
 }
 
 # What a server must serve: `OPTIONAL_TYPES` above is the client's reading of
@@ -3867,7 +3888,8 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
     CAP_WEB: Conformance(
         "The web interface",
         "Pages the server itself offers a phone's browser on the local network. The settings whose names "
-        "start with `web_` configure it, and this family says how it is doing and lets a phone in.",
+        "start with `web_` configure it, and this family says how it is doing, lets a phone in and puts one "
+        "out.",
         (
             "The [service settings](#service-settings) `web_enabled`, `web_bind`, `web_port`, "
             "`web_allowed_sources` and `web_names`.",
@@ -3879,7 +3901,9 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "taken, or the address is not this machine's; the server tries again by itself).",
             "`web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the "
             "list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program "
-            "use any address, so no range lets anybody in and only addresses listed one by one do).",
+            "use any address, so no range lets anybody in and only addresses listed one by one do). "
+            "`openssl` or `cert` while it listens is a `web.renew-cert` that failed: the certificate it had "
+            "is still the one it serves.",
             "`web.pair`: a phone gets no page but the pairing one, and the certificate's, until its browser "
             "is paired with a code, and this request is the only way to one. With nothing listening it is "
             f"refused `refused`, `args.reason` `{WEB_NOT_LISTENING}` and `args.problem` what `web.status` "
@@ -3892,6 +3916,14 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "`web.pair`: `paused` is the seconds for which no code is taken, a right one included, because "
             "too many wrong ones were tried; 0 when pairing is open. A code can be had meanwhile, and its "
             "time runs.",
+            "`web.revoke`: from the reply on, the phone is refused like one that was never paired, whatever "
+            "page it has open. An id that is no device's is refused `invalid`; `all` with none paired "
+            "answers 0. Refused `failed`, the phone is out all the same, but the server could not save that "
+            "and may let it in again after a restart; a later `web.revoke` that is answered saves both.",
+            "`web.renew-cert`: answered at once. The new certificate is served when `web.status`'s "
+            "`cert_sha256` is another; phones warn until they trust it, and stay paired. With no address to "
+            f"make one for it is refused `refused`, `args.reason` `{WEB_NOT_LISTENING}` and `args.problem` "
+            "what `web.status` says: the pages are switched off, or its `problem` is `bind` or `port`.",
             "A phone being paired, and pairing being paused after too many wrong codes, each add a "
             "`notify` row of kind `web`, which names no session.",
         ),

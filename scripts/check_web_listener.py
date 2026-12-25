@@ -15,6 +15,8 @@ a phone does. On loopback, with this check's address on the list by itself:
   wrong codes pause it all, which is one more notification;
 - `collins-service --web-pair` prints the same whether or not a terminal reads
   it, and no code, token or cookie is in what the service logged;
+- `--web-devices` and `--web-unpair`: a phone is out at its next request; and a
+  renewed certificate, which the old one's anchor refuses and which unpairs nobody;
 - the projects, one project and one session of a staged store, by the paired
   phone: whatever is in a name or a title is text, and the address on the list is
   the one that answers;
@@ -612,10 +614,10 @@ def check_draft(service: Service, phone: web_client.Phone, get, send, until, her
     check("into a session", until(lambda: "claude.ai/code/" in get(launch)[1]), get(launch)[1])
 
 
-def web_pair(**extra: str) -> subprocess.CompletedProcess:
+def program(*args: str, **extra: str) -> subprocess.CompletedProcess:
     env = {name: value for name, value in os.environ.items() if name != "NO_COLOR"}
     return subprocess.run(
-        [sys.executable, "-m", "collins.service.main", "--web-pair"],
+        [sys.executable, "-m", "collins.service.main", *args],
         cwd=ROOT,
         env={**env, "COLLINS_LOG": "WARNING", **extra},
         capture_output=True,
@@ -626,7 +628,7 @@ def web_pair(**extra: str) -> subprocess.CompletedProcess:
 
 
 def check_command(service: Service) -> None:
-    done = web_pair()
+    done = program("--web-pair")
     match = re.search(r"pair\?code=(\S+)", done.stdout)
     check("--web-pair prints a code and its address", done.returncode == 0 and match, done.stderr)
     if not match:
@@ -635,9 +637,54 @@ def check_command(service: Service) -> None:
     check("with the fingerprint to compare", service.status()["cert_sha256"] in done.stdout)
     check("and the QR code of the address, its colours named",
           "\x1b[38;5;16;48;5;231m" in done.stdout and "█" in done.stdout)  # fmt: skip
-    plain = web_pair(NO_COLOR="1")
+    plain = program("--web-pair", NO_COLOR="1")
     SECRETS.append(re.search(r"pair\?code=(\S+)", plain.stdout)[1])
     check("without colours under NO_COLOR", "\x1b" not in plain.stdout and "dark terminal" in plain.stdout)
+
+
+def check_revoking(service: Service, phone: web_client.Phone) -> None:
+    """Two phones: one put out by the command, both through a renewal, and the
+    rest put out. None is left."""
+    other = Phone(phone.port)
+    for who, name in ((phone, "Mine"), (other, "It's \u202e\x1b[2J<b>")):
+        time.sleep(1)  # the rate
+        code = service.link.call({"t": "web.pair"})["code"]
+        SECRETS.append(code)
+        who.post("/pair", {"code": code, "name": name}, page=f"/pair?code={code}")
+        SECRETS.extend(value.partition(".")[2] for value in who.cookies.values())
+    ids = {device["name"]: device["id"] for device in service.status()["devices"]}
+    listed = program("--web-devices")
+    lines = listed.stdout.splitlines()
+    check("--web-devices lists both, and nothing a terminal acts on",
+          listed.returncode == 0 and len(lines) == 2 and all("from 127.0.0.1" in line for line in lines)
+          and f"{ids['Mine']}  'Mine'" in listed.stdout and "\"It's [2J<b>\"" in listed.stdout
+          and "\x1b" not in listed.stdout, listed)  # fmt: skip
+    done = program("--web-unpair", ids["Mine"])
+    check("--web-unpair puts one out", (done.returncode, done.stdout) == (0, "unpaired: 1\n"), done)
+    status, headers, _body = phone.get("/", page="/p/beta")
+    check("at its next request", (status, headers.get("Location")) == (303, "/pair"), status)
+    check("and not the other", other.get("/")[0] == 200)
+    done = program("--web-unpair", ids["Mine"])
+    check("one that is not there is said to be", done.returncode == 1 and "No such device" in done.stderr, done)
+
+    before = service.status()
+    service.link.call({"t": "web.renew-cert"})
+    after = service.wait(lambda s: s["cert_sha256"] != before["cert_sha256"])
+    check("a renewal serves another certificate, on the same address",
+          after["cert_sha256"] != before["cert_sha256"] and after["url"] == before["url"] and not after["problem"],
+          after)  # fmt: skip
+    check("and says that it changed", after.get("cert_replaced", 0) > 0, after)
+    refused = other.refused()
+    check("which a phone does not trust yet", refused.startswith("certificate"), refused)
+    again = Phone(phone.port)
+    again.cookies.update(other.cookies)
+    check("and once it does it is still paired", again.get("/")[0] == 200)
+    done = program("--web-unpair", "all")
+    check("--web-unpair all puts out the rest", (done.returncode, done.stdout) == (0, "unpaired: 1\n"), done)
+    check("and nobody is paired", again.get("/")[0] == 303 and program("--web-devices").stdout == "no phone is paired\n")
+    phone.cookies.clear()
+    phone.context = again.context  # this one trusts the new certificate too
+    time.sleep(1)  # the rate
 
 
 def check_lock(service: Service, phone: web_client.Phone) -> None:
@@ -656,7 +703,7 @@ def check_lock(service: Service, phone: web_client.Phone) -> None:
     check("which the person is told once", told == [line], told)
     paused = service.link.call({"t": "web.pair"})["paused"]
     check("and web.pair says for how long", 590 < paused <= 600, paused)
-    check("as --web-pair does", "pairing is paused for 10 more minutes" in web_pair().stdout)
+    check("as --web-pair does", "pairing is paused for 10 more minutes" in program("--web-pair").stdout)
     time.sleep(1)  # the rate
 
 
@@ -880,6 +927,7 @@ def main() -> int:
     check_lists(service, phone)
     check_starts(service, phone)
     check_command(service)
+    check_revoking(service, phone)
     check_lock(service, phone)
     check_plain_http(phone)
     check_garbage(phone)

@@ -16,6 +16,8 @@ stays down and the client that wanted the restart brings it back.
     collins-service --print-socket     # start if needed, print the path
     collins-service --check            # what a headless box needs (F9)
     collins-service --web-pair         # start if needed, let a phone's browser in
+    collins-service --web-devices      # the phones that are paired
+    collins-service --web-unpair ID    # one of them out again, or `all`
     collins-service --install-server-units    # the two systemd user units
     collins-service --uninstall-server-units  # and away again
 
@@ -79,7 +81,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from gi.repository import GLib
@@ -520,18 +522,35 @@ def web_verdict(path: str) -> str:
         link.shutdown()
 
 
-def web_pair(app_id: str, out=sys.stdout, err=sys.stderr, wait_s: float = WEB_WAIT_S) -> int:
-    """`--web-pair`: a code for one phone out of the running service (started
-    when there is none, as `--print-socket` does), with its address as a QR
-    code; 1 and the reason when the web interface is not listening."""
+def web_asked(app_id: str, option: str, ask: Callable[[api_client.SocketLink], int], err=sys.stderr) -> int:
+    """What the `--web-*` options share: *ask* with a link to the running
+    service (started when there is none, as `--print-socket` does), its exit
+    code this one's; 1 and the reason on *err* when the service has no web
+    interface, does not answer or refuses."""
     if print_socket(app_id, out=io.StringIO()) != 0:
         return 1
-    link = api_client.SocketLink(api_server.socket_path(app_id), device="collins-service --web-pair")
+    link = api_client.SocketLink(api_server.socket_path(app_id), device=f"collins-service {option}")
     try:
         link.connect(timeout=CHECK_ANSWER_S)
         if protocol.CAP_WEB not in link.families:
             print(f"collins-service: the running service has no web interface. {RESTART_IT}", file=err)
             return 1
+        return ask(link)
+    except api_client.ConnectionLost as lost:
+        print(f"collins-service: the service did not answer ({lost})", file=err)
+        return 1
+    except apilink.RequestRefused as refused:
+        print(f"collins-service: {refusal_text(refused)}", file=err)
+        return 1
+    finally:
+        link.shutdown()
+
+
+def web_pair(app_id: str, out=sys.stdout, err=sys.stderr, wait_s: float = WEB_WAIT_S) -> int:
+    """`--web-pair`: a code for one phone, with its address as a QR code; 1 and
+    the reason when the web interface is not listening."""
+
+    def ask(link: api_client.SocketLink) -> int:
         deadline = time.monotonic() + wait_s
         while True:
             status = link.call({"t": "web.status"})
@@ -543,16 +562,43 @@ def web_pair(app_id: str, out=sys.stdout, err=sys.stderr, wait_s: float = WEB_WA
             print(f"web interface: {webstatus.summary(status)}", file=err)
             return 1
         pair = link.call({"t": "web.pair"})
-    except api_client.ConnectionLost as lost:
-        print(f"collins-service: the service did not answer ({lost})", file=err)
-        return 1
-    except apilink.RequestRefused as refused:
-        print(f"collins-service: {refusal_text(refused)}", file=err)
-        return 1
-    finally:
-        link.shutdown()
-    print("\n".join(pairing_lines(status, pair, plain=bool(os.environ.get("NO_COLOR")))), file=out)
-    return 0
+        lines = pairing_lines(status, pair, plain=bool(os.environ.get("NO_COLOR")))
+        print("\n".join(lines), file=out)
+        return 0
+
+    return web_asked(app_id, "--web-pair", ask, err)
+
+
+def web_devices(app_id: str, out=sys.stdout, err=sys.stderr) -> int:
+    """`--web-devices`: a line for every paired phone, the web interface
+    switched on or not."""
+
+    def ask(link: api_client.SocketLink) -> int:
+        found = webstatus.devices(link.call({"t": "web.status"}))
+        for device in found:
+            # The phone chose the name: `repr` leaves nothing in it that a
+            # terminal would act on.
+            print(
+                f"{device['id']}  {device['name']!r}  paired {webstatus.when(device['created']) or '?'}  "
+                f"last seen {webstatus.when(device['last_seen']) or '?'}  from {device['source']}",
+                file=out,
+            )
+        if not found:
+            print("no phone is paired", file=out)
+        return 0
+
+    return web_asked(app_id, "--web-devices", ask, err)
+
+
+def web_unpair(app_id: str, device: str, out=sys.stdout, err=sys.stderr) -> int:
+    """`--web-unpair`: put one phone out by its id, or *device* `all` of them."""
+
+    def ask(link: api_client.SocketLink) -> int:
+        count = link.call({"t": "web.revoke", "device": device})["revoked"]
+        print(f"unpaired: {count}", file=out)
+        return 0
+
+    return web_asked(app_id, "--web-unpair", ask, err)
 
 
 # For a service older than this program: an upgrade leaves the old one running.
@@ -560,9 +606,9 @@ RESTART_IT = "It is probably an older version: restart the service and try again
 
 
 def refusal_text(refused: apilink.RequestRefused) -> str:
-    """Why the service that answered would give no code."""
+    """Why the service that answered did not do it."""
     if refused.error == protocol.ERROR_UNKNOWN:
-        return f"the running service cannot pair a phone. {RESTART_IT}"
+        return f"the running service cannot do that. {RESTART_IT}"
     if refused.details.get("reason") == protocol.WEB_NOT_LISTENING:
         return "the web interface has just stopped listening. `collins-service --check` says why."
     return f"the service refused: {english(refused.msgid, refused.details)}"
@@ -1050,6 +1096,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="start if needed, print a code (and its QR code) that pairs a phone with the web interface",
     )
+    parser.add_argument(
+        "--web-devices",
+        action="store_true",
+        help="start if needed, list the paired phones: id, name, when paired, last seen, from where",
+    )
+    parser.add_argument(
+        "--web-unpair",
+        metavar="ID",
+        help="start if needed, unpair the phone with this id (--web-devices lists them), or `all`",
+    )
     unit_options = parser.add_mutually_exclusive_group()
     unit_options.add_argument(
         "--install-server-units",
@@ -1122,6 +1178,10 @@ def main(argv: list[str] | None = None) -> int:
         # A locale with no block characters loses the QR code, not the rest.
         sys.stdout.reconfigure(errors="replace")
         return web_pair(args.app_id)
+    if args.web_devices:
+        return web_devices(args.app_id)
+    if args.web_unpair is not None:
+        return web_unpair(args.app_id, args.web_unpair)
     if args.print_socket:
         return print_socket(args.app_id)
     raise_descriptor_limit()

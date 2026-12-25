@@ -487,6 +487,21 @@ def test_the_script():
     assert fields and all(f'name="{name}"' in html + chat for name in fields), fields
 
 
+def test_an_overtaken_save_moves_neither_the_draft_nor_its_base():
+    """A `stale` answer is about a save that a later one has already passed: the
+    form keeps the draft and the base that one gave it, or gives it yet."""
+    script = webpages.NEW_SESSION_JS
+    _before, _start, kept = script.partition("const kept = (answer, last) => {\n")
+    stale, returned, after = kept.partition("      return;\n    }\n")
+    head, _open, body = stale.partition("    if (answer.stale) {\n")
+    assert returned and body and "return" not in head
+    code = re.sub(r"//.*", "", body).split()
+    assert " ".join(code) == 'if (last && !dirty()) say(answer.draft ? line.dataset.saved : "");'
+    # The only places that move either are after it.
+    moves = re.findall(r"field\.(?:draft|base)\.value\s*=[^=]", script)
+    assert len(moves) == 2 and after.count("field.draft.value = ") == after.count("field.base.value = ") == 1
+
+
 # -- a launch (§3.8) ----------------------------------------------------------------------------
 
 

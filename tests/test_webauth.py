@@ -578,6 +578,22 @@ def test_a_revoke_holds_when_it_cannot_be_written(path, monkeypatch):
     assert set(webauth.DeviceFile(path).read()) == {other_id}
 
 
+def test_revoking_them_all_is_one_write_and_holds_when_it_fails(path, monkeypatch):
+    devices = webauth.DeviceFile(path)
+    book = webauth.DeviceBook(devices.read, devices.write)
+    paired = [book.pair(name, PHONE) for name in ("Pixel", "Tablet")]
+    with monkeypatch.context() as broken:
+        broken.setattr(webauth.os, "replace", full_disk)
+        with pytest.raises(OSError):
+            book.revoke_all()
+    assert not any(book.check(cookie(*device), PORT) for device in paired) and devices.read() == {}
+    assert len(webauth.DeviceFile(path).read()) == 2
+    # Asked again, there is nobody left to revoke and it is written.
+    assert book.revoke_all() == 0 and webauth.DeviceFile(path).read() == {}
+    paired = [book.pair(name, PHONE) for name in ("Pixel", "Tablet")]
+    assert book.revoke_all() == 2 and webauth.DeviceFile(path).read() == {} and book.revoke_all() == 0
+
+
 def test_no_token_is_handed_out_for_a_device_not_on_disk(path, monkeypatch):
     devices = webauth.DeviceFile(path)
     book = webauth.DeviceBook(devices.read, devices.write)

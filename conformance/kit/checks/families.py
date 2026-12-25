@@ -665,6 +665,26 @@ def check_web_pair(run: Run, client: apiclient.Client, notes: list[str]) -> None
     notes.append(f"a code for {expires - asked:.0f} s, paused {paused}")
 
 
+def check_web_changes(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """The reference, under Family `web`: the two requests that change
+    something, as far as they are refused. Somebody's phones stay paired and
+    their certificate stays."""
+    run.need("web")
+    status = client.call("web.status")
+    if not status.ok:
+        raise CheckFailed(f"web.status: {status.describe()}")
+    reply = client.call("web.revoke", device="no-such-device")
+    if reply.ok or reply.error != "invalid":
+        raise CheckFailed(f"web.revoke of an id that is no device's: {reply.describe()}")
+    notes.append("web.revoke refused")
+    if status["enabled"]:
+        return
+    reply = client.call("web.renew-cert")
+    if reply.ok or reply.error != "refused" or reply.args.get("reason") != "not-listening":
+        raise CheckFailed(f"web.renew-cert with the pages switched off: {reply.describe()}")
+    notes.append("web.renew-cert refused")
+
+
 def run_families(run: Run) -> None:
     r = run.reporter
     r.group("families")
@@ -692,6 +712,7 @@ def run_families(run: Run) -> None:
         ("composer", "cut, draft.restore, send on the fake's box", check_composer),
         ("web", "web.status, and that its parts agree", check_web),
         ("web", "web.pair, refused with nothing listening", check_web_pair),
+        ("web", "web.revoke and web.renew-cert, refused", check_web_changes),
     )
     for family, name, check in checks:
         label = f"{family}: {name}"
