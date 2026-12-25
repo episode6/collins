@@ -454,8 +454,12 @@ Them* of a session whose `background` is set go through two jobs of
   the last look through `ServiceCore._entering_worktrees`). It counts only with no
   id yet, a CLI that has not left, its cwd in no worktree but the launch
   directory's, and for `WORKTREE_ENTER_S` (120 s) after the line was typed: one
-  standing at a trust question would refuse every stop for good. The window
-  shows it with *Close* alone. `SETTLING_MSGID` (`unsure: true`): the late hold
+  standing at a trust question would refuse every stop for good. **Two sessions
+  it misses, both accepted**: one whose CLI stood at a question (folder trust, a
+  login) for more than those two minutes and is answered while a stop runs, and
+  a `-w` typed just before a service restart (the typed time is not saved, so an
+  adopted session never counts). `agent.check` does not know of the refusal: it
+  still says `can_stop`. The window shows it with *Close* alone. `SETTLING_MSGID` (`unsure: true`): the late hold
   below.
 - **Three endings, three wordings** (`archiverules.not_stopped`): a refusal with
   a `path` is the worktree somebody works in; `unsure` in the args (`jobclient`

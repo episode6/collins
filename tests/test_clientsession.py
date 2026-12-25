@@ -20,6 +20,7 @@ from collins.clientsession import (
 from collins.providers import ClaudeProvider, EnteredPrompt, SessionOptions
 
 ID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+OTHER = "1f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
 
 
 class FakeClient:
@@ -81,6 +82,24 @@ def test_the_identity_is_seeded_from_the_tabs_arguments(mirror):
     assert session.session_id is None and session.cwd == "/home/u/project"
     assert session.options == SessionOptions(model="opus")
     assert session.current_model() == "opus"  # the options, until the transcript says
+
+
+def test_a_forks_tab_remembers_what_it_forked(mirror):
+    """The service's first word on a fork is that it is a new session: no
+    fork, no id, then one of its own."""
+    session, client = mirror
+    assert session.fork_origin is None  # a new session's
+
+    def opened(**kwargs):
+        return ClientSession(request=client.request, send=client.send, provider=ClaudeProvider(), **kwargs)
+
+    assert opened(session_id=ID).fork_origin is None  # a resume's
+    fork = opened(session_id=ID, fork=True)
+    assert fork.fork_origin == ID
+    fork.apply(event(fork=False, session=None))
+    assert (fork.fork, fork.session_id, fork.fork_origin) == (False, None, ID)
+    fork.apply(event(session=OTHER, fork_origin=OTHER))
+    assert (fork.session_id, fork.fork_origin) == (OTHER, ID)
 
 
 def test_every_field_lands_on_the_attribute_the_forwarder_reads(mirror):

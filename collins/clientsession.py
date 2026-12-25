@@ -150,6 +150,10 @@ class ClientSession:
         self.handle: str | None = None
         self.session_id = session_id
         self.fork = bool(fork)
+        # The session this tab was opened to fork, for the tab's life: no
+        # event says it, and `fork` and `session_id` stop saying it at the
+        # first one (`TerminalTab._inherited_pr`).
+        self.fork_origin: str | None = session_id if fork else None
         self.options = options
         # A --continue of the newest conversation in the cwd: the service
         # assembles the command (PR-3.0 item 1); the tab only asks for it.

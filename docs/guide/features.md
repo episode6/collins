@@ -441,7 +441,9 @@ Enter opens, Esc closes.
   is a session of its own from its first prompt on: its own ID and row, and
   archiving, trashing or restarting it does nothing to the one you forked, nor
   the other way round. Until that prompt it has no ID yet, as any new session,
-  and shows as a *New session* row when you switch away. (With a Claude Code that has no
+  and shows as a *New session* row when you switch away. Its pull requests
+  start as those of the session you forked, and their pages don't open by
+  themselves; one the fork opens does. (With a Claude Code that has no
   `--session-id`, Collins doesn't learn an unsandboxed fork's ID while it runs.)
   **Shift+Enter** inserts a newline in the
   agent's prompt, and **in-terminal search** (`Ctrl+Shift+G`) covers the
@@ -1757,7 +1759,10 @@ flipped the switch is refused if it calls it anyway.
       the CLI may hand it that very one: try again in a moment. A `claude` you
       type in another terminal is not held off. The other way round, an agent is
       not stopped while a session you just started with a worktree in that
-      repository is still on its way into it.
+      repository is still on its way into it. Two such sessions are missed: one
+      whose Claude Code stood at a question (folder trust, a login) for more than
+      two minutes and is answered while the agent is being stopped, and one
+      started just before the Collins service restarted.
     - When Collins can't tell whether the agent stopped, it may still be about to:
       the worktree stays held off until the CLI's list has the agent as over, two
       minutes at most, and the agent isn't asked to stop a second time meanwhile.

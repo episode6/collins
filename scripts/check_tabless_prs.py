@@ -24,7 +24,10 @@ A real App on a real `collins-service`, with two sessions of a stand-in
   a real reconnect) loses no PR, announces none again, owes no page for an old
   one, and the adopted session's next PR is saved and its page owed;
 - the pages of several PRs open one after another, in order, and a session
-  put away part-way through has the rest dropped.
+  put away part-way through has the rest dropped;
+- a fork starts with its origin's PRs on its footer and opens no page for
+  them, as they are announced or handed over as owed; one it picks up itself
+  opens its page and is not its origin's.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_prs.py
@@ -75,22 +78,33 @@ for minute, sid in enumerate((A, B)):
                              "timestamp": f"2026-12-01T10:0{minute}:00.000Z",
                              "message": {"role": "user", "content": f"session {minute}"}}) + "\n")
 
-# The stand-in shows the CLI's box and leaves on Ctrl+C; nothing here reaches
+# The stand-in shows the CLI's box and leaves on Ctrl+C; a fork copies its
+# origin's transcript under its own id at the first Return. Nothing here reaches
 # the real gh.
 _SHIM = r"""#!/usr/bin/env python3
 import os, sys, tty
 if sys.argv[1:2] == ["agents"]:
     print("[]")
     sys.exit(0)
-if "-p" in sys.argv or "--version" in sys.argv or "--help" in sys.argv:
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
     sys.exit(0)
+if "-p" in sys.argv or "--version" in sys.argv:
+    sys.exit(0)
+named = {flag: sys.argv[sys.argv.index(flag) + 1] for flag in ("--resume", "--session-id") if flag in sys.argv}
+owed = "--fork-session" in sys.argv
 tty.setraw(0)
 sys.stdout.write("\r\x1b[K\u276f\u00a0")
 sys.stdout.flush()
-while b"\x03" not in (os.read(0, 4096) or b"\x03"):
-    pass
+while b"\x03" not in (chunk := os.read(0, 4096) or b"\x03"):
+    if owed and b"\r" in chunk:
+        owed, origin, fork = False, named["--resume"], named["--session-id"]
+        with open("@PROJECT@/" + origin + ".jsonl") as fh:
+            said = fh.read().replace(origin, fork)
+        with open("@PROJECT@/" + fork + ".jsonl", "w") as fh:
+            fh.write(said)
 """
-for name, text in (("claude", _SHIM), ("gh", "#!/bin/sh\nexit 1\n")):
+for name, text in (("claude", _SHIM.replace("@PROJECT@", PROJECT)), ("gh", "#!/bin/sh\nexit 1\n")):
     with open(f"{E2E}/bin/{name}", "w", encoding="utf-8") as fh:
         fh.write(text)
     os.chmod(f"{E2E}/bin/{name}", 0o755)
@@ -116,7 +130,7 @@ def check(label: str, ok: object, detail: object = "") -> None:
 
 
 def watchdog() -> None:
-    time.sleep(110)
+    time.sleep(150)
     print("timed out", file=sys.stderr)
     e2e_service._stop_all()
     os._exit(3)
@@ -153,15 +167,15 @@ def until(predicate, seconds: float = 15):
     return bool(predicate())
 
 
-def link_pr(number: int) -> None:
-    """What the CLI writes when a PR's URL shows up in A's tool output."""
-    with open(f"{PROJECT}/{A}.jsonl", "a", encoding="utf-8") as fh:
+def link_pr(number: int, sid: str = A) -> None:
+    """What the CLI writes when a PR's URL shows up in *sid*'s tool output."""
+    with open(f"{PROJECT}/{sid}.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "pr-link", "prNumber": number, "prUrl": PULL % number,
                              "prRepository": "o/r"}) + "\n")
 
 
-def saved() -> list[int]:
-    return [r["number"] for r in app.store.pr_store.records(A)]
+def saved(sid: str = A) -> list[int]:
+    return [r["number"] for r in app.store.pr_store.records(sid)]
 
 
 def on_disk() -> dict[int, str | None]:
@@ -447,6 +461,39 @@ def steps():
     tab = yield from go(A)
     yield from beat()
     check("...nor at the next look: the one that was up is there", pages(tab) == [10], pages(tab))
+
+    # -- a fork --
+    tab = yield from go(B)
+    link_pr(20, B)
+    yield from until(lambda: pages(tab) == [20])
+    check("a PR a session links to with its tab in front opens its page", pages(tab) == [20], pages(tab))
+    news: list[tuple[str, str]] = []
+    listening = store.pr_store.connect("pr-attached", lambda _h, sid, url: news.append((sid, url)))
+    win.open_session(store.get_session(B), fork=True)
+    tab = win.tab_view.get_selected_page().get_child()
+    yield from until(tab.takes_prompt)
+    tab.feed_child_text("go\r")
+    yield from until(lambda: tab.session_id and [pr.number for pr in tab._footer_prs] == [20])
+    fork = tab.session_id
+    yield from until(lambda: saved(fork) == [20])
+    yield from beat()
+    check("a fork starts with its origin's PR on its footer", fork not in (None, A, B)
+          and [pr.number for pr in tab._footer_prs] == [20] and tab._pr_group.get_mapped(),
+          (fork, tab._footer_prs))
+    check("...and its saved list, where it is new", saved(fork) == [20] and news == [(fork, PULL % 20)],
+          (saved(fork), news))
+    check("...and opens no page for it", pages(tab) == [], pages(tab))
+    link_pr(21, fork)
+    yield from until(lambda: pages(tab))
+    yield from beat()
+    check("one it links to itself opens its page", pages(tab) == [21] and saved(fork) == [20, 21],
+          (pages(tab), saved(fork)))
+    check("...and is not its origin's", saved(B) == [20], saved(B))
+    tab.open_owed_pr_pages([PULL % 20, PULL % 22])
+    yield from until(lambda: len(pages(tab)) == 2)
+    yield from beat()
+    check("nor is its origin's opened as a page owed, unlike another", sorted(pages(tab)) == [21, 22], pages(tab))
+    store.pr_store.disconnect(listening)
 
 
 gen = steps()

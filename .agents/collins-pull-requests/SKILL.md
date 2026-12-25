@@ -166,7 +166,13 @@ transcript never names are deleted. All three parts exist twice:
 - A session with no id is skipped everywhere, and so is one with `fork` on (a
   fork that wears its origin's id, with a CLI that has no `--session-id`). Any
   other fork keeps a list of its own from its bind, which starts with the
-  `pr-link` records copied from its origin's transcript.
+  `pr-link` records copied from its origin's transcript. Those are announced as
+  new to it (`pr-attached`) and open no page: `TerminalTab._inherited_pr` asks
+  whether the URL is on the saved list of `ClientSession.fork_origin`, the id the
+  tab was opened to fork, at the announcement and for a page owed. Chips, marks
+  and the saved list are untouched. A tab opened later over a running fork is an
+  attach and has no `fork_origin`: a fork put away before its first prompt,
+  reopened from its row and then prompted opens them.
 - A read lands the list with the restored PRs merged in
   (`Session._apply_update` reads it back off `tracked_prs`), or a restore that
   came during the read would be undone by its save, and the PRs announced as
