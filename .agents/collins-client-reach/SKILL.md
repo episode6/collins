@@ -473,8 +473,10 @@ The footer's **Client access** chip decides nothing.
   resumed while this device was away is lent nothing until a tab here opens it.
   `stored`, the tab's road, reads the entry whatever pty it names. Either way an
   entry counts only while `reach_session` is True, and is removed as it is read
-  otherwise. Never ask `stored` of a session just filed: the service's record
-  can land later.
+  otherwise. So a server that does not publish `reach_sessions` has Network
+  forgotten at every connect: off until a person says so again
+  (`docs/api/sessions.md` says it of the key). Never ask `stored` of a session
+  just filed: the service's record can land later.
 - **Every `view.attach` of the tab needs `_reach_start` after it.** With no
   record for the pty it says `exec_=False` and what was left on (a running pty, a reconnect, a spawn
   but for the ticks above); with one it only draws it, since what is lent outlives

@@ -3060,7 +3060,6 @@ class App(Adw.Application):
         # Before the tabs are back, which ask it what was left on; a session
         # with no tab is lent the network again by this alone.
         self.reach_memory.open()
-        self._sync_lent()  # and the chips hear of this service's machine
         if getattr(self, "_switched", False):
             # Another machine's service (§3.24): the usage panel's numbers
             # were the old login's; it asks the new service for its own.
