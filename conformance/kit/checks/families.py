@@ -637,8 +637,8 @@ def check_web_pair(run: Run, client: apiclient.Client, notes: list[str]) -> None
     asked = time.time()
     reply = client.call("web.pair")
     if not status["listening"]:
-        args = reply.get("args") or {}
-        if reply.ok or reply.get("error") != "refused" or args.get("reason") != "not-listening":
+        args = reply.args
+        if reply.ok or reply.error != "refused" or args.get("reason") != "not-listening":
             raise CheckFailed(f"web.pair with nothing listening: {reply.describe()}")
         if args.get("problem") != status["problem"]:
             raise CheckFailed(f"web.pair: {args.get('problem')!r}, and web.status {status['problem']!r}")
