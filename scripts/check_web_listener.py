@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 """End-to-end check for the web interface's listener (collins/service/web.py)
-over real sockets: no window, a scratch service and Python's `ssl` as the phone.
+over real sockets: no window, a scratch service and `web_client.Phone`, which
+sends what a browser sends.
 
 The service makes its own certificate, and the check trusts that one alone, as
 a phone does. On loopback, with this check's address on the list by itself:
 
 - `/cert`, the two files and the CSS, each with the headers of every response;
+- pairing: every page but the public ones is `/pair` without a cookie, the code
+  `web.pair` gives is typed in from its page, once, and the phone is listed, let
+  in, told of in a notification and unpaired; a POST from anywhere but a page of
+  ours (another port, `null`, no `Origin`: no browser) uses no code up, and ten
+  wrong codes pause it all, which is one more notification;
+- `collins-service --web-pair` prints the same whether or not a terminal reads
+  it, and no code, token or cookie is in what the service logged;
 - one response for each connection;
 - the source gate: the same address inside a range only is closed before the
   handshake; so is another address this machine has, with its range listed, and
@@ -28,12 +36,12 @@ Every port is one the kernel gave this run: other checks run on this machine at
 the same time.
 """
 
-import http.client
+import json
 import os
 import re
 import shutil
 import socket
-import ssl
+import subprocess
 import sys
 import tempfile
 import time
@@ -52,7 +60,7 @@ os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
 os.environ["COLLINS_WEB_DIR"] = f"{E2E}/web"
 os.environ["COLLINS_WEB_IDLE_S"] = str(IDLE_S)
 os.environ["COLLINS_WEB_TOTAL_S"] = str(TOTAL_S)
-os.environ["COLLINS_LOG"] = "INFO"
+os.environ["COLLINS_LOG"] = "DEBUG"  # every request has a line: `check_log`
 os.environ["XDG_CONFIG_HOME"] = f"{E2E}/config"
 os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
 os.environ["XDG_DATA_HOME"] = f"{E2E}/data"
@@ -72,12 +80,17 @@ os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 import e2e_service  # noqa: E402
+import web_client  # noqa: E402
+from web_client import read_to_end  # noqa: E402
 
 from collins import webauth, webcert  # noqa: E402
 from collins.service import web  # noqa: E402
 
 LOOPBACK = "127.0.0.1"
 CERT = f"{E2E}/web/{webcert.CERT_FILE}"
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+LOG = f"{E2E}/service.log"
+SECRETS: list[str] = []  # what no log may have
 PASSED = 0
 FAILED = 0
 
@@ -92,6 +105,10 @@ def check(label: str, ok: bool, detail: object = "") -> None:
         print(f"FAIL  {label}  {detail}")
 
 
+def Phone(port, anchor=CERT, **kw):  # noqa: N802
+    return web_client.Phone(port, anchor, **kw)
+
+
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind((LOOPBACK, 0))
@@ -103,7 +120,15 @@ def free_port() -> int:
 
 class Service:
     def __init__(self) -> None:
-        self.link = e2e_service.harness_link("web-check")
+        # The service has our stderr: a file while it starts, for `check_log`.
+        ours = os.dup(2)
+        with open(LOG, "wb") as fh:
+            os.dup2(fh.fileno(), 2)
+        try:
+            self.link = e2e_service.harness_link("web-check")
+        finally:
+            os.dup2(ours, 2)
+            os.close(ours)
         self.pid = self.link.call({"t": "service.status"})["pid"]
 
     def status(self) -> dict:
@@ -130,69 +155,16 @@ class Service:
             time.sleep(0.05)
         return self.descriptors()
 
+    def told(self) -> list[str]:
+        """The web interface's rows in the notification history, oldest first,
+        as state.json has them."""
+        with open(f"{E2E}/config/collins/state.json", encoding="utf-8") as fh:
+            rows = json.load(fh).get("notifications", [])
+        return [row["body"] for row in reversed(rows) if row["kind"] == "web"]
+
     def memory_mb(self) -> float:
         with open(f"/proc/{self.pid}/status", encoding="ascii") as fh:
             return int(re.search(r"VmRSS:\s+(\d+) kB", fh.read())[1]) / 1024
-
-
-# -- the phone ----------------------------------------------------------------------------
-
-
-class Phone:
-    """A client that trusts one certificate and nothing else."""
-
-    def __init__(self, port: int, anchor=CERT, host=LOOPBACK, source: str | None = None) -> None:
-        self.host, self.port, self.source = host, port, source
-        self.context = ssl.create_default_context(cafile=anchor)
-
-    def plain(self) -> socket.socket:
-        source = (self.source, 0) if self.source else None
-        return socket.create_connection((self.host, self.port), timeout=10, source_address=source)
-
-    def connect(self) -> ssl.SSLSocket:
-        raw = self.plain()
-        try:
-            return self.context.wrap_socket(raw, server_hostname=self.host)
-        except BaseException:
-            raw.close()
-            raise
-
-    def get(self, path: str, method: str = "GET", body: bytes | None = None, headers: dict | None = None):
-        connection = http.client.HTTPSConnection(self.host, self.port, context=self.context, timeout=10)
-        connection.sock = self.connect()
-        try:
-            connection.request(method, path, body=body, headers=headers or {})
-            answer = connection.getresponse()
-            return answer.status, answer.headers, answer.read()
-        finally:
-            connection.close()
-
-    def refused(self) -> str:
-        """How the handshake ended: "" for one that did not fail."""
-        try:
-            self.connect().close()
-        except ssl.SSLCertVerificationError as err:
-            return f"certificate: {err.verify_message}"
-        except (ssl.SSLError, OSError) as err:
-            return f"closed: {err!r}"
-        return ""
-
-    def request_head(self, *lines: str) -> bytes:
-        return "\r\n".join([*lines, f"Host: {self.host}:{self.port}", "", ""]).encode()
-
-
-def read_to_end(conn: socket.socket) -> tuple[bytes, bool]:
-    """What came, and whether the other end closed (rather than our own
-    timeout): a reset is a close."""
-    data = b""
-    try:
-        while chunk := conn.recv(65536):
-            data += chunk
-    except TimeoutError:
-        return data, False
-    except OSError:
-        pass
-    return data, True
 
 
 # -- the check ------------------------------------------------------------------------------
@@ -225,7 +197,7 @@ def serve(service: Service) -> int:
     raise RuntimeError(f"no port to listen on: {status}")
 
 
-def check_pages(service: Service, phone: Phone) -> None:
+def check_pages(service: Service, phone: web_client.Phone) -> None:
     status = service.status()
     check("it says where it listens", status["url"] == f"https://{LOOPBACK}:{phone.port}/", status)
     check("with nothing wrong", (status["problem"], status["detail"]) == ("", ""), status)
@@ -243,25 +215,160 @@ def check_pages(service: Service, phone: Phone) -> None:
     check("/collins.mobileconfig carries it", code == 200 and b"com.apple.security.root" in body, code)
     code, headers, _body = phone.get("/static/app.css")
     check("the style sheet", code == 200 and headers.get("Content-Type", "").startswith("text/css"), code)
-    code, _headers, body = phone.get("/")
-    check("any other page is still to come", code == 200 and b"next version" in body, code)
     code, headers, body = phone.get("/cert", headers={"Host": "elsewhere.example"})
     check("another name is misdirected", (code, body) == (421, b""), (code, body[:80]))
     check("and that answer has the headers too", headers.get("X-Frame-Options") == "DENY", headers.items())
-    code, headers, _body = phone.get("/cert", method="HEAD")
+    code, headers, _body = phone.request("HEAD", "/cert")
     check("HEAD is not served", code == 405 and headers.get("Allow") == "GET, POST", code)
     check("the certificate's directory is ours alone", os.stat(f"{E2E}/web").st_mode & 0o777 == 0o700)
     check("and its key", os.stat(f"{E2E}/web/{webcert.KEY_FILE}").st_mode & 0o777 == 0o600)
 
 
-def check_plain_http(phone: Phone) -> None:
+def check_pairing(service: Service, phone: web_client.Phone) -> None:
+    for path in ("/", "/logout", "/p/thing", "/static/none.js", "/devices.json"):
+        code, headers, body = phone.get(path)
+        check(f"{path} is the pairing page's without a cookie",
+              (code, headers.get("Location"), body) == (303, "/pair", b""), code)  # fmt: skip
+    pair = service.link.call({"t": "web.pair"})
+    code = pair["code"]
+    SECRETS.append(code)
+    url = f"{service.status()['url']}pair?code={code}"
+    check("a code, in the address of its page", (pair["url"], pair["paused"]) == (url, 0), pair)
+    check("good for ten minutes", 590 < pair["expires"] - time.time() < 601, pair["expires"])
+    page = f"/pair?code={code}"
+    for _ in range(3):
+        status, _headers, body = phone.get(page)
+        shown = f'name="code" value="{code}"'.encode()
+        check("its page has the code in its form", status == 200 and shown in body, status)
+    time.sleep(1)  # the rate limit is the source's
+
+    form = {"code": code, "name": "Check\u202e <phone>"}
+    ours = f"https://{phone.authority}"
+    for label, headers in (
+        ("another port of this address", {"Origin": f"https://{LOOPBACK}:{phone.port + 1}"}),
+        ("a page that hides its origin", {"Origin": "null"}),
+        ("plain HTTP", {"Origin": ours.replace("https", "http")}),
+        ("another site", {"Sec-Fetch-Site": "cross-site"}),
+    ):
+        status, _headers, body = phone.post("/pair", form, page=page, headers=headers)
+        check(f"a form from {label} is refused", (status, body) == (403, b""), status)
+    status, _headers, _body = phone.post("/pair", form, browser=False)
+    check("so is one from no browser at all", status == 403, status)
+    check("and nobody is paired by any of them", service.status()["devices"] == [] and phone.cookies == {})
+
+    status, headers, _body = phone.post("/pair", form, page=page)
+    cookie = headers.get("Set-Cookie", "")
+    SECRETS.extend(value.partition(".")[2] for value in phone.cookies.values())
+    check("the code from its own page pairs", (status, headers.get("Location")) == (303, "/"), status)
+    check("with a cookie for this host and port alone",
+          cookie.startswith(f"__Host-collins_web_{phone.port}=")
+          and all(word in cookie for word in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"))
+          and "Domain" not in cookie, cookie.partition("=")[0])  # fmt: skip
+    status, _headers, body = phone.get("/", page=page)
+    check("which lets it in", status == 200 and b"Paired." in body, status)
+    field = re.search(rb'name="csrf" value="([0-9a-f]{32})"', body)[1].decode()
+    devices = service.status()["devices"]
+    check("the device is listed, its name cleaned",
+          [(d["name"], d["source"]) for d in devices] == [("Check <phone>", LOOPBACK)], devices)  # fmt: skip
+    path = f"{E2E}/web/{webcert.DEVICES_FILE}"
+    with open(path, encoding="utf-8") as fh:
+        kept = fh.read()
+    check("kept beside the certificate, ours alone", os.stat(path).st_mode & 0o777 == 0o600)
+    check("without its token", SECRETS[-1] and SECRETS[-1] not in kept)
+    told = service.told()
+    line = "A device was paired with the web interface from 127.0.0.1: Check <phone>"
+    check("and the person is told", told == [line], told)
+    time.sleep(1)
+
+    other = Phone(phone.port)
+    status, _headers, body = other.post("/pair", form, page=page)
+    check("the code is good once", status == 403 and b"That code is wrong" in body, status)
+    check("and another phone is not let in", other.get("/")[0] == 303 and other.cookies == {})
+    live = service.link.call({"t": "web.pair"})["code"]
+    SECRETS.append(live)
+    where = [phone.get(f"/pair?code={live}"), phone.post("/pair", {"code": live, "name": "again"})]
+    where = [(status, headers.get("Location")) for status, headers, _body in where]
+    check("a paired phone at the pairing page goes home", where == [(303, "/")] * 2, where)
+    check("and is not paired again", len(service.status()["devices"]) == 1 and len(service.told()) == 1)
+    check("a paired phone's unknown page is not found", phone.get("/nothing")[0] == 404)
+    status, _headers, _body = phone.post("/logout", {"csrf": "0" * 32}, page="/")
+    check("a form without the device's field is refused", status == 403, status)
+    check("and does nothing", phone.get("/")[0] == 200)
+    old = dict(phone.cookies)
+    status, headers, _body = phone.post("/logout", {"csrf": field}, page="/")
+    where = headers.get("Location")
+    check("unpaired, it is back at the pairing page", (status, where) == (303, "/pair"), status)
+    check("its cookie dropped and its device gone", phone.cookies == {} and service.status()["devices"] == [])
+    phone.cookies.update(old)
+    check("and the old cookie is no good any more", phone.get("/")[0] == 303)
+    phone.cookies.clear()
+
+
+def web_pair(**extra: str) -> subprocess.CompletedProcess:
+    env = {name: value for name, value in os.environ.items() if name != "NO_COLOR"}
+    return subprocess.run(
+        [sys.executable, "-m", "collins.service.main", "--web-pair"],
+        cwd=ROOT,
+        env={**env, "COLLINS_LOG": "WARNING", **extra},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def check_command(service: Service) -> None:
+    done = web_pair()
+    match = re.search(r"pair\?code=(\S+)", done.stdout)
+    check("--web-pair prints a code and its address", done.returncode == 0 and match, done.stderr)
+    if not match:
+        return
+    SECRETS.append(match[1])
+    check("with the fingerprint to compare", service.status()["cert_sha256"] in done.stdout)
+    check("and the QR code of the address, its colours named",
+          "\x1b[38;5;16;48;5;231m" in done.stdout and "█" in done.stdout)  # fmt: skip
+    plain = web_pair(NO_COLOR="1")
+    SECRETS.append(re.search(r"pair\?code=(\S+)", plain.stdout)[1])
+    check("without colours under NO_COLOR", "\x1b" not in plain.stdout and "dark terminal" in plain.stdout)
+
+
+def check_lock(service: Service, phone: web_client.Phone) -> None:
+    good = service.link.call({"t": "web.pair"})["code"]
+    SECRETS.append(good)
+    before = len(service.told())
+    wrong = "0000-0000" if good != "0000-0000" else "1111-1111"
+    # `check_pairing` sent the first, a code that was used.
+    pages = [phone.post("/pair", {"code": wrong, "name": ""})[2] for _ in range(9)]
+    check("ten wrong codes pause pairing", [b"paused" in page for page in pages] == [False] * 8 + [True])
+    status, _headers, body = phone.post("/pair", {"code": good, "name": ""})
+    check("for a right one too", status == 403 and b"paused" in body and phone.cookies == {}, status)
+    phone.post("/pair", {"code": wrong, "name": ""})
+    told = service.told()[before:]
+    line = "Pairing with the web interface is paused: 10 wrong codes, the last from 127.0.0.1"
+    check("which the person is told once", told == [line], told)
+    paused = service.link.call({"t": "web.pair"})["paused"]
+    check("and web.pair says for how long", 590 < paused <= 600, paused)
+    check("as --web-pair does", "pairing is paused for 10 more minutes" in web_pair().stdout)
+    time.sleep(1)  # the rate
+
+
+def check_log() -> None:
+    with open(LOG, encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    check("the service logged its requests", "web: 'POST' '/pair' 303" in text)
+    said = [name for name in ("code=", "Referer", "csrf", "__Host-") if name in text]
+    check("and no query, header or field of one", said == [], said)
+    check("nor a code or a token", len(SECRETS) >= 4 and not any(secret in text for secret in SECRETS))
+
+
+def check_plain_http(phone: web_client.Phone) -> None:
     with phone.plain() as conn:
-        conn.sendall(phone.request_head("GET /cert HTTP/1.1"))
+        conn.sendall(phone.head("GET", "/cert"))
         data, _closed = read_to_end(conn)
     check("plain HTTP is answered with none", b"HTTP/" not in data, data[:60])
 
 
-def check_garbage(phone: Phone) -> None:
+def check_garbage(phone: web_client.Phone) -> None:
     """What libsoup answers with no handler asked."""
     with phone.connect() as conn:
         conn.sendall(b"what is this\r\n\r\n")
@@ -272,9 +379,9 @@ def check_garbage(phone: Phone) -> None:
         check("with the headers of every response", policy in data, data)
 
 
-def check_one_response(phone: Phone) -> None:
+def check_one_response(phone: web_client.Phone) -> None:
     with phone.connect() as conn:
-        head = phone.request_head("GET /static/app.css HTTP/1.1", "Connection: keep-alive")
+        head = phone.head("GET", "/static/app.css", "Connection: keep-alive")
         conn.sendall(head)
         first, closed = read_to_end(conn)
         check("one response, and the connection is closed", closed and first.count(b"HTTP/1.1 200") == 1)
@@ -286,7 +393,7 @@ def check_one_response(phone: Phone) -> None:
     check("a second request finds it closed", second == b"", second[:60])
 
 
-def check_sources(service: Service, phone: Phone) -> None:
+def check_sources(service: Service, phone: web_client.Phone) -> None:
     service.set(web_allowed_sources="127.0.0.0/8")
     check("the machine itself inside a range is closed before the handshake",
           phone.refused().startswith("closed"), phone.refused())  # fmt: skip
@@ -314,7 +421,7 @@ def check_sources(service: Service, phone: Phone) -> None:
     check("back on the list, it is served", phone.get("/cert")[0] == 200)
 
 
-def check_cap(phone: Phone) -> None:
+def check_cap(phone: web_client.Phone) -> None:
     began = time.monotonic()
     held = [phone.plain() for _ in range(web.CONNECTIONS_MAX)]
     took = time.monotonic() - began
@@ -335,11 +442,11 @@ def check_cap(phone: Phone) -> None:
             conn.close()
 
 
-def check_bodies(service: Service, phone: Phone) -> None:
+def check_bodies(service: Service, phone: web_client.Phone) -> None:
     before = service.memory_mb()
     size = 64 * 1024 * 1024
     with phone.connect() as conn:
-        conn.sendall(phone.request_head("POST /pair HTTP/1.1", f"Content-Length: {size}"))
+        conn.sendall(phone.head("POST", "/pair", f"Content-Length: {size}"))
         sent, block = 0, b"x" * 65536
         try:
             while sent < size:
@@ -355,19 +462,19 @@ def check_bodies(service: Service, phone: Phone) -> None:
 
     with phone.connect() as conn:
         chunk = b"1000\r\n" + b"x" * 4096 + b"\r\n"
-        conn.sendall(phone.request_head("POST /pair HTTP/1.1", "Transfer-Encoding: chunked"))
+        conn.sendall(phone.head("POST", "/pair", "Transfer-Encoding: chunked"))
         conn.sendall(chunk * 16 + b"0\r\n\r\n")
         data, _closed = read_to_end(conn)
     check("a chunked POST is told it needs a length", data.startswith(b"HTTP/1.1 411"), data[:60])
-    code, _headers, _body = phone.get("/pair", method="POST", body=b"x" * 100)
-    check("a POST of 100 bytes is answered", code == 404, code)
-    code, _headers, _body = phone.get("/pair", method="PUT", body=b"x" * 1000)
+    code, _headers, _body = phone.request("POST", "/pair", body=b"x" * 100)
+    check("a POST of 100 bytes that are no form is answered", code == 400, code)
+    code, _headers, _body = phone.request("PUT", "/pair", body=b"x" * 1000)
     check("a refused method with a body is answered", code == 405, code)
     code, _headers, _body = phone.get("/cert", body=b"x" * 1024)
     check("a GET that carries a body is answered", code == 200, code)
 
     with phone.connect() as conn:
-        conn.sendall(phone.request_head("POST /pair HTTP/1.1", f"Content-Length: {5 * 1024 * 1024}"))
+        conn.sendall(phone.head("POST", "/pair", f"Content-Length: {5 * 1024 * 1024}"))
         began = time.monotonic()
         data, closed = read_to_end(conn)
         took = time.monotonic() - began
@@ -375,7 +482,7 @@ def check_bodies(service: Service, phone: Phone) -> None:
           closed and data == b"" and IDLE_S - 0.5 < took < IDLE_S + 3, (closed, data[:60], took))  # fmt: skip
 
 
-def check_drip(phone: Phone) -> None:
+def check_drip(phone: web_client.Phone) -> None:
     """A byte a second never trips the idle timeout."""
     with phone.connect() as conn:
         conn.settimeout(1)
@@ -446,6 +553,9 @@ def main() -> int:
 
     phone = Phone(serve(service))
     check_pages(service, phone)
+    check_pairing(service, phone)
+    check_command(service)
+    check_lock(service, phone)
     check_plain_http(phone)
     check_garbage(phone)
     check_one_response(phone)
@@ -457,6 +567,10 @@ def main() -> int:
     check_taken_port(service)
     check_another_address(service)
     check_off(service, descriptors)
+    check_log()
+    if FAILED:
+        with open(LOG, encoding="utf-8", errors="replace") as fh:
+            print("".join(line for line in fh if " DEBUG " not in line), file=sys.stderr)
     print(f"{PASSED} ok, {FAILED} failed")
     return 1 if FAILED else 0
 

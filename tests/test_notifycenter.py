@@ -813,6 +813,19 @@ def test_update_delivery_is_a_card_in_collins_and_the_desktop_away():
     assert notifycenter.without_cards(in_collins) == {DELIVER_DESKTOP, DELIVER_SOUND, DELIVER_ROW}
 
 
+def test_web_is_delivered_as_a_message_is():
+    for focus in (FOCUS_SELECTED, FOCUS_ELSEWHERE, FOCUS_UNFOCUSED):
+        assert delivery(notifycenter.KIND_WEB, focus) == delivery(KIND_MESSAGE, focus)
+
+
+def test_web_rows_are_kept_and_never_share_one():
+    c, _calls = center()
+    rows = [c.post(c.make(notifycenter.KIND_WEB, "", "Web interface", "", text)) for text in ("a", "b")]
+    assert c.unread_of_kind(notifycenter.KIND_WEB) == {row.id for row in rows}
+    assert c.unread_of_kind(KIND_MESSAGE) == frozenset()
+    assert [r["kind"] for r in clean_records(c.to_records(), now=NOW + 60)] == [notifycenter.KIND_WEB] * 2
+
+
 def test_update_ids_name_the_version():
     assert notifycenter.update_id("0.1.3") == "update:0.1.3"
     assert notifycenter.update_version("update:0.1.3") == "0.1.3"

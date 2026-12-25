@@ -1139,15 +1139,17 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   *Bells from other sessions* off, which then only keeps them quiet; one that
   keeps ringing is counted, and rings, at most once every 5 seconds. A row
   that arrived while no window was attached is in the history, unread, and
-  is not announced again when one opens.
+  is not announced again when one opens, but for a phone
+  [paired](#pair-a-phone) meanwhile: the next window says so.
 - **A command for when nobody is looking.** When no window is attached to the
-  service, a `notify_user` call or a finished run has no card or desktop
-  notification to go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
+  service, a `notify_user` call, a finished run or a phone being
+  [paired](#pair-a-phone) has no card or desktop notification to go to. Set **Notification command** (`notify_command`) in Preferences → *Service*
   to have the service run a program instead, on the service's machine:
   a script around your push service's CLI, a `curl` to ntfy, anything. It
   is a command line split like a shell would split it, but never run by
   one: no `$VAR`, no pipes, no `~`. The notification is in its environment instead, as
-  `COLLINS_NOTIFY_KIND` (`message`, `finished`, or `test` for *Send test*),
+  `COLLINS_NOTIFY_KIND` (`message`, `finished`, `web` for the web interface, or
+  `test` for *Send test*),
   `COLLINS_NOTIFY_TITLE` (the session's name), `COLLINS_NOTIFY_BODY`,
   `COLLINS_NOTIFY_SESSION`, `COLLINS_NOTIFY_PROJECT` and
   `COLLINS_NOTIFY_URL` (the session's page on claude.ai, which a phone can
@@ -1155,7 +1157,8 @@ sidebar to its left. It needs `git` alone, and nothing in it is a terminal.
   only live while it still is), so a two-line
   script does the rest (`exec curl -d "$COLLINS_NOTIFY_TITLE:
   $COLLINS_NOTIFY_BODY" ntfy.sh/mytopic`). Quote them: the body and the
-  title are the agent's own words, never to be `eval`ed. It runs with the environment
+  title are the agent's own words (for `web`, the body holds the name the phone
+  gave itself, and the session, project and URL are empty), never to be `eval`ed. It runs with the environment
   the service starts your terminals with (your login shell's `PATH`
   included). It gets an
   empty stdin and 10 s before it is killed; a program that is missing or
@@ -1876,9 +1879,9 @@ for every client with *Commands on clients* in [Preferences](#preferences).
 
 The service can offer pages to a phone's browser over HTTPS, on a private
 network: your LAN, or a VPN such as WireGuard or Tailscale. It is off until you
-switch it on, and nothing of Collins is on a network before that. **So far it
-serves its own certificate and nothing of your sessions**: pairing a phone, and
-reading and prompting sessions from it, come next.
+switch it on, and nothing of Collins is on a network before that. **So far a
+phone can trust its certificate and pair, and sees nothing of your sessions
+yet**: reading and prompting them comes next.
 
 It is set up in Preferences → *Service* → **Web interface**:
 
@@ -1898,6 +1901,8 @@ what is in the way if not; Preferences does not show it yet. The certificate is
 made with `openssl`, which the packages recommend: if it was missing, install it
 and switch the web interface off and on again.
 
+A phone needs two things, once each: to trust the certificate, and to be paired.
+
 ### Trust the certificate
 
 Collins makes a certificate of its own for the address, and the phone has to be
@@ -1905,12 +1910,9 @@ told to trust it, once. It can vouch for that address (and your names) and
 nothing else: it cannot sign a certificate for any other site.
 
 Open `https://192.168.1.20:7443/cert` on the phone and go past the warning. The
-page shows the certificate's fingerprint. Compare it with the one on the
-service's machine before you install anything:
-
-```bash
-openssl x509 -noout -fingerprint -sha256 -in ~/.local/share/collins/com.episode6.Collins/web/cert.pem
-```
+page shows the certificate's fingerprint. Compare it with the one
+`collins-service --web-pair` prints on the service's machine before you install
+anything.
 
 - **Android**: *Download the certificate*, then in Settings search for *CA
   certificate*, choose *Install anyway* and pick the file.
@@ -1926,6 +1928,52 @@ old one can be removed from it.
 Don't run another HTTPS service that the phone trusts on the same address or
 name, on whatever port: to a browser the two are one site in what matters for
 cookies, and that service would be sent the one Collins gives the phone.
+
+### Pair a phone
+
+An allowed source gets the certificate's page and the pairing page, and nothing
+else until its browser is paired. On the service's machine:
+
+```bash
+collins-service --web-pair
+```
+
+It prints an address, a code, the certificate's fingerprint and a QR code. Scan
+the QR code with the phone's camera (or open the address and type the code), give
+the phone a name and press *Pair*. The code is good once, for ten minutes, and
+opening the page does not use it up: the button does.
+
+- `NO_COLOR=1 collins-service --web-pair` draws the QR code with no colours, for
+  a dark terminal.
+- **Every pairing is a notification**, in Collins' windows and in the bell's
+  history: *A device was paired with the web interface from 192.168.1.31: Pixel*.
+  With no window attached it runs the [notification
+  command](#knowing-what-s-happening), if you have set one, and the next window
+  that connects announces it. The name at the end is the phone's own choice.
+- **If you did not just pair a phone, somebody else did.** Until Collins can
+  revoke a phone by itself: quit its windows (one that is open would start the
+  service again), stop the service, delete the list of paired phones and start it.
+  No session ends. It unpairs every phone, yours included:
+
+  ```bash
+  systemctl --user stop collins-service.service
+  rm ~/.local/share/collins/com.episode6.Collins/web/devices.json
+  collins-service --web-pair    # starts it, and pairs yours again
+  ```
+
+  A service a window started itself is stopped [another
+  way](./service#restarting-and-stopping). Switching the web interface off unpairs
+  nobody: a paired phone is let in again when it is back on.
+- **Ten wrong codes pause pairing for ten minutes**, for everybody and for a right
+  code too, which is a notification as well. A paired phone goes on working.
+- **Unpair this phone** on its page ends its pairing there and then. The phone's
+  name, when it was paired and from where are kept beside the certificate, in
+  `devices.json`; the secret its browser holds is not, only a hash of it. There is
+  room for 20 phones, and one that lost its cookie, or was paired before you
+  changed the port, still counts.
+- The phone's browser has to be a browser: a form that does not say it comes from
+  Collins' own page is refused, so a script cannot pair, nor another site do
+  anything with your phone's pairing.
 
 ### Who counts as an allowed source
 

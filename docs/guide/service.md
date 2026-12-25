@@ -163,7 +163,8 @@ already running in the Collins service"); the window attaches instead.
 
 A finish or a message that arrives while no window is open is in the bell
 when the next window connects, unread, not on the desktop: nothing was
-there to announce it, and the window does not announce it late.
+there to announce it, and the window does not announce it late. The one
+exception is a phone [paired](./features#pair-a-phone) with the web interface.
 With windows on several machines connected to one service, each announces
 a session it has no tab for by its own rules, also while another of them
 shows that session. A terminal bell is the exception: the service passes one
@@ -296,6 +297,7 @@ systemd, or no unit, the service spawns `collins-keeper` itself, detached.
 | The client reach socket | `sock/reach.sock` beside `mcp.sock` (0600, its directory 0700), where a program of a session asks for a command on a client; needs Linux 6.5 or later on the service's machine |
 | `collins-client`, as a session's shells find it | `reach-bin/` under `~/.local/share/collins/<app id>/`, first on their `PATH`, rewritten at every start |
 | The [web interface](./features#web-interface)'s certificate and key | `web/` under `~/.local/share/collins/<app id>/` (0700), made the first time it is switched on |
+| The phones paired with it | `devices.json` in that directory (0600): a name, an address, two times and a hash each, never the secret the phone holds |
 | Service state | `~/.config/collins/state.json` |
 | This device's state, `open_tabs` | `~/.config/collins/ui-state.json` |
 
@@ -343,6 +345,11 @@ listening or from letting anybody in; *the service is not running* when there
 is none to ask. For it `--check` connects to the running service as a client
 named `collins-service --check` for a moment, which attaches to no session and
 changes nothing. It never makes `--check` exit 1.
+
+`collins-service --web-pair` is the other half of it: it starts the service if
+none runs, and prints a code that [pairs a phone](./features#pair-a-phone), with
+the certificate's fingerprint and a QR code. It exits 1, saying why, when the
+web interface is not listening.
 
 `units:` names the file the user manager would load
 `collins-service.service` from (your own under `~/.config/systemd/user/`

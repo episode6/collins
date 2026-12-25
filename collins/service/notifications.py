@@ -38,7 +38,9 @@ attached is `notify_command` (the sink, below).
 argv template run when no client is subscribed (`has_clients`, the core's
 subscriber list): for a `notify_user` call at once, and for a counted
 finish once the session has stood idle for the `notify_finish_delay`
-setting (`finishpush.FinishPush` holds it until then); with
+setting (`finishpush.FinishPush` holds it until then), and for a word of the
+web interface's at once (kind `web`: a phone paired, pairing paused; no session,
+project or URL, and the phone's own name in the body); with
 `COLLINS_NOTIFY_KIND`, `_TITLE`, `_BODY`, `_SESSION`, `_PROJECT` and `_URL`
 (the session's claude.ai page, `remotelink`, empty for a session that has
 never been under Remote Control; read from the transcript on the run's thread) in

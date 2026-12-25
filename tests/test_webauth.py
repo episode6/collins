@@ -645,6 +645,15 @@ def test_a_code_is_eight_characters_nobody_misreads():
     assert all(re.fullmatch("[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}", code) for code in minted)
 
 
+@pytest.mark.parametrize(
+    "text, shown",
+    [("7k3m9qxv", "7K3M-9QXV"), (" 7K3M-9QXV ", "7K3M-9QXV"), ("oiL0-0000", "0110-0000"),
+     ("7K3M-9QX", ""), ("7K3M-9QXVV", ""), ("7K3M-9QXU", ""), ("", ""), ("7K3M-9QX<", "")],
+)  # fmt: skip
+def test_a_code_is_shown_in_one_way_or_not_at_all(text, shown):
+    assert webauth.shown_code(text) == shown
+
+
 def test_a_code_is_used_once(codes):
     code = codes.mint()
     assert codes.redeem(code, PHONE)

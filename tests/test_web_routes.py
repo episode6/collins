@@ -5,8 +5,12 @@ two handlers on a made-up message, `_admit` and the sweep on made-up
 connections, the settings on a worker the test runs itself. The same rules on
 real connections are scripts/check_web_listener.py's."""
 
+import importlib.util
+import json
 import logging
 import types
+from pathlib import Path
+from urllib.parse import urlencode
 
 import gi
 import pytest
@@ -14,8 +18,15 @@ import pytest
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from collins import i18n, webcert, webpages  # noqa: E402
+from collins import i18n, webauth, webcert, webpages  # noqa: E402
 from collins.service import web  # noqa: E402
+
+# What a browser sends is said once, for these and for the checks.
+_SPEC = importlib.util.spec_from_file_location(
+    "web_client", Path(__file__).resolve().parent.parent / "scripts" / "web_client.py"
+)
+web_client = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(web_client)
 
 PHONE = "192.168.1.21"
 BIND = "192.168.1.20"
@@ -40,8 +51,28 @@ class Message:
     its body libsoup's own."""
 
     def __init__(
-        self, source=PHONE, method="GET", host=HOST, port=50000, body=None, chunked=False, **headers
+        self,
+        source=PHONE,
+        method="GET",
+        host=HOST,
+        port=50000,
+        body=None,
+        chunked=False,
+        form=None,
+        browser=True,
+        page="",
+        **headers,
     ):
+        """What a browser sends, with *headers* over it (None leaves one out).
+        *body* is a length alone, *form* the fields of a form, or its bytes."""
+        self.data = b""
+        if form is not None:
+            method = "POST"
+            self.data = form if isinstance(form, bytes) else urlencode(form).encode()
+            body = len(self.data)
+            headers = {"Content_Type": web.FORM, **headers}
+        sent = web_client.browser_headers(method, host or HOST, page=page) if browser else {}
+        sent.update({name.replace("_", "-"): value for name, value in headers.items()})
         self.remote = _address(source, port)
         self.method = method
         self.request = Soup.MessageHeaders.new(Soup.MessageHeadersType.REQUEST)
@@ -56,8 +87,9 @@ class Message:
             self.request.set_content_length(body)
         if chunked:
             self.request.set_encoding(Soup.Encoding.CHUNKED)
-        for name, value in headers.items():
-            self.request.append(name.replace("_", "-"), value)
+        for name, value in sent.items():
+            if value is not None:
+                self.request.append(name, value)
 
     def get_remote_address(self):
         return self.remote
@@ -72,7 +104,10 @@ class Message:
         return self.response
 
     def get_request_body(self):
-        return types.SimpleNamespace(set_accumulate=lambda on: setattr(self, "accumulates", on))
+        return types.SimpleNamespace(
+            set_accumulate=lambda on: setattr(self, "accumulates", on),
+            flatten=lambda: GLib.Bytes.new(self.data if self.accumulates else b""),
+        )
 
     def connect(self, signal, handler):
         self.handlers[signal] = handler
@@ -153,8 +188,17 @@ def make(tmp_path, monkeypatch):
 
     def build(*, serve=True, own=nobody, **settings):
         kept = {**SETTINGS, **settings}
-        front = web.WebFront(tmp_path / "web", kept.get, own=own, run=Worker(), clock=Clock())
-        front.kept, front.listened = kept, listened
+        told = []
+        front = web.WebFront(
+            tmp_path / "web",
+            kept.get,
+            own=own,
+            run=Worker(),
+            clock=Clock(),
+            notify=lambda msgid, args: told.append(i18n.english(msgid, args)),
+        )
+        (tmp_path / "web").mkdir(exist_ok=True)  # the certificate's own doing
+        front.kept, front.listened, front.told = kept, listened, told
         front._obtain = lambda asked: web.Certificate(
             webcert.Result(
                 ok=True,
@@ -179,9 +223,9 @@ def make(tmp_path, monkeypatch):
         front.stop()
 
 
-def ask(front, path="/cert", *, known=True, **kw):
+def ask(front, path="/cert", *, known=True, query=None, **kw):
     """Send a request through both handlers as libsoup does: the second only
-    when the first gave no status. It comes on a connection that was accepted,
+    when the first gave no status. It is a browser's, and comes on a connection that was accepted,
     unless *known* is False."""
     msg = Message(**kw)
     peer = web._peer(msg.remote)
@@ -191,8 +235,19 @@ def ask(front, path="/cert", *, known=True, **kw):
     front._on_early(None, msg, path, None)
     msg.early = msg.status
     if not msg.status:
-        front._on_request(None, msg, path, None)
+        front._on_request(None, msg, path, query)
     return msg
+
+
+def pair(front, name="Phone", **kw):
+    """Pair a phone: the `Cookie` header it sends from then on."""
+    msg = ask(front, "/pair", form={"code": front.pair()["code"], "name": name}, page="/pair", **kw)
+    assert msg.status == 303, msg.text
+    return msg.response.get_one("Set-Cookie").partition(";")[0]
+
+
+def csrf(cookie):
+    return webauth.csrf_for(cookie.rpartition(".")[2])
 
 
 # -- who is let in ---------------------------------------------------------------------
@@ -215,10 +270,15 @@ def test_the_certificate_page_is_served_to_an_allowed_source(make):
         {"method": "DELETE"},
         {"host": "elsewhere:1"},
         {"host": None},
+        {"form": {"code": "7K3M-9QXV"}},
     ],
 )
 def test_a_refused_source_gets_the_number_and_nothing_else(make, kw):
-    msg = ask(make(), source="192.168.2.5", **kw)
+    front = make()
+    msg = ask(front, source="192.168.2.5", **kw)
+    assert msg.early == 403 and msg.body is None
+    # With the cookie of a paired phone too.
+    msg = ask(front, "/", source="192.168.2.5", Cookie=pair(front), **kw)
     assert msg.early == 403
     assert msg.body is None
     assert msg.response.get_one("Connection") == "close"
@@ -358,6 +418,11 @@ def test_a_request_whose_connection_is_not_known_is_refused(make, caplog, status
         ("/collins.mobileconfig", {}),
         ("/static/app.css", {}),
         ("/static/none.js", {}),
+        ("/pair", {}),
+        ("/pair", {"form": {"code": "wrong"}}),
+        ("/pair", {"form": b"\xff"}),
+        ("/logout", {"form": {}}),
+        ("/cert", {"form": {}, "Origin": "null"}),
         ("/cert", {"method": "POST", "body": 1}),
         ("/cert", {"method": "POST"}),
         ("/cert", {"method": "PUT"}),
@@ -404,15 +469,317 @@ def test_the_files(make):
     assert css.text == webpages.CSS and css.response.get_one("Content-Type").startswith("text/css")
 
 
-def test_every_other_page_is_still_to_come(make):
+PUBLIC = ["/cert", "/collins.crt", "/collins.mobileconfig", "/static/app.css", "/pair"]
+
+
+@pytest.mark.parametrize("path", PUBLIC)
+def test_what_needs_no_pairing(make, path):
+    assert ask(make(), path).status == 200
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/", "/logout", "/p/thing", "/s/1", "/cert/", "/pair/", "/cert.key", "/devices.json", "/static/x.js"],
+)
+def test_everything_else_does(make, path):
+    """And whether it exists is not said."""
     front = make()
-    for path in ("/", "/pair", "/p/thing", "/s/1", "/cert/", "/collins.key", "/cert.key"):
-        msg = ask(front, path)
-        assert msg.status == 200 and "Pairing arrives in the next version." in msg.text, path
-    assert ask(front, "/static/app.js").status == 404
-    assert ask(front, "/", method="POST", body=3).status == 404
-    page = ask(front, "/cert", method="POST", body=3)
+    for kw in ({}, {"form": {"csrf": "0" * 32}}, {"Cookie": "a=b"}):
+        msg = ask(front, path, **kw)
+        assert (msg.status, msg.response.get_one("Location"), msg.body) == (303, "/pair", None)
+        assert msg.response.get_one("Set-Cookie") is None
+
+
+def test_every_route_asks_for_what_it_should(make):
+    """A new one is to be put on the right side on purpose."""
+    front = make()
+    assert set(front._public) == set(PUBLIC)
+    cookie = pair(front)
+    for path, methods in front._paired.items():
+        assert ask(front, path).status == 303
+        front._clock.now += 1
+        if "POST" in methods:
+            for form in ({}, {"csrf": ""}, {"csrf": "0" * 32}, {"csrf": "é"}):
+                msg = ask(front, path, form=form, Cookie=cookie)
+                assert msg.status == 403 and "out of date" in msg.text
+
+
+def test_a_paired_phone_is_told_what_there_is_not(make):
+    front = make()
+    cookie = pair(front)
+    assert ask(front, "/static/app.js", Cookie=cookie).status == 404
+    assert ask(front, "/nothing", form={}, Cookie=cookie).status == 404
+    page = ask(front, "/cert", form={})
     assert page.status == 405 and page.response.get_one("Allow") == "GET"
+    page = ask(front, "/", form={}, Cookie=cookie)
+    assert page.status == 405 and page.response.get_one("Allow") == "GET"
+    page = ask(front, "/logout", Cookie=cookie)
+    assert page.status == 405 and page.response.get_one("Allow") == "POST"
+
+
+# -- a POST is from a page of ours (D42) --------------------------------------------------------
+
+
+OURS = f"https://{HOST}"
+
+
+@pytest.mark.parametrize("site", ["same-origin", None])
+def test_a_form_of_ours_is_taken(make, site):
+    front = make()
+    form = {"code": front.pair()["code"], "name": "x"}
+    assert ask(front, "/pair", form=form, Origin=OURS, Sec_Fetch_Site=site).status == 303
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": None},
+        {"Origin": ""},
+        {"Origin": "null"},
+        {"Origin": f"https://{BIND}:7444"},
+        {"Origin": f"https://{BIND}"},
+        {"Origin": f"http://{HOST}"},
+        {"Origin": f"HTTPS://{HOST}"},
+        {"Origin": f"{OURS}/"},
+        {"Origin": f"{OURS}, {OURS}"},
+        {"Origin": "https://evil.example"},
+        {"Sec_Fetch_Site": "same-site"},
+        {"Sec_Fetch_Site": "cross-site"},
+        {"Sec_Fetch_Site": "none"},
+        {"Sec_Fetch_Site": ""},
+        {"browser": False},
+    ],
+)
+def test_and_no_other(make, headers):
+    """Refused by the headers alone, and before a code is looked at."""
+    front = make()
+    form = {"code": front.pair()["code"], "name": "x"}
+    msg = ask(front, "/pair", form=form, **headers)
+    assert msg.early == 403 and msg.body is None and msg.accumulates is False
+    assert front.status()["devices"] == [] and not front.codes._failures
+    assert ask(front, "/pair", form=form).status == 303  # the code is as good as it was
+    cookie = pair(front)
+    msg = ask(front, "/logout", form={"csrf": csrf(cookie)}, Cookie=cookie, **headers)
+    assert msg.early == 403 and ask(front, "/", Cookie=cookie).status == 200
+
+
+def test_two_origins_are_none(make):
+    front = make()
+    msg = Message(form={"code": "x"})
+    msg.request.append("Origin", OURS)
+    front._connections.append(web._Tracked(Connection(), web._peer(msg.remote), 0))
+    front._on_early(None, msg, "/pair", None)
+    assert msg.status == 403
+
+
+def test_a_name_of_ours_is_an_origin_of_ours(make):
+    front = make(web_names="Box.lan")
+    form = {"code": front.pair()["code"]}
+    assert ask(front, "/pair", form=form, host="box.lan:7443").status == 303
+    form = {"code": front.pair()["code"]}
+    assert ask(front, "/pair", form=form, host="box.lan:7443", Origin=OURS).status == 403
+
+
+# -- pairing (§3.4) ---------------------------------------------------------------------------------
+
+
+def test_a_code_is_for_the_address_it_listens_on(make):
+    front = make()
+    minted = front.pair()
+    code = minted["code"]
+    assert webauth.shown_code(code) == code
+    assert minted["url"] == f"{OURS}/pair?code={code}"
+    assert minted["paused"] == 0 and len(minted["qr"]) == len(minted["qr"][0]) > 21
+    front.kept["web_enabled"] = False
+    front.apply_settings()
+    assert front.pair() is None
+
+
+def test_a_get_never_uses_a_code_up(make):
+    front = make()
+    code = front.pair()["code"]
+    for _ in range(3):
+        msg = ask(front, "/pair", query={"code": code.lower()})
+        assert msg.status == 200 and f'<input type="hidden" name="code" value="{code}">' in msg.text
+    assert ask(front, "/pair", form={"code": code, "name": "x"}).status == 303
+
+
+def test_a_paired_browser_never_pairs_twice(make):
+    """And the code is not looked at: neither spent nor a failure."""
+    front = make()
+    cookie = pair(front)
+    code = front.pair()["code"]
+    for kw in (
+        {"query": {"code": code}},
+        {"query": {}},
+        {"form": {"code": code, "name": "again"}},
+        {"form": {"code": "wrong"}},
+        {"form": b"\xff"},
+    ):
+        front._clock.now += 1
+        msg = ask(front, "/pair", Cookie=cookie, **kw)
+        assert (msg.status, msg.response.get_one("Location"), msg.body) == (303, "/", None)
+        assert msg.response.get_one("Set-Cookie") is None
+    assert not front.codes._failures and len(front.status()["devices"]) == 1 and len(front.told) == 1
+    assert ask(front, "/pair", form={"code": code}, Cookie=cookie, Origin="null").status == 403
+    # Logged out it can, with the same code; a cookie that is no good is none.
+    ask(front, "/logout", form={"csrf": csrf(cookie)}, Cookie=cookie)
+    assert ask(front, "/pair", Cookie=cookie).status == 200
+    assert ask(front, "/pair", form={"code": code, "name": "again"}, Cookie=cookie).response.get_one(
+        "Location"
+    ) == "/"
+    assert [row["name"] for row in front.status()["devices"]] == ["again"]
+
+
+@pytest.mark.parametrize("code", ["", "abc", "ABCD-EFGU", '"><script>alert(1)</script>', "é" * 8])
+def test_what_is_no_code_is_not_on_the_page(make, code):
+    msg = ask(make(), "/pair", query={"code": code})
+    assert msg.status == 200 and '<input type="text" id="code"' in msg.text and "hidden" not in msg.text
+    assert "script" not in msg.text and (not code or code not in msg.text)
+
+
+def test_pairing_lets_a_phone_in_and_tells(make, caplog):
+    caplog.set_level(logging.DEBUG, logger="collins")
+    front = make()
+    code = front.pair()["code"]
+    form = {"code": code.lower().replace("-", " "), "name": " My\u202e\u200b\n {phone} <b> "}
+    msg = ask(front, "/pair", form=form)
+    assert (msg.status, msg.response.get_one("Location"), msg.body) == (303, "/", None)
+    set_cookie = msg.response.get_one("Set-Cookie")
+    cookie = set_cookie.partition(";")[0]
+    device, token = webauth.parse_cookie(cookie, 7443)
+    assert set_cookie == webauth.cookie_header(device, token, 7443)
+    assert cookie.startswith("__Host-collins_web_7443=")
+    [row] = front.status()["devices"]
+    assert set(row) == {"id", "name", "created", "last_seen", "source"}
+    assert (row["id"], row["name"], row["source"]) == (device, "My {phone} <b>", PHONE)
+    assert front.told == [f"A device was paired with the web interface from {PHONE}: My {{phone}} <b>"]
+    home = ask(front, "/", Cookie=cookie)
+    assert home.status == 200 and "Projects arrive in the next version." in home.text
+    assert f'name="csrf" value="{csrf(cookie)}"' in home.text and token not in home.text
+    again = ask(front, "/pair", form={"code": code, "name": "x"})
+    assert again.status == 403 and "used already" in again.text and len(front.told) == 1
+    ask(front, "/pair", query={"code": code}, page=f"/pair?code={code}")
+    for secret in (code, code.replace("-", ""), token, cookie, csrf(cookie), "code=", "Referer"):
+        assert secret not in caplog.text and secret not in "".join(front.told)
+    assert "'/pair' 303" in caplog.text
+
+
+@pytest.mark.parametrize("name", ["", " \u200f\n"])
+def test_a_phone_with_no_name(make, name):
+    front = make()
+    pair(front, name)
+    assert front.status()["devices"][0]["name"] == "Phone"
+    assert ask(front, "/pair", form={"code": front.pair()["code"]}).status == 303
+
+
+def test_a_cookie_of_another_listener_is_none(make):
+    front = make()
+    cookie = pair(front)
+    assert ask(front, "/", Cookie=cookie.replace("_7443", "_7444")).status == 303
+    assert ask(front, "/", Cookie=f"{cookie}; {cookie}").status == 303
+    assert ask(front, "/", Cookie=cookie[:-1] + ("A" if cookie[-1] != "A" else "B")).status == 303
+    front.kept["web_port"] = 7444
+    front.apply_settings()
+    front._run.land()
+    assert ask(front, "/", Cookie=cookie, host=f"{BIND}:7444").status == 303
+
+
+def test_ten_wrong_codes_pause_it_and_are_told_once(make):
+    front = make()
+    good = front.pair()["code"]
+    pages = []
+    for n in range(10):
+        pages.append(ask(front, "/pair", form={"code": "wrong", "name": "x"}, source=f"192.168.1.{30 + n}"))
+    assert [page.status for page in pages] == [403] * 10
+    assert ["is paused" in page.text for page in pages] == [False] * 9 + [True]
+    line = "Pairing with the web interface is paused: 10 wrong codes, the last from 192.168.1.39"
+    assert front.told == [line]
+    msg = ask(front, "/pair", form={"code": good, "name": "x"})
+    assert msg.status == 403 and "is paused" in msg.text and front.status()["devices"] == []
+    assert "is paused" in ask(front, "/pair", query={"code": good}).text
+    minted = front.pair()
+    assert 590 < minted["paused"] <= 600 and front.told == [line]
+
+
+def test_no_place_for_another_phone(make):
+    front = make()
+    for _ in range(webauth.DEVICES_MAX):
+        front.devices.pair("x", PHONE)
+    code = front.pair()["code"]
+    msg = ask(front, "/pair", form={"code": code, "name": "x"})
+    assert msg.status == 409 and "get a new code" in msg.text and front.told == []
+    assert msg.response.get_one("Set-Cookie") is None
+    assert "used already" in ask(front, "/pair", form={"code": code, "name": "x"}).text
+
+
+def test_a_phone_that_cannot_be_saved_is_not_paired(make, tmp_path):
+    front = make()
+    code = front.pair()["code"]
+    (tmp_path / "web").rmdir()
+    msg = ask(front, "/pair", form={"code": code, "name": "x"})
+    assert msg.status == 500 and "Get a new code" in msg.text
+    assert msg.response.get_one("Set-Cookie") is None and front.told == []
+    assert front.status()["devices"] == []
+
+
+def test_a_notification_that_fails_costs_no_pairing(make, caplog):
+    front = make()
+    front._notify = lambda *_a: 1 / 0
+    assert ask(front, "/", Cookie=pair(front)).status == 200
+    assert "could not be posted" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"form": b"code=\xff\xfe"},
+        {"form": {"code": "x", "name": "n" * (web.FIELD_MAX + 1)}},
+        {"form": b"&".join(b"a=1" for _ in range(web.FIELDS_MAX + 1))},
+        {"form": {"code": "x"}, "Content_Type": "text/plain"},
+        {"form": {"code": "x"}, "Content_Type": None},
+    ],
+)
+def test_a_form_that_cannot_be_read_spends_nothing(make, kw):
+    front = make()
+    msg = ask(front, "/pair", **kw)
+    assert msg.status == 400 and "could not read" in msg.text and not front.codes._failures
+    longest = {"code": "x", "name": "n" * web.FIELD_MAX}
+    assert ask(front, "/pair", form=longest, Content_Type=f"{web.FORM}; charset=UTF-8").status == 403
+
+
+def test_a_phone_unpairs_itself(make):
+    front = make()
+    mine, other = pair(front, "mine"), pair(front, "other")
+    msg = ask(front, "/logout", form={"csrf": csrf(other)}, Cookie=mine)
+    assert msg.status == 403 and len(front.status()["devices"]) == 2
+    msg = ask(front, "/logout", form={"csrf": csrf(mine)}, Cookie=mine, page="/")
+    assert (msg.status, msg.response.get_one("Location")) == (303, "/pair")
+    assert msg.response.get_one("Set-Cookie") == webauth.cleared_cookie_header(7443)
+    assert [row["name"] for row in front.status()["devices"]] == ["other"]
+    assert ask(front, "/", Cookie=mine).status == 303 and ask(front, "/", Cookie=other).status == 200
+
+
+def test_unpairing_that_cannot_be_saved_says_so_and_holds(make, tmp_path, monkeypatch):
+    front = make()
+    cookie = pair(front)
+
+    def full(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(front._device_file, "_save", full)
+    msg = ask(front, "/logout", form={"csrf": csrf(cookie)}, Cookie=cookie)
+    assert msg.status == 500 and "could not write that down" in msg.text
+    assert msg.response.get_one("Set-Cookie") == webauth.cleared_cookie_header(7443)
+    assert ask(front, "/", Cookie=cookie).status == 303 and front.status()["devices"] == []
+    monkeypatch.undo()
+    front._device_file.write(webauth.parse_cookie(cookie, 7443)[0], None)  # it can again
+    assert json.loads((tmp_path / "web" / webcert.DEVICES_FILE).read_text()) == {}
+
+
+def test_the_devices_outlive_the_service(make):
+    cookie = pair(make())
+    assert ask(make(), "/", Cookie=cookie).status == 200
 
 
 def test_the_language_is_the_browsers(make):
@@ -692,8 +1059,12 @@ def test_what_goes_in_a_page_is_escaped():
 @pytest.mark.parametrize("lang", [code for code, _name in i18n.LANGUAGES if code])
 def test_the_pages_keep_to_the_policy(lang):
     """No inline style or script, nothing from elsewhere, a viewport."""
-    pages = [webpages.render_cert({"fingerprint": "AB"}, lang), webpages.render_coming({}, lang)]
-    pages += [webpages.render_error({"status": n}, lang) for n in (404, 405, 411, 413, 429, 500, 418)]
+    pages = [webpages.render_cert({"fingerprint": "AB"}, lang), webpages.render_unpaired({}, lang)]
+    pages += [webpages.render_home({"csrf": "ab"}, lang)]
+    pages += [webpages.render_pair({"code": "", "notice": n}, lang) for n in ("", *webpages.PAIR_NOTICES)]
+    pages += [webpages.render_pair({"code": "AB", "notice": ""}, lang)]
+    errors = (400, 403, 404, 405, 411, 413, 429, 500, 418)
+    pages += [webpages.render_error({"status": n}, lang) for n in errors]
     for page in pages:
         assert page.startswith("<!DOCTYPE html>") and f'<html lang="{lang}">' in page
         assert "style=" not in page and "<style" not in page and "<script" not in page and "http" not in page
@@ -765,6 +1136,77 @@ def test_a_client_switches_it_and_reads_how_it_is_doing(app_state, projects_dir,
         core.shutdown()
 
 
+def test_a_code_over_the_api_and_a_row_in_the_history(app_state, projects_dir, tmp_path, monkeypatch):
+    import inproc
+
+    from collins.api import protocol
+    from collins.api.protocol import RequestRefused
+    from collins.service.core import ServiceCore
+    from collins.store import SessionStore
+
+    monkeypatch.setenv("COLLINS_WEB_DIR", str(tmp_path / "web"))
+    state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    core.start_store(SessionStore(state))
+    client = inproc.LoopbackServer(core).connect(lambda *_a: None, lambda *_a: None)
+    try:
+        with pytest.raises(RequestRefused) as refused:
+            client.request({"t": "web.pair"})
+        assert refused.value.error == "refused"
+        assert refused.value.details == {"reason": protocol.WEB_NOT_LISTENING, "problem": ""}
+        core.web._serving = (webauth.parse_address(BIND), 7443)
+        reply = client.request({"t": "web.pair"})
+        assert reply["url"] == f"{OURS}/pair?code={reply['code']}" and reply["paused"] == 0
+        assert core.web.codes.redeem(reply["code"], PHONE)
+        core.web.webdir.mkdir()
+        core.web.devices.pair("Phone", PHONE)
+        assert client.request({"t": "web.status"})["devices"][0]["name"] == "Phone"
+        core.web._tell(web.PAIRED_MSGID, source=PHONE, name="{x}")
+        [row] = core.notifications.center.rows()
+        assert (row.kind, row.session_id, row.title, row.read) == ("web", "", "Web interface", False)
+        assert row.body == f"A device was paired with the web interface from {PHONE}: {{x}}"
+        assert state.get_notifications()[0]["msgid"] == web.PAIRED_MSGID
+    finally:
+        core.shutdown()
+
+
+@pytest.mark.parametrize("command, subscribed, runs", [("tell", False, 2), ("tell", True, 0), ("", False, 0)])
+def test_a_pairing_and_a_pause_run_the_notify_command_with_nobody_there(
+    app_state, projects_dir, tmp_path, monkeypatch, command, subscribed, runs
+):
+    import inproc
+
+    from collins.service.core import ServiceCore
+    from collins.store import SessionStore
+
+    monkeypatch.setenv("COLLINS_WEB_DIR", str(tmp_path / "web"))
+    state = app_state.AppState(migrate=True, device=False)
+    state.set_setting("notify_command", command)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    core.start_store(SessionStore(state))
+    client = inproc.LoopbackServer(core).connect(lambda *_a: None, lambda *_a: None)
+    ran = []
+    core.notifications._run_async = lambda fn: fn()
+    core.notifications._run = lambda template, env: ran.append((template, env)) or (0, "")
+    try:
+        if subscribed:
+            client.request({"t": "subscribe"})
+        core.web.webdir.mkdir()
+        device, _token = core.web.devices.pair(" $(id)\u2028\x00 {name} " + "x" * 80, PHONE)
+        name = core.web._device_file.read()[device]["name"]
+        core.web._tell(web.PAIRED_MSGID, source=PHONE, name=name)
+        core.web._on_locked(PHONE)
+        assert len(ran) == runs and len(core.notifications.center.rows()) == 2
+        for (template, env), end in zip(ran, (f"{PHONE}: {name}", f"the last from {PHONE}"), strict=False):
+            assert template == "tell" and env["COLLINS_NOTIFY_BODY"].endswith(end)
+            assert len(env["COLLINS_NOTIFY_BODY"].splitlines()) == 1
+            given = {key[15:]: env[key] for key in env if key.startswith("COLLINS_NOTIFY_")}
+            del given["BODY"]
+            assert given == {"KIND": "web", "TITLE": "Web interface", "SESSION": "", "PROJECT": "", "URL": ""}
+    finally:
+        core.shutdown()
+
+
 def test_a_core_with_no_state_has_none(tmp_path):
     import inproc
 
@@ -776,8 +1218,9 @@ def test_a_core_with_no_state_has_none(tmp_path):
     try:
         core.start_web()
         core.stop_web()
-        with pytest.raises(RequestRefused) as refused:
-            client.request({"t": "web.status"})
-        assert refused.value.error == "unknown"
+        for request in ("web.status", "web.pair"):
+            with pytest.raises(RequestRefused) as refused:
+                client.request({"t": request})
+            assert refused.value.error == "unknown"
     finally:
         core.shutdown()

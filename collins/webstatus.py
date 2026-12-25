@@ -1,7 +1,8 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 
 """What `web.status` says of the web interface, in words: the one place its
-problems are sentences. `collins-service --check` reads it; no window does yet.
+problems are sentences. `collins-service --check` and `--web-pair` read it; no
+window does yet.
 
 GTK-free, and no `gi` at all.
 """

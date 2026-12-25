@@ -38,7 +38,11 @@ history and only a row read elsewhere meanwhile comes down. A row the
 service posted with no client (a `notify_user` from a detached session)
 arrives in that snapshot unread and is never announced on the desktop:
 the snapshot never delivers (the `notify_command` sink, below, is what
-runs for it). Each client
+runs for it). **The one exception is kind `web`** (mobile-web D44): `resynced()`
+tells `on_posted` of each unread web row the snapshot brought that this process
+has not told yet (`_told_web`, in memory). A launch's snapshot lands before its
+window exists, so `App._owed_posted` holds those until 1 s after the first
+`present`. Each client
 applies the delivery table below with its own
 focus; the card, sound, desktop notification, flash, tray, dock badge and
 Caffeine are pure client. **A row's text is a msgid and args** (§3.14):
@@ -116,9 +120,10 @@ prompt first: a fresh spawn's progress hint is no turn until one was.
 `ServiceNotifications.sink(kind, session, title, project, body)` runs it
 when the setting is non-empty and `has_clients()` is false (the core
 passes `lambda: bool(self._subscribers)`; a bare instance uses its own
-subscribers). Two producers call it: `SessionTools._headless_notify_user`
-(kind `message`, the agent's text as the body) and
-`ServiceCore._push_finished` when `_subscribers` is empty (kind
+subscribers). Three producers call it: `SessionTools._headless_notify_user`
+(kind `message`, the agent's text as the body), `ServiceCore._web_notify`
+(kind `web`, at once; session, project and URL empty, the phone's own name in
+the body) and `ServiceCore._push_finished` when `_subscribers` is empty (kind
 `finished`, body `Finished a run`, the item's name and project). A message
 goes at once; a counted finish is **held** (`service/finishpush.py`,
 `FinishPush`, GLib-free, timers injected; `ServiceActivity.push`).
@@ -198,7 +203,13 @@ every badge shows, and the **delivery table**; the widgets hang off one
 `changed()` callback (`connect` / `disconnect`). Kinds: `message`
 (`notify_user`), `bell` (a terminal BEL), `finished` (a run ended and nobody
 looked — a *synthetic* row `set_green` owns, tracking the sidebar's unread
-flag one-for-one), `update` (a newer Collins; no session). Focus states from
+flag one-for-one), `update` (a newer Collins; no session), `web` (the web
+interface paired a phone or paused pairing; no session, posted by the service
+alone, delivered as a message is; its title is a msgid too, which the mirror
+translates). A *message* with no session is a tab's with no
+id yet and `RemoteNotifications._is_news` never announces it, which is why the
+web interface has a kind. Its desktop notification is sent under the row's id and
+withdrawn when the row is read (`App._unread_web`). Focus states from
 `focus_state(any_window_active, tab_window_active, tab_selected)`:
 `selected`, `elsewhere` (in Collins, another tab), `unfocused` (no Collins
 window active — hidden windows are never active).
@@ -276,7 +287,7 @@ bell nobody has gone to. Never unread + working: a busy row's green row
 counts 0 until the turn ends (`SessionStore.busy-changed`). Placeholders
 (tabs without a session id yet) are keyed by placeholder id and rekeyed on
 resolve (`rekey_session`); their green rows are driven from `MainWindow._set_
-placeholder_unread` since store rows only. Message, bell and update rows
+placeholder_unread` since store rows only. Message, bell, update and web rows
 persist in `state.json` (`clean_records`); finished rows don't. Reading:
 going to the session marks its rows read (`mark_session_read`); opening or
 scrolling the sheet reads nothing.

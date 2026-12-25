@@ -7,20 +7,22 @@ description: >-
   certificate it makes with openssl (webcert.py), the source gate before TLS and
   the "machine itself" rule, the host, cookie, CSRF, pairing-code and rate rules
   (webauth.py), the body and connection bounds, the pages with no JavaScript
-  (webpages.py), web.status and its words (webstatus.py), the Preferences group.
+  (webpages.py), pairing a phone (web.pair, collins-service --web-pair, the QR
+  code, devices.json, the notification), web.status and its words
+  (webstatus.py), the Preferences group.
   Use when changing any of those modules, adding a route, a page or a header,
   adding a problem or a web.* request, building a later PR of
   ~/specs/collins/mobile-web.md on top, or debugging "Not listening", "Refusing
   everybody", a phone that is closed before any page, a certificate a phone
-  trusted and no longer does, or a 421.
+  trusted and no longer does, a 421, a form that is a 403, or a phone sent back
+  to /pair.
 ---
 
 # The web interface
 
 `~/specs/collins/mobile-web.md` is the design. Built so far: the listener, its
-gate and the certificate's pages (PR-W2). Pairing, the session pages and the
-status, QR code and device list in Preferences come in the PRs after; the rules
-they need are written and tested in `webauth.py` already.
+gate and the certificate's pages (PR-W2), pairing (PR-W2b). The session pages and
+the status, QR code and device list in Preferences come in the PRs after.
 
 It is the only thing of Collins' that listens on a network, and it runs **on the
 main loop of the process that owns every session's pty**. Nothing in it may
@@ -34,7 +36,9 @@ block, raise out of a callback, or leave a descriptor behind.
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
 | `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
 | `webpages.py` | The pages: strings in, HTML out. No Soup, no service object |
-| `webstatus.py` | `web.status` in words, for `--check` (no window shows them yet; nor the fingerprint, which is `openssl x509` on `cert.pem`, as the guide has it) |
+| `webstatus.py` | `web.status` in words, for `--check` and `--web-pair` (no window shows them yet) |
+| `qrrender.py` | A string as a QR code's rows (over the vendored `qrcodegen.py`), and those as terminal text |
+| `service/main.py` | `web_pair` and `pairing_lines`: `--web-pair`, which prints the fingerprint too |
 
 `ServiceCore.web` is a `WebFront` (None on a core with no state, whose hello then
 lists no `web`). `Service` calls `start_web` after the API socket listens and
@@ -112,6 +116,50 @@ would be refused. CI has no runtime directory; to see what it sees, unset
 made there until the interface is switched on, so a throwaway id leaves nothing
 behind; a test that does switch it on sets `COLLINS_WEB_DIR`.
 
+## Pairing
+
+`web.pair` → `WebFront.pair` mints a code; `GET /pair?code=` puts it in the form;
+`POST /pair` spends it (`_pair`), writes the device, posts the notification and
+answers a 303 to `/` with the cookie.
+
+- **The two route tables are the gate.** `_public` (`/pair`, the certificate's
+  three, the style sheet) is what an unpaired browser gets; anything else, known or
+  not, is a 303 to `/pair`. A new route goes in `_paired`, and
+  `test_every_route_asks_for_what_it_should` fails until a new public one is
+  written down.
+- **A paired browser never pairs twice**: `/pair` with a good cookie is a 303 to
+  `/`, the code not read, spent or counted. A second row for one browser is one no
+  phone can present, and it counts toward the 20 (`DEVICES_MAX`) like those of a
+  changed port, whose cookies have another name.
+- **Nothing on the service's side revokes a device yet** (PR-W5: `web.revoke`,
+  Preferences, `--web-devices`, `--web-unpair`). `devices.json` is read once and
+  written back whole, so deleting it works only with the service stopped, which is
+  what the guide says; switching the interface off unpairs nobody.
+- **The person is told wherever they are** (`ServiceCore._web_notify`): the row, and
+  with no client subscribed the notify command; a window that connects later
+  announces the unread row (`collins-notifications-and-tray`).
+- **A POST is from a page of ours or it is a 403** (`_own_page`, in the early
+  handler: no body kept, no code spent). `Origin` must be exactly `https://` and
+  the `Host` header; `Sec-Fetch-Site`, when there is one, `same-origin`. Behind the
+  cookie, `_own_form` also wants the device's `csrf` field. A new form has
+  `_hidden("csrf", …)`, and a script's request sends the same field.
+- **`Referrer-Policy` stays `same-origin`.** Under `no-referrer` Chrome and
+  Firefox send `Origin: null` with our own form (measured, 159 and 161), and nobody
+  could pair. The price is a Referer with `?code=` to ourselves: no log line has a
+  Referer, a query string, a body, a code, a token or a cookie, and
+  `check_web_listener.py` reads the service's DEBUG log for them.
+- **A code is spent before the rest can fail** (`TooManyDevices`, a full disk): the
+  page says to get a new one. The device count is not looked at first: a page that
+  said "full" to a wrong code would tell a stranger something.
+- **A device is cut off in memory first.** `DeviceBook.revoke`
+  refuses the device even when the disk write fails, and the page says so then.
+- **The device's name is a stranger's text**: `webauth` cleans it, `_h` escapes it,
+  and the notification says the source before it.
+- The cookie has the port in its name, since a browser does not tell ports apart.
+- `--web-pair` prints the same whether or not a terminal reads it: `ansi_blocks`
+  names both colours, since an inverted QR code is not read; `NO_COLOR` draws for a
+  dark background and says so. It never asks the terminal anything.
+
 ## Rules that hold for every later PR
 
 - Never a plain-HTTP listener, a wildcard or public bind, or a certificate that
@@ -134,14 +182,19 @@ behind; a test that does switch it on sets `COLLINS_WEB_DIR`.
 | both handlers, the accept, the sweep, the settings' life, on fakes (headers and addresses are libsoup's and Gio's own) | `tests/test_web_routes.py` |
 | the rules / the certificate | `tests/test_webauth.py` / `tests/test_webcert.py` |
 | the words | `tests/test_webstatus.py` |
-| the real thing: sockets, TLS, memory, descriptors | `scripts/check_web_listener.py` (14 s, no window) |
+| the real thing: sockets, TLS, pairing, `--web-pair`, the log, memory, descriptors | `scripts/check_web_listener.py` (18 s, no window) |
+| the notification in a window | `scripts/check_tabless_notifications.py` |
+| `--web-pair`'s text | `tests/test_service_main.py` |
 | no box reaches it | `tests/test_sandboxplan.py` |
-| the published `web.status` | the kit's families check (`conformance/`) |
+| the published `web.status` and `web.pair` | the kit's families check (`conformance/`) |
 
 - **Ports come from the kernel** (`free_port`), never from a constant: other
   sessions run checks at the same time, and one could take it in between, so
   `serve` tries again.
-- A phone is `ssl.create_default_context(cafile=<the certificate>)`: verifying
-  against it alone is what a phone that trusts it does.
+- A phone is `scripts/web_client.py`'s `Phone`, whose TLS trusts the certificate
+  alone, as a phone that installed it does, and which sends the headers a browser
+  sends (`browser_headers`; the route tests' fake request uses it too). A bare
+  `http.client` POST is the "no browser" case and a 403. When a header starts to
+  matter, measure a real browser and put it there first.
 - From the machine itself, only an address listed by itself is served. On
   loopback list `127.0.0.1`, not `127.0.0.0/8`.

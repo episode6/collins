@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -1780,6 +1780,7 @@ class App(Adw.Application):
         # _on_notifications_changed). Taken before the listener connects, so
         # the first change has a baseline to differ from.
         self._unread_sessions = self.notification_center.unread_sessions()
+        self._unread_web = self.notification_center.unread_of_kind(notifycenter.KIND_WEB)
         # Whether an update's desktop notification is up, for the withdraw
         # when its row is read (the update has no session key to be
         # withdrawn under; see _on_notifications_changed).
@@ -1973,6 +1974,11 @@ class App(Adw.Application):
         for key in self._unread_sessions - unread:
             self.withdraw_notification(key)
         self._unread_sessions = unread
+        # A web row's is sent under the row's own id.
+        unread_web = self.notification_center.unread_of_kind(notifycenter.KIND_WEB)
+        for row_id in self._unread_web - unread_web:
+            self.withdraw_notification(row_id)
+        self._unread_web = unread_web
         # The update's notification has no session key: it comes down when
         # no unread update row is left — clicked, read, removed or cleared.
         if self._update_desktop_sent and not self.notification_center.has_unread_kind(
@@ -2708,6 +2714,7 @@ class App(Adw.Application):
         # the one subscribe fills it too.
         self.notification_center = RemoteNotifications(link)
         self.notification_center.on_finished.append(self._on_run_finished)
+        self._owed_posted: list[notifycenter.Notification] = []  # announced once there is a window
         self.notification_center.on_posted.append(self._on_row_posted)
         # And the copy of the marks on each session's diff (remotediffs).
         remotediffs.mirror_for(link)
@@ -3233,13 +3240,25 @@ class App(Adw.Application):
 
     def _on_row_posted(self, row: notifycenter.Notification) -> None:
         """The service posted *row*, a message or a bell of a session with no
-        tab (RemoteNotifications.on_posted): the main window announces it. A
-        session some window has a tab for is announced from its tab."""
-        if session_window(self, row.session_id) is not None:
+        tab or a word of the web interface's (RemoteNotifications.on_posted):
+        the main window announces it. A session some window has a tab for is
+        announced from its tab. What the launch's own snapshot brings comes
+        before there is a window, and waits for it (`_announce_owed`)."""
+        if row.session_id and session_window(self, row.session_id) is not None:
             return
         window = self._main_window()
         if window is not None:
             window.announce_posted(row)
+        elif row.kind == notifycenter.KIND_WEB:
+            self._owed_posted.append(row)
+
+    def _announce_owed(self) -> bool:
+        owed, self._owed_posted = self._owed_posted, []
+        for row in owed:
+            # Another client may have read it meanwhile.
+            if self.notification_center.get(row.id) is row and not row.read:
+                self._on_row_posted(row)
+        return GLib.SOURCE_REMOVE
 
     def _show_refused_write(self, text: str) -> None:
         """A write the service refused, already reverted in the mirror:
@@ -3616,6 +3635,10 @@ class App(Adw.Application):
             else:
                 self._launch_work(window)
         window.present()
+        if self._owed_posted:
+            # Once the window has had the time to be the active one: a card in
+            # it, and not a desktop notification.
+            GLib.timeout_add_seconds(1, self._announce_owed)
 
     def _launch_work(self, window: MainWindow) -> None:
         """What a launch's first window does once the mirrors are filled: at

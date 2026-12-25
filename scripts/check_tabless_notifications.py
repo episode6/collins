@@ -23,7 +23,11 @@ and calls `notify_user` through the real stdio shim when told to:
 - a tab detached in the turn it attached in leaves its session running;
 - a finished run is announced with *Announce finished runs* on, and only then;
 - with a tab open on the session, selected or not, its tab announces it and
-  nothing is announced twice.
+  nothing is announced twice;
+- a phone paired with the web interface is a card in Collins and a desktop
+  notification away from it, one for each, which goes when its row is read; one
+  paired before the window was there is announced by the launch, and never
+  again after a reconnect.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_notifications.py
@@ -35,8 +39,10 @@ The sound and the desktop notifications are recorded, never sent.
 import json
 import os
 import signal
+import socket
 import sys
 import tempfile
+import time
 import uuid
 
 E2E = tempfile.mkdtemp(prefix="collins-tabnote-")
@@ -49,6 +55,7 @@ os.environ["COLLINS_PROJECTS_DIR"] = f"{E2E}/projects"
 os.environ["COLLINS_CLAUDE_CONFIG"] = f"{E2E}/claude.json"
 os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
 os.environ["COLLINS_UPLOADS_DIR"] = f"{E2E}/uploads"
+os.environ["COLLINS_WEB_DIR"] = f"{E2E}/web"
 os.environ["XDG_CONFIG_HOME"] = f"{E2E}/config"
 os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
 
@@ -70,10 +77,15 @@ for old in (ARCHIVED, MOVED):
                              "message": {"role": "user", "content": "long done"}}) + "\n")
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
+# A phone paired while no window was there, and a message from then too.
+PAIRED = {"id": "paired-before", "kind": "web", "session_id": "", "title": "Web interface",
+          "project": "", "body": "A phone", "msgid": "A phone", "when": time.time() - 60, "read": False}
+MISSED = {**PAIRED, "id": "missed", "kind": "message", "session_id": ARCHIVED, "title": "old"}
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     json.dump(
-        {"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"}}, fh
+        {"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"},
+         "notifications": [PAIRED, MISSED]}, fh,
     )
 
 
@@ -189,11 +201,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
+import web_client  # noqa: E402
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from collins import apilink, i18n, notifycenter, notifysound, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.state import AppState  # noqa: E402
+from collins.window import MainWindow  # noqa: E402
 
 PASSED = 0
 FAILED = 0
@@ -267,12 +281,23 @@ def notify(message: str):
 
 
 def script():
+    announced: list = []  # what windows were told the service posted
+    real_announce = MainWindow.announce_posted
+
+    def announce(window, row):
+        announced.append(row.id)
+        return real_announce(window, row)
+
+    MainWindow.announce_posted = announce
     yield from until(lambda: app.get_active_window() is not None)
     win = app.get_active_window()
     center, cards = app.notification_center, win.notify_cards
     sent: list = []  # (key, the notification), recorded instead of sent
     app.send_notification = lambda key, note: sent.append((key, note))
     win.is_active = lambda: True  # the focus is the check's to declare
+    yield from until(lambda: announced, 5)
+    check("a phone paired before the launch is announced by it, and nothing else is",
+          announced == [PAIRED["id"]], announced)
     tab = win.start_background_session(REPO)
     tab.feed_child_text("\x7f")  # used, or it is given no transcript
     yield from until(lambda: tab.session_id and tab.takes_prompt())
@@ -517,6 +542,58 @@ def script():
     yield from until(lambda: win._page_for_pty(nameless) is not None, 5)
     check("...whose click attaches that pty", win._page_for_pty(nameless) is not None)
     check("...and reads its row", all(r.read for r in center.rows() if r.session_id == key), center.rows())
+
+    # -- a phone is paired: news of no session --
+    link = apilink.current()
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    for setting, value in (("web_bind", "127.0.0.1"), ("web_port", port),
+                           ("web_allowed_sources", "127.0.0.1"), ("web_enabled", True)):  # fmt: skip
+        app.state.set_setting(setting, value)
+    yield from until(lambda: link.call({"t": "web.status"})["listening"], 15)
+
+    def pair(name):
+        phone = web_client.Phone(port, f"{E2E}/web/cert.pem")  # a new one: a paired one never pairs again
+        code = link.call({"t": "web.pair"})["code"]
+        return phone.post("/pair", {"code": code, "name": name}, page=f"/pair?code={code}")[0]
+
+    quiet()
+    paired = pair("Pixel <b>")
+    yield from until(lambda: shown, 5)
+    check("a phone paired is one card, of no session",
+          paired == 303 and [(r.kind, r.session_id, r.title, page) for r, page in shown]
+          == [(notifycenter.KIND_WEB, "", "Web interface", None)], (paired, shown))  # fmt: skip
+    line = "A device was paired with the web interface from 127.0.0.1: "
+    check("...with the phone's name, the sound and no desktop notification",
+          shown and shown[0][0].body == f"{line}Pixel <b>" and len(PLAYED) == 1 and sent == [], (shown, sent))
+    pages = win.tab_view.get_n_pages()
+    center.mark_read(shown[0][0].id)
+    quiet()
+    win.is_active = lambda: False
+    withdrawn: list = []
+    app.withdraw_notification = withdrawn.append
+    pair("one")
+    pair("two")
+    yield from until(lambda: len(sent) == 2, 5)
+    ids = [r.id for r in reversed(center.rows()) if r.kind == notifycenter.KIND_WEB][1:]
+    check("with no window active, a desktop notification for each, neither in the other's place",
+          [key for key, _note in sent] == ids and len(set(ids)) == 2 and shown == [], (sent, ids, shown))
+    went = app.focus_session_id("")
+    center.mark_read(ids[0])
+    yield 300
+    check("...whose click opens no tab, and which goes when its row is read",
+          went is False and withdrawn == ids[:1] and win.tab_view.get_n_pages() == pages, (went, withdrawn))
+    win.is_active = lambda: True
+    before = len(announced)
+    e2e_service.stop_service(service)
+    yield from until(lambda: app._connection.state != "connected", 10)
+    service = e2e_service.start_service()
+    yield from until(lambda: app._connection.state == "connected" and center.get(ids[1]) is not None, 20)
+    yield 300
+    check("a reconnect tells of the one still unread no second time",
+          center.get(ids[1]) is not None and not center.get(ids[1]).read and announced[before:] == [],
+          (center.rows(), announced))
 
 
 SCRIPT = script()

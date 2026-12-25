@@ -288,6 +288,10 @@ BELL_FLOOR_S = 5.0
 REACH_UNAVAILABLE = "not supported by this version of the service"
 REACH_RESTART_UNAVAILABLE_MSGID = "Client network is not available on this service: {reason}"
 REACH_RESTART_REFUSED_MSGID = "This session cannot be restarted"
+# `web.pair` with no listener, and the title of the web interface's own rows in
+# the notification history (`_web_notify`).
+WEB_NOT_LISTENING_MSGID = N_("The web interface is not listening")
+WEB_TITLE = N_("Web interface")
 
 
 # What a refused `close {mode: background}` says for each of the gate's
@@ -464,7 +468,12 @@ class ServiceCore:
         # flag in its environment.
         self.debug = os.environ.get("COLLINS_DEBUG_API") == "1"
         if state is not None:
-            self.web = web_mod.WebFront(webcert.web_dir(self.app_id), state.get_setting, debug=self.debug)
+            self.web = web_mod.WebFront(
+                webcert.web_dir(self.app_id),
+                state.get_setting,
+                notify=self._web_notify,
+                debug=self.debug,
+            )
         self._started = time.time()
         self._clients: set[int] = set()  # id(client)
         # The subscribed clients, in the order they subscribed: who a
@@ -2669,11 +2678,40 @@ class ServiceCore:
         except Exception:  # the setting is saved: its writer is told so
             log.exception("the web interface could not take its settings")
 
+    def _web_notify(self, msgid: str, args: dict[str, str]) -> None:
+        """Something the web interface has to tell the person, wherever they
+        are: a row, and with no client subscribed the notify_command, which
+        gets no session, project or URL (there are none). It is about no
+        session, which is what the row's kind says: a `message` with none is
+        never announced (`remotenotify._is_news`)."""
+        if self.notifications is not None:
+            self.notifications.post(notifycenter.KIND_WEB, "", WEB_TITLE, "", msgid, args)
+            self.notifications.sink(notifycenter.KIND_WEB, "", WEB_TITLE, "", english(msgid, args))
+
+    @staticmethod
+    def _no_web(message: protocol.Message) -> dict:
+        return protocol.refuse(
+            message.id, protocol.ERROR_UNKNOWN, "{type}: not served here", {"type": message.type}
+        )
+
+    def _req_web_pair(self, message: protocol.Message, client: Client) -> dict:
+        """A new pairing code (`WebFront.pair`). Never a session tool's, and
+        in no log: `ApiServer` logs a request's type alone."""
+        if self.web is None:
+            return self._no_web(message)
+        minted = self.web.pair()
+        if minted is None:
+            return protocol.refuse(
+                message.id,
+                protocol.ERROR_REFUSED,
+                WEB_NOT_LISTENING_MSGID,
+                {"reason": protocol.WEB_NOT_LISTENING, "problem": self.web.status()["problem"]},
+            )
+        return protocol.reply(message.id, **minted)
+
     def _req_web_status(self, message: protocol.Message, client: Client) -> dict:
         if self.web is None:
-            return protocol.refuse(
-                message.id, protocol.ERROR_UNKNOWN, "{type}: not served here", {"type": message.type}
-            )
+            return self._no_web(message)
         status = self.web.status()
         status["detail"] = status["detail"][: protocol.ARG_TEXT_MAX]
         return protocol.reply(message.id, **status)

@@ -24,11 +24,13 @@ own — a tab attached to a /bg fork the store hasn't discovered pulses the
 row it forked from, and the badge now counts that pulse where the tab list
 skipped it (see App._sync_green).
 
-**What survives a restart**: message, bell and update rows, read flags
+**What survives a restart**: message, bell, update and web rows, read flags
 included — a notification you missed before quitting is the kind of thing
-the history exists for. (An update row — a newer Collins is out, see
-updatecheck — is the one kind with no session behind it: its click opens
-the release's page, and the launch that installed it retires the row.)
+the history exists for. (Two kinds have no session behind them. An update
+row — a newer Collins is out, see updatecheck — opens the release's page when
+it is clicked, and the launch that installed it retires the row. A web row —
+the web interface paired a phone or paused pairing, posted by the service
+alone — opens nothing.)
 Synthetic rows are never persisted: the unread flag they stand
 for is in-memory only, so green doesn't survive a restart and neither does
 its row. The persisted list is newest first, capped at ROW_CAP rows and
@@ -87,7 +89,8 @@ KIND_MESSAGE = "message"  # the notify_user tool
 KIND_BELL = "bell"  # a terminal's BEL
 KIND_FINISHED = "finished"  # a run finished and nobody has looked
 KIND_UPDATE = "update"  # a newer Collins is out (see updatecheck)
-KINDS = frozenset({KIND_MESSAGE, KIND_BELL, KIND_FINISHED, KIND_UPDATE})
+KIND_WEB = "web"  # the web interface: a phone was paired, or pairing is paused
+KINDS = frozenset({KIND_MESSAGE, KIND_BELL, KIND_FINISHED, KIND_UPDATE, KIND_WEB})
 
 # Where the user is, relative to the session that spoke up. "Active" is
 # Gtk.Window.is_active(); the app-level answer is "any main window is active".
@@ -244,6 +247,9 @@ _TABLE: dict[tuple[str, str], frozenset[str]] = {
     (KIND_UPDATE, FOCUS_ELSEWHERE): frozenset({DELIVER_CARD, DELIVER_SOUND, DELIVER_ROW}),
     (KIND_UPDATE, FOCUS_UNFOCUSED): frozenset({DELIVER_DESKTOP, DELIVER_SOUND, DELIVER_ROW}),
 }
+# The web interface speaks as a message does; about no session, so there is no
+# row to flag.
+_TABLE |= {(KIND_WEB, focus): _TABLE[(KIND_MESSAGE, focus)] for focus in FOCUSES}
 
 
 def delivery(kind: str, focus: str, announce_finished_runs: bool = False) -> frozenset[str]:
@@ -413,7 +419,7 @@ class Notification:
     session_id: str
     title: str  # the session title at raise time
     project: str  # project name, for the row's footer / eyebrow
-    kind: str  # KIND_MESSAGE | KIND_BELL | KIND_FINISHED | KIND_UPDATE
+    kind: str  # KIND_MESSAGE | KIND_BELL | KIND_FINISHED | KIND_UPDATE | KIND_WEB
     body: str  # the message; bell_body() / "Finished a run"
     when: float  # time.time()
     read: bool = False
@@ -627,7 +633,11 @@ class NotificationCenter:
         """Whether any unread row of *kind* is standing — what the update's
         desktop notification, which no session key speaks for, is withdrawn
         on (see App._on_notifications_changed)."""
-        return any(row.kind == kind and not row.read for row in self._rows)
+        return bool(self.unread_of_kind(kind))
+
+    def unread_of_kind(self, kind: str) -> frozenset[str]:
+        """The ids of the unread rows of *kind*."""
+        return frozenset(row.id for row in self._rows if row.kind == kind and not row.read)
 
     def is_green(self, session_id: str) -> bool:
         return self.get(green_id(session_id)) is not None

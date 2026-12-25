@@ -19,6 +19,7 @@ import re
 
 from . import i18n
 from .i18n import N_
+from .webauth import DEVICE_NAME_MAX
 
 CSS = """\
 :root {
@@ -49,6 +50,18 @@ li { margin: 0.25rem 0; }
   min-height: 56px; margin: 0.5rem 0; padding: 0.5rem 1rem; border-radius: 12px;
   background: var(--accent); color: var(--on-accent);
   font-weight: 600; text-align: center; text-decoration: none;
+}
+button.row { width: 100%; border: 0; font-family: inherit; font-size: 1rem; }
+button.quiet { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
+label { display: block; margin: 1rem 0 0.25rem; font-weight: 600; }
+input[type="text"] {
+  display: block; width: 100%; min-height: 56px; padding: 0.5rem 1rem;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); color: var(--fg); font: inherit;
+}
+.notice {
+  padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card);
 }
 .fingerprint {
   display: block; padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 12px;
@@ -122,8 +135,8 @@ def render_cert(model: dict, lang: str) -> str:
             lang,
             N_(
                 "Compare it with the one your phone shows when it installs the certificate, and with the one "
-                "openssl prints on the computer Collins runs on (the command is in the guide, under Web "
-                "interface). If they differ, do not install it."
+                "“collins-service --web-pair” prints on the computer Collins runs on. If they differ, do "
+                "not install it."
             ),
         ),
         "<h2>Android</h2>",
@@ -155,17 +168,71 @@ def render_cert(model: dict, lang: str) -> str:
     return _page(lang, N_("Trust this certificate"), "\n".join(parts))
 
 
-# -- for now, and for what went wrong --------------------------------------------------
+# -- pairing ---------------------------------------------------------------------------
+
+# What the page says over its form, by the model's `notice`.
+PAIR_NOTICES = {
+    "wrong": N_("That code is wrong, was used already or has run out. Get a new one and try again."),
+    "paused": N_("Pairing is paused for a few minutes: too many wrong codes were tried."),
+    "full": N_("As many phones are paired as Collins allows. Once one of them is unpaired, get a new code."),
+    "unsaved": N_(
+        "Collins could not save this phone, so it is not paired. Its log says why. Get a new code to try "
+        "again."
+    ),
+}
 
 
-def render_coming(model: dict, lang: str) -> str:
-    """Every page there is not yet."""
-    body = _paragraph(lang, N_("Pairing arrives in the next version."))
-    body += f'\n<a class="row" href="/cert">{_t(lang, N_("Trust this certificate"))}</a>'
-    return _page(lang, N_("Web interface"), body)
+def render_pair(model: dict, lang: str) -> str:
+    """The form that pairs a phone. *model*: the `code` out of the address, ""
+    for one to be typed, and a `notice` (`PAIR_NOTICES`), "" for none."""
+    parts = []
+    if model["notice"]:
+        parts.append(f'<p class="notice">{_t(lang, PAIR_NOTICES[model["notice"]])}</p>')
+    parts.append('<form method="post" action="/pair" autocomplete="off">')
+    if model["code"]:
+        parts.append(f'<input type="hidden" name="code" value="{_h(model["code"])}">')
+    else:
+        parts += [
+            _paragraph(
+                lang,
+                N_(
+                    "Run “collins-service --web-pair” on the computer Collins runs on. It shows a code that "
+                    "is good for ten minutes, once."
+                ),
+            ),
+            f'<label for="code">{_t(lang, N_("Pairing code"))}</label>',
+            '<input type="text" id="code" name="code" maxlength="32" autocapitalize="characters" '
+            'autocorrect="off" spellcheck="false" required>',
+        ]
+    parts += [
+        f'<label for="name">{_t(lang, N_("Device name"))}</label>',
+        f'<input type="text" id="name" name="name" maxlength="{DEVICE_NAME_MAX}">',
+        f'<p class="dim">{_t(lang, N_("What Collins lists this phone as."))}</p>',
+        f'<button class="row">{_t(lang, N_("Pair"))}</button>',
+        "</form>",
+        f'<p><a href="/cert">{_t(lang, N_("Trust this certificate"))}</a></p>',
+    ]
+    return _page(lang, N_("Pair this phone"), "\n".join(parts))
+
+
+def render_home(model: dict, lang: str) -> str:
+    """What a paired phone is shown for now. *model*: its `csrf` field."""
+    parts = [
+        _paragraph(lang, N_("Paired. Projects arrive in the next version.")),
+        '<form method="post" action="/logout">',
+        f'<input type="hidden" name="csrf" value="{_h(model["csrf"])}">',
+        f'<button class="row quiet">{_t(lang, N_("Unpair this phone"))}</button>',
+        "</form>",
+    ]
+    return _page(lang, N_("Web interface"), "\n".join(parts))
+
+
+# -- for what went wrong ---------------------------------------------------------------
 
 
 _ERRORS = {
+    400: (N_("Bad request"), N_("Collins could not read what was sent.")),
+    403: (N_("Not accepted"), N_("This page is out of date. Open it again and retry.")),
     404: (N_("Page not found"), N_("There is nothing at this address.")),
     405: (N_("Method not allowed"), N_("This page cannot be asked for in that way.")),
     411: (N_("Length required"), N_("The request did not say how long it is.")),
@@ -173,6 +240,15 @@ _ERRORS = {
     429: (N_("Too many requests"), N_("Wait a moment, then try again.")),
     500: (N_("Something went wrong"), N_("Collins could not answer. Its log says why.")),
 }
+
+
+def render_unpaired(model: dict, lang: str) -> str:
+    """Unpaired, but the disk still says otherwise."""
+    text = N_(
+        "This phone is unpaired, but Collins could not write that down: its log says why. Until it can, "
+        "the phone may count as paired again when Collins starts again."
+    )
+    return _page(lang, _ERRORS[500][0], _paragraph(lang, text))
 
 
 def render_error(model: dict, lang: str) -> str:
