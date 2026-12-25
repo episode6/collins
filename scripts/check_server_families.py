@@ -284,6 +284,7 @@ while True:
         wait_until(lambda: bool(got))
         group_menu = got.pop() if got else []
         prefs = PreferencesDialog(win.state, lambda: None)
+        win.tab_view.emit("setup-menu", win._page_for(SID))
         # A window on the service's machine has no Client access chip, whatever
         # the families: read as one over ssh has it.
         link = apilink.current()
@@ -301,6 +302,7 @@ while True:
             "add": actions(sidebar._add_menu),
             "app": actions(sidebar._menu),
             "new": actions(win._new_menu),
+            "tab_menu": actions(win._tab_menu),
             "prefs": {name for name, _side in prefs._groups},
             "tab": tab,
             "win": win,
@@ -371,6 +373,13 @@ while True:
             ("Preferences' Client access group", lambda c: "client_access" in c["prefs"]),
             ("Preferences' client network switch", lambda c: c["dialog"]._reach_new_row.get_parent() is not None),
             ("Preferences' commands on clients switch", lambda c: c["dialog"]._reach_exec_row.get_parent() is not None),
+            ("Preferences' client network environment", lambda c: hasattr(c["dialog"], "_reach_env_row")),
+        ],
+        protocol.CAP_ENV: [
+            ("the row menu's Environment", lambda c: "win.session-environment" in c["row"]),
+            ("the tab menu's Environment", lambda c: "win.tab-environment" in c["tab_menu"]),
+            ("Preferences' session environment", lambda c: hasattr(c["dialog"], "_session_env_row")),
+            ("Preferences' client network environment", lambda c: hasattr(c["dialog"], "_reach_env_row")),
         ],
     }
 
@@ -541,6 +550,10 @@ while True:
             e2e_service.settle(200)
             apilink.current().local = True
             win.apply_families()
+        elif cap == protocol.CAP_ENV:
+            win.lookup_action("session-environment").activate(GLib.Variant("s", SID))
+            win.lookup_action("tab-environment").activate(None)
+            check("Environment opens nothing", win.get_visible_dialog() is None, win.get_visible_dialog())
         elif cap == protocol.CAP_INTERNAL:
             before = protocol.PROTOCOL + 1
             app_ = win.get_application()

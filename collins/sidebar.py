@@ -2990,6 +2990,9 @@ class SessionSidebar(Gtk.Box):
         has_transcript = row.item.session.has_transcript
         if has_transcript:
             edit_section.append_item(item(_("Details…"), "session-details"))
+        if apilink.has(protocol.CAP_ENV):
+            edit_section.append_item(item(_("Environment…"), "session-environment"))
+        if has_transcript:
             edit_section.append_item(item(_("Replay…"), "replay-session"))
         edit_section.append_item(item(_("Copy session ID"), "copy-session-id"))
         if has_transcript:

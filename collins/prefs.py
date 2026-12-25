@@ -39,6 +39,7 @@ from . import (  # noqa: E402
     sandboxgrants,
     sandboxplan,
     sandboxstatus,
+    sessionenv,
     statusicon,
     tokensettings,
     updatecheck,
@@ -705,6 +706,20 @@ class PreferencesDialog(Adw.Dialog):
                 _searchable(self._reach_exec_row, "reach", "exec", "run", "remote", "collins-client"),
                 "reach_exec",
             )
+        # What sessions start with (sessionenv), the service's to store and
+        # to hand out, for one that has the family (D5). The second list is
+        # for sessions only a service with client reach can launch.
+        if apilink.has(protocol.CAP_ENV):
+            words = ("variable", "variables", "env", "export", "PATH", "port")
+            self._session_env_row = self._env_row(state, _("Session environment"), "session_env")
+            sessions_group.add(_searchable(self._session_env_row, *words), "session_env")
+            if apilink.has(protocol.CAP_REACH):
+                self._reach_env_row = self._env_row(
+                    state, _("Client network environment"), "reach_session_env"
+                )
+                sessions_group.add(
+                    _searchable(self._reach_env_row, *words, "reach", "adb"), "reach_session_env"
+                )
         self._cli_title_row = Adw.SwitchRow(
             title=_("Follow Claude's own session names"),
             subtitle=_(
@@ -965,6 +980,26 @@ class PreferencesDialog(Adw.Dialog):
         stop = sandboxstatus.listen(lambda _reason: self._refresh_sandbox_status())
         self.connect("closed", lambda *_a: stop())
         return group
+
+    def _env_row(self, state: AppState, title: str, key: str) -> Adw.EntryRow:
+        """A list of variables on one line, `NAME=value; NAME=value`."""
+        row = Adw.EntryRow(title=title, show_apply_button=True)
+        row.set_text(sessionenv.join_text(state.get_setting(key)))
+        row.set_tooltip_text(_("NAME=value; NAME=value. {port}: a free port of the session's own."))
+        row.connect("changed", lambda row: row.remove_css_class("error"))
+        row.connect("apply", self._on_env_apply, key)
+        return row
+
+    def _on_env_apply(self, row: Adw.EntryRow, key: str) -> None:
+        """Keep what the box holds, all of it or none: one entry that is no
+        variable marks the row and leaves the stored list as it was. The text
+        stays as typed (see `_on_networks_apply`)."""
+        lines = sessionenv.split_text(row.get_text())
+        if lines is None:
+            row.add_css_class("error")
+        elif lines != self._state.get_setting(key):
+            self._state.set_setting(key, lines)
+            self._on_change()
 
     def _sync_reach_new_row(self) -> None:
         """*Client network for new sessions* takes a choice only on a service
