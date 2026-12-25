@@ -13,6 +13,11 @@ types the prompt in once it is at its input box;
 with nothing in the box it reads Empty Session and launches the CLI with no
 prompt at all.
 
+A draft can also come from a paired phone (service/webdrafts.py), whose text
+the service keeps a copy of when a window writes over it, or takes it out,
+without having shown it. The window says what it showed, so the ordinary road
+(opened, edited, sent; or discarded from the sidebar) leaves no copy behind.
+
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \
         python3 scripts/check_new_chat.py
 
@@ -57,8 +62,15 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 # The first-launch welcome (collins.welcome) is answered already: it would
 # otherwise sit over the window under test.
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
+# Three drafts are a phone's, as the service writes them (`web`).
+WEB_OPENED, WEB_DISCARDED, WEB_CHANGED = (f"draft-web-{name}" for name in ("opened", "discarded", "changed"))
+WEB_DRAFTS = {
+    draft_id: {"cwd": PROJECT, "provider": "claude", "text": draft_id, "created": 5.0 + n, "web": True}
+    for n, draft_id in enumerate((WEB_OPENED, WEB_DISCARDED, WEB_CHANGED))
+}
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
-    fh.write('{"settings": {"welcome_seen": true, "gh_welcome_dismissed": true}}')
+    settings = {"welcome_seen": True, "gh_welcome_dismissed": True}
+    json.dump({"settings": settings, "new_chat_drafts": WEB_DRAFTS}, fh)
 # A git checkout, so the screen offers its worktree checkbox.
 subprocess.run(["git", "init", "-q", PROJECT], check=True)
 
@@ -112,7 +124,7 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
-from collins import checkouts, i18n, newchat, proctree, remotefiles, trust  # noqa: E402
+from collins import apilink, checkouts, i18n, newchat, proctree, remotefiles, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.newchatview import NewChatView  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -134,14 +146,26 @@ def check(label: str, ok: bool, detail: object = "") -> None:
         print(f"FAIL  {label}  {detail}")
 
 
-def saved_drafts() -> dict:
-    """The drafts as they are on disk — the point is that they outlive this
-    process, so the in-memory AppState is not evidence."""
+def on_disk(key: str):
     try:
         with open(STATE_FILE, encoding="utf-8") as fh:
-            return json.load(fh).get("new_chat_drafts") or {}
+            return json.load(fh).get(key)
     except (OSError, json.JSONDecodeError):
-        return {}
+        return None
+
+
+def saved_drafts() -> dict:
+    """The drafts as they are on disk — the point is that they outlive this
+    process, so the in-memory AppState is not evidence. Without the phone's,
+    which wait for their own part of this check."""
+    drafts = on_disk("new_chat_drafts") or {}
+    return {draft_id: record for draft_id, record in drafts.items() if draft_id not in WEB_DRAFTS}
+
+
+def web_drafts() -> dict:
+    """The phone's, and whatever was made since `after_the_reask`."""
+    drafts = on_disk("new_chat_drafts") or {}
+    return {draft_id: record for draft_id, record in drafts.items() if draft_id not in state["others"]}
 
 
 def history_files(draft_id: str) -> list[str]:
@@ -775,6 +799,93 @@ def after_the_reask() -> bool:
     remotefiles.watcher().reset()
     check("a closed screen's re-ask is gone with it", not _pending_asks, len(_pending_asks))
     checkouts.ask_answer = _real_ask_answer
+
+    state["others"] = set(saved_drafts())
+    check("the phone's drafts are as they came", web_drafts() == WEB_DRAFTS, web_drafts())
+    state["win"]._on_sidebar_open_placeholder(None, WEB_OPENED)
+    GLib.timeout_add(1500, after_the_phones_draft_opened)
+    return GLib.SOURCE_REMOVE
+
+
+def after_the_phones_draft_opened() -> bool:
+    win = state["win"]
+    page = win._placeholder_page(WEB_OPENED)
+    check("a phone's draft opens", page is not None and page.get_child().new_chat_text() == WEB_OPENED)
+    drafts = web_drafts()
+    shown = newchat.seen_draft(WEB_DRAFTS[WEB_OPENED])
+    check("…and is a text a window has shown", drafts[WEB_OPENED] == shown, drafts[WEB_OPENED])
+    check("…with no second one", set(drafts) == set(WEB_DRAFTS), list(drafts))
+    check("the others are the phone's still", drafts[WEB_CHANGED].get("web") is True, drafts)
+    page.get_child()._new_chat.set_text("rewritten in the window")
+    GLib.timeout_add(1200, after_the_phones_draft_edited)
+    return GLib.SOURCE_REMOVE
+
+
+def after_the_phones_draft_edited() -> bool:
+    drafts = web_drafts()
+    check("edited, it is the window's text", drafts[WEB_OPENED]["text"] == "rewritten in the window", drafts)
+    check("…with no copy", set(drafts) == set(WEB_DRAFTS), list(drafts))
+    tab = state["win"]._placeholder_page(WEB_OPENED).get_child()
+    state["launches"] = launches()
+    tab._new_chat.composer._send.emit("clicked")
+    sent = lambda: launches() > state["launches"] and WEB_OPENED not in web_drafts()  # noqa: E731
+    once(sent, after_the_phones_draft_sent, at_least_ms=500)
+    return GLib.SOURCE_REMOVE
+
+
+def after_the_phones_draft_sent() -> bool:
+    win = state["win"]
+    check("sent, it leaves no draft", set(web_drafts()) == {WEB_DISCARDED, WEB_CHANGED}, web_drafts())
+    win._discard_new_chat_draft(WEB_DISCARDED)  # its row's trash button, with no tab open
+    once(lambda: win.get_visible_dialog() is not None, answer_the_discard, at_least_ms=200)
+    return GLib.SOURCE_REMOVE
+
+
+def answer_the_discard() -> bool:
+    win = state["win"]
+    dialog = win.get_visible_dialog()
+    check("discarding one asks, and quotes it", WEB_DISCARDED in dialog.get_body(), dialog.get_body())
+    dialog.emit("response", "confirm")
+    dialog.force_close()
+    once(lambda: WEB_DISCARDED not in web_drafts(), after_the_phones_draft_discarded, at_least_ms=800)
+    return GLib.SOURCE_REMOVE
+
+
+def after_the_phones_draft_discarded() -> bool:
+    win = state["win"]
+    check("discarded, it is gone, with no copy", set(web_drafts()) == {WEB_CHANGED}, web_drafts())
+    check("and nobody was told of any", not on_disk("notifications"), on_disk("notifications"))
+    win._on_sidebar_open_placeholder(None, WEB_CHANGED)
+    GLib.timeout_add(1500, change_it_under_its_screen)
+    return GLib.SOURCE_REMOVE
+
+
+def change_it_under_its_screen() -> bool:
+    state["newer"] = {**newchat.seen_draft(WEB_DRAFTS[WEB_CHANGED]), "text": "newer, from elsewhere"}
+    write = {"t": "state.set", "key": "new_chat_drafts", "entry": WEB_CHANGED, "value": state["newer"]}
+    apilink.current().call(write)
+    once(
+        lambda: state["win"].sidebar._listed_drafts.get(WEB_CHANGED) == "newer, from elsewhere",
+        close_the_unchanged_screen, at_least_ms=500,
+    )  # fmt: skip
+    return GLib.SOURCE_REMOVE
+
+
+def close_the_unchanged_screen() -> bool:
+    win = state["win"]
+    page = win._placeholder_page(WEB_CHANGED)
+    row = win.sidebar._placeholder_rows.get(WEB_CHANGED)
+    check("a draft written elsewhere is in its row", row.get_tooltip_text() == state["newer"]["text"])
+    check("…and not on its screen", page.get_child().new_chat_text() == WEB_CHANGED)
+    win.tab_view.close_page(page)
+    GLib.timeout_add(1200, after_the_unchanged_screen_closed)
+    return GLib.SOURCE_REMOVE
+
+
+def after_the_unchanged_screen_closed() -> bool:
+    drafts = web_drafts()
+    check("a screen with nothing new writes nothing", drafts == {WEB_CHANGED: state["newer"]}, drafts)
+    check("and its tab is gone", state["win"]._placeholder_page(WEB_CHANGED) is None)
     return finish()
 
 

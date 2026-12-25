@@ -44,7 +44,9 @@ downloads of each version, see the
   lists them, with a button that opens a running session in the Claude app.
   A new session or chat starts from the phone, with the model, effort,
   sandbox and worktree choices of the window's own screen; an ended one is
-  resumed, and a folder added as a project.
+  resumed, and a folder added as a project. What you write there is saved as
+  you type, as a draft that every window has too, and a window's drafts are on
+  the phone.
   It has a certificate it makes for its own address, and is off by default,
   only to the addresses you list, set up in Preferences → *Service* → *Web
   interface*. `collins-service --web-pair` prints a code and a QR code that

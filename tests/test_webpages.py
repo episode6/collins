@@ -13,6 +13,7 @@ import pytest
 
 from collins import i18n, webpages
 
+DRAFT = "draft-0123456789abcdef"
 ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 LINK = "https://claude.ai/code/session_0123456789ab"
 
@@ -80,6 +81,11 @@ def a_form(**kw):
         "model": "",
         "effort": "",
         "boxes": {"sandboxed": True, "worktree": False, "trust": False},
+        "touched": {"sandbox": False, "worktree": False},
+        "untrusted": "This folder isn't trusted yet",
+        "draft": "",
+        "base": "",
+        "unsaved": None,
         "once": "cd",
         **kw,
     }
@@ -97,7 +103,7 @@ def adding(**kw):
     return {"csrf": "ab", "path": "", "trust": False, "notice": None, **kw}
 
 
-def a_group(*sessions, kind="proj", name="alpha", page=1, pages=1, form=None):
+def a_group(*sessions, kind="proj", name="alpha", page=1, pages=1, form=None, drafts=(), kept=""):
     return {
         "csrf": "ab",
         "kind": kind,
@@ -106,7 +112,14 @@ def a_group(*sessions, kind="proj", name="alpha", page=1, pages=1, form=None):
         "pages": pages,
         "sessions": list(sessions),
         "form": None if kind == "fav" else form or a_form(),
+        "drafts": list(drafts),
+        "kept": kept,
     }
+
+
+def deleting(kind="proj", name="alpha", **kw):
+    group = {"kind": kind, "name": name}
+    return {"csrf": "ab", "group": group, "id": DRAFT, "text": "Fix it", "base": "b1", "changed": False, **kw}
 
 
 def one(kind="proj", name="alpha", **kw):
@@ -124,7 +137,7 @@ def of(name="alpha", kind="proj", last="1h ago", running=0, unread=0):
 TAGS = {
     "html", "head", "meta", "title", "link", "body", "main", "h1", "nav", "a", "ul", "li", "span", "svg",
     "circle", "form", "input", "button", "p", "blockquote", "h2", "label", "textarea", "select", "optgroup",
-    "option", "div", "script",
+    "option", "div", "script", "noscript",
 }  # fmt: skip
 
 
@@ -146,6 +159,10 @@ def test_somebody_elses_text_is_text(text):
             ),
             "en",
         ),
+        "drafts": webpages.render_group(
+            a_group(name=text, drafts=[{"id": DRAFT, "text": text}], form=a_form(unsaved=(text, {}))), "en"
+        ),
+        "delete": webpages.render_delete_draft(deleting(name=text, text=text), "en"),
         "launch": webpages.render_launch(launched("failed", text, text=(text, {}), session=ID), "en"),
         "lost": webpages.render_launch(
             launched("failed", text=("no", {}), kept=False, prompt=text, session=ID), "en"
@@ -162,7 +179,7 @@ def test_somebody_elses_text_is_text(text):
         assert not any(name.startswith("on") or name == "style" for _t, attrs in page.tags for name in attrs)
         assert page.text.replace("\ufffd", "\x00").count(shown) >= 1, (which, page.text)
         assert all(href.startswith("/") for href in page.all("a", "href")), page.all("a", "href")
-        ours = re.compile(r"/(logout|projects/new|[ps]/[^/?#]+/(new|resume))")
+        ours = re.compile(r"/(logout|projects/new|[ps]/[^/?#]+/(new|resume)|drafts/[^/?#]+/delete)")
         assert all(ours.fullmatch(action) for action in page.all("form", "action"))
 
 
@@ -244,8 +261,9 @@ def test_every_form_has_the_devices_field():
         webpages.render_group(a_group(session()), "en"),
         webpages.render_session(one(), "en"),
         webpages.render_add_project(adding(), "en"),
+        webpages.render_delete_draft(deleting(), "en"),
     ):
-        forms = re.findall(r"<form method=\"post\"[^>]*>(.*?)</form>", html, re.DOTALL)
+        forms = re.findall(r"<form [^>]*method=\"post\"[^>]*>(.*?)</form>", html, re.DOTALL)
         assert len(forms) == html.count("<form") >= 1
         for form in forms:
             assert form.count('name="csrf"') == form.count('type="hidden" name="csrf" value="ab">') == 1
@@ -288,6 +306,8 @@ def test_every_language_has_the_pages(lang):
         webpages.render_home(home(of(), remote_control="off-managed"), lang),
         webpages.render_group(a_group(session(running=True, link=LINK), pages=2), lang),
         webpages.render_session(one(), lang),
+        webpages.render_group(a_group(drafts=[{"id": DRAFT, "text": ""}], kept="moved"), lang),
+        webpages.render_delete_draft(deleting(changed=True), lang),
         webpages.render_unsent({"csrf": "ab", "prompt": "x"}, lang),
         webpages.render_add_project(adding(notice=("This folder isn't trusted yet", {})), lang),
         webpages.render_launch(launched("failed", text=("no", {}), kept=True), lang),
@@ -355,30 +375,102 @@ def test_the_form_as_it_was_sent():
     html = webpages.render_group(a_group(form=form), "en")
     assert "Opus 9 doesn&#x27;t take Extra high effort" in html
     # A browser drops one newline.
-    assert 'rows="4" maxlength="32768" required>\n\n two\nlines </textarea>' in html
+    # Nor does it cut a paste, which it would say nothing of.
+    assert 'autocomplete="off" required>\n\n two\nlines </textarea>' in html and "maxlength" not in html
     assert options(html, "model")["claude-opus-9"]["selected"] is None
     assert "This folder isn't trusted yet" in Page(html).text
     refused = a_form(notice=("This folder isn't trusted yet", {}))
+    assert "isn&#x27;t trusted" not in webpages.render_group(a_group(form=a_form(untrusted="")), "en")
     assert Page(webpages.render_group(a_group(form=refused), "en")).text.count("trusted yet") == 1
     inputs = [attrs for tag, attrs in Page(html).tags if tag == "input"]
     boxes = {attrs["name"]: "checked" in attrs for attrs in inputs if attrs["type"] == "checkbox"}
     assert boxes == {"trust": True}
     sent = {attrs["name"]: attrs["value"] for attrs in inputs if attrs["type"] == "hidden"}
-    assert sent == {"csrf": "ab", "once": "cd", "boxes": "trust"}
+    assert sent == {
+        "csrf": "ab", "once": "cd", "boxes": "trust", "project": "alpha", "draft": "", "base": "",
+        "sandbox_touched": "", "worktree_touched": "",
+    }  # fmt: skip
+
+
+def test_a_draft_in_its_form():
+    form = a_form(prompt="Fix it", draft=DRAFT, base="b1", touched={"sandbox": True, "worktree": False})
+    html = webpages.render_group(a_group(form=form, name="é"), "en")
+    sent = {attrs["name"]: attrs["value"] for tag, attrs in Page(html).tags if attrs.get("type") == "hidden"}
+    assert (sent["draft"], sent["base"], sent["project"]) == (DRAFT, "b1", "é") and "chats" not in sent
+    assert (sent["sandbox_touched"], sent["worktree_touched"]) == ("1", "")
+    [attrs] = [attrs for tag, attrs in Page(html).tags if attrs.get("id") == "new"]
+    assert (attrs["autocomplete"], attrs["data-here"]) == ("off", "/p/%C3%A9")
+    assert "data-unsaved" not in attrs
+    assert "data-unsaved" in webpages.render_group(a_group(form=a_form(unsaved=("no", {}))), "en")
+    html = webpages.render_group(a_group(form=form, kind="chats", name=""), "en")
+    assert '<input type="hidden" name="chats" value="1">' in html and 'name="project"' not in html
+    # With no script there is a button, and the page it leads to says what came of it.
+    assert re.search(r'<noscript><button [^>]*formaction="/drafts/save-form" formnovalidate>', html)
+
+
+@pytest.mark.parametrize("kept", ["", "saved", *webpages.KEPT, "<b>", "draft"])
+def test_what_became_of_what_was_written(kept):
+    def lines(form):
+        html = webpages.render_group(a_group(form=form, kept=kept), "en")
+        line = re.search(r'id="saved"[^>]*>(.*?)</p>', html)[1]
+        return line, re.search(r'id="told"([^>]*)>(.*?)</p>', html)
+
+    saved, told = lines(a_form(draft=DRAFT))
+    assert saved == ("Saved" if kept else "") and told[2] == webpages.KEPT.get(kept, "")
+    assert told[1].endswith(" hidden") is (kept not in webpages.KEPT)
+    assert lines(a_form())[0] == "" and lines(a_form())[1][2] == ""  # it is gone since
+    assert lines(a_form(draft=DRAFT, unsaved=("no {x}", {"x": "<b>"})))[0] == "Not saved: no &lt;b&gt;"
+
+
+def test_the_drafts_are_above_the_sessions():
+    rows = [{"id": DRAFT, "text": "\n  Fix   the\nrest"}, {"id": "draft-1", "text": ""}]
+    html = webpages.render_group(a_group(session(), drafts=rows, name="al pha"), "en")
+    page = Page(html)
+    links = page.all("a", "href")
+    assert f"/p/al%20pha?draft={DRAFT}" in links and f"/drafts/{DRAFT}/delete?project=al%20pha" in links
+    assert html.index(DRAFT) < html.index(ID)
+    names = re.findall(r'<span class="name">(.*?)</span>', html)
+    assert names[:2] == ["Fix the", "Draft"] and page.text.count("Draft") >= 3
+    html = webpages.render_group(a_group(kind="chats", name="", drafts=rows), "en")
+    assert f"/drafts/{DRAFT}/delete?chats=1" in Page(html).all("a", "href")
+    assert "Drafts" not in Page(webpages.render_group(a_group(), "en")).text
+
+
+def test_a_draft_is_deleted_on_a_page_that_quotes_it():
+    html = webpages.render_delete_draft(deleting(text="Fix it\nand that"), "en")
+    page = Page(html)
+    assert "<blockquote>Fix it</blockquote>" in html and "changed" not in page.text
+    assert page.all("form", "action") == [f"/drafts/{DRAFT}/delete"] and page.all("a", "href") == ["/p/alpha"]
+    assert '<input type="hidden" name="base" value="b1">' in html and 'name="project" value="alpha"' in html
+    again = webpages.render_delete_draft(deleting(changed=True), "en")
+    assert "This draft changed since you opened it." in again
 
 
 def test_the_script():
     script = webpages.NEW_SESSION_JS
-    assert script.count("\n") < 80 and script.isascii()
+    assert script.isascii()
     for word in ("eval", "innerHTML", "insertAdjacent", "outerHTML", "document.write", "XMLHttpRequest",
                  "localStorage", "sessionStorage", "Function(", "import", "http", "cookie"):  # fmt: skip
         assert word not in script, word
-    # When it asks the service for something, that is the drafts' (PR-W4b).
-    assert re.findall(r"fetch\((.{14})", script) in ([], ['"/drafts/save"'])
+    # All that it asks of the service is to keep a draft.
+    assert re.findall(r"fetch\((.{14})", script) == ['"/drafts/save"']
+    # A browser refuses `keepalive` for more than 64 KiB, and the save with it.
+    assert "keepalive: hiding && new Blob([body]).size <= KEEPALIVE_MAX" in script
+    assert int(re.search(r"KEEPALIVE_MAX = (\d+);", script)[1]) == 60000
+    # An overtaken save says "Saved" for itself alone: a later one may still fail.
+    assert "if (last && !dirty()) say(answer.draft ? line.dataset.saved : \"\");" in script
+    assert "kept(answer, mine === seq)" in script
+    # A redirect is to the pairing page, which a followed one would hide.
+    assert 'redirect: "manual"' in script and 'credentials: "same-origin"' in script
     # It says nothing of its own: a string in it is a name.
     code = re.sub(r"//.*", "", script)
     strings = set(re.findall(r'"([^"]*)"', code)) - {"use strict", " "}
-    assert strings and all(re.fullmatch(r"\{?[A-Za-z]*\}?", text) and text != "Default" for text in strings)
+    names = {"/drafts/save", "same-origin", "Content-Type", "application/json", "X-Collins-CSRF"}
+    names |= {"worktree_touched", "sandbox_touched"}
+    assert all(re.fullmatch(r"\{?[a-zA-Z0-9]*\}?", text) for text in strings - names), strings - names
+    # A sentence has a space, or a capital: these are methods, states and events.
+    assert {text for text in strings - names if re.search(r"^[A-Z]", text)} == {"POST", "DOMContentLoaded"}
+    assert set(re.findall(r"`([^`]*)`", code)) == {"?draft=${encodeURIComponent(answer.draft)}"}
     # And what it names is there.
     html = webpages.render_group(a_group(), "en")
     assert all(f'id="{name}"' in html for name in re.findall(r'getElementById\("(\w+)"\)', script))
@@ -386,6 +478,13 @@ def test_the_script():
         dashed = re.sub(r"-(\w)", lambda found: found[1].upper(), name)
         assert f"dataset.{dashed}" in script or f"facts.{dashed}" in script, name
         assert f"data-{name}=" in html, name
+    for name in ("saving", "saved", "failed", "offline", "refused", "unpaired"):
+        assert f"line.dataset.{name}" in script and f" data-{name}=" in html, name
+    assert "told.dataset[answer.copied]" in script
+    assert all(f"data-{why}=" in html for why in ("changed", "gone", "moved"))
+    fields = set(re.findall(r"\bfield\.(\w+)", script))
+    chat = webpages.render_group(a_group(kind="chats", name=""), "en")
+    assert fields and all(f'name="{name}"' in html + chat for name in fields), fields
 
 
 # -- a launch (§3.8) ----------------------------------------------------------------------------

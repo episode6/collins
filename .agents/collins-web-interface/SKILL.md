@@ -25,8 +25,8 @@ description: >-
 
 `~/specs/collins/mobile-web.md` is the design. Built so far: the listener, its
 gate and the certificate's pages (PR-W2), pairing (PR-W2b), the projects and
-sessions (PR-W3), starting and resuming them (PR-W4). Drafts saved as you type
-(PR-W4b), prompting a running session, and the status, QR code and device list in
+sessions (PR-W3), starting and resuming them (PR-W4), drafts saved as you type
+(PR-W4b). Prompting a running session, and the status, QR code and device list in
 Preferences come in the PRs after.
 
 It is the only thing of Collins' that listens on a network, and it runs **on the
@@ -40,6 +40,7 @@ block, raise out of a callback, or leave a descriptor behind.
 | `service/web.py` | `WebFront`: the settings, the accept loop, both handlers, the routes, `status()`. The one module here with Gio and Soup |
 | `service/weblists.py` | What the lists hold, as plain dicts, from the store and `StoreFeed.item_fields` |
 | `service/weblaunch.py` | `Launcher`: the New session form and its check, the launches and what their page says, a resume's spawn request, `own_trees` and `project_path` |
+| `service/webdrafts.py` | New-session drafts: `decide` (where a save's text goes), `before_client_write` (what a window's write keeps), both pure, and `Desk`, which applies them to `AppState`, with the page memory and the limits |
 | `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and what the CLI's settings say of turning Remote Control on by itself (`on_at_startup`: `RC_ON`, `RC_OFF_MANAGED`, `RC_OFF`, `RC_UNSET`) |
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
 | `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
@@ -211,7 +212,8 @@ answers a 303 to `/` with the cookie.
   `cli_default_model` and `cli_default_effort` for the folder: what the window's
   screen asks. A choice the window grows is added there, then here.
 - **Where a prompt ends.** Refused by the form or by `start_unparented`: on the page,
-  in the form (422; for a project that has left the list, a page that quotes it).
+  in the form (422; for a project that has left the list, a page that quotes it), and
+  a draft by then (below).
   Taken: typed, or a draft. A spawn with no parent keeps its prompt whatever goes
   wrong (`_Spawn._unsent`), where an agent's failed start_session keeps none, since
   the agent has it. The prompt is the one field let past `FIELD_MAX`, so that too
@@ -250,6 +252,9 @@ answers a 303 to `/` with the cookie.
 - **A launch is the device's that made it**, in memory, 30 minutes, 50 of them. The
   page reloads itself with a `<meta refresh>` until it has something to say, a minute
   at most from when the session is spawned (a queue's wait is not counted).
+- **The form's trust box is not there for what touches a tree of ours**
+  (`_may_trust`, the rule above): the page says to trust it in a window, and a posted
+  `trust` counts for nothing. A project of a window's can be the home folder.
 - **`newsession.js` has no text**: each is a `data-` attribute of the page. With
   scripting off every level is listed and those the picked model lacks say so. The
   server's check is the rule either way.
@@ -257,6 +262,44 @@ answers a 303 to `/` with the cookie.
   (`MODELS_AGAIN_S`): with nothing cached, `claudemodels` itself asks at every call.
   It reads the CLI's login, so a check that opens a project's page sets
   `COLLINS_CLAUDE_CREDENTIALS`, or it asks with the person's own.
+
+## Drafts: the user's own writing, from two sides
+
+§3.8a of the spec has a table of writers and moments. **A case that is no row of it is
+a question for the spec's author, not a guess**: a wrong one loses text and nobody
+notices. The records are the window's (`collins-composer-and-new-chat`).
+
+- **A save is never refused for a conflict**: `decide` applies it, or puts it in a
+  draft of its own and the reply says which (`copied`). One function serves the
+  script's `/drafts/save`, the form of a browser with no script and a Start that came
+  back. The page's `base` is `newchat.draft_fingerprint` of what it last saw: what a
+  person edits, so a window that moves a panel is no conflict.
+- **Two saves of one page cross** (the one sent as the page is hidden, beside one in
+  flight), and a reply gets lost: `Desk._pages` remembers where each served page's
+  last save went, by the form's `once` word and the script's `seq`. After a restart
+  `base` alone decides, and the worst of it is a copy.
+- **A page goes on in the copy kept of its own draft** (`copied: "moved"`), which
+  `ServiceCore.draft_copies` (`webdrafts.Copies`, draft id to copy id) knows. Do not
+  look for it by folder and text: every draft of a project has the same folder, and
+  two that read the same would become one. A restart forgets it: a third draft.
+- **The mark `web: true`** says that no window has shown this text. Every write from
+  the web sets it, `_req_state_set` strips it from every client's write, and a window
+  says "I show it" by writing the record it opened. A client's write over a marked
+  text it does not begin with, or a removal, keeps the text as a draft first, with a
+  notification. `before_client_write` fails no write of a window, whatever happens,
+  and a write it fails on still loses the mark (`ServiceCore._unseen_drafts`).
+- **That copy of a chat's draft names the chat's folder**: the hook makes none. No
+  chat that is trashed or deleted takes the folder from another session
+  (`SessionStore._trash_chat_dirs`, `SessionStore.delete`), and a start makes it again.
+- **A failed `state.json` write is rolled back in memory** (`Desk._write`), or the same
+  save sent again would be a conflict with itself.
+- **Start removes the draft only if it is still what the page saw**, and starts
+  nothing for one that is gone. Every form that comes back is saved first.
+- **The script does not submit without an answer**: a page replaced by a failed POST
+  comes back from Back with an empty box (`no-store`). It does after a 400, 409, 429
+  or 500, since the form has the text and the server keeps it.
+- **`keepalive` takes 64 KiB** and refuses more outright, so a longer body goes
+  without (`KEEPALIVE_MAX`). That one is lost if the page is really unloaded.
 
 ## Rules that hold for every later PR
 
@@ -280,10 +323,12 @@ answers a 303 to `/` with the cookie.
 | both handlers, the accept, the sweep, the settings' life, on fakes (headers and addresses are libsoup's and Gio's own) | `tests/test_web_routes.py` |
 | the lists, on a real store / the pages, on hostile text | `tests/test_weblists.py` / `tests/test_webpages.py` |
 | the form's defaults, each road of a prompt, a launch's states, a resume, a path | `tests/test_weblaunch.py` |
+| every row of the drafts' decision, the page memory, a window's writes through a real `ServiceCore` | `tests/test_webdrafts.py` |
+| the window's half of the drafts: the mark cleared, no copy, an unchanged screen | `scripts/check_new_chat.py` |
 | the phone's list is the sidebar's: a real window and a paired phone | `scripts/check_web_sidebar.py` |
 | the rules / the certificate | `tests/test_webauth.py` / `tests/test_webcert.py` |
 | the words | `tests/test_webstatus.py` |
-| the real thing: sockets, TLS, pairing, the lists, a session started, a chat, a resume, `--web-pair`, the log, memory, descriptors | `scripts/check_web_listener.py` (45 s, no window) |
+| the real thing: sockets, TLS, pairing, the lists, a session started, a draft saved and started, a chat, a resume, `--web-pair`, the log, memory, descriptors | `scripts/check_web_listener.py` (45 s, no window) |
 | the notification in a window | `scripts/check_tabless_notifications.py` |
 | `--web-pair`'s text | `tests/test_service_main.py` |
 | no box reaches it | `tests/test_sandboxplan.py` |

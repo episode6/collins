@@ -2881,6 +2881,11 @@ class MainWindow(Adw.ApplicationWindow):
         abandoned screen doesn't leave a "Draft" row behind. Every window's
         sidebar is told either way: the rows are read off the shared state.
 
+        Nor is anything written, or taken out, for a screen with nothing new
+        on it whose draft somebody else has changed since (a phone:
+        newchat.screen_is_stale): this runs on every close, hide and quit,
+        and would put the older text back.
+
         No-op for anything but a live new-chat screen — a tab whose Send has
         gone through has no draft, and its panel history goes under the
         session id like every other tab's."""
@@ -2891,24 +2896,33 @@ class MainWindow(Adw.ApplicationWindow):
         existing = self.state.get_new_chat_draft(draft_id)
         # A page closing at the sidebar's trash button is not kept, whatever
         # is on it (see _discard_new_chat_draft).
-        if tab.new_chat_worthy() and page not in self._discarding_drafts:
+        discarding = page in self._discarding_drafts
+        record = newchat.draft_record(
+            cwd=tab.start_cwd or "",
+            provider=tab.provider.id,
+            text=tab.new_chat_text(),
+            worktree=tab.new_chat_worktree_choice(),
+            layout=None,
+            created=existing["created"] if existing else time.time(),
+            model=tab.new_chat_model(),
+            effort=tab.new_chat_effort(),
+            sandbox=tab.new_chat_sandbox_choice(),
+        )
+        content = newchat.draft_content(record)
+        if not discarding and newchat.screen_is_stale(content, tab.draft_stated, existing):
+            return
+        if tab.new_chat_worthy() and not discarding:
             tab.set_new_chat_history_key(draft_id)
             tab.save_panel_history()
-            record = newchat.draft_record(
-                cwd=tab.start_cwd or "",
-                provider=tab.provider.id,
-                text=tab.new_chat_text(),
-                worktree=tab.new_chat_worktree_choice(),
-                layout=tab.capture_panel_layout(),
-                created=existing["created"] if existing else time.time(),
-                model=tab.new_chat_model(),
-                effort=tab.new_chat_effort(),
-                sandbox=tab.new_chat_sandbox_choice(),
-            )
+            layout = tab.capture_panel_layout()
+            if layout:
+                record["layout"] = layout
+            tab.draft_stated = content
             if record == existing:
                 return
             self.state.set_new_chat_draft(draft_id, record)
         else:
+            tab.draft_stated = None  # typed again, the same text is new
             if existing is None:
                 return
             self.state.remove_new_chat_draft(draft_id)
@@ -3103,9 +3117,20 @@ class MainWindow(Adw.ApplicationWindow):
                 record.get("effort", ""),
                 sandbox=record.get("sandbox"),
             )
+            tab.draft_stated = newchat.draft_content(record)
+            self._mark_draft_seen(draft_id, record)
 
         self._with_folder_trust(cwd, provider, proceed)
         return True
+
+    def _mark_draft_seen(self, draft_id: str, record: dict) -> None:
+        """Tell the service that the user has *record*'s text before them, when
+        it came from the web: the record as it was shown, without the web's mark
+        (newchat.WEB_MARK). From then on this window's writes and its removal
+        are of a text it showed, and the service keeps no copy of it. A newer
+        text the phone saved meanwhile is kept as one."""
+        if record.get(newchat.WEB_MARK):
+            self.state.set_new_chat_draft(draft_id, newchat.seen_draft(record))
 
     def _discard_new_chat_draft(self, draft_id: str, page: Adw.TabPage | None = None) -> None:
         """The draft row's trash button: forget the draft, after asking —
@@ -3136,6 +3161,8 @@ class MainWindow(Adw.ApplicationWindow):
                 self._discarding_drafts.add(page)
                 self.tab_view.close_page(page)
                 return
+            if record is not None:
+                self._mark_draft_seen(draft_id, record)  # the question quoted it
             self.state.remove_new_chat_draft(draft_id)
             panelhistory.delete(draft_id)
             self._refresh_draft_rows()
@@ -6388,7 +6415,13 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_state_name_changed(self, key: str, entry: str | None, reverted: bool) -> None:
         if key == "new_chat_drafts":
             # One this window didn't write: a prompt the service could not
-            # send, another client's screen.
+            # send, another client's screen, a phone's. Or one of its own that
+            # did not reach the service: a screen it was written from has
+            # stated nothing then, and writes it again.
+            if reverted:
+                for page, draft_id in self._placeholder_pages.items():
+                    if entry in (None, draft_id) and isinstance(page.get_child(), TerminalTab):
+                        page.get_child().draft_stated = None
             self.sidebar.sync_drafts()
             return
         if key == "session_drafts" and entry and not reverted:

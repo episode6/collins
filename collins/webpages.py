@@ -6,7 +6,8 @@ function from a plain dict and a language to the text of a page.
 Everything put into a page goes through `_h` (escaped, quotes too) or is markup
 written here, and the response headers (`service/web.py`) allow no inline style
 and no inline script: what a page looks like is `CSS`, served as one file, and
-the one script is `NEW_SESSION_JS`, for the pickers of the New session form. It
+the one script is `NEW_SESSION_JS`, for the New session form: its effort list, and
+saving it as a draft while it is written. It
 has no text of its own (each is in an attribute the page has, translated), and
 the page works without it. The strings are the app's own catalogue's, in the
 language the browser asks for (`language_for`).
@@ -23,6 +24,7 @@ from urllib.parse import quote
 from . import i18n
 from .claudemodels import EFFORT_LABELS, EFFORT_LEVELS
 from .i18n import N_
+from .newchat import draft_label
 from .remotelink import RC_OFF, RC_OFF_MANAGED, RC_UNSET
 from .webauth import DEVICE_NAME_MAX
 
@@ -59,7 +61,7 @@ li { margin: 0.25rem 0; }
   font-weight: 600; text-align: center; text-decoration: none;
 }
 button.row { width: 100%; border: 0; font-family: inherit; font-size: 1rem; }
-button.quiet { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
+.row.quiet { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
 label { display: block; margin: 1rem 0 0.25rem; font-weight: 600; }
 input[type="text"], textarea, select {
   display: block; width: 100%; min-height: 56px; padding: 0.5rem 1rem;
@@ -96,6 +98,7 @@ nav a { display: inline-block; padding: 0.75rem 0; }
 .waiting { color: var(--waiting); }
 .item .row { flex: none; width: auto; min-height: 44px; margin: 0; padding: 0.25rem 0.75rem; }
 .item .row { font-size: 0.875rem; border-radius: 8px; }
+#saved { min-height: 1.5rem; margin: 0.5rem 0 0; text-align: center; }
 .pages { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 blockquote {
   margin: 0.5rem 0 1rem; padding: 0.75rem 1rem; border-left: 4px solid var(--line);
@@ -109,13 +112,18 @@ blockquote {
 
 
 # Each model of the form says what its effort list may have: `data-efforts` (none:
-# every level) and `data-default-effort`. Served as a file; ES2017.
+# every level) and `data-default-effort`. The form says where it is (`data-here`),
+# and `#saved` and `#told` what is to be said of a save. What the server answers one
+# is `webdrafts.Saved.reply`'s. Served as a file; ES2017.
 NEW_SESSION_JS = """\
 "use strict";
-// The effort list follows the model, as in Collins' own window: only the levels
-// the model takes, the default it runs at, and a pick it does not take let go.
-// The server checks all of it again. Every text here is one the page has.
-document.addEventListener("DOMContentLoaded", () => {
+// What the New session form does by itself: its effort list follows its model, and
+// what is in it is kept as a draft. The page works without any of it, and the
+// server checks all of it again. Every text here is one the page has.
+
+// Only the levels the model takes, the default it runs at, and a pick it does not
+// take let go, as in Collins' own window.
+const followModel = () => {
   const model = document.getElementById("model");
   const effort = document.getElementById("effort");
   if (!model || !effort) return;
@@ -141,6 +149,199 @@ document.addEventListener("DOMContentLoaded", () => {
   // A browser may put its own memory of a form back after the page is ready.
   window.addEventListener("pageshow", follow);
   follow();
+};
+
+// The form is saved a second after the last change, and at once as the page is
+// hidden. The server decides where the text goes and says which draft that is:
+// nothing is lost by a save that crosses another, and nothing is kept here.
+const keepDraft = () => {
+  const form = document.getElementById("new");
+  const line = document.getElementById("saved");
+  const told = document.getElementById("told");
+  if (!form || !line || !told) return;
+  const field = form.elements;
+  const DEBOUNCE = 1000;
+  const AGAIN = 5000;
+  const TIMEOUT = 10000;
+  const KEEPALIVE_MAX = 60000; // bytes; a browser refuses a longer one outright
+
+  const choice = (box, touched) => (field[box] && field[touched].value ? field[box].checked : null);
+  const content = () => ({
+    text: field.prompt.value,
+    model: field.model.value,
+    effort: field.effort.value,
+    worktree: choice("worktree", "worktree_touched"),
+    sandbox: choice("sandboxed", "sandbox_touched"),
+  });
+  let sent = JSON.stringify(content()); // the content of the last save, or of the draft as it came
+  let seq = 0; // the last save sent
+  let heard = 0; // the last one answered: an answer to an earlier one is no news
+  let saving = null; // the ordinary save on its way, of which there is one at most
+  let waiting = false; // a save was due meanwhile
+  let leaving = false; // the last save was sent as the page was hidden
+  let failed = "unsaved" in form.dataset;
+  let unheard = false; // with no answer: a Start would meet none either
+  let unpaired = false; // the server does not know this browser any more
+  let retried = false;
+  let starting = false;
+  let due = 0;
+  let again = 0;
+  const flights = new Set();
+  const dirty = () => JSON.stringify(content()) !== sent;
+
+  const say = (text) => {
+    line.textContent = text;
+  };
+  const sorry = (reason) => say(line.dataset.failed.replace("{reason}", () => reason));
+
+  const kept = (answer, last) => {
+    failed = unheard = unpaired = retried = false;
+    if (answer.stale) {
+      // A save this late or a later one is kept: what is in the form, if there is
+      // no later one. Else that one's own answer, or the lack of it, says.
+      if (last && !dirty()) say(answer.draft ? line.dataset.saved : "");
+      return;
+    }
+    if (answer.draft || field.draft.value) {
+      const at = answer.draft ? `?draft=${encodeURIComponent(answer.draft)}` : "";
+      window.history.replaceState(null, "", form.dataset.here + at);
+    }
+    field.draft.value = answer.draft;
+    field.base.value = answer.base || "";
+    if (answer.copied) {
+      told.textContent = told.dataset[answer.copied];
+      told.hidden = false;
+    }
+    if (!dirty()) say(answer.draft ? line.dataset.saved : "");
+  };
+
+  const lost = (reply, answer) => {
+    failed = true;
+    unpaired = Boolean(reply) && (reply.type === "opaqueredirect" || reply.status === 403);
+    const answered = Boolean(reply) && !unpaired && reply.status !== 200;
+    unheard = !answered;
+    if (unpaired) sorry(line.dataset.unpaired);
+    else if (answered) sorry(answer.error || line.dataset.refused);
+    else sorry(line.dataset.offline);
+    const passes = !unpaired && (!answered || reply.status === 429);
+    if (passes && !retried) {
+      again = setTimeout(() => {
+        retried = true;
+        save();
+      }, AGAIN);
+    }
+  };
+
+  const send = async (hiding) => {
+    clearTimeout(due);
+    clearTimeout(again);
+    const mine = ++seq;
+    const now = content();
+    sent = JSON.stringify(now);
+    leaving = hiding;
+    const where = field.chats ? { chats: true } : { project: field.project.value };
+    const page = { draft: field.draft.value, base: field.base.value, page: field.once.value, seq: mine };
+    const body = JSON.stringify({ ...where, ...page, ...now });
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(), TIMEOUT);
+    if (!hiding) say(line.dataset.saving);
+    let reply = null;
+    let answer = {};
+    try {
+      reply = await fetch("/drafts/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Collins-CSRF": field.csrf.value },
+        body,
+        credentials: "same-origin",
+        redirect: "manual",
+        keepalive: hiding && new Blob([body]).size <= KEEPALIVE_MAX,
+        signal: late.signal,
+      });
+      answer = await reply.json();
+    } catch (_) {
+      if (reply && reply.status === 200) reply = null; // cut off: nobody knows
+    }
+    clearTimeout(timer);
+    if (mine < heard) return;
+    heard = mine;
+    if (reply && reply.status === 200) kept(answer, mine === seq);
+    else lost(reply, answer);
+  };
+
+  const track = (flight) => {
+    flights.add(flight);
+    return flight.finally(() => flights.delete(flight));
+  };
+
+  const save = () => {
+    if (saving) {
+      waiting = true;
+      return saving;
+    }
+    waiting = false;
+    saving = track(send(false)).then(() => {
+      saving = null;
+      if (waiting && dirty()) save();
+    });
+    return saving;
+  };
+  const settled = async () => {
+    while (saving || flights.size) await (saving || Promise.all(flights));
+  };
+  const saveIfNeeded = () => {
+    if (dirty() || (failed && !unpaired)) save();
+  };
+
+  const changed = (event) => {
+    if (event.target === field.worktree) field.worktree_touched.value = "1";
+    if (event.target === field.sandboxed) field.sandbox_touched.value = "1";
+    retried = false;
+    clearTimeout(again);
+    clearTimeout(due);
+    due = setTimeout(saveIfNeeded, DEBOUNCE);
+  };
+  form.addEventListener("input", changed);
+  form.addEventListener("change", changed);
+
+  // Beside a save on its way, too: that one may end with the page. Not beside a
+  // Start, which has the text.
+  const hide = () => {
+    const unkept = flights.size || (failed && !unpaired);
+    if (dirty() || (unkept && !leaving && !starting)) track(send(true));
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") hide();
+    else saveIfNeeded();
+  });
+  window.addEventListener("pagehide", hide);
+  window.addEventListener("pageshow", () => {
+    starting = false;
+  });
+  window.addEventListener("online", saveIfNeeded);
+
+  // Start goes with a form whose draft is known to be there. It does not go where
+  // the page would be lost to a failure, and the text with it.
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (starting) return;
+    starting = true;
+    clearTimeout(due);
+    clearTimeout(again);
+    waiting = false;
+    await settled();
+    if (dirty() || failed) {
+      save();
+      await settled();
+    }
+    clearTimeout(again);
+    if (failed && unheard) starting = false;
+    else form.submit();
+  });
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+  followModel();
+  keepDraft();
 });
 """
 
@@ -168,6 +369,16 @@ def _h(text: object) -> str:
 def _t(lang: str, msgid: str, **args: object) -> str:
     """The string in *lang*, escaped whole, its args included."""
     return _h(i18n.translate(msgid, args or None, lang))
+
+
+def said(lang: str, notice: tuple[str, dict]) -> str:
+    """A msgid and its args, which may name an effort level, in *lang*: plain
+    text, not a page's."""
+    msgid, args = notice
+    args = dict(args)
+    if args.get("level") in EFFORT_LABELS:
+        args["level"] = i18n.translate(EFFORT_LABELS[args["level"]], None, lang)
+    return i18n.translate(msgid, args or None, lang)
 
 
 def _page(lang: str, title: str, body: str) -> str:
@@ -311,6 +522,16 @@ def group_path(kind: str, name: str) -> str:
     return "/p/" + quote(name, safe="", errors="surrogatepass")
 
 
+def draft_path(group: tuple[str, str], draft: str, kept: str = "") -> str:
+    """The address of a group's page with the draft in its form, "" for none.
+    *kept* is what the page has to say of it (`KEPT`)."""
+    here = group_path(*group)
+    if not draft:
+        return here
+    said = f"&kept={quote(kept, safe='')}" if kept else ""
+    return f"{here}?draft={quote(draft, safe='', errors='surrogatepass')}{said}"
+
+
 def _group_name(lang: str, group: dict) -> str:
     """The name of a group, escaped."""
     special = SPECIAL_GROUPS.get(group["kind"])
@@ -327,12 +548,8 @@ def _hidden(name: str, value: str) -> str:
 
 
 def _notice(lang: str, notice: tuple[str, dict]) -> str:
-    """A msgid and its args, which may name an effort level, in a frame."""
-    msgid, args = notice
-    said = dict(args)
-    if said.get("level") in EFFORT_LABELS:
-        said["level"] = i18n.translate(EFFORT_LABELS[said["level"]], None, lang)
-    return f'<p class="notice">{_t(lang, msgid, **said)}</p>'
+    """`said`, in a frame."""
+    return f'<p class="notice">{_h(said(lang, notice))}</p>'
 
 
 def _button(lang: str, action: str, label: str, csrf: str, quiet: bool = False) -> str:
@@ -498,44 +715,119 @@ def _effort_picker(lang: str, form: dict) -> str:
     return "\n".join([*parts, "</select>"])
 
 
-def _new_session(lang: str, here: str, chat: bool, form: dict, csrf: str) -> str:
+# Why a save made a draft of its own (`webdrafts.Saved.copied`), and that it is
+# saved.
+KEPT = {
+    "changed": N_("This draft was changed somewhere else. Your text is saved as a new draft."),
+    "gone": N_("This draft was started or deleted somewhere else. Your text is saved as a new draft."),
+    "moved": N_("This draft was changed in Collins. Your text continues as a separate draft."),
+}
+SAVED = N_("Saved")
+NOT_SAVED = N_("Not saved: {reason}")
+
+NOT_LISTED = N_("This project is not on the list any more")
+
+
+def _of_the_save(lang: str, form: dict, kept: str) -> tuple[str, str]:
+    """The line beside the Start button and the frame over the form that say what
+    became of what was written, each with the texts that the script puts there."""
+    line = {
+        "data-saving": N_("Saving…"),
+        "data-saved": SAVED,
+        "data-failed": NOT_SAVED,
+        "data-offline": N_("no answer from Collins"),
+        "data-refused": N_("Collins did not take it"),
+        "data-unpaired": N_("this browser is no longer paired"),
+    }
+    texts = " ".join(f'{name}="{_t(lang, text)}"' for name, text in line.items())
+    now = ""
+    if form["unsaved"]:
+        now = _t(lang, NOT_SAVED, reason=said(lang, form["unsaved"]))
+    elif form["draft"] and kept:
+        now = _t(lang, SAVED)
+    whys = " ".join(f'data-{why}="{_t(lang, text)}"' for why, text in KEPT.items())
+    why = _t(lang, KEPT[kept]) if form["draft"] and kept in KEPT else ""
+    return (
+        f'<p id="saved" class="dim" role="status" {texts}>{now}</p>',
+        f'<p id="told" class="notice" role="status" {whys}{"" if why else " hidden"}>{why}</p>',
+    )
+
+
+def _new_session(lang: str, group: tuple[str, str], form: dict, kept: str, csrf: str) -> str:
     """The form that starts a session, or a chat (`weblaunch.Launcher.form`)."""
-    boxes = form["boxes"]
+    here, chat, boxes = group_path(*group), group[0] == "chats", form["boxes"]
+    saved, told = _of_the_save(lang, form, kept)
     parts = [
         f"<h2>{_t(lang, N_('New chat') if chat else N_('New session'))}</h2>",
+        told,
         _notice(lang, form["notice"]) if form["notice"] else "",
-        f'<form method="post" action="{_h(here)}/new">',
+        # A browser that put an old text back into the form would do it under the
+        # `base` of a newer one, and save it over that.
+        f'<form id="new" method="post" action="{_h(here)}/new" autocomplete="off" data-here="{_h(here)}"'
+        f"{' data-unsaved' if form['unsaved'] else ''}>",
         _hidden("csrf", csrf),
+        _hidden("chats", "1") if chat else _hidden("project", group[1]),
+        _hidden("draft", form["draft"]),
+        _hidden("base", form["base"]),
         _hidden("once", form["once"]),
         _hidden("boxes", " ".join(boxes)),
+        *(_hidden(f"{slot}_touched", "1" if on else "") for slot, on in form["touched"].items()),
         f'<label for="prompt">{_t(lang, N_("Prompt"))}</label>',
         # The newline is not the prompt's: a browser drops the first of a textarea.
-        # Nor is the length a rule here: `weblaunch` counts what comes.
-        f'<textarea id="prompt" name="prompt" rows="4" maxlength="32768" required>\n'
+        # Nor is there a `maxlength`: a browser cuts a paste there and says nothing.
+        # `weblaunch` counts what comes.
+        f'<textarea id="prompt" name="prompt" rows="4" autocomplete="off" required>\n'
         f'{_h(form["prompt"])}</textarea>',
         f'<div class="pickers">\n<div>{_model_picker(lang, form)}</div>',
         f"<div>{_effort_picker(lang, form)}</div>\n</div>",
     ]
     parts += [_box(lang, name, boxes[name]) for name in ("sandboxed", "worktree") if name in boxes]
+    if form["untrusted"] and (not form["notice"] or form["notice"][0] != form["untrusted"]):
+        parts.append(f'<p class="dim">{_t(lang, form["untrusted"])}</p>')
     if "trust" in boxes:
-        text = N_("This folder isn't trusted yet")
-        if not form["notice"] or form["notice"][0] != text:
-            parts.append(f'<p class="dim">{_t(lang, text)}</p>')
         parts.append(_box(lang, "trust", boxes["trust"]))
-    parts += [f'<button class="row">{_t(lang, N_("Start"))}</button>', "</form>"]
+    parts += [
+        f'<button class="row">{_t(lang, N_("Start"))}</button>',
+        saved,
+        '<noscript><button class="row quiet" formaction="/drafts/save-form" formnovalidate>'
+        f"{_t(lang, N_('Save draft'))}</button></noscript>",
+        "</form>",
+    ]
     return "\n".join(part for part in parts if part)
+
+
+def _drafts(lang: str, group: tuple[str, str], drafts: list[dict]) -> list[str]:
+    """What was written and not started: a draft opens in the form."""
+    if not drafts:
+        return []
+    kind, name = group
+    which = "chats=1" if kind == "chats" else f"project={quote(name, safe='', errors='surrogatepass')}"
+    items = [
+        _item(
+            draft_path(group, draft["id"]),
+            _h(draft_label(draft["text"], i18n.translate(N_("Draft"), None, lang))),
+            _chip("draft", _t(lang, N_("Draft"))),
+            f'<a class="row quiet" href="/drafts/{quote(draft["id"], safe="")}/delete?{_h(which)}">'
+            f"{_t(lang, N_('Delete'))}</a>",
+        )
+        for draft in drafts
+    ]
+    return [f"<h2>{_t(lang, N_('Drafts'))}</h2>", _list(items)]
 
 
 def render_group(model: dict, lang: str) -> str:
     """The sessions of a project, or of a group that is none. *model*: `csrf`,
     the group's `kind` and `name`, its New session `form` (None where nothing
-    starts), the `sessions` of this `page` of `pages` (`render_session` says
-    what one is)."""
+    starts), its `drafts` (each an `id` and its `text`), what the address says of
+    the one in the form (`kept`: a word of `KEPT`, or "saved"), the `sessions` of
+    this `page` of `pages` (`render_session` says what one is)."""
     here, csrf = group_path(model["kind"], model["name"]), model["csrf"]
     parts = []
     form = model["form"]
     if form is not None:
-        parts.append(_new_session(lang, here, model["kind"] == "chats", form, csrf))
+        group = model["kind"], model["name"]
+        parts.append(_new_session(lang, group, form, model["kept"], csrf))
+        parts += _drafts(lang, group, model["drafts"])
         parts.append(f"<h2>{_t(lang, N_('Sessions'))}</h2>")
     if model["sessions"]:
         parts.append(
@@ -631,7 +923,7 @@ def render_launch(model: dict, lang: str) -> str:
         text = N_("Started. Waiting for Remote Control…") if state == "running" else N_("Starting…")
         parts.append(_paragraph(lang, text))
     if model["kept"]:
-        text = N_("Your prompt is kept as a draft, in the sidebar of every Collins window.")
+        text = N_("Your prompt is kept as a draft, on the project's page and in every Collins window.")
         parts.append(_paragraph(lang, text))
     elif model["kept"] is False:
         text = N_("Your prompt could not be saved as a draft. Copy it from here:")
@@ -654,6 +946,28 @@ def render_unsent(model: dict, lang: str) -> str:
     text = N_("This project is not on the list any more, so nothing was started. Your prompt:")
     body = f"{_paragraph(lang, text)}\n<blockquote>{_h(model['prompt'])}</blockquote>"
     return _page_named(lang, _t(lang, N_("Not started")), body, _back("/", _t(lang, N_("Projects"))))
+
+
+def render_delete_draft(model: dict, lang: str) -> str:
+    """Asks before a draft is deleted, since there is no way back. *model*:
+    `csrf`, the draft's `id`, its `text` and its `base` (what the page saw of it),
+    its `group`, and whether it was `changed` since it was asked before."""
+    group = model["group"]
+    label = draft_label(model["text"], i18n.translate(N_("Draft"), None, lang))
+    which = _hidden("chats", "1") if group["kind"] == "chats" else _hidden("project", group["name"])
+    parts = [
+        _notice(lang, (N_("This draft changed since you opened it."), {})) if model["changed"] else "",
+        f"<blockquote>{_h(label)}</blockquote>",
+        f'<form method="post" action="/drafts/{quote(model["id"], safe="")}/delete">',
+        _hidden("csrf", model["csrf"]),
+        which,
+        _hidden("base", model["base"]),
+        f'<button class="row">{_t(lang, N_("Delete"))}</button>',
+        "</form>",
+    ]
+    back = _back(group_path(group["kind"], group["name"]), _group_name(lang, group))
+    heading = _t(lang, N_("Delete draft?"))
+    return _page_named(lang, heading, "\n".join(part for part in parts if part), back)
 
 
 def render_add_project(model: dict, lang: str) -> str:

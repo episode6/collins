@@ -225,6 +225,19 @@ Send the tab is a **draft**: text or a terminal opened beside it
 that comes back with text, checkbox, picks and dock. The draft id doubles as
 the tab's sidebar placeholder id. The row's trailing button on a live draft
 closes the tab **and forgets the draft** (confirming when there is text).
+
+**A paired phone writes the same drafts** (`service/webdrafts.py`,
+`collins-web-interface`), and an open screen does not follow one that changes
+under it. Three things keep both texts: a record with `web: true`
+(`newchat.WEB_MARK`) holds a text from the phone no window has shown, and the
+service keeps a copy when a window writes over it or removes it; so
+`_mark_draft_seen` writes the record back without the mark when a screen opens on
+it, and before a discard that quoted it; and `_save_new_chat_draft`, which runs on
+every close, hide and quit, writes nothing for a screen that holds what it last
+stated (`TerminalTab.draft_stated`) while the record says something else
+(`newchat.screen_is_stale`). A new place that restores or writes a draft sets
+`draft_stated` too.
+
 `start_session` (MCP) spawns bypass the screen; a caller's model seeds the
 picker.
 
@@ -271,7 +284,7 @@ empty menu and locks tiny.
   hands over focus; retry until `is_local()`.
 - Drafts are kept even when `state.json` is rewritten by an older build:
   `valid_draft` is what trusts a record back off disk — extend it when adding
-  a field.
+  a field, and `draft_content` when a person edits it.
 
 Related: `collins-terminal-tab`, `collins-panel-dock`,
 `collins-token-use-and-claude-api` (the model catalog).

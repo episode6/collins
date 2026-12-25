@@ -2013,10 +2013,14 @@ the two boxes. The effort list follows the model.
   from the phone either. A Collins window says why.
 - **A folder Claude Code does not trust yet** has to be trusted in the form first,
   with a box that is never ticked for you.
+  A folder that has Claude Code's or Collins' own files in it (your home folder,
+  say) can't be trusted from the phone: do that in a Collins window.
 - **A prompt is not lost.** A form that is refused comes back as you wrote it, and
   what cannot be typed into the session (it never came up, or somebody was there
   first) becomes a draft of the project, in every window's sidebar. If the draft
   cannot be saved either, the page has the prompt for you to copy.
+- **What you write is saved as you type**, a second after you stop and when you
+  leave the page: [drafts](#drafts-on-the-phone).
 - **Pressing *Start* twice starts one session.**
 - If Claude Code asks something at its terminal before it takes a prompt, the
   phone can't answer: open the session in a Collins window. The prompt is typed
@@ -2025,6 +2029,32 @@ the two boxes. The effort list follows the model.
 **New chat**, on the *Chats* page, asks for the prompt, the model and the effort, and
 gives the chat a folder of its own. **Resume** is on every session that is not
 running, and brings it back as the window would, into its own sandbox if it has one.
+
+#### Drafts on the phone
+
+What is in a *New session* or *New chat* form is a **draft** until it is started: the
+same drafts as the window's. One written on the phone is a *Draft* row in every
+window's sidebar, and one written in a window is on its project's page, above the
+sessions. A tap opens it in the form; *Delete* asks first.
+
+- The line under *Start* says **Saved**, or why it is not. What you typed since the
+  last *Saved* is on the page alone: if the page goes while there is no connection, so
+  does that. *Start* does not leave the page while Collins does not answer.
+- **Two writers on one draft make two drafts.** If a window (or another phone)
+  changed the draft you are writing, your text goes on in a draft of its own, and
+  the page says so. If a window writes over a text from the phone that it never
+  showed, the phone's is kept as a separate draft and a notification says so. A
+  draft that you open in a window, change and send, or discard from the sidebar,
+  leaves no copy.
+- A draft that was started or deleted somewhere else is not started again by a page
+  that still has it: the text becomes a new draft, and *Start* starts that one.
+- In a browser with scripting off there is a **Save draft** button instead.
+- There is room for 50 drafts in a project and 200 in all, before the phone asks you
+  to delete some.
+
+Tried in Firefox on Linux; not measured in Chrome, and not tested on an iPhone.
+
+#### Add a project from the phone
 
 **Add project**, at the end of the projects, takes the whole path of a folder on the
 service's machine (`~/dev/thing`), and can trust it for Claude Code. Folders that

@@ -3431,7 +3431,12 @@ STATE_KEYS: Mapping[str, StateKey] = {
     "session_prs": StateKey("map", True, "Session id to its pull request records."),
     "session_attachments": StateKey("map", True, "Session id to its attachment records."),
     "session_drafts": StateKey("map", True, "Session id to its unsent prompt."),
-    "new_chat_drafts": StateKey("map", True, "Draft id to a new chat not started yet."),
+    "new_chat_drafts": StateKey(
+        "map",
+        True,
+        "Draft id to a new chat not started yet. A record's `web: true` marks text written from the web "
+        "interface that no client has shown.",
+    ),
     "process_baselines": StateKey(
         "map", True, "Session id to the processes that don't count as it being busy.",
     ),

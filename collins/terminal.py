@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -1988,6 +1988,9 @@ class TerminalTab(Gtk.Box):
         self._prompt_owed = ""  # a new chat's first prompt, until it is typed
         self._prompt_handle = ""  # ...and the session it was given to, by handle
         self.orphan_draft_kept = False  # its unfiled text is a draft already (MainWindow)
+        # What a new-chat screen last restored of its draft, or wrote to it
+        # (newchat.draft_content); None for neither (MainWindow).
+        self.draft_stated: list | None = None
         # This tab started a new session, with no prompt, and nothing yet says
         # that somebody used it. One of the things `untouched` asks.
         self._fresh_spawn = False

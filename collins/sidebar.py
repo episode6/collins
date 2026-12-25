@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 """Session sidebar: search, project accordion, favorites, selection mode.
 
@@ -164,6 +164,11 @@ def _abbreviate_path(path: str | None) -> str:
     if not path:
         return ""
     return display_path(path)
+
+
+def _draft_labels(drafts: dict[str, dict]) -> dict[str, str]:
+    """What the row of each kept draft reads, by draft id."""
+    return {draft_id: newchat.draft_label(record["text"], "") for draft_id, record in drafts.items()}
 
 
 def _group_state_key(group_key: tuple) -> str:
@@ -1463,7 +1468,7 @@ class SessionSidebar(Gtk.Box):
         self.pty_shown: Callable[[int], bool] = lambda _pty: False
         # The running rows of the last rebuild: "pty:<id>" -> cwd.
         self._running_ptys: dict[str, str] = {}
-        self._listed_drafts: set[str] = set()  # the kept drafts the rows were built from
+        self._listed_drafts: dict[str, str] = {}  # the kept drafts the rows were built from, as they read
         # Whether a PR sweep is running (see refresh_pull_requests): one click
         # of the refresh button at a time, however long gh takes.
         self._pr_sweep = False
@@ -1851,7 +1856,7 @@ class SessionSidebar(Gtk.Box):
         # sidebar lists the same ones) take the same rows: a draft with a tab
         # open on it is a live placeholder too, and is listed once.
         drafts = self.store.state.get_new_chat_drafts()
-        self._listed_drafts = set(drafts)
+        self._listed_drafts = _draft_labels(drafts)
         placeholder_cwds = {pid: record["cwd"] for pid, record in drafts.items()}
         # Fresh sessions the Collins service runs with no tab on this device
         # and no id yet: a running "New session" row each, under the project
@@ -2548,8 +2553,9 @@ class SessionSidebar(Gtk.Box):
 
     def sync_drafts(self) -> None:
         """The state's drafts moved, whoever wrote them: rebuild when one
-        came or went. A screen's own saves refresh by themselves."""
-        if set(self.store.state.get_new_chat_drafts()) != self._listed_drafts:
+        came or went, or reads differently (one written on a phone is saved as
+        it is typed). A screen's own saves refresh by themselves."""
+        if _draft_labels(self.store.state.get_new_chat_drafts()) != self._listed_drafts:
             self.refresh_drafts()
 
     # -- search ------------------------------------------------------------------

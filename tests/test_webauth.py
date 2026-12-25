@@ -765,6 +765,16 @@ def test_a_bucket_gives_twenty_a_second():
     assert not bucket.take()
 
 
+def test_a_bucket_can_hold_more_than_a_seconds_worth():
+    clock = Clock()
+    bucket = webauth.TokenBucket(2, clock, burst=10)
+    assert [bucket.take() for _ in range(11)] == [True] * 10 + [False]
+    clock.now += 1
+    assert [bucket.take() for _ in range(3)] == [True] * 2 + [False]
+    clock.now += 3600
+    assert [bucket.take() for _ in range(11)] == [True] * 10 + [False]
+
+
 def test_every_source_has_its_own_bucket_and_the_map_is_bounded():
     clock = Clock()
     buckets = webauth.SourceBuckets(rate=1, clock=clock)
