@@ -281,7 +281,9 @@ class WebFront:
         self._buckets = webauth.SourceBuckets(clock=clock)
         self._notify = notify
         self._device_file = webauth.DeviceFile(self.webdir / webcert.DEVICES_FILE)
-        self.devices = webauth.DeviceBook(self._device_file.read, self._write_device)
+        self.devices = webauth.DeviceBook(
+            self._device_file.read, self._write_device, pending=self._device_file.pending
+        )
         self.codes = webauth.PairingCodes(on_locked=self._on_locked)
         self._feed = feed
         self.links = remotelink.LinkCache()
@@ -355,7 +357,10 @@ class WebFront:
         one of `SETTINGS` changes."""
         if not self.running:
             return
-        wanted = self.settings = self._read_settings()
+        before, wanted = self.settings, self._read_settings()
+        self.settings = wanted
+        if wanted.bind is None or wanted.port is None or wanted.certificate != before.certificate:
+            self._renew = False  # asked for another address, or for none there is now
         self._failure = self._not_renewed = ("", "")
         if self._certificate is not None and self._certificate.bind != wanted.bind:
             self._certificate = None  # another address's
@@ -433,12 +438,15 @@ class WebFront:
         and names, and serve it from the next connection on. Whoever trusted
         the old one has to trust it again; who is paired stays so. At once, the
         making is the worker's: `status` tells of it, by another fingerprint or
-        a problem. False, with nothing done, when the settings name no address
-        to make one for."""
+        a problem. Where there is none to serve meanwhile, it says what it says
+        of any start: not listening, and no problem yet. False, with nothing
+        done, when the settings name no address to make one for."""
         wanted = self.settings
         if not self.running or not wanted.enabled or wanted.bind is None or wanted.port is None:
             return False
         self._not_renewed = ("", "")
+        if self._certificate is None:
+            self._failure = ("", "")  # why the last try made none
         if not self._renewing:  # asked for twice, one is made
             self._renew = True
             self._ensure()

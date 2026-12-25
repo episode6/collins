@@ -77,6 +77,10 @@ of `web.SETTINGS` changed; a failure there never fails the write.
   `_not_renewed` and never `_failure`: the old certificate is served on, and the
   problem is `openssl` or `cert` **with `listening` true**, for which `webstatus` has
   other sentences (`NOT_RENEWED`). The next renewal or settings change clears it.
+  With no certificate yet a renewal clears `_failure` instead: `web.status` is then
+  what it is at a start (enabled, not listening, no problem), which is how a window
+  knows that one is being made. A renewal that waits (`_renew`) is dropped with the
+  address or the names it was for.
 - `status()["problem"]` is one of `protocol.WEB_PROBLEMS`. A new one needs its
   sentence in `webstatus.PROBLEMS` (a test holds the two together) and
   `docs/api/`.
@@ -165,7 +169,9 @@ answers a 303 to `/` with the cookie.
 - **A revoke outlives the service** (D64). One whose write failed is `failed` to the
   caller, out in memory and still on disk: `DeviceFile.unsaved`, which is *the file
   lists somebody who is out* and not *the file is old*, or a stamp that could not be
-  written would unpair everybody at the next stop. `_write_device` is the one road to
+  written would unpair everybody at the next stop. Asked again for the same id
+  (`DeviceFile.pending`), it is written again: `failed` again, or done, and only then
+  "no such device". `_write_device` is the one road to
   the file from `DeviceBook` and holds the timer (60 s, there only while it is
   unsaved); any write that works ends it. `stop` tries once more and else unlinks
   `devices.json`. A service killed in between is the one gap, and so is a directory

@@ -1589,6 +1589,48 @@ def test_a_renewal_waits_for_the_certificate_being_made(make):
     assert asked == [False, True] and front._run.jobs == [] and front.listened == [(BIND, 7443)]
 
 
+def test_a_renewal_with_no_certificate_yet_is_a_start_until_it_is_made(make):
+    """What a window shows it by, with nothing listening."""
+    front = make(serve=False)
+    failed = webcert.Result(ok=False, problem="openssl", detail="not there")
+    front._obtain = renewed(failed)
+    front.start()
+    front._run.land()
+    assert front.status()["problem"] == "openssl"
+    for result, problem in ((failed, "openssl"), (NEW, "")):
+        front._obtain = renewed(result)
+        assert front.renew_certificate()
+        status = front.status()
+        assert status["enabled"] and not status["listening"]
+        assert (status["problem"], status["detail"]) == ("", "")
+        front._run.land()
+        assert front.status()["problem"] == problem
+    assert front.status()["listening"]
+    # A port that is taken is another matter: that stands until it is had.
+    front._failure = ("listen", "in use")
+    assert front.renew_certificate() and front.status()["problem"] == "listen"
+
+
+@pytest.mark.parametrize("key, gone", [
+    ("web_bind", ""), ("web_port", 80), ("web_bind", "192.168.1.30"), ("web_names", "box.lan"),
+])  # fmt: skip
+def test_a_renewal_does_not_outlive_its_address(make, key, gone):
+    front, asked = make(), []
+    front._obtain = renewed(webcert.Result(ok=True), asked)
+    front._ensure()
+    assert front.renew_certificate() and front._renew  # waits for the one being looked for
+    was, front.kept[key] = front.kept[key], gone
+    front.apply_settings()
+    assert not front._renew
+    while front._run.jobs:
+        front._run.land()
+    front.kept[key] = was
+    front.apply_settings()
+    while front._run.jobs:
+        front._run.land()
+    assert asked and not any(asked)
+
+
 def test_nothing_to_renew_for(make):
     front = make(serve=False)
     assert not front.renew_certificate()  # not started
@@ -1971,11 +2013,19 @@ def test_a_client_revokes_and_renews(app_state, projects_dir, tmp_path, monkeypa
                 revoke(two)
             assert refused.value.error == "failed" and refused.value.details == {"error": "full"}
             assert refused.value.msgid.endswith("If the service restarts before this is saved, revoke again.")
+            with pytest.raises(RequestRefused) as refused:
+                revoke(two)  # tried again, and not "no such device"
+            assert refused.value.error == "failed"
             status = client.request({"t": "web.status"})
             assert [row["id"] for row in status["devices"]] == [three] and status["devices_unsaved"] is True
         saved = tmp_path / "web" / webcert.DEVICES_FILE
         assert set(json.loads(saved.read_text())) == {two, three}
         assert core.web._devices_source
+        assert revoke(two) == 1 and set(json.loads(saved.read_text())) == {three}
+        assert not core.web._devices_source
+        with pytest.raises(RequestRefused) as refused:
+            revoke(two)
+        assert refused.value.error == "invalid"
         assert revoke("all") == 1 and json.loads(saved.read_text()) == {} and revoke("all") == 0
         assert not core.web._devices_source
         assert client.request({"t": "web.status"})["devices_unsaved"] is False

@@ -234,6 +234,44 @@ def step_devices(win, rows) -> None:
     check("on the service too", list(saved_devices()) == ["b" * 16], saved_devices())
 
 
+def step_first_certificate(asked, rows) -> None:
+    """Renew where none could be made yet, so that nothing listens; and what the
+    other buttons are then."""
+    listening = rows.status
+    none = {**listening, "listening": False, "url": "", "cert_sha256": "", "cert_expires": 0, "problem": "openssl"}
+
+    def shows(status) -> None:
+        asked.canned["web.status"] = status
+        rows.refresh()
+        wait(lambda: rows.status == status)
+
+    def making() -> bool:
+        return rows.renew_row.get_subtitle() == "Making another…" and not rows.renew_button.get_sensitive()
+
+    shows(none)
+    asked.canned["web.renew-cert"] = {}
+    asked.canned["web.status"] = starting = {**none, "problem": ""}
+    rows._renew()
+    rows._on_status(none)  # asked for before the click
+    check("the last failure does not end the renewal", making(), rows.renew_row.get_subtitle())
+    wait(lambda: rows.status == starting)
+    check("nor does the wait for this one", making() and rows._busy(), rows.renew_row.get_subtitle())
+    shows(none)
+    check("which ends as this one fails", not making() and rows.renew_button.get_sensitive())
+    rows._shown = False  # no dialog over this
+    rows._on_paired({})
+    rows._shown = True
+    check("no code is to be had while nothing listens", not rows.pair_button.get_sensitive())
+    button, has = rows._device_rows["b" * 16].revoke_button, apilink.has
+    apilink.has = lambda _cap: False
+    button.emit("clicked")
+    apilink.has = has
+    check("a Revoke that was not sent can be pressed again",
+          button.get_sensitive() and asked.types.count("web.revoke") == 1, asked.types)  # fmt: skip
+    del asked.canned["web.renew-cert"]
+    shows(listening)
+
+
 def step_renewal(win, asked, rows) -> None:
     before = rows.status["cert_sha256"]
     rows.renew_button.emit("clicked")
@@ -264,6 +302,7 @@ def step_renewal(win, asked, rows) -> None:
     said = rows.status_row.get_subtitle()
     check("one that failed says that the old one stays",
           said.startswith("Listening on") and "openssl is not installed. The old one stays" in said, said)  # fmt: skip
+    step_first_certificate(asked, rows)
     asked.canned["web.status"] = {**rows.status, "problem": "", "devices_unsaved": True}
     rows.refresh()
     wait(lambda: "A revoke is not saved yet" in rows.status_row.get_subtitle())

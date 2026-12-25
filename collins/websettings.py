@@ -162,6 +162,7 @@ class WebRows:
         self._shown = False
         self._renewing_until = 0.0
         self._renewing_from = ""
+        self._renewal_answered = False  # what is said from then on is about it
         self._device_rows: dict[str, Adw.ActionRow] = {}
 
         self.status_row = Adw.ActionRow(title=_("Status"), use_markup=False, subtitle_selectable=True)
@@ -336,7 +337,7 @@ class WebRows:
         link.send({"t": "web.pair"}, self._on_paired, self._on_not_paired)
 
     def _on_paired(self, pair: dict) -> None:
-        self.pair_button.set_sensitive(True)
+        self.pair_button.set_sensitive(bool((self.status or {}).get("listening")))
         if self._shown:
             PairDialog(pair, self.status or {}).present(self.pair_row)
 
@@ -347,8 +348,7 @@ class WebRows:
     # -- the phones
 
     def _on_revoke(self, button: Gtk.Button, device: str) -> None:
-        button.set_sensitive(False)
-        self._revoke(device)
+        button.set_sensitive(not self._revoke(device))
 
     def _on_revoke_all(self, _button) -> None:
         count = len(self._device_rows)
@@ -360,13 +360,16 @@ class WebRows:
         )
         self._confirm(dialog, _("Revoke All"), lambda: self._revoke(protocol.WEB_EVERY_DEVICE))
 
-    def _revoke(self, device: str) -> None:
+    def _revoke(self, device: str) -> bool:
+        """Whether it was asked for."""
         if not apilink.has(protocol.CAP_WEB):
-            return
+            return False
         link = apilink.current()
-        if link is not None:
-            asked = {"t": "web.revoke", "device": device}
-            link.send(asked, lambda _reply: self.refresh(), self._on_not_revoked)
+        if link is None:
+            return False
+        asked = {"t": "web.revoke", "device": device}
+        link.send(asked, lambda _reply: self.refresh(), self._on_not_revoked)
+        return True
 
     def _on_not_revoked(self, refused: apilink.RequestRefused) -> None:
         for row in self._device_rows.values():
@@ -396,8 +399,13 @@ class WebRows:
             return
         self._renewing_from = (self.status or {}).get("cert_sha256", "")
         self._renewing_until = time.monotonic() + RENEWAL_S
+        self._renewal_answered = False
         self._show_renewal()
-        link.send({"t": "web.renew-cert"}, lambda _reply: self.refresh(), self._on_not_renewed)
+        link.send({"t": "web.renew-cert"}, self._on_renewal, self._on_not_renewed)
+
+    def _on_renewal(self, _reply: dict) -> None:
+        self._renewal_answered = True
+        self.refresh()
 
     def _on_not_renewed(self, refused: apilink.RequestRefused) -> None:
         self._renewing_until = 0.0
@@ -410,6 +418,11 @@ class WebRows:
         return time.monotonic() < self._renewing_until
 
     def _settle_renewal(self) -> None:
+        """A `web.status` asked before the renewal was, and landing after the
+        click, still has the last one's problem: answers keep their order, so
+        what lands before the renewal's own is not about it."""
+        if not self._renewal_answered:
+            return
         status = self.status or {}
         if status.get("cert_sha256") != self._renewing_from or status.get("problem") in webstatus.NOT_RENEWED:
             self._renewing_until = 0.0

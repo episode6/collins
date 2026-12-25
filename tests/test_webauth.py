@@ -594,6 +594,22 @@ def test_revoking_them_all_is_one_write_and_holds_when_it_fails(path, monkeypatc
     assert book.revoke_all() == 2 and webauth.DeviceFile(path).read() == {} and book.revoke_all() == 0
 
 
+def test_a_revoke_asked_again_is_written_again(path, monkeypatch):
+    devices = webauth.DeviceFile(path)
+    book = webauth.DeviceBook(devices.read, devices.write, pending=devices.pending)
+    one, two = (book.pair(name, PHONE)[0] for name in ("Pixel", "Tablet"))
+    with monkeypatch.context() as broken:
+        broken.setattr(webauth.os, "replace", full_disk)
+        for _again in range(2):
+            with pytest.raises(OSError):
+                book.revoke(one)
+            assert devices.pending() == {one}
+        assert not book.revoke("0" * 16)  # another id is nobody's all the same
+    assert book.revoke(one) and not devices.unsaved
+    assert set(webauth.DeviceFile(path).read()) == {two}
+    assert not book.revoke(one)  # it is saved: there is no such device
+
+
 def test_unsaved_is_somebody_out_whom_the_file_still_lists(path, monkeypatch):
     clock = Clock()
     devices = webauth.DeviceFile(path)

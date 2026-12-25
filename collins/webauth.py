@@ -40,7 +40,7 @@ import socket
 import time
 import unicodedata
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -328,12 +328,16 @@ class DeviceFile:
         self._behind = True
         self.save()
 
+    def pending(self) -> frozenset[str]:
+        """The devices that are out and that the file still lists: revokes that
+        a service reading it now would not know of."""
+        return self._on_file.difference(self._devices or ())
+
     @property
     def unsaved(self) -> bool:
-        """Whether the file still lists a device that is out: a revoke that a
-        service reading it now would not know of. Not so for a stamp that could
-        not be written, which costs nobody anything."""
-        return bool(self._on_file.difference(self._devices or ()))
+        """Whether there is such a revoke. Not so for a stamp that could not be
+        written, which costs nobody anything."""
+        return bool(self.pending())
 
     def save(self) -> None:
         """Write the table as it is in memory. OSError as in `write`."""
@@ -454,10 +458,13 @@ class DeviceBook:
         read: Callable[[], Mapping[str, dict]],
         write: Callable[[str | None, dict | None], None],
         clock: Callable[[], float] = time.time,
+        pending: Callable[[], Collection[str]] = frozenset,
     ) -> None:
+        """*pending* is `DeviceFile.pending`."""
         self._read = read
         self._write = write
         self._clock = clock
+        self._pending = pending
 
     def pair(self, name: str, source: str) -> tuple[str, str]:
         """A new device: `(its id, its token)`. *source* is the address it
@@ -517,8 +524,9 @@ class DeviceBook:
 
     def revoke(self, device_id: str) -> bool:
         """Forget a device; False when there is no such one. What the write
-        raises is raised, with the device already refused."""
-        if device_id not in self._read():
+        raises is raised, with the device already refused; asked again, it is
+        written again, until it is on disk."""
+        if device_id not in self._read() and device_id not in self._pending():
             return False
         self._write(device_id, None)
         return True
