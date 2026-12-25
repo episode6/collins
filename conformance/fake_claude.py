@@ -119,7 +119,7 @@ Options:
   --permission-mode <mode>       the session's permission mode
   -p, --print                    a headless run
   --resume <id>                  resume a session
-  --session-id <uuid>            the id a new session is filed under
+  --session-id <uuid>            the id a new session, or a fork, is filed under
   -v, --version                  the version
   -w, --worktree [name]          a new session in a fresh worktree"""
 VERSION = "0.0.0 (fake-claude, the Collins conformance kit)"
@@ -561,7 +561,7 @@ class Fake:
             directory = transcript_dir(self.cwd)
             source = os.path.join(directory, args["resume"] + ".jsonl")
             if args.get("fork") and os.path.exists(source):
-                new_id = str(uuid.uuid4())
+                new_id = args.get("session_id") or str(uuid.uuid4())
                 target = os.path.join(directory, new_id + ".jsonl")
                 with open(source, "rb") as src, open(target, "wb") as dst:
                     dst.write(src.read())

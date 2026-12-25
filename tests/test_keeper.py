@@ -648,10 +648,11 @@ def test_a_service_restart_keeps_the_shell_and_the_next_service_adopts_it(tmp_pa
         _shutil.rmtree(live.runtime, ignore_errors=True)
 
 
-def test_two_unbound_sessions_in_one_folder_keep_their_ids_through_two_restarts(tmp_path):
-    """Two new sessions of one folder, neither sent anything yet, through a
-    restart of the service and another: each row says all along which id its
-    CLI was launched with, and each session gets its own transcript, the
+@pytest.mark.parametrize("origin", [None, "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"], ids=["new", "forks"])
+def test_two_unbound_sessions_in_one_folder_keep_their_ids_through_two_restarts(tmp_path, origin):
+    """Two new sessions of one folder (or two forks of one of its sessions),
+    neither sent anything yet, through a restart of the service and another:
+    each row says all along which id its CLI was launched with, and each session gets its own transcript, the
     second to start being the first to be prompted."""
     import shutil as _shutil
 
@@ -691,9 +692,13 @@ def test_two_unbound_sessions_in_one_folder_keep_their_ids_through_two_restarts(
         link.connect()
         client = link.pty_client(lambda *a: None, lambda e: None)
         spawn = {"t": "spawn", "kind": "agent", "cwd": str(cwd), "cols": 80, "rows": 24}
+        if origin is not None:
+            (folder / f"{origin}.jsonl").write_text("{}\n")
+            spawn |= {"session": origin, "fork": True, "jsonl_path": str(folder / f"{origin}.jsonl")}
         ptys = [client.request(spawn)["pty"] for _ in range(2)]
         children = [row(pty)["pid"] for pty in ptys]
         ids = [row(pty)["minted"] for pty in ptys]
+        assert origin not in ids
         pump(lambda: sorted(up()) == sorted(ids), timeout=10, what="both CLIs")
         for _ in range(2):
             link.shutdown()

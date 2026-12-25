@@ -4149,11 +4149,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar.toast_overlay.add_toast(Adw.Toast(custom_title=label))
 
     def _on_session_resolved(self, tab: TerminalTab, session_id: str, page: Adw.TabPage) -> None:
-        """A fresh tab (new / continue) discovered its session id: bind the tab
-        to the session so the sidebar highlight, open-dedup, rename and status sync
-        work exactly like a tab opened from the sidebar."""
+        """A fresh tab (new / continue / fork) discovered its session id: bind the
+        tab to the session so the sidebar highlight, open-dedup, rename and status
+        sync work exactly like a tab opened from the sidebar. A fork that hears
+        an id of its own is that session from here on, and no fork; its page
+        loses the "(fork)" of its title with it (_apply_resolved_sessions)."""
         if self._pages.get(session_id) not in (None, page):
             return  # another tab already owns this session
+        tab.fork = False
         self._pages[session_id] = page
         # The box a sandboxed launch ran in is recorded against the id, and
         # settled, on the service (ServiceCore.session_resolved); so is the

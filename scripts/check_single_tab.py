@@ -91,7 +91,7 @@ if "-p" in sys.argv or "--version" in sys.argv:
     sys.exit(0)
 cwd = os.getcwd()
 folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum() else "-" for c in cwd))
-unsaved = "--resume" not in sys.argv
+unsaved = "--resume" not in sys.argv or "--fork-session" in sys.argv
 text = ""
 tty.setraw(0)
 while os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "slow")):
@@ -563,9 +563,15 @@ def steps():
     win.open_session(store.get_session(A), fork=True)
     fork = win.tab_view.get_selected_page().get_child()
     pty = fork.pty_id
-    yield from until(lambda: runs(pty) and fork.has_running_command())
+    yield from until(lambda: runs(pty) and fork.has_running_command() and fork.takes_prompt())
     yield 500
     entry = f"pty:{pty}"
+    check("a fork nothing was typed into is no more kept than any new session",
+          sorted(on_disk().get_open_tabs()) == [A], on_disk().get_open_tabs())
+    fork.feed_child_text("half a prompt")
+    yield from until(lambda: not fork.unstarted_thread())
+    win._open_tabs_changed()
+    yield 500
     check("a fork in front beside a kept tab is recorded as the active one",
           (sorted(on_disk().get_open_tabs()), on_disk().get_setting("last_active_session")) == ([A, entry], entry),
           (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")))

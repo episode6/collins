@@ -537,16 +537,22 @@ class Provider:
         the command (" --flag value" or ""). Base: none."""
         return ""
 
-    def resume_command(self, session_id: str, fork: bool = False, options=None) -> str | None:
+    def resume_command(
+        self, session_id: str, fork: bool = False, options=None, fork_id: str | None = None
+    ) -> str | None:
         """Shell command to type into the terminal to resume a session.
         *options* carries the sandbox decision and the permission mode for
-        a resumed session (its other fields are a new session's)."""
+        a resumed session (its other fields are a new session's). *fork_id*
+        is the id a *fork* is to have, for a CLI that takes one
+        (`supports_session_id`): a whole lower-case UUID, or a ValueError."""
+        if fork_id is not None and not _UUID_RE.fullmatch(fork_id):
+            raise ValueError(f"not a session id: {fork_id!r}")
         cli = self.cli_path()
         if cli is None:
             return None
         cmd = f"{shlex.quote(cli)} --resume {shlex.quote(session_id)}"
         if fork and self.supports_fork:
-            cmd += " --fork-session"
+            cmd = " ".join([cmd, "--fork-session", *self._session_id_flags(fork_id)])
         return (
             self.reach_prefix(options)
             + self.sandbox_prefix(options)
@@ -1044,7 +1050,9 @@ class ClaudeProvider(Provider):
         family is matched, not just the trust case)."""
         return bool(_WORKTREE_LAUNCH_ERROR_RE.search(screen_text))
 
-    def resume_command(self, session_id: str, fork: bool = False, options=None) -> str | None:
+    def resume_command(
+        self, session_id: str, fork: bool = False, options=None, fork_id: str | None = None
+    ) -> str | None:
         # Attach-first: if the session is still running detached (e.g. after
         # /bg), `claude attach` reconnects to the live process instead of
         # starting a new foreground turn over the transcript. Attach only
@@ -1067,7 +1075,7 @@ class ClaudeProvider(Provider):
         # A session that was to route to a client's network does attach:
         # the job is there already, in the daemon's network, and the line
         # names no launcher (Session._launch_command drops the request).
-        cmd = super().resume_command(session_id, fork=fork, options=options)
+        cmd = super().resume_command(session_id, fork=fork, options=options, fork_id=fork_id)
         if cmd is None or fork or (options is not None and options.sandbox):
             return cmd
         agent = next(

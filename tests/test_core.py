@@ -1600,16 +1600,38 @@ def test_session_minted_on_a_live_pty_rewrites_the_row(server, rows, tmp_path):
     "how",
     [
         {"session": "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"},
-        {"session": "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0", "fork": True},
         {"continue_recent": True},
     ],
-    ids=["resume", "fork", "continue"],
+    ids=["resume", "continue"],
 )
-def test_a_resume_a_fork_and_a_continue_write_no_minted(server, rows, tmp_path, how):
+def test_a_resume_and_a_continue_write_no_minted(server, rows, tmp_path, how):
     stage_cli("exec sleep 300", lists="--session-id <uuid>")
     client = server.connect(lambda *a: None, lambda e: None)
     pty = spawn_agent(client, tmp_path, **how)["pty"]
     assert "--session-id" not in server.core.sessions[pty].session.initial_command
+    assert _of(rows, pty) and all("minted" not in row for row in _of(rows, pty))
+
+
+def test_a_forks_row_carries_the_id_it_was_launched_with(server, rows, tmp_path):
+    stage_cli("exec sleep 300", lists="--session-id <uuid>")
+    client = server.connect(lambda *a: None, lambda e: None)
+    origin = "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+    pty = spawn_agent(client, tmp_path, session=origin, fork=True)["pty"]
+    session = server.core.sessions[pty].session
+    sid = session.minted_id
+    assert sid not in (None, origin) and (session.session_id, session.fork) == (None, False)
+    assert f"--resume {origin} --fork-session --session-id {sid}" in session.initial_command
+    assert _of(rows, pty)[0]["minted"] == sid and all("session" not in row for row in _of(rows, pty))
+
+
+def test_a_fork_with_a_cli_that_takes_no_id_wears_its_origins(server, rows, tmp_path):
+    client = server.connect(lambda *a: None, lambda e: None)
+    origin = "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+    pty = spawn_agent(client, tmp_path, session=origin, fork=True, fork_resolve=True)["pty"]
+    session = server.core.sessions[pty].session
+    assert (session.session_id, session.fork, session.fork_of) == (origin, True, None)
+    assert session.fork_resolve and session.minted_id is None
+    assert "--session-id" not in session.initial_command
     assert _of(rows, pty) and all("minted" not in row for row in _of(rows, pty))
 
 
@@ -3598,6 +3620,9 @@ class _Poller:
     def set_on_change(self, on_change):
         self._on_change = on_change
 
+    def set_on_read(self, on_read):
+        pass
+
     def start(self, dirs):
         pass
 
@@ -3620,9 +3645,6 @@ class _Host:
 
 
 def _store_core(app_state, tmp_path):
-    def set_on_read(self, on_read):
-        pass
-
     service_state = app_state.AppState(migrate=True, device=False)
     core = ServiceCore(state=service_state, state_dir=tmp_path / "pty")
     store = SessionStore(service_state)
@@ -6695,6 +6717,161 @@ def test_an_unread_keeper_may_hold_a_session_in_the_worktree(away, agent):
     assert agent.job("agent.stop")["state"] == "failed" and agent.stops() == []
 
 
+# -- a fork launched with an id of its own ------------------------------------------------
+
+
+@pytest.fixture
+def forking(away, monkeypatch):
+    """`away`, with a CLI that takes `--session-id` at a fork, and writes the
+    transcript of that name at its first line of input: a copy of its origin's."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod, "RESOLVER_POLL_MS", 20)
+
+    def fork(origin, up=True, **extra):
+        stage_cli(
+            'for word; do case "$last" in --session-id) sid=$word;; --resume) from=$word;; esac\n'
+            "last=$word; done\n"
+            f'cd {shlex.quote(str(away.path(origin).parent))}\n'
+            'read line; sed "s/$from/$sid/g" "$from.jsonl" > "$sid.new"; mv "$sid.new" "$sid.jsonl"; '
+            "exec sleep 300",
+            lists="--session-id <uuid>",
+        )
+        message = {"session": origin, "fork": True, "jsonl_path": str(away.path(origin)), **extra}
+        pty = spawn_agent(away.client, away.tmp / "alpha", **message)["pty"]
+        if up:
+            assert pump(5, lambda: away.core.ptys.get(pty).has_running_command())
+            away.core.sessions[pty].refresh_process_facts()
+        return pty
+
+    def prompt(pty):
+        """Its first prompt; the id it has from there."""
+        session = away.core.sessions[pty].session
+        away.client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        away.client.send_input(pty, b"hello\r")
+        assert pump(5, lambda: session.session_id is not None)
+        away.scan()
+        return session.session_id
+
+    def session(pty):
+        return away.core.sessions[pty].session
+
+    return SimpleNamespace(fork=fork, prompt=prompt, session=session)
+
+
+def test_a_fork_is_a_session_of_its_own_from_its_first_prompt(away, forking):
+    origin = away.write(away.tmp / "alpha")
+    on_origin = away.run(origin)
+    before = away.path(origin).read_bytes()
+    pty = forking.fork(origin)
+    minted = forking.session(pty).minted_id
+    assert away.core.agent_pty_sessions()[pty] is None  # no transcript yet, so no id
+    assert str(forking.session(pty).transcript.path) == str(away.path(origin))
+    assert forking.prompt(pty) == minted
+    told = [e["session"] for e in away.ends.of("session") if e["pty"] == pty and "session" in e]
+    assert told == [None, minted]
+    assert away.core.agent_pty_sessions() == {on_origin: origin, pty: minted}
+    assert away.state.get_ptys(away.core.app_id)[pty]["session"] == minted
+    assert str(forking.session(pty).transcript.path) == str(away.path(minted))
+    assert away.path(origin).read_bytes() == before
+    with pytest.raises(loopback.RequestRefused) as told:
+        away.client.request({
+            "t": "spawn", "kind": "agent", "session": minted, "cwd": str(away.tmp / "alpha"),
+            "jsonl_path": str(away.path(minted)), "cols": 80, "rows": 24,
+        })
+    assert told.value.msgid == protocol.ALREADY_RUNNING_MSGID
+
+
+def test_the_archive_of_a_forks_row_ends_it_and_its_origins_does_not(away, forking):
+    origin = away.write(away.tmp / "alpha")
+    pty = forking.fork(origin)
+    away.archive(origin)
+    assert _stays(away, pty)
+    sid = forking.prompt(pty)
+    away.archive(origin, archived=False)
+    away.archive(origin)
+    assert _stays(away, pty)
+    away.archive(sid)
+    assert away.gone(pty)
+    assert away.path(origin) is not None and away.path(sid) is not None
+
+
+def test_a_fork_is_ended_by_the_id_it_was_launched_with_before_it_is_bound(away, forking):
+    """The list can have its transcript a tick before the service binds it."""
+    pty = forking.fork(away.write(away.tmp / "alpha"))
+    away.archive(forking.session(pty).minted_id)
+    assert away.gone(pty)
+
+
+def test_a_forks_transcript_is_trashed_with_it(away, forking, monkeypatch):
+    """No nameless session holds it: it is that session's, which is ended."""
+    monkeypatch.setattr(core_mod, "UNNAMED_YOUNG_S", 0.0)
+    origin = away.write(away.tmp / "alpha")
+    pty = forking.fork(origin)
+    sid = forking.prompt(pty)
+    assert away.trash(sid) == {}
+    assert away.gone(pty) and away.path(sid) is None and away.path(origin) is not None
+
+
+def test_two_forks_of_one_session_each_get_their_own_transcript(away, forking):
+    origin = away.write(away.tmp / "alpha")
+    ptys = [forking.fork(origin), forking.fork(origin)]
+    minted = [forking.session(pty).minted_id for pty in ptys]
+    assert len({origin, *minted}) == 3
+    assert forking.prompt(ptys[1]) == minted[1]
+    pump(0.2)
+    assert forking.session(ptys[0]).session_id is None
+    assert forking.prompt(ptys[0]) == minted[0]
+
+
+def test_a_forks_bind_leaves_its_origins_records_alone(away, forking):
+    """The box, the reach choice and the pull requests: its origin has what it
+    had. The fork records how it launched itself, and is lent nothing by it."""
+    origin = away.write(away.tmp / "alpha")
+    pull = {"number": 7, "url": "https://github.com/o/r/pull/7", "repository": "o/r"}
+    away.state.set_session_prs(origin, [pull])
+    away.state.set_reach_session(origin, False)
+
+    def records(sid):
+        return (
+            away.state.is_sandboxed(sid), away.state.sandbox_box(sid),
+            away.state.get_session_prs(sid), away.state.reach_session(sid),
+        )
+
+    before = records(origin)
+    pty = forking.fork(origin)
+    session = forking.session(pty)
+    session.reach_asked = True
+    assert away.state.reach_session(session.minted_id) is None
+    sid = forking.prompt(pty)
+    assert records(origin) == before
+    assert away.state.reach_session(sid) is True
+    assert not any(e.get("net") or e.get("exec") for e in away.ends.of("reach"))
+
+
+def test_a_sandboxed_forks_box_is_recorded_against_its_id(away, forking, monkeypatch):
+    """`session` says its id; there is no `forked` fact, which is an older CLI's."""
+    settled = []
+
+    def settle(sid, box, cwd, owed):
+        settled.append((sid, box))
+        away.state.set_sandboxed(sid, True, box=box)
+
+    monkeypatch.setattr(away.core.sandbox_host, "settle_box", settle, raising=False)
+    origin, box, own = away.write(away.tmp / "alpha"), "a" * 32, "b" * 32
+    away.state.set_sandboxed(origin, True, box=box)
+    pty = forking.fork(origin, fork_resolve=True)
+    session = forking.session(pty)
+    assert not session.fork_resolve
+    monkeypatch.setattr(type(session), "sandboxed", property(lambda self: True))
+    session.sandbox_box = own
+    sid = forking.prompt(pty)
+    assert settled == [(sid, own)]
+    assert away.state.sandbox_box(sid) == own and away.state.sandbox_box(origin) == box
+    assert away.core.sessions[pty].forked is None
+    assert not any(e.get("forked") for e in away.ends.of("session"))
+
+
 HELD = "A background agent in this worktree is being stopped"
 
 
@@ -6790,6 +6967,28 @@ def test_a_session_that_goes_back_into_that_worktree_is_not_resumed(away, held, 
     assert away.client.request(resume)["pty"]
 
 
+def test_a_fork_of_a_session_in_that_worktree_is_held_off(away, held, monkeypatch):
+    """It goes back into the worktree its origin's transcript names, and is
+    asked about again when its command is typed."""
+    monkeypatch.setattr(core_mod.providers.ClaudeProvider, "supports_session_id", lambda self: True)
+    record = {"worktreePath": str(held.tree), "worktreeBranch": "worktree-oasis"}
+    sid = away.write(away.tmp / "alpha", {"type": "worktree-state", "worktreeSession": record})
+    fork = {
+        "t": "spawn", "kind": "agent", "session": sid, "fork": True, "jsonl_path": str(away.path(sid)),
+        "cwd": str(away.tmp / "alpha"), "cols": 80, "rows": 24,
+    }
+    _refused(away, fork)
+    other = away.ids["alpha2"]
+    pty = away.client.request({**fork, "session": other, "jsonl_path": str(away.path(other))})["pty"]
+    session = away.core.sessions[pty].session
+    assert session.fork_of == other and session._held_off() is False
+    session.set_transcript_path(str(away.path(sid)))
+    assert session._held_off() is True
+    held.let_go()
+    assert session._held_off() is False
+    assert away.client.request(fork)["pty"]
+
+
 def test_start_session_starts_none_there(away, held, monkeypatch):
     from collins import trust
 
@@ -6819,13 +7018,6 @@ def test_a_tools_shell_and_a_restart_are_held_off_too(away, held):
     assert away.core._spawn_tool_shell(session, False) in away.core.ptys.ptys
 
 
-def test_every_pty_the_service_forks_asks_whether_it_may():
-    import inspect
-
-    source = inspect.getsource(core_mod)
-    assert source.count("ptys.spawn(") == 1
-    assert "self.ptys.spawn(" in inspect.getsource(ServiceCore._spawn_pty)
-    assert "self.held_msgid(cwd, worktree=worktree)" in inspect.getsource(ServiceCore._spawn_pty)
 @pytest.fixture
 def entering(away, agent, monkeypatch):
     """A `claude -w` typed in a repository a moment before a stop there begins:
@@ -6904,3 +7096,10 @@ def test_a_stop_nobody_knows_the_end_of_holds_its_worktree_on(away, agent, tmp_p
     assert away.client.request(spawn)["cwd"] == str(agent.tree)
 
 
+def test_every_pty_the_service_forks_asks_whether_it_may():
+    import inspect
+
+    source = inspect.getsource(core_mod)
+    assert source.count("ptys.spawn(") == 1
+    assert "self.ptys.spawn(" in inspect.getsource(ServiceCore._spawn_pty)
+    assert "self.held_msgid(cwd, worktree=worktree)" in inspect.getsource(ServiceCore._spawn_pty)

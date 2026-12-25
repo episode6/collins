@@ -77,6 +77,31 @@ def test_resume_and_new_commands(monkeypatch):
     assert claude.resume_command("abc", fork=True) == "/usr/bin/claude --resume abc --fork-session"
 
 
+def test_a_fork_is_given_its_id_right_after_the_flag(mcp_config_set):
+    from collins.providers import SessionOptions
+
+    claude, new = ClaudeProvider(), "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+    suffix = " --mcp-config /run/user/1/collins/id/mcp.json"
+    forked = f"/usr/bin/claude --resume abc --fork-session --session-id {new}"
+    assert claude.resume_command("abc", fork=True, fork_id=new) == forked + suffix
+    options = SessionOptions(permission_mode="plan")
+    assert claude.resume_command("abc", fork=True, options=options, fork_id=new) == (
+        f"{forked} --permission-mode plan{suffix}"
+    )
+    # Without the id, and for a session that is no fork, the line is as it was.
+    assert claude.resume_command("abc", fork=True) == "/usr/bin/claude --resume abc --fork-session" + suffix
+    assert claude.resume_command("abc", fork_id=new) == "/usr/bin/claude --resume abc" + suffix
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "abc", "3F1E2D3C-4B5A-4978-8796-A5B4C3D2E1F0", "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0 -p x"]
+)
+def test_a_fork_is_given_no_id_that_is_none(monkeypatch, bad):
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
+    with pytest.raises(ValueError):
+        ClaudeProvider().resume_command("abc", fork=True, fork_id=bad)
+
+
 def test_resume_attaches_to_running_background_session(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
     monkeypatch.setattr(

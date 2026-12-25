@@ -611,6 +611,7 @@ class Session:
         host: SessionHost,
         session_id: str | None = None,
         fork: bool = False,
+        fork_of: str | None = None,
         options=None,
         continue_recent: bool = False,
         cwd: str | None = None,
@@ -644,6 +645,11 @@ class Session:
         self.host = host
         self.session_id = session_id
         self.fork = fork
+        # The session this one is launched as a fork of, with a CLI that takes
+        # the fork's id (`minted_id`): a new session in every other respect,
+        # so only its launch reads this. `fork` is the CLI's that takes none,
+        # whose session wears its origin's id.
+        self.fork_of = fork_of
         # The SessionOptions the session was launched with (a start_session
         # caller's model and permission mode, the sandbox decision), or None.
         self.options = options
@@ -709,8 +715,8 @@ class Session:
         # (`claude --session-id`), so the name its transcript will have: with
         # one, the resolver binds that file, or the one a `/clear` made in its
         # place (`_minted_successor`), and no other. None with a CLI that
-        # takes no id, and for a resume, a fork and a --continue, which are
-        # given none.
+        # takes no id, and for a resume and a --continue, which are given
+        # none.
         self.minted_id: str | None = None
         self._not_successors: set[Path] = set()  # transcripts read, and not made from minted_id
         self._minted_wait_since: float | None = None  # its first submit or turn, as the poll saw it
@@ -768,13 +774,13 @@ class Session:
         # Looks in a row that missed the CLI since anything saw it
         # (agent_is_running); None until then, and again at each launch.
         self._worktree_cli_missed: int | None = None
+        self._worktree_asked: float | None = None  # when a -w was typed (entering_worktree)
         self.new_chat_prompt: str | None = None
         self.new_chat_ticks = 0
         self.new_chat_idle_ticks = 0  # how many looks in a row found the shell idle
         # Whether the launch attached to a running background agent (the
         # provider's `claude attach`) rather than resuming a transcript: its
         # turns are announced by nothing on screen, so the agent list's word
-        self._worktree_asked: float | None = None  # when a -w was typed (entering_worktree)
         # is polled for it (service.tracking's background-busy poll).
         self.attached_background = False
         # A resume whose reaped worktree is being put back off the main loop
@@ -2152,9 +2158,11 @@ class Session:
         )
 
     def _resolve_transcript(self) -> bool:
-        if not self.host.alive():
+        if not self.host.alive() or self.resolver_cwd is None:
             self._resolver_source = None
             return GLib.SOURCE_REMOVE
+        if self._recreating is not None and not self.fork_resolve:
+            return self._resolver_wait()  # its command, and the id in it, is still to be built
         if self.minted_id is not None and not self.fork_resolve:
             # Collins chose this session's id, so its transcript is known by
             # name, or names it (a CLI cleared before its first prompt):
@@ -2661,6 +2669,7 @@ class Session:
                 return
             self.write_text(f"{self.initial_command}\n", launch=True)
         if self.worktree_launch:
+            self._worktree_asked = self.scheduler.time()
             self.worktree_launch_ticks = 0
             self._worktree_cli_missed = None
             self.scheduler.timeout_add(WORKTREE_LAUNCH_POLL_MS, self._check_worktree_launch)
@@ -2669,7 +2678,6 @@ class Session:
         """Fetch the default branch of *cwd*'s repository off the main
         loop, and type the launch once it has (_freshened)."""
         self._freshening = True
-            self._worktree_asked = self.scheduler.time()
         self.host.paint(_("fetching the default branch for the new worktree"))
 
         def run() -> None:
@@ -2756,14 +2764,6 @@ class Session:
             return GLib.SOURCE_CONTINUE
         return self._end_worktree_watch(cli_left=True)
 
-    def _end_worktree_watch(self, cli_left: bool) -> bool:
-        self.worktree_launch = False
-        self.host.launch_watch_over(cli_left)
-        return GLib.SOURCE_REMOVE
-
-    def relaunch_without_worktree(self) -> None:
-        """Type the same new-session command again with the worktree dropped.
-        The session's own options lose the flag too, so anything that later
     def entering_worktree(self) -> bool:
         """Whether the CLI was asked for a worktree (`claude -w`) a moment ago
         and is not in one yet. One that has begun its transcript has long
@@ -2783,10 +2783,18 @@ class Session:
         self._worktree_asked = None
         return False
 
-        asks what this session was started with is told what actually ran.
-
+    def _end_worktree_watch(self, cli_left: bool) -> bool:
+        self.worktree_launch = False
         if cli_left:
             self._worktree_asked = None
+        self.host.launch_watch_over(cli_left)
+        return GLib.SOURCE_REMOVE
+
+    def relaunch_without_worktree(self) -> None:
+        """Type the same new-session command again with the worktree dropped.
+        The session's own options lose the flag too, so anything that later
+        asks what this session was started with is told what actually ran.
+
         A sandboxed launch that was narrowed to the worktree gets a box
         built again first: the one it has holds the checkout read-only,
         which is no place to start a session in."""
@@ -2835,7 +2843,8 @@ class Session:
     def _launch_command(self, cwd: str, session_id: str | None, restart: bool = False) -> str | None:
         """The agent command to type into the shell for a launch in *cwd*:
         the --continue of the newest conversation (`continue_recent`), the
-        resume for *session_id*, or a fresh start — with the sandbox
+        resume for *session_id*, or a fresh start, the fork of *session_id*
+        under an id of its own (`fork_of`) among them — with the sandbox
         settled first, since the plan is a function of the settled cwd (a
         recreated worktree included) and is written here, at the last
         moment. None with no CLI.
@@ -2850,6 +2859,8 @@ class Session:
         self._settle_reach(self.reach_asked)
         self.host.sandbox_changed()
         resume_first = restart and session_id is not None
+        if self.fork_of is not None and not resume_first:
+            return self._fresh_command()
         if self.continue_recent or session_id is not None:
             self.minted_id = None  # neither command below carries one
         if self.continue_recent and not resume_first:
@@ -2879,13 +2890,25 @@ class Session:
         """The command of a fresh session, under an id minted here when the
         CLI takes one (`minted_id`). A new id every time a command is built:
         the CLI refuses one whose session it has already begun, which a
-        launch that is typed again may have done."""
+        launch that is typed again may have done. A fork (`fork_of`) has no
+        command without one: it would be found by its folder, if at all."""
         before = self.minted_id
         minted = str(uuid.uuid4()) if self.provider.supports_session_id() else None
-        command = self.provider.new_command(self.options, session_id=minted)
+        if self.fork_of is None:
+            command = self.provider.new_command(self.options, session_id=minted)
+        elif minted is not None:
+            command = self.provider.resume_command(
+                self.fork_of, fork=True, options=self.options, fork_id=minted
+            )
+        else:
+            command = None
         self.minted_id = minted if command is not None else None
         self._minted_wait_since, self._minted_wait_told = None, False
-        if self.minted_id is None and before is not None and self.resolver_cwd is not None:
+        if self.minted_id is None and self.fork_of is not None:
+            # No fork runs, and what a person starts in the shell instead is
+            # none: nothing in the folder is this session's.
+            self.resolver_cwd = None  # ends a search that is on
+        elif self.minted_id is None and before is not None and self.resolver_cwd is not None:
             # The search was armed with nothing left out, the name being
             # enough. From here the folder decides, so what is in it now is
             # another session's.

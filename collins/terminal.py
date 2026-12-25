@@ -2331,8 +2331,13 @@ class TerminalTab(Gtk.Box):
 
     @property
     def fork(self) -> bool:
-        """Whether the tab forked the session it was opened with."""
+        """Whether the tab forked the session it was opened with, and has no
+        id of its own to file anything under."""
         return self.session.fork
+
+    @fork.setter
+    def fork(self, fork: bool) -> None:
+        self.session.fork = fork
 
     @property
     def provider(self) -> Provider:
