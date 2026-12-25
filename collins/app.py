@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -1780,6 +1780,7 @@ class App(Adw.Application):
         # _on_notifications_changed). Taken before the listener connects, so
         # the first change has a baseline to differ from.
         self._unread_sessions = self.notification_center.unread_sessions()
+        self._unread_web = self.notification_center.unread_of_kind(notifycenter.KIND_WEB)
         # Whether an update's desktop notification is up, for the withdraw
         # when its row is read (the update has no session key to be
         # withdrawn under; see _on_notifications_changed).
@@ -1973,6 +1974,11 @@ class App(Adw.Application):
         for key in self._unread_sessions - unread:
             self.withdraw_notification(key)
         self._unread_sessions = unread
+        # A web row's is sent under the row's own id.
+        unread_web = self.notification_center.unread_of_kind(notifycenter.KIND_WEB)
+        for row_id in self._unread_web - unread_web:
+            self.withdraw_notification(row_id)
+        self._unread_web = unread_web
         # The update's notification has no session key: it comes down when
         # no unread update row is left — clicked, read, removed or cleared.
         if self._update_desktop_sent and not self.notification_center.has_unread_kind(
@@ -3233,9 +3239,10 @@ class App(Adw.Application):
 
     def _on_row_posted(self, row: notifycenter.Notification) -> None:
         """The service posted *row*, a message or a bell of a session with no
-        tab (RemoteNotifications.on_posted): the main window announces it. A
-        session some window has a tab for is announced from its tab."""
-        if session_window(self, row.session_id) is not None:
+        tab or a word of the web interface's (RemoteNotifications.on_posted):
+        the main window announces it. A session some window has a tab for is
+        announced from its tab."""
+        if row.session_id and session_window(self, row.session_id) is not None:
             return
         window = self._main_window()
         if window is not None:

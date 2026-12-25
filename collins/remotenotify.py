@@ -65,6 +65,7 @@ from .notifycenter import (
     KIND_FINISHED,
     KIND_MESSAGE,
     KIND_UPDATE,
+    KIND_WEB,
     Notification,
     NotificationCenter,
     clean_args,
@@ -140,7 +141,7 @@ class RemoteNotifications(NotificationCenter):
         # Who hears a counted finish (the service's verdict, D29): the app,
         # which hands it to the window holding the session's tab.
         self.on_finished: list = []
-        # Who hears a message or a bell this client did not post, as it
+        # Who hears a message, a bell or a web row this client did not post, as it
         # arrives (see the module docstring): the app, which announces the
         # ones no window has a tab for.
         self.on_posted: list[Callable[[Notification], None]] = []
@@ -249,13 +250,17 @@ class RemoteNotifications(NotificationCenter):
 
     def _is_news(self, row: Notification) -> bool:
         """Whether a row somebody else posted is one to announce: unread, a
-        session's message or bell, and no part of a snapshot. A row under a
-        client's own name for a tab (a draft, a placeholder) is about that
-        client's tab, and the name means nothing here."""
+        session's message or bell or the web interface's word, and no part of
+        a snapshot. A row under a client's own name for a tab (a draft, a
+        placeholder) is about that client's tab, and the name means nothing
+        here; nor does a message of no session, a tab's with no id yet. The
+        web interface's rows, the service's alone, never have one."""
+        if not self._live or row.read:
+            return False
+        if row.kind == KIND_WEB:
+            return True
         return (
-            self._live
-            and not row.read
-            and bool(row.session_id)
+            bool(row.session_id)
             and row.kind in (KIND_MESSAGE, KIND_BELL)
             and not is_client_local(row.session_id)
         )

@@ -525,6 +525,15 @@ def fold_code(text: str) -> str:
     return "".join(text.split()).upper().translate(_FOLD)
 
 
+def shown_code(text: str) -> str:
+    """*text* as a code is shown, `XXXX-XXXX`, or "" when it cannot be one.
+    Says nothing about whether it is live."""
+    code = fold_code(text)
+    if len(code) != CODE_LENGTH or not set(code) <= set(CODE_ALPHABET):
+        return ""
+    return f"{code[:4]}-{code[4:]}"
+
+
 class PairingCodes:
     """The live pairing codes, in memory only.
 
@@ -555,7 +564,7 @@ class PairingCodes:
         self._codes[code] = self._clock() + CODE_LIFE_S
         while len(self._codes) > CODES_MAX:
             self._codes.popitem(last=False)
-        return f"{code[:4]}-{code[4:]}"
+        return shown_code(code)
 
     def locked_for(self) -> int:
         """The seconds, rounded up, for which pairing is still paused after

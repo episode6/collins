@@ -15,6 +15,7 @@ stays down and the client that wanted the restart brings it back.
     collins-service [--app-id ID] [--foreground]
     collins-service --print-socket     # start if needed, print the path
     collins-service --check            # what a headless box needs (F9)
+    collins-service --web-pair         # start if needed, let a phone's browser in
     collins-service --install-server-units    # the two systemd user units
     collins-service --uninstall-server-units  # and away again
 
@@ -66,7 +67,9 @@ from __future__ import annotations
 
 import argparse
 import errno
+import io
 import logging
+import math
 import os
 import pwd
 import shutil
@@ -76,6 +79,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from gi.repository import GLib
@@ -89,7 +93,9 @@ from .. import (
     i18n,
     is_debug_app_id,
     providers,
+    qrrender,
     sshagent,
+    webauth,
     webstatus,
 )
 from ..api import client as api_client
@@ -106,6 +112,9 @@ CHECK_ANSWER_S = 5.0  # how long `--check` waits for the running service
 # when nothing is spawned (its own git and gh runs follow it).
 AGENT_REFRESH_S = 60
 START_WAIT_S = 10.0
+# How long `--web-pair` waits for a web interface that is starting: openssl may
+# still be making its certificate.
+WEB_WAIT_S = 15.0
 # How long the service waits for a keeper it started to listen.
 KEEPER_WAIT_S = 5.0
 KEEPER_UNIT = "collins-keeper.service"
@@ -508,6 +517,72 @@ def web_verdict(path: str) -> str:
         return f"the service did not say ({err})"
     finally:
         link.shutdown()
+
+
+def web_pair(app_id: str, out=sys.stdout, err=sys.stderr, wait_s: float = WEB_WAIT_S) -> int:
+    """`--web-pair`: a code for one phone out of the running service (started
+    when there is none, as `--print-socket` does), with its address as a QR
+    code; 1 and the reason when the web interface is not listening."""
+    if print_socket(app_id, out=io.StringIO()) != 0:
+        return 1
+    link = api_client.SocketLink(api_server.socket_path(app_id), device="collins-service --web-pair")
+    try:
+        link.connect(timeout=CHECK_ANSWER_S)
+        if protocol.CAP_WEB not in link.families:
+            print("collins-service: the running service has no web interface (an older version?)", file=err)
+            return 1
+        deadline = time.monotonic() + wait_s
+        while True:
+            status = link.call({"t": "web.status"})
+            starting = status["enabled"] and not status["listening"] and not status["problem"]
+            if not starting or time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        if not status["listening"]:
+            print(f"web interface: {webstatus.summary(status)}", file=err)
+            return 1
+        pair = link.call({"t": "web.pair"})
+    except (api_client.ConnectionLost, apilink.RequestRefused) as refused:
+        print(f"collins-service: the service did not answer ({refused})", file=err)
+        return 1
+    finally:
+        link.shutdown()
+    print("\n".join(pairing_lines(status, pair, plain=bool(os.environ.get("NO_COLOR")))), file=out)
+    return 0
+
+
+def pairing_lines(status: Mapping, pair: Mapping, *, plain: bool) -> list[str]:
+    """What `--web-pair` prints of `web.status`' and `web.pair`'s answers. The
+    same whether or not a terminal reads it: the colours of the QR code are
+    named, since an inverted one is not read (`qrrender`); *plain* has it with
+    none, for `NO_COLOR`."""
+    lines = [
+        "Scan the QR code below with the phone, or open the address on it:",
+        "",
+        f"address:      {pair['url']}",
+        f"code:         {pair['code']} (good once, for {webauth.CODE_LIFE_S // 60} minutes)",
+        f"certificate:  {status['cert_sha256']} (SHA-256)",
+    ]
+    if "cert_replaced" in status:
+        when = status["cert_replaced"]
+        day = time.strftime(" on %Y-%m-%d", time.localtime(when)) if when else ""
+        lines.append(f"              it replaced another{day}: every phone has to trust this one")
+    lines.append(f"first time:   {status['url']}cert says how a phone comes to trust the certificate")
+    if status["problem"]:
+        lines.append(f"problem:      {webstatus.problem_text(status)}")
+    if pair["paused"]:
+        minutes = math.ceil(pair["paused"] / 60)
+        lines.append(
+            f"paused:       pairing is paused for {minutes} more minute{'s' if minutes != 1 else ''}: "
+            "wrong codes were tried"
+        )
+    lines.append("")
+    if plain:
+        lines.append(qrrender.half_blocks(pair["qr"], invert=True))
+        lines.append("Drawn for a dark terminal background. On a light one, type the address and the code.")
+    else:
+        lines.append(qrrender.ansi_blocks(pair["qr"]))
+    return lines
 
 
 def check(app_id: str, out=sys.stdout) -> int:
@@ -953,6 +1028,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--app-id", default=os.environ.get("COLLINS_APP_ID") or APP_ID)
     parser.add_argument("--print-socket", action="store_true", help="start if needed, print the socket path")
     parser.add_argument("--check", action="store_true", help="say what a headless box needs")
+    parser.add_argument(
+        "--web-pair",
+        action="store_true",
+        help="start if needed, print a code (and its QR code) that pairs a phone with the web interface",
+    )
     unit_options = parser.add_mutually_exclusive_group()
     unit_options.add_argument(
         "--install-server-units",
@@ -1021,6 +1101,10 @@ def main(argv: list[str] | None = None) -> int:
         return uninstall_server_units()
     if args.check:
         return check(args.app_id)
+    if args.web_pair:
+        # A locale with no block characters loses the QR code, not the rest.
+        sys.stdout.reconfigure(errors="replace")
+        return web_pair(args.app_id)
     if args.print_socket:
         return print_socket(args.app_id)
     raise_descriptor_limit()

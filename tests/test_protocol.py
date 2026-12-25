@@ -124,7 +124,7 @@ FAMILIES = {
         "reach.offer", "reach", "reach.restart", "reach.open", "reach.result", "reach.credit",
         "reach.close",
     },
-    "web": {"web.status"},
+    "web": {"web.status", "web.pair"},
 }
 
 
@@ -289,6 +289,7 @@ def test_the_clients_list_and_the_servers_agree():
         "reach.credit": "reach",
         "reach.close": "reach",
         "web.status": "web",
+        "web.pair": "web",
     }
     assert p.TYPES["resolver.arm"].level == 1
 
@@ -330,10 +331,10 @@ def test_mark_caps_mirror_the_stores_caps():
     assert p.HIGHLIGHTS_MAX == diffnotes.MAX_HIGHLIGHTS
 
 
-def test_post_kinds_are_notifications_but_the_finished_run():
+def test_post_kinds_are_the_notifications_a_client_has_to_make():
     from collins import notifycenter
 
-    assert p.POST_KINDS == notifycenter.KINDS - {notifycenter.KIND_FINISHED}
+    assert p.POST_KINDS == notifycenter.KINDS - {notifycenter.KIND_FINISHED, notifycenter.KIND_WEB}
 
 
 # ---- the table -------------------------------------------------------------------
@@ -520,8 +521,10 @@ PHASE_ONE_TYPES = [
     # The claude CLI is the service's to find and judge (the welcome gate,
     # Preferences' CLI row; the D50 record's item 7).
     "cli.check",
-    # The web interface (the `web` cap): how its listener is doing.
+    # The web interface (the `web` cap): how its listener is doing, and a code
+    # that lets a phone in.
     "web.status",
+    "web.pair",
 ]
 
 
@@ -1082,6 +1085,7 @@ SAMPLES = {
     ("service.status", p.REQUEST): {},
     ("cli.check", p.REQUEST): {"path": "~/.local/bin/claude"},
     ("web.status", p.REQUEST): {},
+    ("web.pair", p.REQUEST): {},
 }
 
 REPLIES = {
@@ -1360,6 +1364,13 @@ REPLIES = {
                 "source": "192.168.1.21",
             }
         ],
+    },
+    "web.pair": {
+        "code": "7K3M-9QXV",
+        "url": "https://192.168.1.20:7443/pair?code=7K3M-9QXV",
+        "expires": 1_800_000_000.5,
+        "qr": ["00000", "01010", "00100", "01010", "00000"],
+        "paused": 0,
     },
 }
 

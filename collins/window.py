@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -5360,9 +5360,10 @@ class MainWindow(Adw.ApplicationWindow):
     def announce_posted(self, row: Notification) -> None:
         """The service posted *row* for a session no window has a tab for (a
         `notify_user` message it answered itself, or a bell off the
-        session's pty): send it out the way a tab's own goes. The row is in
-        the history already, and a message's session flagged; with *Bells
-        from other sessions* off a bell is that row and nothing more."""
+        session's pty), or for none (the web interface's): send it out the
+        way a tab's own goes. The row is in the history already, and a
+        message's session flagged; with *Bells from other sessions* off a
+        bell is that row and nothing more."""
         if row.kind == notifycenter.KIND_BELL and not self.state.get_setting("bell_notifications"):
             return
         deliveries = notifycenter.delivery(row.kind, self._focus_state(None))
@@ -5446,7 +5447,10 @@ class MainWindow(Adw.ApplicationWindow):
         if notifycenter.DELIVER_SOUND in deliveries:
             notifysound.play(self.state.get_setting(notifypanel.SOUND_SETTING))
         if notifycenter.DELIVER_DESKTOP in deliveries:
-            self._send_desktop_notification(page, key, title, body)
+            # The web interface's rows have no session to be keyed by. Each
+            # is one of its own: a later one must not take a pairing down.
+            web = notification is not None and notification.kind == notifycenter.KIND_WEB
+            self._send_desktop_notification(page, key, title, body, sent_as=notification.id if web else "")
         return deliveries
 
     def _notification_identity(self, page: Adw.TabPage) -> tuple[str, str, str]:
@@ -5473,11 +5477,12 @@ class MainWindow(Adw.ApplicationWindow):
         return next((w for w in self._main_windows() if w.is_active()), self)
 
     def _send_desktop_notification(
-        self, page: Adw.TabPage | None, key: str, title: str, body: str
+        self, page: Adw.TabPage | None, key: str, title: str, body: str, sent_as: str = ""
     ) -> None:
         """The desktop notification of old (see notify_session for what its
         id, action and icon are for). With no *page*, *key* is the id of the
-        session it is about, which its click opens. Nothing without an
+        session it is about, which its click opens. Its own id is *sent_as*,
+        else the key, else the title. Nothing without an
         application to send through — a window under test."""
         app = self.get_application()
         if app is None:
@@ -5491,8 +5496,9 @@ class MainWindow(Adw.ApplicationWindow):
         notification.set_default_action_and_target(
             "app.focus-session", GLib.Variant("s", session_id)
         )
-        self._desktop_keys.add(key or title)
-        app.send_notification(key or title, notification)
+        sent_as = sent_as or key or title
+        self._desktop_keys.add(sent_as)
+        app.send_notification(sent_as, notification)
 
     def _open_card(self, card: notifyoverlay.NotificationCard) -> None:
         """A card was clicked: go to its session, and mark the row read.
@@ -5631,7 +5637,8 @@ class MainWindow(Adw.ApplicationWindow):
         the window, as the desktop notification's click does today. An
         update row (a newer Collins, see updatecheck) has no session to go
         to: its click opens the release's page in the browser, and counts
-        as opened.
+        as opened. A web row (the web interface) has none either, and lands
+        on the window.
         """
         if notification.kind == notifycenter.KIND_UPDATE:
             open_uri(self, notification.url or updatecheck.RELEASES_URL)

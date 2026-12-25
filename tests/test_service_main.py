@@ -911,3 +911,132 @@ def test_install_server_units_says_when_a_higher_unit_wins(monkeypatch, tmp_path
     config = tmp_path / "config" / "collins-service.service"
     err = _installed(monkeypatch, tmp_path, live=False, active=None, loaded=config)
     assert f"systemd loads {config} ahead of these" in err
+
+
+# -- --web-pair --------------------------------------------------------------------------------
+
+_WEB = {
+    "enabled": True,
+    "listening": True,
+    "url": "https://192.168.1.20:7443/",
+    "problem": "",
+    "cert_sha256": ":".join(["AB"] * 32),
+}
+_PAIR = {
+    "code": "7K3M-9QXV",
+    "url": "https://192.168.1.20:7443/pair?code=7K3M-9QXV",
+    "expires": 1.0,
+    "paused": 0,
+}
+
+
+class _FakeLink:
+    """A `SocketLink` whose service answers *statuses* in turn, then a code."""
+
+    families = frozenset({"web"})
+
+    def __init__(self, *statuses):
+        self.statuses = list(statuses)
+        self.asked = []
+        self.shut = False
+
+    def __call__(self, path, device):
+        self.device = device
+        return self
+
+    def connect(self, timeout):
+        pass
+
+    def call(self, message):
+        self.asked.append(message["t"])
+        if message["t"] == "web.pair":
+            return {**_PAIR, "qr": service_main.qrrender.matrix(_PAIR["url"])}
+        return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+
+    def shutdown(self):
+        self.shut = True
+
+
+@pytest.fixture
+def web_pair(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(service_main, "print_socket", lambda app_id, out: 0)
+
+    def run(link, out=None, wait_s=5.0):
+        monkeypatch.setattr(service_main.api_client, "SocketLink", link)
+        out, err = out or io.StringIO(), io.StringIO()
+        code = service_main.web_pair("com.example.Pair", out=out, err=err, wait_s=wait_s)
+        assert link.shut
+        return code, out.getvalue(), err.getvalue()
+
+    return run
+
+
+class _Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def test_web_pair_prints_the_same_with_and_without_a_terminal(web_pair, monkeypatch):
+    link = _FakeLink({**_WEB, "listening": False}, _WEB)  # openssl was still at it
+    code, text, err = web_pair(link)
+    assert (code, err) == (0, "") and link.asked == ["web.status", "web.status", "web.pair"]
+    for part in (_PAIR["url"], f"{_PAIR['code']} (good once, for 10 minutes)", _WEB["cert_sha256"]):
+        assert part in text
+    assert "https://192.168.1.20:7443/cert says" in text
+    assert text.endswith(service_main.qrrender.ansi_blocks(service_main.qrrender.matrix(_PAIR["url"])) + "\n")
+    assert "\x1b[" in text and "paused" not in text and "replaced" not in text and "problem" not in text
+    assert web_pair(_FakeLink(_WEB), out=_Terminal())[1] == text
+    monkeypatch.setenv("NO_COLOR", "")
+    assert web_pair(_FakeLink(_WEB))[1] == text
+
+
+def test_web_pair_under_no_color(web_pair, monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "1")
+    code, text, _err = web_pair(_FakeLink(_WEB))
+    matrix = service_main.qrrender.matrix(_PAIR["url"])
+    assert code == 0 and "\x1b" not in text
+    assert text.endswith(
+        service_main.qrrender.half_blocks(matrix, invert=True)
+        + "\nDrawn for a dark terminal background. On a light one, type the address and the code.\n"
+    )
+    assert web_pair(_FakeLink(_WEB), out=_Terminal())[1] == text
+
+
+@pytest.mark.parametrize("seconds, line", [
+    (600, "for 10 more minutes:"), (61, "for 2 more minutes:"), (60, "for 1 more minute:"),
+])  # fmt: skip
+def test_web_pair_says_what_a_phone_would_run_into(seconds, line):
+    status = {**_WEB, "problem": "no-sources", "cert_replaced": 0}
+    pair = {**_PAIR, "paused": seconds, "qr": ["1"]}
+    text = "\n".join(service_main.pairing_lines(status, pair, plain=True))
+    assert f"pairing is paused {line} wrong codes were tried" in text
+    assert "it replaced another: every phone has to trust this one" in text
+    assert "Refusing everybody: no source is allowed yet" in text
+
+
+def test_web_pair_with_nothing_listening_exits_1(web_pair, monkeypatch, capsys):
+    off = {"enabled": False, "listening": False, "url": "", "problem": ""}
+    assert web_pair(_FakeLink(off)) == (1, "", "web interface: off\n")
+    taken = {**off, "enabled": True, "problem": "listen", "detail": "in use"}
+    code, out, err = web_pair(_FakeLink(taken))
+    assert (code, out) == (1, "") and "(in use)" in err
+    slow = _FakeLink({**off, "enabled": True})
+    assert web_pair(slow, wait_s=0.0) == (1, "", "web interface: starting\n")
+    old = _FakeLink(off)
+    old.families = frozenset()
+    assert web_pair(old)[0] == 1 and old.asked == []
+
+    def lost(_message):
+        raise service_main.api_client.ConnectionLost("gone")
+
+    broken = _FakeLink(off)
+    broken.call = lost
+    assert web_pair(broken)[0] == 1
+    monkeypatch.setattr(service_main, "print_socket", lambda app_id, out: 1)
+    assert service_main.web_pair("com.example.Pair") == 1
+
+
+def test_main_dispatches_web_pair(monkeypatch):
+    monkeypatch.setattr(service_main, "web_pair", lambda app_id: 7 if app_id == "com.example.X" else 0)
+    assert service_main.main(["--web-pair", "--app-id", "com.example.X"]) == 7

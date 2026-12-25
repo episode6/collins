@@ -458,7 +458,7 @@ CAP_REACH = "reach"
 # Names no family, as `local` does not: a server that lists it may open `exec`
 # streams, and one that does not opens only `tcp` ones.
 CAP_REACH_EXEC = "reach-exec"
-CAP_WEB = "web"  # web.status: the server's pages for a phone's browser
+CAP_WEB = "web"  # web.*: the server's pages for a phone's browser
 CAPABILITIES = frozenset(
     {
         CAP_LOCAL,
@@ -866,6 +866,9 @@ WEB_PROBLEMS = frozenset(
 )
 WEB_FINGERPRINT_MAX = 95  # 32 pairs of hex digits and their colons
 WEB_DEVICES_MAX = 20
+WEB_QR_MAX = 177  # modules a side: the largest QR code there is
+WEB_CODE_MAX = 16
+WEB_NOT_LISTENING = "not-listening"  # why a `web.pair` is `refused`: its args' `reason`
 _WEB_DEVICE = Field(
     K_OBJ,
     fields={
@@ -3241,9 +3244,32 @@ _TABLE: tuple[MessageType, ...] = (
                 # every phone has to trust it again: when that was, 0 where
                 # it is not known.
                 "cert_replaced": _NUM,
-                # The phones let in, each with the address it was last seen
-                # from.
+                # The phones that are paired, each with the address it was
+                # paired from and when it was paired and last seen (to within
+                # an hour).
                 "devices": _req(Field(K_LIST, high=WEB_DEVICES_MAX, item=_WEB_DEVICE)),
+            }
+        ),
+    ),
+    MessageType(
+        "web.pair",
+        "A code that pairs one phone's browser with the server's pages.",
+        family=CAP_WEB, level=3,
+        request=_request(
+            reply={
+                # The code, as a person types it: `XXXX-XXXX`, digits and
+                # upper-case letters. Good once, and until `expires`.
+                "code": _req(_s(WEB_CODE_MAX, low=1)),
+                # The address that carries the code to the pairing page, and
+                # the same as a QR code: a string per row of modules, "1" a
+                # dark one and "0" a light one, the light border included.
+                "url": _req(_s(PATH_MAX, low=1)),
+                "qr": _req(Field(K_LIST, low=1, high=WEB_QR_MAX, item=_s(WEB_QR_MAX, low=1))),
+                "expires": _req(_NUM),
+                # The seconds for which no code is taken, because too many
+                # wrong ones were tried; 0 normally. The code's own time runs
+                # meanwhile.
+                "paused": _req(_i(0, COUNT_MAX)),
             }
         ),
     ),
@@ -3562,6 +3588,7 @@ OPTIONAL_TYPES: Mapping[str, str] = {
     "reach.credit": _REACH_OPTIONAL,
     "reach.close": _REACH_OPTIONAL,
     "web.status": "Only for a client that shows or changes the web interface's settings.",
+    "web.pair": "Only for a client that shows or changes the web interface's settings.",
 }
 
 # What a server must serve: `OPTIONAL_TYPES` above is the client's reading of
@@ -3835,7 +3862,7 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
     CAP_WEB: Conformance(
         "The web interface",
         "Pages the server itself offers a phone's browser on the local network. The settings whose names "
-        "start with `web_` configure it, and this family says how it is doing.",
+        "start with `web_` configure it, and this family says how it is doing and lets a phone in.",
         (
             "The [service settings](#service-settings) `web_enabled`, `web_bind`, `web_port`, "
             "`web_allowed_sources` and `web_names`.",
@@ -3848,6 +3875,20 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "`web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the "
             "list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program "
             "use any address, so no range lets anybody in and only addresses listed one by one do).",
+            "`web.pair`: a phone gets no page but the pairing one, and the certificate's, until its browser "
+            "is paired with a code, and this request is the only way to one. With nothing listening it is "
+            f"refused `refused`, `args.reason` `{WEB_NOT_LISTENING}` and `args.problem` what `web.status` "
+            "says.",
+            "`web.pair`: `code` is two groups of four digits and upper-case letters, `XXXX-XXXX`. It is good "
+            "once, and until `expires` (seconds since the epoch). `url` is under `web.status`'s and carries "
+            "the code to the pairing page.",
+            "`web.pair`: `qr` is `url` as a square QR code: a string for each row of modules, `1` a dark one "
+            "and `0` a light one, its light border included.",
+            "`web.pair`: `paused` is the seconds for which no code is taken, a right one included, because "
+            "too many wrong ones were tried; 0 when pairing is open. A code can be had meanwhile, and its "
+            "time runs.",
+            "A phone being paired, and pairing being paused after too many wrong codes, each add a "
+            "`notify` row of kind `web`, which names no session.",
         ),
     ),
     CAP_DEBUG: Conformance(

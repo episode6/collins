@@ -21,7 +21,7 @@ that is only subscribed, nobody once it has detached, or for
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
 `store.forward` answered. `shells`: a shell pty, `clear`, `panel.key`.
 `composer`: the cut and the draft's restore on the fake's box. `web`:
-`web.status`'s shape, and that its parts agree. `internal`
+`web.status`'s shape, and that its parts agree, and `web.pair`. `internal`
 and `debug` are Collins' own and are not checked.
 """
 
@@ -626,6 +626,45 @@ def check_web(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     notes.append(f"enabled {enabled}, listening {listening}, problem {reply['problem']!r}")
 
 
+def check_web_pair(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """The reference, under Family `web`: `web.pair` is refused with nothing
+    listening, and otherwise answers a code. The code is left unused: using it
+    would pair the kit with somebody's server."""
+    run.need("web")
+    status = client.call("web.status")
+    if not status.ok:
+        raise CheckFailed(f"web.status: {status.describe()}")
+    asked = time.time()
+    reply = client.call("web.pair")
+    if not status["listening"]:
+        args = reply.get("args") or {}
+        if reply.ok or reply.get("error") != "refused" or args.get("reason") != "not-listening":
+            raise CheckFailed(f"web.pair with nothing listening: {reply.describe()}")
+        if args.get("problem") != status["problem"]:
+            raise CheckFailed(f"web.pair: {args.get('problem')!r}, and web.status {status['problem']!r}")
+        notes.append("refused: nothing listens")
+        return
+    if not reply.ok:
+        raise CheckFailed(f"web.pair: {reply.describe()}")
+    code, url, qr = reply.get("code"), reply.get("url"), reply.get("qr")
+    if not isinstance(code, str) or re.fullmatch(r"[0-9A-Z]{4}-[0-9A-Z]{4}", code) is None:
+        raise CheckFailed("web.pair: `code` is not XXXX-XXXX")
+    if not isinstance(url, str) or not url.startswith(status["url"]) or code not in url:
+        raise CheckFailed("web.pair: `url` is not under web.status's with the code in it")
+    if not isinstance(qr, list) or not qr or any(
+        not isinstance(row, str) or len(row) != len(qr) or set(row) - {"0", "1"} for row in qr
+    ):
+        raise CheckFailed("web.pair: `qr` is not a square of 0 and 1")
+    if any("1" in row for row in (qr[0], qr[-1])) or any(row[0] == "1" or row[-1] == "1" for row in qr):
+        raise CheckFailed("web.pair: `qr` has no light border")
+    expires, paused = reply.get("expires"), reply.get("paused")
+    if not isinstance(expires, (int, float)) or isinstance(expires, bool) or expires <= asked:
+        raise CheckFailed(f"web.pair: `expires` is {expires!r}")
+    if not isinstance(paused, int) or isinstance(paused, bool) or paused < 0:
+        raise CheckFailed(f"web.pair: `paused` is {paused!r}")
+    notes.append(f"a code for {expires - asked:.0f} s, paused {paused}")
+
+
 def run_families(run: Run) -> None:
     r = run.reporter
     r.group("families")
@@ -652,6 +691,7 @@ def run_families(run: Run) -> None:
         ("shells", "a shell pty, clear, panel.key", check_shells),
         ("composer", "cut, draft.restore, send on the fake's box", check_composer),
         ("web", "web.status, and that its parts agree", check_web),
+        ("web", "web.pair, refused with nothing listening", check_web_pair),
     )
     for family, name, check in checks:
         label = f"{family}: {name}"

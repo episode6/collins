@@ -14,7 +14,7 @@ from collins import newchat, notifycenter
 from collins.api import protocol
 from collins.api.protocol import RequestRefused
 from collins.apilink import Link
-from collins.notifycenter import KIND_BELL, KIND_MESSAGE, KIND_UPDATE
+from collins.notifycenter import KIND_BELL, KIND_MESSAGE, KIND_UPDATE, KIND_WEB
 from collins.remotenotify import RemoteNotifications
 from collins.service import notifications as noti
 from collins.service.notifications import ServiceNotifications
@@ -202,6 +202,16 @@ def test_a_row_of_a_snapshot_is_never_announced(service):
     assert heard == []
     after = service.post(KIND_MESSAGE, "s1", "t", "p", "after", None)
     assert [row.id for row in heard] == [after.id]
+
+
+def test_a_row_of_the_web_interface_is_announced_with_no_session(service):
+    """A phone being paired is news to the person wherever they are."""
+    link, mirror, heard = announced(service)
+    row = service.post(KIND_WEB, "", "Web interface", "", "Paired {name}", {"name": "x"})
+    assert [(r.id, r.kind, r.session_id, r.body) for r in heard] == [(row.id, KIND_WEB, "", "Paired x")]
+    assert mirror.unread_of_kind(KIND_WEB) == {row.id}
+    mirror.mark_read(row.id)
+    assert mirror.unread_of_kind(KIND_WEB) == frozenset()
 
 
 def test_a_read_row_an_update_and_a_row_with_no_session_are_not_announced(service):

@@ -380,8 +380,10 @@ The sequence the Collins window follows, which any client can:
    [client reach](./sessions#client-reach) (`reach.*`, for a client that lends
    a session its network or its machine). `web.status` says how the pages a
    server offers a phone's browser are doing: whether they are served, at which
-   address and with which certificate. A client switches them on and off with
-   the `web_` settings and never needs the family for its own work. The
+   address, with which certificate, and which phones are paired; `web.pair`
+   answers a code (and the QR code of an address that carries it) that pairs
+   one phone's browser. A client switches the pages on and off with the
+   `web_` settings and never needs the family for its own work. The
    service's own requests sit beside them: `service.status`, which every
    server answers, and `service.restart`.
 
@@ -461,6 +463,10 @@ learns the id, it may send the row again, with the same `notification` and the
 session's id in `session`: the row moved, and there is nothing new to announce.
 A server may also bound how often it posts a pty's bell, and send one event for
 several.
+
+A server of the `web` family posts a row of kind `web` when a phone is paired with
+its pages, and when pairing is paused. It is about no session (`session` is
+empty), and worth announcing: whoever did not just pair a phone wants to know.
 
 ## A minimal client
 
@@ -571,7 +577,8 @@ whoever reaches the socket is already the service's user.
 
 The service opens no network port for this API and has no login of its own. (A
 server of the `web` family may offer a browser pages on a port, which are no
-part of this API and carry none of it.) To reach a service on another machine, forward its Unix socket with ssh, which supplies the
+part of this API and carry none of it.) To reach a service on another
+machine, forward its Unix socket with ssh, which supplies the
 authentication, the encryption and the host verification. The protocol does
 not change: the WebSockets and the plain HTTP above all run over the forward
 as they do over the socket itself. It takes two ssh commands. A Python

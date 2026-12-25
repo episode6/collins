@@ -313,9 +313,9 @@ A session reaching a network of one of its clients, or running a command on that
 
 ### Family `web`: The web interface
 
-Pages the server itself offers a phone's browser on the local network. The settings whose names start with `web_` configure it, and this family says how it is doing.
+Pages the server itself offers a phone's browser on the local network. The settings whose names start with `web_` configure it, and this family says how it is doing and lets a phone in.
 
-**Message types:** `web.status`
+**Message types:** `web.status`, `web.pair`
 
 **Also:**
 
@@ -323,6 +323,11 @@ Pages the server itself offers a phone's browser on the local network. The setti
 - `web.status`: `url` is an `https` address exactly while `listening` is true, and switched off (`enabled` false) nothing listens and nothing is a problem.
 - `web.status`: a `problem` with nothing listening is `bind` (the address is none, or not of a private network), `port` (out of range), `openssl` (none is installed, and it makes the certificate), `cert` (it could not make one) or `listen` (the system refused: the port is taken, or the address is not this machine's; the server tries again by itself).
 - `web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program use any address, so no range lets anybody in and only addresses listed one by one do).
+- `web.pair`: a phone gets no page but the pairing one, and the certificate's, until its browser is paired with a code, and this request is the only way to one. With nothing listening it is refused `refused`, `args.reason` `not-listening` and `args.problem` what `web.status` says.
+- `web.pair`: `code` is two groups of four digits and upper-case letters, `XXXX-XXXX`. It is good once, and until `expires` (seconds since the epoch). `url` is under `web.status`'s and carries the code to the pairing page.
+- `web.pair`: `qr` is `url` as a square QR code: a string for each row of modules, `1` a dark one and `0` a light one, its light border included.
+- `web.pair`: `paused` is the seconds for which no code is taken, a right one included, because too many wrong ones were tried; 0 when pairing is open. A code can be had meanwhile, and its time runs.
+- A phone being paired, and pairing being paused after too many wrong codes, each add a `notify` row of kind `web`, which names no session.
 
 ### Family `debug`: The debug probe
 
@@ -3828,6 +3833,30 @@ No fields.
 | `devices[].created` | finite number | required |
 | `devices[].last_seen` | finite number | required |
 | `devices[].source` | string, at most 255 characters | required |
+
+### `web.pair`
+
+A code that pairs one phone's browser with the server's pages.
+
+Family: `web` · Level 3
+
+*Optional for another client.* Only for a client that shows or changes the web interface's settings.
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+No fields.
+
+**Reply fields (on `ok: true`)**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `code` | string, 1–16 characters | required |
+| `url` | string, 1–4,096 characters | required |
+| `qr` | list of 1–177 items of: string, 1–177 characters | required |
+| `expires` | finite number | required |
+| `paused` | integer, 0–2^31 − 1 | required |
 
 ## Git builders
 

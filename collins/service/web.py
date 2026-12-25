@@ -25,12 +25,21 @@ A connection ends by itself after `CONNECTION_IDLE_S` without a byte and, for
 the client that drips them, `CONNECTION_TOTAL_S` after it was accepted.
 
 A request meets `_on_early` first (after its headers): the source again, the
-`Host`, the method, the body's declared size, the rate. `_on_request` serves
-what is left. Neither lets an exception out, and every response carries
-`HEADERS`.
+`Host`, the method, whose page a POST is from, the body's declared size, the
+rate. `_on_request` serves what is left. Neither lets an exception out, and
+every response carries `HEADERS`.
+
+**A phone is let in by its cookie** (§3.4), which it gets for a pairing code
+that only the API mints (`pair`, the `web.pair` request). `_route` asks for a
+paired device on every path that is not in `_public`; without one the answer is
+`/pair`, whatever was asked for, and whether the path exists is not said. Every
+POST but `/pair`'s carries the device's `csrf` field. A pairing, and a pairing
+lock, is told to the person (`notify`): an agent on the machine can mint a code
+too. A code, a token and a cookie are in no log line and no notification; so no
+query, `Referer` or body is logged.
 
 What is wrong is a word in `status()["problem"]`, which
-`collins-service --check` turns into a sentence (`webstatus`). Three of them
+`collins-service --check` and `--web-pair` turn into a sentence (`webstatus`). Three of them
 still serve: "no-sources" and "sources" refuse every request, and
 "nonlocal-bind" says that this kernel lets a program bind any address, so that
 every source counts as the machine itself and only the addresses listed one by
@@ -49,13 +58,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl
 
 import gi
 
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from .. import webauth, webcert, webpages  # noqa: E402
+from .. import qrrender, webauth, webcert, webpages  # noqa: E402
+from ..i18n import N_  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +78,9 @@ CONNECTION_IDLE_S = 30
 CONNECTION_TOTAL_S = 60
 SWEEP_S = 10  # how often the connections are held to CONNECTION_TOTAL_S
 BODY_MAX = 128 * 1024
+FORM = "application/x-www-form-urlencoded"
+FIELD_MAX = 32_768  # characters in one field of a form
+FIELDS_MAX = 32
 
 LISTEN_RETRY_S = 60
 DAY_S = 86_400
@@ -91,13 +105,18 @@ HEADERS = {
         "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "same-origin",  # "no-referrer" makes our own forms' `Origin` "null"
     "Cache-Control": "no-store",
     "X-Frame-Options": "DENY",
     # What libsoup does here anyway, said so that no client waits for more.
     "Connection": "close",
 }
 HTML = "text/html; charset=utf-8"
+
+# What the person is told. The device's name goes last: the phone chose it, and
+# there it cannot pass for the address.
+PAIRED_MSGID = N_("A device was paired with the web interface from {source}: {name}")
+LOCKED_MSGID = N_("Pairing with the web interface is paused: 10 wrong codes, the last from {source}")
 
 
 def url_for(bind: object, port: int) -> str:
@@ -130,6 +149,20 @@ class Certificate:
     bind: webauth.Address | None = None
     tls: Gio.TlsCertificate | None = None
     der: bytes = b""
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """What a route answers from, beside the message: the address's query and
+    the paired device that asks, with its token ("" and "" on a public path)."""
+
+    query: dict[str, str]
+    device: str = ""
+    token: str = ""
+
+
+class _BadForm(Exception):
+    """A posted body that is no form."""
 
 
 @dataclass(frozen=True)
@@ -186,10 +219,12 @@ class WebFront:
         ensure: Callable[..., webcert.Result] = webcert.ensure,
         run: Callable[[Callable[[], object], Callable[[Any], None]], None] = _on_thread,
         clock: Callable[[], float] = time.monotonic,
+        notify: Callable[[str, dict[str, str]], object] = lambda _msgid, _args: None,
         debug: bool = False,
     ) -> None:
         """*own* says whether the machine holds an address, at accept and again
-        for each request; *run* is the worker."""
+        for each request; *run* is the worker; *notify* tells the person, with a
+        msgid and its args."""
         self.webdir = Path(webdir)
         self._get_setting = get_setting
         self._own = own
@@ -214,6 +249,23 @@ class WebFront:
         self._connections: list[_Tracked] = []
         self._refused: OrderedDict[str, float] = OrderedDict()  # address -> its last log line
         self._buckets = webauth.SourceBuckets(clock=clock)
+        self._notify = notify
+        self._device_file = webauth.DeviceFile(self.webdir / webcert.DEVICES_FILE)
+        self.devices = webauth.DeviceBook(self._device_file.read, self._device_file.write)
+        self.codes = webauth.PairingCodes(on_locked=self._on_locked)
+        # By path, then method. A path that is not public is a paired device's
+        # to ask for.
+        self._public: dict[str, dict[str, Callable]] = {
+            "/pair": {"GET": self._pair_page, "POST": self._pair},
+            "/cert": {"GET": self._cert_page},
+            "/collins.crt": {"GET": self._cert_file},
+            "/collins.mobileconfig": {"GET": self._cert_profile},
+            "/static/app.css": {"GET": self._css},
+        }
+        self._paired: dict[str, dict[str, Callable]] = {
+            "/": {"GET": self._home},
+            "/logout": {"POST": self._logout},
+        }
         self._retry_source = 0
         self._sweep_source = 0
         self._daily_source = 0
@@ -539,11 +591,26 @@ class WebFront:
         if method not in ("GET", "POST"):
             return 405
         if method == "POST":
+            if not self._own_page(headers):
+                return 403
             if headers.get_encoding() != Soup.Encoding.CONTENT_LENGTH:
                 return 411
             if not 0 <= headers.get_content_length() <= BODY_MAX:
                 return 413
         return 0 if self._buckets.take(peer[0]) else 429
+
+    @staticmethod
+    def _own_page(headers: Soup.MessageHeaders) -> bool:
+        """Whether a POST comes from a page of ours, which a browser says on
+        every one: `Origin` is there and is this listener's, port and all (the
+        `Host` was judged first), and `Sec-Fetch-Site`, where the browser has
+        it, is "same-origin". A page elsewhere can make its `Origin` "null",
+        never ours and never absent. It needs a referrer policy that lets our
+        own pages name themselves (`HEADERS`)."""
+        ours = f"https://{headers.get_one('Host').lower()}"
+        if headers.get_list("Origin") != ours:
+            return False
+        return headers.get_list("Sec-Fetch-Site") in (None, "same-origin")
 
     def _bound_body(self, msg: Soup.ServerMessage, keep: bool) -> bool:
         """Hold the request's body to `BODY_MAX`, in memory only with *keep*:
@@ -568,44 +635,151 @@ class WebFront:
         msg.connect("got-chunk", count)
         return True
 
-    def _on_request(self, _server, msg: Soup.ServerMessage, path: str, _query, *_args) -> None:
+    def _on_request(self, _server, msg: Soup.ServerMessage, path: str, query, *_args) -> None:
         began = self._clock()
         try:
-            self._route(msg, path)
+            self._route(msg, path or "", query or {})
         except Exception:
             log.exception("web interface: a request failed")
             self._refuse(msg, 500)
         self._log_request(msg, path, began)
 
-    def _route(self, msg: Soup.ServerMessage, path: str) -> None:
-        serve = {
-            "/cert": self._cert_page,
-            "/collins.crt": self._cert_file,
-            "/collins.mobileconfig": self._cert_profile,
-            "/static/app.css": self._css,
-        }.get(path)
-        if msg.get_method() != "GET":
-            self._refuse(msg, 404 if serve is None else 405, allow="GET")
-        elif serve is not None:
-            serve(msg)
-        elif (path or "").startswith("/static/"):
+    def _route(self, msg: Soup.ServerMessage, path: str, query: dict[str, str]) -> None:
+        methods, asked = self._public.get(path), _Asked(query)
+        if methods is None:
+            cookie = msg.get_request_headers().get_list("Cookie")
+            device = self.devices.check(cookie, self.settings.port)
+            if device is None:
+                self._see_other(msg, "/pair")
+                return
+            self.devices.touch(device)
+            _id, token = webauth.parse_cookie(cookie, self.settings.port)
+            methods, asked = self._paired.get(path), _Asked(query, device, token)
+        if methods is None:
             self._refuse(msg, 404)
-        else:
-            self._respond(msg, 200, HTML, webpages.render_coming({}, self._language(msg)))
+            return
+        serve = methods.get(msg.get_method())
+        if serve is None:
+            self._refuse(msg, 405, allow=", ".join(methods))
+            return
+        try:
+            serve(msg, asked)
+        except _BadForm:
+            self._refuse(msg, 400)
 
-    def _cert_page(self, msg: Soup.ServerMessage) -> None:
+    @staticmethod
+    def _form(msg: Soup.ServerMessage) -> dict[str, str]:
+        """The fields of a posted form; `_BadForm` for anything else."""
+        content_type, _params = msg.get_request_headers().get_content_type()
+        if (content_type or "").lower() != FORM:
+            raise _BadForm
+        body = msg.get_request_body().flatten().get_data() or b""
+        try:
+            fields = parse_qsl(body.decode("utf-8"), keep_blank_values=True, max_num_fields=FIELDS_MAX)
+        except ValueError:  # UnicodeDecodeError is one
+            raise _BadForm from None
+        if any(len(text) > FIELD_MAX for field in fields for text in field):
+            raise _BadForm
+        return dict(fields)
+
+    # -- pairing, and who is paired (§3.4)
+
+    def pair(self) -> dict | None:
+        """`web.pair`'s answer: a new code, or None when nothing listens."""
+        if self._serving is None:
+            return None
+        code = self.codes.mint()
+        url = f"{url_for(*self._serving)}pair?code={code}"
+        return {
+            "code": code,
+            "url": url,
+            "expires": time.time() + webauth.CODE_LIFE_S,
+            "qr": qrrender.matrix(url),
+            "paused": self.codes.locked_for(),
+        }
+
+    def _tell(self, msgid: str, **args: str) -> None:
+        try:
+            self._notify(msgid, args)
+        except Exception:
+            log.exception("web interface: a notification could not be posted")
+
+    def _on_locked(self, source: str) -> None:
+        log.warning("web interface: pairing is paused after too many wrong codes, the last from %s", source)
+        self._tell(LOCKED_MSGID, source=source)
+
+    def _pair_page(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        """The form alone: no GET uses a code up, or says whether it is good."""
+        code = webauth.shown_code(asked.query.get("code") or "")
+        self._pair_form(msg, 200, code, "paused" if self.codes.locked() else "")
+
+    def _pair_form(self, msg: Soup.ServerMessage, status: int, code: str = "", notice: str = "") -> None:
+        page = webpages.render_pair({"code": code, "notice": notice}, self._language(msg))
+        self._respond(msg, status, HTML, page)
+
+    def _pair(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
+        fields, source = self._form(msg), _peer(msg.get_remote_address())[0]
+        if not self.codes.redeem(fields.get("code", ""), source):
+            self._pair_form(msg, 403, notice="paused" if self.codes.locked() else "wrong")
+            return
+        # The code is used up by now, whatever comes of it.
+        try:
+            device, token = self.devices.pair(fields.get("name", ""), source)
+        except webauth.TooManyDevices:
+            log.warning("web interface: not paired: there are %d devices already", webauth.DEVICES_MAX)
+            self._pair_form(msg, 409, notice="full")
+            return
+        except (OSError, ValueError) as err:
+            log.warning("web interface: not paired: the device could not be saved: %s", err)
+            self._pair_form(msg, 500, notice="unsaved")
+            return
+        log.info("web interface: paired a device from %s", source)
+        self._tell(PAIRED_MSGID, source=source, name=self._device_file.read()[device]["name"])
+        self._see_other(msg, "/", webauth.cookie_header(device, token, self.settings.port))
+
+    def _own_form(self, msg: Soup.ServerMessage, asked: _Asked) -> dict[str, str] | None:
+        """The fields of a form that was served to the device that sends it;
+        None for any other, which is refused here. Every POST of a paired
+        device goes through this."""
+        fields = self._form(msg)
+        if webauth.csrf_matches(asked.token, fields.get("csrf")):
+            return fields
+        self._respond(msg, 403, HTML, webpages.render_error({"status": 403}, self._language(msg)))
+        return None
+
+    def _logout(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        if self._own_form(msg, asked) is None:
+            return
+        cookie = webauth.cleared_cookie_header(self.settings.port)
+        try:
+            self.devices.revoke(asked.device)
+        except OSError as err:  # it is refused from here on all the same
+            log.warning("web interface: a device was unpaired, but that could not be saved: %s", err)
+            msg.get_response_headers().replace("Set-Cookie", cookie)
+            self._respond(msg, 500, HTML, webpages.render_unpaired({}, self._language(msg)))
+            return
+        log.info("web interface: a device unpaired itself")
+        self._see_other(msg, "/pair", cookie)
+
+    def _home(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        model = {"csrf": webauth.csrf_for(asked.token)}
+        self._respond(msg, 200, HTML, webpages.render_home(model, self._language(msg)))
+
+    # -- the certificate's pages, and the style sheet
+
+    def _cert_page(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         model = {"fingerprint": webcert.fingerprint(self._certificate.der)}
         self._respond(msg, 200, HTML, webpages.render_cert(model, self._language(msg)))
 
-    def _cert_file(self, msg: Soup.ServerMessage) -> None:
+    def _cert_file(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         msg.get_response_headers().replace("Content-Disposition", 'attachment; filename="collins.crt"')
         self._respond(msg, 200, "application/x-x509-ca-cert", self._certificate.der)
 
-    def _cert_profile(self, msg: Soup.ServerMessage) -> None:
+    def _cert_profile(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         profile = webcert.mobileconfig(self._certificate.der, socket.gethostname(), self.settings.bind)
         self._respond(msg, 200, "application/x-apple-aspen-config", profile)
 
-    def _css(self, msg: Soup.ServerMessage) -> None:
+    def _css(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         self._respond(msg, 200, "text/css; charset=utf-8", webpages.CSS)
 
     # -- a response
@@ -627,9 +801,18 @@ class WebFront:
         data = body.encode("utf-8") if isinstance(body, str) else body
         msg.set_response(content_type, Soup.MemoryUse.COPY, data)
 
+    def _see_other(self, msg: Soup.ServerMessage, where: str, cookie: str = "") -> None:
+        """On to the page *where*, asked for with a GET."""
+        self._dress(msg)
+        headers = msg.get_response_headers()
+        headers.replace("Location", where)
+        if cookie:
+            headers.replace("Set-Cookie", cookie)
+        msg.set_status(303, None)
+
     def _refuse(self, msg: Soup.ServerMessage, status: int, allow: str = "GET, POST") -> None:
-        """An error: with a page, but for a source or a name that is not ours
-        to talk to, which gets the number alone. Never raises."""
+        """An error: with a page, but for a source, a name or an origin that is
+        not ours to talk to, which gets the number alone. Never raises."""
         try:
             if status in (403, 421):
                 self._dress(msg)
@@ -643,7 +826,8 @@ class WebFront:
             msg.set_status(500, None)
 
     def _log_request(self, msg: Soup.ServerMessage, path: str, began: float) -> None:
-        """Never the query, a cookie or a code."""
+        """The path alone: never the query, the `Referer` (`/pair?code=…` is
+        one), a cookie or a field."""
         if not log.isEnabledFor(logging.DEBUG):
             return
         peer = _peer(msg.get_remote_address())
@@ -674,7 +858,10 @@ class WebFront:
             "detail": detail,
             "cert_sha256": "",
             "cert_expires": 0,
-            "devices": [],
+            "devices": [
+                {"id": device, **{key: row[key] for key in ("name", "created", "last_seen", "source")}}
+                for device, row in self._device_file.read().items()
+            ],
         }
         if self._certificate is not None:
             result = self._certificate.result
