@@ -124,7 +124,7 @@ it, who had its module, the service's core and its session module open. It says
 what a client may send, what a program finds in its environment and when; what is
 Collins' own choice is in its one informative paragraph. Which programs have
 `reach_session_env`, and a variable whose session id is unknown, were corrected
-later that day from a ruling on the design, by the same author, who had that
+later that day from an amendment of that design, by the same author, who had that
 code and the session launcher's open.
 -->
 
