@@ -14,7 +14,10 @@ per app, is all that reads it and all that writes it:
 - **removed** by the person's own act, in the same call (`forget_pty`): a link
   that goes, or a quit, right after an untick must not find the entry there.
   And when the session is archived, trashed or deleted (`forget_session`), so
-  that an Undo and a resume bring nothing back;
+  that an Undo and a resume bring nothing back. Another client's trash or
+  delete is heard by the session's record going from `reach_sessions`
+  (`record_changed`) and by the session going from the list
+  (`forget_removed`), whichever that client causes;
 - **read** when a tab attaches (`stored`), and after every connect for the
   sessions no tab shows (`follow`).
 
@@ -102,6 +105,22 @@ class NetMemory:
     def forget_session(self, session: str) -> None:
         """*session* was archived, or its transcript is gone."""
         self._forget(self._store.own_chain(session))
+
+    def record_changed(self, key: str, entry: str | None) -> None:
+        """An entry of the shared state moved. The service lets go of how a
+        session launches with its other records, when a client forgets it.
+        Only that entry's own change says so: a session just filed has no
+        record for a moment. The whole key is the next `open`'s to read."""
+        if not self._open or key != "reach_sessions" or entry not in self._state.reach_net:
+            return
+        if self._state.reach_session(entry) is not True:
+            self._state.set_reach_net(entry, False)
+
+    def forget_removed(self, session: str) -> None:
+        """The service has no *session* any more. This id alone: a trashed
+        original says nothing of the one that continued it."""
+        if self._open:
+            self._state.set_reach_net(session, False)
 
     # -- what is so ---------------------------------------------------------------
 

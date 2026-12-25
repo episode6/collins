@@ -2754,6 +2754,11 @@ class App(Adw.Application):
         self.store = RemoteStore(link, self.state, pr_store=RemotePrStore(link))
         # Which sessions it lends its network to again after a reconnect.
         self.reach_memory = NetMemory(self.reach_client, self.state, self.store)
+        # A session trashed or deleted by another client: what is left of it here.
+        self.state.connect_changed(
+            lambda key, entry, _reverted: self.reach_memory.record_changed(key, entry)
+        )
+        self.store.connect("removed", lambda _store, session: self.reach_memory.forget_removed(session))
         # What is lent outlives the tab, so it is followed here and not by a
         # tab: each change (on whatever thread) lands on the rows, the status
         # icon and the chips; a session a lent one started is lent the same;

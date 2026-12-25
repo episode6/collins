@@ -348,11 +348,11 @@ def resumed(win, sid: str):
     return tab
 
 
-def put_away(win):
+def put_away(win, elsewhere):
     """Archived or trashed, a session is stopped, and what it was lent goes
     with it, a tab open on it or not. One a person opens from the shown archive
     runs while archived, and is lent something for as long as a row or a tab
-    still shows it (D33)."""
+    still shows it (D33). *elsewhere* is another client's link."""
     device = app._service_link.device
     commands = app.reach_client
 
@@ -459,26 +459,31 @@ def put_away(win):
     check("deleted, it is stopped and lent nothing", ended, commands.lent())
     yield from wait(lambda: sid not in left_on())
     check("…and its network forgotten", sid not in left_on(), left_on())
-    win.state.set_setting("reach_routes", [])
 
-    # By another client's hand: asked on the link, so that nothing of this
-    # window's own delete runs.
-    def deleted_elsewhere(sid: str) -> None:
-        app._service_link.send({"t": "store.delete", "session": sid})
-
-    win.tab_view.set_selected_page(page_of(win, other))
-    sid, pty = yield from lending(other)
+    # By another client's hand: a window's delete is followed by the forget of
+    # what the service kept; one that sends none is heard all the same.
+    first = yield from started(win)
+    sid, pty = yield from lending(first)
+    yield from remembered(first)
     shown = yield from started(win)
     yield from wait(lambda: tabs_of(win) == [shown])
-    check("another is lent, with no tab", lent(pty) and marked(win, sid))
-    deleted_elsewhere(sid)
+    yield from wait(lambda: win.state.reach_session(sid) and win.state.reach_session(shown.session_id))
+    check("another is lent, with no tab", lent(pty) and marked(win, sid) and win.state.reach_session(sid) is True)
+    elsewhere.call({"t": "store.delete", "session": sid})
+    elsewhere.call({"t": "store.forget", "session": sid})
     ended = yield from over(pty)
     check("deleted by another client, it is stopped and lent nothing", ended, commands.lent())
+    yield from wait(lambda: sid not in left_on() and win.state.reach_session(sid) is None)
+    check("…and its network forgotten too", sid not in left_on() and win.state.reach_session(sid) is None, left_on())
     sid, pty = yield from lending(shown)
-    deleted_elsewhere(sid)
+    yield from remembered(shown)
+    elsewhere.call({"t": "store.delete", "session": sid})
     ended = yield from over(pty)
     yield from wait(lambda: shown not in tabs_of(win))
     check("deleted so under its tab, that goes too", ended and shown not in tabs_of(win), commands.lent())
+    yield from wait(lambda: sid not in left_on())
+    check("…its network with it, the service's record standing", sid not in left_on() and win.state.reach_session(sid) is True, left_on())
+    win.state.set_setting("reach_routes", [])
 
 
 def restarted(win, tab, stubs: dict):
@@ -958,7 +963,7 @@ def steps():
     check("…and its command ended", ended)
 
     # -- a session put away ----------------------------------------------------------------
-    yield from put_away(win)
+    yield from put_away(win, other)
     check("the project's archive ended its other session too", pty not in win.store.agent_ptys())
 
     # -- a session that ends in its tab -----------------------------------------------------

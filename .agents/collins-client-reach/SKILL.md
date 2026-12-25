@@ -464,7 +464,12 @@ The footer's **Client access** chip decides nothing.
   a child's inheritance alike. It **forgets** in the person's own call and
   before the offer (`forget_pty`), or a link that died right after an untick
   would find the entry; and at the store's `archived` and in
-  `_forget_on_device` (`forget_session`: the chain, both ways). An ending pty
+  `_forget_on_device` (`forget_session`: the chain, both ways). **Another
+  client's trash or delete** reaches neither (`forgotten` is the sweep's alone):
+  it is heard by the session's `reach_sessions` record going, which a window's
+  `store.forget` causes (`record_changed`, on that entry's own change), and by
+  its `item` going (`RemoteStore`'s `removed`: `forget_removed`, that id alone).
+  Never use `forgotten` for it, which closes tabs and drops layouts. An ending pty
   never files its session again (`_settled`). It is **shut** from the loss of a
   link, or a switch, to the end of the next `subscribe`: the table and the
   service's id are the old connection's until then.

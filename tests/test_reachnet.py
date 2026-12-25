@@ -288,6 +288,44 @@ def test_an_untick_forgets_the_id_the_tab_knows(world) -> None:
     assert state.reach_net == {}
 
 
+def test_a_session_another_client_forgets_is_forgotten_here(world) -> None:
+    client, state, store, memory = world
+    state.reach_net = {name: on(1) for name in ("a", "b", "c")}
+    state.plain = {"a", "x"}
+    memory.record_changed("reach_sessions", "a")  # shut: another connection's word
+    memory.open()
+    assert set(state.reach_net) == {"b", "c"}
+    memory.record_changed("reach_sessions", "b")  # it launches able to route
+    memory.record_changed("reach_sessions", "x")  # nothing is kept of it
+    state.plain |= {"b", "c"}
+    memory.record_changed("reach_sessions", None)
+    memory.record_changed("names", "b")
+    assert set(state.reach_net) == {"b", "c"}
+    memory.record_changed("reach_sessions", "b")
+    assert set(state.reach_net) == {"c"}
+    state.reach_session = lambda _session: False  # launched plain since
+    memory.record_changed("reach_sessions", "c")
+    assert state.reach_net == {} and client.calls == []
+
+
+def test_a_record_that_goes_while_shut_says_nothing(world) -> None:
+    _client, state, _store, memory = world
+    state.reach_net = {"a": on(1)}
+    state.plain = {"a"}
+    memory.record_changed("reach_sessions", "a")
+    memory.forget_removed("a")
+    assert state.reach_net == {"a": on(1)}
+
+
+def test_a_removed_session_is_forgotten_by_its_id_alone(world) -> None:
+    _client, state, _store, memory = world
+    state.session_forwards = {"old": "a", "a": "next"}
+    state.reach_net = {name: on(1) for name in ("old", "a", "next")}
+    memory.open()
+    memory.forget_removed("a")
+    assert state.reach_net == {"old": on(1), "next": on(1)}
+
+
 def test_what_was_put_away_while_this_device_was_gone_is_lent_nothing(world) -> None:
     client, state, store, memory = world
     state.reach_net = {"archived": on(1), "running": on(2), "resting": on(9), "kept": on(3)}
@@ -362,7 +400,9 @@ def test_every_way_a_session_is_put_away_or_a_link_goes_is_told_to_it() -> None:
         ("app", "_on_running_changed", "follow"),
         ("app", "_on_session_archived", "forget_session"),
         ("app", "_on_store_refreshed", "follow"),
+        ("app", "_start_service_client", "forget_removed"),
         ("app", "_start_service_client", "open"),
+        ("app", "_start_service_client", "record_changed"),
         ("app", "_switch_now", "close"),
         ("app", "_sync_lent", "follow"),
         ("app", "take_back_access", "forget_pty"),

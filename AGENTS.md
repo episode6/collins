@@ -597,7 +597,8 @@ device**, and `reachnet.NetMemory` (GTK-free, `app.reach_memory`) is the one
 reader and writer of `reach_net`: it files a session that is lent the network
 once its id is known, an inherited grant like a ticked one; forgets it in the
 person's own call (the untick, *Stop Client Access*) before anything else, at
-an archive and at a trash; and after every subscription lends it again
+an archive and at a trash, another client's included (`record_changed`,
+`forget_removed`); and after every subscription lends it again
 (`follow`), with no tab only on the pty the entry names, and never for a
 session `reach_sessions` does not have down as launching able to route. It is
 shut between two connections, whose pty numbers and table are not each other's. With
