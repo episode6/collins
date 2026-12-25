@@ -8,7 +8,8 @@ description: >-
   reading and writing the CLI's input box (takes_prompt, entered_prompt,
   inject_prompt, model/effort switching), the footer (cwd, branch, model, PR
   chips), clickable links and wrapped-link stitching, easy copy & paste, the
-  env spoof for progress reports, and tab ordering. Use when changing anything
+  env spoof for progress reports, the variables a session starts with
+  (sessionenv.py, envdialog.py), and tab ordering. Use when changing anything
   about the agent terminal, tab open/close/quit behaviour, typing into or
   reading the CLI, or a footer element.
 ---
@@ -343,6 +344,39 @@ Two such tabs in one cwd that were both sent something still race;
 callers spawning several sessions serialize per project root. The path is
 resolved once; the CLI moving the transcript on worktree entry is a known,
 unfixed staleness.
+
+## A session's environment
+
+`sessionenv.py` reads the lines, `ServiceCore._session_env(record)` makes a
+session's variables of the three lists, `_spawn_env(sandboxed, extra)` lays them
+over the service's. Its callers with an *extra*: `spawn_agent_pty`, the shell
+road of `_req_spawn` (the session is the one its `handle` names, `_owner_of`) and
+`_spawn_tool_shell`. A shell of no session has none, and neither has
+`notify_command`.
+
+- **It is read as a pty is forked and never again.** The CLI is a line typed into
+  a shell that already runs, so what types a second line in that shell
+  (`_restart_with`: *Restart to apply*, *Restart to enable*)
+  changes nothing of the agent's environment. A new pty does.
+- **Ready is the launcher in the line** (`options.reach`), asked at each spawn. A
+  worktree that is put back first has no line yet (`Session.launch_settled`), so
+  there it is what was asked and whether this machine can. The launcher may still
+  fall back to a plain launch, with the variables in place.
+- **Order in `_spawn_env`:** an *extra*'s `PATH` goes in before
+  `mcptools.browser_environment`, the others after it, and `reach_environment`
+  last, so the two directories Collins adds stay in front of any `PATH`. The pty
+  server's own (`spawn_environment`: `TERM`, the spoofs) go over everything.
+- **A box inherits the pty's environment** (there is no `--clearenv`), less the
+  plan's `unsetenv` and under its `setenv`. A panel shell runs on the plan of the
+  session's launch, so a variable written there would be an old one.
+- **`{port}`** is `Session.env_port`, picked by the first spawn that asks and
+  written in the agent pty's row: every write of `pty.options` goes through
+  `_row_options`, or the port is lost to the next service, and `adopt_session`
+  takes it off the row before the rest is read as options.
+- **The id is `_env_session_id`'s**: a fork under its origin's id has none.
+- `sessionenv.PROTECTED` has to hold what `SPAWN_ENV_STRIPPED` strips (a test).
+- Tests: `tests/test_sessionenv.py`, `tests/test_session_env_core.py` (real ptys,
+  read off `/proc`), `scripts/check_session_env.py`, the kit's `env` check.
 
 ## Reading and writing the CLI's box
 

@@ -2040,6 +2040,70 @@ is packaged for has it); on an older kernel the popover has no Commands box.
 Whoever runs the service can switch commands off for every client with *Commands
 on clients* in [Preferences](#preferences).
 
+## Session environment
+
+Variables that a session and its terminals start with, one `NAME=value` to a
+line. There are three lists, each over the one before:
+
+1. **Session environment**, in [Preferences](#preferences): every session.
+2. **Client network environment**, in Preferences: sessions launched able to use
+   a [client's network](#network).
+3. **Environment…**, in the right-click menu of a session's row or tab: that
+   session alone.
+
+```bash
+# a comment
+EDITOR=vi
+PATH=/opt/tools/bin:/usr/local/bin:/usr/bin:/bin
+DATA_DIR=/srv/{session}
+PORT={port}
+```
+
+A value is used as it is written: no quotes, no `$VARIABLES`, no `~`. Two words
+in braces are filled in. `{port}` is a free port on the service's machine, the
+session's own and the same in its terminals; `{session}` is the session's ID,
+empty while it has none. In Preferences a list is one line, its variables
+separated by a semicolon and a space.
+
+`HOME`, `USER`, `LOGNAME`, `SHELL`, `XDG_RUNTIME_DIR` and Collins' own variables
+can't be set: a line Collins can't use is shown and not saved. One for `TERM`,
+`COLORTERM` or `VTE_VERSION` does nothing, since they describe the terminal. A
+`PATH` replaces the one there was, with `collins-client` still in front.
+
+**A program has what it started with.** A change reaches the next terminal you
+open. The agent takes it when its session is stopped and opened again; the
+footer's *Restart to apply* and *Restart to enable* resume it in the terminal it
+is in, with that terminal's variables. The port is picked anew when a session is
+stopped and opened again. A fork starts with none of its origin's own lines, and
+an agent sent to the background with `/bg` runs with the CLI's own variables
+instead.
+
+The lists are kept by the service in `state.json`, in plain text.
+
+### An adb server for each session
+
+`adb connect` is made by the adb *server*, and a session finds the one that
+already runs on the service's machine, outside its
+[client network](#network). Give each session a server of its own, with this in
+*Client network environment*:
+
+```bash
+ANDROID_ADB_SERVER_PORT={port}
+```
+
+Then, in a session started with **Network** ticked, have the agent run:
+
+```bash
+adb start-server
+adb connect 192.168.1.31:5555
+```
+
+Start the server in the session and not in its terminal panel: a terminal is
+outside the session's network, and a server started there reaches nothing on
+yours. Once it runs, `adb` in the session's terminals talks to it. Run `adb
+kill-server` before you end the session, or the server stays behind with no
+network.
+
 ## Web interface
 
 The service can offer pages to a phone's browser over HTTPS, on a private
@@ -2285,6 +2349,7 @@ is hidden rather than greyed out:
 | `composer` | Typing into the composer: keys go to the agent, Send and the model and effort menus type into an empty box only, and a closed draft is kept rather than put back |
 | `internal` | *Restart service* and the CLI path row |
 | `reach` | The footer's *Client access* chip, the *Client network for new sessions* and *Commands on clients* switches, the *Client access* group |
+| `env` | *Environment…* on a session's row and tab, *Session environment* and *Client network environment* in Preferences |
 | `web` | The Preferences group *Web interface* |
 
 The one exception is a `collins-service` older than this window, which an
@@ -2351,7 +2416,9 @@ under it) and **Commands on clients** (on: whether a client may offer its
 machine to a session for commands; off, the service asks no client to run
 anything and ends the commands already running on clients, at once;
 switched back on, it reaches each client the next time that client
-connects) — **Check for updates** (the once-a-day look at GitHub's latest release, through `gh` or
+connects) — the variables sessions start with (**Session environment** and
+**Client network environment**, both empty: see
+[Session environment](#session-environment)) — **Check for updates** (the once-a-day look at GitHub's latest release, through `gh` or
 anonymously), a **Pull requests** group — the PR page's **Text size**,
 whether a first prompt that links a pull request by URL **attaches it
 to the session** (on; a bare "PR 183" is not enough), whether sessions are **renamed after their pull

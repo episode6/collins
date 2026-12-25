@@ -229,6 +229,9 @@ scrub with `--unsetenv` (`SSH_AUTH_SOCK`, `SSH_AGENT_PID`,
 `GPG_AGENT_INFO`, a unix `DOCKER_HOST`) and `--setenv HOME`, and — when
 the plan says `gh_token` — reads `gh auth token` on the host and hands it
 in as `GH_TOKEN` the same way (never on disk, never on the command line).
+Everything else of the pty's environment is inherited, a session's own
+variables with it (`collins-terminal-tab`, A session's environment): the plan
+carries none of them.
 A plan it can't read or a missing bwrap is exit 2 with the reason: it never
 runs the command unsandboxed. `COLLINS_BWRAP` names a fake for tests.
 

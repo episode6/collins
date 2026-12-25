@@ -263,7 +263,8 @@ toggle. *Archive on claude.ai too* in Preferences turns it off.
 ## App state
 
 Custom names, generated titles, emoji, favorites, archived sessions, project
-order, unsent composer drafts, pull request records, the sandbox's records
+order, unsent composer drafts, pull request records, the sandbox's records,
+the variables your sessions start with
 and the preferences that say what Collins does for your sessions (which
 `claude` it runs, titles, launches, archiving, the session tools) are stored
 separately in `~/.config/collins/state.json`. What describes this computer
@@ -435,6 +436,8 @@ collins/
 ├── reachclient.py    # what a session is lent: the commands run here, the connections dialled here
 ├── reachroutes.py    # which networks this device lends: the person's list, or the ones it is on
 ├── reachnet.py       # which sessions it lends them to again after a reconnect
+├── sessionenv.py     # the variables a session starts with: the lines, the tokens, the bounds
+├── envdialog.py      # Environment…: the box for one session's
 ├── composer.py       # the prompt composer text box
 ├── newchat.py        # the new-chat screen's state: drafts, picks, launch
 ├── newchatview.py    # the new-chat screen itself

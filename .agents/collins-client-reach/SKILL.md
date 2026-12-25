@@ -179,7 +179,10 @@ numbers are copied and held equal by `tests/test_reachexec.py`.
   and `COLLINS_REACH_SOCKET`, boxes and shells of no session included. Who may
   use it is the socket's to say. `mcptools.reach_environment` also removes what
   an outer instance left (`COLLINS_REACH_BIN`), or a service started from a
-  session's shell would hand its sessions the other service's socket.
+  session's shell would hand its sessions the other service's socket. A `PATH`
+  of the session's own variables goes behind the directory
+  (`collins-terminal-tab`, A session's environment), which is also where
+  `reach_session_env`, the list for sessions launched able to route, is.
 - **A refusal reason needs a sentence** in `_REFUSALS`. A test holds the keys
   to `reach.REFUSALS` and the socket's own three, less the connection-only ones
   it lists. 255 is for what the helper could not do; everything else is the
