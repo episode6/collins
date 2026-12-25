@@ -809,6 +809,56 @@ def test_a_scan_that_raises_leaves_the_store_working(scanned_store, monkeypatch,
     assert not scans.pending
 
 
+def test_a_landing_that_raises_still_runs_the_refresh_asked_for(scanned_store, monkeypatch):
+    scans = scanned_store
+    scans.settle()
+
+    def broken(_store, _sessions):
+        raise ValueError("a row that cannot be shown")
+
+    scans.store.refresh()
+    scans.look()
+    written = scans.write()
+    scans.store.refresh()
+    with monkeypatch.context() as patch:
+        patch.setattr(store_mod.SessionStore, "_land_sessions", broken)
+        with pytest.raises(ValueError):
+            scans.land()
+    assert scans.pending
+
+    scans.scan()
+    assert scans.listed(written)
+    assert not scans.pending
+
+
+def test_a_scan_that_cannot_start_leaves_the_gate_open(scanned_store, monkeypatch, caplog):
+    """Nothing would ever land, and a debounce would wait for it for good."""
+    scans = scanned_store
+    scans.settle()
+    written = scans.write()
+    scans.monitor().emit()
+
+    class _NoThread:
+        def __init__(self, target, daemon=None):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store_mod.threading, "Thread", _NoThread)
+        scans.store.refresh()
+        assert "can't start new thread" in caplog.text
+        assert not scans.pending and not scans.store._rescan
+        assert scans.due() == store_mod.GLib.SOURCE_REMOVE
+        assert not scans.pending and not scans.timers
+
+    scans.store.refresh()
+    scans.scan()
+    assert scans.listed(written)
+    assert not scans.pending
+
+
 def test_a_folder_that_cannot_be_watched_is_tried_again(scanned_store):
     scans = scanned_store
     beta = scans.folder("-home-user-beta")
@@ -830,11 +880,11 @@ def test_a_folder_that_cannot_be_watched_is_tried_again(scanned_store):
 
 
 def test_a_monitor_that_is_refused_is_none(app_state, monkeypatch):
-    """The user's inotify instances can run out: GLib raises then."""
+    """Where GLib refuses a monitor, `_watch` answers None."""
 
     class _Refusing:
         def monitor_directory(self, _flags, _cancellable):
-            raise store_mod.GLib.Error("too many open files")
+            raise store_mod.GLib.Error("refused")
 
     monkeypatch.setattr(store_mod.Gio.File, "new_for_path", lambda path: _Refusing())
     assert store_mod.SessionStore(app_state.AppState())._watch("/nowhere") is None

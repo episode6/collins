@@ -224,7 +224,13 @@ class SessionStore(GObject.Object):
             # (CI's Xvfb) — every refresh after it would then be dropped.
             GLib.idle_add(self._on_scanned, sessions, priority=GLib.PRIORITY_DEFAULT)
 
-        threading.Thread(target=work, daemon=True).start()
+        try:
+            threading.Thread(target=work, daemon=True).start()
+        except RuntimeError:
+            # No thread to be had: nothing will land, so the gate opens here.
+            # The next event or refresh tries again.
+            self._scanning = False
+            log.exception("the scan of the sessions could not start")
 
     def _on_scanned(self, sessions: list[Session] | None) -> bool:
         """Land a scan; None is one that failed, and the rows stand. It starts
@@ -232,12 +238,15 @@ class SessionStore(GObject.Object):
         begun to watch: were a file event a reason too, a session that writes
         all the time would have scans run back to back."""
         self._scanning = False
-        if sessions is None:
-            self._setup_monitors()
-        else:
-            self._land_sessions(sessions)
-        if self._rescan:
-            self.refresh()
+        try:
+            if sessions is None:
+                self._setup_monitors()
+            else:
+                self._land_sessions(sessions)
+        finally:
+            # A landing that raises owes the refresh asked meanwhile too.
+            if self._rescan:
+                self.refresh()
         return GLib.SOURCE_REMOVE
 
     def _land_sessions(self, sessions: list[Session]) -> None:
