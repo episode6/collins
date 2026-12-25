@@ -270,8 +270,14 @@ def run_check(path, timeout, use_dbus, env=None):
 def _run_check(cmd, timeout, env, start):
     # A check spawns real children (VTEs, shims); its own process group lets
     # a timeout take the whole tree down rather than orphaning them.
+    # And a SIGHUP that ends a process, or everything a check starts under a
+    # `nohup` of this runner is deaf to one (e2e_service._child_of_the_check);
+    # in its own session a check hears of no terminal closing.
     mark = uuid.uuid4().hex
-    proc = subprocess.Popen(cmd, start_new_session=True, env={**env, MARK: mark})
+    proc = subprocess.Popen(
+        cmd, start_new_session=True, env={**env, MARK: mark},
+        preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL),
+    )  # fmt: skip
     try:
         code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:

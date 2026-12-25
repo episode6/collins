@@ -411,7 +411,9 @@ service and the keeper in sessions of their own, with `PR_SET_PDEATHSIG` and wit
 inherited through the keeper into every shell and what it runs, and a hang-up is
 all that ends a fake `claude` when its session's shell goes (the shell gave it a
 process group of its own, and the keeper kills only the shell's). Checks run that
-way passed and left each `claude` running for days. Start one by another road
+way passed and left each `claude` running for days. (The runner gives the check
+itself a default `SIGHUP` too; run by hand under `nohup`, `check_reach_chip.py`
+fails, its window's commands being as deaf.) Start one by another road
 (your own `Popen` of the service) and it needs the same three. Behind that,
 `run_e2e.py` puts a `COLLINS_E2E_RUN` of its own in each run's environment and,
 when the check is over (a pass, a failure, its timeout, a Ctrl+C), gives whatever

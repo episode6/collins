@@ -1,6 +1,7 @@
 """scripts/run_e2e.py's --shard deal: every check lands in exactly one
 shard, the shards are balanced by the weight table, and a check the table
-has never heard of still runs somewhere."""
+has never heard of still runs somewhere. And what a check is run in: its
+environment, and nothing it started left running once it is over."""
 
 import argparse
 import importlib.util
@@ -170,6 +171,15 @@ def test_no_check_asks_the_desktops_portals(tmp_path, monkeypatch):
     monkeypatch.setenv("GDK_DEBUG", "events")
     assert _run(tmp_path / "check_env.py", source) == "pass"
     assert out.read_text() == "1events,no-portals"
+
+
+def test_a_check_hears_a_hang_up_under_nohup_too(tmp_path):
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        source = "import signal, sys\nsys.exit(signal.getsignal(signal.SIGHUP) != signal.SIG_DFL)\n"
+        assert _run(tmp_path / "check_hup.py", source) == "pass"
+    finally:
+        signal.signal(signal.SIGHUP, before)
 
 
 # A check that starts a process in a session of its own, deaf to a hang-up,
