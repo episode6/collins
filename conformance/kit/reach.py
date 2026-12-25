@@ -15,12 +15,14 @@ session wrote (docs/api/sessions.md, Client reach).
 What the page asks of any server is held on every stream as it arrives and
 noted in `faults`: a frame's payload within `REACH_FRAME_MAX`, its `offset`
 the count of the bytes before it, never more than `REACH_WINDOW` bytes
-outstanding, nothing after the last frame or after the stream's end, and no
-credit for bytes that were never sent.
+outstanding, nothing after the last frame or after the stream's end, no
+credit for bytes that were never sent, and a connection asked for by a literal
+IPv4 address inside the networks this client offers for that pty.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from dataclasses import dataclass, field
 
@@ -39,6 +41,8 @@ class Stream:
     argv: list[str]
     opened: apiclient.Event
     connection: object  # the reach channel it came on
+    host: str = ""  # of a `tcp` one
+    port: int = 0
     received: bytearray = field(default_factory=bytearray)  # what the session's end sent
     eof: bool = False  # the server's last frame has come
     owed: int = 0  # bytes received and not yet credited
@@ -57,12 +61,27 @@ class Stream:
         return self.closed.get("reason") if self.closed is not None else None
 
 
+def _networks(fields: dict) -> list:
+    """The networks an offer names, of those the page lets a server use. One
+    it cannot read names none; the kit reads what its own checks send."""
+    if fields.get("net") is not True or not isinstance(fields.get("exec"), bool):
+        return []
+    networks = []
+    for entry in fields.get("routes") or []:
+        try:
+            networks.append(ipaddress.IPv4Network(entry if isinstance(entry, str) and "/" in entry else ""))
+        except ValueError:
+            pass
+    return networks
+
+
 class ReachEnd:
     def __init__(self, client: apiclient.Client) -> None:
         self.client = client
         self.streams: list[Stream] = []  # in the order they were opened
         self.faults: list[str] = []
         self.p = proto.load()
+        self.routes: dict[object, list] = {}  # by pty, the networks this client offers
         client.listeners.append(self._event)
         client.on_reach_frame = self._frame
 
@@ -82,8 +101,14 @@ class ReachEnd:
         self.send_offer(fields)
 
     def send_offer(self, fields: dict) -> None:
+        pty, routes = fields.get("pty"), _networks(fields)
+        before = self.routes.get(pty, [])
+        # An open sent before the server read this one goes by the offer it
+        # replaces: either counts until the server has answered behind it.
+        self.routes[pty] = before + routes
         self.client.send_event("reach.offer", **fields)
         self.settle()
+        self.routes[pty] = routes
 
     def settle(self) -> None:
         """A request behind what was sent on the primary: answered, so the
@@ -107,8 +132,10 @@ class ReachEnd:
                 self.faults.append(f"reach.open reused the live stream {before.id}")
             self.streams.append(
                 Stream(event.get("stream"), event.get("pty"), str(event.get("kind")),
-                       list(event.get("argv") or []), event, self.client.reach)
+                       list(event.get("argv") or []), event, self.client.reach,
+                       str(event.get("host") or ""), int(event.get("port") or 0))
             )  # fmt: skip
+            self._asked(self.streams[-1])
             return
         stream = self.find(event.get("stream"))
         if stream is None:
@@ -123,6 +150,18 @@ class ReachEnd:
         elif event.type == "reach.close" and stream.closed is None:
             stream.closed = event
             stream.ended = True
+
+    def _asked(self, stream: Stream) -> None:
+        """Rule 3, of a connection: a literal address inside what was offered."""
+        if stream.kind != "tcp":
+            return
+        try:
+            host = ipaddress.IPv4Address(stream.host)
+        except ValueError:
+            self.faults.append(f"stream {stream.id}: `host` is {stream.host!r}, no literal IPv4 address")
+            return
+        if not any(host in network for network in self.routes.get(stream.pty, [])):
+            self.faults.append(f"stream {stream.id}: asked for {host}, outside the networks offered")
 
     def _frame(self, connection, header, data: bytes) -> None:
         stream = self.find(header.stream)

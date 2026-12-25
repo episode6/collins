@@ -14,6 +14,7 @@ subprocess, with its exit status as this script's. It is what the
 
     python3 scripts/run_conformance.py                     # every level and family the service lists
     python3 scripts/run_conformance.py --skip-family sandbox   # the CI job's shape, no bubblewrap
+    COLLINS_PASTA=/nowhere python3 scripts/run_conformance.py  # no session able to route, as in CI
     python3 scripts/run_conformance.py --service-only      # start a service, print its socket, wait
 
 Everything after the script's own options goes to the kit (`python3 -m
@@ -36,6 +37,10 @@ import uuid
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FAKE = os.path.join(REPO, "conformance", "fake_claude.py")
+# Of this shell's `COLLINS_*`, what the service still gets: its log level, and
+# the two tools of a launch able to route (a path that does not exist makes the
+# service say it cannot launch one, as it does in CI's container).
+KEPT = ("COLLINS_LOG", "COLLINS_PASTA", "COLLINS_NFT")
 
 
 def required_caps(release: str) -> list[str]:
@@ -82,7 +87,7 @@ def stage(root: str, app_id: str) -> dict:
         json.dump(state, handle)
     env = dict(os.environ)
     for name in list(env):
-        if name.startswith("COLLINS_"):
+        if name.startswith("COLLINS_") and name not in KEPT:
             del env[name]
     # What the spawn environment table says the server sets: taken out, so the
     # kit sees the server's own setting and not this shell's (a run from inside
@@ -105,8 +110,6 @@ def stage(root: str, app_id: str) -> dict:
             "SHELL": env.get("SHELL") or "/bin/bash",
         }
     )
-    if env.get("COLLINS_LOG") is None and os.environ.get("COLLINS_LOG"):
-        env["COLLINS_LOG"] = os.environ["COLLINS_LOG"]
     return env
 
 

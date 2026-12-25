@@ -17,11 +17,13 @@ second as hex, so the kit sees the server's reply as the child saw it;
 short); ``E <seq>`` reports the environment; ``Z <seq>`` the pty's size. ``S <seq>
 <hex>`` starts a program in the pty's process tree, its three streams kept
 off the terminal and reported (`Program`), and ``L <seq> <hex>`` looks one
-up on the pty's ``PATH``.
+up on the pty's ``PATH``; ``N <seq> <hex>`` opens a TCP connection from
+there (`Connection`).
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import re
@@ -176,6 +178,13 @@ class Probe:
         self._type(f"S {program.seq} {spec.hex()}")
         return program
 
+    def connect(self, host: str, port: int) -> Connection:
+        """Open a TCP connection to *host* in the pty's process tree."""
+        self.seq += 1
+        connection = Connection(self, str(self.seq))
+        self._type(f"N {connection.seq} {json.dumps({'host': host, 'port': port}).encode().hex()}")
+        return connection
+
     def take(self, prefix: str) -> list[str]:
         """Every unread report starting with *prefix*, in order."""
         self._scan()
@@ -203,16 +212,19 @@ class Program:
     def _read(self) -> None:
         for report in self.probe.take(f"p {self.seq} "):
             what, _, rest = report.split(" ", 2)[2].partition(" ")
-            if what in ("out", "err"):
-                (self.stdout if what == "out" else self.stderr).extend(bytes.fromhex(rest))
-            elif what in ("sum-out", "sum-err"):
-                count, _, digest = rest.partition(" ")
-                self.digests[what[4:]] = (int(count), digest)
-            elif what == "no-start":
-                self.no_start, _, limit = rest.partition(" ")
-                self.arg_max = int(limit)
-            elif what == "end":
-                self.status = int(rest)
+            self._take(what, rest)
+
+    def _take(self, what: str, rest: str) -> None:
+        if what in ("out", "err"):
+            (self.stdout if what == "out" else self.stderr).extend(bytes.fromhex(rest))
+        elif what in ("sum-out", "sum-err"):
+            count, _, digest = rest.partition(" ")
+            self.digests[what[4:]] = (int(count), digest)
+        elif what == "no-start":
+            self.no_start, _, limit = rest.partition(" ")
+            self.arg_max = int(limit)
+        elif what == "end":
+            self.status = int(rest)
 
     def type(self, data: bytes) -> None:
         """Bytes to its standard input."""
@@ -254,3 +266,29 @@ class Program:
             raise CheckFailed(
                 f"the program's std{which} held {count} bytes, not the {len(data)} sent, in order"
             )
+
+
+class Connection(Program):
+    """A TCP connection the probe opened. What came on it is ``stdout``;
+    ``end_input`` ends the program's own direction and ``kill`` drops it whole.
+    ``status`` is 0 once both directions have ended, else the errno of what
+    broke it, or of what kept it from opening."""
+
+    def __init__(self, probe: Probe, seq: str) -> None:
+        super().__init__(probe, seq)
+        self.up = False
+        self.eof = False  # the far end's direction is over
+
+    def _take(self, what: str, rest: str) -> None:
+        self.up = self.up or what == "up"
+        self.eof = self.eof or what == "eof"
+        super()._take(what, rest)
+
+    def wait_eof(self, timeout: float = 10.0) -> bool:
+        return self.probe.client.wait_until(lambda: not self.running() or self.eof, timeout) and self.eof
+
+    def ended(self) -> str:
+        """How it ended, for a person to read."""
+        if self.running():
+            return "still open"
+        return errno.errorcode.get(self.status, str(self.status)) if self.status else "a clean end"

@@ -29,3 +29,14 @@ def test_commands_are_required_from_linux_6_5_on(release, listed):
     caps = run_conformance.required_caps(release)
     assert "reach" in caps
     assert ("reach-exec" in caps) is listed
+
+
+def test_the_service_gets_the_named_tools_and_nothing_else_of_this_shell(tmp_path, monkeypatch):
+    """`COLLINS_PASTA=/nowhere` is how the kit's skips are seen on a machine
+    that can launch a session able to route."""
+    monkeypatch.setenv("COLLINS_PASTA", "/nowhere")
+    monkeypatch.setenv("COLLINS_PROJECTS_DIR", "/a/persons/own")
+    env = run_conformance.stage(str(tmp_path), "com.example.Test")
+    assert env["COLLINS_PASTA"] == "/nowhere"
+    assert "COLLINS_PROJECTS_DIR" not in env
+    assert env["COLLINS_APP_ID"] == "com.example.Test"
