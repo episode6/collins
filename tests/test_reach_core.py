@@ -438,11 +438,15 @@ def test_a_launch_able_to_route_is_starting_until_it_can(able):
     assert able.core._reach_watch._waiting == {}
 
 
-def test_a_forwarder_that_goes_after_its_cli_leaves_nothing_starting(able):
+@pytest.mark.parametrize("seen_first", [True, False])
+def test_a_forwarder_that_goes_after_its_cli_leaves_nothing_starting(able, seen_first):
     client = able.client("laptop")
     pty = able.agent(client, reach=True)
-    running(able, pty)
+    if seen_first:
+        running(able, pty)
     able.core._reach_forwarder(pty, forwarder())
+    if not seen_first:
+        running(able, pty)
     running(able, pty, up=False)
     able.core._reach_forwarder(pty, None)
     assert stood(client, pty) == ["starting", "ready", "off"]

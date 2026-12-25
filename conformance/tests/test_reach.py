@@ -255,6 +255,7 @@ class CheckTests(unittest.TestCase):
     def test_a_session_that_was_ready_is_starting_on_its_way_back(self):
         for reasons in (
             ("", "starting", "off", "starting", ""),
+            ("off", "starting", "off", "starting", ""),
             ("off", "starting", ""),
             ("", "starting", ""),
             ("", "", "starting", "failed", ""),
