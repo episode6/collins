@@ -154,18 +154,11 @@ def left_ptys(
 # -- one session's network -----------------------------------------------------
 
 
-# How long a session this window launched able to route is taken to be coming
-# up. The service says why one is not there ten seconds after its CLI is; before
-# that come the shell, and in a restart the CLI's own exit.
-READY_WAIT_S = 30.0
-
-
-def may_come(event: Mapping | None) -> bool:
-    """Whether a session that was launched able to route may still be coming
-    up, off the last `reach` event for its pty: until its forwarder is there
-    it reads as one that was launched without."""
-    event = event or {}
-    return not event.get("ready") and event.get("reason") in (None, "off")
+def starting(event: Mapping | None) -> bool:
+    """Whether the last `reach` event for a session's pty says that it was
+    launched able to route and is not there yet, or not back yet: the service
+    says before long that it is, or that it failed."""
+    return event is not None and event.get("ready") is not True and event.get("reason") == "starting"
 
 
 class NetworkBox(NamedTuple):
@@ -183,29 +176,28 @@ def network_box(
     event: Mapping | None,
     upcoming: bool = False,
     on: bool = False,
-    coming: bool = False,
 ) -> NetworkBox:
     """The Network box of a session (or, *upcoming*, of the one a new-chat
     screen will start). *word* is `service_reach`, *networks* what the session
     is lent, or would be (None: not read yet), *event* the last `reach` event
-    for its pty, *on* whether this device lends it the network, *coming*
-    whether this window launched it able to route a moment ago
-    (`READY_WAIT_S`): a restart would only start it over.
+    for its pty, *on* whether this device lends it the network.
 
-    A session that was launched able to route (`ready`) does, whatever the
-    service says of another. Of one that was not, the service's machine comes
+    A session that was launched able to route (`ready`) does, and one that is
+    being launched so (`starting`) is about to, whatever the service says of
+    another: a restart would only start that one over, so none is offered. Of
+    one that was not, the service's machine comes
     first: where it cannot launch one that is, there is no restart to offer.
     Last this device, which needs a network to lend. All of that is about
     switching the box **on**: a session's box that is ticked can always be
     unticked, or it would show access nobody could take back here."""
+    if not upcoming and starting(event):
+        return NetworkBox(on, _("This session is still starting"), False)
     ready = None if event is None else event.get("ready")
     if word != AVAILABLE and (upcoming or ready is not True):
         why = word and _("The service's machine cannot do this: {reason}").format(reason=_(word))
         return NetworkBox(on and not upcoming, why or "", False)
     if upcoming:
         ready = True  # it is launched so for the asking
-    elif coming and may_come(event):
-        return NetworkBox(on, _("This session is still starting"), False)
     elif on and ready is False:
         return NetworkBox(True, _("Not in effect until this session is restarted"), True)
     if networks is None:

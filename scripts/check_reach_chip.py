@@ -23,7 +23,9 @@ A window on a real service, with a session of a stand-in `claude`:
   its first prompt is typed, and goes with a lost connection;
 - **Network** (`network`): out of reach on a service that cannot launch a
   session able to route (with its reason), in a session that was not launched so
-  (with *Restart to enable*), and on a device with no network. Ticked it is an
+  (with *Restart to enable*), and on a device with no network. In one that is on
+  its way it says so and offers no restart, in the tab that launched it as in one
+  that attaches meanwhile, until the service says how that ended. Ticked it is an
   offer of the networks the popover named, a list applied in Preferences is
   offered at once, and the new-chat screen's tick asks for a session able to
   route. Left on, it is lent again after a reconnect, for a session with no tab
@@ -283,6 +285,37 @@ def net_box(chip) -> tuple[bool, bool, str, bool]:
         chip._net_caption.get_text() if chip._net_caption.get_visible() else "",
         chip._restart.get_visible(),
     )
+
+
+STARTING = "This session is still starting"
+
+
+def grace(seconds: int) -> None:
+    """How long the service waits, from now on, for a session's forwarder. A
+    long one holds a session at `starting` however slow the machine is."""
+    e2e_service.core_call("debug_patch", "collins.service.reach", "READY_GRACE_S", seconds)
+
+
+def heard(chip) -> list[tuple[str, bool]]:
+    """How the Network box stood after each step of the session's from here on,
+    as the chip hears of it: "ready" or the event's reason, and whether a
+    restart was offered. "asked" is the service's yes to a restart."""
+    steps, on_event, on_restarting = [], chip.on_reach_event, chip._on_restarting
+
+    def note(word: str) -> None:
+        if not steps or steps[-1] != (word, net_box(chip)[3]):
+            steps.append((word, net_box(chip)[3]))
+
+    def on_reach_event(event) -> None:
+        on_event(event)
+        note("ready" if event.get("ready") else event.get("reason"))
+
+    def asked(pty) -> None:
+        on_restarting(pty)
+        note("asked")
+
+    chip.on_reach_event, chip._on_restarting = on_reach_event, asked
+    return steps
 
 
 def listed(win, text: str) -> None:
@@ -698,6 +731,7 @@ def network(win, tab):
     fresh_chip.set_visible(True)
     fresh_chip.sync()
     tick_net(fresh_chip, True)
+    grace(60)
     spawns, real_request = [], fresh._client.request
     fresh._client.request = lambda message: (spawns.append(message), real_request(message))[1]
     fresh._new_chat.emit("send-requested", "the first prompt", False, False, "", "")
@@ -709,18 +743,23 @@ def network(win, tab):
     check("…and lends it the network, before the prompt is typed", state["net"] and not state["exec"] and fresh.prompt_owed(), state)
     yield from wait(lambda: (fresh_chip._event or {}).get("net") is True)
     event = fresh_chip._event or {}
-    check("the service has no forwarder of it yet, and no reason", (event.get("ready"), event.get("reason")) == (False, "off"), event)
-    starting = (True, True, "This session is still starting", False)
-    check("…so it is said to be starting, and no restart is offered", net_box(fresh_chip) == starting, net_box(fresh_chip))
+    check("the service says it is starting", (event.get("ready"), event.get("reason")) == (False, "starting"), event)
+    starting = (True, True, STARTING, False)
+    check("…and so does the box, with no restart offered", net_box(fresh_chip) == starting, net_box(fresh_chip))
     tip = f"This session can reach {', '.join(both)} through this device"
     check("…nor does the tooltip say it cannot", fresh_chip.get_tooltip_text() == tip, fresh_chip.get_tooltip_text())
     e2e_service.core_call("debug_reach_forwarder", away_pty, True)
     yield from wait(lambda: (fresh_chip._event or {}).get("ready") is True)
     there = (True, True, ROUTED.format(", ".join(both)), False)
     check("once it is there, the box says so at once", net_box(fresh_chip) == there, net_box(fresh_chip))
+    yield from wait(lambda: away_pty in win.store.agent_ptys())
+    grace(1)
+    steps = heard(fresh_chip)
     e2e_service.core_call("debug_reach_forwarder", away_pty, False)
-    yield from wait(lambda: (fresh_chip._event or {}).get("ready") is False)
-    check("…and one that is lost after is no start", net_box(fresh_chip)[3], (net_box(fresh_chip), fresh_chip._event))
+    yield from wait(lambda: net_box(fresh_chip)[3])
+    lost = [("starting", False), ("failed", True)]
+    check("…and lost under it, it may come back: a restart is offered once it has not", steps == lost, steps)
+    grace(60)
     yield from wait(lambda: fresh.session_id and left_on() == kept(**{fresh.session_id: away_pty}))
     check("…written down once it has its id", left_on() == kept(**{fresh.session_id or "": away_pty}), left_on())
     yield from wait(lambda: not fresh.prompt_owed())
@@ -794,6 +833,7 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     yield from wait(lambda: away_pty not in win.store.agent_ptys())
     sent = len(offers)
     size = {"cols": 80, "rows": 24}
+    grace(60)
     new_pty = theirs.request({"t": "spawn", "kind": "agent", "cwd": PROJECT, "session": away_sid, **size})["pty"]
     yield from wait(lambda: win.store.pty_for(away_sid) == new_pty)
     yield 500
@@ -801,6 +841,8 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     check("…and is not forgotten", left_on() == {away_sid: filed(away_pty)}, left_on())
     away = yield from opened(win, away_sid, new_pty)
     check("opened here, it is lent the network", client.lent() == {new_pty: "net"} and away._reach_chip._net_box.get_active(), client.lent())
+    yield from wait(lambda: net_box(away._reach_chip) == (True, True, STARTING, False))
+    check("…which it is still starting to be able to use, launched by another", net_box(away._reach_chip) == (True, True, STARTING, False), net_box(away._reach_chip))
     yield from wait(lambda: left_on() == {away_sid: filed(new_pty)})
     check("…and written down where it runs now", left_on() == {away_sid: filed(new_pty)}, left_on())
     away_pty = new_pty
@@ -822,20 +864,23 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     check("undone and resumed, it is lent nothing", client.lent() == {} and left_on() == {}, (client.lent(), left_on()))
     check("…its box unticked", not again._reach_chip._net_box.get_active())
 
-    # It launches able to route, and its forwarder never comes.
+    # It launches able to route, and its forwarder comes, goes and stays away.
     again_pty, again_chip = again.pty_id, again._reach_chip
-    starting = (False, False, "This session is still starting", False)
+    starting = (False, False, STARTING, False)
     check("…and said to be starting", net_box(again_chip) == starting, net_box(again_chip))
-    again_chip.on_reach_event({**again_chip._event, "reason": "failed"})  # as the service says a while later
-    check("…until the service says it did not come up: a restart is offered", net_box(again_chip)[3], net_box(again_chip))
-    waits, reachstatus.READY_WAIT_S = reachstatus.READY_WAIT_S, 3.0
-    again_chip._restart.emit("clicked")
-    yield from wait(lambda: net_box(again_chip) == starting)
-    reachstatus.READY_WAIT_S = waits
-    check("restarted, it is starting, and offered no other", net_box(again_chip) == starting, net_box(again_chip))
+    e2e_service.core_call("debug_reach_forwarder", again_pty, True)
+    grace(1)
+    e2e_service.core_call("debug_reach_forwarder", again_pty, False)
     yield from wait(lambda: net_box(again_chip)[3])
-    look, reason = net_box(again_chip), (again_chip._event or {}).get("reason")
-    check("…but when it is not there in time", look[3] and reason == "off", (look, reason))
+    check("…until it did not come up: a restart is offered", (again_chip._event or {}).get("reason") == "failed", again_chip._event)
+    steps = heard(again_chip)
+    again_chip._restart.emit("clicked")
+    yield from wait(lambda: steps[-1:] == [("failed", True)] and ("starting", False) in steps)
+    # `off` between them is the old CLI seen to have gone.
+    said_so = [step for step in steps if step[0] != "off"]
+    after = [("asked", False), ("starting", False), ("failed", True)]
+    check("restarted, no other is offered until the service says that this one failed", said_so == after, steps)
+    grace(60)
     yield from wait(lambda: again.probe("restart_ticks") is None and again.takes_prompt())
 
     # Archived by another client's hand, with no tab here.

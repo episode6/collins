@@ -18,8 +18,8 @@ A session is launched able to use a client's network or it is not, so Network
 can also be out of reach: *Restart to enable* is then under it, or the word of
 a service whose machine cannot do it at all (`reachstatus.network_box`). That
 is about ticking it: a box that is ticked can be unticked wherever it stands.
-One this window has just launched so reads as one that was not until its
-forwarder is there, so for a while (`expect_ready`) it is said to be starting.
+One that is being launched so is said to be starting, by the service's word, and
+offered no restart, in every tab on it.
 
 On the new-chat screen there is no session to lend to yet, so a tick there is
 the person's word for the one Send starts: held here, in the tab's memory
@@ -101,10 +101,8 @@ class ReachChip(Gtk.MenuButton):
         self._ahead_net = False
         self._ahead = False
         self._event: dict | None = None
-        # Until when the session is taken to be coming up, and what redraws
-        # the chip then.
-        self._ready_by = 0.0
-        self._ready_timer = 0
+        # The service has taken a restart from here and said nothing since.
+        self._restarting = False
         self._rows: list | None = None
         self._ticker = 0
         self.add_css_class("flat")
@@ -172,35 +170,8 @@ class ReachChip(Gtk.MenuButton):
     def on_reach_event(self, event: dict) -> None:
         """A `reach` event for this tab's pty: who serves it now."""
         self._event = event
-        if event.get("ready") is True:
-            self._stop_waiting()
+        self._restarting = False
         self.sync()
-
-    def expect_ready(self) -> None:
-        """This window has just had the tab's session launched able to use a
-        client's network, or restarted so. Never said for an attach to one
-        that runs already."""
-        self._stop_waiting()
-        if self._event is not None:
-            # Why the launch before could not is no word on this one.
-            self._event = {**self._event, "reason": "off"}
-        self._ready_by = time.monotonic() + reachstatus.READY_WAIT_S
-        self._ready_timer = GLib.timeout_add(int(reachstatus.READY_WAIT_S * 1000) + 1, self._waited)
-        self.sync()
-
-    def _waited(self) -> bool:
-        self._ready_timer = 0
-        self.sync()
-        return GLib.SOURCE_REMOVE
-
-    def _stop_waiting(self) -> None:
-        self._ready_by = 0.0
-        if self._ready_timer:
-            GLib.source_remove(self._ready_timer)
-            self._ready_timer = 0
-
-    def _coming(self) -> bool:
-        return time.monotonic() < self._ready_by
 
     def forget(self) -> None:
         """The pty is this tab's no more, or the connection is gone: nobody is
@@ -209,7 +180,7 @@ class ReachChip(Gtk.MenuButton):
         detach keeps.)"""
         self._event = None
         self._ahead_net = self._ahead = False
-        self._stop_waiting()
+        self._restarting = False
         self.sync()
 
     def take_ahead(self) -> Ahead:
@@ -272,8 +243,9 @@ class ReachChip(Gtk.MenuButton):
             self._event,
             upcoming=upcoming,
             on=self._lends_net(),
-            coming=self._coming(),
         )
+        if self._restarting:
+            look = look._replace(restart=False)
         if self._connected() and (upcoming or self._pty() is not None):
             return look
         return look._replace(sensitive=False, restart=False)
@@ -312,10 +284,9 @@ class ReachChip(Gtk.MenuButton):
 
     def _tooltip(self, net: bool, lends: bool) -> str:
         if self._pty() is not None:
-            coming = self._coming() and reachstatus.may_come(self._event)
             return reachstatus.lent_sentences(
                 {"net": net, "exec": lends, "routes": self._networks() or []},
-                usable=coming or (self._event or {}).get("ready") is not False,
+                usable=reachstatus.starting(self._event) or (self._event or {}).get("ready") is not False,
             )
         lines = []
         if net:
@@ -385,9 +356,16 @@ class ReachChip(Gtk.MenuButton):
             return
         link.send(
             {"t": "reach.restart", "pty": pty, "ready": True},
-            lambda _reply: self.expect_ready() if self._pty() == pty else None,
+            lambda _reply: self._on_restarting(pty),
             lambda refusal: self._on_toast(translate(refusal.msgid, refusal.details)),
         )
+
+    def _on_restarting(self, pty: int) -> None:
+        """The service took the restart: until its next event says how the
+        session stands, no other is offered."""
+        if self._pty() == pty:
+            self._restarting = True
+            self.sync()
 
     def _on_toggled(self, box: Gtk.CheckButton) -> None:
         """The person moved the Commands switch; as `_on_net_toggled`, but it

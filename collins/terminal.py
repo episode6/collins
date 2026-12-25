@@ -196,13 +196,6 @@ def _reach_memory():
     return getattr(Gio.Application.get_default(), "reach_memory", None)
 
 
-def _resumes_ready(session: str | None) -> bool:
-    """Whether the service launches *session*, resumed, able to use a
-    client's network."""
-    state = getattr(Gio.Application.get_default(), "state", None)
-    return bool(session) and state is not None and state.reach_session(session) is True
-
-
 # The environment an agent tab's shell spawns with — the app's own plus the
 # two declarations that coax the CLI's progress announcements out for VTE —
 # is the session's now (service.session.agent_environment, which says why);
@@ -2741,10 +2734,6 @@ class TerminalTab(Gtk.Box):
             session.handle = str(reply.get("handle") or "")
             view.attach(session.pty)
             self._fresh_spawn = fresh
-            if ahead.net or _resumes_ready(request.get("session")):
-                # Asked for, or what the service launches a session it has
-                # down so for: until then it reads as one launched without.
-                self._reach_chip.expect_ready()
             # Sent behind this call. The prompt waits for the CLI's start-up,
             # not for the offer, which a slow reach channel can hold up.
             self._reach_start(net=ahead.net, exec_=ahead.exec)
