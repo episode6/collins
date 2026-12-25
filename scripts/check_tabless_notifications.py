@@ -23,7 +23,9 @@ and calls `notify_user` through the real stdio shim when told to:
 - a tab detached in the turn it attached in leaves its session running;
 - a finished run is announced with *Announce finished runs* on, and only then;
 - with a tab open on the session, selected or not, its tab announces it and
-  nothing is announced twice.
+  nothing is announced twice;
+- a phone paired with the web interface is a card in Collins and a desktop
+  notification away from it, one for each, which goes when its row is read.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_notifications.py
@@ -35,6 +37,7 @@ The sound and the desktop notifications are recorded, never sent.
 import json
 import os
 import signal
+import socket
 import sys
 import tempfile
 import uuid
@@ -49,6 +52,7 @@ os.environ["COLLINS_PROJECTS_DIR"] = f"{E2E}/projects"
 os.environ["COLLINS_CLAUDE_CONFIG"] = f"{E2E}/claude.json"
 os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
 os.environ["COLLINS_UPLOADS_DIR"] = f"{E2E}/uploads"
+os.environ["COLLINS_WEB_DIR"] = f"{E2E}/web"
 os.environ["XDG_CONFIG_HOME"] = f"{E2E}/config"
 os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
 
@@ -189,6 +193,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
+import web_client  # noqa: E402
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from collins import apilink, i18n, notifycenter, notifysound, trust  # noqa: E402
@@ -517,6 +522,49 @@ def script():
     yield from until(lambda: win._page_for_pty(nameless) is not None, 5)
     check("...whose click attaches that pty", win._page_for_pty(nameless) is not None)
     check("...and reads its row", all(r.read for r in center.rows() if r.session_id == key), center.rows())
+
+    # -- a phone is paired: news of no session --
+    link = apilink.current()
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    for setting, value in (("web_bind", "127.0.0.1"), ("web_port", port),
+                           ("web_allowed_sources", "127.0.0.1"), ("web_enabled", True)):  # fmt: skip
+        app.state.set_setting(setting, value)
+    yield from until(lambda: link.call({"t": "web.status"})["listening"], 15)
+    phone = web_client.Phone(port, f"{E2E}/web/cert.pem")
+
+    def pair(name):
+        code = link.call({"t": "web.pair"})["code"]
+        return phone.post("/pair", {"code": code, "name": name}, page=f"/pair?code={code}")[0]
+
+    quiet()
+    paired = pair("Pixel <b>")
+    yield from until(lambda: shown, 5)
+    check("a phone paired is one card, of no session",
+          paired == 303 and [(r.kind, r.session_id, r.title, page) for r, page in shown]
+          == [(notifycenter.KIND_WEB, "", "Web interface", None)], (paired, shown))  # fmt: skip
+    line = "A device was paired with the web interface from 127.0.0.1: "
+    check("...with the phone's name, the sound and no desktop notification",
+          shown and shown[0][0].body == f"{line}Pixel <b>" and len(PLAYED) == 1 and sent == [], (shown, sent))
+    pages = win.tab_view.get_n_pages()
+    center.mark_read(shown[0][0].id)
+    quiet()
+    win.is_active = lambda: False
+    withdrawn: list = []
+    app.withdraw_notification = withdrawn.append
+    pair("one")
+    pair("two")
+    yield from until(lambda: len(sent) == 2, 5)
+    ids = [r.id for r in reversed(center.rows()) if r.kind == notifycenter.KIND_WEB][1:]
+    check("with no window active, a desktop notification for each, neither in the other's place",
+          [key for key, _note in sent] == ids and len(set(ids)) == 2 and shown == [], (sent, ids, shown))
+    went = app.focus_session_id("")
+    center.mark_read(ids[0])
+    yield 300
+    check("...whose click opens no tab, and which goes when its row is read",
+          went is False and withdrawn == ids[:1] and win.tab_view.get_n_pages() == pages, (went, withdrawn))
+    win.is_active = lambda: True
 
 
 SCRIPT = script()
