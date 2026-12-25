@@ -185,10 +185,17 @@ def test_only_the_service_says_that_a_session_is_starting(event, starting) -> No
 
 
 def test_what_ends_the_wait_after_a_restart_is_no_word_on_the_old_agent() -> None:
-    for event in (YES, STARTING, {"reason": "failed"}, {"ready": False, "reason": "unavailable"}):
-        assert reachstatus.restart_told(event), event
-    for event in (NO, {}, {"ready": False}, {"commands": 1}):
-        assert not reachstatus.restart_told(event), event
+    failed = {"ready": False, "reason": "failed"}
+    for before in (failed, NO):
+        stood = reachstatus.standing(before)
+        for event in (YES, STARTING, {"ready": False, "reason": "unavailable"}):
+            assert reachstatus.restart_told(event, stood), event
+        for event in (NO, {}, {"ready": False}, {"commands": 1}):
+            assert not reachstatus.restart_told(event, stood), event
+    # The same again, some other field of it moved, is still the old launch.
+    assert not reachstatus.restart_told({**failed, "commands": 1}, reachstatus.standing(failed))
+    assert reachstatus.restart_told(failed, reachstatus.standing(NO))
+    assert reachstatus.restart_told(failed, reachstatus.standing(None))
 
 
 def test_the_wait_after_a_restart_outlasts_the_service_s() -> None:

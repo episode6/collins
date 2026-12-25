@@ -466,7 +466,8 @@ The footer's **Client access** chip decides nothing.
   from what it asked. The one thing it adds: from the service's yes to *Restart to
   enable* the button is hidden (`ReachChip._restarting`) until an event says how
   that goes (`reachstatus.restart_told`: `ready`, or any reason but `off`, which
-  is the old agent seen to have left). A restart the CLI never left for is given
+  is the old agent seen to have left, and but the one that stood at the click,
+  which any other field that moves sends again). A restart the CLI never left for is given
   up by the service after 12 s with no event at all, so the button is back by the
   chip's own clock, `reachstatus.RESTART_WAIT_S`, which has to outlast that. In
   another tab or client the button can show for the moment of that `off`; a click

@@ -104,6 +104,7 @@ class ReachChip(Gtk.MenuButton):
         # The service has taken a restart from here and has not said since how
         # it goes: the timer that ends the wait for that, else 0.
         self._restarting = 0
+        self._clicked_on: tuple[object, object] = (None, None)  # how it stood at the click
         self._rows: list | None = None
         self._ticker = 0
         self.add_css_class("flat")
@@ -171,7 +172,7 @@ class ReachChip(Gtk.MenuButton):
     def on_reach_event(self, event: dict) -> None:
         """A `reach` event for this tab's pty: who serves it now."""
         self._event = event
-        if reachstatus.restart_told(event):
+        if reachstatus.restart_told(event, self._clicked_on):
             self._restart_over()
         self.sync()
 
@@ -356,6 +357,7 @@ class ReachChip(Gtk.MenuButton):
         pty, link = self._pty(), apilink.current()
         if pty is None or link is None or not apilink.has(protocol.CAP_REACH):
             return
+        self._clicked_on = reachstatus.standing(self._event)
         link.send(
             {"t": "reach.restart", "pty": pty, "ready": True},
             lambda _reply: self._on_restarting(pty),

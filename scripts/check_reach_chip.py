@@ -896,9 +896,11 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     link.send, reachstatus.RESTART_WAIT_S = yes_alone, 60.0
     again_chip._restart.emit("clicked")
     hidden = [net_box(again_chip)[3]]
+    again_chip.on_reach_event({**failed, "commands": 1})
+    hidden.append(net_box(again_chip)[3])
     again_chip.on_reach_event({**failed, "reason": "off"})
     hidden.append(net_box(again_chip)[3])
-    check("the old agent's leaving brings no button back", hidden == [False, False], hidden)
+    check("no word on the old agent brings the button back", hidden == [False] * 3, hidden)
     again_chip.on_reach_event({**failed, "reason": "starting"})
     check("…starting says so", net_box(again_chip) == starting, net_box(again_chip))
     again_chip.on_reach_event(failed)

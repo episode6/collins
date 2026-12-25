@@ -159,10 +159,18 @@ def left_ptys(
 # -- one session's network -----------------------------------------------------
 
 
-def restart_told(event: Mapping) -> bool:
-    """Whether a `reach` event says how a restart asked for here goes on.
-    `off` does not: that is the old agent, seen to have left."""
-    return event.get("ready") is True or event.get("reason") not in (None, "off")
+def standing(event: Mapping | None) -> tuple[object, object]:
+    """How a `reach` event says that its session stands: `ready`, `reason`."""
+    return (event or {}).get("ready"), (event or {}).get("reason")
+
+
+def restart_told(event: Mapping, before: tuple[object, object]) -> bool:
+    """Whether a `reach` event says how a restart asked for here goes on;
+    *before* is the `standing` at the click. The same again does not, whatever
+    else of it moved, and `off` does not: that is the old agent, seen to have
+    left."""
+    ready, reason = standing(event)
+    return (ready is True or reason not in (None, "off")) and (ready, reason) != before
 
 
 def starting(event: Mapping | None) -> bool:
