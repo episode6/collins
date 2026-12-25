@@ -55,7 +55,7 @@ each way as counts).
 | --- | --- |
 | hello's caps | `reach` always; `reach-exec` while `reach_exec` is on **and** the kernel can pin a caller |
 | `service.status`'s `reach` | the probe's verdict, or why the socket is not served (`ServiceCore.reach_status`). It speaks of the network alone: never read from it whether commands are served |
-| the `reach` event | `ready` with the forwarder there; else `reason` `off`, `unavailable` or `failed` |
+| the `reach` event | `ready` with the forwarder there; else `reason` `off`, `starting`, `unavailable` or `failed` |
 | `reach.restart` | restarts, either way; the chip's *Restart to enable* asks for `ready: true` |
 | Preferences' *Networks* (`reach_routes`) | read for each offer of a network, and while a session is lent one, at once on an edit and every 15 s. *Detect* fills the row and writes nothing: only the row's apply does, since a kept list is fixed and an empty one follows the device |
 | `reach_net` (`AppState.set_reach_net`) | this device's record of the sessions it lends its network to, `reachnet`'s alone |
@@ -252,8 +252,20 @@ the pty's shell
   a connection gets through (the window allows it, the device answers it), nor
   stand against another program of the same user from outside the session. `ReadyWatch` gives a
   launch 10 s from when its CLI is seen up (or its forwarder lost), then says
-  `failed` once; until then the reason is `off`. A restarted service gets the
-  forwarder back within 2 s: it reconnects, `_reach_adopted` reads the row.
+  `failed` once.
+- **`starting` is a launch with the launcher in its line and no forwarder yet**,
+  a restart's too (`reach_launch_settled`), and a forwarder lost while the CLI
+  runs (`_reach_forwarder`). It ends in `ready`, in `failed` by the watch, in
+  `off` as the CLI leaves, or with the pty. Ask `_reach_owed`, never
+  `reach_asked`: one attached to an agent of the daemon was asked and reads
+  `off`. A reason is set while a forwarder is there to hide it, before one goes
+  and after one came, or clients hear a word in between. A line that was never
+  typed (`_held_off`), or whose CLI no poll saw, reads `starting` for as long as
+  its shell lives.
+- **A restarted service** gets the forwarder back within 2 s: it reconnects,
+  `_reach_adopted` reads the row. Until then the session reads `off`, not
+  `starting`, so a tab that is back first offers a restart for that moment; one
+  whose forwarder stays away reads `failed` 10 s after `start_reach`.
 - **`proctree` knows the wrapper** (`argv_is_agent` reads the command after
   `--`), so busy, close and the shim's ancestry hold; the namespace's processes
   are ordinary descendants of the pty's shell.
@@ -440,21 +452,20 @@ The footer's **Client access** chip decides nothing.
   passed by the box, by what it left on (`reachnet`), and by a tick held for
   Send. `tests/test_reachstatus.py` lists every call.
 - **The Network box** is `reachstatus.network_box` and nothing the chip adds. In
-  a session `ready: true` ranks first (it routes, whatever the service says of
-  others), then `service.status`'s word (the reason, no button), then
+  a session `ready: true` and the reason `starting` rank first (it routes, or is
+  about to, whatever the service says of others), then `service.status`'s word (the reason, no button), then
   `ready: false` (*Restart to enable*), then this device's networks. All of
   that is about switching it **on**: a ticked box is always sensitive, or it
   would show access nobody could take back here. The restart lends nothing; the
   box is ticked by hand once it can be.
-- **A session on its way reads like one launched plainly** (`ready: false`,
-  reason `off`) from the spawn, and through a `reach.restart`, until its
-  forwarder registers. The window knows what it asked, so the tab, after a spawn
-  that said `reach: true` or resumed a session `reach_session` has down as able,
-  and the chip, after a restart that was not refused, call `expect_ready`: for
-  `reachstatus.READY_WAIT_S` the box says the session is still starting and
-  offers no restart. `ready: true`, `failed` and `unavailable` are read at once,
-  and an attach to a running session never calls it. A plain new session under
-  `reach_new_sessions` doesn't either: its box offers the restart meanwhile.
+- **A session on its way is the service's to tell** (`reachstatus.starting`):
+  no restart offered, a ticked box movable, the same in the tab that launched it,
+  in one that attaches meanwhile and in another window. The window keeps no wait
+  and guesses nothing from what it asked. The one thing it adds: between the
+  service's yes to *Restart to enable* and its next event of the session the
+  button is hidden (`ReachChip._restarting`), since the last event is still the
+  old launch's. A restart the CLI never left for is followed by no event, so the
+  button is back only with the next one, or in the next tab.
 - **The networks it names** are `state`'s `routes` with the network on, and
   `networks()` before that and until the first offer is out (`offered_at`). It
   has them read (`read_networks`) as the popover opens and as a new-chat screen
@@ -581,7 +592,12 @@ The footer's **Client access** chip decides nothing.
   after any change to the launcher, the forwarder or the join. A check that
   needs one verdict or the other sets `COLLINS_PASTA` to a path that does not
   exist, or the stub `reach_probe`. A session reads `ready` with no namespace
-  through `debug_reach_forwarder`, which does not outlive the service.
+  through `debug_reach_forwarder`, which does not outlive the service. Taking it
+  away is a forwarder's loss like any other: `starting`, then `failed` after
+  `READY_GRACE_S` where the session was launched able to route, `off` where it was
+  not. `check_reach_chip.py`'s `grace` moves that bound on the service, long to
+  hold a session at `starting` on a slow machine, short to see how it ends; it is
+  read as the wait begins.
 - **A check whose window reconnects becomes local again**, and then has no chip
   and sends no offers: the reconnect proves itself. Replace `link.prove_local`
   (`check_reach_chip.py`), or call `e2e_service.drop_local` again after it
