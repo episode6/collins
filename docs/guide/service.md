@@ -141,8 +141,8 @@ A tab is a view over a session's terminal on the service.
   `ui-state.json`), and reopens the one in front at the next launch, and
   after a reconnect that finds the window empty: a session the service
   still runs is attached, one that ended meanwhile (a restart, a crash of
-  the service) is resumed with `claude --resume`. A session with no ID yet,
-  or a fork, is found again by its terminal for as long as that runs. A tab
+  the service) is resumed with `claude --resume`. A session with no ID yet
+  is found again by its terminal for as long as that runs. A tab
   whose session ended and that stands on a question about unsaved changes
   does not keep the one in front from coming back. The others are running
   rows for as long as they run.

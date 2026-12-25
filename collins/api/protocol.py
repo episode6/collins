@@ -1166,7 +1166,8 @@ _SESSION_FIELDS = {
     # activity, keyed by the session's handle (the placeholder row's)
     "busy": _BOOL,
     "finished": _BOOL,
-    # a sandboxed fork's resolver found the forked conversation's id
+    # a sandboxed fork's resolver found the forked conversation's id (with a
+    # CLI that takes no id for a fork; else it is the fork's own `session`)
     "forked": _ID,
 }
 
@@ -1373,7 +1374,8 @@ _TABLE: tuple[MessageType, ...] = (
                 # setting for a new session, what it recorded for a resume).
                 "reach": _BOOL,
                 # The rest of what an agent's `Session` is built from
-                # (PR-1.12a, §3.19): the session forked, a --continue of
+                # (PR-1.12a, §3.19): the session forked (its own from the
+                # start, with a CLI that takes an id for it), a --continue of
                 # the newest conversation in `cwd` (`continue_recent`: the
                 # service assembles every command itself from its own
                 # claude, PR-3.0 item 1; no client sends a command), the

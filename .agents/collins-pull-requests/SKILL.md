@@ -163,7 +163,10 @@ transcript never names are deleted. All three parts exist twice:
 | save, only when it moved | `_remember_prs`, `_saved_pr_records` | `_save_prs`, `_written_prs` (None while a tab has it) |
 
 - Both save what the footer shows: the newest `MAX_PR_CHIPS` (20).
-- A fork and a session with no id are skipped everywhere.
+- A session with no id is skipped everywhere, and so is one with `fork` on (a
+  fork that wears its origin's id, with a CLI that has no `--session-id`). Any
+  other fork keeps a list of its own from its bind, which starts with the
+  `pr-link` records copied from its origin's transcript.
 - A read lands the list with the restored PRs merged in
   (`Session._apply_update` reads it back off `tracked_prs`), or a restore that
   came during the read would be undone by its save, and the PRs announced as

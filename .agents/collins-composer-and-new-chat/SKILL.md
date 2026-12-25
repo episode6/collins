@@ -157,8 +157,9 @@ by whichever of the two restores runs second). The saved copy outlives the open
 window that dies loses only the edits made since (a deletion too: the adopted
 text comes back). Two clients can so hold one draft: when the saved copy goes by
 the other's hand, `draft_spent_elsewhere` empties a composer still holding it
-word for word. A tab with no id, or a fork,
-has nowhere to file a draft, so a switch leaves it open
+word for word. A tab with no id (a fork before its
+first prompt included, and for its whole life with a CLI that has no
+`--session-id`) has nowhere to file a draft, so a switch leaves it open
 (`TerminalTab.unsent_text`). The key
 grammar (`enter_action`: Enter sends unless `composer_enter_sends` is off,
 Shift+Enter is always a newline because it is the terminal's literal-newline

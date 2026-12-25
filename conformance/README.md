@@ -114,7 +114,8 @@ the idle repaints after it; `unread` on the row and `store.flags` clearing it;
 the transcript's model, effort and permission mode; the id bound within 10 s of
 the first record, and of two new sessions in one directory never to one file nor
 to an older one (whether each has the file its own CLI wrote is a note: the page
-does not require it); a second attach's snapshot holding the series' word; a
+does not require it), and of a fork, once it is prompted, its own and never that
+of the session it was forked from; a second attach's snapshot holding the series' word; a
 `switch` reflected within a turn; the two roads a fall of `busy` takes (a quiet
 under a second ends nothing; the agent's clear ends the turn while its output
 goes on, and a rise after that fall is no failure); `busy` down within 10 s of

@@ -143,6 +143,32 @@ class TranscriptPathTests(unittest.TestCase):
         f.args = fake.parse_args(["--mcp-config", "/run/mcp.json"])
         self.assertNotEqual(f._open_transcript().session_id, wanted)
 
+    def test_a_fork_is_a_file_of_its_own_from_its_first_prompt(self):
+        origin, wanted = "0f0e8d1c-1111-4222-8333-123456789abc", "1f0e8d1c-1111-4222-8333-123456789abc"
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(
+            fake, "transcript_dir", lambda cwd: os.path.join(home, fake.encode_dir(cwd))
+        ):
+            first = fake.Transcript("/home/me/src/app", origin)
+            first.user("hello", "default")
+            with open(first.path, encoding="utf-8") as handle:
+                before = handle.read()
+            f = fake.Fake.__new__(fake.Fake)
+            f.cwd = "/home/me/src/app"
+            for given in (["--session-id", wanted], []):
+                f.args = fake.parse_args(["--resume", origin, "--fork-session", *given])
+                fork = f._open_transcript()
+                self.assertEqual(fork.session_id == wanted, bool(given))
+                self.assertNotEqual(fork.session_id, origin)
+                self.assertFalse(os.path.exists(fork.path))
+                fork.user("and on", "default")
+                fork.user("and on", "default")
+                with open(fork.path, encoding="utf-8") as handle:
+                    said = handle.read()
+                self.assertTrue(said.startswith(before))
+                self.assertEqual(len(said.splitlines()), len(before.splitlines()) + 2)
+            with open(first.path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), before)
+
     def test_a_clear_begins_a_file_that_names_the_sessions_cleared(self):
         launched = "0f0e8d1c-1111-4222-8333-123456789abc"
         with tempfile.TemporaryDirectory() as home, mock.patch.object(

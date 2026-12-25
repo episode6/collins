@@ -168,7 +168,7 @@ def transcript_dir(cwd: str) -> str:
 class Transcript:
     """One session's JSONL file, written as the appendix describes."""
 
-    def __init__(self, cwd: str, session_id: str, path: str | None = None) -> None:
+    def __init__(self, cwd: str, session_id: str, path: str | None = None, forked_from: str = "") -> None:
         self.cwd = cwd
         self.session_id = session_id
         self.directory = transcript_dir(cwd)
@@ -176,6 +176,7 @@ class Transcript:
         self.last_uuid: str | None = None
         self.started = os.path.exists(self.path)
         self.cleared_from: list[str] = []  # the sessions `/clear` left, the latest first
+        self.forked_from = forked_from  # the file a fork begins as a copy of
 
     def _append(self, record: dict) -> None:
         os.makedirs(self.directory, exist_ok=True)
@@ -229,6 +230,10 @@ class Transcript:
         return common
 
     def user(self, text: str, permission_mode: str | None = None, meta: bool = False) -> None:
+        if not self.started and self.forked_from:
+            with open(self.forked_from, "rb") as src, open(self.path, "wb") as dst:
+                dst.write(src.read())
+            self.started = True
         if not self.started:
             self.metadata(permission_mode or DEFAULT_PERMISSION)
             self.started = True
@@ -562,10 +567,7 @@ class Fake:
             source = os.path.join(directory, args["resume"] + ".jsonl")
             if args.get("fork") and os.path.exists(source):
                 new_id = args.get("session_id") or str(uuid.uuid4())
-                target = os.path.join(directory, new_id + ".jsonl")
-                with open(source, "rb") as src, open(target, "wb") as dst:
-                    dst.write(src.read())
-                return Transcript(self.cwd, new_id)
+                return Transcript(self.cwd, new_id, forked_from=source)
             return Transcript(self.cwd, args["resume"])
         if args.get("continue"):
             directory = transcript_dir(self.cwd)

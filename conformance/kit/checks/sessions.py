@@ -756,6 +756,59 @@ def check_two_new_sessions(run: Run, notes: list[str]) -> None:
         client.close()
 
 
+def check_fork(run: Run, notes: list[str]) -> None:
+    """A fork of a session that runs: no id of its own before its first prompt,
+    then that of the transcript its CLI wrote, never the one it was forked
+    from, which stays bound to its own. The fake takes `--session-id` at a
+    fork; a server that does not use it may go on naming the other."""
+    client = run.client("conformance-fork")
+    client.subscribe()
+    client.send_event("theme", term=TERM)
+    sessions: list[Session] = []
+
+    def prompted(s: Session, text: str) -> str:
+        if not client.wait_until(
+            lambda: s.facts().get("takes_prompt") is True, run.options.spawn_budget + 10
+        ):
+            raise CheckFailed("the fake's box never came up")
+        start_out = client.output_len(s.pty)
+        reply = s.prompt(text)
+        if not reply.ok:
+            raise CheckFailed(f"prompt: {reply.describe()}")
+        if not client.wait_until(lambda: reported_transcript(s, start_out), 5.0):
+            raise CheckFailed("the fake never reported the transcript it wrote")
+        return reported_transcript(s, start_out)
+
+    try:
+        origin = spawn_session(run, client, notes)
+        sessions.append(origin)
+        first = prompted(origin, "the session to fork")
+        if not client.wait_until(lambda: origin.facts().get("session") == first, 10.0):
+            raise CheckFailed(f"not bound to {first} within 10 s: {origin.facts().get('session')}")
+        fork = spawn_session(run, client, notes, session=first, fork=True)
+        sessions.append(fork)
+        if fork.pty == origin.pty:
+            raise CheckFailed("the fork was given the pty of the session it was forked from")
+        before = fork.facts().get("session")
+        if before is not None and before != first:
+            raise CheckFailed(f"a fork nothing was sent to names a session, {before}")
+        wrote = prompted(fork, "the fork")
+        bound = client.wait_until(lambda: fork.facts().get("session") == wrote, 10.0)
+        said = fork.facts().get("session")
+        if not bound and (before is None or said != first):
+            raise CheckFailed(f"the fork wrote {wrote}, and 10 s later its session is {said}")
+        if not bound:
+            notes.append("the server names the session it was forked from, as it may when it cannot tell")
+        elif before is not None:
+            raise CheckFailed("the fork named the session it was forked from until it was bound")
+        if origin.facts().get("session") != first:
+            raise CheckFailed(f"the session forked is now {origin.facts().get('session')}, not {first}")
+    finally:
+        for s in sessions:
+            client.call("close", pty=s.pty, mode="kill")
+        client.close()
+
+
 def check_shell_alone(run: Run, notes: list[str]) -> None:
     """The shell the agent left behind, made to draw the box's own mark and
     no-break space, is not the agent: `takes_prompt` is false by the
@@ -970,5 +1023,6 @@ def run_sessions(run: Run) -> None:
     r.run("the agent leaving mid-turn ends busy within 10 s", check_die, run)
     r.run("a shell left behind, drawing the box's mark, is not the agent", check_shell_alone, run)
     r.run("two new sessions in one directory: two files, neither an older one", check_two_new_sessions, run)
+    r.run("a fork is a session of its own once it is prompted", check_fork, run)
     r.run("close {background} hands the session off", check_background_handoff, run)
     r.run("the recorded Claude Code streams (--replay)", check_replay, run)

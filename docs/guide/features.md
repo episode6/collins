@@ -243,18 +243,18 @@ Enter opens, Esc closes.
   toast says why, once: its **editor has unsaved changes**; a **command is
   running in its terminal panel**; or it **has text you have not sent**: a comment or a reply on a pull request's page,
   a note on a diff, or a prompt in the composer of a session with no ID
-  yet or of a fork. Nothing is asked. The tab goes the next time you switch
+  yet. Nothing is asked. The tab goes the next time you switch
   away after that is done. A new session whose first prompt has not reached
   the agent yet stays as well, until it has, and then goes by itself.
 - **A prompt that was never sent is not lost with its tab.** When a tab
-  closes on text in the composer of a session with no ID yet or of a fork,
+  closes on text in the composer of a session with no ID yet,
   because you closed or detached it, quit Collins, or its agent never
   started, the text becomes a **Draft** row in the sidebar, and a toast says
   so. When the service restarts before a new session's first prompt was
   typed, the prompt is back in that tab's composer.
 - **What a switch does not keep**: a half-typed line at a terminal panel's
   shell prompt, a job left in the background of one (`cmd &`), a title
-  given to a session with no ID yet or to a fork, and the mention of an
+  given to a session with no ID yet, and the mention of an
   image that is still uploading.
 - A **tab bar** under the header, for the tabs that stayed, is there for
   anyone who wants it — the header's pages button toggles it, off by
@@ -437,7 +437,13 @@ Enter opens, Esc closes.
 ![A stacked pull request's page, its stack rail down the left edge](/img/pr-stack-rail.png)
 
 - **Rename** a session, **copy its ID**, or **fork** it (`--fork-session`)
-  from the right-click menu. **Shift+Enter** inserts a newline in the
+  from the right-click menu. A fork starts with the conversation so far and
+  is a session of its own from its first prompt on: its own ID and row, and
+  archiving, trashing or restarting it does nothing to the one you forked, nor
+  the other way round. Until that prompt it has no ID yet, as any new session,
+  and shows as a *New session* row when you switch away. (With a Claude Code that has no
+  `--session-id`, Collins doesn't learn an unsandboxed fork's ID while it runs.)
+  **Shift+Enter** inserts a newline in the
   agent's prompt, and **in-terminal search** (`Ctrl+Shift+G`) covers the
   scrollback.
 - **Easy copy & paste** (on by default): plain `Ctrl+C` **copies whenever
@@ -1651,7 +1657,7 @@ flipped the switch is refused if it calls it anyway.
   changed, the chip offers **Restart
   to apply**: the session exits cleanly and
   resumes in the same tab, in the same home, with the new plan. (A session with nothing to
-  resume yet, a fork, and a session running inside another session's box
+  resume yet, a fork whose ID Collins doesn't know, and a session running inside another session's box
   can't restart themselves; the chip says so instead.) Under the lists,
   **Session tools: 7 of 15 on** unfolds into a check per session tool:
   what *this* session may ask Collins to do. A check you change is this
@@ -1749,7 +1755,12 @@ flipped the switch is refused if it calls it anyway.
     - While the agent is being stopped Collins starts nothing in its worktree,
       and no new session with a worktree of its own in that repository, since
       the CLI may hand it that very one: try again in a moment. A `claude` you
-      type in another terminal is not held off.
+      type in another terminal is not held off. The other way round, an agent is
+      not stopped while a session you just started with a worktree in that
+      repository is still on its way into it.
+    - When Collins can't tell whether the agent stopped, it may still be about to:
+      the worktree stays held off until the CLI's list has the agent as over, two
+      minutes at most, and the agent isn't asked to stop a second time meanwhile.
     - Where Collins can't stop it, or can't tell whether it stopped, it says
       so and offers *Archive Only*, which does nothing about the agent. A trash or
       a delete is never done under a running agent.
@@ -1758,10 +1769,10 @@ flipped the switch is refused if it calls it anyway.
       was stopped, and otherwise you are told which were and which weren't.
     - Background agents started outside Collins in a project's directory, which
       Collins has no session for, are left running when the project is archived.
-  - What it can't stop yet: a **fork** whose ID Collins doesn't know, and a
-    session after **`/clear`**, when you archive the new row they write to;
-    stop those from their tab, or with the stop button of the row that shows
-    them running.
+  - What it can't stop yet: a session after **`/clear`**, when you archive the
+    new row it writes to, and, with a Claude Code that has no `--session-id`, a
+    **fork**; stop those from their tab, or with the stop button of the row that
+    shows them running.
   - Sessions that an earlier version archived while they ran are left
     running. Collins tells you about them once, in a notification that lists
     them and offers *Stop Them*.

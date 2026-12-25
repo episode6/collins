@@ -167,8 +167,8 @@ the `/bg` and attach guards read, `tab.sandbox_plan_path` what the
 footer's `sandboxchip.SandboxChip` and a sandboxed `PanelTerminal` read,
 and `tab.sandbox_box` what the window records against the session id on
 `session-resolved` / `fork-resolved`;
-a sandboxed fork tab runs the resolver in `_fork_resolve` mode and reports
-the forked id on `fork-resolved`. No box possible → an unsandboxed launch
+with a CLI that has no `--session-id` a sandboxed fork tab runs the resolver in
+`_fork_resolve` mode and reports the forked id on `fork-resolved`. No box possible → an unsandboxed launch
 that says so, with a bypass mode dropped. A `"toast"` signal carries a
 tab's short message to the window's toast overlay. See
 `collins-sandboxed-sessions`.
@@ -225,8 +225,20 @@ place, and no other, however many appear beside it (`_minted_transcript`:
   runs. `_fresh_command` is the one place that mints it, for `_launch_command`
   and for the retype after a refused worktree (`_type_without_worktree`), and
   **every command built gets a new one**: the CLI refuses an id that has a
-  transcript. A resume, a fork, `--continue` and an attach type none and leave
-  it None.
+  transcript. A resume, `--continue` and an attach type none and leave it None.
+- **A fork is a new session whose command forks.** For a `spawn {session: O, fork:
+  true}` with a CLI that takes the flag, `ServiceCore._spawn_agent` builds the
+  session with no id, `fork` off and `fork_of=O`; `_fresh_command` types `claude
+  --resume O --fork-session --session-id F`, and everything else on this page is a
+  fresh session's (the row's `minted`, the bind, the restart). **Only the launch
+  reads `fork_of`** (`_launch_command`, `_fresh_command`). It never falls back to O:
+  a command that cannot be built types nothing and starts no search. Until the bind
+  the transcript is O's, read only, so the footer has its model and the hold asks
+  about its worktree. The box, the grants' copy and the reach choice are read off
+  the *request* and recorded under F at the bind. The tab asks with `fork` on; the
+  first snapshot turns it off in the mirror, and `_on_session_resolved` takes
+  "(fork)" off the title. `fork` on for a session's life, `_fork_resolve` and
+  `fork-resolved` are for a CLI without the flag.
 - It is no fact of the session. `session_id`, the `session` event and the rows
   stay without an id until the file exists, so "has no id yet" still means "no
   transcript". `SessionHost.minted` tells the host, on a first launch before
@@ -269,8 +281,8 @@ Measured on 2.1.357: the flag on a fresh launch, with `-w` and with
 2.1.358: the same naming inside the sandbox's box, and what `/clear` and
 `/resume` do.
 
-**Without an id of Collins' (a CLI without the flag, `--continue`, a
-sandboxed fork, an adopted session whose row has none) the folder decides**, by
+**Without an id of Collins' (a CLI without the flag, its sandboxed forks
+included, `--continue`, an adopted session whose row has none) the folder decides**, by
 the rules from here to the end of this section. The search is for a **new**
 transcript in the launch cwd, baselining the
 ones that already exist (a `--continue` tab instead adopts the newest). It
@@ -414,7 +426,7 @@ pauses, on a slow machine after the user has gone to the sidebar's search.
   outlives the tab (`collins-client-reach`). The last is a PR page's comment or reply
   (`PrViewPage.unsent`), an open note that differs from the saved one
   (`DiffView.unsaved_note`) and a composer's text while there is no id to
-  file it under (none yet, or a fork). Every read is of a live widget and
+  file it under (`TerminalTab.fork` on, or none yet). Every read is of a live widget and
   through `quitrules.has_text`, so an emptied or blank box pins nothing. **A
   new page or widget that holds typed text joins `unsent_text`** or saves its
   draft. A kept tab goes at the next switch after its reason is gone.
@@ -448,7 +460,7 @@ pauses, on a slow machine after the user has gone to the sidebar's search.
   once the id resolves it is that session's draft. It can be stale (typed by
   the old service, unheard), but no test for that is safe, the id least of all.
 - **With no minted id the resolver can still bind another session's
-  transcript** (a CLI without `--session-id`, `--continue`, a sandboxed fork, a
+  transcript** (a CLI without `--session-id`, `--continue`, a
   session adopted with none in its row; open for those that were sent something;
   one that was sent nothing claims none). `Session._resolve_transcript` takes the newest unclaimed one of the
   *folder*, so of two such sessions with no id there the first to poll gets it,
@@ -674,7 +686,7 @@ page alive with no `Gio.Application.hold()`.
 `open_tab_entries()` — a tab with a live pty whose CLI is up or still
 coming up (`quitrules.records_as_open`: not a shell left after its CLI,
 not an unstarted New Thread, not a page mid-close), as its
-session id or `pty:<id>` for an unresolved one or a fork — through
+session id or `pty:<id>` for an unresolved one, a fork's included — through
 `AppState.set_open_tabs` into the per-service block of `ui-state.json`,
 with the selected tab as `last_active_session` in the same write (by the same
 `_tab_entry`, so it can be `pty:<id>` too), on

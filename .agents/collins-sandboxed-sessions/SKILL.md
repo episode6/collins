@@ -470,9 +470,12 @@ holds; `_release_sandbox_plan` unlinks the plan and releases the lease
 the box of a launch that never produced a transcript, its grants with
 it). `tab.sandboxed`
 is the
-launch record (as launched, not as the settings now say). A sandboxed
-*fork* tab keeps its origin's id but runs the resolver in `_fork_resolve`
-mode: the forked conversation's id lands on `fork-resolved` and the window
+launch record (as launched, not as the settings now say). A sandboxed *fork*
+is a new session whose command forks (`collins-terminal-tab`): its box, minted
+at its spawn, is recorded against its own id at the bind like any new session's,
+and its origin's is never touched. Only with a CLI that has no `--session-id`
+does its tab keep the origin's id and run the resolver in `_fork_resolve`
+mode: there the forked conversation's id lands on `fork-resolved` and the window
 records it with the fork tab's own box, so the fork's row resumes boxed
 too, in its own home. A resume or fork opened with no box of its own is
 minted one on the service at its spawn (`ServiceCore._box_for_launch`: a
@@ -502,7 +505,7 @@ sandboxed* check), `sandbox_bypass_permissions`, `sandbox_share_gh`,
 `sandbox_share_ssh`, `sandbox_settings_editable`; the sticky
 `sandboxed_sessions` map, session id → box id or `""` (written when a
 sandboxed launch resolves its id,
-or a sandboxed fork reports its new one, carried by `forward_session`,
+or a sandboxed fork reports its new one, with a CLI that has no `--session-id`, carried by `forward_session`,
 read by `open_session` for a resume; `set_sandboxed(id, True, box=None)`
 keeps the box, a string replaces it; saved as an object with sorted keys,
 and loaded from an object or from the list an older build wrote — shape
@@ -715,8 +718,9 @@ back — `_launch_command(self.cwd, self.session_id)` typed again: a fresh
 plan from the state now, the old one released, the same shell, tab and
 row. Gives up with a message at `RESTART_GIVE_UP_TICKS`. `can_restart_
 sandboxed` also refuses three tabs that would get something other than a
-restart: a fork (the tab holds its origin's id, and a resume would fork it
-a second time), a tab whose id the resolver hasn't bound yet (a
+restart: a fork with `fork` on (with a CLI that has no `--session-id` the tab
+holds its origin's id, and a resume would fork it a second time; any other can be
+restarted once it is bound), a tab whose id the resolver hasn't bound yet (a
 `new_command` would *replace* the conversation, not restart it), and one
 running a plan adopted from another session (`sandbox_plan_adopted`: a
 sibling's box was built for its parent's workspace, and a rebuild here
@@ -1128,7 +1132,8 @@ not through a handler: seven tools listed, the others refused with
 nothing opened, an argument claiming otherwise a schema error, a switch
 in the chip reaching one box, the global switch winning, a default
 moving the boxes without a switch of their own, the sibling denied what
-its parent was, the fork copying its origin's, and a session of a
+its parent was, the fork copying its origin's (and, on a second stub that takes
+`--session-id`, recorded against its own id: `forked_by_id`), and a session of a
 project pinned unsandboxed offered all fifteen. The rules themselves
 are in `tests/test_mcptools.py`, the state in `tests/test_state.py`, the
 host in `tests/test_sandboxplan.py`. Any

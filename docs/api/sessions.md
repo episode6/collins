@@ -105,6 +105,14 @@ service does it. The paragraph after it, on the two jobs that stop a background
 agent, was added the same day by the author of those jobs, with them open; no
 Claude Code was run for it, and what its stop does to a worktree is not
 observed, only allowed for.
+The sentences on forks (the third paragraph and the third required property of
+`session`, the one on the flag at a fork under what a reading contends with,
+the appendix's row for it and the clause after its table) and those on a stop
+that ended unsure or is refused for a session entering its worktree were added
+the same day by the author of those changes to the service, who had its core,
+its session module and its background agents open. What the CLI does with the
+flag at a fork is from the six turns of 2.1.357 above; no Claude Code was run
+for these.
 -->
 
 # Session facts
@@ -566,6 +574,11 @@ session at a transcript (the first bind of a fresh spawn, or a new file
 in place of the old) and a client drops what it derived from any earlier
 one. A move is not a reset: the path changes and the derived facts stand.
 
+A **fork**, a `spawn` of a `session` with `fork: true`, starts with that
+session's conversation and is a new session all the same: it has its own
+transcript and its own id once its first prompt is submitted, and what is done
+to one of the two (an archive, a trash, a rename) is not done to the other.
+
 **Required.**
 
 - the id is the file-name stem of the transcript and nothing else; the
@@ -582,6 +595,14 @@ one. A move is not a reset: the path changes and the derived facts stand.
   holds, nor, for a new session, to one that existed before the spawn (a
   directory often holds older sessions); a `continue_recent` spawn binds
   the directory's latest existing transcript, which is its purpose.
+- a fork is bound as a fresh spawn is, to a transcript of its own and never to
+  that of the session it was forked from. Until then its `session` is `null`;
+  its `transcript_path` may name the file it was forked from, whose
+  conversation it shows. A server that cannot tell which transcript is the
+  fork's (one with a CLI that takes no id for a fork, see below) may name the
+  session it was forked from in `session` for as long as the fork runs. The pty
+  table's row then names no session, and an archive of that session does not
+  end the fork.
 - once bound, the `item` for that id appears in the list (a Level 1
   server scans the transcript directory, or at least the one it just
   bound), and the pty table's row names the session.
@@ -601,8 +622,8 @@ Such a server knows the file from the spawn on and binds that one alone, however
 many others appear beside it, so for that session it needs neither exclusion of
 the required properties, and nothing below about whose a file is. The id is
 still no fact of the session until the file exists: a client is told it at the
-bind, as ever. The flag names a new session only, so an older CLI without it
-and a `--continue` are read as follows.
+bind, as ever. A fork takes the flag as well, and is then read as any new
+session is. An older CLI without it and a `--continue` are read as follows.
 
 A session launched so can leave its id before it has a file: a `/clear` typed
 ahead of any prompt starts a new one, and the file named at the launch never
@@ -747,8 +768,9 @@ with `store.favorite`.
   in the background, on no pty of the server's, is not ended by any of these:
   an archive leaves it running, and a trash or a delete of a session the server
   knows to run as one keeps its file and says so. It knows by its last reading of
-  the CLI's list: before a first one, or while the list cannot be read, the file
-  can go.
+  the CLI's list: before a first one it knows of no agent, and while the list
+  cannot be read, of none that was started since; the file of such a session can
+  go.
 - stopping such an agent is a job of its own (Level 3: the `background` and
   `jobs` families), and a client starts it **only after the person at it has
   said yes to that very agent**: the CLI may delete the worktree the agent
@@ -772,7 +794,15 @@ with `store.favorite`.
   still runs. A server never stops one for any other reason or request. From
   that last look until the stop is over a `spawn` in the worktree is `refused`,
   since the directory may go, and so is one that asks for a `worktree` in the same
-  repository, since the CLI may hand it that one.
+  repository, since the CLI may hand it that one. A stop that ended `unsure` may
+  still be under way in the CLI, so both stay refused until the CLI's list has
+  the agent as over, and for a bounded time at most (Collins: 2 minutes);
+  meanwhile another `agent.stop` of that session is `refused` too, with
+  `unsure: true` again. It is also `refused`, with `entering: true` in its
+  `args`, while a session the server started with a `worktree` in that repository
+  is in none yet: the CLI may be about to hand it the agent's. That passes in a
+  moment, nothing was asked of the agent, and a client offers to try again
+  rather than to go on without the stop.
 - the optional fields (`project`, `cli_title`, `provider`, `state`,
   `syncing`) read as absent when a server never sends them.
 
@@ -1023,8 +1053,9 @@ serving client, below).
     exits the session's CLI and resumes the same session in the same pty,
     able to route when `ready` is true and plainly when it is false, and
     the server remembers the choice for the session's later resumes. It is
-    refused `refused` when the session cannot be restarted (it is a fork,
-    a restart is already under way, it has no id yet, or, in Collins, it is
+    refused `refused` when the session cannot be restarted (it has no id
+    yet, or is a fork whose own id the server does not know, a restart is
+    already under way, or, in Collins, it is
     a sandboxed session in the sandbox of the one that started it or is
     attached to a background agent), and when
     `ready: true` is asked of a server whose `service.status` field `reach`
@@ -1466,6 +1497,7 @@ The forms a server uses, all documented by the CLI's own help:
 | resume a session | `claude --resume <id>` |
 | a new session under an id of the server's choosing | `claude --session-id <uuid>` |
 | resume as a new session (a fork) | `claude --resume <id> --fork-session` |
+| the same under an id of the server's choosing | `claude --resume <id> --fork-session --session-id <uuid>` |
 | pick up the directory's latest session | `claude --continue` |
 | a new session in a fresh worktree | `claude -w` or `claude --worktree <name>` |
 | choose the session's model, effort level and permission mode | `--model <model>`, `--effort <level>`, `--permission-mode <mode>` |
@@ -1475,7 +1507,8 @@ The forms a server uses, all documented by the CLI's own help:
 
 With `--session-id` the transcript is `<uuid>.jsonl`, in the directory any
 new session's is and, as ever, only once a prompt was submitted. It goes with
-`-w` too, and with `--resume <id> --fork-session`, where it names the fork.
+`-w` too, and with `--resume <id> --fork-session`, where it names the fork: the
+file of that name appears beside the original's, which is left as it was.
 It is refused, with an error and nothing written, beside `--continue` or
 `--resume` alone, and for an id that has a transcript already, whether or not its
 session still runs. (All of this confirmed on 2.1.357, the naming also on
