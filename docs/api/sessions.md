@@ -117,6 +117,12 @@ The reason `starting` (in the client reach section, under the `reach` event and
 under launching a session that can route) was added on 2026-12-25 by the author
 of that change to the service, who had its core and its relay open; it says what
 a client is told and what follows, and none of how the service knows.
+The section "Session environment" and the sentence that points to it from the
+page's opening were added on 2026-12-25 from the wire section of that feature's
+design, used as a source of facts only, by the author of the service's side of
+it, who had its module, the service's core and its session module open. It says
+what a client may send, what a program finds in its environment and when; what is
+Collins' own choice is in its one informative paragraph.
 -->
 
 # Session facts
@@ -135,9 +141,10 @@ reading Collins' code. The
 [appendix](#appendix-claude-code-as-observed) collects the facts about
 Claude Code itself that such a reading rides on.
 
-One section stands apart from the facts: [Client reach](#client-reach) is
+Two sections stand apart from the facts. [Client reach](#client-reach) is
 the contract of the `reach` family, by which a client lends a session its
-network or its machine.
+network or its machine, and [Session environment](#session-environment) that
+of the `env` family, the variables a session starts with.
 
 The companion page, [the terminal contract](./terminal), says what a server does to
 a pty's byte stream; this one says what it reads off the session. The split
@@ -1148,6 +1155,83 @@ could not be reached, when the command was refused, and when the client
 ended it before it was done. It serves the terminals that belong to a
 session, and refuses in one that belongs to nobody;
 [the `handle` paragraph](#cwd-handle-pty) says which is which.
+
+## Session environment
+
+With the `env` family a person says which environment variables a session and
+its terminals start with. This section is normative. The
+[message reference](./messages#session-environment) gives the two messages'
+fields and bounds.
+
+**The lists.** There are three, each a list of lines: the setting
+`session_env`, for every session; the setting `reach_session_env`, for a
+session [launched able to route](#client-reach) to a client's network; and
+the session's own, which `env.get` reads and `env.set` replaces.
+
+**A line** is `NAME=value`. The name is letters, digits and `_`, no digit
+first, at most 256 characters; white space before it is ignored. The value is
+everything after the first `=`, as it is written, at most 4096 characters, with
+no control character but a tab. No shell reads it: quotes, `$` and `~` stand for
+themselves. An empty line says nothing and need not be kept. A line whose first
+visible character is `#` is a comment, kept with the rest and never a variable.
+When two lines of a list set one name the later one counts, and a server MAY
+drop the earlier. A list sets at most 64 variables, in at most 256 lines and 64
+KiB.
+
+**Two tokens** in a value are replaced as a program starts, wherever they stand
+and any number of times: `{port}` by the session's port and `{session}` by its
+id, which is empty while the server does not know it. No other text in braces
+means anything, and what a token brings in is not read again.
+
+**The port** is a TCP port that nothing on the server's loopback interface
+listened on when it was picked, and no other live session's. A server MUST give
+a session one port, the same in its agent and in each of its terminals, for as
+long as the agent's pty lives, its own restarts included, and SHOULD pick it
+only once a variable asks for it. It is a number and not a reservation. When
+none can be had, a variable that asks for it is left out. `env.get`'s `port` is
+the port, 0 while the session has none.
+
+**The order.** `session_env` first, `reach_session_env` over it when the session
+is able to route, the session's own over both. Over all of them go the variables
+the [terminal contract](./terminal#the-spawn-environment-normative) has the
+server set.
+
+**Protected names.** No line sets `HOME`, `USER`, `LOGNAME`, `SHELL`,
+`XDG_RUNTIME_DIR`, or a name the server needs for itself, which in Collins is
+every name that starts with `COLLINS_` and `NOTIFY_SOCKET`, `INVOCATION_ID` and
+`JOURNAL_STREAM`. `PATH` is not protected. A server that puts a directory of its
+own on it, such as the one with
+[the program that runs a command on a client](#client-reach), MUST keep that
+directory in front of what a line says.
+
+**When it is read.** As the agent's pty is spawned, for the agent, and as each
+of the session's terminals is spawned, for that terminal; never again. A change
+therefore reaches the next terminal at once, and nothing that already runs. The
+agent takes it with its next pty: a CLI that is exited and resumed in the pty it
+has (`reach.restart`, `sandbox.restart`) keeps the environment of that pty. In
+the same way a terminal goes by whether the session is able to route when the
+terminal starts, and the agent by whether it was to be when its pty was spawned.
+A shell that belongs to no session gets none of these variables.
+
+**What is refused, and what is dropped.** `env.set` keeps the lines it can and
+answers with them in `lines`, and with those it did not keep in `dropped`, in
+the order they were sent, a long one cut short. An empty list forgets the session's own variables. Both
+requests answer `gone` for a session the server does not know. A `state.set` of
+either setting is all or nothing: one line that would be dropped, or that a
+later one replaces, and the write is refused with the setting as it was. A value
+may be a secret: a server MUST NOT put one in a refusal, an event other than the
+state's own, or a log.
+
+**Whose they are.** The session's own lines are kept by its id and go with its
+other records when the session is deleted. A fork is another session and starts
+with none of its own.
+
+**How Collins does it** (informative). A session's own lines follow it to the id
+a background hand-over gives it. A sandboxed session has the variables as any
+other does, but for the few its sandbox takes away or sets itself (`HOME`, and an
+ssh or gpg agent's socket among them). An agent that the CLI's own daemon runs in
+the background was started by that daemon, and has the daemon's environment, not
+these.
 
 ## A checklist for a server
 

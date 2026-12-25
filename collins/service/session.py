@@ -827,6 +827,10 @@ class Session:
         # the last launch asked, and this machine can't.
         self.reach_asked = False
         self.reach_refused = False
+        # The free port its variables call `{port}` (sessionenv; the core's
+        # `_session_env` picks it), 0 until one of them asks. The agent
+        # pty's row keeps it, so it is the session's for as long as the pty.
+        self.env_port = 0
 
         # The graceful close in flight (see begin_close): whether one is,
         # its poll's tick count, whether it is a /bg handoff, what forces
@@ -2946,6 +2950,12 @@ class Session:
         if config:
             self.options = replace(self.options or SessionOptions(), reach=True, reach_config=config)
         self.host.reach_settled()
+
+    @property
+    def launch_settled(self) -> bool:
+        """Whether the options say how the CLI is launched. Not in a shell
+        that waits for its worktree to be put back: its line is made then."""
+        return self._recreating is None
 
     def reach_config_failed(self) -> None:
         """The config this launch was settled on could not be written, for a

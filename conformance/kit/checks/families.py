@@ -21,7 +21,9 @@ that is only subscribed, nobody once it has detached, or for
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
 `store.forward` answered, and the two jobs about an agent where none
 runs. `shells`: a shell pty, `clear`, `panel.key`.
-`composer`: the cut and the draft's restore on the fake's box. `web`:
+`composer`: the cut and the draft's restore on the fake's box. `env`: a
+session's variables round trip, the lines that are dropped, a setting with
+a bad line, and what two terminals of the session find. `web`:
 `web.status`'s shape, and that its parts agree, and `web.pair`. `internal`
 and `debug` are Collins' own and are not checked.
 """
@@ -620,6 +622,119 @@ def check_composer(run: Run, client: apiclient.Client, notes: list[str]) -> None
         client.call("close", pty=s.pty, mode="kill")
 
 
+ENV_LINES = [
+    "KIT_PLAIN=two  words $HOME {other}",
+    "",
+    "# a comment",
+    "KIT_AGAIN=first",
+    "KIT_AGAIN={session}",
+    "KIT_PORT={port}",
+    "PATH=/kit/bin:/usr/bin:/bin",
+]
+ENV_DROPPED = [
+    "no equals sign", "1KIT=x", "KIT-DASH=x", "KIT_CONTROL=a\x1bb", "KIT_LONG=" + "x" * 4097,
+    "HOME=/kit", "USER=kit", "LOGNAME=kit", "SHELL=/kit", "XDG_RUNTIME_DIR=/kit",
+]  # fmt: skip
+
+
+def shell_environment(run: Run, client: apiclient.Client, handle: str) -> tuple[int, dict[str, str]]:
+    """A new terminal of the session *handle* names, and its variables: the
+    terminal's shell writes them to a file of the kit's."""
+    reply = client.call("spawn", kind="shell", cwd=run.cwd, cols=COLS, rows=ROWS, handle=handle)
+    if not reply.ok:
+        raise CheckFailed(f"spawn {{kind: shell}} with the session's handle: {reply.describe()}")
+    pty = reply["pty"]
+    attach = client.attach(pty, COLS, ROWS)
+    if not attach.ok:
+        raise CheckFailed(f"attach: {attach.describe()}")
+    if not client.wait_quiet(pty, 0.5, 15.0):
+        raise CheckFailed("the shell did not draw its prompt and go quiet within 15 s")
+    path = os.path.join(run.options.scratch, f"env-{pty}")
+    # The variables the shell was started with, whatever its own start-up
+    # files made of them since.
+    client.send_input(
+        pty, f"/bin/cat /proc/$$/environ > '{path}'; echo kit-env-$((40+2))-done\r".encode()
+    )
+    if client.wait_output(pty, b"kit-env-42-done", 10.0) < 0:
+        raise CheckFailed("the shell did not run what was typed")
+    with open(path, "rb") as fh:
+        data = fh.read().decode("utf-8", "replace")
+    os.unlink(path)
+    return pty, dict(item.split("=", 1) for item in data.split("\0") if "=" in item)
+
+
+def check_env(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """The lines (sessions.md, Session environment): read, replaced, dropped
+    and forgotten; a setting all or nothing; and with `shells`, what the
+    session's terminals find."""
+    run.need("env")
+    for name, fields in (("env.get", {}), ("env.set", {"lines": ["KIT_SECRET=kit-secret"]})):
+        reply = client.call(name, session="kit-no-such-session", **fields)
+        if reply.ok or reply.error != "gone":
+            raise CheckFailed(f"{name} of a session that does not exist: {reply.describe()}, expected `gone`")
+    s = spawn_session(run, client, notes)
+    ptys: list[int] = []
+    try:
+        if not client.wait_until(lambda: s.facts().get("takes_prompt") is True, run.options.spawn_budget):
+            raise CheckFailed("the fake's box never came up")
+        s.prompt("a turn for the variables")
+        if not client.wait_until(lambda: isinstance(s.facts().get("session"), str), 12.0):
+            raise CheckFailed("the session was not bound")
+        s.id = s.facts()["session"]
+        reply = client.call("env.get", session=s.id)
+        if not reply.ok or reply["lines"] != [] or reply["port"] != 0:
+            raise CheckFailed(f"env.get of a session with no variables: {reply.describe()}")
+        reply = client.call("env.set", session=s.id, lines=[*ENV_LINES, *ENV_DROPPED])
+        if not reply.ok:
+            raise CheckFailed(f"env.set: {reply.describe()}")
+        said = reply["dropped"]
+        if len(said) != len(ENV_DROPPED) or not all(
+            whole.startswith(line) and (line == whole or len(whole) > 4096)
+            for line, whole in zip(said, ENV_DROPPED, strict=True)
+        ):
+            raise CheckFailed(f"env.set dropped {said!r}, expected {ENV_DROPPED!r} (a long one cut short)")
+        kept = [line for line in reply["lines"] if line and line != "KIT_AGAIN=first"]
+        if kept != [line for line in ENV_LINES if line and line != "KIT_AGAIN=first"]:
+            raise CheckFailed(f"env.set kept {reply['lines']!r} of {ENV_LINES!r}")
+        read = client.call("env.get", session=s.id)
+        if not read.ok or read["lines"] != reply["lines"]:
+            raise CheckFailed(f"env.get does not say what env.set kept: {read.describe()}")
+        if not os.path.exists("/proc/self/environ"):
+            notes.append("what a terminal finds is read off /proc, which this machine has not")
+        elif run.claims("shells"):
+            found = []
+            for _ in range(2):
+                pty, env = shell_environment(run, client, s.handle)
+                ptys.append(pty)
+                found.append(env)
+            port = client.call("env.get", session=s.id).get("port")
+            if not isinstance(port, int) or not 0 < port < 65536:
+                raise CheckFailed(f"env.get's port once a variable asked for one: {port!r}")
+            expected = {"KIT_PLAIN": "two  words $HOME {other}", "KIT_AGAIN": s.id, "KIT_PORT": str(port)}
+            for env in found:
+                got = {name: env.get(name) for name in expected}
+                if got != expected:
+                    raise CheckFailed(f"a terminal of the session has {got!r}, expected {expected!r}")
+                if "kit" in (env.get("HOME") or "").split("/") or not env.get("PATH", "").endswith(
+                    "/kit/bin:/usr/bin:/bin"
+                ):
+                    raise CheckFailed(f"a terminal's PATH is {env.get('PATH')!r}")
+        else:
+            notes.append("what a terminal finds needs `shells`, which the server does not list")
+        for value in (["KIT_A=1", "HOME=/kit-secret"], ["KIT_A=1", "KIT_A=2"]):
+            reply = client.call("state.set", key="settings", entry="session_env", value=value)
+            if reply.ok or reply.error == "unknown":
+                raise CheckFailed(f"state.set of session_env to {value!r}: {reply.describe()}")
+            if "kit-secret" in f"{reply.msgid} {reply.args}":
+                raise CheckFailed("the refusal of a setting repeats a value")
+        reply = client.call("env.set", session=s.id, lines=[])
+        if not reply.ok or reply["lines"] != [] or client.call("env.get", session=s.id)["lines"] != []:
+            raise CheckFailed(f"env.set of an empty list: {reply.describe()}")
+    finally:
+        for pty in (*ptys, s.pty):
+            client.call("close", pty=pty, mode="kill")
+
+
 def check_web(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     """The reference, under Family `web`: what `web.status` answers, and how
     its fields hang together. The settings are left as they are: switching the
@@ -745,6 +860,7 @@ def run_families(run: Run) -> None:
         ("background", "agent.check and agent.stop of a session no agent runs", check_agent_jobs),
         ("shells", "a shell pty, clear, panel.key", check_shells),
         ("composer", "cut, draft.restore, send on the fake's box", check_composer),
+        ("env", "env.get, env.set, and what a session's terminals find", check_env),
         ("web", "web.status, and that its parts agree", check_web),
         ("web", "web.pair, refused with nothing listening", check_web_pair),
         ("web", "web.revoke and web.renew-cert, refused", check_web_changes),

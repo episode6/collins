@@ -78,6 +78,7 @@ _SINCE_FAMILIES = frozenset(
         protocol.CAP_COMPOSER,
         protocol.CAP_INTERNAL,
         protocol.CAP_REACH,
+        protocol.CAP_ENV,
         protocol.CAP_REACH_EXEC,
         protocol.CAP_WEB,
     }

@@ -54,7 +54,16 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import autodelete, mcptools, newchat, notifycenter, panelhistory, panellayout, uistate
+from . import (
+    autodelete,
+    mcptools,
+    newchat,
+    notifycenter,
+    panelhistory,
+    panellayout,
+    sessionenv,
+    uistate,
+)
 from .claudemodels import NO_MODEL
 from .uistate import SERVICE_SCOPED_SETTINGS
 
@@ -215,6 +224,15 @@ DEFAULT_SETTINGS = {
     # reaches a client at its next hello (one whose hello did not list
     # `reach-exec` is asked for no command).
     "reach_exec": True,
+    # Variables every session and its terminals start with, `NAME=value` a
+    # line (sessionenv: the grammar, the names that are protected, `{port}`
+    # and `{session}`). A session's own lines (AppState.session_env) go over
+    # them. Read by ServiceCore._session_env at each spawn of an agent's pty
+    # and of a session's terminal, so what already runs keeps what it has.
+    "session_env": [],
+    # The same for a session launched able to route to a client's network
+    # (client reach), over the ones above. Read in the same place.
+    "reach_session_env": [],
     # The networks this device lends a session whose network is on (client
     # reach), as CIDR strings. Empty: detected, the private networks this
     # device is on by Ethernet or Wi-Fi (reachroutes.detect_routes). Read by
@@ -545,6 +563,8 @@ SERVICE_SETTINGS: frozenset[str] = frozenset({
     "sandbox_settings_editable",
     "reach_new_sessions",
     "reach_exec",
+    "session_env",
+    "reach_session_env",
     "web_enabled",
     "web_bind",
     "web_port",
@@ -643,11 +663,18 @@ DEVICE_SETTINGS: frozenset[str] = frozenset({
 # The service settings that take one of a few words: anything else is refused
 # from a client (`state.set`) and read as the default from the file.
 SETTING_CHOICES: dict[str, tuple[str, ...]] = {"archive_running_session": ("ask", "exit")}
+# The service settings that are lists of variables (sessionenv): one with a
+# line that is none is refused whole from a client, and loses that line when it
+# is read from the file.
+ENV_SETTINGS: tuple[str, ...] = ("session_env", "reach_session_env")
 
 
 def setting_allowed(key: str, value: object) -> bool:
-    """Whether *value* is one of the words service setting *key* takes; True
-    for a setting that is no choice."""
+    """Whether *value* is one service setting *key* takes, where its type does
+    not say: one of a choice's words, a list of variables that all parse. True
+    for any other setting."""
+    if key in ENV_SETTINGS:
+        return isinstance(value, list) and sessionenv.clean(value) == (value, [])
     return key not in SETTING_CHOICES or value in SETTING_CHOICES[key]
 
 
@@ -911,6 +938,19 @@ def _clean_inflight_copies(raw: object) -> list[dict]:
     ]
 
 
+def _clean_session_envs(raw: object) -> dict[str, list[str]]:
+    """Session id -> its own variables' lines (sessionenv), each list cleaned;
+    a session left with none has no entry."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for key, lines in raw.items():
+        kept = sessionenv.clean(lines)[0]
+        if isinstance(key, str) and key and kept:
+            out[key] = kept
+    return out
+
+
 def _clean_service_id(raw: object) -> str:
     return raw if uistate._is_id(raw) else ""
 
@@ -966,6 +1006,8 @@ SHARED_KEYS: dict[str, SharedKey] = {
         # (client reach): the service's own, set when such a session binds
         # its id and by `reach.restart`.
         SharedKey("reach_sessions", MAP, _map_of(lambda v: isinstance(v, bool)), writable=False),
+        # The variables of one session (sessionenv), written by env.set.
+        SharedKey("session_envs", MAP, _clean_session_envs, writable=False),
         SharedKey("project_order", LIST, _clean_set),
         SharedKey("virtual_projects", MAP, _map_of(_is_str)),
         # No longer written: the sidebar's fold state is this device's per
@@ -1104,6 +1146,11 @@ class AppState:
         # reach_new_sessions setting stands: that is for new sessions. A
         # forward carries it.
         self.reach_sessions: dict[str, bool] = {}
+        # session id -> the variables it and its terminals start with, over
+        # the session_env and reach_session_env settings: `NAME=value` lines
+        # as typed, comments with them (sessionenv). Absent = none of its
+        # own. A forward carries it.
+        self.session_envs: dict[str, list[str]] = {}
         # box id -> the directories that box's session may also reach,
         # read-write, beyond its workspace. A grant is one session's: it is
         # keyed by the session's box (the one identity a session has before
@@ -1311,6 +1358,7 @@ class AppState:
         }
         self.sandboxed_sessions = _sandboxed_sessions(data.get("sandboxed_sessions"))
         self.reach_sessions = SHARED_KEYS["reach_sessions"].clean(data.get("reach_sessions"))
+        self.session_envs = _clean_session_envs(data.get("session_envs"))
         self.sandbox_grants = _sandbox_grants(data.get("sandbox_grants"))
         self.sandbox_tools = _sandbox_tools(data.get("sandbox_tools"))
         self.sandbox_project_grants = _sandbox_project_grants(
@@ -1400,6 +1448,9 @@ class AppState:
         service_settings = {k: v for k, v in settings.items() if k not in DEVICE_SETTINGS}
         # A word a choice no longer takes becomes its default: a stored "leave
         # it running" never agreed to a stop with no question.
+        for key in ENV_SETTINGS:
+            if key in service_settings:
+                service_settings[key] = sessionenv.clean(service_settings[key])[0]
         unread = [k for k, v in service_settings.items() if not setting_allowed(k, v)]
         for key in unread:
             service_settings[key] = DEFAULT_SETTINGS[key]
@@ -1510,6 +1561,7 @@ class AppState:
             "sandbox_project_grants": self.sandbox_project_grants,  # likewise
             "sandbox_tools": self.sandbox_tools,
             "reach_sessions": dict(sorted(self.reach_sessions.items())),
+            "session_envs": dict(sorted(self.session_envs.items())),
             "project_order": self.project_order,  # order is the payload — never sort
             "virtual_projects": self.virtual_projects,
             "expanded_groups": sorted(self.expanded_groups),
@@ -1580,7 +1632,7 @@ class AppState:
         if key.form == SET:
             return sorted(value)
         if key.form == MAP:
-            if name in ("sandboxed_sessions", "reach_sessions"):
+            if name in ("sandboxed_sessions", "reach_sessions", "session_envs"):
                 return dict(sorted(value.items()))
             return dict(value)
         if key.form == LIST:
@@ -1621,7 +1673,7 @@ class AppState:
         to the default). False, changing nothing, when the value is not one
         the key takes (its cleaner drops it), or for `settings` when the
         setting is a device one, one the catalogue does not name, of a type
-        other than its default's (`_setting_type_ok`), or a word the setting
+        other than its default's (`_setting_type_ok`), or a value the setting
         does not take (`setting_allowed`)."""
         key = SHARED_KEYS[name]
         if key.form != MAP or not isinstance(entry, str) or not entry:
@@ -1877,6 +1929,31 @@ class AppState:
             self.reach_sessions[session_id] = bool(ready)
         self.save()
 
+    # -- a session's own variables -----------------------------------------------
+
+    def session_env(self, session_id: str) -> list[str]:
+        """The lines of *session_id*'s own variables (a copy). Follows the
+        forward chain, so a /bg fork answers as its origin did."""
+        if not session_id:
+            return []
+        lines = self.session_envs.get(session_id)
+        if lines is None:
+            lines = self.session_envs.get(self.resolve_forward(session_id))
+        return list(lines or ())
+
+    def set_session_env(self, session_id: str, lines: list[str]) -> tuple[list[str], list[str]]:
+        """Keep *lines* as *session_id*'s own variables (none forgets it).
+        What was kept, and the lines that were dropped. One write, none when
+        nothing changes."""
+        kept, dropped = sessionenv.clean(lines)
+        if session_id and kept != self.session_envs.get(session_id, []):
+            if kept:
+                self.session_envs[session_id] = kept
+            else:
+                del self.session_envs[session_id]
+            self.save()
+        return kept, dropped
+
     def sandbox_boxes(self) -> set[str]:
         """Every box a session of the map names: what must not be removed.
         Read from the sweep's thread too, so off a snapshot."""
@@ -2079,6 +2156,8 @@ class AppState:
             self.sandboxed_sessions[new_id] = self.sandboxed_sessions[old_id]
         if old_id in self.reach_sessions and new_id not in self.reach_sessions:
             self.reach_sessions[new_id] = self.reach_sessions[old_id]
+        if old_id in self.session_envs and new_id not in self.session_envs:
+            self.session_envs[new_id] = list(self.session_envs[old_id])
         if old_id in self.panel_layouts and new_id not in self.panel_layouts:
             # Deep copy: a layout entry nests its whole strip tree, and the
             # two sessions' layouts must diverge independently from here.

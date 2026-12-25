@@ -94,8 +94,9 @@ may show that the two differ and must not behave differently because of it.
 {"re": 1, "ok": true, "protocol": 1, "min_protocol": 1,
  "version": "0.2.0", "service_id": "a1b2…", "host": "laptop",
  "implementation": "collins-service",
- "caps": ["background", "composer", "files", "git", "internal", "jobs", "local",
-          "prs", "reach", "reach-exec", "sandbox", "shells", "tools", "usage", "web"],
+ "caps": ["background", "composer", "env", "files", "git", "internal", "jobs",
+          "local", "prs", "reach", "reach-exec", "sandbox", "shells", "tools",
+          "usage", "web"],
  "local_proof": {"path": "/run/user/1000/collins/com.episode6.Collins/local-proof", "length": 32}}
 ```
 
@@ -144,7 +145,8 @@ the model catalog and project icons), `background` (background agents),
 `shells` (panel shells), `composer` (reading and editing the CLI's input box),
 `internal` (what the Collins service keeps for its own window and tests),
 `reach` (a session reaching a client's network, or running a command on a
-client's machine, over streams), `web` (pages the server offers a phone's
+client's machine, over streams), `env` (the variables a session and its
+terminals start with), `web` (pages the server offers a phone's
 browser), `reach-exec` (this server may ask a client
 to run a command: without it a `reach` server opens connections only) and
 `debug` (the service was started with its debug API on and serves `debug.*`,
@@ -377,7 +379,8 @@ The sequence the Collins window follows, which any client can:
    generation), token use (`usage.get`, `models.get`), the session tools a
    running agent calls that need a screen (`tool` events and `tool-reply`),
    the sandbox (`sandbox.*`), git (`git.*`, with `git.run` taking one of the
-   [git builders](./messages#git-builders)), files (`fs.*`) and
+   [git builders](./messages#git-builders)), files (`fs.*`), a session's
+   [variables](./sessions#session-environment) (`env.*`) and
    [client reach](./sessions#client-reach) (`reach.*`, for a client that lends
    a session its network or its machine). `web.status` says how the pages a
    server offers a phone's browser are doing: whether they are served, at which
@@ -764,7 +767,7 @@ Levels 0 to 2 are the `core` family and build on each other, and Levels 1 and 2
 together are the *sessions* profile to aim for first. Everything else is a
 family behind a `caps` name, optional at any level: `git`, `files`, `prs`,
 `sandbox`, `tools`, `jobs`, `usage`, `background`, `shells`, `composer`, `reach`,
-`web` and `internal`, and `debug`, Collins' own test probe, which no other server serves.
+`env`, `web` and `internal`, and `debug`, Collins' own test probe, which no other server serves.
 A family may also cover part of a core message, such as `spawn`'s
 `kind: "shell"` or `close`'s `background` mode; Conformance lists those parts.
 A `spawn` field whose value asks for nothing is accepted and ignored by every
@@ -817,6 +820,7 @@ connected, empty sidebar with no dialog. Without a family:
 | `shells` | No terminal panel, and Ctrl+J does nothing. |
 | `composer` | Typing goes to the agent. The composer sends through `prompt`, into an empty box only, as the model and effort menus do with `/model` and `/effort`. A closed draft is kept and never typed back. |
 | `reach` | No client reach switches in Preferences, and no offer is ever sent. A session's connections all start from the server's own machine. |
+| `env` | No Environment item on a session, and no environment rows in Preferences. |
 | `web` | No web interface settings in Preferences. |
 | `internal` | No *Restart service* or CLI path row. The editor follows `agent_cwd` itself, a close is timed by the window and ends in `kill`, and a protocol mismatch offers only Quit. |
 
@@ -838,7 +842,8 @@ active client, and the environment an agent starts in.
 and what every server must guarantee of each fact, is the
 [session facts](./sessions) page, with an appendix of the Claude Code
 behaviour the reading rides on. Its [Client reach](./sessions#client-reach)
-section is the whole contract of the `reach` family, for both ends.
+section is the whole contract of the `reach` family, for both ends, and its
+[Session environment](./sessions#session-environment) section that of `env`.
 
 **The conformance kit.** A server is tested against these pages with the
 conformance kit, `conformance/` in the Collins repository

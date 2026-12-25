@@ -462,6 +462,7 @@ CAP_REACH = "reach"
 # Names no family, as `local` does not: a server that lists it may open `exec`
 # streams, and one that does not opens only `tcp` ones.
 CAP_REACH_EXEC = "reach-exec"
+CAP_ENV = "env"  # env.*: the variables a session and its terminals start with
 CAP_WEB = "web"  # web.*: the server's pages for a phone's browser
 CAPABILITIES = frozenset(
     {
@@ -480,6 +481,7 @@ CAPABILITIES = frozenset(
         CAP_INTERNAL,
         CAP_REACH,
         CAP_REACH_EXEC,
+        CAP_ENV,
         CAP_WEB,
     }
 )
@@ -704,6 +706,13 @@ LINE_MAX = 2**31 - 1
 PID_MAX = 2**31 - 1
 COUNT_MAX = 2**31 - 1
 SIZE_MAX = 2**53 - 1
+# A session's own variables: the most lines a list holds, and the longest line a
+# request carries, past what a variable may be, so that a server can say which
+# line it dropped where a tighter bound would refuse them all.
+ENV_LINES_MAX = 256
+ENV_LINE_MAX = 8192
+# A dropped line is said back no longer than this.
+ENV_DROPPED_MAX = 256
 JSON_MAX_DEPTH = 32  # a free JSON value's nesting
 JSON_MAX_NODES = 100_000  # a free JSON value's values, all depths together
 
@@ -3062,6 +3071,36 @@ _TABLE: tuple[MessageType, ...] = (
             reply={"path": _req(_PATH)},
         ),
     ),
+    # -- session environment
+    MessageType(
+        "env.get",
+        "A session's own variables, and the port that is `{port}` in them.",
+        family=CAP_ENV, level=3,
+        request=_request(
+            {"session": _req(_ID)},
+            reply={
+                "lines": _req(Field(K_LIST, high=ENV_LINES_MAX, item=_s(ENV_LINE_MAX))),
+                # 0 while the session has been given none.
+                "port": _req(_i(0, 65535)),
+            },
+        ),
+    ),
+    MessageType(
+        "env.set",
+        "Replace a session's own variables. New terminals start with them, and the agent at its next start.",
+        family=CAP_ENV, level=3,
+        request=_request(
+            {
+                "session": _req(_ID),
+                "lines": _req(Field(K_LIST, high=ENV_LINES_MAX, item=_s(ENV_LINE_MAX))),
+            },
+            reply={
+                "lines": _req(Field(K_LIST, high=ENV_LINES_MAX, item=_s(ENV_LINE_MAX))),
+                # The lines that were not kept, a long one cut short.
+                "dropped": _req(Field(K_LIST, high=ENV_LINES_MAX, item=_s(ENV_DROPPED_MAX))),
+            },
+        ),
+    ),
     # -- client reach
     MessageType(
         # An offer is per client and per agent pty, for any live one: the
@@ -3468,6 +3507,9 @@ STATE_KEYS: Mapping[str, StateKey] = {
     "reach_sessions": StateKey(
         "map", False, "Session id to whether it launches able to route to a client's network.",
     ),
+    "session_envs": StateKey(
+        "map", False, "Session id to the lines of its own variables. Use `env.set`.",
+    ),
     "project_order": StateKey(
         "list", True, "The projects in sidebar order. `store.move-project` is the way to change it.",
     ),
@@ -3527,7 +3569,7 @@ class ServiceSetting:
     """One entry of the `settings` key: the JSON type its value must have,
     and what it does."""
 
-    kind: str  # "boolean", "integer" or "string"
+    kind: str  # "boolean", "integer", "string" or "list" (of strings)
     summary: str
 
 
@@ -3559,6 +3601,10 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
         "boolean", "Start new sessions able to route to a client's network.",
     ),
     "reach_exec": ServiceSetting("boolean", "Let a client offer its machine to a session for commands."),
+    "session_env": ServiceSetting("list", "Variables every session starts with."),
+    "reach_session_env": ServiceSetting(
+        "list", "Variables a session able to route to a client's network starts with.",
+    ),
     "web_enabled": ServiceSetting("boolean", "Serve the web interface."),
     "web_bind": ServiceSetting(
         "string", "The one address it listens on: an IPv4 or IPv6 address of a private network.",
@@ -3603,6 +3649,7 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
 # requests for its own surfaces or its own timing; the rest of a session works
 # without them, and tests/test_api_reference.py pins the ones it never sends.
 _REACH_OPTIONAL = "Only for a client that offers its network or its machine."
+_ENV_OPTIONAL = "Only for a client that shows or edits a session's variables."
 OPTIONAL_TYPES: Mapping[str, str] = {
     "composer": "Asks a client with a composer for something. Without one, ignore it.",
     "shells": "About shells beside a session. A client that opens none can ignore it.",
@@ -3639,6 +3686,8 @@ OPTIONAL_TYPES: Mapping[str, str] = {
     "reach.result": _REACH_OPTIONAL,
     "reach.credit": _REACH_OPTIONAL,
     "reach.close": _REACH_OPTIONAL,
+    "env.get": _ENV_OPTIONAL,
+    "env.set": _ENV_OPTIONAL,
     "web.status": "Only for a client that shows or changes the web interface's settings.",
     "web.pair": "Only for a client that shows or changes the web interface's settings.",
     "web.revoke": "Only for a client that shows or changes the web interface's settings.",
@@ -3912,6 +3961,13 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
         ),
         state_keys=("reach_sessions",),
         status_fields=("reach",),
+    ),
+    CAP_ENV: Conformance(
+        "Session environment",
+        "The variables a session and its terminals start with. The rules are in "
+        "[Session environment](./sessions#session-environment).",
+        ("The settings `session_env` and `reach_session_env`.",),
+        state_keys=("session_envs",),
     ),
     CAP_WEB: Conformance(
         "The web interface",

@@ -166,7 +166,7 @@ def test_a_sandboxed_agents_environment_never_gets_the_found_agent(tmp_path):
     # run_in_terminal's own shell in a box (no client attached) too.
     import inspect
 
-    assert "self._spawn_env(sandboxed=sandboxed)" in inspect.getsource(ServiceCore._spawn_tool_shell)
+    assert "self._spawn_env(sandboxed=sandboxed," in inspect.getsource(ServiceCore._spawn_tool_shell)
     # No resolver (a check's or a test's core): the environment as it is.
     bare = ServiceCore(state_dir=tmp_path / "pty2", environment=lambda: {"SSH_AUTH_SOCK": "/x"})
     assert bare._spawn_env()["SSH_AUTH_SOCK"] == "/x"

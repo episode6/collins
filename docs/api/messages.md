@@ -69,7 +69,7 @@ This document and the module it is generated from are licensed
 ## Enumerations
 
 - `CAPABILITIES`: The names a service may list in its hello reply's `caps`.  
-  `background`, `composer`, `debug`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `sandbox`, `shells`, `tools`, `usage`, `web`
+  `background`, `composer`, `debug`, `env`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `sandbox`, `shells`, `tools`, `usage`, `web`
 - `ERRORS`: The error codes a refusal carries; a receiver accepts any code-shaped string.  
   `direction`, `failed`, `gone`, `invalid`, `protocol`, `refused`, `sequence`, `stale`, `unknown`
 - `CHANNELS`: A connection's `channel` in its hello.  
@@ -311,6 +311,18 @@ A session reaching a network of one of its clients, or running a command on that
 - `spawn`: the field `reach`. A server that cannot launch the session that way launches it plainly and says so in the `reach` event.
 - The `reach` channel: a hello with `channel: "reach"`, which carries `reach.open`, `reach.result`, `reach.credit`, `reach.close` and the `0x05` frames, and nothing else.
 - `reach-exec` in `caps`: this server may open `exec` streams. It names no family; a server that leaves it out opens only `tcp` ones.
+
+### Family `env`: Session environment
+
+The variables a session and its terminals start with. The rules are in [Session environment](./sessions#session-environment).
+
+**Message types:** `env.get`, `env.set`
+
+**State keys:** `session_envs`
+
+**Also:**
+
+- The settings `session_env` and `reach_session_env`.
 
 ### Family `web`: The web interface
 
@@ -3584,6 +3596,55 @@ Family: `files` · Level 3
 | --- | --- | --- |
 | `path` | absolute path, at most 4,096 characters, no NUL | required |
 
+## Session environment
+
+### `env.get`
+
+A session's own variables, and the port that is `{port}` in them.
+
+Family: `env` · Level 3
+
+*Optional for another client.* Only for a client that shows or edits a session's variables.
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `session` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | required |
+
+**Reply fields (on `ok: true`)**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `lines` | list of at most 256 items of: string, at most 8,192 characters | required |
+| `port` | integer, 0–65,535 | required |
+
+### `env.set`
+
+Replace a session's own variables. New terminals start with them, and the agent at its next start.
+
+Family: `env` · Level 3
+
+*Optional for another client.* Only for a client that shows or edits a session's variables.
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `session` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | required |
+| `lines` | list of at most 256 items of: string, at most 8,192 characters | required |
+
+**Reply fields (on `ok: true`)**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `lines` | list of at most 256 items of: string, at most 8,192 characters | required |
+| `dropped` | list of at most 256 items of: string, at most 256 characters | required |
+
 ## Client reach
 
 ### `reach.offer`
@@ -3972,6 +4033,7 @@ What `state.get` and `state.set` may name. A `map` is a JSON object whose entrie
 | `sandbox_project_grants` | map | yes | Project to the grants its new sessions start with. |
 | `sandbox_tools` | map | yes | Box id to the session tools it is offered. Use `sandbox.tools`. |
 | `reach_sessions` | map | no | Session id to whether it launches able to route to a client's network. |
+| `session_envs` | map | no | Session id to the lines of its own variables. Use `env.set`. |
 | `project_order` | list | yes | The projects in sidebar order. `store.move-project` is the way to change it. |
 | `virtual_projects` | map | yes | Project name to its folder, for one kept with no sessions. |
 | `expanded_groups` | set | no | Sidebar groups once open. No longer written; a device keeps its own. |
@@ -4012,6 +4074,8 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `sandbox_settings_editable` | boolean | Let sandboxed sessions write the CLI's settings. |
 | `reach_new_sessions` | boolean | Start new sessions able to route to a client's network. |
 | `reach_exec` | boolean | Let a client offer its machine to a session for commands. |
+| `session_env` | list | Variables every session starts with. |
+| `reach_session_env` | list | Variables a session able to route to a client's network starts with. |
 | `web_enabled` | boolean | Serve the web interface. |
 | `web_bind` | string | The one address it listens on: an IPv4 or IPv6 address of a private network. |
 | `web_port` | integer | Its TCP port, 1024 to 65535. |
