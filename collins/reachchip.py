@@ -10,9 +10,10 @@ networks this device is on are made from here. **Commands**, where the service
 carries them (`reach-exec`): while it is ticked the session may run commands on
 this device, as the person at it. Each takes effect at once, with no dialog,
 and outlives the tab: the session keeps it with no tab here, its sidebar row
-says so, and the next tab finds the box ticked. Network is remembered for the
-session on this device (`reachnet.NetMemory`), Commands never past the
-connection, which starts with them off for everybody (client-reach spec D3).
+says so, and the next tab finds the box ticked. Network is remembered on this
+device while the session keeps running (`reachnet.NetMemory`), Commands never
+past the connection, which starts with them off for everybody (client-reach spec
+D3).
 
 A session is launched able to use a client's network or it is not, so Network
 can also be out of reach: *Restart to enable* is then under it, or the word of

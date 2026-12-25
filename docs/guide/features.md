@@ -1920,13 +1920,14 @@ while a tab shows it or the list does. When the agent has exited and another
 window holds on to its shell, the access ends after half a minute, unless a tab
 here shows that shell.
 
-**Network is remembered** per session, on this device. After the window has lost
-the service and come back, or after a quit, a session that is still running has
-it again by itself; one that ended and was started again has it back when you
-open it here. Unticking it, *Stop Client Access*, archiving the session and
-trashing it forget it. It is remembered for the connection it was ticked on: over
-another [connection](/guide/remote), to the same service too, you tick it once
-more. (A copy of a service that answers at the same address with the same SSH
+**Network stays with a session while it keeps running.** After the window has
+lost the service and come back, or was quit and started again, a session that is
+still running has it again by itself. Once the session ends, stopped, closed with
+its tab, archived or trashed, from this window or another, Network is off, and
+you tick it again after resuming. *Restart to enable* and *Restart to apply*
+restart the agent in place and keep it. It is kept for the connection it was
+ticked on: over another [connection](/guide/remote), to the same service too, you
+tick it once more. (A copy of a service that answers at the same address with the same SSH
 host key is the same service, as far as SSH can tell.)
 **Commands is never remembered** past the connection: it
 is off after a reconnect, when you connect to another service, and after a quit,

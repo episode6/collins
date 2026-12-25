@@ -176,10 +176,10 @@ downloads of each version, see the
   has a **Network** box: while it is ticked, the session's TCP connections to
   the networks your computer is on go through your computer, so any program in
   the session reaches the devices there by address. It can be ticked on the
-  new-chat screen, takes effect at once, and is remembered for the session on
-  that device, over the connection it was ticked on, until you untick it, stop
-  it from the sidebar row, or archive or
-  trash the session. The networks are the ones your computer is on by Ethernet or
+  new-chat screen, takes effect at once, and stays on while the session keeps
+  running (on that device, over the connection it was ticked on), through a lost
+  connection and a quit of the window too, until you untick it or stop it from
+  the sidebar row. A session that ended and is resumed starts with it off. The networks are the ones your computer is on by Ethernet or
   Wi-Fi, or the list under Preferences → *Client access*; an edit there, or a
   move to another network, reaches the sessions within seconds. A session that
   was not launched able to use it has *Restart to enable* under the box, one that

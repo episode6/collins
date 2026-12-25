@@ -3723,14 +3723,14 @@ class TerminalTab(Gtk.Box):
         reconnect. What the session is lent on this connection already (an
         earlier tab's boxes, a parent's access) stands and is only drawn. With
         nothing said of it yet it is lent the network if the person left that
-        on for this session (`reachnet`), and no commands until they say so
+        on for this run of it (`reachnet`), and no commands until they say so
         (D3: a lost link leaves none standing); the service is told so. *net*
         and *exec_* are that word given ahead, on the new-chat screen this pty
         was spawned from (`ReachChip.take_ahead`), and nothing else's."""
         client, memory, pty = _reach_client(), _reach_memory(), self.pty_id
         if client is not None and memory is not None and pty is not None and not client.has(pty):
             session = memory.session_of(pty, self._reach_session())
-            client.set_session(pty, session, net=net or memory.stored(session), exec_=exec_)
+            client.set_session(pty, session, net=net or memory.stored(session, pty), exec_=exec_)
         self._reach_chip.sync()
 
     def _reach_forget(self) -> None:

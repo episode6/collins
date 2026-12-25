@@ -710,14 +710,13 @@ def test_a_forgotten_event_is_announced(world):
     assert seen == [ids["alpha1"]]
 
 
-def test_a_removed_item_is_announced_and_is_no_forgotten_one(world):
+def test_a_removed_item_is_dropped_and_is_no_forgotten_one(world):
     """A transcript can be missing for one scan: nothing here closes on it."""
     _store, remote, _state, ids, link = world
     seen = []
-    remote.connect("removed", lambda _s, sid: seen.append((sid, sid in remote.known_sessions)))
-    remote.connect("forgotten", lambda _s, sid: seen.append("forgotten"))
+    remote.connect("forgotten", lambda _s, sid: seen.append(sid))
     link.dispatch({"t": "item", "session": ids["alpha1"], "removed": True})
-    assert seen == [(ids["alpha1"], False)]
+    assert ids["alpha1"] not in remote.known_sessions and seen == []
 
 
 def test_a_rows_resume_directory_is_the_services_answer(world):

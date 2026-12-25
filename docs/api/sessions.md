@@ -113,11 +113,8 @@ the same day by the author of those changes to the service, who had its core,
 its session module and its background agents open. What the CLI does with the
 flag at a fork is from the six turns of 2.1.357 above; no Claude Code was run
 for these.
-The sentence on offering a network again after a reconnect (in the client
-reach section, under launching a session that can route) was added on
-2026-12-25 by the author of the window's part it names, who had that open.
 The reason `starting` (in the client reach section, under the `reach` event and
-under launching a session that can route) was added the same day by the author
+under launching a session that can route) was added on 2026-12-25 by the author
 of that change to the service, who had its core and its relay open; it says what
 a client is told and what follows, and none of how the service knows.
 -->
@@ -1107,12 +1104,6 @@ launches it plainly, and the session's `reach` event says
 `ready: false, reason: "unavailable"`. One that can says `starting` from the
 launch on, to every client that attaches meanwhile, until one of the four
 ends the `reach` event above names.
-
-**Offering again after a reconnect** (informative). A client that keeps a
-note of the sessions a person lent its network to may use `reach_sessions`
-to decide whether to offer one of them `net` again once it is back;
-Collins' window does, and against a server that publishes no such key it
-offers none again until a person says so.
 
 `service.status` carries `reach`: the word `available` when this server
 can launch such sessions on its machine, and otherwise a sentence saying

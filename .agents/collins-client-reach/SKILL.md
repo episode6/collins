@@ -491,13 +491,9 @@ The footer's **Client access** chip decides nothing.
   network once the table has its id, with its pty: a tick, a new chat's tick and
   a child's inheritance alike. It **forgets** in the person's own call and
   before the offer (`forget_pty`), or a link that died right after an untick
-  would find the entry; and at the store's `archived` and in
-  `_forget_on_device` (`forget_session`: the chain, both ways). **Another
-  client's trash or delete** reaches neither (`forgotten` is the sweep's alone):
-  it is heard by the session's `reach_sessions` record going, which a window's
-  `store.forget` causes (`record_changed`, on that entry's own change), and by
-  its `item` going (`RemoteStore`'s `removed`: `forget_removed`, that id alone).
-  Never use `forgotten` for it, which closes tabs and drops layouts. An ending pty
+  would find the entry; at the pty's end (`over`); and at the store's `archived`
+  and in `_forget_on_device` (`forget_session`: the chain, both ways), since an
+  archive need not end a run. An ending pty
   never files its session again (`_settled`). It is **shut** from the loss of a
   link, or a switch, to the end of the next `subscribe`: the table and the
   service's id are the old connection's until then.
@@ -508,23 +504,22 @@ The footer's **Client access** chip decides nothing.
   Over another connection an entry, or one with no `via`, is not read, **nor
   removed as it is read**: what that machine says of its sessions must not
   delete what was left on for the first. A tick there files over it. The
-  person's act and the service's news of a session (`forget_*`,
-  `record_changed`) remove any.
-- **`removed` is no word on a session that is being lent to**: `forget_removed`
-  leaves the entry while a pty the table says runs the session has the network
-  here. A trashed one had its pty ended first. And **a forward copies no entry**
+  person's act and an archive (`forget_*`) remove any; `over` and `open` only
+  what was filed over this one. **A forward copies no entry**
   (`forward_session`): a later id is filed by being lent on its own pty.
-- **Lent again by itself only on the entry's pty** (`follow`): an archive ends
-  the pty and numbers are not reused, so a session archived, restored and
-  resumed while this device was away is lent nothing until a tab here opens it.
-  `stored`, the tab's road, reads the entry whatever pty it names. Either way an
-  entry counts only while `reach_session` is True, and is removed as it is read
-  otherwise. So a server that does not publish `reach_sessions` has Network
-  forgotten at every connect: off until a person says so again
-  (`docs/api/sessions.md` says it of the key). Never ask `stored` of a session
-  just filed: the service's record can land later.
+- **An entry is one run's: good for the pty it names and for no other**, in a tab
+  (`stored(session, pty)`) as with none (`follow`). Numbers are not reused, so
+  whatever ended the run (a stop, a tab's close, an archive or a trash, another
+  client's too) needs no hook of its own: a device that hears the pty's exit
+  drops the entry (`over`), and one that was away drops it at `open`, which goes
+  by the table of agent ptys the snapshot has just filled. `over` is for a pty
+  that is gone or being killed, **never for a CLI that left its shell** (a
+  `pty-exited` with `table` and no status): a restart in the same pty
+  (`reach.restart`, *Restart to apply*) is the same run, takes the row out of the
+  table for a moment and keeps the tick. A reconnect inside that moment finds the
+  pty out of the table and drops it, which errs toward off.
 - **Every `view.attach` of the tab needs `_reach_start` after it.** With no
-  record for the pty it says `exec_=False` and what was left on (a running pty, a reconnect, a spawn
+  record for the pty it says `exec_=False` and what was left on for that pty (a running pty, a reconnect, a spawn
   but for the ticks above); with one it only draws it, since what is lent outlives
   the tab. `_reach_forget` is for the pty's end (its exit, `release_pty`), **never
   for a detach**. (A panel shell's view has neither: a session is an agent pty.)

@@ -2,22 +2,29 @@
 
 """Which sessions this device goes on lending its network to (client reach).
 
-A person who ticks **Network** for a session says so once: the session has it
-again after a reconnect, a quit and a resume, until they take it back.
-`ReachClient` keeps nothing past the connection, so the record is on this
-device's disk (`AppState.reach_net`, in `ui-state.json`), and `NetMemory`, one
-per app, is all that reads it and all that writes it:
+A person who ticks **Network** for a session says so for as long as it keeps
+running: it has the network again by itself after a lost link and after the
+window was quit and started again, and once it has ended nobody has, until they
+tick it for the next run. `ReachClient` keeps nothing past the connection, so
+the record is on this device's disk (`AppState.reach_net`, in `ui-state.json`),
+and `NetMemory`, one per app, is all that reads it and all that writes it.
+
+**An entry is one run's: it names the agent pty the network was on for, and is
+good for that pty alone**, in a tab as with none. A service never uses a
+number twice, so a session that was stopped, archived or trashed and started
+again since is lent nothing by it, whoever did that and whether or not this
+device was there to hear. An agent that is restarted in its pty (*Restart to
+enable*, the sandbox's *Restart to apply*) is the same run, and nothing is
+filed or forgotten for it. An entry is
 
 - **filed** when the network is on for a pty and its session's id is known,
   which can be a while after the tick (the new-chat screen's, or a session a
   lent one started, whose record nobody ticked): `follow`;
 - **removed** by the person's own act, in the same call (`forget_pty`): a link
-  that goes, or a quit, right after an untick must not find the entry there.
-  And when the session is archived, trashed or deleted (`forget_session`), so
-  that an Undo and a resume bring nothing back. Another client's trash or
-  delete is heard by the session's record going from `reach_sessions`
-  (`record_changed`) and by the session going from the list
-  (`forget_removed`), whichever that client causes;
+  that goes, or a quit, right after an untick must not find the entry there. By
+  the pty's end (`over`), and by a connect that finds the pty gone (`open`).
+  And when the session is archived, trashed or deleted (`forget_session`), for
+  an archive can leave a run going, and its Undo brings the session back;
 - **read** when a tab attaches (`stored`), and after every connect for the
   sessions no tab shows (`follow`).
 
@@ -25,29 +32,19 @@ per app, is all that reads it and all that writes it:
 `ui-state.json` is read goes by the id a service gives itself, and a lending
 again asks nobody: so an entry says which connection it was filed on (`via`:
 target, remote app id, discovery command), and over any other, or with none, it
-is not read. Nor is it removed by reading it: what one machine says of its
-sessions is no word on what was left on for another's. Filing one here writes
-over it, and the person's own act and the service's news of a session remove
+is not read. Nor is it removed by reading it, or by a pty's end: what one
+machine says of its ptys is no word on what was left on for another's. Filing
+one here writes over it, and the person's own act and an archive remove
 whatever entry there is.
-
-**Two more facts bound what an entry is good for**, since a session can be
-archived, restored and started again, or trashed, while this device is not
-connected to hear of it. An entry names the pty the network was on for, and with no tab here
-a session is lent it again on that pty alone: an archive ends the pty, and its
-number is never used again. (A tab opened on the session reads the entry
-whatever it names, and the filing that follows writes the new one.) And an entry
-counts only while the service has the session down as one that launches able to
-route (`AppState.reach_session`), a record that goes with a trashed session's
-others: one without is removed as it is read.
 
 It never says a word of commands, which are off after every connect.
 
 **It is shut between two connections.** The numbers of the ptys and the table
 that says whose they are belong to one connection, and so does the block of
 `ui-state.json` that is read. `close` at the loss of the link or a switch,
-`open` once the next subscription has filled the mirrors: in between nothing is
-offered and nothing filed, so that one service's pty is never lent what was
-said of another's.
+`open` once the next subscription has filled the mirrors, the whole table of
+the agent ptys among them: in between nothing is offered and nothing filed, so
+that one service's pty is never lent what was said of another's.
 
 GTK-free: `tests/test_reachnet.py`.
 """
@@ -79,12 +76,16 @@ class NetMemory:
     # -- the connection -----------------------------------------------------------
 
     def open(self) -> None:
-        """The mirrors hold this connection's snapshot. What was put away
-        while this device was not looking is remembered no more, and the rest
-        is offered again."""
+        """The mirrors hold this connection's snapshot. What ended or was put
+        away while this device was not looking is remembered no more, and the
+        rest is offered again."""
         self._open = True
-        for session in list(self._state.reach_net):
-            if not self.stored(session):
+        ptys = list(self._store.agent_ptys())
+        for session, entry in list(self._state.reach_net.items()):
+            if not self._made_here(entry):
+                continue
+            if entry.get("pty") not in ptys:
+                self._state.set_reach_net(session, False)
                 continue
             # A session of an archived project is not in the mirror while the
             # archive is hidden, and only the session says which project it is.
@@ -117,40 +118,15 @@ class NetMemory:
         """*session* was archived, or its transcript is gone."""
         self._forget(self._store.own_chain(session))
 
-    def record_changed(self, key: str, entry: str | None) -> None:
-        """An entry of the shared state moved. The service lets go of how a
-        session launches with its other records, when a client forgets it.
-        Only that entry's own change says so: a session just filed has no
-        record for a moment. The whole key is the next `open`'s to read."""
-        if not self._open or key != "reach_sessions" or entry not in self._state.reach_net:
-            return
-        if self._state.reach_session(entry) is not True:
-            self._state.set_reach_net(entry, False)
-
-    def forget_removed(self, session: str) -> None:
-        """The service has no *session* any more. This id alone: a trashed
-        original says nothing of the one that continued it. Not while one of
-        its ptys is lent the network here: it runs, and is only off the list
-        until the next scan. (One that was trashed had its pty ended first.)"""
-        if not self._open:
-            return
-        for pty, row in self._store.agent_ptys().items():
-            if row.get("session") == session and self._client.state(pty)["net"]:
-                return
-        self._state.set_reach_net(session, False)
-
     # -- what is so ---------------------------------------------------------------
 
-    def stored(self, session: str | None) -> bool:
-        """Whether the person left the network on for *session*, over this
-        connection. Never asked of one that has just been filed: the service's
-        record of how it launches can come later."""
-        if not self._open or not session or not self._made_here(session):
+    def stored(self, session: str | None, pty: int) -> bool:
+        """Whether the person left the network on for *session* as it runs on
+        *pty*, over this connection."""
+        entry = self._state.reach_net.get(session or "")
+        if not self._open or entry is None or not self._made_here(entry):
             return False
-        if self._state.reach_session(session) is not True:
-            self._state.set_reach_net(session, False)
-            return False
-        return self._state.reach_net[session].get("net") is True
+        return entry.get("net") is True and entry.get("pty") == pty
 
     def session_of(self, pty: int, session: str | None) -> str | None:
         """The session *pty* runs: *session*, what a tab knows, or the table's
@@ -158,9 +134,14 @@ class NetMemory:
         return session or self._running_in(pty)
 
     def over(self, pty: int) -> None:
-        """*pty* ended, or is being ended: its row in the table goes a moment
-        later, and it is offered nothing meanwhile."""
+        """*pty* ended, or is being ended, and what was left on for that run
+        with it. Its row in the table goes a moment later, and it is offered
+        nothing meanwhile. While shut too: a tab closed with the link down
+        cannot end its session, and what it had is off all the same."""
         self._over.add(pty)
+        for session, entry in list(self._state.reach_net.items()):
+            if entry.get("pty") == pty and self._made_here(entry):
+                self._state.set_reach_net(session, False)
 
     def follow(self) -> None:
         """Bring the record and the offers in line: a session that is lent the
@@ -182,7 +163,7 @@ class NetMemory:
             session = row.get("session")
             if pty in self._over or self._client.has(pty):
                 continue
-            if self._state.reach_net.get(session or "", {}).get("pty") != pty or not self.stored(session):
+            if not self.stored(session, pty):
                 continue
             if self._store.is_put_away(session):
                 self._state.set_reach_net(session, False)
@@ -191,11 +172,9 @@ class NetMemory:
 
     # -- its own ------------------------------------------------------------------
 
-    def _made_here(self, session: str) -> bool:
-        """Whether *session* has an entry, and one that was filed over the
-        connection there is now."""
-        entry = self._state.reach_net.get(session)
-        return entry is not None and entry.get("via") == self._via()
+    def _made_here(self, entry: dict) -> bool:
+        """Whether *entry* was filed over the connection there is now."""
+        return entry.get("via") == self._via()
 
     def _running(self) -> set[str]:
         return {row.get("session") or "" for row in self._store.agent_ptys().values()}

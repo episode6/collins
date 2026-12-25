@@ -45,10 +45,6 @@ class State:
         self.reach_net: dict[str, dict] = {}
         self.session_forwards: dict[str, str] = {}
         self.archived_projects: set[str] = set()
-        self.plain: set[str] = set()  # not down as launching able to route
-
-    def reach_session(self, session):
-        return None if session in self.plain else True
 
     def set_reach_net(self, session, net, pty=None, via=None):
         if net:
@@ -140,7 +136,6 @@ def test_a_session_is_filed_once_its_id_is_known(world) -> None:
     memory.follow()
     assert state.reach_net == {}
     store.table = {1: {"session": "a"}}
-    state.plain = {"a"}  # the service's record of its launch is yet to land
     memory.follow()
     memory.follow()
     assert state.reach_net == {"a": on(1)}
@@ -175,73 +170,122 @@ def test_what_was_left_on_is_lent_again_after_a_connect(world) -> None:
     "via",
     [None, [], ["", "", ""], ["me@other", "", ""], ["me@build", "app", ""], ["me@build", "", "x"], "x"],
 )
-@pytest.mark.parametrize("down", [True, False])
-def test_an_entry_made_over_another_connection_is_not_read(world, via, down) -> None:
+@pytest.mark.parametrize("runs", [True, False])
+def test_an_entry_made_over_another_connection_is_not_read(world, via, runs) -> None:
     """The block goes by the id a service gives itself: another machine can
     give the same one, with the same session on the same pty. It is lent
     nothing, and what it says of its sessions deletes nothing."""
     client, state, store, memory = world
     state.reach_net = {"a": on(1, via)}
-    state.plain = set() if down else {"a"}
-    store.table = {1: {"session": "a"}}
+    store.table = {1: {"session": "a"}} if runs else {}
     memory.open()
     memory.follow()
-    assert not memory.stored("a")
+    assert not memory.stored("a", 1)
     assert client.calls == [] and state.reach_net == {"a": on(1, via)}
     store.put_away = {"a"}  # nor does a list that has it put away
     memory.close()
     memory.open()
+    memory.over(1)  # nor the end of a pty with that number
+    memory.close()
+    memory.open()
     assert state.reach_net == {"a": on(1, via)}
-    store.put_away = set()
+    store.put_away, store.table = set(), {1: {"session": "a"}}
     client.set_session(1, "a", net=True)  # ticked here, it is this one's
     memory.ticked(1)
     assert state.reach_net == {"a": on(1)}
 
 
 def test_whatever_entry_there_is_goes_by_what_is_heard_of_its_session(world) -> None:
-    """An untick, an archive, the service letting go of it: each errs toward
-    off."""
+    """The person's own act, and an archive: each errs toward off."""
     _client, state, _store, memory = world
     elsewhere = on(1, ["me@other", "", ""])
-    state.reach_net = {name: dict(elsewhere) for name in ("a", "b", "c", "d", "e")}
+    state.reach_net = {name: dict(elsewhere) for name in ("a", "b", "c")}
     memory.open()
     memory.forget_pty(1, "a")
     memory.forget_session("b")
-    memory.forget_removed("c")
-    state.plain = {"d"}
-    memory.record_changed("reach_sessions", "d")
-    assert state.reach_net == {"e": elsewhere}
+    assert state.reach_net == {"c": elsewhere}
 
 
 @pytest.mark.parametrize("entry", [on(1), on(None), on("2"), {**on(2), "net": False}])
-def test_one_started_again_since_is_lent_nothing_by_itself(world, entry) -> None:
-    """It ran on another pty when the network was on for it: it may have been
-    archived and restored since, by a client this device never heard of."""
+def test_one_started_again_since_is_lent_nothing_by_itself_nor_in_a_tab(world, entry) -> None:
+    """The network was left on for a run that is over: the person says so again
+    for this one. Said so, it is filed on the pty it has now."""
     client, state, store, memory = world
     state.reach_net = {"a": dict(entry)}
-    store.table = {2: {"session": "a"}}
+    store.table = {1: {"session": "b"}, 2: {"session": "a"}}  # each pty there is runs something
     memory.open()
     memory.follow()
-    assert client.calls == [] and state.reach_net == {"a": entry}
-    if entry["net"]:
-        # Opened in a tab it is, and is filed on the pty it has now.
-        assert memory.stored("a")
-        client.set_session(2, "a", net=True, exec_=False)
-        memory.follow()
-        assert state.reach_net == {"a": on(2)}
+    assert client.calls == [] and not memory.stored("a", 2)
+    client.set_session(2, "a", net=True, exec_=False)
+    memory.ticked(2)
+    assert state.reach_net == {"a": on(2)}
 
 
-def test_an_entry_counts_only_for_a_session_that_launches_able_to_route(world) -> None:
-    """Whose record goes with a trashed session's others, on the service."""
+def test_a_tab_reads_the_entry_only_on_its_pty(world) -> None:
     client, state, store, memory = world
-    state.reach_net = {"gone": on(1), "kept": on(2), "later": on(3), "idle": on(4)}
-    state.plain = {"gone", "idle"}  # the second runs nowhere
-    store.table = {1: {"session": "gone"}, 2: {"session": "kept"}}
+    state.reach_net = {"a": on(1), "b": on(None)}
+    store.table = {1: {"session": "a"}, 2: {"session": "b"}}
+    client.records = {1: {"net": False, "exec": True, "routes": []}}
+    assert not memory.stored("a", 1)  # shut
     memory.open()
-    assert client.calls == [(2, "kept", True, None)]
-    assert state.reach_net == {"kept": on(2), "later": on(3)}
-    state.plain.add("later")
-    assert not memory.stored("later") and "later" not in state.reach_net
+    assert memory.stored("a", 1)
+    assert not memory.stored("a", 2)
+    assert not memory.stored(None, 1) and not memory.stored("c", 1)
+    state.reach_net["b"] = on(None)
+    assert not memory.stored("b", 2)
+
+
+def test_an_entry_whose_pty_is_gone_at_connect_is_dropped(world) -> None:
+    """Its session ended while this device was away, however that came."""
+    client, state, store, memory = world
+    elsewhere = on(1, ["me@other", "", ""])
+    state.reach_net = {"ended": on(1), "again": on(2), "there": elsewhere, "runs": on(4)}
+    state.reach_net |= {"none": on(None), "text": on("4"), "list": on([4])}
+    store.table = {3: {"session": "again"}, 4: {"session": "runs"}}
+    memory.open()
+    assert state.reach_net == {"there": elsewhere, "runs": on(4)}
+    assert client.calls == [(4, "runs", True, None)]
+
+
+def test_a_pty_that_ends_takes_its_entry(world) -> None:
+    client, state, store, memory = world
+    elsewhere = on(1, ["me@other", "", ""])
+    store.table = {1: {"session": "a"}, 2: {"session": "b"}}
+    memory.open()
+    # One conversation that went on under another id has an entry for each.
+    state.reach_net = {"old": on(1), "a": on(1), "b": on(2), "c": on(None), "d": elsewhere}
+    memory.over(1)
+    assert state.reach_net == {"b": on(2), "c": on(None), "d": elsewhere}
+    memory.follow()  # its row is in the table yet
+    assert [call[0] for call in client.calls] == [2]
+
+
+def test_a_tab_closed_with_the_link_down_takes_its_entry(world) -> None:
+    """Its session may run on, for the service never heard: off all the same."""
+    client, state, store, memory = world
+    state.reach_net = {"a": on(1)}
+    store.table = {1: {"session": "a"}}
+    memory.open()
+    client.records.clear()
+    memory.close()
+    memory.over(1)
+    assert state.reach_net == {}
+    memory.open()
+    assert len(client.calls) == 1
+
+
+def test_a_restart_in_the_same_pty_keeps_it(world) -> None:
+    """The agent leaves its shell, and with it the table, and comes back."""
+    client, state, store, memory = world
+    state.reach_net = {"a": on(1)}
+    store.table = {1: {"session": "a"}}
+    memory.open()
+    store.table = {}
+    memory.follow()
+    assert state.reach_net == {"a": on(1)} and memory.stored("a", 1)
+    store.table = {1: {"session": "a"}}
+    memory.follow()
+    assert state.reach_net == {"a": on(1)} and len(client.calls) == 1
 
 
 def test_a_pty_something_was_said_of_is_left_as_it_is(world) -> None:
@@ -260,15 +304,15 @@ def test_nothing_crosses_from_one_connection_to_the_next(world) -> None:
     state.reach_net = {"a": on(1)}
     store.table = {1: {"session": "a"}}
     memory.follow()
-    assert client.calls == [] and not memory.stored("a")
+    assert client.calls == [] and not memory.stored("a", 1)
     memory.open()
-    assert memory.stored("a") and len(client.calls) == 1
+    assert memory.stored("a", 1) and len(client.calls) == 1
     client.records.clear()  # the link went
     memory.close()
     client.records[1] = {"net": True, "exec": False, "routes": []}
     store.table = {1: {"session": "stranger"}}
     memory.follow()
-    assert len(client.calls) == 1 and state.reach_net == {"a": on(1)} and not memory.stored("a")
+    assert len(client.calls) == 1 and state.reach_net == {"a": on(1)} and not memory.stored("a", 1)
 
 
 def test_what_was_noted_of_a_pty_ends_with_the_connection(world) -> None:
@@ -310,8 +354,8 @@ def test_a_later_row_of_its_own_keeps_what_it_has(world) -> None:
     client, state, store, memory = world
     state.session_forwards = {"a": "next"}
     store.listed = {"next"}
-    state.reach_net = {"a": KEPT, "next": KEPT}
     memory.open()
+    state.reach_net = {"a": KEPT, "next": KEPT}
     memory.forget_session("a")
     assert state.reach_net == {"next": KEPT}
 
@@ -319,9 +363,9 @@ def test_a_later_row_of_its_own_keeps_what_it_has(world) -> None:
 def test_a_stop_forgets_the_id_the_table_names_and_the_earlier_ones(world) -> None:
     client, state, store, memory = world
     state.session_forwards = {"a": "next"}
-    state.reach_net = {"a": KEPT, "next": KEPT, "other": KEPT}
     store.table = {1: {"session": "next"}}
     memory.open()
+    state.reach_net = {"a": KEPT, "next": KEPT, "other": KEPT}
     memory.forget_pty(1)
     assert state.reach_net == {"other": KEPT}
 
@@ -335,74 +379,15 @@ def test_an_untick_forgets_the_id_the_tab_knows(world) -> None:
     assert state.reach_net == {}
 
 
-def test_a_session_another_client_forgets_is_forgotten_here(world) -> None:
-    client, state, store, memory = world
-    state.reach_net = {name: on(1) for name in ("a", "b", "c")}
-    state.plain = {"a", "x"}
-    memory.record_changed("reach_sessions", "a")  # shut: another connection's word
-    memory.open()
-    assert set(state.reach_net) == {"b", "c"}
-    memory.record_changed("reach_sessions", "b")  # it launches able to route
-    memory.record_changed("reach_sessions", "x")  # nothing is kept of it
-    state.plain |= {"b", "c"}
-    memory.record_changed("reach_sessions", None)
-    memory.record_changed("names", "b")
-    assert set(state.reach_net) == {"b", "c"}
-    memory.record_changed("reach_sessions", "b")
-    assert set(state.reach_net) == {"c"}
-    state.reach_session = lambda _session: False  # launched plain since
-    memory.record_changed("reach_sessions", "c")
-    assert state.reach_net == {} and client.calls == []
-
-
-def test_a_record_that_goes_while_shut_says_nothing(world) -> None:
-    _client, state, _store, memory = world
-    state.reach_net = {"a": on(1)}
-    state.plain = {"a"}
-    memory.record_changed("reach_sessions", "a")
-    memory.forget_removed("a")
-    assert state.reach_net == {"a": on(1)}
-
-
-def test_a_removed_session_is_forgotten_by_its_id_alone(world) -> None:
-    _client, state, _store, memory = world
-    state.session_forwards = {"old": "a", "a": "next"}
-    state.reach_net = {name: on(1) for name in ("old", "a", "next")}
-    memory.open()
-    memory.forget_removed("a")
-    assert state.reach_net == {"old": on(1), "next": on(1)}
-
-
-def test_a_session_that_is_lent_the_network_is_not_forgotten_as_removed(world) -> None:
-    """Off the list and running: the next scan names it again."""
-    client, state, store, memory = world
-    store.table = {1: {"session": "a"}, 2: {"session": "b"}}
-    memory.open()
-    client.set_session(1, "a", net=True)
-    memory.follow()
-    memory.forget_removed("a")
-    assert state.reach_net == {"a": on(1)}
-    client.set_session(1, "a", net=False, exec_=True)  # commands are no reason
-    memory.forget_removed("a")
-    assert state.reach_net == {}
-    # One that was trashed had its pty ended first; another's says nothing.
-    client.set_session(2, "b", net=True)
-    memory.follow()
-    state.reach_net["a"] = on(1)
-    client.records.pop(1)
-    store.table.pop(1)
-    memory.forget_removed("a")
-    assert state.reach_net == {"b": on(2)}
-
-
 def test_what_was_put_away_while_this_device_was_gone_is_lent_nothing(world) -> None:
     client, state, store, memory = world
-    state.reach_net = {"archived": on(1), "running": on(2), "resting": on(9), "kept": on(3)}
+    state.reach_net = {"archived": on(1), "running": on(2), "nameless": on(4), "kept": on(3)}
     state.archived_projects = {"alpha"}
     store.put_away = {"archived"}
     store.known = {"running": "alpha"}
-    store.projects = {"resting": "alpha", "kept": "beta"}  # known to the service alone
+    store.projects = {"nameless": "alpha", "kept": "beta"}  # known to the service alone
     store.table = {1: {"session": "archived"}, 2: {"session": "running"}, 3: {"session": "kept"}}
+    store.table[4] = {"session": None}  # its row has no id yet
     memory.open()
     assert state.reach_net == {"kept": on(3)}
     assert client.calls == [(3, "kept", True, None)]
@@ -429,7 +414,10 @@ def test_a_pty_that_ends_is_offered_nothing_more(world) -> None:
     memory.over(1)
     client.records.clear()  # its tab forgot it; its row is in the table yet
     memory.follow()
-    assert len(client.calls) == 1 and state.reach_net == {"a": on(1)}
+    assert len(client.calls) == 1 and state.reach_net == {}
+    state.reach_net = {"a": on(1)}  # nor for an entry that is there all the same
+    memory.follow()
+    assert len(client.calls) == 1
 
 
 def test_the_session_of_a_pty_is_the_tabs_word_then_the_tables(world) -> None:
@@ -466,14 +454,14 @@ def test_every_way_a_session_is_put_away_or_a_link_goes_is_told_to_it() -> None:
         ("app", "_on_connected", "open"),
         ("app", "_on_connection_lost", "close"),
         ("app", "_on_lent_pty_exited", "over"),
+        ("app", "_on_lent_pty_exited", "over"),
         ("app", "_on_running_changed", "follow"),
         ("app", "_on_session_archived", "forget_session"),
         ("app", "_on_store_refreshed", "follow"),
-        ("app", "_start_service_client", "forget_removed"),
         ("app", "_start_service_client", "open"),
-        ("app", "_start_service_client", "record_changed"),
         ("app", "_switch_now", "close"),
         ("app", "_sync_lent", "follow"),
+        ("app", "refused", "over"),
         ("app", "take_back_access", "forget_pty"),
         ("reachchip", "_on_net_toggled", "forget_pty"),
         ("reachchip", "_on_net_toggled", "ticked"),

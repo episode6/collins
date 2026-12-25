@@ -2756,11 +2756,6 @@ class App(Adw.Application):
         self.reach_memory = NetMemory(
             self.reach_client, self.state, self.store, via=lambda: self.current_connection.via
         )
-        # A session trashed or deleted by another client: what is left of it here.
-        self.state.connect_changed(
-            lambda key, entry, _reverted: self.reach_memory.record_changed(key, entry)
-        )
-        self.store.connect("removed", lambda _store, session: self.reach_memory.forget_removed(session))
         # What is lent outlives the tab, so it is followed here and not by a
         # tab: each change (on whatever thread) lands on the rows, the status
         # icon and the chips; a session a lent one started is lent the same;
@@ -2889,6 +2884,7 @@ class App(Adw.Application):
 
             def refused(refusal: RequestRefused) -> None:
                 if refusal.msgid.startswith(protocol.PTY_GONE_MSGID):
+                    self.reach_memory.over(pty)
                     self.reach_client.forget(pty)
 
             self._service_link.send({"t": "pty.info", "pty": pty}, lives, refused)

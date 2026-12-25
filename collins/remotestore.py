@@ -36,9 +36,7 @@ PR-1.12d): a row's `background` (its conversation runs as a /bg agent),
 as `item` fields only, and each move of one is `background-changed`, what
 the window's running rows and quit-time /bg queue follow. `forgotten` is
 the service letting go of a session's records by itself (the archive
-sweep): the window drops what this device kept for it. `removed` is the list
-no longer having a session, whoever trashed or deleted it: no window closes
-anything for it, since a transcript can be gone for one scan alone.
+sweep): the window drops what this device kept for it.
 
 **Archived sessions are paged.** The snapshot carries the sessions with
 rows. The ones kept out of sight are fetched when they are first needed:
@@ -172,9 +170,6 @@ class RemoteStore(GObject.Object):
         # The service let go of a session's records by itself (the archive
         # sweep's trash): its session id.
         "forgotten": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
-        # The service has no such session any more: its transcript was
-        # trashed or deleted, by any client, or went: its session id.
-        "removed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
     }
 
     def __init__(self, link, state, pr_store=None) -> None:
@@ -256,7 +251,6 @@ class RemoteStore(GObject.Object):
         if event.get("removed"):
             self.known_sessions.pop(session_id, None)
             self._fields.pop(session_id, None)
-            self.emit("removed", session_id)
             return
         changed = {k: v for k, v in event.items() if k not in ("t", "session", "removed")}
         fields = self._fields.setdefault(session_id, {})
