@@ -39,8 +39,9 @@ from typing import Any
 
 from .. import attachrecords, proctree, prstatus
 from ..api import protocol
+from ..i18n import translate
 from ..providers import EnteredPrompt, options_record
-from . import ptyserver
+from . import bgagents, ptyserver
 from .session import PROMPT_BLOCK_MSGID, Session
 
 # How long one finished run's look at a session's PRs vouches for the next's
@@ -832,6 +833,9 @@ class SessionRecord:
 
     def cwd_polled(self, cwd: str | None) -> None:
         self._send_changed({"agent_cwd": cwd})
+
+    def held_off(self, cwd: str | None, transcript) -> str:
+        return translate(bgagents.HELD_MSGID) if self.core.stop_holds(cwd, transcript) else ""
 
     def spawn_shell(self, cwd: str, env: list[str] | None) -> None:
         self.core.spawn_agent_pty(self, cwd)

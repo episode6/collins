@@ -188,7 +188,7 @@ each taken from the code the message replaces:
   The ``worktree.check`` job reads the worktree a session's transcript
   still records (the archive's ask), ``agent.check`` what a person is told
   before a background agent is stopped (``{job, cwd, worktree, dirty,
-  shared, can_stop}``, and ``error``) and ``agent.stop`` stops it
+  shared, finished, can_stop}``, and ``error``) and ``agent.stop`` stops it
   (``{worktree_removed}``), started only on that person's word.
   `store.forget` lets go of what the service kept for a session whose
   transcript went; `forgotten` tells the clients the service did that by

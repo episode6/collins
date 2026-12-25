@@ -754,13 +754,17 @@ with `store.favorite`.
   `agent.check` and `args: {session}` answers what to ask with: `job` (the
   CLI's id for the agent, null when none runs), `cwd`, `worktree` (null when it
   works in none), `dirty` (uncommitted changes there; true when the server
-  could not look), `shared` (another session works there) and `can_stop`, with
-  the reason in `error` when that is false. With `can_stop` true and `job` null
+  could not look), `shared` (another session works there), `finished` (true when
+  all that shares it is an agent that has finished and is still listed) and
+  `can_stop`, with the reason in `error` when that is false. With `can_stop` true and `job` null
   there is nothing to stop. `agent.stop {session}` looks at all of it again and
   stops that one agent, then answers `worktree_removed`. It is `refused` while
-  another session works in the worktree and `failed` when the server cannot
+  another session works in the worktree (with `finished: true` in its `args` for
+  a finished agent alone) and `failed` when the server cannot
   tell, when the CLI has no way to stop it, or when the agent is still listed
-  afterwards. A server never stops one for any other reason or request.
+  afterwards. A server never stops one for any other reason or request. From
+  that last look until the stop is over a `spawn` in the worktree is `refused`,
+  since the directory may go.
 - the optional fields (`project`, `cli_title`, `provider`, `state`,
   `syncing`) read as absent when a server never sends them.
 

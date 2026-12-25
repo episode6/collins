@@ -40,6 +40,7 @@ class JobEvent:
     state: str
     text: str = ""
     result: dict = field(default_factory=dict)
+    args: dict = field(default_factory=dict)  # what *text* was made with
 
     @property
     def finished(self) -> bool:
@@ -115,15 +116,16 @@ class Jobs:
         if entry is None:
             return
         _kind, watcher = entry
-        result = event.get("result")
+        result, args = event.get("result"), event.get("args")
         try:
             watcher(
                 JobEvent(
                     job_id,
                     event.get("kind", ""),
                     state,
-                    translate(event.get("msgid", ""), event.get("args")),
+                    translate(event.get("msgid", ""), args),
                     dict(result) if isinstance(result, dict) else {},
+                    dict(args) if isinstance(args, dict) else {},
                 )
             )
         except Exception:

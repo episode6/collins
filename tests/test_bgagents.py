@@ -585,7 +585,7 @@ def test_the_check_of_a_clean_worktree(stopping):
     said = stopping.check()
     assert said == {
         "job": "job1", "cwd": str(stopping.tree), "worktree": str(stopping.tree),
-        "dirty": False, "shared": False, "can_stop": True,
+        "dirty": False, "shared": False, "finished": False, "can_stop": True,
     }
     # From a directory below it, the worktree is still the whole of it.
     (stopping.tree / "src").mkdir()
@@ -647,15 +647,146 @@ def _on_its_way(stopping):
 
 @pytest.mark.parametrize(
     "share",
-    [_another_agent, lambda s: _another_agent(s, state="done"), _a_terminal, _on_a_pty, _on_its_way],
-    ids=["another agent", "a finished one", "a terminal of nobody's", "an agent pty", "a /bg on its way"],
+    [_another_agent, _a_terminal, _on_a_pty, _on_its_way],
+    ids=["another agent", "a terminal of nobody's", "an agent pty", "a /bg on its way"],
 )
 def test_a_worktree_another_session_works_in_is_never_risked(stopping, share):
     share(stopping)
     said = stopping.check()
-    assert said["shared"] is True and said["job"] == "job1"
+    assert said["shared"] is True and said["finished"] is False and said["job"] == "job1"
     told = refused(stopping, bgagents.SHARED_MSGID, bgagents.jobs.JobRefused)
     assert told.details == {"path": str(stopping.tree)}
+    assert not stopping.bg.holding
+
+
+def test_a_finished_agent_still_listed_there_is_a_reason_of_its_own(stopping):
+    _another_agent(stopping, state="done")
+    said = stopping.check()
+    assert said["shared"] is True and said["finished"] is True
+    told = refused(stopping, bgagents.SHARED_FINISHED_MSGID, bgagents.jobs.JobRefused)
+    assert told.details == {"path": str(stopping.tree), "finished": True}
+    assert not stopping.bg.holding
+
+
+@pytest.mark.parametrize("live", ["an agent", "a terminal", "a pty", "a /bg on its way"])
+def test_beside_one_at_work_a_finished_agent_is_not_the_reason(stopping, live):
+    jobs = [job(stopping.sid, "job1", stopping.tree), job("over", "job2", stopping.tree, state="done")]
+    if live == "an agent":
+        jobs.append(job("third", "job3", stopping.tree))
+    elif live == "a terminal":
+        jobs.append({"sessionId": "elsewhere", "kind": "interactive", "cwd": str(stopping.tree), "pid": 0})
+    elif live == "a pty":
+        _on_a_pty(stopping)
+    else:
+        _on_its_way(stopping)
+    stopping.cli.list(jobs)
+    said = stopping.check()
+    assert said["shared"] is True and said["finished"] is False
+    told = refused(stopping, bgagents.SHARED_MSGID, bgagents.jobs.JobRefused)
+    assert "finished" not in told.details
+
+
+# The hold: nothing is started in the worktree while its agent is being stopped.
+
+
+@pytest.mark.parametrize("how", ["succeeds", "fails", "cannot tell", "times out", "raises"])
+def test_the_worktree_is_held_from_the_last_look_to_the_end_of_the_stop(stopping, monkeypatch, how):
+    bg, seen = stopping.bg, []
+    run, land = bgagents.providers.run_cli, bg._land
+
+    def landing(fn, *args):
+        land(fn, *args)
+        seen.append(bg.held(str(stopping.tree)))
+
+    def cli(argv, timeout):
+        if argv[1] == "stop":
+            seen.append(bg.held(str(stopping.tree)))
+        if how == "raises":
+            raise RuntimeError("no such luck")
+        return run(argv, timeout=timeout)
+
+    if how == "fails":
+        stopping.cli.on_stop("true")
+    elif how == "cannot tell":
+        stopping.cli.on_stop("touch unreadable")
+    elif how == "times out":
+        monkeypatch.setattr(bgagents, "STOP_TIMEOUT_S", 0.2)
+        stopping.cli.on_stop("exec sleep 5")
+    bg._sleep = lambda _s: seen.append(bg.held(str(stopping.tree)))
+    bg._land = landing
+    inputs = {"inputs": bg.stop_inputs(stopping.sid)}
+    found = bg._read_agent(inputs["inputs"])
+    monkeypatch.setattr(bg, "_read_agent", lambda _inputs: found)
+    monkeypatch.setattr(bgagents.providers, "run_cli", cli)
+    if how == "succeeds":
+        bg.agent_stop(stopping.worker, inputs)
+    else:
+        with pytest.raises(RuntimeError if how == "raises" else bgagents.jobs.JobFailed):
+            bg.agent_stop(stopping.worker, inputs)
+    # The look's own landing, the stop, whatever came between, the release.
+    assert len(seen) >= 3 and all(seen[:-1]) and seen[-1] is False
+    assert not bg.holding
+
+
+def test_what_is_held_is_the_worktree_and_what_is_in_it(stopping, tmp_path):
+    bg, tree = stopping.bg, str(stopping.tree)
+    assert not bg.held(tree)
+    bg._held[tree] = 1
+    (tmp_path / "link").symlink_to(stopping.tree)
+    assert bg.held(tree) and bg.held(f"{tree}/src") and bg.held(str(tmp_path / "link"))
+    assert not any(map(bg.held, (f"{tree}-two", str(stopping.repo), "/")))
+
+
+def test_a_check_holds_nothing_and_neither_does_a_refusal(stopping):
+    held = []
+    land = stopping.bg._land
+    stopping.bg._land = lambda fn, *args: (land(fn, *args), held.append(stopping.bg.holding))
+    assert stopping.check()["can_stop"] is True
+    for shares in (True, None):
+        stopping.asked.shares = shares
+        with pytest.raises((bgagents.jobs.JobFailed, bgagents.jobs.JobRefused)):
+            stopping.stop()
+    assert held and not any(held)
+
+
+def test_an_agent_in_no_worktree_holds_nothing(stopping):
+    stopping.cli.list([job(stopping.sid, "job1", stopping.repo)])
+    stopping.cli.on_stop("true")
+    held = []
+    stopping.bg._sleep = lambda _s: held.append(stopping.bg.holding)
+    with pytest.raises(bgagents.jobs.JobFailed):
+        stopping.stop()
+    assert held == [False, False]
+
+
+def test_a_look_that_lands_too_late_holds_nothing(stopping, monkeypatch):
+    """The stop has gone on without it, and nobody would let go."""
+    monkeypatch.setattr(bgagents, "JUDGE_WAIT_S", 0.01)
+    late = []
+    stopping.bg._land = lambda fn, *args: late.append((fn, args))
+    refused(stopping, bgagents.OTHERS_UNKNOWN_MSGID)
+    for fn, args in late:
+        fn(*args)
+    assert late and not stopping.bg.holding
+
+
+def test_two_stops_in_one_worktree_are_two_holds(stopping):
+    bg, path = stopping.bg, str(stopping.tree)
+    bg._held[path] = 2
+    bg._release(path)
+    assert bg.held(path)
+    bg._release(path)
+    assert not bg.holding
+
+
+def test_a_service_stop_lets_go(stopping):
+    bg, path = stopping.bg, str(stopping.tree)
+    bg._held[path] = 1
+    bg.stop()
+    assert not bg.holding
+    bg._release(path)  # the stop that held it ends later
+    assert not bg.holding
+    refused(stopping, bgagents.OTHERS_UNKNOWN_MSGID)  # and none begins any more
 
 
 def test_a_worktree_shared_by_another_name_is_shared(stopping, tmp_path):

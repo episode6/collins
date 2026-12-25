@@ -61,7 +61,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .. import bgblock, bgstatus, gitfiles, proctree, providers
 from ..activity import BACKGROUND_POLL_MS
@@ -105,10 +105,16 @@ NO_CWD_MSGID = N_("Claude Code does not say where this agent works")
 WORKTREE_UNREAD_MSGID = N_("The agent's worktree could not be read")
 OTHERS_UNKNOWN_MSGID = N_("Collins cannot tell whether another session is working in the agent's worktree")
 SHARED_MSGID = N_("Not stopped: another session is working in {path}.")
+SHARED_FINISHED_MSGID = N_(
+    "Not stopped: a finished background agent is still listed in {path}. Remove it in the CLI's "
+    "agent view, or archive the session and leave the agent running."
+)
 NOT_STOPPED_MSGID = N_("Claude Code did not stop the background agent")
 NOT_STOPPED_WHY_MSGID = N_("Claude Code did not stop the background agent: {error}")
 UNSURE_STOPPED_MSGID = N_("Collins could not tell whether the background agent stopped")
 UNSURE_STOPPED_WHY_MSGID = N_("Collins could not tell whether the background agent stopped: {error}")
+# Why nothing is started in a worktree meanwhile (`BackgroundAgents.held`).
+HELD_MSGID = N_("A background agent in this worktree is being stopped")
 
 
 @dataclass
@@ -123,6 +129,14 @@ class _AgentFound:
     # agents, and the terminals' sessions with the pids above each.
     others: list[providers.BackgroundAgent] = field(default_factory=list)
     terminals: list[tuple[providers.ForegroundAgent, set[int]]] = field(default_factory=list)
+
+
+class _Look(NamedTuple):
+    """Who else works in an agent's worktree (`_judge`)."""
+
+    shared: bool = False  # somebody does
+    finished: bool = False  # and only a finished agent, which the CLI still lists
+    unsure: str = ""  # why it cannot be told, as a msgid
 
 
 def _works_in(worktree: str, cwd: str) -> bool:
@@ -233,6 +247,9 @@ class BackgroundAgents:
         # The subset whose detach isn't confirmed yet: their rows stay
         # disabled (`backgrounding`), and the gate is shut app-wide.
         self.detaching: set[str] = set()
+        # The worktrees an agent is being stopped in, each with how many stops
+        # hold it: nothing is started there (`held`). The main loop's.
+        self._held: dict[str, int] = {}
         self._busy_poll: int | None = None
         self._busy_fetching = False
         self._stopped = False
@@ -255,8 +272,10 @@ class BackgroundAgents:
 
     def stop(self) -> None:
         """Leave no timer, no listener and no landing behind: the safety
-        timers, a pending exit nudge, the busy poll, the store's handler."""
+        timers, a pending exit nudge, the busy poll, the store's handler; and
+        no worktree held."""
         self._stopped = True
+        self._held.clear()
         self.poller.stop()
         for source in self.pending.values():
             self._source_remove(source)
@@ -738,51 +757,81 @@ class BackgroundAgents:
         ]
         return found
 
-    def _judge(self, session_id: str, found: _AgentFound) -> tuple[bool, str]:
-        """Whether another session works in the agent's worktree, and why that
-        cannot be told ("" when it can). On the main loop, and asked again
-        right before a stop."""
+    def held(self, cwd: str) -> bool:
+        """Whether *cwd* is in a worktree whose agent is being stopped, which
+        the CLI may delete with it. On the main loop."""
+        return any(_works_in(path, cwd) for path in self._held)
+
+    @property
+    def holding(self) -> bool:
+        """Whether any agent is being stopped in a worktree."""
+        return bool(self._held)
+
+    def _release(self, path: str) -> None:
+        """The stop that held *path* is over, or the service (`stop`)."""
+        left = self._held.pop(path, 0) - 1
+        if left > 0:
+            self._held[path] = left
+
+    def _judge(self, session_id: str, found: _AgentFound) -> _Look:
+        """Whether another session works in the agent's worktree. On the main
+        loop, and asked again right before a stop."""
         path = found.worktree
         if not path:
-            return False, ""
-        # A finished job still counts: the CLI lists it because it can be
-        # opened again, in that directory.
-        if any(a.cwd and _works_in(path, a.cwd) for a in found.others):
-            return True, ""
+            return _Look()
+        there = [a for a in found.others if a.cwd and _works_in(path, a.cwd)]
+        if any(not a.finished for a in there):
+            return _Look(shared=True)
         # One of a terminal of ours is the pty table's to place, below.
         elsewhere = [a for a, pids in found.terminals if not (pids and self._owns_pids(pids))]
         if any(a.cwd and _works_in(path, a.cwd) for a in elsewhere):
-            return True, ""
+            return _Look(shared=True)
         own = self.own_ids(session_id)
         for sid, record in self.state.get_pending_detaches().items():
             cwd = record.get("cwd") if sid in self.pending and sid not in own else ""
             if cwd and _works_in(path, cwd):
-                return True, ""
+                return _Look(shared=True)
         shares = self._shares(session_id, path)
         if shares:
-            return True, ""
+            return _Look(shared=True)
+        if there:
+            # A finished job counts too: the CLI lists it because it can be
+            # opened again, in that directory.
+            return _Look(shared=True, finished=True)
         nowhere = [a for a in found.others if not a.cwd and not a.finished]
         nowhere += [a for a in elsewhere if not a.cwd]
-        return False, OTHERS_UNKNOWN_MSGID if shares is None or nowhere else ""
+        return _Look(unsure=OTHERS_UNKNOWN_MSGID if shares is None or nowhere else "")
 
-    def _judged(self, session_id: str, found: _AgentFound) -> tuple[bool, str]:
+    def _judged(self, session_id: str, found: _AgentFound, hold: bool = False) -> _Look:
         """`_judge` from a job's thread. One that fails, or does not land in
-        time, cannot tell."""
-        verdict: list[tuple[bool, str]] = []
+        time, cannot tell. With *hold*, a look that finds nothing in the way
+        holds the worktree before the main loop does anything else, so that no
+        session starts there after it: the caller releases it. One this thread
+        has given up on holds nothing."""
+        verdict: list[_Look] = []
         landed = threading.Event()
+        turn = threading.Lock()
+        late = False
 
         def land() -> None:
+            look = _Look(unsure=OTHERS_UNKNOWN_MSGID)
             try:
-                verdict.append(self._judge(session_id, found))
+                if not self._stopped:
+                    look = self._judge(session_id, found)
             except Exception:
                 log.exception("agent.stop: who else works in %s could not be judged", found.worktree)
-            finally:
-                landed.set()
+            with turn:
+                if not late:
+                    if hold and found.worktree and not (look.shared or look.unsure):
+                        self._held[found.worktree] = self._held.get(found.worktree, 0) + 1
+                    verdict.append(look)
+            landed.set()
 
         self._land(land)
-        if not landed.wait(JUDGE_WAIT_S) or not verdict:
-            return False, OTHERS_UNKNOWN_MSGID
-        return verdict[0]
+        landed.wait(JUDGE_WAIT_S)
+        with turn:
+            late = True
+        return verdict[0] if verdict else _Look(unsure=OTHERS_UNKNOWN_MSGID)
 
     def agent_check(self, job, args: dict) -> dict:
         """The ``agent.check`` job, on its thread: what a person is told
@@ -794,15 +843,16 @@ class BackgroundAgents:
         if not isinstance(inputs, dict):
             raise jobs.JobRefused("No such session")
         found = self._read_agent(inputs)
-        shared, unsure = self._judged(inputs["session"], found) if found.worktree else (False, "")
-        problem = found.problem or unsure
+        look = self._judged(inputs["session"], found) if found.worktree else _Look()
+        problem = found.problem or look.unsure
         agent = found.agent
         result = {
             "job": (agent.job_id or None) if agent is not None else None,
             "cwd": agent.cwd if agent is not None else "",
             "worktree": found.worktree or None,
             "dirty": found.dirty,
-            "shared": shared,
+            "shared": look.shared,
+            "finished": look.finished,
             "can_stop": not problem,
         }
         if problem:
@@ -812,9 +862,10 @@ class BackgroundAgents:
     def agent_stop(self, job, args: dict) -> dict:
         """The ``agent.stop`` job, on its thread: the CLI's stop for the
         row's agent, once a person has said so at a window. Everything is read
-        and judged anew, and what cannot be told is not stopped. ``done``
-        means the list says the agent is over; ``worktree_removed`` that the
-        CLI took its worktree with it."""
+        and judged anew, and what cannot be told is not stopped. From that
+        look until this is over the worktree is held. ``done`` means the list
+        says the agent is over; ``worktree_removed`` that the CLI took its
+        worktree with it."""
         inputs = args.get("inputs")
         if not isinstance(inputs, dict):
             raise jobs.JobRefused("No such session")
@@ -830,11 +881,21 @@ class BackgroundAgents:
         if argv is None:
             raise jobs.JobFailed(NO_STOP_MSGID)
         job.check()
-        shared, unsure = self._judged(inputs["session"], found)
-        if shared:
+        look = self._judged(inputs["session"], found, hold=True)
+        if look.finished:
+            raise jobs.JobRefused(SHARED_FINISHED_MSGID, {"path": found.worktree, "finished": True})
+        if look.shared:
             raise jobs.JobRefused(SHARED_MSGID, {"path": found.worktree})
-        if unsure:
-            raise jobs.JobFailed(unsure)
+        if look.unsure:
+            raise jobs.JobFailed(look.unsure)
+        try:
+            return self._stop_held(inputs, found, provider, argv)
+        finally:
+            self._land(self._release, found.worktree)
+
+    def _stop_held(self, inputs: dict, found: _AgentFound, provider, argv: list[str]) -> dict:
+        """`agent_stop` once nothing stands in the way."""
+        agent = found.agent
         log.info("agent.stop: %s, job %s", inputs["session"], agent.job_id)
         try:
             said = _last_line(providers.run_cli(argv, timeout=STOP_TIMEOUT_S))

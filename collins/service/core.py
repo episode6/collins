@@ -264,10 +264,8 @@ WORKTREE_IN_USE_MSGID = N_("A session is still running in this worktree")
 ARCHIVED_RUNNING_MSGID = N_("Archived sessions still running: {n} ({names})")
 ARCHIVED_RUNNING_MORE_MSGID = N_("Archived sessions still running: {n} ({names} and {more} more)")
 # How long the one look for sessions archived while they ran waits for the
-# first reading of the agent list, how often it asks for one that is late, and
-# how much of a name its row carries.
+# first reading of the agent list, and how much of a name its row carries.
 ARCHIVED_RUNNING_WAIT_S = 30
-ARCHIVED_RUNNING_LATE_S = 10
 ARCHIVED_RUNNING_NAME_MAX = 80
 # How long a job's thread waits for its main-loop landing (the repair's
 # forward, the worktree ask's sharing verdict) before reporting anyway.
@@ -1019,6 +1017,8 @@ class ServiceCore:
             return self._spawn_agent(message, client)
         shell = os.environ.get("SHELL") or "/bin/bash"
         cwd = message.get("cwd")
+        if self.stop_holds(cwd):
+            return protocol.refuse(message.id, protocol.ERROR_REFUSED, bgagents.HELD_MSGID)
         # A chat's throwaway folder may have been swept since (PR-1.12d: the
         # client never makes it).
         chats.ensure_chat_dir(cwd)
@@ -1045,7 +1045,7 @@ class ServiceCore:
         try:
             # A panel shell is the user's own: no progress declarations,
             # which the VTE path never gave one either.
-            pty_id = self.ptys.spawn(
+            pty_id = self._spawn_pty(
                 "shell",
                 argv,
                 cwd,
@@ -1071,6 +1071,24 @@ class ServiceCore:
         if plan:
             self._enter_cwd_in_box(pty_id, plan, cwd)
         return protocol.reply(message.id, pty=pty_id, cols=pty.cols, rows=pty.rows, cwd=pty.cwd)
+
+    def stop_holds(self, cwd: object, transcript: object = None) -> bool:
+        """Whether *cwd* is in a worktree whose background agent is being
+        stopped, and which may be deleted with it; or the one that
+        *transcript*, resumed, goes back into by itself wherever it starts."""
+        if self.background is None or not self.background.holding:
+            return False
+        places = [cwd]
+        if isinstance(transcript, (str, Path)) and transcript:
+            places.append((sessions.last_worktree_state(Path(transcript)) or {}).get("worktreePath"))
+        return any(self.background.held(place) for place in places if isinstance(place, str) and place)
+
+    def _spawn_pty(self, kind: str, argv: list[str], cwd: str, *rest, **more) -> int:
+        """`PtyServer.spawn`, and the only way to it from here: nothing starts
+        where an agent is being stopped (`_HeldError`)."""
+        if self.stop_holds(cwd):
+            raise _HeldError(cwd)
+        return self.ptys.spawn(kind, argv, cwd, *rest, **more)
 
     # -- the sessions (§3.19)
 
@@ -1131,6 +1149,8 @@ class ServiceCore:
             # started without the field: a resume with no transcript would
             # be a tab with no facts and no refusal painted anywhere.
             return protocol.refuse(message.id, protocol.ERROR_REFUSED, NOT_A_TRANSCRIPT_MSGID)
+        if self.stop_holds(message.get("cwd"), jsonl_path):
+            return protocol.refuse(message.id, protocol.ERROR_REFUSED, bgagents.HELD_MSGID)
         options = self._launch_options(message)
         if options is not None and message.get("sandbox") and not options.sandbox_plan:
             options = self._box_for_launch(message, options)
@@ -1415,7 +1435,7 @@ class ServiceCore:
         session = record.session
         cols, rows = record.grid
         try:
-            pty_id = self.ptys.spawn(
+            pty_id = self._spawn_pty(
                 "agent",
                 [shell],
                 cwd,
@@ -3461,7 +3481,8 @@ class ServiceCore:
         that stops what is archived: once the store's first scan is in, and the
         first reading of the agent list or `ARCHIVED_RUNNING_WAIT_S`. A list
         that has not been read by then is looked at when it is, if it is in
-        this run. With a keeper nobody can read there is no look in this run:
+        this run: the poller tells, and nothing waits for a CLI that is not
+        there. With a keeper nobody can read there is no look in this run:
         it would find nothing, and be the only one."""
         if self.state is None or self.store is None or self.keeper_unread:
             return
@@ -3469,17 +3490,20 @@ class ServiceCore:
             return
         deadline = time.monotonic() + ARCHIVED_RUNNING_WAIT_S
 
+        def note() -> None:
+            try:
+                self.note_archived_running()
+            except Exception:  # never let housekeeping take the service down
+                log.warning("the look for archived sessions that run failed", exc_info=True)
+
         def look() -> bool:
             read = self._agents_read()
             if not self.store.applied or not (read or time.monotonic() >= deadline):
                 return GLib.SOURCE_CONTINUE
             self._archived_look = 0
-            try:
-                self.note_archived_running()
-            except Exception:  # never let housekeeping take the service down
-                log.warning("the look for archived sessions that run failed", exc_info=True)
-            if not read and self.background is not None and not self.keeper_unread:
-                self._archived_look = GLib.timeout_add_seconds(ARCHIVED_RUNNING_LATE_S, look)
+            note()
+            if not read and self.background is not None:
+                self.background.poller.on_first_read(note)
             return GLib.SOURCE_REMOVE
 
         self._archived_look = GLib.timeout_add(500, look)
@@ -4179,7 +4203,8 @@ class ServiceCore:
     def _spawn_tool_shell(self, session, sandboxed: bool) -> int | None:
         """A panel shell for run_in_terminal with no tab on any client: the
         user's shell in the session's directory, filed under its history; a
-        sandboxed session's in its own box, on the plan its records hold."""
+        sandboxed session's in its own box, on the plan its records hold.
+        Raises `_HeldError` where none may start right now."""
         shell = os.environ.get("SHELL") or "/bin/bash"
         cwd = session.current_agent_cwd() or session.cwd
         if not cwd:
@@ -4192,7 +4217,7 @@ class ServiceCore:
                 return None
             argv = providers.sandboxed_shell_argv(plan, shell)
         try:
-            pty_id = self.ptys.spawn(
+            pty_id = self._spawn_pty(
                 "shell",
                 argv,
                 cwd,
@@ -4204,6 +4229,8 @@ class ServiceCore:
                 history=session.session_id,
                 owner=self._pty_of_session(session),
             )
+        except _HeldError:
+            raise
         except (OSError, ValueError):
             log.exception("tools: a shell for run_in_terminal failed to start")
             return None
@@ -4982,7 +5009,17 @@ class InflightCopies:
         self._land(lambda: state.remove_inflight_copy(dest, name))
 
 
+class _HeldError(ptyserver.SpawnError):
+    """Nothing was started: the background agent of the worktree is being
+    stopped, and the CLI may delete it (`BackgroundAgents.held`)."""
+
+    def __init__(self, cwd: str) -> None:
+        super().__init__(0, english(bgagents.HELD_MSGID), cwd)
+
+
 def _spawn_refusal(message: protocol.Message, exc: ptyserver.SpawnError) -> dict:
+    if isinstance(exc, _HeldError):
+        return protocol.refuse(message.id, protocol.ERROR_REFUSED, bgagents.HELD_MSGID)
     return protocol.refuse(
         message.id,
         protocol.ERROR_FAILED,

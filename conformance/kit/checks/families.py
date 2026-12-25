@@ -19,7 +19,8 @@ of the fake's reaches: the one attached to the session and never another
 that is only subscribed, nobody once it has detached, or for
 `open_in_browser` a subscribed client then. `jobs`: an
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
-`store.forward` answered, and the two jobs about an agent where none runs. `shells`: a shell pty, `clear`, `panel.key`.
+`store.forward` answered, and the two jobs about an agent where none
+runs. `shells`: a shell pty, `clear`, `panel.key`.
 `composer`: the cut and the draft's restore on the fake's box. `web`:
 `web.status`'s shape, and that its parts agree, and `web.pair`. `internal`
 and `debug` are Collins' own and are not checked.
@@ -503,6 +504,8 @@ def check_agent_jobs(run: Run, client: apiclient.Client, notes: list[str]) -> No
     said = outcome("agent.check")
     if said.get("job") is not None or said.get("can_stop") is not True or said.get("shared") is not False:
         raise CheckFailed(f"agent.check of a session no agent runs: {said}")
+    if said.get("finished") not in (None, False):
+        raise CheckFailed(f"agent.check says `finished` of a worktree nobody shares: {said}")
     said = outcome("agent.stop")
     if said.get("worktree_removed") is not False:
         raise CheckFailed(f"agent.stop of a session no agent runs: {said}")

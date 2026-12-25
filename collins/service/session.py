@@ -491,6 +491,11 @@ class SessionHost(Protocol):
         """One tick of the cwd poll: where the agent is working now."""
         ...
 
+    def held_off(self, cwd: str | None, transcript: str | Path | None) -> str:
+        """Why the session can't be started again in *cwd*, or in the worktree
+        *transcript* goes back into, right now; "" when it can."""
+        ...
+
     def spawn_shell(self, cwd: str, env: list[str] | None) -> None:
         """Spawn the user's shell on the pty in *cwd* (*env* the whole
         environment, or None to inherit), and call `Session.shell_spawned`
@@ -3008,9 +3013,21 @@ class Session:
         )
         return GLib.SOURCE_REMOVE
 
+    def _held_off(self) -> bool:
+        """Whether the resume a restart was about to type is not: it would run
+        in a worktree whose background agent is being stopped. Said on the
+        terminal, whose shell stays."""
+        why = self.host.held_off(self.cwd, self.transcript.path)
+        if why:
+            self.restart_ticks = None
+            self.host.paint(why)
+        return bool(why)
+
     def _relaunch_sandboxed(self) -> bool:
         if not self.host.alive() or self.restart_ticks is None:
             self.restart_ticks = None
+            return GLib.SOURCE_REMOVE
+        if self._held_off():
             return GLib.SOURCE_REMOVE
         state = (
             recreatable_worktree(self.transcript.path, self.reserved_worktree)
@@ -3093,6 +3110,8 @@ class Session:
         write."""
         if not self.host.alive() or self.restart_ticks is None:
             self.restart_ticks = None
+            return GLib.SOURCE_REMOVE
+        if self._held_off():
             return GLib.SOURCE_REMOVE
         self.restart_ticks = None
         if lost:

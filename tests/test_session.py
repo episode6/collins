@@ -261,6 +261,8 @@ class FakeHost:
         self.launches: list[str] = []  # how a watched launch went on, in order
         self.agent_running_recorded = True  # the host's last recorded reading
         self.turns_counted = 0
+        self.why_held = ""  # why nothing may start where the session does
+        self.asked_held: list[tuple] = []
 
     def alive(self):
         return self.is_alive
@@ -270,6 +272,10 @@ class FakeHost:
 
     def turn_counted(self):
         self.turns_counted += 1
+
+    def held_off(self, cwd, transcript):
+        self.asked_held.append((cwd, transcript))
+        return self.why_held
 
     def paint(self, text):
         self.events.append(("paint", text))
@@ -2853,6 +2859,34 @@ def test_a_restart_puts_back_the_worktree_the_cli_reaped(
         # The shell's own directory went; the new one has its name.
         assert len(entered) == 1 and entered[0].endswith(f"cd {worktree if back else tmp_path}\n")
     assert any("couldn't be recreated" in line for line in host.painted()) is not back
+
+
+@pytest.mark.parametrize("when", ["before", "while the worktree is put back"])
+def test_a_restart_types_nothing_where_an_agent_is_being_stopped(network, tmp_path, monkeypatch, when):
+    worktree = tmp_path / ".claude" / "worktrees" / "wt"
+    session, term, host, clock = network(asked=False, session_id="sid")
+    typed(session, term, tmp_path, "sid")
+    monkeypatch.setattr(
+        session_mod, "recreatable_worktree", lambda path, where: {"worktreePath": str(worktree)}
+    )
+    made = []
+
+    def recreate(state):
+        made.append(state)
+        host.why_held = "being stopped"
+        return True
+
+    monkeypatch.setattr(session_mod, "recreate_worktree", recreate)
+    if when == "before":
+        host.why_held = "being stopped"
+    written = list(term.writes)
+    assert session.restart_reach(True)
+    term.foreground = SHELL_PID
+    clock.advance(session_mod.RESTART_POLL_MS)
+    assert not any("--resume" in line for line in term.writes[len(written):])
+    assert "being stopped" in host.painted()[-1] and bool(made) is (when != "before")
+    assert host.asked_held[0] == (str(tmp_path), session.transcript.path)
+    assert session.restart_ticks is None and session.can_restart()
 
 
 # -- closing -----------------------------------------------------------------------------

@@ -6387,7 +6387,8 @@ def test_more_than_three_names_are_counted(away):
 
 def _agents(away, *ids, read=True):
     """The background agents as the CLI's list has them, *read* or not yet."""
-    poller = SimpleNamespace(read_once=read, background_ids=set(ids) if read else set())
+    poller = SimpleNamespace(read_once=read, background_ids=set(ids) if read else set(), told=[])
+    poller.on_first_read = poller.told.append
     away.core.background = SimpleNamespace(
         poller=poller, background_ids=poller.background_ids, stop=lambda: None
     )
@@ -6412,7 +6413,6 @@ def test_a_look_under_an_unread_keeper_is_not_the_one_look(away, monkeypatch):
 
 def test_agents_whose_list_is_read_late_get_a_row_of_their_own(away, monkeypatch):
     monkeypatch.setattr(core_mod, "ARCHIVED_RUNNING_WAIT_S", 0)
-    monkeypatch.setattr(core_mod, "ARCHIVED_RUNNING_LATE_S", 1)
     on_pty, agent = away.ids["alpha1"], away.ids["beta1"]
     away.state.set_name(on_pty, "On a pty")
     away.state.set_name(agent, "An agent")
@@ -6424,11 +6424,13 @@ def test_agents_whose_list_is_read_late_get_a_row_of_their_own(away, monkeypatch
     assert pump(3, lambda: _archived_rows(away))
     assert [row.args["names"] for row in _archived_rows(away)] == ["On a pty"]
     assert away.state.archived_running_notified == {"ptys": True, "agents": False}
-    pump(1.5)
-    assert len(_archived_rows(away)) == 1 and away.core._archived_look
+    # Told, not polled: with no reading nothing runs.
+    (told,) = away.core.background.poller.told
+    assert len(_archived_rows(away)) == 1 and not away.core._archived_look
     # The first is in this list too (attached to its agent): it was named.
     _agents(away, agent, on_pty)
-    assert pump(3, lambda: len(_archived_rows(away)) == 2)
+    told()
+    assert len(_archived_rows(away)) == 2
     assert {row.args["names"] for row in _archived_rows(away)} == {"On a pty", "An agent"}
     assert away.state.archived_running_notified == {"ptys": True, "agents": True}
     assert not away.core._archived_look
@@ -6438,6 +6440,33 @@ def test_agents_whose_list_is_read_late_get_a_row_of_their_own(away, monkeypatch
     away.core.note_archived_running()
     assert not away.core._archived_look and len(_archived_rows(away)) == 2
     away.core.background = None
+
+
+def test_the_poller_tells_of_a_late_reading_once(away, monkeypatch):
+    """The real one, whose CLI answers only after the wait."""
+    monkeypatch.setattr(core_mod, "ARCHIVED_RUNNING_WAIT_S", 0)
+    sid, looks, up = away.ids["alpha1"], [], []
+    away.state.set_archived(sid, True)
+    note = away.core.note_archived_running
+    monkeypatch.setattr(away.core, "note_archived_running", lambda: (looks.append(1), note()))
+
+    def fetch():
+        if not up:
+            raise RuntimeError("no CLI")
+        return {sid}
+
+    away.core.start_activity()
+    background = away.core.start_background(fetch_ids=fetch, fetch_busy=set, watch_dirs=lambda: [])
+    away.core._watch_archived_running()
+    assert pump(3, lambda: looks == [1]) and not away.core._archived_look
+    pump(0.7)
+    assert looks == [1] and _archived_rows(away) == []
+    up.append(1)
+    background.poller.refresh()
+    assert pump(3, lambda: len(_archived_rows(away)) == 1)
+    background.poller.refresh()
+    pump(0.5)
+    assert looks == [1, 1] and away.state.archived_running_notified == {"ptys": True, "agents": True}
 
 
 def test_a_start_after_an_unread_list_looks_at_the_agents_alone(away):
@@ -6468,7 +6497,7 @@ def test_a_look_stored_as_a_plain_true_is_both_halves(away, app_state):
 def test_the_look_waits_for_the_first_reading_of_the_agents(away, monkeypatch):
     looks = []
     monkeypatch.setattr(away.core, "note_archived_running", lambda: looks.append(1))
-    poller = SimpleNamespace(read_once=False)
+    poller = SimpleNamespace(read_once=False, on_first_read=lambda told: None)
     monkeypatch.setattr(away.core, "background", SimpleNamespace(poller=poller))
     away.core._watch_archived_running()
     pump(1.2)
@@ -6614,7 +6643,7 @@ def test_the_stop_is_a_job_and_the_trash_goes_through_after_it(away, agent):
     assert said["state"] == "done"
     assert said["result"] == {
         "job": "job1", "cwd": str(agent.tree), "worktree": str(agent.tree),
-        "dirty": False, "shared": False, "can_stop": True,
+        "dirty": False, "shared": False, "finished": False, "can_stop": True,
     }
     assert agent.stops() == []
     assert agent.job("agent.stop")["result"] == {"worktree_removed": False}
@@ -6661,3 +6690,102 @@ def test_an_unread_keeper_may_hold_a_session_in_the_worktree(away, agent):
     away.core.mark_keeper_unread("a test")
     assert agent.job("agent.check")["result"]["can_stop"] is False
     assert agent.job("agent.stop")["state"] == "failed" and agent.stops() == []
+
+
+HELD = "A background agent in this worktree is being stopped"
+
+
+@pytest.fixture
+def held(away, agent, tmp_path):
+    """alpha1's agent on its way out: the CLI's `stop` runs until `let_go`."""
+    go, parent = tmp_path / "go", agent.run(away.ids["beta1"], cwd="beta")
+    listing = tmp_path / "agents.json"
+    stop = f"while [ ! -e '{go}' ]; do sleep 0.05; done; echo '[]' > '{listing}'; exit 0"
+    stage_cli(f"[ \"$1\" = stop ] && {{ {stop}; }}; exec sleep 300", agents=f"cat '{listing}'")
+    started = away.client.request(
+        {"t": "job.start", "kind": "agent.stop", "args": {"session": agent.sid}}
+    )["job"]
+    assert pump(5, lambda: away.core.background.holding)
+
+    def let_go():
+        go.touch()
+        assert pump(10, lambda: any(
+            e["job"] == started and e["state"] == "done" for e in away.ends.of("job")
+        ))
+        assert not away.core.background.holding
+
+    yield SimpleNamespace(tree=agent.tree, let_go=let_go, parent=parent)
+    go.touch()
+
+
+def _refused(away, message):
+    before = set(away.core.ptys.ptys)
+    with pytest.raises(loopback.RequestRefused) as told:
+        away.client.request(message)
+    assert (told.value.error, told.value.msgid) == ("refused", HELD)
+    assert set(away.core.ptys.ptys) == before
+
+
+@pytest.mark.parametrize("kind", ["agent", "shell"])
+def test_nothing_is_spawned_in_a_worktree_whose_agent_is_being_stopped(away, held, kind):
+    (held.tree / "src").mkdir()
+    at = {"t": "spawn", "kind": kind, "cols": 80, "rows": 24}
+    for cwd in (held.tree, held.tree / "src"):
+        _refused(away, {**at, "cwd": str(cwd)})
+    beside = away.client.request({**at, "cwd": str(away.tmp / "alpha")})["pty"]
+    assert beside in away.core.ptys.ptys
+    held.let_go()
+    assert away.client.request({**at, "cwd": str(held.tree)})["cwd"] == str(held.tree)
+
+
+def test_a_session_that_goes_back_into_that_worktree_is_not_resumed(away, held):
+    """The CLI enters the worktree its transcript records, wherever it starts."""
+    record = {"worktreePath": str(held.tree), "worktreeBranch": "worktree-oasis"}
+    sid = away.write(away.tmp / "alpha", {"type": "worktree-state", "worktreeSession": record})
+    resume = {
+        "t": "spawn", "kind": "agent", "session": sid, "jsonl_path": str(away.path(sid)),
+        "cwd": str(away.tmp / "alpha"), "cols": 80, "rows": 24,
+    }
+    _refused(away, resume)
+    plain = away.ids["alpha2"]
+    assert away.client.request({**resume, "session": plain, "jsonl_path": str(away.path(plain))})["pty"]
+    held.let_go()
+    assert away.client.request(resume)["pty"]
+
+
+def test_start_session_starts_none_there(away, held, monkeypatch):
+    from collins import trust
+
+    monkeypatch.setattr(trust, "is_trusted", lambda cwd: True)
+    tools = away.core.start_tools()
+    parent = away.core.sessions[held.parent].session
+    monkeypatch.setattr(tools, "find", lambda pid: parent)
+    before = set(away.core.ptys.ptys)
+    call = {"prompt": "go", "cwd": str(held.tree)}
+    ok, text = tools.dispatch(1, "start_session", call)
+    assert not ok and HELD in text and set(away.core.ptys.ptys) == before
+    held.let_go()
+    answer = tools.dispatch(1, "start_session", call)
+    assert pump(3, lambda: len(away.core.sessions) == 2) and not answer.resolved
+
+
+def test_a_tools_shell_and_a_restart_are_held_off_too(away, held):
+    record = away.core.sessions[held.parent]
+    session = record.session
+    session.cwd, session.current_agent_cwd = str(held.tree), lambda: str(held.tree)
+    with pytest.raises(OSError, match=HELD):
+        away.core._spawn_tool_shell(session, False)
+    assert record.held_off(str(held.tree), None) == HELD
+    assert record.held_off(str(away.tmp / "beta"), None) == ""
+    held.let_go()
+    assert record.held_off(str(held.tree), None) == ""
+    assert away.core._spawn_tool_shell(session, False) in away.core.ptys.ptys
+
+
+def test_every_pty_the_service_forks_asks_whether_it_may():
+    import inspect
+
+    source = inspect.getsource(core_mod)
+    assert source.count("ptys.spawn(") == 1
+    assert "self.ptys.spawn(" in inspect.getsource(ServiceCore._spawn_pty)
+    assert "stop_holds(cwd)" in inspect.getsource(ServiceCore._spawn_pty)
