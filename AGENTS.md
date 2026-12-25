@@ -546,8 +546,8 @@ launch ready launches plainly, `reason: "unavailable"`).
 the design, `collins-web-interface` the skill) is HTTPS pages for a phone's
 browser, served by the service itself: the only thing of Collins' that listens
 on a network, off by default, and as built so far the certificate's pages,
-pairing and the lists, read-only (starting, resuming and prompting come in the
-PRs after). `service/web.py`'s `WebFront`
+pairing, the lists, and starting and resuming sessions (prompting one comes in
+the PRs after). `service/web.py`'s `WebFront`
 (`ServiceCore.web`, `start_web` / `stop_web`) runs on the main loop of the
 process that owns every pty, so nothing in it blocks: `webcert.ensure`, which
 runs openssl, is a worker's, one call at a time, and its landing serves only
@@ -587,9 +587,15 @@ needs `Referrer-Policy: same-origin` (under `no-referrer` a browser says
 phone's list is the sidebar's (`scripts/check_web_sidebar.py`), without what is
 archived. The one transcript read is `remotelink.LinkCache`'s, for the running
 sessions of the page asked for.
-`webpages.py` makes the pages (no
-script, no inline style, the browser's language through `i18n.translate`'s
-`lang`), `webstatus.py` the words of `web.status`' `problem` for
+**What a phone starts** is `service/weblaunch.py`'s `Launcher`: the New session
+form's defaults (the functions the window's screen asks, `newchat.effective_*` and
+`claudemodels`, never a rule of its own), the check of what comes back, a launch's
+page, a resume, a project put in the list. A new session goes through
+`SessionStarter.start_unparented`, in start_session's queues; **no prompt is lost**:
+a refused form comes back with it, and one the starter took is typed or is a draft.
+`webpages.py` makes the pages (one script, `newsession.js`, which narrows the effort
+list to the model and holds no text; everything works without it; no inline style;
+the browser's language through `i18n.translate`'s `lang`), `webstatus.py` the words of `web.status`' `problem` for
 `collins-service --check` and `--web-pair`, the two places they show so far.
 `scripts/check_web_listener.py` holds it over real sockets, with
 `scripts/web_client.py` for the phone: it sends what a browser sends, and a bare
@@ -933,7 +939,7 @@ spec's `%changelog`.
 | The session tab: VTE, spawn/resume/attach, close flows, prompt-line reading, links (the click resolved on the service, the transcript's tail read there, the root's names), the "is this a git checkout" question, footer, transcript resolver | `terminal` `window` `shellinput` `linkpatterns` `transcriptlinks` `service/transcripttail` `checkouts` `transcript` `vtehtml` `proctree` `taborder` | `collins-terminal-tab` |
 | Service (the split): `collins-service`'s process (lock, login-shell capture, stop sequence, `--check`); the keeper (every pty child's parent, the masters handed over its socket, the adoption and the repaint at the next start); the pty stream filter, query responder and mode tracker; the screen model of record with its goldens, parity check and redraw; the pty server (spawn, the read loop and write queue, attach by redraw, the active client's size, sinks and their flow control, exit, the saved model, the `ptys` table); the request router; a session on the service (`Session`, its hosted record and pushed facts, the busy and finish tracker, background agents); the socket (server, client with its sync channel, the connection manager and its reconnect); the client's mirror of a session, the childless VTE and its ports; the API's message table, validation, framing, binary header, protocol version; the debug API | `service/main` `service/keeper` `service/core` `service/termstream` `service/termscreen` `service/ptyserver` `service/storefeed` `service/jobs` `service/diffs` `service/gitfeed` `service/files` `service/session` `service/hosting` `service/ports` `service/tracking` `service/finish` `service/bgagents` `api/protocol` `api/server` `api/client` `apilink` `versionmismatch` `connection` `clientsession` `ptyclient` `jobclient` `remotediffs` `remotegit` `blobcache` `remotestore` `remotestate` `sandboxstatus` `bgblock` | `collins-terminal-tab` (the stream, the screen model, the pty server, Session, the client side, detach and reopen), `collins-panel-dock` (panel shells on the pty server, the history the service writes), `collins-session-mcp-tools` (the protocol), `collins-sessions-and-sidebar` (the store and state over the API, the mirrors, running rows, background agents), `collins-sandboxed-sessions` (the sandbox host on the service), `collins-testing` (the per-check service, the debug API) |
 | Client reach: a session running commands on the machine of the window that shows it (its network later): the relay (offers, the serving client, streams and their windows, the `reach` event), the socket a session's programs ask on and who is answered, `collins-client` and its environment, the window's end (what a session is lent, the commands it runs here and their ends), the guard for a window that dies, the footer's Client access chip | `service/reach` `service/reachserver` `reachexec` `reachclient` `reachguard` `reachchip` `reachstatus` | `collins-client-reach` |
-| The web interface: the HTTPS listener in the service for a phone's browser on a private network, its settings and life, the certificate it makes, who may connect and who counts as the machine itself, the bounds on bodies and connections, the pages, pairing (codes, devices, cookies, CSRF, `Origin`), `web.pair` and `--web-pair`, the QR code, `web.status` and its words, the projects and sessions a phone lists | `service/web` `service/weblists` `webauth` `webcert` `webpages` `webstatus` `qrrender` `qrcodegen` | `collins-web-interface` |
+| The web interface: the HTTPS listener in the service for a phone's browser on a private network, its settings and life, the certificate it makes, who may connect and who counts as the machine itself, the bounds on bodies and connections, the pages, pairing (codes, devices, cookies, CSRF, `Origin`), `web.pair` and `--web-pair`, the QR code, `web.status` and its words, the projects and sessions a phone lists, and what it starts | `service/web` `service/weblists` `service/weblaunch` `webauth` `webcert` `webpages` `webstatus` `qrrender` `qrcodegen` | `collins-web-interface` |
 | Sandboxed sessions: the bubblewrap mount plan, the host launcher, the sticky flag and per-project override, the new-chat checkbox, trust mirroring, the /bg and attach refusals, the probe and the Preferences group, the footer chip with its grants and restart, live grants (a directory allowed while a session runs, mounted into the running box), the sandboxed panel shell, the session tools a sandboxed session is offered and the policy for the ones that reach the host, a worktree launch narrowed to its worktree | `sandboxplan` `sandboxrun` `sandboxgrants` `sandboxchip` `sandboxstatus` `service/sandbox` | `collins-sandboxed-sessions` |
 | Panel docking: strips, splits, DnD, layout persistence, sizes | `docktree` `dockzones` `paneldock` `panelstrip` `paneldnd` `tabguard` `panellayout` `panelhistory` `panedsizer` `panelsizing` `panelkeys` | `collins-panel-dock` |
 | Composer, drafts, the new-chat screen, model/effort pickers, drops and pastes, the folder choosers and the path picker | `composer` `composerkeys` `newchat` `newchatview` `modelmenu` `dropimages` `remoteuploads` `choosers` `pathpicker` `pathpickermodel` `growbox` `textheight` | `collins-composer-and-new-chat` |

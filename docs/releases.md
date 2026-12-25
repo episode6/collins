@@ -42,13 +42,16 @@ downloads of each version, see the
 - **Web interface, the first steps.** The service can serve HTTPS pages to a
   phone on your private network: your projects and sessions as the sidebar
   lists them, with a button that opens a running session in the Claude app.
+  A new session or chat starts from the phone, with the model, effort,
+  sandbox and worktree choices of the window's own screen; an ended one is
+  resumed, and a folder added as a project.
   It has a certificate it makes for its own address, and is off by default,
   only to the addresses you list, set up in Preferences → *Service* → *Web
   interface*. `collins-service --web-pair` prints a code and a QR code that
   pair a phone, and every pairing is a notification: with no window attached
   it runs the **Notification command** (kind `web`), and the next window
-  announces it. Starting, resuming and prompting a session from the phone
-  come next. `openssl` is a new recommended dependency of `collins-service`,
+  announces it. Prompting a running session from the phone comes next.
+  `openssl` is a new recommended dependency of `collins-service`,
   and `--check` has a `web:` line. See [Web
   interface](/guide/features#web-interface).
 - **The terminal widens for Claude Code's side panel.** While the CLI shows

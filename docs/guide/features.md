@@ -1880,8 +1880,8 @@ for every client with *Commands on clients* in [Preferences](#preferences).
 The service can offer pages to a phone's browser over HTTPS, on a private
 network: your LAN, or a VPN such as WireGuard or Tailscale. It is off until you
 switch it on, and nothing of Collins is on a network before that. A paired phone
-lists your projects and their sessions, and opens a running one in the Claude app.
-**Starting, resuming and prompting a session from the phone come next.**
+lists your projects and their sessions, starts and resumes them, and opens a running
+one in the Claude app. **Prompting a running session from the phone comes next.**
 
 It is set up in Preferences → *Service* → **Web interface**:
 
@@ -1982,7 +1982,8 @@ opening the page does not use it up: the button does.
   of its sessions are running or unread.
 - **A project's sessions**, newest first, thirty to a page. A favorite is under
   *Favorites*, as in the sidebar. What you archived is not listed, even while the
-  window shows it, and neither is a draft.
+  window shows it, and neither is a draft. Above them is the form that starts a new
+  one ([below](#start-a-session-from-the-phone)).
 - **A session**: its title, the beginning of its first prompt and its state.
 
 A page is as it was when it loaded: reload it to see what changed.
@@ -1992,8 +1993,37 @@ session on claude.ai, or in the Claude app if the phone has it. Remote Control i
 Claude Code's: `/config` in Claude Code can turn it on for every session. The
 projects page has a line when your settings, or the machine's managed ones, switch it
 off; it has none when nothing sets it, since Claude Code's own default then decides
-and Collins cannot see it. *New session* and *Resume* are on the pages already, and
-answer that they come in the next version.
+and Collins cannot see it.
+
+### Start a session from the phone
+
+A project's page has a **New session** form with what the window's own screen asks:
+the prompt, the model and the effort, *Sandboxed* where the service can make a
+[sandbox](#starting-sessions), and *Worktree* in a git checkout. They start as they
+do in the window: Claude Code's own defaults for that folder, and the project's for
+the two boxes. The effort list follows the model.
+
+- **Start** opens a page that waits for the session and ends with **Open in Claude**.
+  A session with no Remote Control link after a minute says so, with what your
+  settings have to say about it. The page is this phone's alone, and forgotten after
+  half an hour; the session is in every window's sidebar from the start.
+- **A folder Claude Code does not trust yet** has to be trusted in the form first,
+  with a box that is never ticked for you.
+- **A prompt is not lost.** A form that is refused comes back as you wrote it, and
+  what cannot be typed into the session (it never came up, or somebody was there
+  first) becomes a draft of the project, in every window's sidebar.
+- **Pressing *Start* twice starts one session.**
+- If Claude Code asks something at its terminal before it takes a prompt, the
+  phone can't answer: open the session in a Collins window. The prompt is typed
+  after that.
+
+**New chat**, on the *Chats* page, asks for the prompt, the model and the effort, and
+gives the chat a folder of its own. **Resume** is on every session that is not
+running, and brings it back as the window would, into its own sandbox if it has one.
+
+**Add project**, at the end of the projects, takes the whole path of a folder on the
+service's machine (`~/dev/thing`), and can trust it for Claude Code. Your home
+folder itself, `/` and Claude Code's own `~/.claude` are refused, links to them too.
 
 ### Who counts as an allowed source
 
