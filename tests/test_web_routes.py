@@ -465,6 +465,18 @@ def test_a_request_that_no_handler_sees_is_bounded_too(make):
     assert conn.closed
 
 
+@pytest.mark.parametrize("breaks", ["_dress", "_bound_body"])
+def test_a_request_that_cannot_be_put_under_the_rules_is_closed(make, monkeypatch, breaks):
+    front = make()
+    conn, msg = Connection(), Message(method="POST", body=10)
+    front._connections.append(web._Tracked(conn, web._peer(msg.remote), 0))
+    monkeypatch.setattr(front, breaks, lambda _msg: 1 / 0)
+    front._on_started(None, msg)
+    assert conn.closed
+    if breaks == "_dress":  # which comes second
+        assert msg.accumulates is False
+
+
 def test_a_request_that_cannot_be_judged_is_not_served(make, monkeypatch):
     front = make()
     monkeypatch.setattr(web.webauth, "source_allowed", lambda *_a: 1 / 0)
@@ -595,7 +607,9 @@ def test_what_is_no_project_of_the_store_is_not_found(lists, path):
     "name", ["a%2Fb", "..", "%2e", "<script>", "é", "a?b#c", "\ud800", "new", "a\\b", "100%"]
 )
 def test_a_name_is_looked_up_as_it_is(lists, name):
-    """Whatever is in it: the address on the list is the one that answers."""
+    """Whatever is in it, the address on the list is the one that answers, asked
+    for as it is written. A browser takes a `.` or `..` in an address, escaped or
+    not, for a step up, so a project called that opens the list of projects."""
     lists.stage(("first", f"/w/{name}"))
     href = re.search(r'href="(/p/[^"]*)"', lists.get("/").text)[1]
     assert lists.get(href).status == 200 and "first" in lists.get(href).text

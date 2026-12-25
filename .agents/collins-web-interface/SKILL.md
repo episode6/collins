@@ -79,8 +79,9 @@ Measured on libsoup 3.6.6 and glib-networking:
   the client asks. Nothing may come to depend on keep-alive, and a long poll costs
   a handshake each time.
 - **An early handler's status does not stop libsoup reading the body**, into
-  memory. So `_on_started` calls `_bound_body` for *every* request, which starts
-  with `set_accumulate(False)`; `_on_early` turns it on for an accepted POST
+  memory. So `_on_started` calls `_bound_body` first, for *every* request, which
+  starts with `set_accumulate(False)`, and closes the connection of one it cannot
+  put under the rules; `_on_early` turns it on for an accepted POST
   alone, whose body libsoup then keeps whole (measured), and past
   `BODY_MAX` (128 KiB) the connection is closed with no answer. A request whose
   connection is not in `_connections` cannot be bounded, and gets a 500.
@@ -188,11 +189,13 @@ answers a 303 to `/` with the cookie.
 - **The link is `remotelink`'s, for `running` rows alone**: a transcript keeps its
   record after the session ends, and the link then leads nowhere. `/` reads none.
 - **The banner reads the CLI's settings once a minute** (`REMOTE_CONTROL_S`): the
-  managed file, then the user's. The CLI ignores a project's `true`, so a project
+  managed file, then the user's (`claudemodels.cli_settings`, the one reader of
+  the CLI's settings files). The CLI ignores a project's `true`, so a project
   is not asked (a `false` there is not seen); neither are `managed-settings.d` nor
   settings from a server.
-- `/` costs about 20 us a session on the main loop, 40 ms for 2000. Nothing may be
-  added per session that reads a file.
+- `/` costs about 20 us a session on the main loop, 40 ms for 2000, nearly all of
+  it `item_fields`; the pty table is asked once (`StoreFeed.running`). Nothing may
+  be added per session that reads a file.
 
 ## Rules that hold for every later PR
 

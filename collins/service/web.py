@@ -593,12 +593,16 @@ class WebFront:
     def _on_started(self, _server, msg: Soup.ServerMessage) -> None:
         """Before anything of a request is read. What libsoup answers with no
         handler asked is answered under this alone: a request it cannot read,
-        and one whose query is no UTF-8, which cannot be handed to Python."""
+        and one whose query is no UTF-8, which cannot be handed to Python. One
+        that cannot be put under it is not answered: its connection is closed."""
         try:
-            self._dress(msg)
             self._bound_body(msg)
+            self._dress(msg)
         except Exception:
             log.exception("web interface: a request could not be started")
+            conn = self._connection_of(msg)
+            if conn is not None:
+                self._close(conn)
 
     def _on_early(self, _server, msg: Soup.ServerMessage, path: str, _query, *_args) -> None:
         """Everything the headers decide. A status set here is the answer:
@@ -670,11 +674,12 @@ class WebFront:
             return
         came = 0
 
-        def count(_msg, chunk: GLib.Bytes) -> None:
+        # Nothing here may name `msg`: the message holds this handler.
+        def count(message: Soup.ServerMessage, chunk: GLib.Bytes) -> None:
             nonlocal came
             came += chunk.get_size()
             if came > BODY_MAX and not conn.is_closed():
-                peer = _peer(msg.get_remote_address())
+                peer = _peer(message.get_remote_address())
                 log.info("web interface: closed a connection from %s: too long a body", peer and peer[0])
                 self._close(conn)
 

@@ -27,9 +27,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
-from .claudemodels import _MANAGED_SETTINGS, _read_settings
+from . import claudemodels
 from .remotearchive import bridge_session_id, last_bridge_id
-from .sessions import CLAUDE_CONFIG
 
 log = logging.getLogger(__name__)
 
@@ -189,11 +188,8 @@ def on_at_startup() -> bool:
     (code.claude.com/docs/en/remote-control, and the CLI's own text, 2.1.358).
     False too for a file with no word on it, when the CLI's own default holds,
     which it does not say."""
-    configured = os.environ.get("CLAUDE_CONFIG_DIR")
-    # `~/.claude` beside `~/.claude.json`, wherever that is.
-    user = Path(configured) if configured else CLAUDE_CONFIG.parent / ".claude"
-    for path in (_MANAGED_SETTINGS, user / "settings.json"):
-        value = _read_settings(path).get(STARTUP_KEY)
+    for settings in claudemodels.cli_settings():
+        value = settings.get(STARTUP_KEY)
         if isinstance(value, bool):
             return value
     return False

@@ -47,9 +47,9 @@ def groups(feed) -> list[tuple[tuple, list]]:
 
 def home(feed) -> list[dict]:
     """The groups as `webpages.render_home` takes them."""
-    listed = []
+    listed, running = [], feed.running() if feed is not None else set()
     for (kind, name), sessions in groups(feed):
-        fields = [feed.item_fields(session) for session in sessions]
+        fields = [feed.item_fields(session, running) for session in sessions]
         last = max((one["mtime"] for one in fields), default=0)
         listed.append(
             {

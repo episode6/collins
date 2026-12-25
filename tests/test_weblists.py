@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from collins import chats, remotelink
+from collins import chats, claudemodels, remotelink
 from collins.models import CHATS_GROUP, FAV_GROUP
 from collins.service import weblists
 from collins.service.storefeed import StoreFeed
@@ -233,6 +233,16 @@ def test_where_a_session_leads_back_to(staged, tmp_path):
     assert weblists.session(staged, str(uuid.uuid4()), links) is None
 
 
+def test_a_page_asks_the_pty_table_once(staged, tmp_path, monkeypatch):
+    full(staged, tmp_path)
+    asked = []
+    monkeypatch.setattr(staged, "_running", lambda: asked.append(1) or {staged.ids["a1"]})
+    rows = {row["name"]: row["running"] for row in weblists.home(staged)}
+    assert len(asked) == 1 and rows.pop("alpha") == 1 and not any(rows.values())
+    monkeypatch.setattr(staged, "_running", lambda: 1 / 0)
+    assert not any(row["running"] for row in weblists.home(staged))
+
+
 # -- Remote Control's setting ----------------------------------------------------------------------
 
 
@@ -256,8 +266,8 @@ def test_whether_a_session_starts_under_remote_control(tmp_path, monkeypatch, ma
     yes, and is not read."""
     folder = tmp_path / ("elsewhere" if moved else ".claude")
     folder.mkdir()
-    monkeypatch.setattr(remotelink, "CLAUDE_CONFIG", tmp_path / ".claude.json")
-    monkeypatch.setattr(remotelink, "_MANAGED_SETTINGS", tmp_path / "managed.json")
+    monkeypatch.setenv("COLLINS_CLAUDE_CONFIG", str(tmp_path / ".claude.json"))
+    monkeypatch.setattr(claudemodels, "_MANAGED_SETTINGS", tmp_path / "managed.json")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     if moved:
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
@@ -268,8 +278,8 @@ def test_whether_a_session_starts_under_remote_control(tmp_path, monkeypatch, ma
 
 
 def test_settings_that_cannot_be_read_are_a_no(tmp_path, monkeypatch):
-    monkeypatch.setattr(remotelink, "CLAUDE_CONFIG", tmp_path / ".claude.json")
-    monkeypatch.setattr(remotelink, "_MANAGED_SETTINGS", tmp_path)
+    monkeypatch.setenv("COLLINS_CLAUDE_CONFIG", str(tmp_path / ".claude.json"))
+    monkeypatch.setattr(claudemodels, "_MANAGED_SETTINGS", tmp_path)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.json").write_bytes(b"\xff{")
