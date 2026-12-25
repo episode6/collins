@@ -1860,3 +1860,14 @@ def test_the_state_file_is_the_users_alone(app_state, before):
     assert "TOKEN=1" in files[0].read_text() and "1234" in ui_file.read_text()
     assert [path.stat().st_mode & 0o777 for path in files] == [0o600, 0o600]
     assert not files[0].with_name("state.json.tmp").exists()
+
+
+def test_the_state_file_is_made_the_users_alone(app_state, monkeypatch):
+    """Not made wide and narrowed after: it is never anybody else's to open."""
+    monkeypatch.setattr(os, "fchmod", lambda _fd, _mode: None)
+    umask = os.umask(0)
+    try:
+        app_state.AppState().set_session_env("s1", ["TOKEN=1"])
+    finally:
+        os.umask(umask)
+    assert app_state._STATE_FILE.stat().st_mode & 0o777 == 0o600
