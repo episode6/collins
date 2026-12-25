@@ -466,7 +466,9 @@ several.
 
 A server of the `web` family posts a row of kind `web` when a phone is paired with
 its pages, and when pairing is paused. It is about no session (`session` is
-empty), and worth announcing: whoever did not just pair a phone wants to know.
+empty), and its `title` is, like its `msgid`, a fixed English text that a client
+may translate. It is worth announcing, also when a client finds it unread in the
+snapshot: whoever did not just pair a phone wants to know.
 
 ## A minimal client
 

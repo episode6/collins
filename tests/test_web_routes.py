@@ -604,6 +604,33 @@ def test_a_get_never_uses_a_code_up(make):
     assert ask(front, "/pair", form={"code": code, "name": "x"}).status == 303
 
 
+def test_a_paired_browser_never_pairs_twice(make):
+    """And the code is not looked at: neither spent nor a failure."""
+    front = make()
+    cookie = pair(front)
+    code = front.pair()["code"]
+    for kw in (
+        {"query": {"code": code}},
+        {"query": {}},
+        {"form": {"code": code, "name": "again"}},
+        {"form": {"code": "wrong"}},
+        {"form": b"\xff"},
+    ):
+        front._clock.now += 1
+        msg = ask(front, "/pair", Cookie=cookie, **kw)
+        assert (msg.status, msg.response.get_one("Location"), msg.body) == (303, "/", None)
+        assert msg.response.get_one("Set-Cookie") is None
+    assert not front.codes._failures and len(front.status()["devices"]) == 1 and len(front.told) == 1
+    assert ask(front, "/pair", form={"code": code}, Cookie=cookie, Origin="null").status == 403
+    # Logged out it can, with the same code; a cookie that is no good is none.
+    ask(front, "/logout", form={"csrf": csrf(cookie)}, Cookie=cookie)
+    assert ask(front, "/pair", Cookie=cookie).status == 200
+    assert ask(front, "/pair", form={"code": code, "name": "again"}, Cookie=cookie).response.get_one(
+        "Location"
+    ) == "/"
+    assert [row["name"] for row in front.status()["devices"]] == ["again"]
+
+
 @pytest.mark.parametrize("code", ["", "abc", "ABCD-EFGU", '"><script>alert(1)</script>', "é" * 8])
 def test_what_is_no_code_is_not_on_the_page(make, code):
     msg = ask(make(), "/pair", query={"code": code})
@@ -1139,6 +1166,43 @@ def test_a_code_over_the_api_and_a_row_in_the_history(app_state, projects_dir, t
         assert (row.kind, row.session_id, row.title, row.read) == ("web", "", "Web interface", False)
         assert row.body == f"A device was paired with the web interface from {PHONE}: {{x}}"
         assert state.get_notifications()[0]["msgid"] == web.PAIRED_MSGID
+    finally:
+        core.shutdown()
+
+
+@pytest.mark.parametrize("command, subscribed, runs", [("tell", False, 2), ("tell", True, 0), ("", False, 0)])
+def test_a_pairing_and_a_pause_run_the_notify_command_with_nobody_there(
+    app_state, projects_dir, tmp_path, monkeypatch, command, subscribed, runs
+):
+    import inproc
+
+    from collins.service.core import ServiceCore
+    from collins.store import SessionStore
+
+    monkeypatch.setenv("COLLINS_WEB_DIR", str(tmp_path / "web"))
+    state = app_state.AppState(migrate=True, device=False)
+    state.set_setting("notify_command", command)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    core.start_store(SessionStore(state))
+    client = inproc.LoopbackServer(core).connect(lambda *_a: None, lambda *_a: None)
+    ran = []
+    core.notifications._run_async = lambda fn: fn()
+    core.notifications._run = lambda template, env: ran.append((template, env)) or (0, "")
+    try:
+        if subscribed:
+            client.request({"t": "subscribe"})
+        core.web.webdir.mkdir()
+        device, _token = core.web.devices.pair(" $(id)\u2028\x00 {name} " + "x" * 80, PHONE)
+        name = core.web._device_file.read()[device]["name"]
+        core.web._tell(web.PAIRED_MSGID, source=PHONE, name=name)
+        core.web._on_locked(PHONE)
+        assert len(ran) == runs and len(core.notifications.center.rows()) == 2
+        for (template, env), end in zip(ran, (f"{PHONE}: {name}", f"the last from {PHONE}"), strict=False):
+            assert template == "tell" and env["COLLINS_NOTIFY_BODY"].endswith(end)
+            assert len(env["COLLINS_NOTIFY_BODY"].splitlines()) == 1
+            given = {key[15:]: env[key] for key in env if key.startswith("COLLINS_NOTIFY_")}
+            del given["BODY"]
+            assert given == {"KIND": "web", "TITLE": "Web interface", "SESSION": "", "PROJECT": "", "URL": ""}
     finally:
         core.shutdown()
 

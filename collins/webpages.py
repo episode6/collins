@@ -174,7 +174,7 @@ def render_cert(model: dict, lang: str) -> str:
 PAIR_NOTICES = {
     "wrong": N_("That code is wrong, was used already or has run out. Get a new one and try again."),
     "paused": N_("Pairing is paused for a few minutes: too many wrong codes were tried."),
-    "full": N_("As many phones are paired as Collins allows. Unpair one, then get a new code."),
+    "full": N_("As many phones are paired as Collins allows. Once one of them is unpaired, get a new code."),
     "unsaved": N_(
         "Collins could not save this phone, so it is not paired. Its log says why. Get a new code to try "
         "again."

@@ -32,7 +32,9 @@ no tab, which the service answered itself, or one another client's tab posted.
 `on_posted` hears each such row as it arrives, and a bell row again each time
 another bell joins it (its `count` rises), as a tab's bell rings each time;
 what the subscribe snapshot fills the mirror with is history and is never
-told. A row posted here cannot be taken for one:
+told, but for the web interface's rows (`web`): a phone paired while no window
+was there is told by the next one, once (`resynced`), or nobody would be. A row
+posted here cannot be taken for one:
 
 - over the socket, `post` blocks the main thread on the sync channel and puts
   the row in the mirror before it returns, while the echo comes on the
@@ -123,6 +125,13 @@ def run_test(command: str, on_result: Callable[[int | None, str], None]) -> None
 _FIELDS = ("session_id", "title", "project", "kind", "body", "when", "read", "count", "url", "msgid", "args")
 
 
+def _title(event: dict) -> str:
+    """A row's title: a session's name as it is, or Collins' own words
+    translated, as the body is."""
+    title = event.get("title") or ""
+    return translate(title) if event.get("kind") == KIND_WEB else title
+
+
 class RemoteNotifications(NotificationCenter):
     """See the module docstring. *link* is an `apilink.Link`."""
 
@@ -136,14 +145,17 @@ class RemoteNotifications(NotificationCenter):
         self._posting = 0  # `post`s in flight: a row landing meanwhile is our own
         self._own: dict[str, int] = {}  # row id -> `post`s made here whose echo is still to come
         self._echoed: set[str] = set()  # the rows whose event landed inside the `post`
+        # The web interface's rows `on_posted` has heard of, for as long as
+        # this process runs: a reconnect's snapshot has them again.
+        self._told_web: set[str] = set()
         link.on("notify", self._on_notify)
         link.on("seen", self._on_seen)
         # Who hears a counted finish (the service's verdict, D29): the app,
         # which hands it to the window holding the session's tab.
         self.on_finished: list = []
-        # Who hears a message, a bell or a web row this client did not post, as it
-        # arrives (see the module docstring): the app, which announces the
-        # ones no window has a tab for.
+        # Who hears a message, a bell or a web row this client did not post,
+        # as it arrives (see the module docstring): the app, which announces
+        # the ones no window has a tab for.
         self.on_posted: list[Callable[[Notification], None]] = []
 
     def reset(self) -> None:
@@ -168,12 +180,15 @@ class RemoteNotifications(NotificationCenter):
         """A subscribe snapshot has been applied (the app's first, `App.
         _start_service_client`, and the one after a `reset`, `App.
         _on_connected`): the rows from here on are news (`on_posted`), and
-        after a `reset` one `changed` goes out for whatever moved since."""
+        after a `reset` one `changed` goes out for whatever moved since. Then
+        the snapshot's own news is told, oldest first."""
         self._live = True
-        if not self._resyncing:
-            return
-        self._resyncing = False
-        self._release()
+        if self._resyncing:
+            self._resyncing = False
+            self._release()
+        for row in reversed(self.rows()):
+            if row.kind == KIND_WEB and self._is_news(row):
+                self._tell(row)
 
     # -- events ---------------------------------------------------------------------
 
@@ -200,7 +215,7 @@ class RemoteNotifications(NotificationCenter):
         row = Notification(
             id=row_id,
             session_id=event.get("session") or "",
-            title=event.get("title") or "",
+            title=_title(event),
             project=event.get("project") or "",
             kind=event.get("kind") or "",
             body=translate(msgid, args),
@@ -232,8 +247,13 @@ class RemoteNotifications(NotificationCenter):
                 return
         self._moved_now()
         if (existing is None or rang) and not own and self._is_news(row):
-            for listener in list(self.on_posted):
-                listener(existing or row)
+            self._tell(existing or row)
+
+    def _tell(self, row: Notification) -> None:
+        if row.kind == KIND_WEB:
+            self._told_web.add(row.id)
+        for listener in list(self.on_posted):
+            listener(row)
 
     def _take_echo(self, row_id: str) -> bool:
         """Whether this event about *row_id* is the echo of a `post` made
@@ -254,11 +274,13 @@ class RemoteNotifications(NotificationCenter):
         a snapshot. A row under a client's own name for a tab (a draft, a
         placeholder) is about that client's tab, and the name means nothing
         here; nor does a message of no session, a tab's with no id yet. The
-        web interface's rows, the service's alone, never have one."""
+        web interface's rows, the service's alone, never have one, and are
+        news until this process has told them: `resynced` asks of the ones a
+        snapshot brought."""
         if not self._live or row.read:
             return False
         if row.kind == KIND_WEB:
-            return True
+            return row.id not in self._told_web
         return (
             bool(row.session_id)
             and row.kind in (KIND_MESSAGE, KIND_BELL)

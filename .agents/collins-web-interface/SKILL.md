@@ -127,6 +127,17 @@ answers a 303 to `/` with the cookie.
   not, is a 303 to `/pair`. A new route goes in `_paired`, and
   `test_every_route_asks_for_what_it_should` fails until a new public one is
   written down.
+- **A paired browser never pairs twice**: `/pair` with a good cookie is a 303 to
+  `/`, the code not read, spent or counted. A second row for one browser is one no
+  phone can present, and it counts toward the 20 (`DEVICES_MAX`) like those of a
+  changed port, whose cookies have another name.
+- **Nothing on the service's side revokes a device yet** (PR-W5: `web.revoke`,
+  Preferences, `--web-devices`, `--web-unpair`). `devices.json` is read once and
+  written back whole, so deleting it works only with the service stopped, which is
+  what the guide says; switching the interface off unpairs nobody.
+- **The person is told wherever they are** (`ServiceCore._web_notify`): the row, and
+  with no client subscribed the notify command; a window that connects later
+  announces the unread row (`collins-notifications-and-tray`).
 - **A POST is from a page of ours or it is a 403** (`_own_page`, in the early
   handler: no body kept, no code spent). `Origin` must be exactly `https://` and
   the `Host` header; `Sec-Fetch-Site`, when there is one, `same-origin`. Behind the

@@ -291,7 +291,7 @@ REACH_RESTART_REFUSED_MSGID = "This session cannot be restarted"
 # `web.pair` with no listener, and the title of the web interface's own rows in
 # the notification history (`_web_notify`).
 WEB_NOT_LISTENING_MSGID = N_("The web interface is not listening")
-WEB_TITLE = "Web interface"
+WEB_TITLE = N_("Web interface")
 
 
 # What a refused `close {mode: background}` says for each of the gate's
@@ -2679,11 +2679,14 @@ class ServiceCore:
             log.exception("the web interface could not take its settings")
 
     def _web_notify(self, msgid: str, args: dict[str, str]) -> None:
-        """Something the web interface has to tell the person. It is about no
+        """Something the web interface has to tell the person, wherever they
+        are: a row, and with no client subscribed the notify_command, which
+        gets no session, project or URL (there are none). It is about no
         session, which is what the row's kind says: a `message` with none is
         never announced (`remotenotify._is_news`)."""
         if self.notifications is not None:
             self.notifications.post(notifycenter.KIND_WEB, "", WEB_TITLE, "", msgid, args)
+            self.notifications.sink(notifycenter.KIND_WEB, "", WEB_TITLE, "", english(msgid, args))
 
     @staticmethod
     def _no_web(message: protocol.Message) -> dict:

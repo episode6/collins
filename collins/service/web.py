@@ -32,15 +32,17 @@ every response carries `HEADERS`.
 **A phone is let in by its cookie** (§3.4), which it gets for a pairing code
 that only the API mints (`pair`, the `web.pair` request). `_route` asks for a
 paired device on every path that is not in `_public`; without one the answer is
-`/pair`, whatever was asked for, and whether the path exists is not said. Every
-POST but `/pair`'s carries the device's `csrf` field. A pairing, and a pairing
-lock, is told to the person (`notify`): an agent on the machine can mint a code
-too. A code, a token and a cookie are in no log line and no notification; so no
-query, `Referer` or body is logged.
+`/pair`, whatever was asked for, and whether the path exists is not said; with
+one, `/pair` itself answers `/` and leaves the code alone. Every POST but
+`/pair`'s carries the device's `csrf` field. A pairing, and a pairing lock, is
+told to the person (`notify`: a row, and the notify command when no window is
+there to show it): an agent on the machine can mint a code too. A code, a token
+and a cookie are in no log line and no notification; so no query, `Referer` or
+body is logged.
 
 What is wrong is a word in `status()["problem"]`, which
-`collins-service --check` and `--web-pair` turn into a sentence (`webstatus`). Three of them
-still serve: "no-sources" and "sources" refuse every request, and
+`collins-service --check` and `--web-pair` turn into a sentence (`webstatus`).
+Three of them still serve: "no-sources" and "sources" refuse every request, and
 "nonlocal-bind" says that this kernel lets a program bind any address, so that
 every source counts as the machine itself and only the addresses listed one by
 one are let in.
@@ -646,15 +648,19 @@ class WebFront:
 
     def _route(self, msg: Soup.ServerMessage, path: str, query: dict[str, str]) -> None:
         methods, asked = self._public.get(path), _Asked(query)
-        if methods is None:
+        if methods is None or path == "/pair":
             cookie = msg.get_request_headers().get_list("Cookie")
             device = self.devices.check(cookie, self.settings.port)
-            if device is None:
-                self._see_other(msg, "/pair")
+            if device is not None:
+                self.devices.touch(device)
+            if (methods is None) == (device is None):
+                # Nobody's cookie, or a paired browser about to pair again: that
+                # would leave a row nobody can present. The code is not looked at.
+                self._see_other(msg, "/pair" if device is None else "/")
                 return
-            self.devices.touch(device)
-            _id, token = webauth.parse_cookie(cookie, self.settings.port)
-            methods, asked = self._paired.get(path), _Asked(query, device, token)
+            if device is not None:
+                _id, token = webauth.parse_cookie(cookie, self.settings.port)
+                methods, asked = self._paired.get(path), _Asked(query, device, token)
         if methods is None:
             self._refuse(msg, 404)
             return

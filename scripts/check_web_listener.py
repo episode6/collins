@@ -284,6 +284,12 @@ def check_pairing(service: Service, phone: web_client.Phone) -> None:
     status, _headers, body = other.post("/pair", form, page=page)
     check("the code is good once", status == 403 and b"That code is wrong" in body, status)
     check("and another phone is not let in", other.get("/")[0] == 303 and other.cookies == {})
+    live = service.link.call({"t": "web.pair"})["code"]
+    SECRETS.append(live)
+    where = [phone.get(f"/pair?code={live}"), phone.post("/pair", {"code": live, "name": "again"})]
+    where = [(status, headers.get("Location")) for status, headers, _body in where]
+    check("a paired phone at the pairing page goes home", where == [(303, "/")] * 2, where)
+    check("and is not paired again", len(service.status()["devices"]) == 1 and len(service.told()) == 1)
     check("a paired phone's unknown page is not found", phone.get("/nothing")[0] == 404)
     status, _headers, _body = phone.post("/logout", {"csrf": "0" * 32}, page="/")
     check("a form without the device's field is refused", status == 403, status)

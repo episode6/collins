@@ -101,6 +101,7 @@ from .. import (
 from ..api import client as api_client
 from ..api import protocol
 from ..api import server as api_server
+from ..i18n import english
 from . import keeper as keeper_mod
 from . import units
 
@@ -529,7 +530,7 @@ def web_pair(app_id: str, out=sys.stdout, err=sys.stderr, wait_s: float = WEB_WA
     try:
         link.connect(timeout=CHECK_ANSWER_S)
         if protocol.CAP_WEB not in link.families:
-            print("collins-service: the running service has no web interface (an older version?)", file=err)
+            print(f"collins-service: the running service has no web interface. {RESTART_IT}", file=err)
             return 1
         deadline = time.monotonic() + wait_s
         while True:
@@ -542,13 +543,29 @@ def web_pair(app_id: str, out=sys.stdout, err=sys.stderr, wait_s: float = WEB_WA
             print(f"web interface: {webstatus.summary(status)}", file=err)
             return 1
         pair = link.call({"t": "web.pair"})
-    except (api_client.ConnectionLost, apilink.RequestRefused) as refused:
-        print(f"collins-service: the service did not answer ({refused})", file=err)
+    except api_client.ConnectionLost as lost:
+        print(f"collins-service: the service did not answer ({lost})", file=err)
+        return 1
+    except apilink.RequestRefused as refused:
+        print(f"collins-service: {refusal_text(refused)}", file=err)
         return 1
     finally:
         link.shutdown()
     print("\n".join(pairing_lines(status, pair, plain=bool(os.environ.get("NO_COLOR")))), file=out)
     return 0
+
+
+# For a service older than this program: an upgrade leaves the old one running.
+RESTART_IT = "It is probably an older version: restart the service and try again."
+
+
+def refusal_text(refused: apilink.RequestRefused) -> str:
+    """Why the service that answered would give no code."""
+    if refused.error == protocol.ERROR_UNKNOWN:
+        return f"the running service cannot pair a phone. {RESTART_IT}"
+    if refused.details.get("reason") == protocol.WEB_NOT_LISTENING:
+        return "the web interface has just stopped listening. `collins-service --check` says why."
+    return f"the service refused: {english(refused.msgid, refused.details)}"
 
 
 def pairing_lines(status: Mapping, pair: Mapping, *, plain: bool) -> list[str]:

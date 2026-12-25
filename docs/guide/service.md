@@ -163,7 +163,8 @@ already running in the Collins service"); the window attaches instead.
 
 A finish or a message that arrives while no window is open is in the bell
 when the next window connects, unread, not on the desktop: nothing was
-there to announce it, and the window does not announce it late.
+there to announce it, and the window does not announce it late. The one
+exception is a phone [paired](./features#pair-a-phone) with the web interface.
 With windows on several machines connected to one service, each announces
 a session it has no tab for by its own rules, also while another of them
 shows that session. A terminal bell is the exception: the service passes one

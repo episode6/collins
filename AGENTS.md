@@ -571,7 +571,9 @@ prints with its QR code (`qrrender` over the vendored `qrcodegen`) and the
 certificate's fingerprint; it is good once, spent by the POST and never by a
 GET, and ten wrong ones pause pairing for ten minutes. Each pairing and each
 pause is a notification of kind `web`, a row with no session
-(`notifycenter.KIND_WEB`, posted by the service alone). **A POST must come from
+(`notifycenter.KIND_WEB`, posted by the service alone), which also runs the
+`notify_command` when no client is subscribed and, alone among kinds, is announced
+by a window that finds it unread in its snapshot (once per process). **A POST must come from
 a page of ours**: the early handler requires `Origin` to be exactly `https://`
 and the `Host` it accepted, and `Sec-Fetch-Site`, when sent, to be
 `same-origin`; every signed-in form carries the device's CSRF field besides. That

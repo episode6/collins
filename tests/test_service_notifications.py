@@ -214,6 +214,59 @@ def test_a_row_of_the_web_interface_is_announced_with_no_session(service):
     assert mirror.unread_of_kind(KIND_WEB) == frozenset()
 
 
+def web_row(service, name, **kw):
+    return service.post(KIND_WEB, "", "Web interface", "", "Paired {name}", {"name": name}, **kw)
+
+
+def test_an_unread_web_row_of_a_snapshot_is_announced_once(service):
+    """The first window after a phone was paired says so (mobile-web D44):
+    nobody was there when it was."""
+    first, second = web_row(service, "a"), web_row(service, "b")
+    web_row(service, "seen", read=True)
+    service.post(KIND_MESSAGE, "s1", "t", "p", "a message", None)
+    bell_from_the_service(service)
+    link = Link_(service)
+    mirror = RemoteNotifications(link)
+    heard = []
+    mirror.on_posted.append(lambda row: heard.append((row.id, mirror.get(row.id) is row)))
+    service.subscribe(link, link.deliver)
+    assert heard == []  # not before the history is whole
+    mirror.resynced()
+    assert heard == [(first.id, True), (second.id, True)]
+    live = web_row(service, "live")
+    assert heard.pop() == (live.id, True)
+
+    def reconnect():
+        service.unsubscribe(link)
+        mirror.reset()
+        gap = web_row(service, "in the gap")
+        service.subscribe(link, link.deliver)
+        mirror.resynced()
+        return gap
+
+    del heard[:]
+    gap = reconnect()
+    assert heard == [(gap.id, True)]  # and none of the others again
+    mirror.mark_all_read()
+    del heard[:]
+    mirror.reset()
+    service.subscribe(link, link.deliver)
+    mirror.resynced()
+    assert heard == []
+    # Another process has heard of none, and finds them read.
+    assert announced(service)[2] == []
+
+
+def test_a_web_rows_title_is_collins_own_words(service, monkeypatch):
+    from collins import remotenotify
+
+    monkeypatch.setattr(remotenotify, "translate", lambda text, args=None: f"<{text}>")
+    _link, mirror = connect(service)
+    web_row(service, "a")
+    service.post(KIND_MESSAGE, "s1", "Web interface", "p", "x", None)
+    assert [row.title for row in mirror.rows()] == ["Web interface", "<Web interface>"]
+
+
 def test_a_read_row_an_update_and_a_row_with_no_session_are_not_announced(service):
     _link, mirror, heard = announced(service)
     service.post(KIND_MESSAGE, "s1", "t", "p", "seen", None, read=True)

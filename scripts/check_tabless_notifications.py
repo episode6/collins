@@ -25,7 +25,9 @@ and calls `notify_user` through the real stdio shim when told to:
 - with a tab open on the session, selected or not, its tab announces it and
   nothing is announced twice;
 - a phone paired with the web interface is a card in Collins and a desktop
-  notification away from it, one for each, which goes when its row is read.
+  notification away from it, one for each, which goes when its row is read; one
+  paired before the window was there is announced by the launch, and never
+  again after a reconnect.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_notifications.py
@@ -40,6 +42,7 @@ import signal
 import socket
 import sys
 import tempfile
+import time
 import uuid
 
 E2E = tempfile.mkdtemp(prefix="collins-tabnote-")
@@ -74,10 +77,15 @@ for old in (ARCHIVED, MOVED):
                              "message": {"role": "user", "content": "long done"}}) + "\n")
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
+# A phone paired while no window was there, and a message from then too.
+PAIRED = {"id": "paired-before", "kind": "web", "session_id": "", "title": "Web interface",
+          "project": "", "body": "A phone", "msgid": "A phone", "when": time.time() - 60, "read": False}
+MISSED = {**PAIRED, "id": "missed", "kind": "message", "session_id": ARCHIVED, "title": "old"}
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     json.dump(
-        {"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"}}, fh
+        {"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"},
+         "notifications": [PAIRED, MISSED]}, fh,
     )
 
 
@@ -199,6 +207,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 from collins import apilink, i18n, notifycenter, notifysound, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.state import AppState  # noqa: E402
+from collins.window import MainWindow  # noqa: E402
 
 PASSED = 0
 FAILED = 0
@@ -272,12 +281,23 @@ def notify(message: str):
 
 
 def script():
+    announced: list = []  # what windows were told the service posted
+    real_announce = MainWindow.announce_posted
+
+    def announce(window, row):
+        announced.append(row.id)
+        return real_announce(window, row)
+
+    MainWindow.announce_posted = announce
     yield from until(lambda: app.get_active_window() is not None)
     win = app.get_active_window()
     center, cards = app.notification_center, win.notify_cards
     sent: list = []  # (key, the notification), recorded instead of sent
     app.send_notification = lambda key, note: sent.append((key, note))
     win.is_active = lambda: True  # the focus is the check's to declare
+    yield from until(lambda: announced, 5)
+    check("a phone paired before the launch is announced by it, and nothing else is",
+          announced == [PAIRED["id"]], announced)
     tab = win.start_background_session(REPO)
     tab.feed_child_text("\x7f")  # used, or it is given no transcript
     yield from until(lambda: tab.session_id and tab.takes_prompt())
@@ -532,9 +552,9 @@ def script():
                            ("web_allowed_sources", "127.0.0.1"), ("web_enabled", True)):  # fmt: skip
         app.state.set_setting(setting, value)
     yield from until(lambda: link.call({"t": "web.status"})["listening"], 15)
-    phone = web_client.Phone(port, f"{E2E}/web/cert.pem")
 
     def pair(name):
+        phone = web_client.Phone(port, f"{E2E}/web/cert.pem")  # a new one: a paired one never pairs again
         code = link.call({"t": "web.pair"})["code"]
         return phone.post("/pair", {"code": code, "name": name}, page=f"/pair?code={code}")[0]
 
@@ -565,6 +585,15 @@ def script():
     check("...whose click opens no tab, and which goes when its row is read",
           went is False and withdrawn == ids[:1] and win.tab_view.get_n_pages() == pages, (went, withdrawn))
     win.is_active = lambda: True
+    before = len(announced)
+    e2e_service.stop_service(service)
+    yield from until(lambda: app._connection.state != "connected", 10)
+    service = e2e_service.start_service()
+    yield from until(lambda: app._connection.state == "connected" and center.get(ids[1]) is not None, 20)
+    yield 300
+    check("a reconnect tells of the one still unread no second time",
+          center.get(ids[1]) is not None and not center.get(ids[1]).read and announced[before:] == [],
+          (center.rows(), announced))
 
 
 SCRIPT = script()

@@ -1025,7 +1025,8 @@ def test_web_pair_with_nothing_listening_exits_1(web_pair, monkeypatch, capsys):
     assert web_pair(slow, wait_s=0.0) == (1, "", "web interface: starting\n")
     old = _FakeLink(off)
     old.families = frozenset()
-    assert web_pair(old)[0] == 1 and old.asked == []
+    code, out, err = web_pair(old)
+    assert (code, out, old.asked) == (1, "", []) and "restart the service" in err
 
     def lost(_message):
         raise service_main.api_client.ConnectionLost("gone")
@@ -1035,6 +1036,25 @@ def test_web_pair_with_nothing_listening_exits_1(web_pair, monkeypatch, capsys):
     assert web_pair(broken)[0] == 1
     monkeypatch.setattr(service_main, "print_socket", lambda app_id, out: 1)
     assert service_main.web_pair("com.example.Pair") == 1
+
+
+@pytest.mark.parametrize("error, msgid, details, said", [
+    ("unknown", "{type}: not served here", {"type": "web.pair"}, "older version: restart the service"),
+    ("refused", "x", {"reason": "not-listening", "problem": "listen"}, "just stopped listening"),
+    ("refused", "Not {what}", {"what": "today"}, "the service refused: Not today"),
+])  # fmt: skip
+def test_web_pair_says_why_it_was_refused(web_pair, error, msgid, details, said):
+    link = _FakeLink(_WEB)
+    ask = link.call
+
+    def call(message):
+        if message["t"] == "web.pair":
+            raise service_main.apilink.RequestRefused(error, msgid, details)
+        return ask(message)
+
+    link.call = call
+    code, out, err = web_pair(link)
+    assert (code, out) == (1, "") and said in err and "did not answer" not in err
 
 
 def test_main_dispatches_web_pair(monkeypatch):
