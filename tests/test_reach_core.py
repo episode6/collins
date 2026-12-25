@@ -438,6 +438,17 @@ def test_a_launch_able_to_route_is_starting_until_it_can(able):
     assert able.core._reach_watch._waiting == {}
 
 
+def test_a_forwarder_that_goes_after_its_cli_leaves_nothing_starting(able):
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    running(able, pty)
+    able.core._reach_forwarder(pty, forwarder())
+    running(able, pty, up=False)
+    able.core._reach_forwarder(pty, None)
+    assert stood(client, pty) == ["starting", "ready", "off"]
+    assert able.core._reach_watch._waiting == {}
+
+
 def test_a_session_ready_by_the_setting_alone_is_starting_too(able):
     able.settings["reach_new_sessions"] = True
     client = able.client("laptop")
