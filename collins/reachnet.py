@@ -21,7 +21,9 @@ filed or forgotten for it. An entry is
   which can be a while after the tick (the new-chat screen's, or a session a
   lent one started, whose record nobody ticked): `follow`;
 - **removed** by the person's own act, in the same call (`forget_pty`): a link
-  that goes, or a quit, right after an untick must not find the entry there. By
+  that goes, or a quit, right after an untick must not find the entry there. It
+  goes by the pty as well as by the session, since a pty whose CLI left it is
+  out of the table, which then names no session for it. By
   the pty's end (`over`), and by a connect that finds the pty gone (`open`),
   unless the service could not say which ptys there are.
   And when the session is archived, trashed or deleted (`forget_session`), for
@@ -115,8 +117,10 @@ class NetMemory:
 
     def forget_pty(self, pty: int, session: str | None = None) -> None:
         """The person took the network back from *pty*, *session*'s as far as
-        the caller knows."""
+        the caller knows. By its number as well: one whose CLI left it is out of
+        the table, with no session to go by, and the CLI can come back."""
         self._forget({session, self._running_in(pty)})
+        self._forget_run(pty)
 
     def forget_session(self, session: str) -> None:
         """*session* was archived, or its transcript is gone."""
@@ -143,9 +147,7 @@ class NetMemory:
         nothing meanwhile. While shut too: a tab closed with the link down
         cannot end its session, and what it had is off all the same."""
         self._over.add(pty)
-        for session, entry in list(self._state.reach_net.items()):
-            if entry.get("pty") == pty and self._made_here(entry):
-                self._state.set_reach_net(session, False)
+        self._forget_run(pty)
 
     def follow(self) -> None:
         """Bring the record and the offers in line: a session that is lent the
@@ -185,6 +187,12 @@ class NetMemory:
 
     def _running_in(self, pty: int) -> str | None:
         return self._store.agent_ptys().get(pty, {}).get("session")
+
+    def _forget_run(self, pty: int) -> None:
+        """Remove what was filed over this connection for *pty*."""
+        for session, entry in list(self._state.reach_net.items()):
+            if entry.get("pty") == pty and self._made_here(entry):
+                self._state.set_reach_net(session, False)
 
     def _forget(self, sessions: Iterable[str | None]) -> None:
         """Remove what is kept of *sessions* and of every id one of them was

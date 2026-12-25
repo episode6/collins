@@ -491,7 +491,9 @@ The footer's **Client access** chip decides nothing.
   network once the table has its id, with its pty: a tick, a new chat's tick and
   a child's inheritance alike. It **forgets** in the person's own call and
   before the offer (`forget_pty`), or a link that died right after an untick
-  would find the entry; at the pty's end (`over`); and at the store's `archived`
+  would find the entry, and by the pty as well as by the session, since one
+  `reachstatus.left_ptys` names is out of the table and has no session to go
+  by; at the pty's end (`over`); and at the store's `archived`
   and in `_forget_on_device` (`forget_session`: the chain, both ways), since an
   archive need not end a run. An ending pty
   never files its session again (`_settled`). It is **shut** from the loss of a

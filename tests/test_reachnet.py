@@ -387,6 +387,33 @@ def test_a_stop_forgets_the_id_the_table_names_and_the_earlier_ones(world) -> No
     assert state.reach_net == {"other": KEPT}
 
 
+def test_a_pty_out_of_the_table_is_forgotten_by_its_number(world) -> None:
+    """Taken back after its CLI left the shell, there is no session to go by.
+    The CLI can be back in that shell, and the person's tick with it."""
+    client, state, store, memory = world
+    elsewhere = on(1, ["me@other", "", ""])
+    store.table = {1: {"session": "a"}, 2: {"session": "b"}}
+    memory.open()
+    client.set_session(1, "a", net=True)
+    memory.ticked(1)
+    state.reach_net |= {"b": on(2), "c": elsewhere}
+    store.table.pop(1)
+    memory.forget_pty(1)
+    assert state.reach_net == {"b": on(2), "c": elsewhere}
+    client.set_session(1, None, net=False)
+    store.table[1] = {"session": "a"}
+    client.set_session(1, "a", net=True)
+    memory.ticked(1)
+    assert state.reach_net == {"a": on(1), "b": on(2), "c": elsewhere}
+    # And it is not taken to have ended: it is lent the network after a loss.
+    memory.forget_pty(1)
+    client.records.clear()
+    client.calls.clear()
+    state.reach_net["a"] = on(1)
+    memory.follow()
+    assert (1, "a", True, None) in client.calls
+
+
 def test_an_untick_forgets_the_id_the_tab_knows(world) -> None:
     """The table may have none yet for the pty."""
     client, state, store, memory = world
