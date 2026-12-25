@@ -636,8 +636,10 @@ def network(win, tab):
     fresh_chip.sync()
     check("a service that cannot takes the tick out", net_box(fresh_chip)[:2] == (False, False), net_box(fresh_chip))
     check("…and offers no restart", not net_box(fresh_chip)[3])
+    check("…nor is one nobody can see worth anything to a Send", fresh_chip.take_ahead() == (False, False))
     reachstatus.set_service_reach(reachstatus.AVAILABLE)
     fresh_chip.sync()
+    tick_net(fresh_chip, True)
     spawns, real_request = [], fresh._client.request
     fresh._client.request = lambda message: (spawns.append(message), real_request(message))[1]
     fresh._new_chat.emit("send-requested", "the first prompt", False, False, "", "")
@@ -731,6 +733,7 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     check("…and written down where it runs now", left_on() == {away_sid: {"net": True, "pty": new_pty}}, left_on())
     away_pty = new_pty
     back = yield from opened(win, sid, pty)
+    yield from wait(lambda: tabs_of(win) == [back])
     check("…with its tab gone too", client.lent() == {new_pty: "net"} and tabs_of(win) == [back], client.lent())
     other.shutdown()
 

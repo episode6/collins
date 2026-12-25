@@ -169,9 +169,22 @@ downloads of each version, see the
   WebSocket of their own; [Client reach](/api/sessions#client-reach) is the
   contract. The service relays such streams and its Preferences have the
   two switches that govern them (*Client network for new sessions*, off,
-  and *Commands on clients*, on). A window can dial the networks its own
-  computer is on, listed under Preferences → *Client access* when its service
-  is on another machine, but no window lends a session a network yet.
+  and *Commands on clients*, on).
+
+- **Let a session use your computer's network.** In a window connected to a
+  service on another machine, the *Client access* chip in the session's footer
+  has a **Network** box: while it is ticked, the session's TCP connections to
+  the networks your computer is on go through your computer, so any program in
+  the session reaches the devices there by address. It can be ticked on the
+  new-chat screen, takes effect at once, and is remembered for the session on
+  that device until you untick it, stop it from the sidebar row, or archive or
+  trash the session. The networks are the ones your computer is on by Ethernet or
+  Wi-Fi, or the list under Preferences → *Client access*; an edit there, or a
+  move to another network, reaches the sessions within seconds. A session that
+  was not launched able to use it has *Restart to enable* under the box, and one
+  on a service that can't do it has the reason.
+  [Client access](/guide/features#client-access) says what it carries and what
+  else it lends.
 
 - **Sessions that can use a client's network.** With *Client network for new
   sessions* on, a session is launched in a network namespace of its own, where
@@ -180,8 +193,7 @@ downloads of each version, see the
   running session that way, or back. The service's machine needs `pasta` (the
   `passt` package), `nft` and, as commands do, Linux 6.5;
   `collins-service --check` and Preferences say what is missing, and a session
-  that can't be launched so is launched as usual. `sudo` and other setuid programs do not work in one. No
-  window lends a network yet, so there is little to turn it on for.
+  that can't be launched so is launched as usual. `sudo` and other setuid programs do not work in one.
 
 - **A session's view survives its restart.** After the CLI was restarted in
   its terminal (*Restart to apply*) or quit there, the service stopped
@@ -189,8 +201,8 @@ downloads of each version, see the
   megabyte of output, until the session was opened again.
 
 - **Let a session run commands on your computer.** In a window connected to a
-  service on another machine, the session's footer has a new *Client access*
-  chip with one box, **Commands**: while it is ticked the session can run
+  service on another machine, the *Client access* chip has a second box,
+  **Commands**: while it is ticked the session can run
   commands on the computer you sit at, as you, through `collins-client`
   (`collins-client adb devices`, `rsync -e 'collins-client --ssh' …`).
   It is off for every new session and after every reconnect, and unticking it
@@ -200,7 +212,7 @@ downloads of each version, see the
   while you look at another session, for commands that are running too. The
   session's sidebar row then has a mark, with *Stop Client Access* in its menu,
   and the status icon's menu says how many sessions have access. Archiving or
-  trashing a session that no tab shows ends its access. A session
+  trashing a session ends its access. A session
   passes what it has on to the ones it starts with `start_session`; each is
   stopped by itself, and *Stop Client Access* says how many others still have
   access.
@@ -209,8 +221,8 @@ downloads of each version, see the
   service that cannot launch such a session.
 
 - **A session can ask what your machine lends it.** A new session tool,
-  `client_access`, tells the agent whether commands may run on the machine
-  of the window it is shown in; `collins-client COMMAND`, on the `PATH` of
+  `client_access`, tells the agent whether commands may run on your machine and
+  which of its networks are lent to it; `collins-client COMMAND`, on the `PATH` of
   every session and its terminals, is how one is run. The tool has its
   switch under Preferences → *Built-in MCP tools*, and a sandboxed session
   is offered it by default.

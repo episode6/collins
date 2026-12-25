@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-24. Full change history: git log for this file.
+fork. Last modified: 2026-12-25. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -228,9 +228,9 @@ that dialog has been answered.
   session, in a few lines, that it runs inside Collins, that a request
   for a new session means `start_session` (subagents are untouched: ask
   for one and you get one), that a pull request it opens or is handed
-  is to be registered with `attach_pr`, and that `collins-client` runs a
-  command on your machine once you have allowed it (`client_access` says
-  whether you have), each only while that tool is on.
+  is to be registered with `attach_pr`, and that addresses on your
+  machine's networks, or commands on it (`collins-client`), are there once you
+  have allowed them (`client_access` says which), each only while that tool is on.
   The CLI records that text in the conversation the first time it sees
   it, so a conversation already told keeps it after a switch goes off. One switch
   per tool. Every launched session is
@@ -434,6 +434,7 @@ collins/
 ├── reachchip.py      # the footer's Client access chip: what this device lends a session
 ├── reachclient.py    # what a session is lent: the commands run here, the connections dialled here
 ├── reachroutes.py    # which networks this device lends: the person's list, or the ones it is on
+├── reachnet.py       # which sessions it lends them to again after a reconnect
 ├── composer.py       # the prompt composer text box
 ├── newchat.py        # the new-chat screen's state: drafts, picks, launch
 ├── newchatview.py    # the new-chat screen itself

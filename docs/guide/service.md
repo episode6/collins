@@ -349,9 +349,9 @@ makes `--check` exit 1.
 of the computer whose window shows it: *available*, or what is missing.
 It takes `pasta` (the `passt` package) and `nft` (`nftables`), Linux 6.5 or
 later, as commands do, and a system that lets your user make a network
-namespace; the tools found are listed after it, `pasta` with the options it is given. No window can lend its network
-yet, so nothing is lost where it says no, and it never makes `--check`
-exit 1.
+namespace; the tools found are listed after it, `pasta` with the options it is given. Where it says no, a session's
+[Client access](./features#client-access) chip can still lend it commands, and
+it never makes `--check` exit 1.
 
 `web:` is the [web interface](./features#web-interface), as the running
 service sees it: *off*, *listening on https://…*, or what keeps it from
