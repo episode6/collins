@@ -121,6 +121,7 @@ class Agent(NamedTuple):
     finished: bool = False  # or, of those, only an agent that is over and still listed
     can_stop: bool = True
     why: str = ""  # it cannot be stopped, in words
+    unsure: bool = False  # it was asked to stop, and whether it did is not known
 
 
 def agent_of(ok: bool, result: Mapping, text: str = "") -> Agent | None:
@@ -141,6 +142,20 @@ def agent_of(ok: bool, result: Mapping, text: str = "") -> Agent | None:
         finished=result.get("finished") is True,
         can_stop=can_stop,
         why=translate(why) if isinstance(why, str) else "",
+    )
+
+
+def not_stopped(agent: Agent, refused: bool, args: Mapping, text: str) -> Agent:
+    """*agent* once its stop has ended otherwise than well, by the outcome's
+    *args* and its *text*. A refusal that names the worktree (``path``) is the
+    service's look right before the stop: another session works there. Every
+    other one (a session that has gone, no connection) is *text* and no more."""
+    return agent._replace(
+        shared=refused and bool(args.get("path")),
+        finished=args.get("finished") is True,
+        unsure=args.get("unsure") is True,
+        can_stop=False,
+        why=text,
     )
 
 
@@ -194,9 +209,25 @@ def agent_stands(agent: Agent) -> str:
     return agent.why or _("Collins cannot stop this background agent.")
 
 
-def cannot_stop_sentence(why: str, archiving: bool) -> str:
+def not_stopped_heading(agents: Iterable[Agent]) -> str:
+    """The heading over why these agents were not stopped, which is not said
+    of one that may have been."""
+    if any(agent.unsure for agent in agents):
+        return _("Background agent may still be running")
+    return _("Background agent not stopped")
+
+
+def cannot_stop_sentence(agent: Agent, archiving: bool) -> str:
     """What a gesture on one session says when its agent cannot be stopped,
-    or was not: *archiving* one can go on without that, and nothing else can."""
+    or was not: *archiving* one can go on without that, and nothing else can.
+    Of one that may have stopped it does not say that it is left running."""
+    if agent.unsure:
+        look = (
+            _("Look for it in the CLI's agent view, or archive the session anyway.")
+            if archiving
+            else _("Look for it in the CLI's agent view.")
+        )
+        return "\n\n".join(filter(None, [agent.why, look]))
     said = (
         _(
             "Collins cannot stop this background agent. Stop it with the CLI first, or "
@@ -205,7 +236,7 @@ def cannot_stop_sentence(why: str, archiving: bool) -> str:
         if archiving
         else _("Collins cannot stop this background agent. Stop it with the CLI first.")
     )
-    return "\n\n".join(filter(None, [said, why]))
+    return "\n\n".join(filter(None, [said, agent.why]))
 
 
 def project_stays(why: str, stopped: Sequence[str]) -> str:

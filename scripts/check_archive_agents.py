@@ -82,7 +82,8 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     }}, fh)
 
 # The stand-in. `stop` takes the job off the list, unless its file in WAYS says
-# "removes" (its worktree goes too) or "refuses" (it stays, with a word on
+# "removes" (its worktree goes too), "garbles" (and the list cannot be read
+# after it) or "refuses" (it stays, with a word on
 # stderr). `attach` is a session's box, which Ctrl+C or its job's end leaves.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, select, shutil, sys, tty
@@ -101,6 +102,10 @@ elif argv[:1] == ["stop"]:
     way = open(path).read() if os.path.exists(path) else ""
     if way == "refuses":
         sys.exit("error: unknown command 'stop'")
+    if way == "garbles":
+        with open("@LISTED@", "w") as fh:
+            fh.write("[")
+        sys.exit()
     jobs = listed()
     if way == "removes":
         shutil.rmtree(next(job["cwd"] for job in jobs if job["id"] == argv[1]))
@@ -176,6 +181,7 @@ import e2e_service  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
 from collins import apilink, i18n, trust  # noqa: E402
+from collins import window as window_mod  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.state import AppState  # noqa: E402
 
@@ -306,6 +312,7 @@ def says(name: str) -> str:
 
 STOP = "Stop this background agent?"
 STANDS = "Background agent not stopped"
+UNSURE = "Background agent may still be running"
 CANNOT = ("Collins cannot stop this background agent. Stop it with the CLI first, or archive the "
           "session and leave the agent running.")
 CANNOT_TAKE = "Collins cannot stop this background agent. Stop it with the CLI first."
@@ -408,6 +415,38 @@ def not_stopped(win):
     yield from answer(win, "cancel")
     yield 300
     check("...nor by a Cancel there", here(win, FAILS))
+
+    goes("fails2", "garbles")
+    yield from agents(win, (FAILS, "fails2", path))
+    win.archive_session(FAILS)
+    yield from question(win)
+    yield from answer(win, "confirm")
+    said = yield from question(win)
+    check("nor is a stop nobody can tell the end of said to leave the agent running", said == (
+        UNSURE, "Collins could not tell whether the background agent stopped\n\nLook for it in the CLI's "
+        "agent view, or archive the session anyway.", ["Cancel", "Archive Only"]), said)
+    yield from answer(win, "cancel")
+    check("...with nothing archived", here(win, FAILS) and stops() == ["stop fails2"])
+
+    # A refusal that is not the look at the worktree: here, a connection gone.
+    yield from agents(win, (FAILS, "fails3", path))
+    asks, gone = window_mod.jobclient.start, "Not connected to the service"
+
+    def cut(kind, args, on_event):
+        if kind != "agent.stop":
+            return asks(kind, args, on_event)
+        on_event(window_mod.jobclient.JobEvent("", kind, "refused", gone))
+
+    window_mod.jobclient.start = cut
+    win.archive_session(FAILS)
+    yield from question(win)
+    yield from answer(win, "confirm")
+    said = yield from question(win)
+    window_mod.jobclient.start = asks
+    check("a refusal of another kind is said in its own words",
+          said == (STANDS, f"{CANNOT}\n\n{gone}", ["Cancel", "Archive Only"]), said)
+    yield from answer(win, "cancel")
+    check("...with nothing stopped or archived", here(win, FAILS) and stops() == [])
 
     yield from agents(win, (ODD, "-rf", ALPHA))
     win.archive_session(ODD)
@@ -519,6 +558,9 @@ def in_another_window(win):
         said = yield from question(other)
         check("a gesture on several asks there too, before the stop",
               said and said[0] == "Save Changes?" and stops() == [], said)
+        gesture(win.sidebar, items)
+        yield 500
+        check("...and the same gesture meanwhile asks nothing", asked_in(win) is None, asked_in(win))
         yield from answer(other, "cancel")
         yield 300
         check("...and Cancel there cancels it", here(win, OTHERS, PLAIN) and stops() == [] and files_of(PLAIN) == 1)
@@ -589,7 +631,7 @@ def several(win):
     in_order = [item.session_id for item in win.store.row_items() if item.session_id in (B_GOOD, B_BAD)]
     places = {B_GOOD: ("good1", good), B_BAD: ("bad1", BETA)}
     first, last = in_order
-    goes(places[last][0], "refuses")
+    goes(places[last][0], "garbles")
     yield from agents(win, *((sid, *place) for sid, place in places.items()))
     archive = GLib.Variant("s", "beta")
     win.activate_action("win.archive-project", archive)
@@ -599,8 +641,9 @@ def several(win):
     yield from answer(win, "confirm")
     said = yield from question(win)
     check("one that would not stop keeps the project in the list: what was stopped, what was not and why",
-          said and said[:2] == (STANDS, f"Background agents that were stopped: 1.\n{NAMES[first]}\n\n"
-                                f"{NAMES[last]}: {REFUSED}\n\nThe project was not archived.")
+          said and said[:2] == (UNSURE, f"Background agents that were stopped: 1.\n{NAMES[first]}\n\n"
+                                f"{NAMES[last]}: Collins could not tell whether the background agent "
+                                "stopped\n\nThe project was not archived.")
           and not win.state.is_project_archived("beta") and here(win, B_GOOD, B_BAD), said)
     yield from answer(win, "ok")
     check("...in that order", stops() == [f"stop {places[sid][0]}" for sid in in_order])

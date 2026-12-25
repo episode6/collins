@@ -939,12 +939,19 @@ class BackgroundAgents:
         """`agent_stop` once nothing stands in the way."""
         agent = found.agent
         log.info("agent.stop: %s, job %s", inputs["session"], agent.job_id)
+        late = False
         try:
             said = _last_line(providers.run_cli(argv, timeout=STOP_TIMEOUT_S))
+        except subprocess.TimeoutExpired:
+            # The command was ended, and not what it had asked of the CLI's
+            # daemon: that may be done, or come yet.
+            said, late = "", True
         except (OSError, subprocess.SubprocessError) as error:
             log.warning("agent.stop: %s: %s", agent.job_id, error)
             raise jobs.JobFailed(NOT_STOPPED_MSGID) from error
         over = self._is_over(provider, agent, set(inputs["own"]))
+        if late and not over:
+            over = None
         if not over:
             log.warning("agent.stop: job %s %s: %s", agent.job_id,
                         "is not known to be over" if over is None else "is still up", said)
@@ -953,7 +960,8 @@ class BackgroundAgents:
                 if over is None
                 else (NOT_STOPPED_MSGID, NOT_STOPPED_WHY_MSGID)
             )
-            raise jobs.JobFailed(why, {"error": said}) if said else jobs.JobFailed(plain)
+            details: dict = {"unsure": True} if over is None else {}
+            raise jobs.JobFailed(why, {**details, "error": said}) if said else jobs.JobFailed(plain, details)
         self._land(self._agent_over, inputs["session"])
         return {"worktree_removed": bool(found.worktree) and not os.path.lexists(found.worktree)}
 

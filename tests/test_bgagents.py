@@ -989,8 +989,9 @@ def test_a_job_that_takes_a_moment_is_waited_for(stopping):
         ("echo busy; echo \"error: unknown command 'stop'\" >&2; exit 1",
          bgagents.NOT_STOPPED_WHY_MSGID, {"error": "error: unknown command 'stop'"}),
         ("true", bgagents.NOT_STOPPED_MSGID, {}),
-        ("echo Stopped; touch unreadable", bgagents.UNSURE_STOPPED_WHY_MSGID, {"error": "Stopped"}),
-        ("touch unreadable", bgagents.UNSURE_STOPPED_MSGID, {}),
+        ("echo Stopped; touch unreadable", bgagents.UNSURE_STOPPED_WHY_MSGID,
+         {"error": "Stopped", "unsure": True}),
+        ("touch unreadable", bgagents.UNSURE_STOPPED_MSGID, {"unsure": True}),
     ],
     ids=["no such command", "still up", "an unreadable list, with a word", "an unreadable list"],
 )
@@ -1003,13 +1004,48 @@ def test_an_agent_not_known_to_be_over_is_not_stopped(stopping, body, msgid, det
     assert stopping.poller.background_ids == {stopping.sid}
 
 
-def test_a_stop_that_hangs_is_none(stopping, monkeypatch):
-    monkeypatch.setattr(bgagents, "STOP_TIMEOUT_S", 0.2)
-    stopping.cli.on_stop("exec sleep 5")
+@pytest.mark.parametrize("left", ["still listed", "unreadable"])
+def test_a_stop_that_hangs_is_not_known_to_have_failed(stopping, monkeypatch, left):
+    """Its command was ended; what it had asked of the daemon may come yet."""
+    monkeypatch.setattr(bgagents, "STOP_TIMEOUT_S", 0.3)
+    stopping.cli.on_stop(f"{'touch unreadable; ' if left == 'unreadable' else ''}exec sleep 5")
+    held = []
+    stopping.bg._sleep = lambda s: (stopping.sleeps.append(s), held.append(stopping.bg.holding))
     with pytest.raises(bgagents.jobs.JobFailed) as told:
         stopping.stop()
-    assert told.value.msgid == bgagents.NOT_STOPPED_MSGID
-    assert stopping.poller.background_ids == {stopping.sid}
+    assert (told.value.msgid, told.value.details) == (bgagents.UNSURE_STOPPED_MSGID, {"unsure": True})
+    assert len(stopping.sleeps) == bgagents.STOP_READS - 1 and all(held)
+    assert stopping.poller.background_ids == {stopping.sid} and not stopping.bg.holding
+
+
+def test_a_stop_that_hangs_after_it_worked_is_one(stopping, monkeypatch):
+    monkeypatch.setattr(bgagents, "STOP_TIMEOUT_S", 0.3)
+    real = bgagents.providers.run_cli
+
+    def hangs(argv, timeout):
+        if argv[1] != "stop":
+            return real(argv, timeout=timeout)
+        stopping.cli.list([])
+        git(stopping.repo, "worktree", "remove", str(stopping.tree))
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(bgagents.providers, "run_cli", hangs)
+    assert stopping.stop() == {"worktree_removed": True}
+    assert stopping.poller.background_ids == set() and not stopping.bg.holding
+
+
+def test_a_command_that_never_ran_stopped_nothing(stopping, monkeypatch):
+    real = bgagents.providers.run_cli
+
+    def broken(argv, timeout):
+        if argv[1] == "stop":
+            raise OSError("no such file")
+        return real(argv, timeout=timeout)
+
+    monkeypatch.setattr(bgagents.providers, "run_cli", broken)
+    with pytest.raises(bgagents.jobs.JobFailed) as told:
+        stopping.stop()
+    assert (told.value.msgid, told.value.details) == (bgagents.NOT_STOPPED_MSGID, {})
 
 
 def test_a_session_nobody_knows_has_no_agent_to_ask_about(stopping):

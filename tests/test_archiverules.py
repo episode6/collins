@@ -142,14 +142,42 @@ def test_why_an_agent_stays():
 
 
 def test_only_an_archive_can_go_on_without_the_stop():
-    archiving = archiverules.cannot_stop_sentence("The CLI said no", True)
+    said_no = archiverules.Agent(can_stop=False, why="The CLI said no")
+    archiving = archiverules.cannot_stop_sentence(said_no, True)
     assert archiving == (
         "Collins cannot stop this background agent. Stop it with the CLI first, or archive "
         "the session and leave the agent running.\n\nThe CLI said no"
     )
-    assert archiverules.cannot_stop_sentence("", False) == (
+    assert archiverules.cannot_stop_sentence(archiverules.Agent(can_stop=False), False) == (
         "Collins cannot stop this background agent. Stop it with the CLI first."
     )
+
+
+def test_a_stop_nobody_knows_the_end_of_is_not_said_to_have_failed():
+    agent = archiverules.not_stopped(archiverules.Agent(TREE), False, {"unsure": True}, "No telling")
+    assert agent.unsure and archiverules.agent_stands(agent) == "No telling"
+    assert archiverules.cannot_stop_sentence(agent, True) == (
+        "No telling\n\nLook for it in the CLI's agent view, or archive the session anyway."
+    )
+    assert archiverules.cannot_stop_sentence(agent, False) == (
+        "No telling\n\nLook for it in the CLI's agent view."
+    )
+    known = archiverules.not_stopped(archiverules.Agent(TREE), False, {}, "It said no")
+    assert archiverules.not_stopped_heading([known]) == "Background agent not stopped"
+    assert archiverules.not_stopped_heading([]) == "Background agent not stopped"
+    assert archiverules.not_stopped_heading([known, agent]) == "Background agent may still be running"
+
+
+def test_only_the_look_at_the_worktree_says_that_another_session_works_there():
+    agent, path = archiverules.Agent(TREE), {"path": TREE}
+    shared = archiverules.agent_stands(archiverules.not_stopped(agent, True, path, "x"))
+    assert shared == f"Not stopped: another session is working in {TREE}."
+    over = archiverules.not_stopped(agent, True, {**path, "finished": True}, "x")
+    assert over.shared and over.finished and "finished background agent" in archiverules.agent_stands(over)
+    for refused, args in ((True, {}), (False, {}), (False, path), (True, {"unsure": True})):
+        other = archiverules.not_stopped(agent, refused, args, "Not connected to the service")
+        assert not other.shared and not other.can_stop
+        assert archiverules.agent_stands(other) == "Not connected to the service"
 
 
 def test_a_project_that_stays_says_what_was_stopped_and_what_was_not():

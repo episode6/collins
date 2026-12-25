@@ -33,6 +33,10 @@ from .i18n import _, translate
 log = logging.getLogger(__name__)
 
 
+# A start refused with one of these was sent: the job may run all the same.
+_MAY_HAVE_STARTED = (apilink.ANSWER_LOST_MSGID, "The service did not answer in time")
+
+
 @dataclass(frozen=True)
 class JobEvent:
     job: str
@@ -40,7 +44,7 @@ class JobEvent:
     state: str
     text: str = ""
     result: dict = field(default_factory=dict)
-    args: dict = field(default_factory=dict)  # what *text* was made with
+    args: dict = field(default_factory=dict)  # what *text* was made with; `unsure`: see `Jobs.reset`
 
     @property
     def finished(self) -> bool:
@@ -69,7 +73,9 @@ class Jobs:
         try:
             reply = self._link.call({"t": "job.start", "kind": kind, "args": dict(args)})
         except RequestRefused as refusal:
-            on_event(JobEvent("", kind, protocol.JOB_REFUSED, translate(refusal.msgid, refusal.details)))
+            unsure = {"unsure": True} if refusal.msgid in _MAY_HAVE_STARTED else {}
+            text = translate(refusal.msgid, refusal.details)
+            on_event(JobEvent("", kind, protocol.JOB_REFUSED, text, args=unsure))
             return None
         job_id = reply["job"]
         self._watchers[job_id] = (kind, on_event)
@@ -82,14 +88,15 @@ class Jobs:
         3): the service forgets this client's jobs (`jobs.forget` in
         `client_gone`) and a reconnect is a new client, so no job in flight
         will ever report again. Every watcher hears one final ``failed``
-        now, instead of a spinner that never stops; events held early are
+        now, instead of a spinner that never stops, with ``unsure`` in its
+        args: the job may have done what it was for. Events held early are
         dropped with the jobs they were for."""
         watchers, self._watchers = self._watchers, {}
         self._early.clear()
         text = _("The connection to the service was lost")
         for job_id, (kind, watcher) in watchers.items():
             try:
-                watcher(JobEvent(job_id, kind, protocol.JOB_FAILED, text))
+                watcher(JobEvent(job_id, kind, protocol.JOB_FAILED, text, args={"unsure": True}))
             except Exception:
                 log.exception("jobs: a %s watcher failed", kind)
 

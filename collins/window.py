@@ -2239,11 +2239,13 @@ class MainWindow(Adw.ApplicationWindow):
         The tabs go first, so that the service finds their sessions already
         leaving and does not type the exit keys a second time."""
 
-        def stayed(why: dict[str, str], over: Sequence[str] = ()) -> None:
+        def stayed(
+            why: dict[str, str], over: Sequence[str] = (), failed: Iterable[archiverules.Agent] = ()
+        ) -> None:
             if why and whole:
                 names = [self._name_of_one([sid]) for sid in over]
                 said = archiverules.project_stays(self._reasons(why), names)
-                dialogs.error_dialog(self, _("Background agent not stopped"), said)
+                dialogs.error_dialog(self, archiverules.not_stopped_heading(failed), said)
             elif why:
                 dialogs.error_dialog(self, _("Some sessions were not archived"), self._reasons(why))
 
@@ -2286,7 +2288,7 @@ class MainWindow(Adw.ApplicationWindow):
                         self._close_settled(page)
                     self._close_settled_elsewhere(over)
                     archive(going, ran)
-                stayed(left, over)
+                stayed(left, over, failed.values())
 
             if left and not chosen:
                 stayed(left)
@@ -2384,12 +2386,8 @@ class MainWindow(Adw.ApplicationWindow):
                 if event.result.get("worktree_removed") is True:
                     removed.append(agents[session_id].worktree)
             else:
-                # Refused is the service's own look, right before the stop.
-                failed[session_id] = agents[session_id]._replace(
-                    shared=event.state == protocol.JOB_REFUSED,
-                    finished=event.args.get("finished") is True,
-                    can_stop=False,
-                    why=event.text,
+                failed[session_id] = archiverules.not_stopped(
+                    agents[session_id], event.state == protocol.JOB_REFUSED, event.args, event.text
                 )
             stop_next()
 
@@ -2418,11 +2416,11 @@ class MainWindow(Adw.ApplicationWindow):
         is over: cancelled, or an agent that is not stopped."""
 
         def stands(agent: archiverules.Agent) -> None:
-            heading = _("Background agent not stopped")
+            heading = archiverules.not_stopped_heading([agent])
             body = (
                 archiverules.agent_stands(agent)
                 if agent.shared
-                else archiverules.cannot_stop_sentence(agent.why, archiving)
+                else archiverules.cannot_stop_sentence(agent, archiving)
             )
             # Nothing of a session at work there is touched. A finished one is
             # no reason not to archive this one and leave its agent alone.
