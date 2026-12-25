@@ -81,8 +81,9 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     }
     json.dump({"settings": settings}, fh)
 
-# The stand-in: the CLI's box, a transcript so the row resolves, and Ctrl+C
-# to leave by.
+# The stand-in: the CLI's box and what is typed into it, a transcript so the row
+# resolves, and Ctrl+C to leave by. It draws what it is sent as the CLI does: the
+# service says a first prompt is in once the screen has settled after it.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, sys, time, tty, uuid
 if "--help" in sys.argv:
@@ -106,12 +107,19 @@ if "--resume" not in sys.argv:
         fh.write(json.dumps({"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": now,
                              "message": {"role": "user", "content": "a session"}}) + "\n")
 tty.setraw(0)
-sys.stdout.write("\r\x1b[K\u276f\u00a0")
-sys.stdout.flush()
+text = ""
 while True:
+    sys.stdout.write("\r\x1b[K\u276f\u00a0" + text)
+    sys.stdout.flush()
     chunk = os.read(0, 4096)
     if not chunk or b"\x03" in chunk:
         break
+    for char in chunk.decode("utf-8", "replace"):
+        if char == "\r":
+            text = ""
+            sys.stdout.write("\r\n")
+        elif char.isprintable():
+            text += char
 """
 SHIM = f"{E2E}/bin/claude"
 with open(SHIM, "w", encoding="utf-8") as fh:
@@ -163,6 +171,8 @@ from collins.connection import CONNECTED  # noqa: E402
 from collins.prefs import PreferencesDialog  # noqa: E402
 from collins.state import AppState  # noqa: E402
 
+# This device is on no network, whichever machine runs the check.
+reachroutes.detect_routes = lambda: []
 i18n.init(AppState().get_setting("language"))
 trust.trust_dir(PROJECT)
 STUBS = {"pins_callers": True}  # commands allowed on any kernel
@@ -176,13 +186,18 @@ offers: list[dict] = []  # every `reach.offer` this window sent, in order
 
 
 def wait(predicate, seconds: float = 15.0):
-    """Wait, in a `yield from`, for *predicate*; its last word."""
+    """Wait, in a `yield from`, for *predicate*; its last word. One that runs
+    out fails the check by its line: what it waited for never comes true, or
+    the check after it is about something else."""
+    line = sys._getframe(1).f_lineno
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if predicate():
             return True
         yield 50
-    return bool(predicate())
+    ok = bool(predicate())
+    check(f"the wait at line {line} is over within {seconds:.0f} s", ok)
+    return ok
 
 
 def watch_offers(link) -> None:
@@ -268,6 +283,13 @@ def net_box(chip) -> tuple[bool, bool, str, bool]:
         chip._net_caption.get_text() if chip._net_caption.get_visible() else "",
         chip._restart.get_visible(),
     )
+
+
+def listed(win, text: str) -> None:
+    """The *Networks* list, as the person applies it in Preferences."""
+    row = PreferencesDialog(win.state, lambda: None)._networks_row
+    row.set_text(text)
+    row.emit("apply")
 
 
 def left_on() -> dict:
@@ -370,8 +392,10 @@ def put_away(win, elsewhere):
     def remembered(tab):
         """*tab*'s session left its network too, which is written down."""
         e2e_service.core_call("debug_reach_forwarder", tab.pty_id, True)
+        tab._reach_chip.popup()  # which has the networks read
         yield from wait(lambda: net_box(tab._reach_chip)[1])
         tick_net(tab._reach_chip, True)
+        tab._reach_chip.popdown()
         yield from wait(lambda: tab.session_id in left_on())
         check("its network is left on as well", tab.session_id in left_on(), (left_on(), net_box(tab._reach_chip)))
 
@@ -446,7 +470,7 @@ def put_away(win, elsewhere):
     yield from wait(lambda: sid in win.sidebar._rows)
 
     # Its transcript gone. (Deleted: a trash would go to the user's own.)
-    win.state.set_setting("reach_routes", ["192.168.77.0/24"])
+    listed(win, "192.168.77.0/24")
     tab = yield from resumed(win, sid)
     pty = tab.pty_id
     yield from lending(tab)
@@ -473,7 +497,9 @@ def put_away(win, elsewhere):
     shown = yield from started(win)
     yield from wait(lambda: tabs_of(win) == [shown])
     yield from wait(lambda: win.state.reach_session(sid) and win.state.reach_session(shown.session_id))
-    check("another is lent, with no tab", lent(pty) and marked(win, sid) and win.state.reach_session(sid) is True)
+    now = {"lent": lent(pty), "row": sid in win.sidebar._rows, "known": sid in win.store.known_sessions,
+           "marked": marked(win, sid), "launches": win.state.reach_session(sid)}  # fmt: skip
+    check("another is lent, with no tab", now["lent"] and now["marked"] and now["launches"] is True, now)
     elsewhere.call({"t": "store.delete", "session": sid})
     elsewhere.call({"t": "store.forget", "session": sid})
     ended = yield from over(pty)
@@ -522,29 +548,23 @@ def network(win, tab):
     def kept(**more) -> dict:
         return {sid: filed(pty), **{name: filed(on) for name, on in more.items()}}
 
-    def listed(text: str):
-        """The *Networks* list, as the person applies it in Preferences."""
-        row = PreferencesDialog(win.state, lambda: None)._networks_row
-        row.set_text(text)
-        row.emit("apply")
-
     # -- out of reach -----------------------------------------------------------------------------
     real_detect = reachroutes.detect_routes
-    listed("192.168.77.0/24")
+    listed(win, "192.168.77.0/24")
     e2e_service.core_call("debug_reach_forwarder", pty, True)
     chip.popup()
     routed = ROUTED.format("192.168.77.0/24")
     yield from wait(lambda: net_box(chip) == (False, True, routed, False))
     check("before it is ticked the box shows this device's networks", net_box(chip) == (False, True, routed, False), net_box(chip))
     reachroutes.detect_routes = lambda: []
-    listed("")
+    listed(win, "")
     chip.popdown()
     chip.popup()  # which has them read anew
     none = (False, False, "No networks found. Set them in Preferences.", False)
     yield from wait(lambda: net_box(chip) == none)
     check("with none found it cannot be ticked", net_box(chip) == none, net_box(chip))
     reachroutes.detect_routes = real_detect
-    listed("192.168.77.0/24")
+    listed(win, "192.168.77.0/24")
     chip.popdown()
     chip.popup()
     yield from wait(lambda: net_box(chip)[1])
@@ -604,7 +624,7 @@ def network(win, tab):
     check("…and nothing is with none", not chip._open.get_visible())
 
     # -- another list, applied in Preferences ----------------------------------------------------------
-    listed("192.168.78.0/24, 192.168.79.0/24")
+    listed(win, "192.168.78.0/24, 192.168.79.0/24")
     both = ["192.168.78.0/24", "192.168.79.0/24"]
     yield from wait(lambda: last_offer(pty)["routes"] == both)
     check("a list applied in Preferences is offered with nothing else done", last_offer(pty) == {**on, "routes": both}, last_offer(pty))
@@ -618,7 +638,7 @@ def network(win, tab):
 
     # -- this device on no network, under a tick ------------------------------------------------------------
     reachroutes.detect_routes = lambda: []
-    listed("")
+    listed(win, "")
     none = (True, True, "No networks found. Set them in Preferences.", False)
     yield from wait(lambda: net_box(chip) == none)
     check("with no network left the box stays ticked, and can be unticked", net_box(chip) == none, net_box(chip))
@@ -626,7 +646,7 @@ def network(win, tab):
     tick_net(chip, False)
     check("…which it is, and cannot be ticked back", net_box(chip)[:2] == (False, False) and left_on() == {}, net_box(chip))
     reachroutes.detect_routes = real_detect
-    listed(", ".join(both))
+    listed(win, ", ".join(both))
     chip.popdown()
     chip.popup()
     yield from wait(lambda: net_box(chip)[1])
@@ -791,7 +811,8 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     # Archived, brought back and resumed: nobody ticked that.
     win.state.set_setting("archive_running_session", "exit")
     win.archive_session(away_sid)
-    yield from wait(lambda: away_pty not in win.store.agent_ptys() and left_on() == {})
+    # The CLI leaves the table first, and what is lent goes with its shell.
+    yield from wait(lambda: away_pty not in win.store.agent_ptys() and left_on() == {} == client.lent())
     check("archived, it is ended and forgotten", client.lent() == {} and left_on() == {}, (client.lent(), left_on()))
     yield from wait(lambda: away_sid not in win.store.row_ids())
     win._undo_archive_now()
@@ -826,7 +847,7 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     yield from wait(lambda: tabs_of(win) == [back])
     check("ticked again, it is left on", left_on() == {away_sid: filed(again_pty)} and tabs_of(win) == [back], left_on())
     theirs.request({"t": "store.archive", "sessions": [away_sid], "archived": True})
-    yield from wait(lambda: again_pty not in win.store.agent_ptys() and left_on() == {})
+    yield from wait(lambda: again_pty not in win.store.agent_ptys() and left_on() == {} == client.lent())
     check("archived by another client, it is forgotten here", left_on() == {} and client.lent() == {}, (left_on(), client.lent()))
     other.shutdown()
     return back
