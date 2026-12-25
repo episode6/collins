@@ -1596,7 +1596,6 @@ class PreferencesDialog(Adw.Dialog):
 
         def caption(text: str, *settings: str) -> None:
             row = Adw.ActionRow(activatable=False, selectable=False)
-            row.add_css_class("dim-label")
             row.set_subtitle(text)
             group.add(_searchable(row), *settings)
 
@@ -1633,7 +1632,7 @@ class PreferencesDialog(Adw.Dialog):
         )
         caption(
             _(
-                "The addresses and ranges that may connect (192.168.1.20 192.168.2.0/24), all of "
+                "The addresses and ranges that may connect (192.168.1.31 192.168.2.0/24), all of "
                 "private networks. Empty: nobody. Any address of the service's own machine has to "
                 "be listed by itself: a range never lets it in"
             ),
