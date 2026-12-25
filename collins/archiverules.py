@@ -7,10 +7,16 @@ Archiving or trashing a session stops it, and the service is what makes that
 so. The counts here are for the asking only: they are read off the rows this
 window has, and a session that starts running after they were taken is ended by
 the service all the same.
+
+A session that runs on as a background agent (`/bg`) is the CLI's, not the
+service's, and no archive ends it: it is stopped only once a person has said so
+in a dialog of its own, whatever the settings say. `Agent` is what that dialog
+goes by, and the sentences are the second half of this module.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from typing import NamedTuple
 
@@ -31,7 +37,8 @@ class Row(NamedTuple):
 def running_counts(items: Iterable) -> tuple[int, int]:
     """How many of *items* (anything with `running` and `busy`) run on the
     service, and how many of those are working right now. A `busy` with nothing
-    running here is a background agent's of the CLI's, which no archive ends."""
+    running here is a background agent's of the CLI's: those are counted and
+    asked about by themselves (`agents_sentence`)."""
     running = [item for item in items if item.running]
     return len(running), sum(1 for item in running if item.busy)
 
@@ -99,3 +106,110 @@ def names_list(names: Sequence[str], limit: int = NAMES_MAX) -> str:
     if len(names) > limit:
         lines.append(_("and {more} more").format(more=len(names) - limit))
     return "\n".join(lines)
+
+
+# -- background agents ----------------------------------------------------------------
+
+
+class Agent(NamedTuple):
+    """What the service's ``agent.check`` found out about a session that runs
+    on as a background agent of the CLI's."""
+
+    worktree: str = ""  # the git worktree it works in
+    dirty: bool = False  # which has uncommitted changes, or could not be read
+    shared: bool = False  # and in which another session works
+    can_stop: bool = True
+    why: str = ""  # it cannot be stopped, in words
+
+
+def agent_of(ok: bool, result: Mapping, text: str = "") -> Agent | None:
+    """An `Agent` off the check's outcome: *result* when it is *ok*, else
+    *text*, why there is none. None when no agent runs the session (any more).
+    What is not clearly said is an agent that cannot be stopped."""
+    if not ok:
+        return Agent(can_stop=False, why=text)
+    can_stop = result.get("can_stop") is True
+    if can_stop and not result.get("job"):
+        return None
+    worktree = result.get("worktree")
+    why = result.get("error")
+    return Agent(
+        worktree=worktree if isinstance(worktree, str) else "",
+        dirty=result.get("dirty") is not False,
+        shared=result.get("shared") is not False,
+        can_stop=can_stop,
+        why=translate(why) if isinstance(why, str) else "",
+    )
+
+
+def agent_sentence(name: str, agent: Agent) -> str:
+    """What a person is asked before the agent of the session *name* is
+    stopped."""
+    said = [
+        _(
+            "“{name}” runs as a Claude background agent (/bg). Collins does not fully "
+            "support /bg agents: the CLI stops it, and may delete its worktree."
+        ).format(name=name)
+    ]
+    if agent.worktree and agent.dirty:
+        said.append(
+            _(
+                "{path} has uncommitted changes. They are lost if the CLI deletes the worktree."
+            ).format(path=agent.worktree)
+        )
+    elif agent.worktree:
+        said.append(_("{path} may be deleted. Its branch stays.").format(path=agent.worktree))
+    return "\n\n".join(said)
+
+
+def agents_sentence(agents: Iterable[Agent]) -> str:
+    """The same of several, in a dialog over many sessions; "" for none."""
+    stopping = list(agents)
+    if not stopping:
+        return ""
+    said = _(
+        "Background agents (/bg) among them: {n}. Collins does not fully support /bg "
+        "agents: the CLI stops each, and may delete its worktree."
+    ).format(n=len(stopping))
+    dirty = sum(1 for agent in stopping if agent.worktree and agent.dirty)
+    if dirty:
+        said += "\n\n" + _("Worktrees with uncommitted changes: {d}.").format(d=dirty)
+    return said
+
+
+def agent_stands(agent: Agent) -> str:
+    """Why an agent is not stopped, as one line; "" when it can be. Another
+    session in its worktree comes before everything else."""
+    if agent.shared and agent.worktree:
+        return _("Not stopped: another session is working in {path}.").format(path=agent.worktree)
+    if agent.can_stop and not agent.shared:
+        return ""
+    return agent.why or _("Collins cannot stop this background agent.")
+
+
+def cannot_stop_sentence(why: str, archiving: bool) -> str:
+    """What a gesture on one session says when its agent cannot be stopped,
+    or was not: *archiving* one can go on without that, and nothing else can."""
+    said = (
+        _(
+            "Collins cannot stop this background agent. Stop it with the CLI first, or "
+            "archive the session and leave the agent running."
+        )
+        if archiving
+        else _("Collins cannot stop this background agent. Stop it with the CLI first.")
+    )
+    return "\n\n".join(filter(None, [said, why]))
+
+
+def removed_title(worktrees: Sequence[str]) -> str:
+    """The toast once the CLI took these worktrees with their agents."""
+    if len(worktrees) == 1:
+        return _("The CLI removed worktree {name}; its branch stays").format(
+            name=os.path.basename(worktrees[0].rstrip("/"))
+        )
+    return _("The CLI removed {n} worktrees; their branches stay").format(n=len(worktrees))
+
+
+def reasons(names: Mapping[str, str], why: Mapping[str, str]) -> str:
+    """*why*, by session id, a line each with the session's name."""
+    return "\n".join(f"{names.get(sid, sid[:8])}: {said}" for sid, said in why.items())

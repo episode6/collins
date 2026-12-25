@@ -66,3 +66,91 @@ def test_the_names_and_how_many_more():
     assert archiverules.names_list(names[:2]) == "s0\ns1"
     assert archiverules.names_list(names[:10]).splitlines() == names[:10]
     assert archiverules.names_list(names).splitlines() == [*names[:10], "and 2 more"]
+
+
+# -- background agents ----------------------------------------------------------------
+
+TREE = "/src/app/.claude/worktrees/fix"
+ASK = (
+    "“Fix it” runs as a Claude background agent (/bg). Collins does not fully support "
+    "/bg agents: the CLI stops it, and may delete its worktree."
+)
+CLEAN = {
+    "job": "ab12", "cwd": TREE, "worktree": TREE, "dirty": False, "shared": False, "can_stop": True,
+}
+
+
+def test_the_agent_off_the_services_check():
+    assert archiverules.agent_of(True, CLEAN) == archiverules.Agent(worktree=TREE)
+    assert archiverules.agent_of(True, {**CLEAN, "worktree": None}) == archiverules.Agent()
+    assert archiverules.agent_of(True, {**CLEAN, "job": None}) is None  # none runs any more
+
+
+def test_an_agent_nobody_can_tell_about_cannot_be_stopped():
+    unread = {**CLEAN, "job": None, "can_stop": False, "error": "The list could not be read"}
+    agent = archiverules.agent_of(True, unread)
+    assert not agent.can_stop and archiverules.agent_stands(agent) == "The list could not be read"
+    failed = archiverules.agent_of(False, {}, "The connection to the service was lost")
+    assert archiverules.agent_stands(failed) == "The connection to the service was lost"
+    # An answer that leaves something out says yes to nothing.
+    for missing in ("dirty", "shared", "can_stop"):
+        short = {key: value for key, value in CLEAN.items() if key != missing}
+        agent = archiverules.agent_of(True, short)
+        assert agent.dirty if missing == "dirty" else archiverules.agent_stands(agent)
+    assert archiverules.agent_of(True, {}) is not None
+
+
+def test_what_is_asked_before_an_agent_is_stopped():
+    said = archiverules.agent_sentence
+    assert said("Fix it", archiverules.Agent()) == ASK
+    assert said("Fix it", archiverules.Agent(TREE)) == (
+        f"{ASK}\n\n{TREE} may be deleted. Its branch stays."
+    )
+    assert said("Fix it", archiverules.Agent(TREE, dirty=True)) == (
+        f"{ASK}\n\n{TREE} has uncommitted changes. They are lost if the CLI deletes the worktree."
+    )
+
+
+def test_what_is_asked_before_several_are():
+    said = archiverules.agents_sentence
+    clean, dirty = archiverules.Agent(TREE), archiverules.Agent(TREE, dirty=True)
+    two = (
+        "Background agents (/bg) among them: 2. Collins does not fully support /bg agents: "
+        "the CLI stops each, and may delete its worktree."
+    )
+    assert said([]) == ""
+    assert said([clean, archiverules.Agent()]) == two
+    assert said([clean, dirty]) == f"{two}\n\nWorktrees with uncommitted changes: 1."
+
+
+def test_why_an_agent_stays():
+    stands = archiverules.agent_stands
+    shared = f"Not stopped: another session is working in {TREE}."
+    assert stands(archiverules.Agent(TREE, dirty=True)) == ""
+    assert stands(archiverules.Agent(TREE, shared=True)) == shared
+    assert stands(archiverules.Agent(TREE, shared=True, can_stop=False, why="no")) == shared
+    assert stands(archiverules.Agent(can_stop=False)) == "Collins cannot stop this background agent."
+
+
+def test_only_an_archive_can_go_on_without_the_stop():
+    archiving = archiverules.cannot_stop_sentence("The CLI said no", True)
+    assert archiving == (
+        "Collins cannot stop this background agent. Stop it with the CLI first, or archive "
+        "the session and leave the agent running.\n\nThe CLI said no"
+    )
+    assert archiverules.cannot_stop_sentence("", False) == (
+        "Collins cannot stop this background agent. Stop it with the CLI first."
+    )
+
+
+def test_a_worktree_the_cli_took():
+    assert archiverules.removed_title([TREE]) == "The CLI removed worktree fix; its branch stays"
+    assert archiverules.removed_title([TREE, "/b"]) == (
+        "The CLI removed 2 worktrees; their branches stay"
+    )
+
+
+def test_the_reasons_go_by_name():
+    assert archiverules.reasons({"a" * 36: "Fix it"}, {"a" * 36: "no", "b" * 36: "nor"}) == (
+        "Fix it: no\nbbbbbbbb: nor"
+    )
