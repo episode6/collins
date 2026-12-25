@@ -254,18 +254,20 @@ the pty's shell
   launch 10 s from when its CLI is seen up (or its forwarder lost), then says
   `failed` once.
 - **`starting` is a launch with the launcher in its line and no forwarder yet**,
-  a restart's too (`reach_launch_settled`), and a forwarder lost while the CLI
-  runs (`_reach_forwarder`). It ends in `ready`, in `failed` by the watch, in
+  a restart's too (`reach_launch_settled`), a forwarder lost while the CLI runs
+  or before it was ever seen (`_reach_forwarder`; `cli_ever_ran`), and an adopted
+  session whose CLI runs (`start_reach`). It ends in `ready`, in `failed` by the watch, in
   `off` as the CLI leaves, or with the pty. Ask `_reach_owed`, never
   `reach_asked`: one attached to an agent of the daemon was asked and reads
   `off`. A reason is set while a forwarder is there to hide it, before one goes
-  and after one came, or clients hear a word in between. A line that was never
-  typed (`_held_off`), or whose CLI no poll saw, reads `starting` for as long as
-  its shell lives.
+  and after one came, or clients hear a word in between. **It has no clock before
+  the CLI is seen**: a line that was never typed (`_held_off`), or whose CLI no
+  poll saw, reads `starting` for as long as its shell lives. A clock from the
+  launch would call a slow shell `failed` and offer the restart that starts it
+  over.
 - **A restarted service** gets the forwarder back within 2 s: it reconnects,
-  `_reach_adopted` reads the row. Until then the session reads `off`, not
-  `starting`, so a tab that is back first offers a restart for that moment; one
-  whose forwarder stays away reads `failed` 10 s after `start_reach`.
+  `_reach_adopted` reads the row. `start_reach` says `starting` of it before any
+  client is told, and `failed` 10 s later of one whose forwarder stays away.
 - **`proctree` knows the wrapper** (`argv_is_agent` reads the command after
   `--`), so busy, close and the shim's ancestry hold; the namespace's processes
   are ordinary descendants of the pty's shell.
@@ -460,12 +462,15 @@ The footer's **Client access** chip decides nothing.
   box is ticked by hand once it can be.
 - **A session on its way is the service's to tell** (`reachstatus.starting`):
   no restart offered, a ticked box movable, the same in the tab that launched it,
-  in one that attaches meanwhile and in another window. The window keeps no wait
-  and guesses nothing from what it asked. The one thing it adds: between the
-  service's yes to *Restart to enable* and its next event of the session the
-  button is hidden (`ReachChip._restarting`), since the last event is still the
-  old launch's. A restart the CLI never left for is followed by no event, so the
-  button is back only with the next one, or in the next tab.
+  in one that attaches meanwhile and in another window. The window guesses nothing
+  from what it asked. The one thing it adds: from the service's yes to *Restart to
+  enable* the button is hidden (`ReachChip._restarting`) until an event says how
+  that goes (`reachstatus.restart_told`: `ready`, or any reason but `off`, which
+  is the old agent seen to have left). A restart the CLI never left for is given
+  up by the service after 12 s with no event at all, so the button is back by the
+  chip's own clock, `reachstatus.RESTART_WAIT_S`, which has to outlast that. In
+  another tab or client the button can show for the moment of that `off`; a click
+  there is refused (`can_restart`).
 - **The networks it names** are `state`'s `routes` with the network on, and
   `networks()` before that and until the first offer is out (`offered_at`). It
   has them read (`read_networks`) as the popover opens and as a new-chat screen

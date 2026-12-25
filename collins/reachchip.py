@@ -101,8 +101,9 @@ class ReachChip(Gtk.MenuButton):
         self._ahead_net = False
         self._ahead = False
         self._event: dict | None = None
-        # The service has taken a restart from here and said nothing since.
-        self._restarting = False
+        # The service has taken a restart from here and has not said since how
+        # it goes: the timer that ends the wait for that, else 0.
+        self._restarting = 0
         self._rows: list | None = None
         self._ticker = 0
         self.add_css_class("flat")
@@ -170,7 +171,8 @@ class ReachChip(Gtk.MenuButton):
     def on_reach_event(self, event: dict) -> None:
         """A `reach` event for this tab's pty: who serves it now."""
         self._event = event
-        self._restarting = False
+        if reachstatus.restart_told(event):
+            self._restart_over()
         self.sync()
 
     def forget(self) -> None:
@@ -180,7 +182,7 @@ class ReachChip(Gtk.MenuButton):
         detach keeps.)"""
         self._event = None
         self._ahead_net = self._ahead = False
-        self._restarting = False
+        self._restart_over()
         self.sync()
 
     def take_ahead(self) -> Ahead:
@@ -361,11 +363,24 @@ class ReachChip(Gtk.MenuButton):
         )
 
     def _on_restarting(self, pty: int) -> None:
-        """The service took the restart: until its next event says how the
-        session stands, no other is offered."""
+        """The service took the restart: until it says how that goes, no other
+        is offered (`reachstatus.RESTART_WAIT_S` at most: nothing is said of
+        one the CLI never left for)."""
         if self._pty() == pty:
-            self._restarting = True
+            self._restart_over()
+            wait = int(reachstatus.RESTART_WAIT_S * 1000)
+            self._restarting = GLib.timeout_add(wait, self._restart_waited)
             self.sync()
+
+    def _restart_waited(self) -> bool:
+        self._restarting = 0
+        self.sync()
+        return GLib.SOURCE_REMOVE
+
+    def _restart_over(self) -> None:
+        if self._restarting:
+            GLib.source_remove(self._restarting)
+            self._restarting = 0
 
     def _on_toggled(self, box: Gtk.CheckButton) -> None:
         """The person moved the Commands switch; as `_on_net_toggled`, but it

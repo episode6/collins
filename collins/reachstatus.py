@@ -45,6 +45,11 @@ SETTLE_S = 1.0
 # (`hosting.ORPHAN_HOLD_S`).
 REACH_LEFT_S = 30.0
 
+# How long after the service's yes to a restart the chip offers no other when
+# it hears nothing: the service gives a CLI that does not leave 12 s
+# (`service.session.RESTART_GIVE_UP_TICKS`), and says so in the terminal alone.
+RESTART_WAIT_S = 15.0
+
 _word: str | None = None
 _listeners: list[Callable[[str | None], None]] = []
 
@@ -152,6 +157,12 @@ def left_ptys(
 
 
 # -- one session's network -----------------------------------------------------
+
+
+def restart_told(event: Mapping) -> bool:
+    """Whether a `reach` event says how a restart asked for here goes on.
+    `off` does not: that is the old agent, seen to have left."""
+    return event.get("ready") is True or event.get("reason") not in (None, "off")
 
 
 def starting(event: Mapping | None) -> bool:

@@ -184,6 +184,19 @@ def test_only_the_service_says_that_a_session_is_starting(event, starting) -> No
     assert reachstatus.starting(event) is starting
 
 
+def test_what_ends_the_wait_after_a_restart_is_no_word_on_the_old_agent() -> None:
+    for event in (YES, STARTING, {"reason": "failed"}, {"ready": False, "reason": "unavailable"}):
+        assert reachstatus.restart_told(event), event
+    for event in (NO, {}, {"ready": False}, {"commands": 1}):
+        assert not reachstatus.restart_told(event), event
+
+
+def test_the_wait_after_a_restart_outlasts_the_service_s() -> None:
+    from collins.service import session
+
+    assert reachstatus.RESTART_WAIT_S * 1000 > session.RESTART_POLL_MS * session.RESTART_GIVE_UP_TICKS
+
+
 @pytest.mark.parametrize("event", [YES, NO, None, {}, STARTING])
 @pytest.mark.parametrize("networks", [None, [], FOUND])
 @pytest.mark.parametrize("word", [None, CANNOT, reachstatus.AVAILABLE])

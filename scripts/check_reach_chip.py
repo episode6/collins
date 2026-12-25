@@ -877,11 +877,38 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     again_chip._restart.emit("clicked")
     yield from wait(lambda: steps[-1:] == [("failed", True)] and ("starting", False) in steps)
     # `off` between them is the old CLI seen to have gone.
-    said_so = [step for step in steps if step[0] != "off"]
     after = [("asked", False), ("starting", False), ("failed", True)]
-    check("restarted, no other is offered until the service says that this one failed", said_so == after, steps)
+    told = [step for step in steps if step != ("off", False)]
+    check("restarted, no other is offered until the service says that this one failed", told == after, steps)
     grace(60)
     yield from wait(lambda: again.probe("restart_ticks") is None and again.takes_prompt())
+
+    # One the service takes and says nothing more of, as of a CLI that never
+    # leaves. The chip hears what a check makes up here, never the service.
+    link, failed = apilink.current(), dict(again_chip._event)
+    real_send, patience = link.send, reachstatus.RESTART_WAIT_S
+
+    def yes_alone(message, on_reply=None, *rest, **how):
+        if message["t"] != "reach.restart":
+            return real_send(message, on_reply, *rest, **how)
+        return on_reply({})
+
+    link.send, reachstatus.RESTART_WAIT_S = yes_alone, 60.0
+    again_chip._restart.emit("clicked")
+    hidden = [net_box(again_chip)[3]]
+    again_chip.on_reach_event({**failed, "reason": "off"})
+    hidden.append(net_box(again_chip)[3])
+    check("the old agent's leaving brings no button back", hidden == [False, False], hidden)
+    again_chip.on_reach_event({**failed, "reason": "starting"})
+    check("…starting says so", net_box(again_chip) == starting, net_box(again_chip))
+    again_chip.on_reach_event(failed)
+    check("…and failed offers it again", net_box(again_chip)[3], net_box(again_chip))
+    reachstatus.RESTART_WAIT_S = 0.5
+    again_chip._restart.emit("clicked")
+    check("a restart nothing more is heard of hides it", not net_box(again_chip)[3], net_box(again_chip))
+    yield from wait(lambda: net_box(again_chip)[3])
+    check("…for a while", net_box(again_chip)[3], net_box(again_chip))
+    link.send, reachstatus.RESTART_WAIT_S = real_send, patience
 
     # Archived by another client's hand, with no tab here.
     e2e_service.core_call("debug_reach_forwarder", again_pty, True)
