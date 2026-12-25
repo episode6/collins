@@ -3332,6 +3332,7 @@ class ServiceCore:
         self.jobs.register("session.repair", self._repair_job)
         self.jobs.register("worktree.check", self._worktree_check_job)
         self.jobs.register("agent.check", background.agent_check)
+            entering=self._entering_worktrees,
         self.jobs.register("agent.stop", background.agent_stop)
         self.store.connect("refreshed", lambda *_a: self.sync_transcript_paths())
         background.start()
@@ -4601,6 +4602,17 @@ class ServiceCore:
         still dying in *path* gone (looked at here, on the main loop), then
         no session's CLI running there."""
         landed = threading.Event()
+    def _entering_worktrees(self) -> list[str]:
+        """Where each agent pty was started whose CLI has been asked for a
+        worktree and is in none yet. One whose CLI has left enters none."""
+        return [
+            record.session.cwd
+            for record in self._records()
+            if record.session.cwd
+            and not (record.cli_ever_ran and not record.session.has_running_command())
+            and record.session.entering_worktree()
+        ]
+
         free = [False]
 
         def look() -> bool:

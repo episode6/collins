@@ -2417,14 +2417,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         def stands(agent: archiverules.Agent) -> None:
             heading = archiverules.not_stopped_heading([agent])
+            passing = agent.entering  # over in a moment, and nothing was asked of the agent
             body = (
                 archiverules.agent_stands(agent)
-                if agent.shared
+                if agent.shared or passing
                 else archiverules.cannot_stop_sentence(agent, archiving)
             )
             # Nothing of a session at work there is touched. A finished one is
             # no reason not to archive this one and leave its agent alone.
-            if not archiving or (agent.shared and not agent.finished):
+            if not archiving or passing or (agent.shared and not agent.finished):
                 dialogs.info_dialog(self, heading, body, close_label=_("Close"))
                 return
             ask(heading, body, _("Archive Only"), lambda _pages: then(False, True), destructive=False)

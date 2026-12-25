@@ -3620,6 +3620,9 @@ class _Host:
 
 
 def _store_core(app_state, tmp_path):
+    def set_on_read(self, on_read):
+        pass
+
     service_state = app_state.AppState(migrate=True, device=False)
     core = ServiceCore(state=service_state, state_dir=tmp_path / "pty")
     store = SessionStore(service_state)
@@ -6823,3 +6826,81 @@ def test_every_pty_the_service_forks_asks_whether_it_may():
     assert source.count("ptys.spawn(") == 1
     assert "self.ptys.spawn(" in inspect.getsource(ServiceCore._spawn_pty)
     assert "self.held_msgid(cwd, worktree=worktree)" in inspect.getsource(ServiceCore._spawn_pty)
+@pytest.fixture
+def entering(away, agent, monkeypatch):
+    """A `claude -w` typed in a repository a moment before a stop there begins:
+    its CLI runs, and is in no worktree so far. `where` is what it works in."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod, "freshen", lambda cwd: ("fetched", "origin/main"))
+
+    def start(cwd="alpha", **extra):
+        pty = agent.run(cwd=cwd, **{"worktree": True, **extra})
+        return away.core.sessions[pty]
+
+    return start
+
+
+ENTERING = "Not stopped: a session of this repository is still entering its worktree; try again in a moment"
+
+
+def test_an_agent_is_not_stopped_while_a_worktree_is_asked_for_in_its_repository(away, agent, entering):
+    record = entering()
+    assert away.core._entering_worktrees() == [str(away.tmp / "alpha")]
+    told = agent.job("agent.stop")
+    assert (told["state"], told["msgid"], told["args"]) == ("refused", ENTERING, {"entering": True})
+    assert agent.stops() == [] and not away.core.background.holding
+    other = away.tmp / "alpha" / ".claude" / "worktrees" / "other"
+    other.mkdir()
+    record.session.current_agent_cwd = lambda: str(other)
+    assert agent.job("agent.stop")["state"] == "done" and agent.stops() == ["stop job1"]
+
+
+@pytest.mark.parametrize(
+    "who", ["another repository's", "without the flag", "its CLI gone", "long ago", "bound"]
+)
+def test_a_session_that_enters_no_worktree_there_holds_no_stop(away, agent, entering, monkeypatch, who):
+    from collins.service import session as session_mod
+
+    if who == "another repository's":
+        subprocess.run(["git", "init", "-q", str(away.tmp / "beta")], check=True)
+        entering(cwd="beta")
+        assert away.core._entering_worktrees() == [str(away.tmp / "beta")]
+    elif who == "without the flag":
+        entering(worktree=False)
+    else:
+        record = entering()
+        assert away.core._entering_worktrees()
+        if who == "its CLI gone":
+            record.cli_ever_ran = True
+            os.killpg(os.tcgetpgrp(record.pty().master), signal.SIGKILL)
+            assert pump(5, lambda: not record.pty().has_running_command())
+        elif who == "long ago":
+            monkeypatch.setattr(session_mod, "WORKTREE_ENTER_S", 0.0)
+        else:
+            record.session.session_id = away.ids["beta1"]
+    if who != "another repository's":
+        assert away.core._entering_worktrees() == []
+    assert agent.job("agent.stop")["state"] == "done" and agent.stops() == ["stop job1"]
+
+
+def test_a_stop_nobody_knows_the_end_of_holds_its_worktree_on(away, agent, tmp_path, monkeypatch):
+    """The command ran out of time, and the agent may go yet."""
+    from collins.service import bgagents as bgagents_mod
+
+    monkeypatch.setattr(bgagents_mod, "STOP_TIMEOUT_S", 0.3)
+    listing = tmp_path / "agents.json"
+    stage_cli('[ "$1" = stop ] && exec sleep 5; exec sleep 300', agents=f"cat '{listing}'")
+    told = agent.job("agent.stop")
+    assert told["state"] == "failed" and told["args"]["unsure"] is True
+    spawn = {"t": "spawn", "kind": "agent", "cwd": str(agent.tree), "cols": 80, "rows": 24}
+    _refused(away, spawn)
+    _refused(away, {**spawn, "cwd": str(away.tmp / "alpha"), "worktree": True}, REPOSITORY_HELD)
+    again = agent.job("agent.stop")
+    assert (again["state"], again["msgid"]) == ("refused", bgagents_mod.SETTLING_MSGID)
+    listing.write_text("[]")
+    away.core.background.poller.refresh()
+    assert pump(5, lambda: not away.core.background.holding)
+    assert away.client.request(spawn)["cwd"] == str(agent.tree)
+
+

@@ -122,6 +122,7 @@ class Agent(NamedTuple):
     can_stop: bool = True
     why: str = ""  # it cannot be stopped, in words
     unsure: bool = False  # it was asked to stop, and whether it did is not known
+    entering: bool = False  # a session on its way into a worktree may get this one: ask again soon
 
 
 def agent_of(ok: bool, result: Mapping, text: str = "") -> Agent | None:
@@ -154,6 +155,7 @@ def not_stopped(agent: Agent, refused: bool, args: Mapping, text: str) -> Agent:
         shared=refused and bool(args.get("path")),
         finished=args.get("finished") is True,
         unsure=args.get("unsure") is True,
+        entering=refused and args.get("entering") is True,
         can_stop=False,
         why=text,
     )

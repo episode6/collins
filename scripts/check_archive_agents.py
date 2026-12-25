@@ -16,6 +16,10 @@ here, all of it with *Never Ask* set:
 - one whose worktree another session works in is not stopped nor archived,
   found so at the question or only at the stop; beside an agent that is over
   and still listed it says that, and can be archived without the stop;
+- one whose worktree a session just started with `claude -w` may be given is
+  not stopped until that one is in its own;
+- after a stop nobody can tell the end of, nothing starts in its worktree and it
+  is not asked to stop again until the list has it as over;
 - a stop that fails archives nothing and says what the CLI said, and *Archive
   Only* there, or where there is no stop to be had, leaves the agent running;
 - the tab attached to an agent closes with it, its unsaved files asked about
@@ -61,6 +65,7 @@ ALPHA, BETA = f"{E2E}/dev/alpha", f"{E2E}/dev/beta"
 LISTED = f"{E2E}/agents.json"  # what the stand-in's `agents` answers
 STOPS = f"{E2E}/stops"  # a line per `stop`
 WAYS = f"{E2E}/ways"  # <job>: how its `stop` goes, when not plainly
+ENTERS = f"{E2E}/enters"  # the worktree a `-w` goes into, once the file is there
 ASIDE = f"{E2E}/trashed"
 SHIM = f"{E2E}/bin/claude"
 
@@ -84,7 +89,8 @@ with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
 # The stand-in. `stop` takes the job off the list, unless its file in WAYS says
 # "removes" (its worktree goes too), "garbles" (and the list cannot be read
 # after it) or "refuses" (it stays, with a word on
-# stderr). `attach` is a session's box, which Ctrl+C or its job's end leaves.
+# stderr). `attach` is a session's box, which Ctrl+C or its job's end leaves. A
+# `-w` is one that enters the worktree ENTERS names once there is one.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, select, shutil, sys, tty
 argv = sys.argv[1:]
@@ -112,6 +118,15 @@ elif argv[:1] == ["stop"]:
     with open("@LISTED@.new", "w") as fh:
         json.dump([job for job in jobs if job["id"] != argv[1]], fh)
     os.replace("@LISTED@.new", "@LISTED@")
+elif "-w" in argv:
+    tty.setraw(0)
+    sys.stdout.write("\r\x1b[K\u276f\u00a0")
+    sys.stdout.flush()
+    while True:
+        if os.path.exists("@ENTERS@"):
+            os.chdir(open("@ENTERS@").read())
+        if select.select([0], [], [], 0.1)[0] and b"\x03" in os.read(0, 4096):
+            break
 elif argv[:1] == ["attach"]:
     tty.setraw(0)
     sys.stdout.write("\r\x1b[K\u276f\u00a0")
@@ -121,7 +136,8 @@ elif argv[:1] == ["attach"]:
             break
 """
 with open(SHIM, "w", encoding="utf-8") as fh:
-    fh.write(_SHIM.replace("@LISTED@", LISTED).replace("@STOPS@", STOPS).replace("@WAYS@", WAYS))
+    fh.write(_SHIM.replace("@LISTED@", LISTED).replace("@STOPS@", STOPS).replace("@WAYS@", WAYS)
+             .replace("@ENTERS@", ENTERS))
 os.chmod(SHIM, 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 
@@ -321,6 +337,22 @@ FINISHED = ("Not stopped: a finished background agent is still listed in {path}.
 REFUSED = "Claude Code did not stop the background agent: error: unknown command 'stop'"
 
 
+HELD = "A background agent in this worktree is being stopped"
+SETTLING = ("This background agent's stop has not settled yet; try again in a moment\n\nLook for it in the "
+            "CLI's agent view, or archive the session anyway.")
+ENTERING = ("Not stopped: a session of this repository is still entering its worktree; try again in a "
+            "moment")
+
+
+def refused(message: dict) -> str:
+    """Why the service refuses it; "" when it does not."""
+    try:
+        apilink.call(message)
+    except apilink.RequestRefused as said:
+        return said.msgid
+    return ""
+
+
 def one_agent(win, toasts):
     path = tree("clean")
     goes("clean1", "removes")
@@ -427,6 +459,45 @@ def not_stopped(win):
         "agent view, or archive the session anyway.", ["Cancel", "Archive Only"]), said)
     yield from answer(win, "cancel")
     check("...with nothing archived", here(win, FAILS) and stops() == ["stop fails2"])
+    spawn = {"t": "spawn", "kind": "agent", "cwd": path, "cols": 80, "rows": 24}
+    check("...and nothing starts in its worktree, which may go yet", refused(spawn) == HELD, refused(spawn))
+    yield from agents(win, (FAILS, "fails2", path))
+    win.archive_session(FAILS)
+    yield from question(win)
+    yield from answer(win, "confirm")
+    said = yield from question(win)
+    check("...nor is it asked to stop again meanwhile", said == (UNSURE, SETTLING, ["Cancel", "Archive Only"])
+          and stops() == [], said)
+    yield from answer(win, "cancel")
+    yield from agents(win)
+    pty = apilink.call(spawn).get("pty")
+    check("...until the list has it as over", pty is not None)
+    win._stop_pty(pty)
+    yield from until(lambda: not win.store.pty_running(pty))
+
+    # A `claude -w` typed a moment ago may be handed the worktree the agent leaves.
+    yield from agents(win, (FAILS, "fails4", path))
+    entering = win.start_background_session(ALPHA, worktree=True, is_git=True)
+    yield from until(entering.takes_prompt)
+    win.archive_session(FAILS)
+    yield from question(win)
+    yield from answer(win, "confirm")
+    said = yield from question(win)
+    check("an agent is not stopped while a session here is on its way into a worktree",
+          said == (STANDS, ENTERING, ["Close"]), said)
+    yield from answer(win, "ok")
+    check("...nor archived", here(win, FAILS) and stops() == [])
+    with open(ENTERS, "w", encoding="utf-8") as fh:
+        fh.write(tree("elsewhere"))
+    yield 500
+    win.archive_session(FAILS)
+    yield from question(win)
+    yield from answer(win, "confirm")
+    yield from until(lambda: win.state.is_archived(FAILS))
+    check("...and is once that one is in its own", win.state.is_archived(FAILS) and stops() == ["stop fails4"])
+    yield from back(win, FAILS)
+    win._stop_pty(entering.pty_id)
+    yield from until(lambda: not win.store.pty_running(entering.pty_id))
 
     # A refusal that is not the look at the worktree: here, a connection gone.
     yield from agents(win, (FAILS, "fails3", path))
@@ -648,6 +719,7 @@ def several(win):
     yield from answer(win, "ok")
     check("...in that order", stops() == [f"stop {places[sid][0]}" for sid in in_order])
     goes(places[last][0], "")
+    yield from agents(win)  # over by now, or it is not asked to stop again
     yield from agents(win, (last, *places[last]))
     win.activate_action("win.archive-project", archive)
     yield from question(win)

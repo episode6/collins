@@ -114,6 +114,7 @@ from ..sessions import (
     _scan_transcript,
     recreatable_worktree,
     recreate_worktree,
+    worktree_dir,
     worktree_project_root,
     worktree_shares_project,
 )
@@ -189,6 +190,10 @@ NEW_CHAT_IDLE_SHELL_TICKS = 20  # ~6s
 # one that worked.
 WORKTREE_LAUNCH_POLL_MS = 500
 WORKTREE_LAUNCH_POLL_TICKS = 30  # ~15s
+# How long a typed `claude -w` counts as on its way into its worktree
+# (`Session.entering_worktree`): a CLI that is in none by then has stopped short
+# of making one (its trust question, a login) and may never.
+WORKTREE_ENTER_S = 120.0
 WORKTREE_LAUNCH_GONE_TICKS = 2  # looks in a row that miss a CLI seen before: it has left
 # The restart the footer chip's "Restart to apply" runs: the CLI is asked
 # to exit (its Ctrl+C Ctrl+C), nudged again when it hasn't gone, and the
@@ -769,6 +774,7 @@ class Session:
         # Whether the launch attached to a running background agent (the
         # provider's `claude attach`) rather than resuming a transcript: its
         # turns are announced by nothing on screen, so the agent list's word
+        self._worktree_asked: float | None = None  # when a -w was typed (entering_worktree)
         # is polled for it (service.tracking's background-busy poll).
         self.attached_background = False
         # A resume whose reaped worktree is being put back off the main loop
@@ -2663,6 +2669,7 @@ class Session:
         """Fetch the default branch of *cwd*'s repository off the main
         loop, and type the launch once it has (_freshened)."""
         self._freshening = True
+            self._worktree_asked = self.scheduler.time()
         self.host.paint(_("fetching the default branch for the new worktree"))
 
         def run() -> None:
@@ -2757,8 +2764,29 @@ class Session:
     def relaunch_without_worktree(self) -> None:
         """Type the same new-session command again with the worktree dropped.
         The session's own options lose the flag too, so anything that later
+    def entering_worktree(self) -> bool:
+        """Whether the CLI was asked for a worktree (`claude -w`) a moment ago
+        and is not in one yet. One that has begun its transcript has long
+        entered; the directory it was launched in may be a worktree itself."""
+        since = self._worktree_asked
+        if since is None:
+            return False
+        where = worktree_dir(self.current_agent_cwd())
+        if (
+            self.session_id is None
+            and self.options is not None
+            and self.options.worktree
+            and 0 <= self.scheduler.time() - since < WORKTREE_ENTER_S
+            and (where is None or where == worktree_dir(self.cwd))
+        ):
+            return True
+        self._worktree_asked = None
+        return False
+
         asks what this session was started with is told what actually ran.
 
+        if cli_left:
+            self._worktree_asked = None
         A sandboxed launch that was narrowed to the worktree gets a box
         built again first: the one it has holds the checkout read-only,
         which is no place to start a session in."""

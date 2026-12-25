@@ -163,9 +163,19 @@ def test_a_stop_nobody_knows_the_end_of_is_not_said_to_have_failed():
         "No telling\n\nLook for it in the CLI's agent view."
     )
     known = archiverules.not_stopped(archiverules.Agent(TREE), False, {}, "It said no")
+    assert not (known.entering or known.unsure)
     assert archiverules.not_stopped_heading([known]) == "Background agent not stopped"
     assert archiverules.not_stopped_heading([]) == "Background agent not stopped"
     assert archiverules.not_stopped_heading([known, agent]) == "Background agent may still be running"
+
+
+def test_an_agent_a_session_on_its_way_in_may_follow_is_not_stopped_yet():
+    """The refusal's own words, over a heading that says nothing was tried."""
+    agent = archiverules.not_stopped(archiverules.Agent(TREE), True, {"entering": True}, "In a moment")
+    assert agent.entering and not (agent.shared or agent.unsure or agent.can_stop)
+    assert archiverules.agent_stands(agent) == "In a moment"
+    assert archiverules.not_stopped_heading([agent]) == "Background agent not stopped"
+    assert not archiverules.not_stopped(archiverules.Agent(TREE), False, {"entering": True}, "x").entering
 
 
 def test_only_the_look_at_the_worktree_says_that_another_session_works_there():
