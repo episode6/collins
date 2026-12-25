@@ -5,6 +5,7 @@ agent, a panel shell and a tool's shell find in their environment, the port
 they share and keep across a restart of the service, what a box is given, and
 the two requests."""
 
+import io
 import json
 import logging
 import os
@@ -19,11 +20,11 @@ import inproc as loopback
 import pytest
 from gi.repository import GLib
 
-from collins import mcptools, sandboxrun, sessionenv
+from collins import claudemodels, mcptools, sandboxplan, sandboxrun, sessionenv, sessions, trust
 from collins.api import protocol
 from collins.providers import SessionOptions
 from collins.service import core as core_mod
-from collins.service import reach
+from collins.service import reach, weblaunch
 from collins.service.core import ServiceCore
 from collins.store import SessionStore
 
@@ -99,11 +100,23 @@ class Served:
         return caught.value
 
 
-def environ_of(pid):
-    with open(f"/proc/{pid}/environ", "rb") as fh:
-        return dict(
-            item.decode().split("=", 1) for item in fh.read().split(b"\0") if b"=" in item
+def environ_of(pid, seconds=10.0):
+    """What the pty's cat was started with. A spawn returns once the exec can't
+    fail any more, which is a moment before the kernel has laid the variables
+    out: until then the process is cat already and its environment reads
+    empty. It is never read in part, and never empty afterwards."""
+    program, deadline = os.path.realpath(CAT), time.monotonic() + seconds
+    while True:
+        exe = os.readlink(f"/proc/{pid}/exe")  # first: from the exec on, the rest is the new program's
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            found = fh.read()
+        if exe == program and found:
+            return dict(item.decode().split("=", 1) for item in found.split(b"\0") if b"=" in item)
+        assert time.monotonic() < deadline, (
+            f"after {seconds} s process {pid} is {exe}, not {program} with its environment: "
+            f"{len(found)} bytes of one"
         )
+        time.sleep(0.001)
 
 
 @pytest.fixture
@@ -116,6 +129,22 @@ def served(tmp_path, app_state, projects_dir, monkeypatch):
 
 
 # -- what each pty finds ----------------------------------------------------------------
+
+
+def test_an_environment_is_read_once_the_exec_has_laid_it_out(monkeypatch):
+    """The moment after a spawn returned, held open, and one that never ends."""
+    program, reads = [os.path.realpath(CAT)], [b"", b"", b"A=1\0B=two = 2\0"]
+    readlink = os.readlink
+    monkeypatch.setattr(os, "readlink", lambda path: program[0] if path == "/proc/1/exe" else readlink(path))
+    monkeypatch.setitem(globals(), "open", lambda *_a: io.BytesIO(reads.pop(0) if reads else b""))
+    assert environ_of(1) == {"A": "1", "B": "two = 2"} and not reads
+    with pytest.raises(AssertionError, match="0 bytes"):
+        environ_of(1, seconds=0.01)
+    # Its parent's, which it has until the exec.
+    program[0] = "/usr/bin/python3"
+    reads.append(b"PARENT=1\0")
+    with pytest.raises(AssertionError, match="is /usr/bin/python3"):
+        environ_of(1, seconds=0)
 
 
 def test_a_session_and_its_terminals_start_with_the_same_variables(served):
@@ -227,6 +256,53 @@ def launch_env(served, agent):
     """What the config of *agent*'s launch hands the session."""
     with open(served.session(agent).options.reach_config) as fh:
         return json.load(fh).get("env")
+
+
+@pytest.fixture
+def phone(able, tmp_path, monkeypatch):
+    """The web interface's half of the same service, and a project it lists."""
+    # The CLI's own files, staged: nothing of this account is read or trusted.
+    monkeypatch.setenv("COLLINS_CLAUDE_CONFIG", str(tmp_path / "claude.json"))
+    monkeypatch.setattr(sessions, "CLAUDE_CONFIG", tmp_path / "claude.json")
+    monkeypatch.setattr(sandboxplan, "probe_reason", lambda: sandboxplan.REASON_NO_BWRAP)
+    monkeypatch.setattr(claudemodels, "cached_models", lambda: [])
+    work = tmp_path / "alpha"
+    work.mkdir()
+    assert trust.trust_dir(str(work))
+    able.core.store.add_project(str(work))
+    able.settings["session_env"] = [ADB, "WHO={session}", "OWN=setting"]
+    able.settings["reach_session_env"] = ["NET=1"]
+    return weblaunch.Launcher(able.core, run=lambda _work: None)
+
+
+def test_a_session_a_phone_starts_has_its_variables(able, phone):
+    """No session asked for it, and no window has a tab on it."""
+    able.settings["reach_new_sessions"] = True
+    launch, refused = phone.start(("proj", "alpha"), "phone", {"prompt": "do it"})
+    assert refused is None
+    agent = phone._launches[launch].record.pty_id
+    session, env = able.session(agent), able.env(agent)
+    assert env["WHO"] == session.minted_id and env["OWN"] == "setting" and "NET" not in env
+    assert env["ANDROID_ADB_SERVER_PORT"] == str(session.env_port)
+    assert launch_env(able, agent) == {"NET": "1"}
+    panel = able.env(able.panel(agent))
+    assert {**panel, **{name: env[name] for name in ("WHO", "OWN", "ANDROID_ADB_SERVER_PORT")}} == panel
+    assert panel["NET"] == "1"
+
+
+def test_a_session_a_phone_resumes_has_its_own_variables_too(able, phone, projects_dir):
+    session_id = projects_dir[1]["alpha1"]
+    able.core.store.refresh()
+    assert pump(10, until=lambda: able.core.store.get_session(session_id) is not None)
+    able.client.request({"t": "env.set", "session": session_id, "lines": ["OWN=mine"]})
+    able.core.state.set_reach_session(session_id, True)
+    launch = phone.resume(session_id, "phone")
+    agent = phone._launches[launch].record.pty_id
+    for pty in (agent, able.panel(agent)):
+        env = able.env(pty)
+        assert env["WHO"] == session_id and env["OWN"] == "mine"
+        assert env["ANDROID_ADB_SERVER_PORT"] == str(able.session(agent).env_port)
+    assert launch_env(able, agent) == {"NET": "1"}
 
 
 def test_the_agents_pty_never_has_the_network_list(able):

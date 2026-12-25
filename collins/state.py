@@ -1447,11 +1447,11 @@ class AppState:
         settings.pop("git_theme", None)
         settings.pop("git_viewer", None)
         service_settings = {k: v for k, v in settings.items() if k not in DEVICE_SETTINGS}
-        # A word a choice no longer takes becomes its default: a stored "leave
-        # it running" never agreed to a stop with no question.
         for key in ENV_SETTINGS:
             if key in service_settings:
                 service_settings[key] = sessionenv.clean(service_settings[key])[0]
+        # A word a choice no longer takes becomes its default: a stored "leave
+        # it running" never agreed to a stop with no question.
         unread = [k for k, v in service_settings.items() if not setting_allowed(k, v)]
         for key in unread:
             service_settings[key] = DEFAULT_SETTINGS[key]
