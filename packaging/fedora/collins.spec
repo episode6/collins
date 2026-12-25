@@ -95,7 +95,12 @@ Summary:        Headless session service for Collins
 # directory allowed to a sandboxed session reach it while it runs; without
 # either the grant applies at the session's next restart. bindfs is in EPEL
 # on RHEL 10, fuse3 in its BaseOS. openssl makes the web interface's
-# certificate; without it that says why it does not listen. All four run on
+# certificate; without it that says why it does not listen. passt (its pasta
+# makes the network namespace) and nftables (its nft redirects what goes to a
+# lent network) are what a session able to use the network of a window's
+# computer is launched with; without either every session is launched as
+# usual, and Preferences and collins-service --check say which is missing. On
+# RHEL 10 passt is in AppStream and nftables in BaseOS. All of these run on
 # the service's side.
 Requires:       python3-gobject-base
 Requires:       libsoup3
@@ -103,6 +108,8 @@ Recommends:     bubblewrap
 Recommends:     bindfs
 Recommends:     fuse3
 Recommends:     openssl
+Recommends:     passt
+Recommends:     nftables
 
 %description    service
 The half of Collins that runs Claude Code sessions: collins-service holds

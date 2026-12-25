@@ -72,8 +72,9 @@ git clone https://github.com/episode6/collins && cd collins
 
 For sandboxed sessions also install `bubblewrap`, and `bindfs` with `fuse3`
 for directories allowed while a session runs, and for the
-[web interface](./features#web-interface) `openssl` (the packages recommend
-all four).
+[web interface](./features#web-interface) `openssl`. For sessions that can use the
+[network of the computer you connect from](./features#network), `passt` and
+`nftables`. (The packages recommend all six.)
 Install `git` and the [GitHub CLI](https://cli.github.com/) too: every git
 and PR action Collins takes runs on the box.
 
@@ -175,7 +176,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
-reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
+reach:        available; pasta /usr/bin/pasta [--config-net --quiet --no-map-gw --host-lo-to-ns-lo]; nft /usr/sbin/nft
 units:        /usr/lib/systemd/user/collins-service.service
 ```
 
@@ -188,7 +189,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
-reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
+reach:        available; pasta /usr/bin/pasta [--config-net --quiet --no-map-gw --host-lo-to-ns-lo]; nft /usr/sbin/nft
 units:        /usr/lib/systemd/user/collins-service.service
 ```
 
@@ -201,7 +202,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
-reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
+reach:        available; pasta /usr/bin/pasta [--config-net --quiet --no-map-gw --host-lo-to-ns-lo]; nft /usr/sbin/nft
 units:        /usr/lib/systemd/user/collins-service.service
 ```
 
@@ -214,7 +215,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    none found (sessions start with no SSH_AUTH_SOCK)
 bwrap:        /usr/bin/bwrap
-reach:        pasta is not installed; pasta none; nft /usr/sbin/nft
+reach:        available; pasta /usr/bin/pasta [--config-net --quiet --no-map-gw --host-lo-to-ns-lo]; nft /usr/sbin/nft
 units:        /usr/lib/systemd/user/collins-service.service
 ```
 
@@ -249,8 +250,9 @@ units:        /home/you/.local/share/systemd/user/collins-service.service
 It exits 1 when something required is missing (no runtime directory,
 `claude` not on the login shell's `PATH`). `socket: … (none)` is expected:
 the service is not running yet. `reach:` is a note, about a client lending
-sessions its network ([more](./service#collins-service-check)). `units:`
-names the unit file the user
+sessions its network ([more](./service#collins-service-check)); on Ubuntu 24.04
+it says that the machine does not allow it
+([why](./features#network)). `units:` names the unit file the user
 manager loads: a package's under `/usr/lib/systemd/user/`, or the one
 `--install-server-units` (or `install-service.sh`) wrote under
 `~/.local/share/systemd/user/`. A pipx install that skipped that command

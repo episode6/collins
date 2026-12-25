@@ -193,7 +193,8 @@ downloads of each version, see the
   connections to the subnets a client lends go to that client and everything
   else goes out as before; `reach.restart` in the service API restarts a
   running session that way, or back. The service's machine needs `pasta` (the
-  `passt` package), `nft` and, as commands do, Linux 6.5;
+  `passt` package), `nft` (`nftables`), both new recommended dependencies of
+  `collins-service`, and, as commands do, Linux 6.5;
   `collins-service --check` and Preferences say what is missing, and a session
   that can't be launched so is launched as usual. `sudo` and other setuid programs do not work in one.
 

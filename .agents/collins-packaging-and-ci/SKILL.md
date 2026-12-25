@@ -110,8 +110,8 @@ imports the standard library alone.
 every system channel cuts it into `collins-service` (the whole Python
 package — one tree, the window's modules ride along unimported — both
 service commands, both units; depends on PyGObject, GLib's typelibs and
-libsoup 3 only, recommends `bubblewrap`, `bindfs`, `fuse3`, `openssl`; installable
-alone on a headless box) and `collins` (the launcher, desktop entry, icons,
+libsoup 3 only, recommends `bubblewrap`, `bindfs`, `fuse3`, `openssl`, `passt`, `nftables`;
+installable alone on a headless box) and `collins` (the launcher, desktop entry, icons,
 metainfo; the GTK stack and the markdown parser; depends on the
 `collins-service` of the same build, since the window's code is in it).
 `scripts/verify_package_split.py deb|rpm <service> <app>` holds a pair to
