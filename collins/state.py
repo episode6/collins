@@ -1242,7 +1242,8 @@ class AppState:
     @property
     def reach_net(self) -> dict[str, dict]:
         """Which sessions this device goes on lending its network to (client
-        reach), this device's: session id → {"net": True}. Commands are never
+        reach), this device's: session id → {"net": True, "pty": the agent pty
+        it was last on for}. Commands are never
         in it (they are remembered nowhere). Not `reach_sessions`, which is the
         service's, of whether a session launches able to use a network."""
         return self.ui.service(self.service_id)["reach_net"]
@@ -2376,13 +2377,23 @@ class AppState:
 
     # -- the sessions this device lends its network to ---------------------
 
-    def set_reach_net(self, session_id: str, net: bool) -> None:
-        """Remember that this device lends *session_id* its network, or forget
-        it: off is no entry, never a stored false."""
-        if not session_id or net is (self.reach_net.get(session_id, {}).get("net") is True):
+    def set_reach_net(self, session_id: str, net: bool, pty: int | None = None) -> None:
+        """Remember that this device lends *session_id* its network, on agent
+        pty *pty*, or forget it: off is no entry, never a stored false. What
+        else an entry says is kept."""
+        if not session_id:
             return
+        held = self.reach_net.get(session_id)
         if net:
-            self.reach_net[session_id] = {"net": True}
+            entry = {**(held or {}), "net": True}
+            entry.pop("pty", None)
+            if pty is not None:
+                entry["pty"] = pty
+            if entry == held:
+                return
+            self.reach_net[session_id] = entry
+        elif held is None:
+            return
         else:
             del self.reach_net[session_id]
         self._save_ui()

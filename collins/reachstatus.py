@@ -97,11 +97,15 @@ def reset() -> None:
 LENT_CLASSES = {"exec": "warning", "net": "accent"}
 
 
-def lent_sentences(state: Mapping) -> str:
+def lent_sentences(state: Mapping, usable: bool = True) -> str:
     """What a session may do here now, off its record (`ReachClient.state`):
-    a sentence for each of the two that is on, "" with neither."""
+    a sentence for each of the two that is on, "" with neither. *usable*:
+    whether the session was launched able to use a network, as far as the
+    caller knows (a sidebar row does not)."""
     lines = []
-    if state["net"]:
+    if state["net"] and not usable:
+        lines.append(_("Network is on for this session, which was not launched able to use it"))
+    elif state["net"]:
         lines.append(network_sentence(state["routes"]))
     if state["exec"]:
         lines.append(_("This session can run commands on this device"))
@@ -160,20 +164,31 @@ class NetworkBox(NamedTuple):
 
 
 def network_box(
-    word: str | None, networks: Iterable[str] | None, event: Mapping | None, upcoming: bool = False
+    word: str | None,
+    networks: Iterable[str] | None,
+    event: Mapping | None,
+    upcoming: bool = False,
+    on: bool = False,
 ) -> NetworkBox:
     """The Network box of a session (or, *upcoming*, of the one a new-chat
     screen will start). *word* is `service_reach`, *networks* what the session
     is lent, or would be (None: not read yet), *event* the last `reach` event
-    for its pty.
+    for its pty, *on* whether this device lends it the network.
 
-    The service's machine comes first: one that cannot launch a session able to
-    route has no restart to offer. Then the session, which was launched able to
-    or not (`ready`). Then this device, which needs a network to lend."""
-    if word != AVAILABLE:
+    A session that was launched able to route (`ready`) does, whatever the
+    service says of another. Of one that was not, the service's machine comes
+    first: where it cannot launch one that is, there is no restart to offer.
+    Last this device, which needs a network to lend. All of that is about
+    switching the box **on**: a session's box that is ticked can always be
+    unticked, or it would show access nobody could take back here."""
+    ready = None if event is None else event.get("ready")
+    if word != AVAILABLE and (upcoming or ready is not True):
         why = word and _("The service's machine cannot do this: {reason}").format(reason=_(word))
-        return NetworkBox(False, why or "", False)
-    ready = True if upcoming else None if event is None else event.get("ready")
+        return NetworkBox(on and not upcoming, why or "", False)
+    if upcoming:
+        ready = True  # it is launched so for the asking
+    elif on and ready is False:
+        return NetworkBox(True, _("Not in effect until this session is restarted"), True)
     if networks is None:
         caption = ""
     elif names := ", ".join(networks):
@@ -181,7 +196,8 @@ def network_box(
         caption = routed.format(networks=names)
     else:
         caption = _("No networks found. Set them in Preferences.")
-    return NetworkBox(ready is True and bool(networks), caption, ready is False)
+    movable = (ready is True and bool(networks)) or (on and not upcoming)
+    return NetworkBox(movable, caption, ready is False)
 
 
 def connections_open(event: Mapping | None) -> str:

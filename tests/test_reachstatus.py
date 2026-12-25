@@ -113,6 +113,8 @@ YES, NO = {"ready": True}, {"ready": False, "reason": "off"}
 FOUND = ["192.168.1.0/24", "10.0.0.0/8"]
 ROUTED = "Route this session's connections to 192.168.1.0/24, 10.0.0.0/8 through this device"
 NONE_FOUND = "No networks found. Set them in Preferences."
+CANNOT = "no {pasta}"
+CANNOT_SAID = "The service's machine cannot do this: no {pasta}"
 
 
 @pytest.mark.parametrize(
@@ -130,23 +132,45 @@ NONE_FOUND = "No networks found. Set them in Preferences."
         # The service has not said yet.
         (reachstatus.AVAILABLE, FOUND, None, (False, ROUTED, False)),
         (reachstatus.AVAILABLE, FOUND, {}, (False, ROUTED, False)),
-        (None, FOUND, YES, (False, "", False)),
+        (None, FOUND, None, (False, "", False)),
         (None, FOUND, NO, (False, "", False)),
         # Its machine cannot: no restart would help.
-        ("no {pasta}", FOUND, NO, (False, "The service's machine cannot do this: no {pasta}", False)),
-        ("no {pasta}", [], YES, (False, "The service's machine cannot do this: no {pasta}", False)),
+        (CANNOT, FOUND, NO, (False, CANNOT_SAID, False)),
+        (CANNOT, FOUND, None, (False, CANNOT_SAID, False)),
+        # Which is about a session to come, and none that routes already.
+        (CANNOT, FOUND, YES, (True, ROUTED, False)),
+        (CANNOT, [], YES, (False, NONE_FOUND, False)),
+        (None, FOUND, YES, (True, ROUTED, False)),
     ],
 )
 def test_the_network_box(word, networks, event, box) -> None:
     assert reachstatus.network_box(word, networks, event) == box
 
 
+@pytest.mark.parametrize("event", [YES, NO, None, {}])
+@pytest.mark.parametrize("networks", [None, [], FOUND])
+@pytest.mark.parametrize("word", [None, CANNOT, reachstatus.AVAILABLE])
+def test_a_ticked_box_can_always_be_unticked(word, networks, event) -> None:
+    """What stands under it is the case's own, but for a session a restart
+    would help, where what was ticked is not in effect."""
+    ticked = reachstatus.network_box(word, networks, event, on=True)
+    unticked = reachstatus.network_box(word, networks, event)
+    assert ticked.sensitive
+    assert ticked.restart is unticked.restart is (event == NO and word == reachstatus.AVAILABLE)
+    if ticked.restart:
+        assert ticked.caption == "Not in effect until this session is restarted"
+    else:
+        assert ticked.caption == unticked.caption
+
+
 @pytest.mark.parametrize(
     ("word", "networks", "movable"),
-    [(reachstatus.AVAILABLE, FOUND, True), (reachstatus.AVAILABLE, [], False), ("no", FOUND, False)],
+    [(reachstatus.AVAILABLE, FOUND, True), (reachstatus.AVAILABLE, [], False), (CANNOT, FOUND, False)],
 )
-def test_the_network_box_of_a_session_to_come(word, networks, movable) -> None:
-    look = reachstatus.network_box(word, networks, None, upcoming=True)
+@pytest.mark.parametrize("on", [False, True])
+def test_the_network_box_of_a_session_to_come(word, networks, movable, on) -> None:
+    """A tick there grants nothing yet, so there is none to take back."""
+    look = reachstatus.network_box(word, networks, None, upcoming=True, on=on)
     assert (look.sensitive, look.restart) == (movable, False)
 
 
@@ -273,6 +297,9 @@ def test_what_a_rows_mark_says() -> None:
     # Its first offer is still to go out, or this device is on no network now.
     unnamed = "This session can reach this device's networks"
     assert reachstatus.lent_sentences({**net, "routes": []}) == unnamed
+    plain = "Network is on for this session, which was not launched able to use it"
+    assert reachstatus.lent_sentences(net, usable=False) == plain
+    assert reachstatus.lent_sentences({**off, "exec": True}, usable=False).endswith("commands on this device")
     assert reachstatus.lent_sentences(net) == reach
     both = reachstatus.lent_sentences({**net, "exec": True})
     assert both.split("\n") == [reach, "This session can run commands on this device"]

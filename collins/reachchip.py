@@ -16,7 +16,8 @@ connection, which starts with them off for everybody (client-reach spec D3).
 
 A session is launched able to use a client's network or it is not, so Network
 can also be out of reach: *Restart to enable* is then under it, or the word of
-a service whose machine cannot do it at all (`reachstatus.network_box`).
+a service whose machine cannot do it at all (`reachstatus.network_box`). That
+is about ticking it: a box that is ticked can be unticked wherever it stands.
 
 On the new-chat screen there is no session to lend to yet, so a tick there is
 the person's word for the one Send starts: held here, in the tab's memory
@@ -231,7 +232,11 @@ class ReachChip(Gtk.MenuButton):
         """The Network box; *upcoming*: of the session a new-chat screen will
         start, or is just starting."""
         look = reachstatus.network_box(
-            reachstatus.service_reach(), self._networks(), self._event, upcoming=upcoming
+            reachstatus.service_reach(),
+            self._networks(),
+            self._event,
+            upcoming=upcoming,
+            on=self._lends_net(),
         )
         if self._connected() and (upcoming or self._pty() is not None):
             return look
@@ -271,7 +276,10 @@ class ReachChip(Gtk.MenuButton):
 
     def _tooltip(self, net: bool, lends: bool) -> str:
         if self._pty() is not None:
-            return reachstatus.lent_sentences({"net": net, "exec": lends, "routes": self._networks() or []})
+            return reachstatus.lent_sentences(
+                {"net": net, "exec": lends, "routes": self._networks() or []},
+                usable=(self._event or {}).get("ready") is not False,
+            )
         lines = []
         if net:
             networks = ", ".join(self._networks() or [])

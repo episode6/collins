@@ -18,6 +18,16 @@ per app, is all that reads it and all that writes it:
 - **read** when a tab attaches (`stored`), and after every connect for the
   sessions no tab shows (`follow`).
 
+**Two facts bound what an entry is good for**, since a session can be archived,
+restored and started again, or trashed, while this device is not connected to
+hear of it. An entry names the pty the network was on for, and with no tab here
+a session is lent it again on that pty alone: an archive ends the pty, and its
+number is never used again. (A tab opened on the session reads the entry
+whatever it names, and the filing that follows writes the new one.) And an entry
+counts only while the service has the session down as one that launches able to
+route (`AppState.reach_session`), a record that goes with a trashed session's
+others: one without is removed as it is read.
+
 It never says a word of commands, which are off after every connect.
 
 **It is shut between two connections.** The numbers of the ptys and the table
@@ -60,6 +70,8 @@ class NetMemory:
         is offered again."""
         self._open = True
         for session in list(self._state.reach_net):
+            if not self.stored(session):
+                continue
             # A session of an archived project is not in the mirror while the
             # archive is hidden, and only the session says which project it is.
             if self._state.archived_projects and session not in self._running():
@@ -94,8 +106,15 @@ class NetMemory:
     # -- what is so ---------------------------------------------------------------
 
     def stored(self, session: str | None) -> bool:
-        """Whether the person left the network on for *session*."""
-        return bool(self._open and session) and self._state.reach_net.get(session, {}).get("net") is True
+        """Whether the person left the network on for *session*. Never asked of
+        one that has just been filed: the service's record of how it launches
+        can come later."""
+        if not self._open or not session or session not in self._state.reach_net:
+            return False
+        if self._state.reach_session(session) is not True:
+            self._state.set_reach_net(session, False)
+            return False
+        return self._state.reach_net[session].get("net") is True
 
     def session_of(self, pty: int, session: str | None) -> str | None:
         """The session *pty* runs: *session*, what a tab knows, or the table's
@@ -109,9 +128,10 @@ class NetMemory:
 
     def follow(self) -> None:
         """Bring the record and the offers in line: a session that is lent the
-        network is filed, and one that is filed, runs, and has had nothing said
-        of it on this connection is lent it. Run as the pty table, the list and
-        what is lent move; it does nothing when nothing is owed."""
+        network is filed, on its pty, and one that is filed, still runs on that
+        pty, and has had nothing said of it on this connection is lent it. Run
+        as the pty table, the list and what is lent move; it does nothing when
+        nothing is owed."""
         if not self._open:
             return
         for pty in self._client.lent():
@@ -121,10 +141,12 @@ class NetMemory:
             if self._client.state(pty)["net"]:
                 self._settled.add((pty, session))
                 if not self._store.is_put_away(session):
-                    self._state.set_reach_net(session, True)
+                    self._state.set_reach_net(session, True, pty)
         for pty, row in self._store.agent_ptys().items():
             session = row.get("session")
-            if not self.stored(session) or pty in self._over or self._client.has(pty):
+            if pty in self._over or self._client.has(pty):
+                continue
+            if self._state.reach_net.get(session or "", {}).get("pty") != pty or not self.stored(session):
                 continue
             if self._store.is_put_away(session):
                 self._state.set_reach_net(session, False)
