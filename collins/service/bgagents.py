@@ -66,7 +66,14 @@ from typing import Any, NamedTuple
 from .. import bgblock, bgstatus, gitfiles, proctree, providers
 from ..activity import BACKGROUND_POLL_MS
 from ..i18n import N_
-from ..sessions import first_message_uuid, path_within, worktree_dir
+from ..sessions import (
+    filed_under,
+    first_message_uuid,
+    path_within,
+    worktree_at_end,
+    worktree_dir,
+    worktree_project_root,
+)
 from . import jobs
 
 log = logging.getLogger(__name__)
@@ -115,6 +122,9 @@ UNSURE_STOPPED_MSGID = N_("Collins could not tell whether the background agent s
 UNSURE_STOPPED_WHY_MSGID = N_("Collins could not tell whether the background agent stopped: {error}")
 # Why nothing is started in a worktree meanwhile (`BackgroundAgents.held`).
 HELD_MSGID = N_("A background agent in this worktree is being stopped")
+# And no `claude -w` in its repository, which may pick that very worktree
+# (`BackgroundAgents.held_repository`).
+HELD_REPOSITORY_MSGID = N_("A background agent of this repository is being stopped; try again in a moment")
 
 
 @dataclass
@@ -143,6 +153,21 @@ def _works_in(worktree: str, cwd: str) -> bool:
     """Whether *cwd* is in *worktree*, each by the name it was given and by
     the one it resolves to."""
     return path_within(worktree, cwd) or path_within(os.path.realpath(worktree), os.path.realpath(cwd))
+
+
+def _repository_of(cwd: str) -> str:
+    """The main checkout of the repository *cwd* is in, whichever worktree of
+    it that is, resolved; "" outside one. Read off the files git keeps (a few
+    stats, no process), so the main loop may ask."""
+    real = os.path.realpath(cwd)
+    root = worktree_project_root(cwd) or worktree_project_root(real)
+    if root is None:
+        found, git = gitfiles.repo_root(real), gitfiles.git_dir(real)
+        if found is None:
+            return ""
+        common = os.path.realpath(gitfiles.common_dir(git)) if git is not None else ""
+        root = os.path.dirname(common) if os.path.basename(common) == ".git" else found
+    return os.path.realpath(root)
 
 
 def _last_line(result) -> str:
@@ -761,6 +786,23 @@ class BackgroundAgents:
         """Whether *cwd* is in a worktree whose agent is being stopped, which
         the CLI may delete with it. On the main loop."""
         return any(_works_in(path, cwd) for path in self._held)
+
+    def held_transcript(self, path: Path) -> bool:
+        """Whether a resume of the transcript at *path* goes back into a
+        worktree whose agent is being stopped. By its end, and where that says
+        nothing by its name: the CLI files a session under the worktree it has
+        entered. On the main loop, so never by the whole file."""
+        where = worktree_at_end(path)
+        if where is None:
+            return any(filed_under(path, tree) for tree in self._held)
+        return bool(where) and self.held(where)
+
+    def held_repository(self, cwd: str) -> bool:
+        """Whether an agent is being stopped in a worktree of the repository
+        *cwd* is in: a `claude -w` there may take an unchanged worktree for
+        its session, and that one is about to go. On the main loop."""
+        roots = {os.path.realpath(root) for root in map(worktree_project_root, self._held) if root}
+        return bool(roots) and _repository_of(cwd) in roots
 
     @property
     def holding(self) -> bool:

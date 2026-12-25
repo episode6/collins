@@ -6718,11 +6718,11 @@ def held(away, agent, tmp_path):
     go.touch()
 
 
-def _refused(away, message):
+def _refused(away, message, why=HELD):
     before = set(away.core.ptys.ptys)
     with pytest.raises(loopback.RequestRefused) as told:
         away.client.request(message)
-    assert (told.value.error, told.value.msgid) == ("refused", HELD)
+    assert (told.value.error, told.value.msgid) == ("refused", why)
     assert set(away.core.ptys.ptys) == before
 
 
@@ -6738,8 +6738,42 @@ def test_nothing_is_spawned_in_a_worktree_whose_agent_is_being_stopped(away, hel
     assert away.client.request({**at, "cwd": str(held.tree)})["cwd"] == str(held.tree)
 
 
-def test_a_session_that_goes_back_into_that_worktree_is_not_resumed(away, held):
+REPOSITORY_HELD = "A background agent of this repository is being stopped; try again in a moment"
+
+
+def test_no_worktree_is_asked_for_in_that_repository(away, held, monkeypatch):
+    """`claude -w` may take the very worktree the agent leaves."""
+    from collins.service import session as session_mod
+
+    monkeypatch.setattr(session_mod, "freshen", lambda cwd: ("fetched", "origin/main"))
+    alpha = away.tmp / "alpha"
+    (alpha / "src").mkdir()
+    plain = {"t": "spawn", "kind": "agent", "cwd": str(alpha), "cols": 80, "rows": 24}
+    cut = {**plain, "worktree": True}
+    for cwd in (alpha, alpha / "src", alpha / ".claude" / "worktrees" / "other"):
+        cwd.mkdir(exist_ok=True)
+        with monkeypatch.context() as nothing_made:  # no session, so no box and no directory either
+            nothing_made.setattr(core_mod.hosting, "SessionRecord", None)
+            _refused(away, {**cut, "cwd": str(cwd)}, REPOSITORY_HELD)
+    assert away.client.request(plain)["pty"]
+    assert away.client.request({**cut, "cwd": str(away.tmp / "beta")})["pty"]
+    # A resume cuts none, whatever it is asked with.
+    sid = away.ids["alpha2"]
+    assert away.client.request({**cut, "session": sid, "jsonl_path": str(away.path(sid))})["pty"]
+    held.let_go()
+    assert away.client.request(cut)["pty"]
+
+
+def test_a_spawn_that_settles_there_is_refused_by_the_fork_itself(away, held):
+    before = set(away.core.ptys.ptys)
+    with pytest.raises(OSError, match=REPOSITORY_HELD):
+        away.core._spawn_pty("agent", ["/bin/sh"], str(away.tmp / "alpha"), worktree=True)
+    assert set(away.core.ptys.ptys) == before
+
+
+def test_a_session_that_goes_back_into_that_worktree_is_not_resumed(away, held, monkeypatch):
     """The CLI enters the worktree its transcript records, wherever it starts."""
+    monkeypatch.setattr(core_mod.sessions, "last_worktree_state", None)  # too long a read for the loop
     record = {"worktreePath": str(held.tree), "worktreeBranch": "worktree-oasis"}
     sid = away.write(away.tmp / "alpha", {"type": "worktree-state", "worktreeSession": record})
     resume = {
@@ -6775,10 +6809,10 @@ def test_a_tools_shell_and_a_restart_are_held_off_too(away, held):
     session.cwd, session.current_agent_cwd = str(held.tree), lambda: str(held.tree)
     with pytest.raises(OSError, match=HELD):
         away.core._spawn_tool_shell(session, False)
-    assert record.held_off(str(held.tree), None) == HELD
-    assert record.held_off(str(away.tmp / "beta"), None) == ""
+    assert record.held_off(str(held.tree), None, False) == HELD
+    assert record.held_off(str(away.tmp / "beta"), None, True) == ""
     held.let_go()
-    assert record.held_off(str(held.tree), None) == ""
+    assert record.held_off(str(held.tree), None, True) == ""
     assert away.core._spawn_tool_shell(session, False) in away.core.ptys.ptys
 
 
@@ -6788,4 +6822,4 @@ def test_every_pty_the_service_forks_asks_whether_it_may():
     source = inspect.getsource(core_mod)
     assert source.count("ptys.spawn(") == 1
     assert "self.ptys.spawn(" in inspect.getsource(ServiceCore._spawn_pty)
-    assert "stop_holds(cwd)" in inspect.getsource(ServiceCore._spawn_pty)
+    assert "self.held_msgid(cwd, worktree=worktree)" in inspect.getsource(ServiceCore._spawn_pty)

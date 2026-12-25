@@ -491,9 +491,10 @@ class SessionHost(Protocol):
         """One tick of the cwd poll: where the agent is working now."""
         ...
 
-    def held_off(self, cwd: str | None, transcript: str | Path | None) -> str:
-        """Why the session can't be started again in *cwd*, or in the worktree
-        *transcript* goes back into, right now; "" when it can."""
+    def held_off(self, cwd: str | None, transcript: str | Path | None, worktree: bool) -> str:
+        """Why the CLI can't be started in *cwd*, or in the worktree
+        *transcript* goes back into, or asked for a *worktree* there, right
+        now; "" when it can."""
         ...
 
     def spawn_shell(self, cwd: str, env: list[str] | None) -> None:
@@ -2648,6 +2649,10 @@ class Session:
             self._start_freshen(self.cwd)
             return
         if self.initial_command:
+            if self._held_off(self.worktree_launch):
+                if self.worktree_launch:
+                    self._end_worktree_watch(cli_left=False)
+                return
             self.write_text(f"{self.initial_command}\n", launch=True)
         if self.worktree_launch:
             self.worktree_launch_ticks = 0
@@ -2781,7 +2786,7 @@ class Session:
         return bool(reserved)
 
     def _type_without_worktree(self, rebuild: bool) -> bool:
-        if not self.host.alive():
+        if not self.host.alive() or self._held_off():
             return GLib.SOURCE_REMOVE
         if rebuild:
             self.host.cli_restarting()  # from now: unmounting the old box took its time
@@ -3013,11 +3018,13 @@ class Session:
         )
         return GLib.SOURCE_REMOVE
 
-    def _held_off(self) -> bool:
-        """Whether the resume a restart was about to type is not: it would run
-        in a worktree whose background agent is being stopped. Said on the
-        terminal, whose shell stays."""
-        why = self.host.held_off(self.cwd, self.transcript.path)
+    def _held_off(self, worktree: bool = False) -> bool:
+        """Whether the launch about to be typed is not: it would run in a
+        worktree whose background agent is being stopped, or, asking for a
+        *worktree*, may be given that one. Said on the terminal, whose shell
+        stays. Asked right before every launch is typed: a stop may have begun
+        since the shell was spawned (a fetch or a checkout came between)."""
+        why = self.host.held_off(self.cwd, self.transcript.path, worktree)
         if why:
             self.restart_ticks = None
             self.host.paint(why)

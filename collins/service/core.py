@@ -1017,8 +1017,8 @@ class ServiceCore:
             return self._spawn_agent(message, client)
         shell = os.environ.get("SHELL") or "/bin/bash"
         cwd = message.get("cwd")
-        if self.stop_holds(cwd):
-            return protocol.refuse(message.id, protocol.ERROR_REFUSED, bgagents.HELD_MSGID)
+        if why := self.held_msgid(cwd):
+            return protocol.refuse(message.id, protocol.ERROR_REFUSED, why)
         # A chat's throwaway folder may have been swept since (PR-1.12d: the
         # client never makes it).
         chats.ensure_chat_dir(cwd)
@@ -1072,22 +1072,33 @@ class ServiceCore:
             self._enter_cwd_in_box(pty_id, plan, cwd)
         return protocol.reply(message.id, pty=pty_id, cols=pty.cols, rows=pty.rows, cwd=pty.cwd)
 
-    def stop_holds(self, cwd: object, transcript: object = None) -> bool:
-        """Whether *cwd* is in a worktree whose background agent is being
-        stopped, and which may be deleted with it; or the one that
-        *transcript*, resumed, goes back into by itself wherever it starts."""
+    def held_msgid(self, cwd: object, transcript: object = None, worktree: bool = False) -> str:
+        """Why nothing may start in *cwd* right now, as a msgid; "" when it
+        may. It is in a worktree whose background agent is being stopped, and
+        which may be deleted with it; or *transcript*, resumed, goes back into
+        that one by itself wherever it starts; or the launch asks the CLI for
+        a *worktree*, which may be that one, in the same repository. On the
+        main loop, so of a transcript only its name and its end are read."""
         if self.background is None or not self.background.holding:
-            return False
-        places = [cwd]
+            return ""
+        where = cwd if isinstance(cwd, str) else ""
+        if where and self.background.held(where):
+            return bgagents.HELD_MSGID
         if isinstance(transcript, (str, Path)) and transcript:
-            places.append((sessions.last_worktree_state(Path(transcript)) or {}).get("worktreePath"))
-        return any(self.background.held(place) for place in places if isinstance(place, str) and place)
+            if self.background.held_transcript(Path(transcript)):
+                return bgagents.HELD_MSGID
+        if worktree and where and self.background.held_repository(where):
+            return bgagents.HELD_REPOSITORY_MSGID
+        return ""
 
-    def _spawn_pty(self, kind: str, argv: list[str], cwd: str, *rest, **more) -> int:
+    def _spawn_pty(
+        self, kind: str, argv: list[str], cwd: str, *rest, worktree: bool = False, **more
+    ) -> int:
         """`PtyServer.spawn`, and the only way to it from here: nothing starts
-        where an agent is being stopped (`_HeldError`)."""
-        if self.stop_holds(cwd):
-            raise _HeldError(cwd)
+        where an agent is being stopped (`_HeldError`), nor, with *worktree*,
+        a CLI asked for one in its repository."""
+        if why := self.held_msgid(cwd, worktree=worktree):
+            raise _HeldError(why, cwd)
         return self.ptys.spawn(kind, argv, cwd, *rest, **more)
 
     # -- the sessions (§3.19)
@@ -1149,8 +1160,10 @@ class ServiceCore:
             # started without the field: a resume with no transcript would
             # be a tab with no facts and no refusal painted anywhere.
             return protocol.refuse(message.id, protocol.ERROR_REFUSED, NOT_A_TRANSCRIPT_MSGID)
-        if self.stop_holds(message.get("cwd"), jsonl_path):
-            return protocol.refuse(message.id, protocol.ERROR_REFUSED, bgagents.HELD_MSGID)
+        # A resume and a --continue cut no worktree, whatever the request says.
+        cuts = message.get("worktree") and not (message.get("session") or message.get("continue_recent"))
+        if why := self.held_msgid(message.get("cwd"), jsonl_path, worktree=bool(cuts)):
+            return protocol.refuse(message.id, protocol.ERROR_REFUSED, why)
         options = self._launch_options(message)
         if options is not None and message.get("sandbox") and not options.sandbox_plan:
             options = self._box_for_launch(message, options)
@@ -1449,6 +1462,7 @@ class ServiceCore:
                 progress=session.progress_env,
                 # Minted with the command, before there was a pty.
                 minted=session.minted_id if session.session_id is None else None,
+                worktree=session.worktree_launch,
             )
         except ptyserver.SpawnError as exc:
             record.spawn_error = exc
@@ -5010,16 +5024,17 @@ class InflightCopies:
 
 
 class _HeldError(ptyserver.SpawnError):
-    """Nothing was started: the background agent of the worktree is being
-    stopped, and the CLI may delete it (`BackgroundAgents.held`)."""
+    """Nothing was started, for *msgid* (`ServiceCore.held_msgid`): a
+    background agent is being stopped, and the CLI may delete its worktree."""
 
-    def __init__(self, cwd: str) -> None:
-        super().__init__(0, english(bgagents.HELD_MSGID), cwd)
+    def __init__(self, msgid: str, cwd: str) -> None:
+        super().__init__(0, english(msgid), cwd)
+        self.msgid = msgid
 
 
 def _spawn_refusal(message: protocol.Message, exc: ptyserver.SpawnError) -> dict:
     if isinstance(exc, _HeldError):
-        return protocol.refuse(message.id, protocol.ERROR_REFUSED, bgagents.HELD_MSGID)
+        return protocol.refuse(message.id, protocol.ERROR_REFUSED, exc.msgid)
     return protocol.refuse(
         message.id,
         protocol.ERROR_FAILED,

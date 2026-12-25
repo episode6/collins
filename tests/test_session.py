@@ -273,8 +273,8 @@ class FakeHost:
     def turn_counted(self):
         self.turns_counted += 1
 
-    def held_off(self, cwd, transcript):
-        self.asked_held.append((cwd, transcript))
+    def held_off(self, cwd, transcript, worktree):
+        self.asked_held.append((cwd, transcript, worktree))
         return self.why_held
 
     def paint(self, text):
@@ -2343,6 +2343,37 @@ def test_a_fetch_that_raises_is_a_failed_fetch(launch, tmp_path, monkeypatch, ca
     assert not session.worktree_launch and host.launches == ["over"]
 
 
+def test_a_worktree_launch_is_not_typed_into_a_stop_that_began_meanwhile(launch, tmp_path, freshens):
+    """The shell was up, and the default branch being fetched, as it began."""
+    from collins.providers import SessionOptions
+
+    session, term, host, clock = launch(options=SessionOptions(worktree=True))
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    host.why_held = "being stopped"
+    clock.advance(0)
+    assert term.writes == [] and host.painted()[-1] == "being stopped"
+    assert host.asked_held == [(str(tmp_path), None, True)]
+    # The watch is over, so nothing keeps the shell alone from being ended.
+    assert not session.worktree_launch and host.launches == ["over"]
+    clock.advance(session_mod.WORKTREE_LAUNCH_POLL_MS * 3)
+    assert term.writes == []
+
+
+def test_the_launch_typed_again_without_its_worktree_asks_too(launch, tmp_path):
+    from collins.providers import SessionOptions
+
+    session, term, host, clock = launch(options=SessionOptions(worktree=True))
+    session.spawn(str(tmp_path), None)
+    _spawned(session, term)
+    clock.advance(0)
+    written = list(term.writes)
+    host.why_held = "being stopped"
+    session.relaunch_without_worktree()
+    assert term.writes == written and host.painted()[-1] == "being stopped"
+    assert host.asked_held[-1] == (str(tmp_path), None, False)
+
+
 def test_only_a_worktree_launch_fetches(launch, tmp_path, freshens):
     from collins.providers import SessionOptions
 
@@ -2885,7 +2916,7 @@ def test_a_restart_types_nothing_where_an_agent_is_being_stopped(network, tmp_pa
     clock.advance(session_mod.RESTART_POLL_MS)
     assert not any("--resume" in line for line in term.writes[len(written):])
     assert "being stopped" in host.painted()[-1] and bool(made) is (when != "before")
-    assert host.asked_held[0] == (str(tmp_path), session.transcript.path)
+    assert host.asked_held[-1] == (str(tmp_path), session.transcript.path, False)
     assert session.restart_ticks is None and session.can_restart()
 
 

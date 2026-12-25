@@ -62,7 +62,6 @@ from .. import chats, mcptools, newchat, providers, sandboxplan, trust
 from ..i18n import _, english
 from ..sessions import project_name_for_cwd, worktree_project_root
 from . import files as files_mod
-from .bgagents import HELD_MSGID
 from .session import plain_text
 
 log = logging.getLogger(__name__)
@@ -583,10 +582,10 @@ class SessionStarter:
             cwd = session.current_agent_cwd()
             if not cwd:
                 return False, "Couldn't work out a directory to start the session in."
-        if self.core.stop_holds(cwd):
+        if why := self.core.held_msgid(cwd):
             # Said, though it would start in the repository: what was asked
             # for is about to go.
-            return False, FAILED.format(reason=english(HELD_MSGID))
+            return False, FAILED.format(reason=english(why))
         # Never inside an existing worktree: the resolver baselines and
         # follows relative to the launch directory.
         cwd = worktree_project_root(cwd) or cwd

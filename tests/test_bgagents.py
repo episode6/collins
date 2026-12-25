@@ -737,6 +737,66 @@ def test_what_is_held_is_the_worktree_and_what_is_in_it(stopping, tmp_path):
     assert not any(map(bg.held, (f"{tree}-two", str(stopping.repo), "/")))
 
 
+def test_a_repository_is_held_wherever_in_it_one_asks(stopping, tmp_path):
+    bg, repo = stopping.bg, stopping.repo
+
+    def git(where, *args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=where, check=True,
+            capture_output=True,
+        )
+
+    for place in (repo, tmp_path / "another"):
+        place.mkdir(exist_ok=True)
+        git(place, "init", "-q")
+        git(place, "commit", "-q", "--allow-empty", "-m", "one")
+    git(repo, "worktree", "add", "-q", str(tmp_path / "linked"))
+    inside = repo / "vendor" / "own"
+    inside.mkdir(parents=True)
+    git(inside, "init", "-q")
+    beside = repo / ".claude" / "worktrees" / "beside"
+    beside.mkdir(parents=True)
+    (repo / "src").mkdir()
+    (tmp_path / "link").symlink_to(repo / "src")
+    of_it = [repo, repo / "src", beside, tmp_path / "linked", tmp_path / "link", stopping.tree]
+    others = [tmp_path / "another", inside, tmp_path, tmp_path / "gone"]
+    assert not any(bg.held_repository(str(place)) for place in of_it)
+    bg._held[str(stopping.tree)] = 1
+    assert [bg.held_repository(str(place)) for place in of_it] == [True] * len(of_it)
+    assert [bg.held_repository(str(place)) for place in others] == [False] * len(others)
+
+
+def test_a_transcript_is_held_by_its_end_or_by_where_it_is_filed(stopping, tmp_path, monkeypatch):
+    from collins import sessions
+
+    bg, tree = stopping.bg, str(stopping.tree)
+    bg._held[tree] = 1
+
+    def transcript(*records, where=stopping.repo):
+        path = tmp_path / "projects" / "".join(c if c.isalnum() else "-" for c in str(where)) / "s.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+        return path
+
+    def state(where):
+        return {"type": "worktree-state", "worktreeSession": where and {"worktreePath": where}}
+
+    def at(cwd):
+        return {"type": "user", "cwd": cwd}
+
+    monkeypatch.setattr(sessions, "last_worktree_state", None)  # the whole file is never read
+    padding = [{"type": "x", "text": "y" * 1000}] * 70
+    assert bg.held_transcript(transcript(at(str(stopping.repo)), state(tree)))
+    assert bg.held_transcript(transcript(state(None), at(f"{tree}/src"))) is False
+    assert bg.held_transcript(transcript(state(tree), *padding, at(f"{tree}/src")))
+    assert bg.held_transcript(transcript(state(tree), *padding, at("/elsewhere"), where=tree))
+    # It left, or works in another one, or never saw one.
+    assert not bg.held_transcript(transcript(state(tree), state(None), where=tree))
+    assert not bg.held_transcript(transcript(state(f"{tree}-two"), where=tree))
+    assert not bg.held_transcript(transcript(at(str(stopping.repo))))
+    assert not bg.held_transcript(tmp_path / "gone.jsonl")
+
+
 def test_a_check_holds_nothing_and_neither_does_a_refusal(stopping):
     held = []
     land = stopping.bg._land
