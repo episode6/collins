@@ -41,6 +41,7 @@ from . import (  # noqa: E402
     tokensettings,
     updatecheck,
     webauth,
+    websettings,
     welcome,
 )
 from .api import protocol
@@ -177,6 +178,15 @@ _TOKEN_ROW_TERMS = {
     "model_list": (N_("Refresh"), "models api"),
 }
 
+# And for the web interface's rows that write no setting (websettings.WebRows),
+# in their order.
+_WEB_ROW_TERMS = (
+    ("fingerprint", "sha256", "url", "listening", "problem"),
+    ("qr", "code", "device", "login"),
+    ("device", "devices", "revoke", "unpair", "forget"),
+    ("tls", "https", "expiry", "fingerprint"),
+)
+
 
 def apply_color_scheme(value: str) -> None:
     for key, _label, scheme in _SCHEMES:
@@ -198,6 +208,8 @@ class _SearchableGroup(Adw.PreferencesGroup):
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self.rows: list[Gtk.Widget] = []
+        self.family: str | None = None  # what the service has to serve for it
+        self.absent = False  # and does not, since the last hello
 
     def add(self, row: Gtk.Widget, *settings: str) -> None:
         """Add *row*, which writes *settings* (the keys of `state.DEFAULT_SETTINGS`
@@ -373,6 +385,7 @@ class PreferencesDialog(Adw.Dialog):
                 else ((prefslayout.GROUP_SIDES[name], built),)
             )
             for side, group in halves:
+                group.family = prefslayout.GROUP_FAMILIES.get(name)
                 (self._device_page if side == "device" else self._service_page).add(group)
                 self._groups[(name, side)] = group
 
@@ -1142,10 +1155,10 @@ class PreferencesDialog(Adw.Dialog):
         self._notify_test_button.connect("clicked", self._on_notify_test_clicked)
         self._notify_command_row.add_suffix(self._notify_test_button)
         self._notify_command_help = _(
-            "Run on the service's machine for a message or a finished run when no "
-            "Collins window is attached. The notification is in COLLINS_NOTIFY_KIND, "
-            "_TITLE, _BODY, _SESSION, _PROJECT and _URL. The command is split like a shell "
-            "would split it but run without one; it gets 10 seconds"
+            "Run on the service's machine for a message, a finished run or a phone paired with "
+            "the web interface when no Collins window is attached. The notification is in "
+            "COLLINS_NOTIFY_KIND, _TITLE, _BODY, _SESSION, _PROJECT and _URL. The command is split "
+            "like a shell would split it but run without one; it gets 10 seconds"
         )
         self._notify_command_caption = Adw.ActionRow(activatable=False, selectable=False)
         # The caption shows text the service sent (the OS's words): never markup.
@@ -1587,7 +1600,8 @@ class PreferencesDialog(Adw.Dialog):
         return git_group
 
     def _build_web_group(self, state: AppState) -> _SearchableGroup:
-        """The web interface's five settings (service/web.py). The three boxes
+        """The web interface's five settings (service/web.py), then how it is
+        doing, its phones and its certificate (`websettings`). The three boxes
         save on Enter or their tick alone, never as the typing settles: half
         an address is an address too, and each one saved is another
         certificate for every phone to trust. The port saves once it settles:
@@ -1655,11 +1669,19 @@ class PreferencesDialog(Adw.Dialog):
             ),
             "web_bind", "web_names",
         )
+        self._web_rows = websettings.WebRows()
+        for row, terms in zip(self._web_rows.rows, _WEB_ROW_TERMS, strict=True):
+            group.add(_searchable(row, *terms))
+        self._web_rows.follow(group)
         return group
 
-    def _on_web_enabled_changed(self, row: Adw.SwitchRow, _pspec) -> None:
-        self._state.set_setting("web_enabled", bool(row.get_active()))
+    def _save_web_setting(self, key: str, value: object) -> None:
+        self._state.set_setting(key, value)
         self._on_change()
+        self._web_rows.refresh()  # the service has it before it is asked
+
+    def _on_web_enabled_changed(self, row: Adw.SwitchRow, _pspec) -> None:
+        self._save_web_setting("web_enabled", bool(row.get_active()))
 
     def _on_web_port_changed(self, _row: Adw.SpinRow, _pspec) -> None:
         if self._web_port_save:
@@ -1684,8 +1706,7 @@ class PreferencesDialog(Adw.Dialog):
     def _commit_web_port(self) -> None:
         port = int(self._web_port_row.get_value())
         if port != self._state.get_setting("web_port"):
-            self._state.set_setting("web_port", port)
-            self._on_change()
+            self._save_web_setting("web_port", port)
 
     def _on_web_entry_changed(self, row: Adw.EntryRow, ok: Callable[[str], bool]) -> None:
         if ok(row.get_text().strip()):
@@ -1696,8 +1717,7 @@ class PreferencesDialog(Adw.Dialog):
     def _on_web_entry_applied(self, row: Adw.EntryRow, key: str, ok: Callable[[str], bool]) -> None:
         text = row.get_text().strip()
         if ok(text) and text != (self._state.get_setting(key) or ""):
-            self._state.set_setting(key, text)
-            self._on_change()
+            self._save_web_setting(key, text)
 
     def _build_caffeine_group(self, state: AppState) -> _SearchableGroup:
         caffeine_group = _SearchableGroup(title=_("Caffeine Mode"))
@@ -2063,6 +2083,22 @@ class PreferencesDialog(Adw.Dialog):
         self._search_entry.set_text(title)
         return True
 
+    def apply_families(self) -> None:
+        """A hello listed the service's families while this is open
+        (`MainWindow.apply_families`)."""
+        self._sync_family_groups()
+        if hasattr(self, "_web_rows"):
+            self._web_rows.refresh()
+
+    def _sync_family_groups(self) -> None:
+        """A group whose family went is hidden, and shown again when it is
+        back. One that was not there when this was built comes with the next
+        Preferences."""
+        for page in self._pages:
+            for group in page.groups:
+                group.absent = bool(group.family) and not apilink.has(group.family)
+        self._apply_filter()
+
     def _apply_filter(self) -> None:
         """Hide every setting the search box doesn't name, on both pages.
 
@@ -2081,6 +2117,9 @@ class PreferencesDialog(Adw.Dialog):
             for group in page.groups:
                 if getattr(group, "local_only", False) and not apilink.is_local():
                     group.set_visible(False)  # a local extra's settings: never offered
+                    continue
+                if group.absent:
+                    group.set_visible(False)  # its family is not served any more (D5)
                     continue
                 whole_group = prefssearch.matches(query, _group_text(group))
                 matched_rows = 0
