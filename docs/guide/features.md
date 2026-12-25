@@ -2063,10 +2063,10 @@ A value is used as it is written: no quotes, no `$VARIABLES`, no `~`. Two words
 in braces are filled in. `{port}` is a free port on the service's machine, the
 session's own and the same in its terminals; `{session}` is the session's ID,
 empty while it has none. In Preferences a list is one line, its variables
-separated by a semicolon and a space.
+separated by a semicolon and a space, and it is saved whole or not at all.
 
 `HOME`, `USER`, `LOGNAME`, `SHELL`, `XDG_RUNTIME_DIR` and Collins' own variables
-can't be set: a line Collins can't use is shown and not saved. One for `TERM`,
+can't be set. *Environment…* shows the lines it did not keep. One for `TERM`,
 `COLORTERM` or `VTE_VERSION` does nothing, since they describe the terminal. A
 `PATH` replaces the one there was, with `collins-client` still in front.
 
