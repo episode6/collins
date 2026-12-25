@@ -27,6 +27,9 @@ from the stub.
   says `ready` and the routes;
 - a plain session beside it is what it was: this machine's own network; then
   *Restart* makes it one that can route, and back;
+- the variables of a client's network are the agent's when its launch joined the
+  namespace, restarted into it included, and not after a restart out of it; none
+  of the launcher's own processes has them;
 - the same inside a sandboxed session's box, where one can be built;
 - the sessions closed, nothing of a launch is left: no process, no config.
 
@@ -112,6 +115,7 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 os.makedirs(f"{E2E}/config/collins", exist_ok=True)
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     settings = {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"}
+    settings["reach_session_env"] = ["E2E_NET=lent-{port}"]
     json.dump({"settings": settings}, fh)
 
 # The stand-in: the CLI's box, a transcript so the session gets its id, and a
@@ -382,6 +386,8 @@ ROUTED = (True, "", True, (SUBNET,))
 CONNECT = f"reach-to {HOST} 80 5"
 READ = f"read<pingat{HOST}port80>[agent0]"
 REFUSED = "forwardererrortcperror[agent0]"
+# The agent's own environment: a command of it is its child.
+VARIABLE = "tr '\\0' '\\n' < /proc/$PPID/environ | grep ^E2E_NET="
 OURS = os.readlink("/proc/self/ns/net")
 
 
@@ -398,6 +404,23 @@ def processes_of(directory: str) -> list[str]:
             if directory in line:
                 found.append(f"{name}: {line[:160]}")
     return found
+
+
+def variable_holders(config: str) -> tuple[bool, list[str]]:
+    """Whether the supervisor and the holder of the launch on *config* were
+    looked at, and its processes that have the variable. (pasta closes its own
+    to everybody: the holder is its child and has what it has.)"""
+    looked, found = set(), []
+    for line in processes_of(config):
+        try:
+            with open(f"/proc/{line.partition(':')[0]}/environ", "rb") as fh:
+                environ = fh.read()
+        except OSError:
+            continue
+        looked.add("holder" if " --holder " in line else "supervisor")
+        if b"E2E_NET=" in environ:
+            found.append(line)
+    return looked == {"holder", "supervisor"}, found
 
 
 def restart(stub: Stub, pty: int, ready: bool) -> None:
@@ -435,6 +458,12 @@ def main() -> None:
     said = run(stub, pty, "readlink /proc/self/ns/net; id -u")
     check("…in a network namespace of its own, as its user",
           said.endswith(f"{os.getuid()}[agent0]") and "net:[" in said and OURS not in said, said)
+    said = run(stub, pty, VARIABLE)
+    lent = said.removeprefix("E2E_NET=lent-").removesuffix("[agent0]")
+    check("…with the variables of a client's network", lent.isdigit() and int(lent) > 0, said)
+    config = stub.link.call({"t": "debug.session.get", "pty": pty, "name": "options.reach_config"})["value"]
+    others = variable_holders(config)
+    check("…which none of the launcher's own processes has", others == (True, []), others)
     stub.offer(pty, [SUBNET])
     wait(lambda: word(stub, pty) == ROUTED)
     check("a client lends it a subnet", word(stub, pty) == ROUTED, stub.said.get(pty))
@@ -507,6 +536,8 @@ def main() -> None:
     check("…being on this machine's own network", said == f"{OURS}[agent0]", said)
     line = stub.ptys.request({"t": "pty.capture", "pty": plain})["text"]
     check("…with nothing of a launcher on its line", "reachrun" not in line, line[:400])
+    said = run(stub, plain, VARIABLE)
+    check("…and no variable of a client's network", said == "[agent1]", said)
 
     def resolved() -> bool:
         return bool(stub.link.call({"t": "debug.session.get", "pty": plain, "name": "session_id"})["value"])
@@ -515,6 +546,8 @@ def main() -> None:
     restart(stub, plain, True)
     said = run(stub, plain, CONNECT)
     check("restarted, it can", said == READ, said)
+    said = run(stub, plain, VARIABLE)
+    check("…and has the variables, in the same terminal", said.startswith("E2E_NET=lent-"), said)
     check("…having been starting from the restart until it could", stub.stood[plain] == ["off", "starting", "ready"], stub.stood[plain])
     e2e_service.core_call("debug_patch", "collins.service.reach", "READY_GRACE_S", 2)
     config = stub.link.call({"t": "debug.session.get", "pty": plain, "name": "options.reach_config"})["value"]
@@ -528,6 +561,8 @@ def main() -> None:
     said = run(stub, plain, "readlink /proc/self/ns/net")
     check("…and restarted plainly it is as it was", said == f"{OURS}[agent0]", said)
     check("…and says so", word(stub, plain)[:2] == (False, "off"), stub.stood[plain])
+    said = run(stub, plain, VARIABLE)
+    check("…without the variables again", said == "[agent1]", said)
 
     # -- in a box ---------------------------------------------------------------------------------
     ptys = [pty, plain]
@@ -541,6 +576,8 @@ def main() -> None:
         check("a sandboxed session is able to route too", word(stub, boxed) == ROUTED, stub.said.get(boxed))
         said = run(stub, boxed, f"./{CONNECT}; ls -d {READY} 2>/dev/null")
         check("…from inside its box", said == f"read<pingat{HOST}port80>[agent2]", said)
+        said = run(stub, boxed, VARIABLE)
+        check("…with the variables", said.startswith("E2E_NET=lent-"), said)
         said = run(stub, boxed, f"./claim {boxed} {HOST}")
         check("…where no program can be its forwarder either", said == REFUSED, said)
         check("…which stays the one", word(stub, boxed) == ROUTED, stub.said.get(boxed))

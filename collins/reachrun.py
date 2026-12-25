@@ -29,6 +29,11 @@ may make no namespace, a forwarder that can't load its rule, a join that is
 refused) ends what was started, prints one line, and runs the command as it
 was handed over, exactly as a plain launch would.
 
+The config may carry variables for the session (`env`, a person's *Client
+network environment*). It is started with them when it joins, and only then:
+pasta, the holder, the join tried first and a plain start have none of them,
+and no value is printed.
+
 The supervisor stays for the session's life: it stops when the session
 stops and exits with its status, so the shell sees the job it would have
 seen. It ends nothing but its own pasta: what the session left behind stays,
@@ -47,6 +52,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import select
 import signal
 import subprocess
@@ -65,6 +71,13 @@ JOIN_S = 5.0
 LEAVE_S = 2.0
 WHY_MAX = 200
 _STATUS_MAX = 4096
+# The bounds of the config's `env`. A name Collins keeps for itself is none of
+# a person's to set (`sessionenv.PROTECTED_PREFIX`).
+ENV_MAX = 64
+ENV_NAME_MAX = 256
+ENV_VALUE_MAX = 32768
+_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ENV_OURS = "COLLINS_"
 _TOOLS = ("pasta", "nft", "nsenter", "unshare")
 # What the session starts with at its default, whatever this process (or the
 # Python under it) ignores.
@@ -113,6 +126,30 @@ def _number(value: object, least: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
 
+def _variable(name: object, value: object) -> bool:
+    """Whether a config may start the session with *name* set to *value*."""
+    if not isinstance(name, str) or not isinstance(value, str):
+        return False
+    if len(name) > ENV_NAME_MAX or not _ENV_NAME_RE.fullmatch(name) or name.startswith(_ENV_OURS):
+        return False
+    if len(value) > ENV_VALUE_MAX or "\0" in value:
+        return False
+    try:
+        os.fsencode(value)
+    except UnicodeEncodeError:  # half a character: no environment holds it
+        return False
+    return True
+
+
+def env_fits(env: object) -> bool:
+    """Whether *env* is the variables of a session, as a config has them."""
+    return (
+        isinstance(env, dict)
+        and len(env) <= ENV_MAX
+        and all(_variable(name, value) for name, value in env.items())
+    )
+
+
 def read_config(path: str) -> dict:
     """The config at *path*, held to the shape the service writes, or
     Unavailable. Its own file, 0600 under the runtime directory; checked
@@ -134,6 +171,8 @@ def read_config(path: str) -> dict:
         raise Unavailable("its configuration names no session")
     if not _number(config.get("uid"), 0) or not _number(config.get("gid"), 0):
         raise Unavailable("its configuration names no user")
+    if "env" in config and not env_fits(config["env"]):
+        raise Unavailable("its configuration's variables can't be read")
     return config
 
 
@@ -401,10 +440,11 @@ def supervise(
         return 128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
 
 
-def start_session(argv: list[str], space: Namespace) -> int:
+def start_session(argv: list[str], space: Namespace, env: Mapping[str, str] | None = None) -> int:
     """Fork the session (*argv*, the join with its command in it), in this
-    process's group, terminal, environment and directory. This process
-    leaves the terminal's own signals to it from here on, and hands on the
+    process's group, terminal and directory, and in its environment with
+    *env*, the config's variables, over it. The session is the one process
+    that is given them. This process leaves the terminal's own signals to it from here on, and hands on the
     ones a program sends."""
     # Blocked over the fork, so that a Ctrl+C in between reaches the one it
     # is for and ends neither half on the way.
@@ -415,6 +455,11 @@ def start_session(argv: list[str], space: Namespace) -> int:
             space.close_life()
             _default_signals()
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            if env:
+                try:
+                    os.execve(argv[0], argv, {**os.environ, **env})
+                except OSError:
+                    pass  # more than the kernel takes: the session starts without
             os.execv(argv[0], argv)
         finally:
             os._exit(127)
@@ -464,7 +509,7 @@ def launch(config_path: str, command: list[str], exec_fn: Callable = os.execvp) 
     try:
         config, space, holder = prepare(config_path)
         try:
-            session = start_session(_join(config, holder, command), space)
+            session = start_session(_join(config, holder, command), space, config.get("env"))
         except BaseException:
             space.end()
             _forget(errors_path(config_path))
@@ -502,6 +547,7 @@ def hold(config_path: str) -> int:
     except Unavailable as err:
         forwarder.say(1, str(err))
         return 0
+    config.pop("env", None)  # the session's, and nothing of a forwarder's
     forwarder.serve(config)
     return 0
 

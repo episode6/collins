@@ -3,6 +3,7 @@
 # fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 import json
+import os
 import time
 
 import pytest
@@ -1836,3 +1837,26 @@ def test_a_setting_of_variables_takes_only_a_list_that_all_parses(app_state):
     assert allowed("session_env", []) and allowed("reach_session_env", ["A=1", "# note", "P={port}"])
     for bad in (["HOME=/x"], ["A=1", "A=2"], ["A=1", ""], "A=1", [None], None):
         assert not allowed("session_env", bad), bad
+
+
+@pytest.mark.parametrize("before", [None, 0o664])
+def test_the_state_file_is_the_users_alone(app_state, before):
+    """A session's variables may hold a secret. Both files, whatever the
+    umask, and over one an older version left wider, its temporary too."""
+    ui_file = app_state._STATE_FILE.with_name("ui-state.json")
+    files = (app_state._STATE_FILE, ui_file)
+    for path in files if before else ():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for old in (path, path.with_name(path.name + ".tmp")):
+            old.write_text("{}")
+            old.chmod(before)
+    umask = os.umask(0o002)
+    try:
+        state = app_state.AppState()
+        state.set_session_env("s1", ["TOKEN=1"])
+        state.set_setting("window_width", 1234)
+    finally:
+        os.umask(umask)
+    assert "TOKEN=1" in files[0].read_text() and "1234" in ui_file.read_text()
+    assert [path.stat().st_mode & 0o777 for path in files] == [0o600, 0o600]
+    assert not files[0].with_name("state.json.tmp").exists()

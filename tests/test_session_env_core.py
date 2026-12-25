@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import inproc as loopback
 import pytest
@@ -22,6 +23,7 @@ from collins import mcptools, sandboxrun, sessionenv
 from collins.api import protocol
 from collins.providers import SessionOptions
 from collins.service import core as core_mod
+from collins.service import reach
 from collins.service.core import ServiceCore
 from collins.store import SessionStore
 
@@ -189,27 +191,146 @@ def test_a_fork_wearing_its_origins_id_has_none_of_its_variables(served, tmp_pat
     fork = served.agent(session=SID, fork=True)
     assert served.session(fork).fork and served.session(fork).session_id == SID
     for pty in (fork, served.panel(fork)):
-        env = served.env(pty)
-        assert env["WHO"] == "" and "OWN" not in env
+        assert not {"WHO", "OWN"} & set(served.env(pty))
 
 
 # -- the variables of a session able to route -------------------------------------------
 
 
 def test_the_network_list_goes_by_what_each_spawn_finds(served):
-    """An agent's own launch is read as it is made; a terminal's as the
-    session stands when the terminal opens, so after a restart into or out
-    of a client's network it is the new terminals that differ."""
+    """A terminal's: as the session's line stands when the terminal opens, so
+    after a restart into or out of a client's network it is the new ones that
+    differ. The agent's comes with its launch, never with its pty."""
     served.settings["session_env"] = ["A=every"]
     served.settings["reach_session_env"] = ["A=ready", ADB]
     agent = served.agent(session=SID)
-    assert served.env(agent)["A"] == "every"
     assert served.env(served.panel(agent))["A"] == "every"
     served.ready(agent)
     env = served.env(served.panel(agent))
     assert env["A"] == "ready" and env["ANDROID_ADB_SERVER_PORT"] == str(served.session(agent).env_port)
     served.ready(agent, on=False)
     assert served.env(served.panel(agent))["A"] == "every"
+
+
+@pytest.fixture
+def able(served, monkeypatch):
+    """The same service where a session can be launched able to route."""
+    tools = {name: f"/nowhere/{name}" for name in reach.TOOLS}
+    probed = reach.Probed("available", tools, ("--config-net",))
+    served.core._reach_probe = SimpleNamespace(answer=lambda: probed)
+    served.core.reach_socket = "/run/reach.sock"
+    monkeypatch.setattr(served.core, "reach_status", lambda: "available")
+    return served
+
+
+def launch_env(served, agent):
+    """What the config of *agent*'s launch hands the session."""
+    with open(served.session(agent).options.reach_config) as fh:
+        return json.load(fh).get("env")
+
+
+def test_the_agents_pty_never_has_the_network_list(able):
+    """Its shell is outside the namespace, and stays when the session is
+    restarted: launched plainly, or able to route from the start."""
+    able.settings["session_env"] = ["A=every"]
+    able.settings["reach_session_env"] = ["A=ready", "NET=1"]
+    for asked in (False, True):
+        agent = able.agent(reach=asked)
+        env = able.env(agent)
+        assert env["A"] == "every" and "NET" not in env
+    assert launch_env(able, agent) == {"A": "ready", "NET": "1"}
+
+
+def test_the_config_carries_what_a_ready_terminal_would_start_with(able):
+    able.core.reach_bin = "/data/reach-bin"
+    able.settings["session_env"] = ["EVERY=1"]
+    able.settings["reach_session_env"] = [
+        ADB, "PATH=/net:/usr/bin", "OWN=net", "TERM=net", "ConEmuANSI=net", "WHO={session}",
+    ]  # fmt: skip
+    able.core.state.set_session_env(SID, ["OWN=mine", "ONLY=mine"])
+    agent = able.agent(session=SID, reach=True)
+    port = able.session(agent).env_port
+    got = launch_env(able, agent)
+    assert got == {
+        "ANDROID_ADB_SERVER_PORT": str(port), "PATH": got["PATH"], "OWN": "mine", "WHO": SID,
+    }  # fmt: skip
+    assert got["PATH"].split(":") == ["/data/reach-bin", "/net", "/usr/bin"]
+    # Picked for it, since nothing of the pty's asked; the row keeps it.
+    assert sessionenv.valid_port(port)
+    assert able.core.ptys.rows()[agent]["options"]["env_port"] == port
+    terminal = able.env(able.panel(agent))
+    assert {name: terminal[name] for name in got} == got
+
+
+def test_a_launch_with_no_network_list_carries_none(able):
+    able.settings["session_env"] = ["A=1"]
+    agent = able.agent(session=SID, reach=True)
+    with open(able.session(agent).options.reach_config) as fh:
+        assert "env" not in json.load(fh)
+
+
+def test_a_restart_into_a_clients_network_writes_the_list_and_one_out_of_it_none(able):
+    """And each launch the list as it is then."""
+    agent = able.agent(session=SID)
+    session = able.session(agent)
+    able.settings["reach_session_env"] = ["NET=first"]
+    session._settle_reach(True)
+    first = session.options.reach_config
+    assert launch_env(able, agent) == {"NET": "first"}
+    able.settings["reach_session_env"] = ["NET=second"]
+    session._settle_reach(True)
+    assert launch_env(able, agent) == {"NET": "second"} and not os.path.exists(first)
+    second = session.options.reach_config
+    session._settle_reach(False)
+    assert not os.path.exists(second) and not session.options.reach
+    assert "NET" not in able.env(able.panel(agent))
+
+
+def test_a_launch_typed_again_carries_the_id_it_is_typed_with(able):
+    able.settings["reach_session_env"] = ["WHO={session}"]
+    agent = able.agent(reach=True)
+    session = able.session(agent)
+    first = session.minted_id
+    assert launch_env(able, agent) == {"WHO": first}
+    session._launch_command(session.cwd, None)
+    assert session.minted_id != first
+    assert launch_env(able, agent) == {"WHO": session.minted_id}
+
+
+def test_a_launch_whose_config_cannot_be_written_again_is_refused_the_network(able, monkeypatch):
+    agent = able.agent(reach=True)
+    session = able.session(agent)
+    written = able.core._write_reach_config
+    monkeypatch.setattr(able.core, "_write_reach_config", lambda path, record: False)
+    able.core._reach_config_minted(able.core.sessions[agent])
+    assert session.reach_refused and not session.options.reach
+    assert able.core.reach.reason(agent) == reach.REASON_UNAVAILABLE
+    monkeypatch.setattr(able.core, "_write_reach_config", written)
+
+
+def test_nothing_of_the_list_can_stop_a_launch_or_be_logged(able, monkeypatch, caplog):
+    able.settings["reach_session_env"] = ["NET=s3cret"]
+
+    def broken(record, ready=None):
+        if ready:
+            raise ValueError("s3cret")
+        return {}
+
+    monkeypatch.setattr(able.core, "_session_env", broken)
+    with caplog.at_level(logging.DEBUG):
+        agent = able.agent(reach=True)
+    assert "reachrun" in able.session(agent).initial_command and launch_env(able, agent) is None
+    assert "without the client network's variables (ValueError)" in caplog.text
+    assert "s3cret" not in caplog.text
+
+
+def test_a_terminal_of_a_session_that_failed_has_no_network_list(able):
+    able.settings["reach_session_env"] = ["NET=1"]
+    agent = able.agent(session=SID, reach=True)
+    assert able.core.reach.reason(agent) == reach.REASON_STARTING
+    assert able.env(able.panel(agent))["NET"] == "1"
+    able.core.reach.set_reason(agent, reach.REASON_FAILED)
+    assert "NET" not in able.env(able.panel(agent))
 
 
 def test_a_shell_made_before_its_launch_is_settled_goes_by_what_was_asked(served, monkeypatch):

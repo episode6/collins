@@ -167,12 +167,13 @@ def build(
 ) -> dict[str, str]:
     """The variables of a session: every session's, then with *ready* those of
     one able to route to a client's network, then its own, each later list
-    over the one before. A variable whose port could not be had (*port* 0) is
-    left out: a program told a port of 0 would take it for one."""
+    over the one before. A variable that asks for a port when none could be
+    had (*port* 0), or for the session's id while nobody knows it, is left
+    out: a program would take a port of 0 for one, and `/srv/` for its own."""
     return {
         name: expand(value, port=port, session=session)
         for name, value in _merged(default_lines, reach_lines, session_lines, ready).items()
-        if port or PORT_TOKEN not in value
+        if (port or PORT_TOKEN not in value) and (session or SESSION_TOKEN not in value)
     }
 
 
@@ -217,3 +218,9 @@ def split_text(text: str) -> list[str] | None:
 
 def join_text(lines: object) -> str:
     return SEPARATOR.join(clean(lines)[0])
+
+
+def fits_text(lines: object) -> bool:
+    """Whether the box can show *lines* and give the same ones back: a value
+    with a separator in it reads there as two."""
+    return split_text(join_text(lines)) == clean(lines)[0]

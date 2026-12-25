@@ -1365,15 +1365,47 @@ class ServiceCore:
                 log.info("session %s: launched without a client's network: %s", record.handle, status)
                 return None
             path = os.path.join(sandboxplan.reach_config_dir(self.app_id), f"{uuid.uuid4()}.json")
-            if record.pty_id is not None and not self._write_reach_config(path, record.pty_id):
+            if record.pty_id is not None and not self._write_reach_config(path, record):
                 return None
             return path
         except Exception:
             log.exception("session %s: no launch with a client's network", record.handle)
             return None
 
-    def _write_reach_config(self, path: str, pty_id: int) -> bool:
-        return reach.write_config(path, self._reach_probed(), self.reach_socket or "", pty_id)
+    def _write_reach_config(self, path: str, record: hosting.SessionRecord) -> bool:
+        return reach.write_config(
+            path,
+            self._reach_probed(),
+            self.reach_socket or "",
+            record.pty_id,
+            self._reach_launch_env(record),
+        )
+
+    def _reach_launch_env(self, record: hosting.SessionRecord) -> dict[str, str]:
+        """The variables *record*'s launch carries for a session that comes
+        up able to route: of each name `reach_session_env` sets, what a new
+        terminal of that session would start with, so a line of the session's
+        own wins and a `PATH` keeps the helper in front. Not in the pty's
+        environment: its shell is outside the namespace, and stays when the
+        session is restarted in it. Read at each launch. {} on any failure,
+        which is said without what was in the lists."""
+        try:
+            names = [name for name, _value in sessionenv.parse_lines(self._get_setting("reach_session_env"))]
+            if not names:
+                return {}
+            session = record.session
+            extra = self._session_env(record, ready=True)
+            env = self._spawn_env(sandboxed=session.sandboxed or bool(session.sandbox_box), extra=extra)
+            return {
+                name: env[name] for name in names if name in extra and name not in ptyserver.SPAWN_ENV_SET
+            }
+        except Exception as exc:  # nothing of this can stop a launch
+            log.warning(
+                "session %s: launched without the client network's variables (%s)",
+                record.handle,
+                type(exc).__name__,
+            )
+            return {}
 
     def reach_launch_settled(self, record: hosting.SessionRecord) -> None:
         """A launch asked to be able to route, or one after it, is about to
@@ -1477,12 +1509,14 @@ class ServiceCore:
         env.update(extra)
         return mcptools.reach_environment(env, self.reach_bin, self.reach_socket)
 
-    def _session_env(self, record: hosting.SessionRecord | None) -> dict[str, str]:
+    def _session_env(self, record: hosting.SessionRecord | None, ready: bool | None = None) -> dict[str, str]:
         """The variables a session starts with, for its agent's pty and for
         each of its terminals (`sessionenv.build`): the `session_env` setting,
-        the `reach_session_env` one where the session is able to route, and
-        its own. {} for a shell of no session. Read as a pty is spawned and
-        never again: a program keeps what it started with.
+        with *ready* the `reach_session_env` one (None: as the session stands,
+        `_env_ready`), and its own. {} for a shell of no session. Read as a
+        pty is spawned and never again: a program keeps what it started with.
+        The agent's pty never has the second list, whose agent gets it from
+        its launcher (`_reach_launch_env`).
 
         `{port}` is picked the first time a variable asks for it and kept
         with the agent's pty (`_row_options`), so the session's terminals,
@@ -1494,7 +1528,8 @@ class ServiceCore:
         if session_id and self.state is not None:
             own = self.state.session_env(session_id)
         lists = (self._get_setting("session_env"), self._get_setting("reach_session_env"), own)
-        ready = self._env_ready(record)
+        if ready is None:
+            ready = self._env_ready(record)
         if not session.env_port and sessionenv.needs_port(*lists, ready=ready):
             session.env_port = sessionenv.pick_port(
                 {other.session.env_port for other in self._records() if other is not record}
@@ -1516,13 +1551,13 @@ class ServiceCore:
         return session.session_id or session.minted_id or ""
 
     def _env_ready(self, record: hosting.SessionRecord) -> bool:
-        """Whether *record*'s session has the launcher of a client's network
-        in its line, as far as the service knows when it asks. A first spawn
-        that waits for its worktree has no line yet: it is what was asked and
-        this machine can do."""
+        """Whether a terminal opened now is one of a session able to route:
+        *record*'s line has the launcher in it, and the service has not said
+        that its launch failed. A first spawn that waits for its worktree has
+        no line yet: it is what was asked and this machine can do."""
         session = record.session
         if session.launch_settled:
-            return session.options is not None and bool(session.options.reach)
+            return self._reach_owed(record) and self.reach.reason(record.pty_id) != reach.REASON_FAILED
         try:
             return session.reach_asked and self.reach_status() == "available"
         except Exception:  # nothing of client reach can stop a launch
@@ -1552,7 +1587,7 @@ class ServiceCore:
                 cwd,
                 self._spawn_env(
                     sandboxed=session.sandboxed or bool(session.sandbox_box),
-                    extra=self._session_env(record),
+                    extra=self._session_env(record, ready=False),
                 ),
                 cols,
                 rows,
@@ -1575,7 +1610,7 @@ class ServiceCore:
         if session.options is not None and session.options.reach_config:
             # Named as the launch was settled, before there was a pty to
             # name in it; the line is typed after this.
-            if not self._write_reach_config(session.options.reach_config, pty_id):
+            if not self._write_reach_config(session.options.reach_config, record):
                 session.reach_config_failed()
         pty = self.ptys.get(pty_id)
         pty.handle = record.handle
@@ -1692,11 +1727,28 @@ class ServiceCore:
         has no id until its transcript exists."""
         log.info("session %s: launched with id %s", record.handle, session_id or "of the CLI's own")
         pty = record.pty()
+        if pty is not None:
+            self._reach_config_minted(record)
         if pty is None or pty.session:
             return
         if (session_id or "") != pty.minted:
             pty.minted = session_id or ""
             self.ptys._record_row(pty)
+
+    def _reach_config_minted(self, record: hosting.SessionRecord) -> None:
+        """A launch typed again in its shell has a new id, minted after its
+        config was written: that is written again, for the variables that say
+        the id."""
+        options = record.session.options
+        if options is None or not options.reach_config:
+            return
+        try:
+            reach.release_config(options.reach_config)
+            if not self._write_reach_config(options.reach_config, record):
+                record.session.reach_config_failed()
+                self.reach_launch_settled(record)
+        except Exception:  # nothing of client reach can stop a launch
+            log.exception("session %s: its launch's config could not be written again", record.handle)
 
     def session_resolved(self, record: hosting.SessionRecord, session_id: str) -> None:
         """The resolver bound a session: its pty's row names it, its box is

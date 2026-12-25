@@ -127,7 +127,7 @@ class EnvironmentDialog(Adw.Dialog):
         return False
 
     def _say_port(self, port: int) -> None:
-        text = _("Applies to new terminals now, and to the session after a restart.")
+        text = _("Applies to new terminals now, and to the session once it is stopped and opened again.")
         if port:
             # Not `format`: the token is written in braces too.
             own = _("{port} is this session's own port ({n}).").replace("{n}", str(port))

@@ -240,6 +240,107 @@ def test_a_launch_joins_the_holder_and_hands_the_status_on(config, tmp_path):
     assert not os.path.exists(config.file + ".err") and not strays(tmp_path)
 
 
+SHOW = 'echo "$NET_ONE|$NET_TWO|$PATH"'
+
+
+def test_the_session_starts_with_the_configs_variables(config, tmp_path):
+    """Over a variable of the same name in the launcher's own environment,
+    and the rest of that environment with them."""
+    environ = {**os.environ, "NET_ONE": "the shell's", "KEPT": "yes"}
+    config.write(env={"NET_ONE": "the list's", "NET_TWO": "two = 2", "PATH": "/mine:/usr/bin:/bin"})
+    done = run(config, "sh", "-c", SHOW + '; echo "$KEPT"', env=environ)
+    assert (done.stdout, done.stderr) == ("the list's|two = 2|/mine:/usr/bin:/bin\nyes\n", "")
+    assert not strays(tmp_path)
+
+
+def test_pasta_and_the_holder_have_none_of_them(config, tmp_path):
+    """Nor the join tried first: the session alone. The holder reads the
+    same file and keeps nothing of them."""
+    seen = tmp_path / "seen"
+    seen.mkdir()
+    for name in ("pasta", "nsenter", "nft"):
+        body = open(config.doc[name]).read().removeprefix("#!/bin/sh\n")
+        tool(tmp_path / name, f'echo "$NET_ONE" >> {seen}/{name}\n' + body)
+    config.write(env={"NET_ONE": "s3cret"})
+    # The holder is pasta's child: what it was started with, while it runs.
+    look = tmp_path / "look.py"
+    look.write_text(textwrap.dedent(f"""\
+        import os
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                line = open(f"/proc/{{pid}}/cmdline", "rb").read()
+                if b"--holder" in line and {config.file!r}.encode() in line:
+                    environ = open(f"/proc/{{pid}}/environ", "rb").read()
+                    print("holder", b"s3cret" in environ, b"s3cret" in line)
+            except OSError:
+                pass
+        """))
+    done = run(config, sys.executable, str(look))
+    lines = done.stdout.splitlines()
+    assert lines and set(lines) == {"holder False False"}
+    assert (seen / "pasta").read_text() == "\n" and set((seen / "nft").read_text()) == {"\n"}
+    # The join, tried and then made: the second is the session.
+    assert (seen / "nsenter").read_text() == "\ns3cret\n"
+    assert "s3cret" not in (tmp_path / "pasta.args").read_text() + (tmp_path / "nsenter.args").read_text()
+
+
+def test_the_forwarder_is_handed_no_variables(config, monkeypatch):
+    config.write(env={"NET_ONE": "s3cret"})
+    served = []
+    monkeypatch.setattr(reachfwd, "serve", served.append)
+    monkeypatch.setattr(reachrun, "_reachfwd", lambda: reachfwd)
+    assert reachrun.hold(config.file) == 0
+    assert served == [config.doc]
+
+
+def test_a_launch_that_falls_back_has_none_of_them(config, tmp_path):
+    config.write(env={"NET_ONE": "s3cret"}, nsenter=tool(tmp_path / "refused", "exit 1\n"))
+    done = run(config, "sh", "-c", SHOW)
+    assert done.stdout.startswith("||") and "s3cret" not in done.stderr
+    assert "the namespace can't be joined" in done.stderr
+
+
+BAD_ENV = {
+    "no object": ["NET_ONE=s3cret"],
+    "65 members": {f"NET_{n}": "s3cret" for n in range(65)},
+    "a bad name": {"NET-ONE": "s3cret"},
+    "an empty name": {"": "s3cret"},
+    "a long name": {"N" * 257: "s3cret"},
+    "a name of ours": {"COLLINS_X": "s3cret"},
+    "a NUL": {"NET_ONE": "s3cret\0"},
+    "half a character": {"NET_ONE": "s3cret\ud800"},
+    "a value too long": {"NET_ONE": "s3cret" + "x" * 32768},
+    "a value that is no string": {"NET_ONE": 3},
+    "null": None,
+}
+
+
+@pytest.mark.parametrize("env", BAD_ENV.values(), ids=BAD_ENV)
+def test_a_config_whose_variables_are_none_starts_the_session_plainly(config, tmp_path, env):
+    config.write(env=env)
+    done = run(config, "sh", "-c", SHOW + "; exit 5")
+    assert done.returncode == 5 and done.stdout.startswith("||")
+    why = "its configuration's variables can't be read"
+    assert done.stderr == f"collins: client network unavailable ({why}); starting without it\n"
+    assert not (tmp_path / "pasta.args").exists() and not strays(tmp_path)
+
+
+def test_the_most_a_config_may_carry(config):
+    env = {f"N{n:0255d}": "v" for n in range(63)} | {"NET_ONE": "x" * 32768}
+    config.write(env=env)
+    assert reachrun.read_config(config.file)["env"] == env
+    assert run(config, "sh", "-c", 'echo "${#NET_ONE}"').stdout == "32768\n"
+
+
+def test_more_than_the_kernel_takes_ends_no_launch(config):
+    """Within the config's bounds and past the kernel's own, for one string:
+    the session joins without the variables."""
+    config.write(env={"NET_ONE": "\U0001f600" * 32768})
+    done = run(config, "sh", "-c", SHOW + "; exit 5")
+    assert done.returncode == 5 and done.stdout.startswith("||")
+    assert done.stderr == ""
+
+
 def test_a_death_by_a_signal_is_128_and_it(config):
     assert run(config, "sh", "-c", "kill -KILL $$").returncode == 137
     assert run(config, "sh", "-c", "kill -TERM $$").returncode == 143

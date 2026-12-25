@@ -95,6 +95,16 @@ def test_the_three_lists_go_over_one_another():
     }  # fmt: skip
 
 
+def test_a_variable_whose_session_is_unknown_is_left_out():
+    lines = ["DATA_DIR=/srv/{session}", "BOTH={session}:{port}", "PLAIN=1"]
+    assert env.build(lines, [], [], ready=False, port=7, session="") == {"PLAIN": "1"}
+    assert env.build(lines, [], [], ready=False, port=7, session="abc") == {
+        "DATA_DIR": "/srv/abc", "BOTH": "abc:7", "PLAIN": "1",
+    }  # fmt: skip
+    # A line of the session's own that is left out does not uncover the one under it.
+    assert env.build(["A=1"], [], ["A={session}"], ready=False, port=0, session="") == {}
+
+
 def test_a_port_is_asked_for_only_by_what_applies():
     assert env.needs_port([], ["P={port}"], [], ready=True)
     assert not env.needs_port([], ["P={port}"], [], ready=False)
@@ -145,3 +155,16 @@ def test_a_list_on_one_line():
     assert env.split_text("HOME=/x") is None
     assert env.join_text(["A=1", "B=x;y"]) == "A=1; B=x;y"
     assert env.split_text(env.join_text(["A=1", "B=x;y"])) == ["A=1", "B=x;y"]
+
+
+@pytest.mark.parametrize("value", ["a; b", "a;\tb", "a;", "; "])
+def test_a_value_with_a_separator_in_it_does_not_round_trip(value):
+    assert not env.fits_text([f"A={value}"])
+    assert not env.fits_text(["B=1", f"A={value}"])
+
+
+def test_what_the_one_line_shows_as_it_is():
+    for lines in ([], ["A=a;b", "B={port}"], ["# why", "A="], ["A=1", "nope"]):
+        assert env.fits_text(lines), lines
+    # White space at a value's end is lost on the line.
+    assert not env.fits_text(["A=1 "])

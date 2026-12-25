@@ -982,10 +982,18 @@ class PreferencesDialog(Adw.Dialog):
         return group
 
     def _env_row(self, state: AppState, title: str, key: str) -> Adw.EntryRow:
-        """A list of variables on one line, `NAME=value; NAME=value`."""
+        """A list of variables on one line, `NAME=value; NAME=value`. One
+        that the line can't show as it is can only be read, or an apply
+        would store what it shows."""
         row = Adw.EntryRow(title=title, show_apply_button=True)
-        row.set_text(sessionenv.join_text(state.get_setting(key)))
+        lines = state.get_setting(key)
+        row.set_text(sessionenv.join_text(lines))
         row.set_tooltip_text(_("NAME=value; NAME=value. {port}: a free port of the session's own."))
+        if not sessionenv.fits_text(lines):
+            row.set_editable(False)
+            row.set_tooltip_text(
+                _("Holds a value this box can't show. Edit state.json, or clear the setting there.")
+            )
         row.connect("changed", lambda row: row.remove_css_class("error"))
         row.connect("apply", self._on_env_apply, key)
         return row

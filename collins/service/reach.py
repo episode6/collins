@@ -460,6 +460,10 @@ class ReachRelay:
         """Whether *pty_id* is `ready`."""
         return pty_id in self._forwarders
 
+    def reason(self, pty_id: int | None) -> str:
+        """What was last said of *pty_id* by `set_reason`."""
+        return self._reasons.get(pty_id, REASON_OFF)
+
     def set_reason(self, pty_id: int, reason: str) -> None:
         """Why *pty_id* cannot route while it has no forwarder: one of
         `READY_REASONS` (`off` when nothing was said)."""
@@ -1178,10 +1182,13 @@ class MachineProbe:
 # ---- a launch's config -------------------------------------------------------------
 
 
-def write_config(path: str, probed: Probed, socket: str, pty_id: int) -> bool:
+def write_config(
+    path: str, probed: Probed, socket: str, pty_id: int, env: Mapping[str, str] | None = None
+) -> bool:
     """Write what `reachrun.py` needs to launch *pty_id*'s session able to
     route: the tools as the machine was *probed*, the reach socket its
-    forwarder connects to and whose session it is. 0600, in a directory of
+    forwarder connects to, whose session it is and the variables (*env*) the
+    session starts with when it is really able to. 0600, in a directory of
     this user's own, never over a file. False when it can't be: the
     launcher then finds no config and starts the session plainly."""
     config = {
@@ -1193,6 +1200,8 @@ def write_config(path: str, probed: Probed, socket: str, pty_id: int) -> bool:
         "uid": os.getuid(),
         "gid": os.getgid(),
     }
+    if env:
+        config["env"] = dict(env)
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)

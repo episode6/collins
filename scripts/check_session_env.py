@@ -16,7 +16,8 @@ down its own environment as it starts:
 - **the session** itself has none of it until it is stopped and opened again;
 - **Preferences**: a list with an entry that is no variable marks the row and
   changes nothing; a good one is stored, and reaches the next terminal under
-  the session's own; the list for sessions with a client's network does not.
+  the session's own; the list for sessions with a client's network does not,
+  and one whose value the row's line can't show is not editable there.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_session_env.py
@@ -282,6 +283,18 @@ def drive(win) -> None:
             == ["E2E_ALL=a;b", "E2E_WHO=every"]
         ),
     )
+    prefs.force_close()
+    until(lambda: win.get_visible_dialog() is None)
+    # A value the line can't show, written by somebody else.
+    odd = ["E2E_NET=a; b"]
+    apilink.call({"t": "state.set", "key": "settings", "entry": "reach_session_env", "value": odd})
+    until(lambda: win.state.get_setting("reach_session_env") == odd)
+    prefs = PreferencesDialog(win.state, lambda: None)
+    prefs.present(win)
+    row = prefs._reach_env_row
+    check("a list the line can't show can only be read", not row.get_editable() and row.get_text() == odd[0])
+    check("…and says why", "can't show" in (row.get_tooltip_text() or ""), row.get_tooltip_text())
+    check("…the other as before", prefs._session_env_row.get_editable())
     prefs.force_close()
     until(lambda: win.get_visible_dialog() is None)
     env = terminal(tab, 4)
