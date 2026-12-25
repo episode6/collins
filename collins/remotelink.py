@@ -178,18 +178,28 @@ def _keep(entries: OrderedDict, path: str, value: object) -> None:
 
 
 STARTUP_KEY = "remoteControlAtStartup"
+RC_ON = "on"
+RC_OFF_MANAGED = "off-managed"  # by the managed file: the user cannot turn it on
+RC_OFF = "off"
+RC_UNSET = "unset"
 
 
-def on_at_startup() -> bool:
-    """Whether the settings of Claude Code put every new session under Remote
-    Control: the managed file's word, else the user's own. A ``true`` of a
+def on_at_startup() -> str:
+    """What the settings of Claude Code say of putting every new session under
+    Remote Control, one of the four above: the managed file's word, else the
+    user's own; a word is a JSON ``true`` or ``false``. A ``true`` of a
     project's files is ignored by the CLI ("repo-scoped settings cannot enable
     Remote Control"); a ``false`` there is one project's, and not read here
     (code.claude.com/docs/en/remote-control, and the CLI's own text, 2.1.358).
-    False too for a file with no word on it, when the CLI's own default holds,
-    which it does not say."""
-    for settings in claudemodels.cli_settings():
+
+    **Unset is not off**: the CLI's default then holds (the organization's, else
+    its own), which no file says, and settings from a server are in none either.
+    The same for a file that cannot be read, whatever a lesser one says."""
+    managed, user = claudemodels.cli_settings_read()
+    for settings, off in ((managed, RC_OFF_MANAGED), (user, RC_OFF)):
+        if settings is None:
+            return RC_UNSET
         value = settings.get(STARTUP_KEY)
         if isinstance(value, bool):
-            return value
-    return False
+            return RC_ON if value else off
+    return RC_UNSET

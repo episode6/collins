@@ -925,6 +925,15 @@ def test_the_users_settings_are_beside_a_staged_config(monkeypatch, tmp_path):
     assert claudemodels.cli_settings() == [{}, {"model": "moved"}]
 
 
+def test_settings_that_cannot_be_read_are_told_from_none(monkeypatch, tmp_path):
+    _settings_home(monkeypatch, tmp_path, {"model": "opus"})
+    assert claudemodels.cli_settings_read() == [{}, {"model": "opus"}]
+    (tmp_path / "managed.json").write_text("{")
+    assert claudemodels.cli_settings_read() == [None, {"model": "opus"}]
+    assert claudemodels.cli_settings() == [{}, {"model": "opus"}]
+    assert claudemodels.cli_default_model() == "opus"
+
+
 def test_cli_default_model_is_none_when_nothing_sets_one(monkeypatch, tmp_path):
     _settings_home(monkeypatch, tmp_path, {"theme": "dark", "model": ""})
     assert claudemodels.cli_default_model(str(tmp_path / "proj")) is None

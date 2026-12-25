@@ -101,6 +101,9 @@ for path in (f"{E2E}/projects", f"{E2E}/chats", f"{E2E}/bin"):
     os.makedirs(path, exist_ok=True)
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
+os.makedirs(f"{E2E}/.claude")
+with open(f"{E2E}/.claude/settings.json", "w", encoding="utf-8") as fh:
+    fh.write('{"remoteControlAtStartup": false}')
 with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
     fh.write("#!/bin/sh\nexit 0\n")
 os.chmod(f"{E2E}/bin/claude", 0o755)
@@ -354,7 +357,9 @@ def check_lists(service: Service, phone: web_client.Phone) -> None:
     check("the projects, each by its address", status == 200
           and addresses == ["/chats", nasty, "/p/beta", "/p/many"], addresses)  # fmt: skip
     check("a project's name is text", escape(NASTY) in home and "<i>" not in home)
-    check("whether Remote Control is on is read beside this run's own ~/.claude.json", "/config" in home)
+    # By the managed file instead, on a machine that has one saying so.
+    off = "Remote Control isn&#x27;t on at startup" in home or "managed settings" in home
+    check("Remote Control is off in this run's own ~/.claude, which the page says", off)
     status, page = get(nasty, page="/")
     ids = re.findall(r'<a class="open" href="/s/([^"]+)">', page)
     check("a project's sessions, newest first", status == 200 and ids == [PLAIN, SECOND], (status, ids))

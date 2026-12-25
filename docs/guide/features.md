@@ -1989,9 +1989,11 @@ A page is as it was when it loaded: reload it to see what changed.
 
 **Open in Claude** is on a running session that is under Remote Control. It opens the
 session on claude.ai, or in the Claude app if the phone has it. Remote Control is
-Claude Code's: `/config` in Claude Code can turn it on for every session, and the
-projects page says so while your settings do not. *New session* and *Resume* are on
-the pages already, and answer that they come in the next version.
+Claude Code's: `/config` in Claude Code can turn it on for every session. The
+projects page has a line when your settings, or the machine's managed ones, switch it
+off; it has none when nothing sets it, since Claude Code's own default then decides
+and Collins cannot see it. *New session* and *Resume* are on the pages already, and
+answer that they come in the next version.
 
 ### Who counts as an allowed source
 

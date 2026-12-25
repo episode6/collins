@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 from . import i18n
 from .i18n import N_
+from .remotelink import RC_OFF, RC_OFF_MANAGED
 from .webauth import DEVICE_NAME_MAX
 
 CSS = """\
@@ -327,17 +328,28 @@ def _list(items: list[str]) -> str:
     return '<ul class="list">\n' + "\n".join(items) + "\n</ul>"
 
 
+# What is said of a word of `remotelink.on_at_startup`. Nothing for "unset": it
+# is not off, and what holds then is in no file.
+REMOTE_CONTROL_OFF = {
+    RC_OFF_MANAGED: N_(
+        "Remote Control at startup is switched off by this machine's managed settings, so sessions "
+        "started here can't be opened in the Claude app."
+    ),
+    RC_OFF: N_(
+        "Remote Control isn't on at startup, so sessions started here can't be opened in the Claude app. "
+        "Turn it on with /config in Claude Code."
+    ),
+}
+
+
 def render_home(model: dict, lang: str) -> str:
-    """The projects. *model*: its `csrf` field, whether `remote_control` is on
-    at startup, and the `groups` in order, each with its `kind` and `name`,
+    """The projects. *model*: its `csrf` field, `remote_control` (a word of
+    `remotelink.on_at_startup`), and the `groups` in order, each with its `kind` and `name`,
     `last` (when something last happened in it, "" for never) and how many of
     its sessions are `running` and `unread`."""
     parts = []
-    if not model["remote_control"]:
-        text = N_(
-            "Remote Control isn't on at startup, so sessions started here can't be opened in the Claude app. "
-            "Turn it on with /config in Claude Code."
-        )
+    if model["remote_control"] in REMOTE_CONTROL_OFF:
+        text = REMOTE_CONTROL_OFF[model["remote_control"]]
         parts.append(f'<p class="notice">{_t(lang, text)}</p>')
     items = []
     for group in model["groups"]:

@@ -758,19 +758,28 @@ def _settings_files(cwd: str | None) -> list[Path]:
     return files
 
 
-def _read_settings(path: Path) -> dict:
+def _read_settings(path: Path) -> dict | None:
+    """{} for a file there is not, None for one that cannot be read."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError):
         return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def cli_settings_read(cwd: str | None = None) -> list[dict | None]:
+    """What the CLI's settings files hold, the one that wins first: the managed
+    file, a project's two when *cwd* names one, the user's. {} for each there is
+    not, None for one that is there and cannot be read. Every reader of a CLI
+    setting reads it here, or by `cli_settings`."""
+    return [_read_settings(path) for path in _settings_files(cwd)]
 
 
 def cli_settings(cwd: str | None = None) -> list[dict]:
-    """What the CLI's settings files hold, the one that wins first: the managed
-    file, a project's two when *cwd* names one, the user's. {} for each there is
-    not or that cannot be read. Every reader of a CLI setting reads it here."""
-    return [_read_settings(path) for path in _settings_files(cwd)]
+    """`cli_settings_read`, {} too for a file that cannot be read."""
+    return [settings or {} for settings in cli_settings_read(cwd)]
 
 
 def cli_default_model(cwd: str | None = None) -> str | None:

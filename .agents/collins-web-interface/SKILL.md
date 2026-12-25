@@ -38,7 +38,7 @@ block, raise out of a callback, or leave a descriptor behind.
 | --- | --- |
 | `service/web.py` | `WebFront`: the settings, the accept loop, both handlers, the routes, `status()`. The one module here with Gio and Soup |
 | `service/weblists.py` | What the lists hold, as plain dicts, from the store and `StoreFeed.item_fields` |
-| `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and whether the CLI turns Remote Control on by itself (`on_at_startup`) |
+| `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and what the CLI's settings say of turning Remote Control on by itself (`on_at_startup`: `RC_ON`, `RC_OFF_MANAGED`, `RC_OFF`, `RC_UNSET`) |
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
 | `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
 | `webpages.py` | The pages: strings in, HTML out. No Soup, no service object |
@@ -189,10 +189,14 @@ answers a 303 to `/` with the cookie.
 - **The link is `remotelink`'s, for `running` rows alone**: a transcript keeps its
   record after the session ends, and the link then leads nowhere. `/` reads none.
 - **The banner reads the CLI's settings once a minute** (`REMOTE_CONTROL_S`): the
-  managed file, then the user's (`claudemodels.cli_settings`, the one reader of
-  the CLI's settings files). The CLI ignores a project's `true`, so a project
+  managed file, then the user's (`claudemodels.cli_settings_read`, the one reader
+  of the CLI's settings files). The CLI ignores a project's `true`, so a project
   is not asked (a `false` there is not seen); neither are `managed-settings.d` nor
   settings from a server.
+- **Unset is not off, and shows nothing** (D48): the default that holds then (the
+  organization's, or Claude Code's own) is in no file, and a file that cannot be
+  read counts as unset. `webpages.REMOTE_CONTROL_OFF` has the two texts there are;
+  the managed one never says `/config`, which would not work.
 - `/` costs about 20 us a session on the main loop, 40 ms for 2000, nearly all of
   it `item_fields`; the pty table is asked once (`StoreFeed.running`). Nothing may
   be added per session that reads a file.

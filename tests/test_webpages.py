@@ -79,7 +79,7 @@ def one(kind="proj", name="alpha", **kw):
     return {"csrf": "ab", "group": {"kind": kind, "name": name}, "session": session(**kw)}
 
 
-def home(*groups, remote_control=True):
+def home(*groups, remote_control="on"):
     return {"csrf": "ab", "remote_control": remote_control, "groups": list(groups)}
 
 
@@ -204,9 +204,16 @@ def test_the_pages_of_a_long_list():
 
 
 def test_the_banner_when_remote_control_is_off():
-    line = "Remote Control isn't on at startup"
-    assert line not in Page(webpages.render_home(home(of()), "en")).text
-    assert line in Page(webpages.render_home(home(of(), remote_control=False), "en")).text
+    def text(word):
+        return Page(webpages.render_home(home(of(), remote_control=word), "en")).text
+
+    end = "so sessions started here can't be opened in the Claude app."
+    assert f"Remote Control isn't on at startup, {end} Turn it on with /config in Claude Code." in text("off")
+    managed = text("off-managed")
+    assert f"Remote Control at startup is switched off by this machine's managed settings, {end}" in managed
+    assert "/config" not in managed  # which would not turn it on
+    for word in ("on", "unset"):  # unset is not off: nobody here knows
+        assert "Remote Control" not in text(word)
 
 
 def test_a_session_leads_back_to_its_group():
@@ -218,7 +225,8 @@ def test_a_session_leads_back_to_its_group():
 @pytest.mark.parametrize("lang", [code for code, _name in i18n.LANGUAGES if code])
 def test_every_language_has_the_pages(lang):
     for html in (
-        webpages.render_home(home(of(running=1, unread=1), remote_control=False), lang),
+        webpages.render_home(home(of(running=1, unread=1), remote_control="off"), lang),
+        webpages.render_home(home(of(), remote_control="off-managed"), lang),
         webpages.render_group(a_group(session(running=True, link=LINK), pages=2), lang),
         webpages.render_session(one(), lang),
         webpages.render_coming({"back": "/p/a"}, lang),

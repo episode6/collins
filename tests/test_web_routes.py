@@ -659,8 +659,8 @@ def test_the_buttons_that_do_nothing_yet(lists):
 
 
 def test_the_cli_is_asked_about_remote_control_once_a_minute(lists, monkeypatch):
-    asked = []
-    monkeypatch.setattr(remotelink, "on_at_startup", lambda: asked.append(1) or len(asked) > 1)
+    asked, words = [], ["off", "unset"]
+    monkeypatch.setattr(remotelink, "on_at_startup", lambda: asked.append(1) or words.pop(0))
     line = "Remote Control isn&#x27;t on at startup"
     assert line in lists.get("/").text and line in lists.get("/").text and len(asked) == 1
     lists.front._clock.now += web.REMOTE_CONTROL_S

@@ -122,7 +122,7 @@ import e2e_service  # noqa: E402
 import web_client  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
-from collins import apilink, i18n, trust  # noqa: E402
+from collins import apilink, i18n, remotelink, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.sidebar import GroupHeaderRow, SessionRow  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -243,6 +243,8 @@ def script():
     check("the sidebar has one of everything", settled(), names(in_the_window(win)))
     window, web = in_the_window(win), on_the_phone(phone)
     check("the phone has the same groups, sessions, titles and times, in the same order", web == window, web)
+    if remotelink.on_at_startup() == remotelink.RC_UNSET:  # as here, but for a machine's managed file
+        check("and no word on Remote Control, which is not set", "/config" not in phone.get("/")[2].decode())
     yield 1000  # the rate limit
 
     store.rename(IDS["oldest"], "Renamed & moved up")

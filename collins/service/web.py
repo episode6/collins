@@ -276,7 +276,7 @@ class WebFront:
         self.codes = webauth.PairingCodes(on_locked=self._on_locked)
         self._feed = feed
         self.links = remotelink.LinkCache()
-        self._remote_control: tuple[float, bool] | None = None  # when it was read, and what it was
+        self._remote_control: tuple[float, str] | None = None  # when it was read, and what it was
         # By path, then method. A path that is not public is a paired device's
         # to ask for. The `*` is a name (`_find`).
         self._public: dict[str, dict[str, Callable]] = {
@@ -830,7 +830,8 @@ class WebFront:
 
     # -- the lists (§3.6)
 
-    def _remote_control_on(self) -> bool:
+    def _remote_control_now(self) -> str:
+        """`remotelink.on_at_startup`'s answer, at most a minute old."""
         now = self._clock()
         if self._remote_control is None or now - self._remote_control[0] >= REMOTE_CONTROL_S:
             self._remote_control = now, remotelink.on_at_startup()
@@ -847,7 +848,7 @@ class WebFront:
         self._respond(msg, status, HTML, page)
 
     def _home(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
-        model = {"groups": weblists.home(self._feed()), "remote_control": self._remote_control_on()}
+        model = {"groups": weblists.home(self._feed()), "remote_control": self._remote_control_now()}
         self._show(msg, asked, webpages.render_home, model)
 
     def _group(self, msg: Soup.ServerMessage, asked: _Asked, key: tuple) -> None:

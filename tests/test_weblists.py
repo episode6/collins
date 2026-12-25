@@ -246,22 +246,38 @@ def test_a_page_asks_the_pty_table_once(staged, tmp_path, monkeypatch):
 # -- Remote Control's setting ----------------------------------------------------------------------
 
 
+YES, NO = {"remoteControlAtStartup": True}, {"remoteControlAtStartup": False}
+
+
 @pytest.mark.parametrize(
-    "managed, user, on",
+    "managed, user, word",
     [
-        (None, None, False),
-        (None, {"remoteControlAtStartup": True}, True),
-        (None, {"remoteControlAtStartup": False}, False),
-        (None, {"remoteControlAtStartup": "true"}, False),
-        (None, {"model": "opus"}, False),
-        ({"remoteControlAtStartup": True}, {"remoteControlAtStartup": False}, True),
-        ({"remoteControlAtStartup": False}, {"remoteControlAtStartup": True}, False),
-        ({"model": "opus"}, {"remoteControlAtStartup": True}, True),
-        ([], [], False),
+        (None, None, "unset"),
+        (None, YES, "on"),
+        (None, NO, "off"),
+        (None, {"remoteControlAtStartup": "false"}, "unset"),
+        (None, {"remoteControlAtStartup": 0}, "unset"),
+        (None, {"remoteControlAtStartup": None}, "unset"),
+        (None, {"model": "opus"}, "unset"),
+        (YES, None, "on"),
+        (YES, NO, "on"),
+        (NO, None, "off-managed"),
+        (NO, YES, "off-managed"),
+        (NO, NO, "off-managed"),
+        ({"model": "opus"}, YES, "on"),
+        ({"model": "opus"}, NO, "off"),
+        ({"remoteControlAtStartup": "true"}, NO, "off"),
+        # A file that is there and cannot be read says nothing, and hides what
+        # a lesser one says; one that wins is asked first.
+        (None, b"\xff{", "unset"),
+        (b"{", NO, "unset"),
+        (b"[]", YES, "unset"),
+        (NO, b"{", "off-managed"),
+        (YES, b"{", "on"),
     ],
 )
 @pytest.mark.parametrize("moved", [False, True])
-def test_whether_a_session_starts_under_remote_control(tmp_path, monkeypatch, managed, user, on, moved):
+def test_whether_a_session_starts_under_remote_control(tmp_path, monkeypatch, managed, user, word, moved):
     """What the CLI documents: managed over the user's; a project's cannot say
     yes, and is not read."""
     folder = tmp_path / ("elsewhere" if moved else ".claude")
@@ -273,14 +289,5 @@ def test_whether_a_session_starts_under_remote_control(tmp_path, monkeypatch, ma
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
     for path, data in ((tmp_path / "managed.json", managed), (folder / "settings.json", user)):
         if data is not None:
-            Path(path).write_text(json.dumps(data))
-    assert remotelink.on_at_startup() is on
-
-
-def test_settings_that_cannot_be_read_are_a_no(tmp_path, monkeypatch):
-    monkeypatch.setenv("COLLINS_CLAUDE_CONFIG", str(tmp_path / ".claude.json"))
-    monkeypatch.setattr(claudemodels, "_MANAGED_SETTINGS", tmp_path)
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    (tmp_path / ".claude").mkdir()
-    (tmp_path / ".claude" / "settings.json").write_bytes(b"\xff{")
-    assert remotelink.on_at_startup() is False
+            Path(path).write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
+    assert remotelink.on_at_startup() == word
