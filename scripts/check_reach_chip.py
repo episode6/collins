@@ -586,6 +586,11 @@ def network(win, tab):
     check("a list applied in Preferences is offered with nothing else done", last_offer(pty) == {**on, "routes": both}, last_offer(pty))
     yield from wait(lambda: net_box(chip)[2] == ROUTED.format(", ".join(both)))
     check("…and the open popover names it", net_box(chip)[2] == ROUTED.format(", ".join(both)), net_box(chip))
+    client.networks = lambda: ["10.9.0.0/16"]  # read since, and not offered yet
+    chip.sync()
+    check("…which is what is lent, not what would be", net_box(chip)[2] == ROUTED.format(", ".join(both)), net_box(chip))
+    del client.networks
+    chip.sync()
 
     # -- this device on no network, under a tick ------------------------------------------------------------
     reachroutes.detect_routes = lambda: []
@@ -623,7 +628,11 @@ def network(win, tab):
         yield from wait(lambda: win.tab_view.get_selected_page().get_child().is_new_chat)
         return win.tab_view.get_selected_page().get_child()
 
+    reads, real_read = [], client.read_networks
+    client.read_networks = lambda: (reads.append(1), real_read())[1]
     fresh = yield from new_chat()
+    del client.read_networks
+    check("a new-chat screen has the networks read, its popover not opened yet", reads)
     fresh_chip = fresh._reach_chip
     offered = (False, True, ROUTED.format(", ".join(both)), False)
     yield from wait(lambda: net_box(fresh_chip) == offered)
@@ -638,6 +647,11 @@ def network(win, tab):
     check("…and offers no restart", not net_box(fresh_chip)[3])
     check("…nor is one nobody can see worth anything to a Send", fresh_chip.take_ahead() == (False, False))
     reachstatus.set_service_reach(reachstatus.AVAILABLE)
+    fresh_chip.sync()
+    tick_net(fresh_chip, True)
+    fresh_chip.set_visible(False)
+    check("…nor one on a chip that is gone", fresh_chip.take_ahead() == (False, False))
+    fresh_chip.set_visible(True)
     fresh_chip.sync()
     tick_net(fresh_chip, True)
     spawns, real_request = [], fresh._client.request
