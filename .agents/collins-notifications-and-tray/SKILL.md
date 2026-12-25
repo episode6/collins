@@ -198,7 +198,12 @@ every badge shows, and the **delivery table**; the widgets hang off one
 `changed()` callback (`connect` / `disconnect`). Kinds: `message`
 (`notify_user`), `bell` (a terminal BEL), `finished` (a run ended and nobody
 looked — a *synthetic* row `set_green` owns, tracking the sidebar's unread
-flag one-for-one), `update` (a newer Collins; no session). Focus states from
+flag one-for-one), `update` (a newer Collins; no session), `web` (the web
+interface paired a phone or paused pairing; no session, posted by the service
+alone, delivered as a message is). A *message* with no session is a tab's with no
+id yet and `RemoteNotifications._is_news` never announces it, which is why the
+web interface has a kind. Its desktop notification is sent under the row's id and
+withdrawn when the row is read (`App._unread_web`). Focus states from
 `focus_state(any_window_active, tab_window_active, tab_selected)`:
 `selected`, `elsewhere` (in Collins, another tab), `unfocused` (no Collins
 window active — hidden windows are never active).
@@ -276,7 +281,7 @@ bell nobody has gone to. Never unread + working: a busy row's green row
 counts 0 until the turn ends (`SessionStore.busy-changed`). Placeholders
 (tabs without a session id yet) are keyed by placeholder id and rekeyed on
 resolve (`rekey_session`); their green rows are driven from `MainWindow._set_
-placeholder_unread` since store rows only. Message, bell and update rows
+placeholder_unread` since store rows only. Message, bell, update and web rows
 persist in `state.json` (`clean_records`); finished rows don't. Reading:
 going to the session marks its rows read (`mark_session_read`); opening or
 scrolling the sheet reads nothing.

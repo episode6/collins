@@ -545,8 +545,8 @@ launch ready launches plainly, `reason: "unavailable"`).
 **The web interface** (the `web` family; `~/specs/collins/mobile-web.md` is
 the design, `collins-web-interface` the skill) is HTTPS pages for a phone's
 browser, served by the service itself: the only thing of Collins' that listens
-on a network, off by default, and as built so far the certificate's pages alone
-(pairing and the sessions come in the PRs after). `service/web.py`'s `WebFront`
+on a network, off by default, and as built so far the certificate's pages and
+pairing (the sessions come in the PRs after). `service/web.py`'s `WebFront`
 (`ServiceCore.web`, `start_web` / `stop_web`) runs on the main loop of the
 process that owns every pty, so nothing in it blocks: `webcert.ensure`, which
 runs openssl, is a worker's, one call at a time, and its landing serves only
@@ -562,11 +562,28 @@ or 60 s in all; the early handler decides source, `Host`, method, length and
 rate from the headers, and holds every body to 128 KiB (kept only for an
 accepted POST, the connection closed past it), since libsoup reads a refused
 request's body all the same. The certificate is self-signed, for its address
-and names alone, and can sign nothing. `webpages.py` makes the pages (no
+and names alone, and can sign nothing. **A browser is let in by pairing**:
+every path but `/pair`, `/cert` and its two files and the style sheet is a 303 to
+`/pair` without a paired device's cookie (`webauth.DeviceBook` over
+`devices.json`, hashes only; `WebFront._public` and `_paired` are the two route
+tables). A code comes from `web.pair` alone, which `collins-service --web-pair`
+prints with its QR code (`qrrender` over the vendored `qrcodegen`) and the
+certificate's fingerprint; it is good once, spent by the POST and never by a
+GET, and ten wrong ones pause pairing for ten minutes. Each pairing and each
+pause is a notification of kind `web`, a row with no session
+(`notifycenter.KIND_WEB`, posted by the service alone). **A POST must come from
+a page of ours**: the early handler requires `Origin` to be exactly `https://`
+and the `Host` it accepted, and `Sec-Fetch-Site`, when sent, to be
+`same-origin`; every signed-in form carries the device's CSRF field besides. That
+needs `Referrer-Policy: same-origin` (under `no-referrer` a browser says
+`Origin: null` for our own forms), so nothing logs a Referer, a query or a body.
+`webpages.py` makes the pages (no
 script, no inline style, the browser's language through `i18n.translate`'s
 `lang`), `webstatus.py` the words of `web.status`' `problem` for
-`collins-service --check`, the one place they show so far.
-`scripts/check_web_listener.py` holds it over real sockets.
+`collins-service --check` and `--web-pair`, the two places they show so far.
+`scripts/check_web_listener.py` holds it over real sockets, with
+`scripts/web_client.py` for the phone: it sends what a browser sends, and a bare
+`http.client` POST is a 403.
 
 **Everything Claude-shaped runs on the CLI's own login.** Titles
 (`titles.py`), project icons (`icongen.py`) and login repair
@@ -742,6 +759,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |
 | The web interface's certificate, its key and what it was made for (`cert.pem`, `cert.key` 0600, `cert.json`; `webcert.py`) | `~/.local/share/collins/<app id>/web/` (0700) |
+| The phones paired with it (device id → name, times, source and a SHA-256 of its token, never the token; `webauth.DeviceFile`) | `devices.json` (0600) in the same directory, the service's alone |
 | The keeper's socket, the pid file it writes beside it and the `flock` it holds for its life (a second keeper for the path exits 0 on it) | `<runtime dir>/collins/<app id>/keeper.sock`, `keeper.pid` and `keeper.lock` |
 | The keeper's systemd user unit (never enabled by a package; started on demand by the service, which spawns `collins-keeper` itself where there is none) | `data/collins-keeper.service`, installed beside the service's by `collins --install-desktop` or `collins-service --install-server-units` (the packages: PR-3.7) |
 | The tree copies `fs.paste` has in flight (destination directory and temporary name each), written around every top temporary directory and read at the next start to remove exactly those trees | `state.json` (`inflight_copies`, the service's alone) |
@@ -834,7 +852,7 @@ bash .agents/capture-screenshots/scripts/with-headless-display.sh \
     python3 scripts/run_e2e.py [--only NAME] [--shard N/5] # e2e checks behind a headless compositor
 python3 scripts/verify_versions.py          # every version copy agrees
 python3 scripts/run_conformance.py          # the conformance kit (conformance/) against a scratch service of this checkout
-python3 -m collins.service.main --app-id X  # a service by hand (--check, --print-socket too)
+python3 -m collins.service.main --app-id X  # a service by hand (--check, --print-socket, --web-pair too)
 ./start-debug                               # a debug instance (COLLINS_APP_ID=com.episode6.Collins.Debug), logging to ~/.local/state/collins/debug.log
 ./scripts/install-service.sh                # pipx-install this checkout's service; stops every running service first
 python3 scripts/wait_pr_checks.py <pr>      # wait for a PR's CI (0 passed, 1 failed, 3 conflicting or closed, 124 timeout, 4 gh failing)
@@ -905,7 +923,7 @@ spec's `%changelog`.
 | The session tab: VTE, spawn/resume/attach, close flows, prompt-line reading, links (the click resolved on the service, the transcript's tail read there, the root's names), the "is this a git checkout" question, footer, transcript resolver | `terminal` `window` `shellinput` `linkpatterns` `transcriptlinks` `service/transcripttail` `checkouts` `transcript` `vtehtml` `proctree` `taborder` | `collins-terminal-tab` |
 | Service (the split): `collins-service`'s process (lock, login-shell capture, stop sequence, `--check`); the keeper (every pty child's parent, the masters handed over its socket, the adoption and the repaint at the next start); the pty stream filter, query responder and mode tracker; the screen model of record with its goldens, parity check and redraw; the pty server (spawn, the read loop and write queue, attach by redraw, the active client's size, sinks and their flow control, exit, the saved model, the `ptys` table); the request router; a session on the service (`Session`, its hosted record and pushed facts, the busy and finish tracker, background agents); the socket (server, client with its sync channel, the connection manager and its reconnect); the client's mirror of a session, the childless VTE and its ports; the API's message table, validation, framing, binary header, protocol version; the debug API | `service/main` `service/keeper` `service/core` `service/termstream` `service/termscreen` `service/ptyserver` `service/storefeed` `service/jobs` `service/diffs` `service/gitfeed` `service/files` `service/session` `service/hosting` `service/ports` `service/tracking` `service/finish` `service/bgagents` `api/protocol` `api/server` `api/client` `apilink` `versionmismatch` `connection` `clientsession` `ptyclient` `jobclient` `remotediffs` `remotegit` `blobcache` `remotestore` `remotestate` `sandboxstatus` `bgblock` | `collins-terminal-tab` (the stream, the screen model, the pty server, Session, the client side, detach and reopen), `collins-panel-dock` (panel shells on the pty server, the history the service writes), `collins-session-mcp-tools` (the protocol), `collins-sessions-and-sidebar` (the store and state over the API, the mirrors, running rows, background agents), `collins-sandboxed-sessions` (the sandbox host on the service), `collins-testing` (the per-check service, the debug API) |
 | Client reach: a session running commands on the machine of the window that shows it (its network later): the relay (offers, the serving client, streams and their windows, the `reach` event), the socket a session's programs ask on and who is answered, `collins-client` and its environment, the window's end (what a session is lent, the commands it runs here and their ends), the guard for a window that dies, the footer's Client access chip | `service/reach` `service/reachserver` `reachexec` `reachclient` `reachguard` `reachchip` `reachstatus` | `collins-client-reach` |
-| The web interface: the HTTPS listener in the service for a phone's browser on a private network, its settings and life, the certificate it makes, who may connect and who counts as the machine itself, the bounds on bodies and connections, the pages, `web.status` and its words, the rules pairing will use | `service/web` `webauth` `webcert` `webpages` `webstatus` | `collins-web-interface` |
+| The web interface: the HTTPS listener in the service for a phone's browser on a private network, its settings and life, the certificate it makes, who may connect and who counts as the machine itself, the bounds on bodies and connections, the pages, pairing (codes, devices, cookies, CSRF, `Origin`), `web.pair` and `--web-pair`, the QR code, `web.status` and its words | `service/web` `webauth` `webcert` `webpages` `webstatus` `qrrender` `qrcodegen` | `collins-web-interface` |
 | Sandboxed sessions: the bubblewrap mount plan, the host launcher, the sticky flag and per-project override, the new-chat checkbox, trust mirroring, the /bg and attach refusals, the probe and the Preferences group, the footer chip with its grants and restart, live grants (a directory allowed while a session runs, mounted into the running box), the sandboxed panel shell, the session tools a sandboxed session is offered and the policy for the ones that reach the host, a worktree launch narrowed to its worktree | `sandboxplan` `sandboxrun` `sandboxgrants` `sandboxchip` `sandboxstatus` `service/sandbox` | `collins-sandboxed-sessions` |
 | Panel docking: strips, splits, DnD, layout persistence, sizes | `docktree` `dockzones` `paneldock` `panelstrip` `paneldnd` `tabguard` `panellayout` `panelhistory` `panedsizer` `panelsizing` `panelkeys` | `collins-panel-dock` |
 | Composer, drafts, the new-chat screen, model/effort pickers, drops and pastes, the folder choosers and the path picker | `composer` `composerkeys` `newchat` `newchatview` `modelmenu` `dropimages` `remoteuploads` `choosers` `pathpicker` `pathpickermodel` `growbox` `textheight` | `collins-composer-and-new-chat` |

@@ -1876,9 +1876,9 @@ for every client with *Commands on clients* in [Preferences](#preferences).
 
 The service can offer pages to a phone's browser over HTTPS, on a private
 network: your LAN, or a VPN such as WireGuard or Tailscale. It is off until you
-switch it on, and nothing of Collins is on a network before that. **So far it
-serves its own certificate and nothing of your sessions**: pairing a phone, and
-reading and prompting sessions from it, come next.
+switch it on, and nothing of Collins is on a network before that. **So far a
+phone can trust its certificate and pair, and sees nothing of your sessions
+yet**: reading and prompting them comes next.
 
 It is set up in Preferences → *Service* → **Web interface**:
 
@@ -1898,6 +1898,8 @@ what is in the way if not; Preferences does not show it yet. The certificate is
 made with `openssl`, which the packages recommend: if it was missing, install it
 and switch the web interface off and on again.
 
+A phone needs two things, once each: to trust the certificate, and to be paired.
+
 ### Trust the certificate
 
 Collins makes a certificate of its own for the address, and the phone has to be
@@ -1905,12 +1907,9 @@ told to trust it, once. It can vouch for that address (and your names) and
 nothing else: it cannot sign a certificate for any other site.
 
 Open `https://192.168.1.20:7443/cert` on the phone and go past the warning. The
-page shows the certificate's fingerprint. Compare it with the one on the
-service's machine before you install anything:
-
-```bash
-openssl x509 -noout -fingerprint -sha256 -in ~/.local/share/collins/com.episode6.Collins/web/cert.pem
-```
+page shows the certificate's fingerprint. Compare it with the one
+`collins-service --web-pair` prints on the service's machine before you install
+anything.
 
 - **Android**: *Download the certificate*, then in Settings search for *CA
   certificate*, choose *Install anyway* and pick the file.
@@ -1926,6 +1925,35 @@ old one can be removed from it.
 Don't run another HTTPS service that the phone trusts on the same address or
 name, on whatever port: to a browser the two are one site in what matters for
 cookies, and that service would be sent the one Collins gives the phone.
+
+### Pair a phone
+
+An allowed source gets the certificate's page and the pairing page, and nothing
+else until its browser is paired. On the service's machine:
+
+```bash
+collins-service --web-pair
+```
+
+It prints an address, a code, the certificate's fingerprint and a QR code. Scan
+the QR code with the phone's camera (or open the address and type the code), give
+the phone a name and press *Pair*. The code is good once, for ten minutes, and
+opening the page does not use it up: the button does.
+
+- `NO_COLOR=1 collins-service --web-pair` draws the QR code with no colours, for
+  a dark terminal.
+- **Every pairing is a notification**, in Collins' windows and in the bell's
+  history: *A device was paired with the web interface from 192.168.1.31: Pixel*.
+  If you did not just pair a phone, somebody else did, with your code: switch the
+  web interface off.
+- **Ten wrong codes pause pairing for ten minutes**, for everybody and for a right
+  code too, which is a notification as well. A paired phone goes on working.
+- **Unpair this phone** on its page ends its pairing there and then. The phone's
+  name, when it was paired and from where are kept beside the certificate, in
+  `devices.json`; the secret its browser holds is not, only a hash of it.
+- The phone's browser has to be a browser: a form that does not say it comes from
+  Collins' own page is refused, so a script cannot pair, nor another site do
+  anything with your phone's pairing.
 
 ### Who counts as an allowed source
 
