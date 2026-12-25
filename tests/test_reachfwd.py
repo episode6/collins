@@ -478,26 +478,41 @@ def test_the_program_resetting(bench):
 # -- it serves only what the redirect sent it
 
 
-def test_a_connection_to_the_listener_itself_is_closed_unread(bench):
+def _to_the_listener(bench):
     """Its original destination is the listener's own address: it came by
     another way than the redirect."""
     bench.control("0.0.0.0/0")
     bench.dst = bench.address
-    app = bench.program()
-    app_ended = ended(app)
-    assert app_ended in ("end", "reset") and not bench.forwarder.pairs
+
+
+def _outside_the_list(bench):
+    bench.control("192.168.1.0/24")
+    bench.dst = ("192.168.2.1", 80)
+
+
+def _one_too_many(bench):
+    bench.control("192.168.1.0/24")
+    for _ in range(reachfwd.CONNECTIONS_MAX):
+        bench.program()
+        bench.accept()
+
+
+@pytest.mark.parametrize("arrange", [_to_the_listener, _outside_the_list, _one_too_many])
+def test_a_connection_it_will_not_serve_is_reset_not_ended(bench, arrange):
+    """The program has sent nothing, so an ordinary close would read as an
+    answer that is empty and whole. The service is never asked."""
+    arrange(bench)
+    pairs = len(bench.forwarder.pairs)
+    assert ended(bench.program()) == "reset" and len(bench.forwarder.pairs) == pairs
     bench.service.settimeout(0.05)
     with pytest.raises(TimeoutError):
-        bench.service.accept()  # the service was never asked
+        bench.service.accept()
 
 
-def test_a_destination_outside_the_list_is_closed_unread(bench):
+def test_the_list_taken_back_is_nothing_served(bench):
     control = bench.control("192.168.1.0/24")
-    bench.dst = ("192.168.2.1", 80)
-    assert ended(bench.program()) in ("end", "reset")
-    bench.dst = ("192.168.1.50", 80)
     bench.say(control, [])
-    assert ended(bench.program()) in ("end", "reset")
+    assert ended(bench.program()) == "reset"
     bench.service.settimeout(0.05)
     with pytest.raises(TimeoutError):
         bench.service.accept()
@@ -510,14 +525,14 @@ def test_a_destination_that_cannot_be_read(bench):
         raise OSError(92, "Protocol not available")
 
     bench.forwarder.original_dst = broken
-    assert ended(bench.program()) in ("end", "reset") and not bench.forwarder.pairs
+    assert ended(bench.program()) == "reset" and not bench.forwarder.pairs
 
 
 def test_one_connection_too_many(bench):
     bench.control("192.168.1.0/24")
     apps = [bench.program() for _ in range(reachfwd.CONNECTIONS_MAX)]
     assert len(bench.forwarder.pairs) == reachfwd.CONNECTIONS_MAX
-    assert ended(bench.program()) in ("end", "reset")
+    assert ended(bench.program()) == "reset"
     apps[0].close()
     end = bench.accept()
     end.recv(4096)

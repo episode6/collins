@@ -18,7 +18,7 @@ the *holder* `reachrun.py` starts (`serve(config)`), and does three things:
 **It serves only what the redirect sent it.** The listener's port can be
 reached by other ways (the namespace's own loopback; pasta forwards it from
 the machine's), and such a connection arrives with the listener's own
-address as its original destination: it is closed unread. So is one whose
+address as its original destination: it is reset unread. So is one whose
 destination is outside the list held here, which is this process's own
 copy, not what nft holds. The service checks the address again, and the
 client a third time.
@@ -26,7 +26,8 @@ client a third time.
 A program whose connection is refused sees a reset after a connect that
 succeeded: the redirect completes the connect before anybody was asked. It
 sees one too when its connection is cut off (the offer taken back, the
-window gone), so that a transfer cut short does not read as a whole one.
+window gone) and when it is one this process does not serve, so that a
+transfer cut short, or never begun, does not read as a whole one.
 
 One `selectors` loop, no threads, at most `CONNECTIONS_MAX` connections.
 Standard library only, nothing of the collins package, and nothing of a
@@ -392,16 +393,16 @@ class Forwarder:
         except OSError:
             return
         if len(self.pairs) >= CONNECTIONS_MAX:
-            conn.close()
+            _reset(conn)
             return
         try:
             host, port = self.original_dst(conn)
             address = ipaddress.IPv4Address(host)
         except (OSError, ValueError):
-            conn.close()
+            _reset(conn)
             return
         if (host, port) == self.own or not any(address in net for net in self.routes):
-            conn.close()
+            _reset(conn)
             return
         conn.setblocking(False)
         pair = _Pair(conn, host, port, self.clock())
@@ -437,15 +438,13 @@ class Forwarder:
         if pair not in self.pairs:
             return
         del self.pairs[pair]
-        if reset:
-            try:
-                pair.app.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _RESET)
-            except OSError:
-                pass
         for conn in (pair.app, pair.service):
             if conn is not None:
                 self._watch(conn, 0, self._accept)
-                conn.close()
+                if reset and conn is pair.app:
+                    _reset(conn)
+                else:
+                    conn.close()
 
     def _sync(self, pair: _Pair) -> None:
         """Pass a finished direction's end on, drop a finished pair, and
@@ -527,6 +526,15 @@ class Forwarder:
             self._drop(pair, reset=True)
             return
         self._sync(pair)
+
+
+def _reset(conn: socket.socket) -> None:
+    """Close *conn* so that its peer reads a reset and no end."""
+    try:
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _RESET)
+    except OSError:
+        pass
+    conn.close()
 
 
 def listen() -> socket.socket:
