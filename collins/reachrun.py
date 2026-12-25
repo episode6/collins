@@ -50,6 +50,8 @@ Standard library only, and nothing imported from the collins package but
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import re
@@ -75,9 +77,10 @@ _STATUS_MAX = 4096
 # a person's to set (`sessionenv.PROTECTED_PREFIX`).
 ENV_MAX = 64
 ENV_NAME_MAX = 256
-ENV_VALUE_MAX = 32768
+ENV_VALUE_MAX = 32768  # bytes, as the environment holds it
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENV_OURS = "COLLINS_"
+ENV_TOO_BIG = "collins: the client network's variables are more than the system takes; starting without them"
 _TOOLS = ("pasta", "nft", "nsenter", "unshare")
 # What the session starts with at its default, whatever this process (or the
 # Python under it) ignores.
@@ -132,13 +135,11 @@ def _variable(name: object, value: object) -> bool:
         return False
     if len(name) > ENV_NAME_MAX or not _ENV_NAME_RE.fullmatch(name) or name.startswith(_ENV_OURS):
         return False
-    if len(value) > ENV_VALUE_MAX or "\0" in value:
-        return False
     try:
-        os.fsencode(value)
+        held = os.fsencode(value)
     except UnicodeEncodeError:  # half a character: no environment holds it
         return False
-    return True
+    return len(held) <= ENV_VALUE_MAX and b"\0" not in held
 
 
 def env_fits(env: object) -> bool:
@@ -443,9 +444,10 @@ def supervise(
 def start_session(argv: list[str], space: Namespace, env: Mapping[str, str] | None = None) -> int:
     """Fork the session (*argv*, the join with its command in it), in this
     process's group, terminal and directory, and in its environment with
-    *env*, the config's variables, over it. The session is the one process
-    that is given them. This process leaves the terminal's own signals to it from here on, and hands on the
-    ones a program sends."""
+    *env*, the config's variables, over it, or without them, and a line that
+    says so, when they are more than the system takes. The session is the one
+    process that is given them. This process leaves the terminal's own signals
+    to it from here on, and hands on the ones a program sends."""
     # Blocked over the fork, so that a Ctrl+C in between reaches the one it
     # is for and ends neither half on the way.
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS)
@@ -458,8 +460,10 @@ def start_session(argv: list[str], space: Namespace, env: Mapping[str, str] | No
             if env:
                 try:
                     os.execve(argv[0], argv, {**os.environ, **env})
-                except OSError:
-                    pass  # more than the kernel takes: the session starts without
+                except OSError as err:
+                    if err.errno == errno.E2BIG:
+                        with contextlib.suppress(OSError):  # nobody to read it ends no launch
+                            os.write(2, f"{ENV_TOO_BIG}\n".encode())
             os.execv(argv[0], argv)
         finally:
             os._exit(127)

@@ -6,12 +6,16 @@ session starts it as a plain one, and how it waits for it. The tools are
 stand-ins; scripts/check_reach_launch.py makes the real namespace."""
 
 import ast
+import errno
+import functools
 import json
 import os
+import resource
 import signal
 import subprocess
 import sys
 import textwrap
+import types
 
 import pytest
 
@@ -310,6 +314,7 @@ BAD_ENV = {
     "a NUL": {"NET_ONE": "s3cret\0"},
     "half a character": {"NET_ONE": "s3cret\ud800"},
     "a value too long": {"NET_ONE": "s3cret" + "x" * 32768},
+    "a value too long in bytes": {"NET_ONE": "\U0001f600" * 8193},
     "a value that is no string": {"NET_ONE": 3},
     "null": None,
 }
@@ -332,13 +337,33 @@ def test_the_most_a_config_may_carry(config):
     assert run(config, "sh", "-c", 'echo "${#NET_ONE}"').stdout == "32768\n"
 
 
-def test_more_than_the_kernel_takes_ends_no_launch(config):
-    """Within the config's bounds and past the kernel's own, for one string:
-    the session joins without the variables."""
-    config.write(env={"NET_ONE": "\U0001f600" * 32768})
-    done = run(config, "sh", "-c", SHOW + "; exit 5")
-    assert done.returncode == 5 and done.stdout.startswith("||")
-    assert done.stderr == ""
+def test_variables_the_system_will_not_take_start_the_session_without_them(config, tmp_path):
+    """Each within the config's bounds, and all of them past the system's for
+    one program: the session joins without any."""
+    config.write(env={f"NET_{n}": "s3cret" * 5000 for n in range(63)} | {"NET_ONE": "s3cret"})
+    # What a program may be started with is a quarter of its stack's limit.
+    _soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    small = functools.partial(resource.setrlimit, resource.RLIMIT_STACK, (4 << 20, hard))
+    done = run(config, "sh", "-c", SHOW + '; echo "$NET_1"; exit 5', preexec_fn=small)
+    assert done.returncode == 5 and done.stdout.startswith("||") and "s3cret" not in done.stdout
+    assert done.stderr == (
+        "collins: the client network's variables are more than the system takes; starting without them\n"
+    )
+    assert (tmp_path / "nsenter.args").exists()
+
+
+def test_a_session_that_cannot_be_started_says_nothing_of_its_variables(monkeypatch, capfd):
+    """Any other failure is the plain start's to report."""
+
+    def execve(*_args):
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(os, "execve", execve)
+    monkeypatch.setattr(os, "execv", lambda _path, _argv: os._exit(9))
+    space = types.SimpleNamespace(close_life=lambda: None)
+    pid = reachrun.start_session(["/bin/true"], space, {"NET_ONE": "s3cret"})
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 9
+    assert capfd.readouterr().err == ""
 
 
 def test_a_death_by_a_signal_is_128_and_it(config):

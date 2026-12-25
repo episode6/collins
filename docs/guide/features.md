@@ -2084,7 +2084,10 @@ open. When the agent takes it depends on the list:
 - *Client network environment*: each time the agent is started with a client's
   network, *Restart to enable* included. A session started without the network,
   or whose network could not be had, does not have it. After *Restart to enable*,
-  open a new terminal for the panel to have it too.
+  open a new terminal for the panel to have it too. A `PATH` in this list is the
+  agent's whole `PATH`, with `collins-client` in front, without what your shell's
+  startup file adds: put a `PATH` in *Session environment* or in the session's own
+  lines instead.
 
 The port is picked anew when a session is stopped and opened again, and nothing
 reserves it. A fork starts with none of its origin's own lines, and a session
