@@ -55,6 +55,7 @@ def test_capabilities_and_error_codes_are_closed():
         "internal",
         "reach",
         "reach-exec",
+        "web",
     }
     assert len(p.CAPABILITIES) <= p.CAPS_MAX
     assert p.ERRORS == {
@@ -123,6 +124,7 @@ FAMILIES = {
         "reach.offer", "reach", "reach.restart", "reach.open", "reach.result", "reach.credit",
         "reach.close",
     },
+    "web": {"web.status"},
 }
 
 
@@ -286,6 +288,7 @@ def test_the_clients_list_and_the_servers_agree():
         "reach.result": "reach",
         "reach.credit": "reach",
         "reach.close": "reach",
+        "web.status": "web",
     }
     assert p.TYPES["resolver.arm"].level == 1
 
@@ -517,6 +520,8 @@ PHASE_ONE_TYPES = [
     # The claude CLI is the service's to find and judge (the welcome gate,
     # Preferences' CLI row; the D50 record's item 7).
     "cli.check",
+    # The web interface (the `web` cap): how its listener is doing.
+    "web.status",
 ]
 
 
@@ -1076,6 +1081,7 @@ SAMPLES = {
     ("reach.close", p.EVENT): {"stream": 3, "reason": "exit", "code": 130},
     ("service.status", p.REQUEST): {},
     ("cli.check", p.REQUEST): {"path": "~/.local/bin/claude"},
+    ("web.status", p.REQUEST): {},
 }
 
 REPLIES = {
@@ -1336,6 +1342,25 @@ REPLIES = {
     },
     "reach.restart": {},
     "cli.check": {"found": "", "detected": "/home/u/.local/bin/claude", "status": "versioned"},
+    "web.status": {
+        "enabled": True,
+        "listening": True,
+        "url": "https://192.168.1.20:7443/",
+        "problem": "no-sources",
+        "detail": "",
+        "cert_sha256": ":".join(["AB"] * 32),
+        "cert_expires": 1_800_000_000,
+        "cert_replaced": 1_750_000_000.5,
+        "devices": [
+            {
+                "id": "0123456789abcdef",
+                "name": "Phone",
+                "created": 1_750_000_000.5,
+                "last_seen": 1_750_000_100.5,
+                "source": "192.168.1.21",
+            }
+        ],
+    },
 }
 
 # The forms either peer sends: the two events of a reach stream that mean the

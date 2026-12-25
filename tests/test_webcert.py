@@ -16,6 +16,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -302,13 +303,37 @@ def test_an_openssl_that_hangs_is_given_up_on(tmp_path, monkeypatch, fake):
     assert not ok and "30" in detail
 
 
-def test_the_directory_is_beside_the_mcp_config(monkeypatch, tmp_path):
+@pytest.mark.parametrize("app_id", [sorted(mcptools.STABLE_APP_IDS)[0], "com.example.Throwaway"])
+@pytest.mark.parametrize("runtime", [True, False])
+def test_the_directory_is_in_the_data_directory_whatever_the_id(monkeypatch, tmp_path, app_id, runtime):
+    """And never in the runtime or the temp directory, where a throwaway id's
+    MCP config is: every sandbox box is given the temp directory."""
+    monkeypatch.delenv("COLLINS_WEB_DIR", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setattr(webcert.Path, "home", classmethod(lambda _cls: webcert.Path("/home/someone")))
+    if runtime:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    else:
+        monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    webdir = webcert.web_dir(app_id)
+    assert str(webdir) == f"/home/someone/.local/share/collins/{app_id}/web"
+    for outside in (mcptools.runtime_dir(app_id), tempfile.gettempdir()):
+        assert not webdir.is_relative_to(outside)
+
+
+def test_a_relative_data_directory_is_ignored(monkeypatch, tmp_path):
+    monkeypatch.delenv("COLLINS_WEB_DIR", raising=False)
+    monkeypatch.setattr(webcert.Path, "home", classmethod(lambda _cls: tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", "data")
+    assert webcert.web_dir("com.example.App") == tmp_path / ".local/share/collins/com.example.App/web"
+
+
+def test_the_directory_follows_the_environment(monkeypatch, tmp_path):
     monkeypatch.delenv("COLLINS_WEB_DIR", raising=False)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-    app_id = sorted(mcptools.STABLE_APP_IDS)[0]
-    assert webcert.web_dir(app_id) == tmp_path / "collins" / app_id / "web"
+    assert webcert.web_dir("com.example.App") == tmp_path / "collins" / "com.example.App" / "web"
     monkeypatch.setenv("COLLINS_WEB_DIR", str(tmp_path / "w"))
-    assert webcert.web_dir(app_id) == tmp_path / "w"
+    assert webcert.web_dir("com.example.App") == tmp_path / "w"
     assert webcert.DEVICES_FILE == "devices.json"
     assert webcert.DEVICES_FILE not in (webcert.KEY_FILE, webcert.CERT_FILE, webcert.INFO_FILE)
 

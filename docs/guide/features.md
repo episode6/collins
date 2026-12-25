@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-24. Full change history: git log for this file.
+fork. Last modified: 2026-12-25. Full change history: git log for this file.
 -->
 
 # Features
@@ -1872,6 +1872,85 @@ service's machine (every release Collins is packaged for has it); on an older
 kernel the chip is not shown. Whoever runs the service can switch commands off
 for every client with *Commands on clients* in [Preferences](#preferences).
 
+## Web interface
+
+The service can offer pages to a phone's browser over HTTPS, on a private
+network: your LAN, or a VPN such as WireGuard or Tailscale. It is off until you
+switch it on, and nothing of Collins is on a network before that. **So far it
+serves its own certificate and nothing of your sessions**: pairing a phone, and
+reading and prompting sessions from it, come next.
+
+It is set up in Preferences → *Service* → **Web interface**:
+
+- **Serve the web interface** starts it, on the machine the service runs on.
+- **Listen on address** is one address of that machine on the private network,
+  `192.168.1.20` say. A name, `0.0.0.0` and a public address are refused:
+  Collins never listens on the internet, and has no plain HTTP.
+- **Port**: 7443, or any other from 1024 up.
+- **Allowed sources** lists who may connect: addresses and ranges, separated by
+  spaces (`192.168.1.31 192.168.2.0/24`). Empty, it is nobody. A connection
+  from anywhere else is closed before it learns that Collins is there.
+- **Names** are names the machine has on your network, if you use one in the
+  address bar.
+
+`collins-service --check` has a `web:` line that says whether it listens, and
+what is in the way if not; Preferences does not show it yet. The certificate is
+made with `openssl`, which the packages recommend: if it was missing, install it
+and switch the web interface off and on again.
+
+### Trust the certificate
+
+Collins makes a certificate of its own for the address, and the phone has to be
+told to trust it, once. It can vouch for that address (and your names) and
+nothing else: it cannot sign a certificate for any other site.
+
+Open `https://192.168.1.20:7443/cert` on the phone and go past the warning. The
+page shows the certificate's fingerprint. Compare it with the one on the
+service's machine before you install anything:
+
+```bash
+openssl x509 -noout -fingerprint -sha256 -in ~/.local/share/collins/com.episode6.Collins/web/cert.pem
+```
+
+- **Android**: *Download the certificate*, then in Settings search for *CA
+  certificate*, choose *Install anyway* and pick the file.
+- **iPhone** (written from Apple's documentation, not tested on one):
+  *Download the profile*, install it under *Profile Downloaded* in Settings,
+  then switch it on under General → About → *Certificate Trust Settings*.
+
+Open the page again and the warning is gone. **Another address or other names
+make a new certificate**, and so does its renewal (it lasts a little over two
+years): each phone has to trust the new one, and the
+old one can be removed from it.
+
+Don't run another HTTPS service that the phone trusts on the same address or
+name, on whatever port: to a browser the two are one site in what matters for
+cookies, and that service would be sent the one Collins gives the phone.
+
+### Who counts as an allowed source
+
+What Collins sees is the address a connection comes *from*, so:
+
+- **Behind NAT, everybody looks like the router.** Where a router or a VPN
+  gateway rewrites addresses, a whole network arrives as one address, and
+  allowing it allows all of them. Give the phone an address of its own
+  (WireGuard and Tailscale do).
+- **The machine itself is never let in by a range.** Any address the service's
+  machine holds counts as the machine itself, whichever interface it is on, and
+  has to be listed by itself (`192.168.1.20`) or it is refused. That keeps the
+  programs on that machine, a [sandboxed session](#starting-sessions)
+  included, from reaching the pages because your LAN is on the list. To try the
+  pages in a browser there, add the address.
+- **A container with an address of its own is another host.** One on a bridge
+  (Docker's `172.17.0.0/16`) connects from that address, which is not the
+  machine's: allow such a range only if you mean its containers.
+- On a system that lets a program use an address it does not have
+  (`net.ipv4.ip_nonlocal_bind=1`), Collins cannot tell which are its own. It
+  says so, and lets in only what is listed address by address.
+
+A connection carries one page and lasts a minute at most, and 32 of them can be
+open at once.
+
 ## A service that serves less
 
 The window shows what its service serves. `collins-service` serves everything,
@@ -1893,6 +1972,7 @@ is hidden rather than greyed out:
 | `composer` | Typing into the composer: keys go to the agent, Send and the model and effort menus type into an empty box only, and a closed draft is kept rather than put back |
 | `internal` | *Restart service* and the CLI path row |
 | `reach` | The footer's *Client access* chip, the *Client network for new sessions* and *Commands on clients* switches |
+| `web` | The Preferences group *Web interface* |
 
 The one exception is a `collins-service` older than this window, which an
 upgrade leaves running and which lists none of these. Nearly everything is
@@ -1967,7 +2047,8 @@ requests** (off), and whether the marks are **refreshed at launch**
 split / stacked), **Line numbers**, **Wrap long lines**, **Highlight
 changed words** and **Hide whitespace changes**, **Show untracked
 files**, **Commits per page**, and a **Default parent branch** to measure branches against when
-git shows no stack and no pull request names one — and the **Footer
+git shows no stack and no pull request names one — a **Web interface**
+group ([Web interface](#web-interface)) — and the **Footer
 apps** list — reachable from
 the sidebar menu or `Ctrl+,`.
 

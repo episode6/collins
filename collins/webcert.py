@@ -37,7 +37,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import clisetup, mcptools, webauth
+from . import clisetup, webauth
 from .uistate import write_json_atomic
 
 log = logging.getLogger(__name__)
@@ -73,11 +73,19 @@ _NOT_A_CA = _BASIC_CONSTRAINTS + bytes.fromhex("0101ff04023000")
 
 
 def web_dir(app_id: str) -> Path:
-    """The web directory of *app_id*'s service, beside its MCP config
-    (`mcptools.config_dir`: a throwaway instance's dies with the boot).
-    `COLLINS_WEB_DIR` overrides it."""
-    override = os.environ.get("COLLINS_WEB_DIR")
-    return Path(override) if override else Path(mcptools.config_dir(app_id)) / "web"
+    """The web directory of *app_id*'s service: under the user's data directory,
+    whatever the id. Never beside the MCP config of a throwaway one
+    (`mcptools.config_dir`), which with no runtime directory is in the temp
+    directory, and every sandbox box is given that. Nothing is made here until
+    the web interface is on. `COLLINS_WEB_DIR` overrides it. A relative
+    `XDG_DATA_HOME` is no answer, as the XDG spec has it: a key must not move
+    with the directory the service was started in."""
+    if override := os.environ.get("COLLINS_WEB_DIR"):
+        return Path(override)
+    base = os.environ.get("XDG_DATA_HOME") or ""
+    if not os.path.isabs(base):
+        base = Path.home() / ".local" / "share"
+    return Path(base) / "collins" / app_id / "web"
 
 
 # -- the certificate asked for -------------------------------------------------------

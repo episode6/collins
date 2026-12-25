@@ -174,6 +174,7 @@ from .. import (
     sessions,
     sshagent,
     trust,
+    webcert,
 )
 from .. import uploads as uploads_mod
 from ..api import protocol
@@ -203,6 +204,7 @@ from . import notifications as notifications_mod
 from . import sandbox as sandbox_mod
 from . import startsession as startsession_mod
 from . import tools as tools_mod
+from . import web as web_mod
 from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID
 
 # The refusal a client translates (§3.14) when it names a transcript the
@@ -341,6 +343,9 @@ class ServiceCore:
         Without one (a check or a test driving ptys alone) the core is the
         pty half only, and the store's requests are `unknown`."""
         self.state = state
+        # The web interface (`service/web.py`): None without a state, whose
+        # settings it is made of; inert until `start_web`.
+        self.web: web_mod.WebFront | None = None
         self.store = None
         self.feed: storefeed.StoreFeed | None = None
         self.notifications: notifications_mod.ServiceNotifications | None = None
@@ -458,6 +463,8 @@ class ServiceCore:
         # The e2e probe (D27): served only when the service runs with the
         # flag in its environment.
         self.debug = os.environ.get("COLLINS_DEBUG_API") == "1"
+        if state is not None:
+            self.web = web_mod.WebFront(webcert.web_dir(self.app_id), state.get_setting, debug=self.debug)
         self._started = time.time()
         self._clients: set[int] = set()  # id(client)
         # The subscribed clients, in the order they subscribed: who a
@@ -2305,6 +2312,8 @@ class ServiceCore:
                 self.store.apply_cli_titles()
                 if self.background is not None:
                     self.background.settings_changed()
+                if entry in web_mod.SETTINGS:
+                    self._apply_web_settings()
                 if entry == "reach_exec":
                     # Every session's `reach` event says whether a client
                     # serves it commands, which this switch decides.
@@ -2633,6 +2642,41 @@ class ServiceCore:
         if self.reach_bin is None:
             log.warning("collins-client not writable; sessions run without it")
         return True
+
+    def start_web(self) -> None:
+        """The web interface, which listens only once it is switched on
+        (`web_enabled`). A service without one is none the worse."""
+        if self.web is None:
+            return
+        try:
+            self.web.start()
+        except Exception:
+            log.exception("the web interface could not be started")
+
+    def stop_web(self) -> None:
+        if self.web is None:
+            return
+        try:
+            self.web.stop()
+        except Exception:
+            log.exception("the web interface could not be stopped")
+
+    def _apply_web_settings(self) -> None:
+        if self.web is None:
+            return
+        try:
+            self.web.apply_settings()
+        except Exception:  # the setting is saved: its writer is told so
+            log.exception("the web interface could not take its settings")
+
+    def _req_web_status(self, message: protocol.Message, client: Client) -> dict:
+        if self.web is None:
+            return protocol.refuse(
+                message.id, protocol.ERROR_UNKNOWN, "{type}: not served here", {"type": message.type}
+            )
+        status = self.web.status()
+        status["detail"] = status["detail"][: protocol.ARG_TEXT_MAX]
+        return protocol.reply(message.id, **status)
 
     def _reach_of_session(self, session) -> dict:
         """The `reach` event of *session*'s agent pty, whole; {} when it

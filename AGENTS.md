@@ -542,6 +542,32 @@ session. The namespace launch that makes a session `ready`, and
 `service.status`'s `reach` is never "available" and a session asked to
 launch ready launches plainly, `reason: "unavailable"`).
 
+**The web interface** (the `web` family; `~/specs/collins/mobile-web.md` is
+the design, `collins-web-interface` the skill) is HTTPS pages for a phone's
+browser, served by the service itself: the only thing of Collins' that listens
+on a network, off by default, and as built so far the certificate's pages alone
+(pairing and the sessions come in the PRs after). `service/web.py`'s `WebFront`
+(`ServiceCore.web`, `start_web` / `stop_web`) runs on the main loop of the
+process that owns every pty, so nothing in it blocks: `webcert.ensure`, which
+runs openssl, is a worker's, one call at a time, and its landing serves only
+what the settings still ask for. It listens on one private address
+(`webauth.bind_allowed`; never a wildcard, never plain HTTP) and **accepts for
+itself**: a `Gio.SocketService` hands a connection to TLS and the listener-less
+`Soup.Server` only once its source is allowed (`webauth.source_allowed`) and it
+is one of 32 at most. **The machine itself is every address it holds**
+(`webauth.address_is_own`, asked at accept and again for each request) and no
+range lets it in, only an address listed by itself: a sandboxed agent shares
+the host's network. A connection carries one response and ends after 30 s idle
+or 60 s in all; the early handler decides source, `Host`, method, length and
+rate from the headers, and holds every body to 128 KiB (kept only for an
+accepted POST, the connection closed past it), since libsoup reads a refused
+request's body all the same. The certificate is self-signed, for its address
+and names alone, and can sign nothing. `webpages.py` makes the pages (no
+script, no inline style, the browser's language through `i18n.translate`'s
+`lang`), `webstatus.py` the words of `web.status`' `problem` for
+`collins-service --check`, the one place they show so far.
+`scripts/check_web_listener.py` holds it over real sockets.
+
 **Everything Claude-shaped runs on the CLI's own login.** Titles
 (`titles.py`), project icons (`icongen.py`) and login repair
 (`tokenrefresh.py`) are headless `claude -p` runs. The usage panel
@@ -743,7 +769,8 @@ certificate) and `COLLINS_OPENSSL` (a fake `openssl`; a path that doesn't
 exist says "not installed"), `COLLINS_PTY_STATE_DIR` (where
 the service saves pty models), `COLLINS_UPLOADS_DIR` (the uploads; the one override that lets an instance on a staged `COLLINS_PROJECTS_DIR` run the orphan sweep; the headless wrapper sets a scratch one for its whole run when the caller set none, and the e2e runner gives every check a scratch one of its own inside whatever the environment names, since two checks count their pending uploads), `COLLINS_DEBUG_API=1` (the service serves the
 `debug.*` probe and applies `scripts/e2e_stubs.py`; never set it outside a
-check), plus `XDG_CONFIG_HOME` / `XDG_STATE_HOME` /
+check; beside it, and only then, `COLLINS_WEB_IDLE_S` and `COLLINS_WEB_TOTAL_S`
+shorten the web interface's two timeouts), plus `XDG_CONFIG_HOME` / `XDG_STATE_HOME` /
 `XDG_RUNTIME_DIR`.
 Diagnostics: `COLLINS_LOG=INFO` (the service's too: a window-spawned service
 goes to `/dev/null` unless it is set; under the unit it is the journal;
@@ -878,6 +905,7 @@ spec's `%changelog`.
 | The session tab: VTE, spawn/resume/attach, close flows, prompt-line reading, links (the click resolved on the service, the transcript's tail read there, the root's names), the "is this a git checkout" question, footer, transcript resolver | `terminal` `window` `shellinput` `linkpatterns` `transcriptlinks` `service/transcripttail` `checkouts` `transcript` `vtehtml` `proctree` `taborder` | `collins-terminal-tab` |
 | Service (the split): `collins-service`'s process (lock, login-shell capture, stop sequence, `--check`); the keeper (every pty child's parent, the masters handed over its socket, the adoption and the repaint at the next start); the pty stream filter, query responder and mode tracker; the screen model of record with its goldens, parity check and redraw; the pty server (spawn, the read loop and write queue, attach by redraw, the active client's size, sinks and their flow control, exit, the saved model, the `ptys` table); the request router; a session on the service (`Session`, its hosted record and pushed facts, the busy and finish tracker, background agents); the socket (server, client with its sync channel, the connection manager and its reconnect); the client's mirror of a session, the childless VTE and its ports; the API's message table, validation, framing, binary header, protocol version; the debug API | `service/main` `service/keeper` `service/core` `service/termstream` `service/termscreen` `service/ptyserver` `service/storefeed` `service/jobs` `service/diffs` `service/gitfeed` `service/files` `service/session` `service/hosting` `service/ports` `service/tracking` `service/finish` `service/bgagents` `api/protocol` `api/server` `api/client` `apilink` `versionmismatch` `connection` `clientsession` `ptyclient` `jobclient` `remotediffs` `remotegit` `blobcache` `remotestore` `remotestate` `sandboxstatus` `bgblock` | `collins-terminal-tab` (the stream, the screen model, the pty server, Session, the client side, detach and reopen), `collins-panel-dock` (panel shells on the pty server, the history the service writes), `collins-session-mcp-tools` (the protocol), `collins-sessions-and-sidebar` (the store and state over the API, the mirrors, running rows, background agents), `collins-sandboxed-sessions` (the sandbox host on the service), `collins-testing` (the per-check service, the debug API) |
 | Client reach: a session running commands on the machine of the window that shows it (its network later): the relay (offers, the serving client, streams and their windows, the `reach` event), the socket a session's programs ask on and who is answered, `collins-client` and its environment, the window's end (what a session is lent, the commands it runs here and their ends), the guard for a window that dies, the footer's Client access chip | `service/reach` `service/reachserver` `reachexec` `reachclient` `reachguard` `reachchip` `reachstatus` | `collins-client-reach` |
+| The web interface: the HTTPS listener in the service for a phone's browser on a private network, its settings and life, the certificate it makes, who may connect and who counts as the machine itself, the bounds on bodies and connections, the pages, `web.status` and its words, the rules pairing will use | `service/web` `webauth` `webcert` `webpages` `webstatus` | `collins-web-interface` |
 | Sandboxed sessions: the bubblewrap mount plan, the host launcher, the sticky flag and per-project override, the new-chat checkbox, trust mirroring, the /bg and attach refusals, the probe and the Preferences group, the footer chip with its grants and restart, live grants (a directory allowed while a session runs, mounted into the running box), the sandboxed panel shell, the session tools a sandboxed session is offered and the policy for the ones that reach the host, a worktree launch narrowed to its worktree | `sandboxplan` `sandboxrun` `sandboxgrants` `sandboxchip` `sandboxstatus` `service/sandbox` | `collins-sandboxed-sessions` |
 | Panel docking: strips, splits, DnD, layout persistence, sizes | `docktree` `dockzones` `paneldock` `panelstrip` `paneldnd` `tabguard` `panellayout` `panelhistory` `panedsizer` `panelsizing` `panelkeys` | `collins-panel-dock` |
 | Composer, drafts, the new-chat screen, model/effort pickers, drops and pastes, the folder choosers and the path picker | `composer` `composerkeys` `newchat` `newchatview` `modelmenu` `dropimages` `remoteuploads` `choosers` `pathpicker` `pathpickermodel` `growbox` `textheight` | `collins-composer-and-new-chat` |

@@ -142,6 +142,11 @@ ENUMERATIONS = (
         "FS_PASTE_ERRORS",
         "Why one `fs.paste` entry failed (its result's `error`); open: a newer service may add to it.",
     ),
+    (
+        "WEB_PROBLEMS",
+        "What is wrong with the web interface (`web.status`'s `problem`); open: a newer service "
+        "may add to it.",
+    ),
 )
 
 # The refusal sentences a client matches as they stand: a server sends these

@@ -1,10 +1,11 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-10-04. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 """Translation setup. Call init() once at startup, then use _() everywhere."""
 
 from __future__ import annotations
 
+import functools
 import gettext
 from pathlib import Path
 
@@ -42,6 +43,13 @@ def _(message: str) -> str:
     return _translation.gettext(message)
 
 
+@functools.cache
+def _catalogue(lang: str) -> gettext.NullTranslations:
+    if lang not in {code for code, _name in LANGUAGES if code}:
+        return gettext.NullTranslations()  # another language's, or none
+    return gettext.translation(DOMAIN, str(LOCALEDIR), languages=[lang], fallback=True)
+
+
 def ngettext(singular: str, plural: str, n: int) -> str:
     """Plural-aware translation (extracted by xgettext -k ngettext:1,2)."""
     return _translation.ngettext(singular, plural, n)
@@ -61,16 +69,20 @@ def _formatted(text: str, args: dict | None) -> str | None:
         return None
 
 
-def translate(msgid: str, args: dict | None = None) -> str:
+def translate(msgid: str, args: dict | None = None, lang: str | None = None) -> str:
     """A string the service sent as a msgid and its args, as this client's
     person reads it (split-service spec §3.14): the msgid through `_()`
     and, with args, `str.format_map`. Text with no args is never formatted:
     an agent's words, a git error's, cross as their own msgid and may hold
     braces of their own. A translation whose placeholders don't fit the
-    args falls back to the English source, then to the msgid as it is."""
+    args falls back to the English source, then to the msgid as it is.
+
+    *lang* asks for one of `LANGUAGES` in place of this process's own: the
+    reader is a web page's, who has a language of their own."""
     if not msgid:
         return ""
-    for candidate in (_(msgid), msgid):
+    translated = _(msgid) if lang is None else _catalogue(lang).gettext(msgid)
+    for candidate in (translated, msgid):
         text = _formatted(candidate, args)
         if text is not None:
             return text

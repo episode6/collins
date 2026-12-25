@@ -7,9 +7,12 @@ private XDG_RUNTIME_DIR — plus Collins' own additions and refusals."""
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -998,6 +1001,107 @@ def test_protected_paths_follow_the_xdg_overrides(monkeypatch, tmp_path):
     # Every box's home, as one path: nothing may carry the root inside.
     monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(tmp_path / "boxes"))
     assert str(tmp_path / "boxes") in sandboxplan.protected_paths("com.example.App")
+
+
+@pytest.fixture
+def short_run():
+    """A runtime dir whose sockets' paths fit in a sockaddr, as a real one's
+    do: past that they go to the temp dir."""
+    path = tempfile.mkdtemp(prefix="cr-", dir="/tmp")
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.mark.parametrize("app_id", ["com.episode6.Collins", "com.example.App"])
+def test_no_box_reaches_the_web_interface_or_the_api_socket(
+    app_id, monkeypatch, tmp_path, short_run, no_shared_tmp
+):
+    """The web directory holds the key a phone trusts and the paired phones,
+    and `api.sock` would change either's settings: no plan binds one of them,
+    or a directory above one, with everything Collins hands a box present; and
+    a grant of one is refused like the rest of Collins' own state. For a
+    stable id, whose MCP config is beside the web directory, and a generated
+    one, whose config is in the runtime dir (`mcptools.config_dir`)."""
+    from collins import mcptools, webcert
+    from collins.api import server as api_server
+
+    home = tmp_path / "home"
+    ws = home / "proj"
+    ws.mkdir(parents=True)
+    monkeypatch.setattr(sandboxplan.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", short_run)
+    monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(home / ".local" / "share" / "collins" / "sandbox"))
+    for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "COLLINS_WEB_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sandboxplan, "resolved_claude", lambda: None)
+    config = mcptools.write_config(app_id)
+    assert config and mcptools.write_reach_bin(app_id)
+    socket_file = mcptools.socket_path(app_id)
+    os.makedirs(os.path.dirname(socket_file), exist_ok=True)
+    os.makedirs(os.path.dirname(mcptools.reach_socket_path(app_id)), exist_ok=True)
+    for path in (socket_file, mcptools.reach_socket_path(app_id), api_server.socket_path(app_id)):
+        with open(path, "w"):
+            pass
+    webdir = webcert.web_dir(app_id)
+    webdir.mkdir(parents=True)
+    (webdir / webcert.KEY_FILE).write_text("key")
+    Path(sandboxplan.box_home(BOX)).mkdir(parents=True)
+    Path(sandboxplan.box_carrier(BOX)).mkdir(parents=True)
+
+    grants = [str(webdir), str(webdir.parent), str(webdir / webcert.KEY_FILE)]
+    inputs = sandboxplan.gather_inputs(str(ws), app_id, _State(grants=grants), BOX)
+    assert inputs.config_file and inputs.reach_bin and inputs.socket_file and inputs.reach_socket_dir
+    plan = build_plan(inputs)
+    args = plan["bwrap_args"]
+    sources = [args[i + 1] for i, arg in enumerate(args) if "bind" in arg]
+    assert len(sources) > 10
+    # What such a bind would hand over: everything under its source.
+    secrets = (str(webdir), str(webdir / webcert.KEY_FILE), str(api_server.socket_path(app_id)))
+    for source in sources:
+        for secret in secrets:
+            assert not sandboxplan.within(source, secret), (source, secret)
+            assert not sandboxplan.within(secret, source), (source, secret)
+    assert len([note for note in plan["notes"] if "skipped" in note]) == len(grants), plan["notes"]
+
+
+def test_the_web_directory_refuses_no_box_with_no_runtime_dir(monkeypatch, tmp_path):
+    """A throwaway id with no XDG_RUNTIME_DIR (CI's checks) has its MCP config
+    in the temp directory, which every box is given. The web directory is not
+    there, so it stays protected and the box is still built."""
+    from collins import mcptools, webcert
+
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    home = tmp_path / "home"
+    ws = home / "proj"
+    ws.mkdir(parents=True)
+    app_id = "com.example.App"
+    monkeypatch.setattr(sandboxplan.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("TMPDIR", str(temp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.setattr(sandboxplan, "RW_ABSOLUTE", (str(temp),))  # what a real plan does with /tmp
+    monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(home / ".local" / "share" / "collins" / "sandbox"))
+    for name in (
+        "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+        "COLLINS_WEB_DIR",
+    ):  # fmt: skip
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sandboxplan, "resolved_claude", lambda: None)
+    Path(sandboxplan.box_home(BOX)).mkdir(parents=True)
+    Path(sandboxplan.box_carrier(BOX)).mkdir(parents=True)
+    config = mcptools.write_config(app_id)
+    assert config and sandboxplan.within(str(temp), config)
+
+    webdir = str(webcert.web_dir(app_id))
+    assert webdir in sandboxplan.protected_paths(app_id)
+    inputs = sandboxplan.gather_inputs(str(ws), app_id, _State(), BOX)
+    args = build_plan(inputs)["bwrap_args"]
+    sources = [args[i + 1] for i, arg in enumerate(args) if "bind" in arg]
+    assert str(temp) in sources
+    for source in sources:
+        assert not sandboxplan.within(source, webdir) and not sandboxplan.within(webdir, source), source
 
 
 def test_plan_dir_leaves_the_temp_dir_when_there_is_no_runtime_dir(monkeypatch, tmp_path):

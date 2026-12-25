@@ -354,6 +354,9 @@ while True:
         protocol.CAP_SHELLS: [
             ("the footer's panel toggle", lambda c: c["tab"]._panel_toggle_btn.get_visible()),
         ],
+        protocol.CAP_WEB: [
+            ("Preferences' Web interface group", lambda c: "web" in c["prefs"]),
+        ],
         protocol.CAP_COMPOSER: [
             # The composer stays, on `prompt` (`instead`); what goes is typing into it.
             ("Preferences' typing switch", lambda c: c["dialog"]._composer_typing_row.get_parent() is not None),

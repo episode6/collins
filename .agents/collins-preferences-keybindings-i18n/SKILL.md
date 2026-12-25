@@ -181,6 +181,8 @@ labels in catalogues). Languages: en, hu, de, es, fr. Translations are
 emits only `msgid`/`msgstr` — **no plurals**, so `i18n.ngettext` always falls
 back to English; write count strings as one `_()` form ("… ({n} new)").
 Changing an existing msgid means changing that key in all four dicts.
+`i18n.translate(msgid, args, lang=...)` is for the one reader whose language is
+not this process's, a phone's browser (`webpages`).
 `po/collins.pot` is regenerated only ahead of a release cut (`xgettext
 --language=Python --from-code=UTF-8 -k_ -kN_ -kngettext:1,2` over
 `collins/**/*.py`) together with a full translation refresh, landed as its

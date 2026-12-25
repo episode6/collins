@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 
 # Getting Started
@@ -19,7 +19,8 @@ Collins is a GTK4 app. You'll need:
   **bubblewrap** (sandboxed sessions — without it every session runs unsandboxed,
   and Preferences says why), and **bindfs** with **fuse3** (a directory allowed to
   a sandboxed session reaches it while it runs — without either it applies at the
-  session's next restart)
+  session's next restart), and **openssl** (the certificate of the
+  [web interface](/guide/features#web-interface))
 - The [`claude` CLI](https://claude.com/claude-code) on your `PATH`
 
 Optional, but worth having: the [**GitHub CLI**](https://cli.github.com/)
@@ -36,15 +37,15 @@ Install the system libraries with your distro's package manager:
 ::: code-group
 
 ```bash [Ubuntu / Debian]
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gir1.2-gtksource-5 gir1.2-soup-3.0 python3-markdown-it python3-linkify-it gir1.2-spelling-1 gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 bubblewrap bindfs fuse3
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gir1.2-gtksource-5 gir1.2-soup-3.0 python3-markdown-it python3-linkify-it gir1.2-spelling-1 gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 bubblewrap bindfs fuse3 openssl
 ```
 
 ```bash [Fedora]
-sudo dnf install python3-gobject gtk4 libadwaita vte291-gtk4 gtksourceview5 libsoup3 python3-markdown-it-py python3-linkify-it-py libspelling gstreamer1 gstreamer1-plugins-base bubblewrap bindfs fuse3
+sudo dnf install python3-gobject gtk4 libadwaita vte291-gtk4 gtksourceview5 libsoup3 python3-markdown-it-py python3-linkify-it-py libspelling gstreamer1 gstreamer1-plugins-base bubblewrap bindfs fuse3 openssl
 ```
 
 ```bash [Arch]
-sudo pacman -S python-gobject gtk4 libadwaita vte4 gtksourceview5 libsoup3 python-markdown-it-py python-linkify-it-py libspelling gstreamer gst-plugins-base-libs bubblewrap fuse3
+sudo pacman -S python-gobject gtk4 libadwaita vte4 gtksourceview5 libsoup3 python-markdown-it-py python-linkify-it-py libspelling gstreamer gst-plugins-base-libs bubblewrap fuse3 openssl
 ```
 
 :::

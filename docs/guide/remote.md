@@ -156,7 +156,8 @@ The box needs the **`collins-service`** package, not the window: the
 `collins-service`, `collins-keeper` and `collins-client` commands, the
 first two's systemd user units and the Python package, with PyGObject, GLib and libsoup 3 as its only
 dependencies (`bubblewrap`, `bindfs` and `fuse3` are recommended, for
-sandboxed sessions). No GTK comes with it.
+sandboxed sessions, and `openssl`, for the
+[web interface](./features#web-interface)). No GTK comes with it.
 
 ::: code-group
 

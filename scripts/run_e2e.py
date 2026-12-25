@@ -67,6 +67,7 @@ CHECK_SECONDS = {
     "check_server_families.py": 74.4,  # run 41350346194 (PR 646)
     "check_remote_connecting.py": 4.5,  # measured locally (PR 696)
     "check_reach_exec.py": 20.0,  # measured locally
+    "check_web_listener.py": 14.0,  # measured locally (7 s of it the timeouts it waits for)
     "check_tabless_tools.py": 15.5,  # measured locally
     "check_tabless_notifications.py": 60.0,  # measured locally
     "check_tabless_presence.py": 45.0,  # measured locally

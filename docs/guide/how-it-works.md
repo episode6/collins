@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-23. Full change history: git log for this file.
+fork. Last modified: 2026-12-24. Full change history: git log for this file.
 -->
 # How It Works
 
@@ -288,7 +288,9 @@ Caches —
 the model list (`models.json`) and the update-check stamp
 (`update-check.json`) — sit in `~/.cache/collins/`; the MCP server's config
 and socket are under `~/.local/share/collins/<app id>/` and
-`$XDG_RUNTIME_DIR/collins/<app id>/`.
+`$XDG_RUNTIME_DIR/collins/<app id>/`. The [web interface](./features#web-interface)'s
+certificate is in `web/` under the first of them, and a new one is another for
+every phone to trust.
 This keeps the app's data fully decoupled from the agents' own — you can
 delete both at any time without affecting a single session.
 

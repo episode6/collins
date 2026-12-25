@@ -41,6 +41,7 @@ GROUPS: tuple[str, ...] = (
     "footer_apps",
     "pull_requests",
     "git",
+    "web",
     "caffeine",
     "editor",
 )
@@ -55,6 +56,7 @@ GROUP_FAMILIES: dict[str, str] = {
     "sandbox": protocol.CAP_SANDBOX,
     "pull_requests": protocol.CAP_PRS,
     "git": protocol.CAP_GIT,
+    "web": protocol.CAP_WEB,
 }
 
 # Which side of the state split each group's settings live on (the
@@ -78,6 +80,7 @@ GROUP_SIDES: dict[str, str] = {
     "footer_apps": "device",
     "pull_requests": "mixed",
     "git": "mixed",
+    "web": "service",
     "caffeine": "device",
     "editor": "device",
 }
@@ -119,6 +122,7 @@ GROUP_SETTINGS: dict[str, tuple[str, ...]] = {
                       "pr_title_sessions"),
     "git": ("git_layout", "git_line_numbers", "git_wrap_lines", "git_word_diff",
             "git_hide_whitespace", "git_untracked", "git_log_page", "git_parent_branch"),
+    "web": ("web_enabled", "web_bind", "web_port", "web_allowed_sources", "web_names"),
     "caffeine": ("caffeine_on_launch", "caffeine_launch_timer", "caffeine_idle_grace_minutes",
                  "caffeine_keep_screen_on"),
     "editor": ("editor_style_scheme", "editor_font", "editor_show_line_numbers",

@@ -7,7 +7,8 @@ switch, and the Model list row (which says it is free). The Built-in MCP
 tools group follows it, up from the bottom of the page. The rows are built
 by tokensettings and only wrapped for search by prefs, so this checks that
 the page really is laid out that way, that the search bar still finds every
-moved row, and that the renew switch writes its setting. None of it is
+moved row, and that the renew switch writes its setting. The web interface's port, which
+saves once it settles, is checked at the end. None of it is
 reachable from pytest — tests/conftest.py blocks the GTK stack, and the
 layout promise the unit suite holds (tests/test_prefslayout.py) is data,
 not widgets — so it is checked here, against a real App:
@@ -81,7 +82,7 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from collins import apilink, claudemodels, i18n, mcptools, prefslayout  # noqa: E402
+from collins import apilink, claudemodels, i18n, mcptools, prefs, prefslayout  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.prefs import PreferencesDialog  # noqa: E402
 from collins.state import SERVICE_SETTINGS, AppState  # noqa: E402
@@ -149,6 +150,7 @@ HEADINGS = {
     "footer_apps": "Footer apps",
     "pull_requests": "Pull requests",
     "git": "Git",
+    "web": "Web interface",
     "caffeine": "Caffeine Mode",
     "editor": "Editor",
 }
@@ -454,6 +456,38 @@ def step_sandbox_tools() -> bool:
     boxed["run_in_terminal"].set_active(False)
     e2e_service.settle()
     check("…both ways", AppState().get_setting("sandbox_tool_run_in_terminal") is False)
+    return step_web_port()
+
+
+def step_web_port() -> bool:
+    """Each port saved closes the web interface's listener and binds another,
+    so a + held down is one save, once it settles or the dialog closes."""
+    dialog = state["dialog"]
+    kept = dialog._state
+    writes: list[int] = []
+    real = kept.set_setting
+
+    def counted(key, value):
+        if key == "web_port":
+            writes.append(value)
+        return real(key, value)
+
+    kept.set_setting = counted
+    try:
+        for port in range(7444, 7451):
+            dialog._web_port_row.set_value(port)
+        check("a port on the way to another is not saved", writes == [], writes)
+        e2e_service.wait_until(lambda: writes, timeout_s=20.0)
+        check("the one it settles on is, once", writes == [7450], writes)
+        prefs._WEB_PORT_SETTLE_MS = 600_000  # only the close can save now
+        dialog._web_port_row.set_value(7460)
+        dialog.close()
+        e2e_service.wait_until(lambda: len(writes) > 1, timeout_s=20.0)
+        check("closing the dialog saves one that is still settling", writes == [7450, 7460], writes)
+        saved = e2e_service.wait_until(lambda: AppState().get_setting("web_port") == 7460, timeout_s=20.0)
+        check("and the service has it", saved, AppState().get_setting("web_port"))
+    finally:
+        kept.set_setting = real
     return done()
 
 

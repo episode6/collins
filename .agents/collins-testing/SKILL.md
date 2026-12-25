@@ -315,6 +315,8 @@ service being a process of its own; an e2e check with
 `start_service(stubs={"pins_callers": True})`). `check_reach_chip.py` is the
 footer chip's (every `reach.offer` the window sends is read off the link; a
 reconnect there stays "over ssh" by replacing `link.prove_local`), and
+`check_web_listener.py` is the service's listener on a network with no window at
+all, `ssl` as the phone and every port the kernel's (`collins-web-interface`).
 `check_reach_exec.py` is the
 whole road, `collins-client` typed in a session's shells and run by the
 check's own window, a real box included; its `Typed` marks a command's

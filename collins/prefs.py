@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -40,6 +40,7 @@ from . import (  # noqa: E402
     statusicon,
     tokensettings,
     updatecheck,
+    webauth,
     welcome,
 )
 from .api import protocol
@@ -151,6 +152,9 @@ _GIT_LAYOUTS = [(value, _GIT_LAYOUT_LABELS.get(value, label)) for value, label i
 # diff against it. Enter, leaving the row and closing the dialog save at
 # once.
 _GIT_ENTRY_SETTLE_MS = 600
+# How long the web interface's port keeps still before it is saved: each one
+# saved is a listener closed and another bound, and + is held to get to one.
+_WEB_PORT_SETTLE_MS = 600
 
 
 def _git_branch_ok(text: str) -> bool:
@@ -353,6 +357,7 @@ class PreferencesDialog(Adw.Dialog):
             "footer_apps": self._build_footer_apps_group,
             "pull_requests": self._build_pr_group,
             "git": self._build_git_group,
+            "web": self._build_web_group,
             "caffeine": self._build_caffeine_group,
             "editor": self._build_editor_group,
         }
@@ -1580,6 +1585,119 @@ class PreferencesDialog(Adw.Dialog):
         )
         git_group.add(_searchable(parent_reason, *parent_terms), "git_parent_branch")
         return git_group
+
+    def _build_web_group(self, state: AppState) -> _SearchableGroup:
+        """The web interface's five settings (service/web.py). The three boxes
+        save on Enter or their tick alone, never as the typing settles: half
+        an address is an address too, and each one saved is another
+        certificate for every phone to trust. The port saves once it settles:
+        each one saved closes the listener and binds another."""
+        group = _SearchableGroup(
+            title=_("Web interface"),
+            description=_("Pages the service offers a phone's browser over HTTPS on a private network"),
+        )
+        _searchable(group, "phone", "mobile", "browser", "remote", "https")
+
+        def caption(text: str, *settings: str) -> None:
+            row = Adw.ActionRow(activatable=False, selectable=False)
+            row.set_subtitle(text)
+            group.add(_searchable(row), *settings)
+
+        def entry(key: str, title: str, ok: Callable[[str], bool], *terms: str) -> Adw.EntryRow:
+            row = Adw.EntryRow(title=title, show_apply_button=True)
+            row.set_text(state.get_setting(key) or "")
+            row.connect("changed", self._on_web_entry_changed, ok)
+            row.connect("apply", self._on_web_entry_applied, key, ok)
+            group.add(_searchable(row, *terms), key)
+            return row
+
+        self._web_enabled_row = Adw.SwitchRow(
+            title=_("Serve the web interface"),
+            subtitle=_("Listens on the address below. Off, nothing of Collins is on the network"),
+        )
+        self._web_enabled_row.set_active(state.get_setting("web_enabled") is True)
+        self._web_enabled_row.connect("notify::active", self._on_web_enabled_changed)
+        group.add(_searchable(self._web_enabled_row, "listen", "enable"), "web_enabled")
+        self._web_bind_row = entry(
+            "web_bind", _("Listen on address"), lambda t: not t or webauth.bind_allowed(t) is not None,
+            "bind", "ip",
+        )
+        self._web_port_row = Adw.SpinRow.new_with_range(1024, 65535, 1)
+        self._web_port_row.set_title(_("Port"))
+        port = state.get_setting("web_port")
+        if not isinstance(port, int) or isinstance(port, bool):
+            port = DEFAULT_SETTINGS["web_port"]
+        self._web_port_row.set_value(port)
+        self._web_port_row.connect("notify::value", self._on_web_port_changed)
+        self._web_port_save = 0
+        self.connect("closed", lambda *_a: self._flush_web_port())
+        group.add(_searchable(self._web_port_row, "tcp"), "web_port")
+        self._web_sources_row = entry(
+            "web_allowed_sources", _("Allowed sources"), lambda t: webauth.parse_sources(t) is not None,
+            "ip", "range", "allow",
+        )
+        caption(
+            _(
+                "The addresses and ranges that may connect (192.168.1.31 192.168.2.0/24), all of "
+                "private networks. Empty: nobody. Any address of the service's own machine has to "
+                "be listed by itself: a range never lets it in"
+            ),
+            "web_allowed_sources",
+        )
+        self._web_names_row = entry(
+            "web_names", _("Names"), lambda t: len(webauth.valid_names(t)) == len(set(t.lower().split())),
+            "dns", "host", "certificate",
+        )
+        caption(
+            _(
+                "Names the machine has on your network, if any. Another address or other names make "
+                "a new certificate, which every phone has to trust again"
+            ),
+            "web_bind", "web_names",
+        )
+        return group
+
+    def _on_web_enabled_changed(self, row: Adw.SwitchRow, _pspec) -> None:
+        self._state.set_setting("web_enabled", bool(row.get_active()))
+        self._on_change()
+
+    def _on_web_port_changed(self, _row: Adw.SpinRow, _pspec) -> None:
+        if self._web_port_save:
+            GLib.source_remove(self._web_port_save)
+
+        def settled() -> bool:
+            self._web_port_save = 0
+            self._commit_web_port()
+            return GLib.SOURCE_REMOVE
+
+        self._web_port_save = GLib.timeout_add(
+            _WEB_PORT_SETTLE_MS, settled, priority=GLib.PRIORITY_DEFAULT
+        )
+
+    def _flush_web_port(self) -> None:
+        """Keep the port now, when one is still settling: the dialog closes."""
+        if self._web_port_save:
+            GLib.source_remove(self._web_port_save)
+            self._web_port_save = 0
+            self._commit_web_port()
+
+    def _commit_web_port(self) -> None:
+        port = int(self._web_port_row.get_value())
+        if port != self._state.get_setting("web_port"):
+            self._state.set_setting("web_port", port)
+            self._on_change()
+
+    def _on_web_entry_changed(self, row: Adw.EntryRow, ok: Callable[[str], bool]) -> None:
+        if ok(row.get_text().strip()):
+            row.remove_css_class("error")
+        else:
+            row.add_css_class("error")
+
+    def _on_web_entry_applied(self, row: Adw.EntryRow, key: str, ok: Callable[[str], bool]) -> None:
+        text = row.get_text().strip()
+        if ok(text) and text != (self._state.get_setting(key) or ""):
+            self._state.set_setting(key, text)
+            self._on_change()
 
     def _build_caffeine_group(self, state: AppState) -> _SearchableGroup:
         caffeine_group = _SearchableGroup(title=_("Caffeine Mode"))

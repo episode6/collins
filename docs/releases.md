@@ -39,6 +39,14 @@ downloads of each version, see the
 
 ### v0.2.3 — UNRELEASED
 
+- **Web interface, the first step.** The service can serve HTTPS pages to a
+  phone on your private network, with a certificate it makes for its own
+  address: off by default, only to the addresses you list, set up in
+  Preferences → *Service* → *Web interface*. So far the pages are the
+  certificate's, for trying the network and the phone's trust; pairing and
+  the sessions come next. `openssl` is a new recommended dependency of
+  `collins-service`, and `--check` has a `web:` line. See
+  [Web interface](/guide/features#web-interface).
 - **The terminal widens for Claude Code's side panel.** While the CLI shows
   a panel beside the conversation (a plan, the diff), the terminal grows past
   its *Max width* into the free space around it, so the conversation keeps

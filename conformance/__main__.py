@@ -39,6 +39,7 @@ FAMILIES = (
     "shells",
     "composer",
     "reach",
+    "web",
     "internal",
 )
 
