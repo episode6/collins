@@ -15,6 +15,9 @@ a phone does. On loopback, with this check's address on the list by itself:
   wrong codes pause it all, which is one more notification;
 - `collins-service --web-pair` prints the same whether or not a terminal reads
   it, and no code, token or cookie is in what the service logged;
+- the projects, one project and one session of a staged store, by the paired
+  phone: whatever is in a name or a title is text, the address on the list is the
+  one that answers, and the two buttons that do nothing yet say so;
 - one response for each connection;
 - the source gate: the same address inside a range only is closed before the
   handshake; so is another address this machine has, with its range listed, and
@@ -22,7 +25,8 @@ a phone does. On loopback, with this check's address on the list by itself:
   no address of a private network but loopback);
 - a 33rd connection is closed, and a place comes free;
 - the body rule: 64 MiB closed after about 128 KiB with nothing answered and the
-  service no bigger for it, a chunked POST and a refused method answered, one
+  service no bigger for it, at an address no handler is asked about too, a
+  chunked POST and a refused method answered, one
   that never sends its body closed at the idle timeout, a client that drips a
   byte at a time at the total one;
 - a taken port is said to be, and another address makes another certificate,
@@ -45,6 +49,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
+from html import escape
 
 E2E = tempfile.mkdtemp(prefix="collins-web-")
 RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
@@ -68,6 +74,29 @@ os.environ["XDG_CACHE_HOME"] = f"{E2E}/cache"
 os.environ["SHELL"] = "/bin/sh"
 os.environ.pop("COLLINS_OPENSSL", None)
 
+# The store: two sessions of a project whose name and whose words are hostile,
+# one of another, and 31 more of a third.
+NASTY = 'al pha <i>&"%2F'
+FIRST = "Look <script>alert(1)</script> at \"this\" & 'that'"
+PLAIN, SECOND, OTHER = (str(uuid.uuid4()) for _ in range(3))
+
+
+def stage(session_id: str, project: str, prompt: str, minute: int) -> None:
+    folder = f"{E2E}/projects/-w-{''.join(c if c.isalnum() else '-' for c in project)}"
+    os.makedirs(folder, exist_ok=True)
+    record = {
+        "type": "user", "cwd": f"/w/{project}", "sessionId": session_id,
+        "timestamp": f"2026-12-01T09:{minute:02d}:00.000Z", "message": {"role": "user", "content": prompt},
+    }  # fmt: skip
+    with open(f"{folder}/{session_id}.jsonl", "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+
+
+stage(PLAIN, NASTY, FIRST, 2)
+stage(SECOND, NASTY, "The second", 1)
+stage(OTHER, "beta", "Of another project", 0)
+for number in range(31):
+    stage(str(uuid.uuid4()), "many", f"Number {number:02d}", number)
 for path in (f"{E2E}/projects", f"{E2E}/chats", f"{E2E}/bin"):
     os.makedirs(path, exist_ok=True)
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
@@ -265,7 +294,7 @@ def check_pairing(service: Service, phone: web_client.Phone) -> None:
           and all(word in cookie for word in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"))
           and "Domain" not in cookie, cookie.partition("=")[0])  # fmt: skip
     status, _headers, body = phone.get("/", page=page)
-    check("which lets it in", status == 200 and b"Paired." in body, status)
+    check("which lets it in", status == 200 and b"<h1>Projects</h1>" in body, status)
     field = re.search(rb'name="csrf" value="([0-9a-f]{32})"', body)[1].decode()
     devices = service.status()["devices"]
     check("the device is listed, its name cleaned",
@@ -302,6 +331,56 @@ def check_pairing(service: Service, phone: web_client.Phone) -> None:
     phone.cookies.update(old)
     check("and the old cookie is no good any more", phone.get("/")[0] == 303)
     phone.cookies.clear()
+
+
+def check_lists(service: Service, phone: web_client.Phone) -> None:
+    """The pages of a paired phone, which is unpaired after."""
+    code = service.link.call({"t": "web.pair"})["code"]
+    SECRETS.append(code)
+    phone.post("/pair", {"code": code, "name": "Reader"}, page=f"/pair?code={code}")
+    SECRETS.extend(value.partition(".")[2] for value in phone.cookies.values())
+
+    def get(path, **kw):
+        time.sleep(0.06)  # the rate
+        status, _headers, body = phone.get(path, **kw)
+        return status, body.decode()
+
+    deadline = time.monotonic() + 15
+    while "/p/beta" not in get("/")[1] and time.monotonic() < deadline:
+        time.sleep(0.2)  # the store's first scan
+    status, home = get("/")
+    addresses = re.findall(r'<a class="open" href="([^"]+)">', home)
+    nasty = "/p/al%20pha%20%3Ci%3E%26%22%252F"
+    check("the projects, each by its address", status == 200
+          and addresses == ["/chats", nasty, "/p/beta", "/p/many"], addresses)  # fmt: skip
+    check("a project's name is text", escape(NASTY) in home and "<i>" not in home)
+    check("whether Remote Control is on is read beside this run's own ~/.claude.json", "/config" in home)
+    status, page = get(nasty, page="/")
+    ids = re.findall(r'<a class="open" href="/s/([^"]+)">', page)
+    check("a project's sessions, newest first", status == 200 and ids == [PLAIN, SECOND], (status, ids))
+    check("a title is text", "Look &lt;script&gt;alert(1)" in page and "<script" not in page, page)
+    status, page = get(f"/s/{PLAIN}", page=nasty)
+    quoted = f"<blockquote>{escape(FIRST)}</blockquote>"
+    check("a session, its prompt text too", status == 200 and quoted in page, status)
+    check("which leads back to its project", f'href="{nasty}"' in page)
+    first, second = get("/p/many")[1], get("/p/many?page=2")[1]
+    check("thirty to a page", (first.count('class="item"'), second.count('class="item"')) == (30, 1))
+    check("the newest on the first", "Number 30" in first and "Number 00" in second)
+    for path in ("/p/nope", "/p/%2Fw%2Fbeta", "/p/%FF", "/p/..%2F..", "/p/%00", f"/s/{uuid.uuid4()}", "/s/x"):
+        check(f"{path[:12]} is not found", get(path)[0] == 404)
+    field = re.search(r'name="csrf" value="([0-9a-f]{32})"', home)[1]
+    SECRETS.append(field)
+    for path, page in ((f"{nasty}/new", nasty), (f"/s/{PLAIN}/resume", f"/s/{PLAIN}")):
+        status, _headers, body = phone.post(path, {"csrf": field}, page=page)
+        what = path.rpartition("/")[2]
+        check(f"the button for {what} says it is coming", status == 501 and b"next version" in body, status)
+        status, _headers, body = phone.post(path, {"csrf": field}, browser=False)
+        check("and is refused from no page of ours", (status, body) == (403, b""), status)
+        status, _headers, _body = phone.post(path, {"csrf": "0" * 32}, page=page)
+        check("and without the device's field", status == 403, status)
+    phone.post("/logout", {"csrf": field}, page="/")
+    check("unpaired again", phone.cookies == {} and service.status()["devices"] == [])
+    time.sleep(1)  # the rate
 
 
 def web_pair(**extra: str) -> subprocess.CompletedProcess:
@@ -442,11 +521,11 @@ def check_cap(phone: web_client.Phone) -> None:
             conn.close()
 
 
-def check_bodies(service: Service, phone: web_client.Phone) -> None:
+def check_long_body(service: Service, phone: web_client.Phone, path: str) -> None:
     before = service.memory_mb()
     size = 64 * 1024 * 1024
     with phone.connect() as conn:
-        conn.sendall(phone.head("POST", "/pair", f"Content-Length: {size}"))
+        conn.sendall(phone.head("POST", path, f"Content-Length: {size}"))
         sent, block = 0, b"x" * 65536
         try:
             while sent < size:
@@ -456,9 +535,18 @@ def check_bodies(service: Service, phone: web_client.Phone) -> None:
             pass
         data, closed = read_to_end(conn)
     grown = service.memory_mb() - before
-    check("64 MiB of body is cut off", closed and sent < size, f"{sent} bytes sent")
+    check(f"64 MiB of body to {path} is cut off", closed and sent < size, f"{sent} bytes sent")
     check("with no answer", data == b"", data[:60])
     check("and the service has not grown by it", grown < 16, f"{grown:.1f} MiB")
+
+
+def check_bodies(service: Service, phone: web_client.Phone) -> None:
+    check_long_body(service, phone, "/pair")
+    # A query that is no UTF-8 cannot be handed to a handler: libsoup answers.
+    check_long_body(service, phone, "/pair?x=%FF")
+    code, headers, body = phone.get("/cert?x=%FF")
+    check("one with no body gets a bare error, with the headers",
+          (code, body, headers.get("X-Frame-Options")) == (500, b"", "DENY"), (code, body[:80]))  # fmt: skip
 
     with phone.connect() as conn:
         chunk = b"1000\r\n" + b"x" * 4096 + b"\r\n"
@@ -554,6 +642,7 @@ def main() -> int:
     phone = Phone(serve(service))
     check_pages(service, phone)
     check_pairing(service, phone)
+    check_lists(service, phone)
     check_command(service)
     check_lock(service, phone)
     check_plain_http(phone)
