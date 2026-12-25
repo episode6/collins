@@ -253,12 +253,17 @@ class CheckTests(unittest.TestCase):
             self.assertIn(fault, checks.coming_up_fault(self.said(*reasons)) or "", reasons)
 
     def test_a_session_that_was_ready_is_starting_on_its_way_back(self):
-        for reasons in (("", "starting", ""), ("", "", "starting", "failed", ""), ("off", "starting", "")):
+        for reasons in (
+            ("", "starting", "off", "starting", ""),
+            ("off", "starting", ""),
+            ("", "starting", ""),
+            ("", "", "starting", "failed", ""),
+        ):
             self.assertIsNone(checks.coming_back_fault(self.said(*reasons)), reasons)
         # What an event leaves out is as it was.
         partial = [*self.said(""), {"streams": 1}, *self.said("starting", "")]
         self.assertIsNone(checks.coming_back_fault(partial))
-        for reasons in (("", "off", ""), ("", ""), ("off", "")):
+        for reasons in (("", "off", ""), ("off", ""), ("", ""), ("", "starting", "off", "")):
             self.assertIn("never `starting`", checks.coming_back_fault(self.said(*reasons)) or "", reasons)
 
     def test_every_client_s_events_are_read_for_their_reasons(self):

@@ -486,9 +486,13 @@ def coming_up_fault(events: list[dict]) -> str | None:
 
 
 def coming_back_fault(events: list[dict]) -> str | None:
-    """The same of a session that was launched again, from the first event
-    that is not ready: one that was ready before is to be `starting` too."""
+    """The same of a session that was launched again, from the last `off`: that
+    is its old agent leaving, and what comes before it is the old launch's.
+    With none, from the first event that is not ready, so that one that was
+    ready before is to be `starting` too."""
     stands = _stands(events)
+    last_off = max((n for n, (_ready, reason) in enumerate(stands) if reason == "off"), default=0)
+    del stands[:last_off]
     while stands and stands[0][0] is True:
         stands.pop(0)
     if not stands:
