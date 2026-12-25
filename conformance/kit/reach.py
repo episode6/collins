@@ -102,13 +102,15 @@ class ReachEnd:
 
     def send_offer(self, fields: dict) -> None:
         pty, routes = fields.get("pty"), _networks(fields)
+        withdrawn = [pty] if isinstance(pty, int) else list(self.routes)
         before = self.routes.get(pty, [])
         # An open sent before the server read this one goes by the offer it
         # replaces: either counts until the server has answered behind it.
         self.routes[pty] = before + routes
         self.client.send_event("reach.offer", **fields)
         self.settle()
-        self.routes[pty] = routes
+        for each in withdrawn:  # every pty, when an offer names none that can be read
+            self.routes[each] = routes if each == pty else []
 
     def settle(self) -> None:
         """A request behind what was sent on the primary: answered, so the

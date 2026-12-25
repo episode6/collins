@@ -107,7 +107,8 @@ class ReachEndTests(unittest.TestCase):
         self.assertEqual((self.end.streams[-1].host, self.end.streams[-1].port), ("192.0.2.10", 80))
         for host, pty in (("192.0.2.200", 2), ("192.0.2.10", 3), ("a-name", 2), ("", 2)):
             self.assertEqual(len(ask(host, pty)), 1, (host, pty))
-        for withdrawn in ({"net": False, "exec": True}, {"net": True}):
+        no_pty = {"pty": "one", "net": True, "exec": True}
+        for withdrawn in ({"net": False, "exec": True}, {"net": True}, no_pty):
             self.end.offer(2, net=True, routes=["192.0.2.0/25"])
             self.assertEqual(ask("192.0.2.10"), [])
             self.end.send_offer({"pty": 2, "routes": ["192.0.2.0/25"], **withdrawn})

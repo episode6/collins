@@ -193,10 +193,9 @@ machine makes no network namespace, as in most containers) has these skipped,
 one by one, with the server's own reason.
 
 What it does not prove: what a program sees of a connection that was refused or
-cut, which the page leaves open; the
-`parent` of a session that another one started, which the page gives no way to
-ask for; and rule 12, the client's duty, which binds the kit here and which no server can
-be tested for.
+cut, which the page leaves open; the `parent` of a session that another one
+started, which the page gives no way to ask for; and rule 12, the client's duty,
+which binds the kit here and which no server can be tested for.
 
 ## The data
 

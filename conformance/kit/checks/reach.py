@@ -755,18 +755,23 @@ def _connects(r: Reach, routed: bool) -> None:
     """Whether a program of the restarted session has its connections dialled
     by the client, with a network on offer."""
     r.start_probe()
-    r.reset()
-    end = r.ends[r.a]
-    end.offer(r.pty, net=True, routes=NET_A)
-    r.expect("a network offered", net=True, routes=NET_A)
-    if routed:
-        _connection, stream = r.connect(HOST_A)
-        end.answer(stream, ok=False, reason="refused")
-        r.expect("a refused connection is no stream", streams=0)
-    else:
-        r.goes_unasked(HOST_A, "a connection of a session restarted `ready: false`")
-    end.offer(r.pty)
-    r.probe.leave()
+    try:
+        r.reset()
+        end = r.ends[r.a]
+        end.offer(r.pty, net=True, routes=NET_A)
+        r.expect("a network offered", net=True, routes=NET_A)
+        if routed:
+            _connection, stream = r.connect(HOST_A)
+            end.answer(stream, ok=False, reason="refused")
+            r.expect("a refused connection is no stream", streams=0)
+        else:
+            # (Not at once: where it does route, an offer is in force a moment
+            # after its event.)
+            r.pump(2 * STILL_S)
+            r.goes_unasked(HOST_A, "a connection of a session restarted `ready: false`")
+        end.offer(r.pty)
+    finally:
+        r.probe.leave()  # the checks after this one go on in the box
     r.pump(0.5)
     if not r.s.wait_fact("takes_prompt", True, 10.0):
         raise CheckFailed("the box did not come back after the probe")
