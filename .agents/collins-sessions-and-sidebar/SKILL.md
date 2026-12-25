@@ -488,10 +488,12 @@ Them* of a session whose `background` is set go through two jobs of
   the stop began. Refused, never made to wait. A `claude` in a terminal outside
   Collins cannot be held off.
 - **A stop nobody knows the end of hands its hold on** (`_late_holds`), since the
-  daemon may still take the worktree: until a reading of the list that lands
-  after it, anybody's (`BackgroundStatusPoller.set_on_read`, a job's own), has the
-  job as gone or terminal, and `HOLD_UNSURE_S` (120 s, a timer) at most. A reading
-  that failed lets go of nothing. Everything that asks `_held` asks both
+  daemon may still take the worktree: until a job's own reading of the list
+  (`_read_agent`: every `agent.check` and `agent.stop`) has neither the session
+  nor the job as up, and `HOLD_UNSURE_S` (120 s, a timer) at most. **The poller's
+  readings let go of nothing**: they have session ids alone, and the job may be up
+  under another. Nor does a reading that failed. An agent in no worktree leaves
+  no hold, and may be asked to stop again. Everything that asks `_held` asks both
   (`_holds`).
 - In the window: `_check_agents` (all of a gesture's, before anything is asked),
   the dialog, what the tabs would lose (`_ask_every_window`: each window asks

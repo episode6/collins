@@ -232,7 +232,9 @@ place, and no other, however many appear beside it (`_minted_transcript`:
   --resume O --fork-session --session-id F`, and everything else on this page is a
   fresh session's (the row's `minted`, the bind, the restart). **Only the launch
   reads `fork_of`** (`_launch_command`, `_fresh_command`). It never falls back to O:
-  a command that cannot be built types nothing and starts no search. Until the bind
+  a command that cannot be built types nothing and starts no search, and with a CLI
+  there it says that this one takes no id for a fork (`_settle_launch`;
+  `resume_command` answers None sooner than drop a `fork_id`). Until the bind
   the transcript is O's, read only, so the footer has its model and the hold asks
   about its worktree. The box, the grants' copy and the reach choice are read off
   the *request* and recorded under F at the bind. The tab asks with `fork` on; the

@@ -1648,7 +1648,9 @@ def test_a_fork_with_no_id_is_not_launched_and_binds_nothing(minting, monkeypatc
         minting.provider.lists_the_flag = False
     session, host = minting(fork_of=ORIGIN)
     assert session.pty.writes == [] and session.minted_id is None and host.minted_ids == []
-    assert any("not found in PATH" in line for line in host.painted())
+    (said,) = [line for line in host.painted() if "warning" in line]
+    assert ("not found in PATH" in said) == (why == "no cli")
+    assert ("no longer takes an id for a fork; fork the session again" in said) == (why == "no flag")
 
 
 @pytest.mark.parametrize("outcome", ["back", "lost", "no flag"])

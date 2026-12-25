@@ -2598,7 +2598,14 @@ class Session:
         """The command the launch types (the sandbox settled first), kept
         as `initial_command`, and whether a `-w` launch is to be watched."""
         command = self._launch_command(cwd, session_id)
-        if command is None:
+        if command is None and self.fork_of is not None and self.provider.cli_path() is not None:
+            self.host.paint(
+                _(
+                    "warning: this Claude Code no longer takes an id for a fork; "
+                    "fork the session again. Starting a plain shell"
+                )
+            )
+        elif command is None:
             self.host.paint(
                 _("warning: `{cli}` not found in PATH — starting a plain shell").format(
                     cli=self.provider.cli

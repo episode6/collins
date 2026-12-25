@@ -286,7 +286,6 @@ class BackgroundAgents:
         )
         if poller is not None:
             poller.set_on_change(self._on_ids_changed)
-        self.poller.set_on_read(self._late_read)
         # A /bg fed and not yet listed: session id -> the safety timer.
         self.pending: dict[str, int] = {}
         # A confirmed handoff's exit nudge not yet fed: session id -> timer.
@@ -850,8 +849,9 @@ class BackgroundAgents:
     def _hold_late(self, path: str, job_id: str, own: set[str]) -> None:
         """The stop of *job_id* is over and its end is not known: the CLI's
         daemon may still take the worktree at *path* away. Held on until a
-        reading of the list says that the agent is over (`_late_read`), and
-        for `HOLD_UNSURE_S` at most. On the main loop."""
+        job's own reading of the list has the agent as over (`_late_read`),
+        and for `HOLD_UNSURE_S` at most. An agent in no worktree has nothing
+        to hold. On the main loop."""
         if self._stopped or not path:
             return
         self._release_late(path)
@@ -869,12 +869,14 @@ class BackgroundAgents:
         if late is not None:
             self._source_remove(late.timer)
 
-    def _late_read(self, sessions: set[str], job_ids: set[str] | None = None) -> None:
-        """A reading of the agent list landed: the running agents'
-        *sessions*, and their jobs' ids where the reading has them. An agent
-        that is on neither is over, and its worktree let go."""
+    def _late_read(self, sessions: set[str], job_ids: set[str]) -> None:
+        """A job's reading of the agent list landed (`_read_agent`): the
+        running agents' *sessions* and their *job_ids*. An agent that is on
+        neither is over, and its worktree let go. The poller's readings don't
+        come here: they have no job ids, and the agent may be up under
+        another session id."""
         for path, late in list(self._late_holds.items()):
-            if not late.own & sessions and late.job_id not in (job_ids or ()):
+            if not late.own & sessions and late.job_id not in job_ids:
                 self._release_late(path)
 
     def _settling(self, own: set[str]) -> bool:

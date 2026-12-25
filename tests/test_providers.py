@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 import json
 import os
@@ -88,9 +88,22 @@ def test_a_fork_is_given_its_id_right_after_the_flag(mcp_config_set):
     assert claude.resume_command("abc", fork=True, options=options, fork_id=new) == (
         f"{forked} --permission-mode plan{suffix}"
     )
-    # Without the id, and for a session that is no fork, the line is as it was.
+    # Without the id the line is as it was.
     assert claude.resume_command("abc", fork=True) == "/usr/bin/claude --resume abc --fork-session" + suffix
-    assert claude.resume_command("abc", fork_id=new) == "/usr/bin/claude --resume abc" + suffix
+
+
+def test_an_id_for_a_fork_is_never_dropped(monkeypatch):
+    """The caller waits for that id: a plain resume would be a second CLI on
+    the origin."""
+    class NoForks(ClaudeProvider):
+        supports_fork = False
+
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
+    monkeypatch.setattr(ClaudeProvider, "background_agents", lambda self, include_finished=False: [])
+    new = "3f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+    assert ClaudeProvider().resume_command("abc", fork_id=new) is None
+    assert NoForks().resume_command("abc", fork=True, fork_id=new) is None
+    assert NoForks().resume_command("abc", fork=True) == "/usr/bin/claude --resume abc"
 
 
 @pytest.mark.parametrize(

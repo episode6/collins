@@ -3620,9 +3620,6 @@ class _Poller:
     def set_on_change(self, on_change):
         self._on_change = on_change
 
-    def set_on_read(self, on_read):
-        pass
-
     def start(self, dirs):
         pass
 
@@ -7099,8 +7096,12 @@ def test_a_stop_nobody_knows_the_end_of_holds_its_worktree_on(away, agent, tmp_p
     again = agent.job("agent.stop")
     assert (again["state"], again["msgid"]) == ("refused", bgagents_mod.SETTLING_MSGID)
     listing.write_text("[]")
-    away.core.background.poller.refresh()
-    assert pump(5, lambda: not away.core.background.holding)
+    poller = away.core.background.poller
+    poller.refresh()
+    assert pump(5, lambda: not poller._refresh_running) and poller.background_ids == set()
+    _refused(away, spawn)  # the poller's reading knows no jobs, and lets go of nothing
+    assert agent.job("agent.check")["result"]["job"] is None
+    assert not away.core.background.holding
     assert away.client.request(spawn)["cwd"] == str(agent.tree)
 
 

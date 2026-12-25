@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 """Agent providers: each adapts one AI coding-agent CLI to the app's Session model.
 
@@ -544,9 +544,13 @@ class Provider:
         *options* carries the sandbox decision and the permission mode for
         a resumed session (its other fields are a new session's). *fork_id*
         is the id a *fork* is to have, for a CLI that takes one
-        (`supports_session_id`): a whole lower-case UUID, or a ValueError."""
+        (`supports_session_id`): a whole lower-case UUID, or a ValueError.
+        None too where no fork is typed for it: the line would go on in
+        *session_id*, with the caller waiting for *fork_id*."""
         if fork_id is not None and not _UUID_RE.fullmatch(fork_id):
             raise ValueError(f"not a session id: {fork_id!r}")
+        if fork_id is not None and not (fork and self.supports_fork):
+            return None
         cli = self.cli_path()
         if cli is None:
             return None

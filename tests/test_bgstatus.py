@@ -141,28 +141,6 @@ def test_an_unread_list_leaves_what_was_known(fake_threads, monkeypatch):
     assert poller.background_ids == {"a"} and not poller.read_once
 
 
-def test_every_reading_that_lands_is_told_of_and_none_that_failed(fake_threads, monkeypatch):
-    """The one that changed nothing too: a hold waits for what it says."""
-    landed, told = [], []
-    monkeypatch.setattr(bgstatus.GLib, "idle_add", lambda fn, *args, **_kw: landed.append((fn, args)))
-    answers = [{"a"}, {"a"}, ListUnreadable("no"), set()]
-
-    def fetch():
-        answer = answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-    poller = BackgroundStatusPoller(fetch=fetch)
-    poller.set_on_read(told.append)
-    while answers:
-        poller.refresh()
-        fake_threads[-1].target()
-        fn, args = landed.pop()
-        fn(*args)
-    assert told == [{"a"}, {"a"}, set()]
-
-
 def test_the_first_reading_is_told_of_once(fake_threads, monkeypatch):
     landed, told = [], []
     monkeypatch.setattr(bgstatus.GLib, "idle_add", lambda fn, *args, **_kw: landed.append((fn, args)))

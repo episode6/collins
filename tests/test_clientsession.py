@@ -102,6 +102,18 @@ def test_a_forks_tab_remembers_what_it_forked(mirror):
     assert (fork.session_id, fork.fork_origin) == (OTHER, ID)
 
 
+def test_a_fork_inherits_what_its_origin_had_at_the_first_ask(mirror):
+    session, client = mirror
+    fork = ClientSession(
+        request=client.request, send=client.send, provider=ClaudeProvider(), session_id=ID, fork=True
+    )
+    fork.apply(event(fork=False, session=OTHER))
+    assert fork.inherits("pull/1", ["pull/1", "pull/2"])
+    assert not fork.inherits("pull/3", ["pull/1", "pull/2", "pull/3"])  # its origin's since: news here
+    assert fork.inherits("pull/2", [])  # and one its origin lost is still none
+    assert not session.inherits("pull/1", ["pull/1"])  # no fork
+
+
 def test_every_field_lands_on_the_attribute_the_forwarder_reads(mirror):
     session, _client = mirror
     changed = session.apply(

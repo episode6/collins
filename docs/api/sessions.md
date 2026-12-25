@@ -795,10 +795,12 @@ with `store.favorite`.
   that last look until the stop is over a `spawn` in the worktree is `refused`,
   since the directory may go, and so is one that asks for a `worktree` in the same
   repository, since the CLI may hand it that one. A stop that ended `unsure` may
-  still be under way in the CLI, so both stay refused until the CLI's list has
-  the agent as over, and for a bounded time at most (Collins: 2 minutes);
-  meanwhile another `agent.stop` of that session is `refused` too, with
-  `unsure: true` again. It is also `refused`, with `entering: true` in its
+  still be under way in the CLI, so for an agent in a worktree both stay refused
+  until a later `agent.check` or `agent.stop` finds the agent over on the CLI's
+  list, and for a bounded time at most (Collins: 2 minutes); meanwhile another
+  `agent.stop` of that session is `refused` too, with `unsure: true` again. (An
+  agent that works in no worktree leaves nothing to hold, and may be asked to
+  stop again.) A stop is also `refused`, with `entering: true` in its
   `args`, while a session the server started with a `worktree` in that repository
   is in none yet: the CLI may be about to hand it the agent's. That passes in a
   moment, nothing was asked of the agent, and a client offers to try again

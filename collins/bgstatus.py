@@ -173,7 +173,6 @@ class BackgroundStatusPoller:
         self.background_ids: set[str] = set()
         self._fetch = fetch
         self._on_change = on_change
-        self._on_read: Callable[[set[str]], None] = lambda ids: None
         self._monitors: list[Gio.FileMonitor] = []
         self._refresh_running = False
         self._refresh_pending = False
@@ -188,11 +187,6 @@ class BackgroundStatusPoller:
         """Replace the listener a change in the ids runs (the service's
         `BackgroundAgents` takes over a poller built for it)."""
         self._on_change = on_change
-
-    def set_on_read(self, on_read: Callable[[set[str]], None]) -> None:
-        """Have every reading that lands told, with the ids it has, whether
-        they changed or not; one that failed, or is stale, is none."""
-        self._on_read = on_read
 
     def on_first_read(self, told: Callable[[], None]) -> None:
         """Have *told* called, once, when the first reading lands: with one
@@ -292,7 +286,6 @@ class BackgroundStatusPoller:
                 self._on_change(changed)
             else:
                 log.debug("bgstatus: refresh found no membership change")
-            self._on_read(set(ids))
         if told is not None:
             told()
         if self._refresh_pending:

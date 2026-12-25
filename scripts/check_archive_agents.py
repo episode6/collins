@@ -19,7 +19,7 @@ here, all of it with *Never Ask* set:
 - one whose worktree a session just started with `claude -w` may be given is
   not stopped until that one is in its own;
 - after a stop nobody can tell the end of, nothing starts in its worktree and it
-  is not asked to stop again until the list has it as over;
+  is not asked to stop again until a check finds it over on the list;
 - a stop that fails archives nothing and says what the CLI said, and *Archive
   Only* there, or where there is no stop to be had, leaves the agent running;
 - the tab attached to an agent closes with it, its unsaved files asked about
@@ -344,6 +344,15 @@ ENTERING = ("Not stopped: a session of this repository is still entering its wor
             "moment")
 
 
+def looked_at(sid: str):
+    """The service looks for *sid*'s agent itself: what lets go of a worktree
+    held after a stop nobody could tell the end of, and lets it be stopped
+    again."""
+    events: list = []
+    window_mod.jobclient.start("agent.check", {"session": sid}, events.append)
+    yield from until(lambda: any(event.finished for event in events))
+
+
 def refused(message: dict) -> str:
     """Why the service refuses it; "" when it does not."""
     try:
@@ -470,8 +479,10 @@ def not_stopped(win):
           and stops() == [], said)
     yield from answer(win, "cancel")
     yield from agents(win)
+    check("...nor is the worktree let go by the poller's reading alone", refused(spawn) == HELD, refused(spawn))
+    yield from looked_at(FAILS)
     pty = apilink.call(spawn).get("pty")
-    check("...until the list has it as over", pty is not None)
+    check("...until a check of it finds the agent over", pty is not None)
     win._stop_pty(pty)
     yield from until(lambda: not win.store.pty_running(pty))
 
@@ -719,7 +730,8 @@ def several(win):
     yield from answer(win, "ok")
     check("...in that order", stops() == [f"stop {places[sid][0]}" for sid in in_order])
     goes(places[last][0], "")
-    yield from agents(win)  # over by now, or it is not asked to stop again
+    yield from agents(win)
+    yield from looked_at(last)  # over by now, or it is not asked to stop again
     yield from agents(win, (last, *places[last]))
     win.activate_action("win.archive-project", archive)
     yield from question(win)

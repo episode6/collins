@@ -51,16 +51,12 @@ class FakePoller:
     def __init__(self):
         self.background_ids: set[str] = set()
         self._on_change = lambda changed: None
-        self._on_read = lambda ids: None
         self.started = None
         self.polling = None
         self.refreshes = 0
 
     def set_on_change(self, on_change):
         self._on_change = on_change
-
-    def set_on_read(self, on_read):
-        self._on_read = on_read
 
     def start(self, dirs):
         self.started = list(dirs)
@@ -83,7 +79,6 @@ class FakePoller:
         self.background_ids = set(ids)
         if changed:
             self._on_change(changed)
-        self._on_read(set(ids))
 
 
 class Timers:
@@ -754,26 +749,37 @@ def _late_timers(stopping):
     return [ms for ms, *_rest in stopping.timers.pending.values() if ms == HOLD_MS]
 
 
-@pytest.mark.parametrize("read", ["the poller", "a check"])
-def test_a_late_hold_is_let_go_once_the_agent_is_read_to_be_over(unknown, read):
-    def look(state=None):
-        entry = job(unknown.sid, "job1", unknown.tree, **({"state": state} if state else {}))
-        others = [job("other", "job2", unknown.repo)]
-        unknown.cli.list([*others, entry] if state != "gone" else others)
-        if read == "the poller":
-            unknown.poller.report({"other"} | ({unknown.sid} if state is None else set()))
-        else:
-            unknown.check()
+def test_a_late_hold_is_let_go_once_the_agent_is_read_to_be_over(unknown):
+    def look(**fields):
+        entry = job(unknown.sid, "job1", unknown.tree, **fields)
+        unknown.cli.list([job("other", "job2", unknown.repo), entry])
+        unknown.check()
         return unknown.bg.holding
 
-    assert look() and look()  # still up, and still up: not a change of the list
-    assert not look("stopped")
+    assert look() and look()  # still up, and still up
+    assert not look(state="stopped")
     assert _late_timers(unknown) == []
+
+
+def test_a_late_hold_stands_through_the_pollers_readings(unknown):
+    """They list sessions alone, and the job may be up under another id."""
+    for ids in ({unknown.sid}, {"other"}, set()):
+        unknown.poller.report(ids)
+        assert unknown.bg.holding and _late_timers(unknown) == [HOLD_MS]
+    unknown.timers.fire(HOLD_MS)
+    assert not unknown.bg.holding
 
 
 def test_a_late_hold_knows_its_agent_by_its_job_too(unknown):
     """A `/clear` in the agent, say: the same job, under another id."""
     unknown.cli.list([job("another", "job1", unknown.tree)])
+    unknown.poller.report({"another"})
+    unknown.check()
+    assert unknown.bg.holding
+
+
+def test_a_late_hold_knows_its_agent_by_its_session_too(unknown):
+    unknown.cli.list([job(unknown.sid, "job9", unknown.tree)])
     unknown.check()
     assert unknown.bg.holding
 

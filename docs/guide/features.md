@@ -1765,8 +1765,8 @@ flipped the switch is refused if it calls it anyway.
       two minutes and is answered while the agent is being stopped, and one
       started just before the Collins service restarted.
     - When Collins can't tell whether the agent stopped, it may still be about to:
-      the worktree stays held off until the CLI's list has the agent as over, two
-      minutes at most, and the agent isn't asked to stop a second time meanwhile.
+      an agent's worktree stays held off for up to two minutes, and the agent in
+      it isn't asked to stop a second time meanwhile.
     - Where Collins can't stop it, or can't tell whether it stopped, it says
       so and offers *Archive Only*, which does nothing about the agent. A trash or
       a delete is never done under a running agent.

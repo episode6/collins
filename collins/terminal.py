@@ -4023,11 +4023,11 @@ class TerminalTab(Gtk.Box):
         """Whether this tab's session is a fork that has *url* from the
         session it was forked from. Its transcript starts as a copy, so its
         list starts with that session's PRs, each new to it and none of them
-        news."""
+        news (`ClientSession.inherits`)."""
         origin = self.session.fork_origin
         if not origin or self._pr_store is None:
             return False
-        return any(pr.url == url for pr in from_records(self._pr_store.records(origin)))
+        return self.session.inherits(url, (pr.url for pr in from_records(self._pr_store.records(origin))))
 
     def open_owed_pr_pages(self, urls: list[str]) -> None:
         """Open the pages of the pull requests this session picked up while
