@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 import json
 import time
@@ -1700,3 +1700,67 @@ def test_the_reach_settings_ship_off_for_the_network_and_on_for_commands(app_sta
     assert state.get_setting("reach_exec") is True
     assert {"reach_new_sessions", "reach_exec"} <= set(app_state.SERVICE_SETTINGS)
     assert not app_state.SHARED_KEYS["reach_sessions"].writable
+
+
+# -- the devices paired with the web interface -------------------------------------------
+
+
+WEB_DEVICE = {
+    "name": "Pixel", "token_sha256": "a1" * 32, "created": 5.0, "last_seen": 6.0, "source": "192.168.1.60",
+}
+
+
+def test_a_web_device_is_kept_replaced_and_forgotten(app_state, monkeypatch):
+    state = app_state.AppState()
+    assert state.web_devices() == {}
+    state.set_web_device("0" * 16, WEB_DEVICE)
+    state.set_web_device("1" * 16, {**WEB_DEVICE, "extra": "dropped"})
+    fresh = app_state.AppState()
+    assert fresh.web_devices() == {"0" * 16: WEB_DEVICE, "1" * 16: WEB_DEVICE}
+    # What is handed out is a copy.
+    fresh.web_devices()["0" * 16]["name"] = "Mine"
+    fresh.web_devices().clear()
+    assert len(fresh.web_devices()) == 2 and fresh.web_devices()["0" * 16]["name"] == "Pixel"
+    saves = []
+    save = fresh.save
+    monkeypatch.setattr(fresh, "save", lambda: saves.append(1) or save())
+    fresh.set_web_device("0" * 16, WEB_DEVICE)  # nothing changed
+    fresh.set_web_device("9" * 16, None)
+    assert saves == []
+    fresh.set_web_device("0" * 16, {**WEB_DEVICE, "last_seen": 7.0})
+    fresh.set_web_device("1" * 16, None)
+    assert saves == [1, 1]
+    assert app_state.AppState().web_devices() == {"0" * 16: {**WEB_DEVICE, "last_seen": 7.0}}
+
+
+def test_a_web_device_that_is_not_whole_is_not_kept(app_state):
+    import json
+
+    state = app_state.AppState()
+    state.set_web_device("0" * 16, {**WEB_DEVICE, "token_sha256": "the token itself"})
+    state.set_web_device("nope", WEB_DEVICE)
+    assert state.web_devices() == {}
+    state.save()
+    path = app_state._STATE_FILE
+    data = json.loads(path.read_text())
+    data["web_devices"] = {"0" * 16: WEB_DEVICE, "1" * 16: {"name": "Pixel"}, "nope": WEB_DEVICE}
+    path.write_text(json.dumps(data))
+    assert app_state.AppState().web_devices() == {"0" * 16: WEB_DEVICE}
+    data["web_devices"] = [WEB_DEVICE]
+    path.write_text(json.dumps(data))
+    assert app_state.AppState().web_devices() == {}
+
+
+def test_a_device_book_over_the_state_survives_a_restart(app_state):
+    from collins import webauth
+
+    state = app_state.AppState()
+    book = webauth.DeviceBook(state.web_devices, state.set_web_device)
+    device_id, token = book.pair("Pixel", "192.168.1.60")
+    assert token not in app_state._STATE_FILE.read_text()
+    again = app_state.AppState()
+    book = webauth.DeviceBook(again.web_devices, again.set_web_device)
+    cookie = f"{webauth.COOKIE_NAME}={device_id}.{token}"
+    assert book.check(cookie) == device_id
+    assert book.revoke(device_id) and book.check(cookie) is None
+    assert app_state.AppState().web_devices() == {}

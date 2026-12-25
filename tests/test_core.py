@@ -3504,6 +3504,51 @@ def test_store_forget_removes_the_history_file_and_the_box(app_state, projects_d
         pump(0.3)
 
 
+def test_the_web_interfaces_devices_never_reach_a_client(app_state, projects_dir, tmp_path):
+    """`web_devices` holds what each paired phone authenticates by, and is
+    the one record of state.json that is no shared key: not in the snapshot,
+    no event when it moves, not there to be asked for or written, and not in
+    the published API."""
+    from pathlib import Path
+
+    from collins import state
+
+    row = {"name": "Pixel", "token_sha256": "a1" * 32, "created": 5.0, "last_seen": 6.0,
+           "source": "192.168.1.60"}
+    seeded = app_state.AppState(migrate=True, device=False)
+    seeded.set_web_device("0" * 16, row)
+    core, _store, _poller, srv, client, ends = _store_core(app_state, tmp_path)
+    try:
+        service_state = core.state
+        assert service_state.web_devices() == {"0" * 16: row}
+        sent = [e["key"] for e in ends.of("state.set")]
+        assert "names" in sent and "web_devices" not in sent  # the snapshot is there, without it
+        before = len(ends.events)
+        service_state.set_web_device("0" * 16, {**row, "last_seen": 7.0})
+        service_state.set_web_device("0" * 15 + "2", row)
+        assert len(ends.events) == before
+        service_state.set_name("s1", "Named")
+        assert "names" in [e.get("key") for e in ends.events[before:]]  # the feed does run
+        for message in (
+            {"t": "state.get", "key": "web_devices"},
+            {"t": "state.get", "key": "web_devices", "entry": "0" * 16},
+            {"t": "state.set", "key": "web_devices", "value": {}},
+            {"t": "state.set", "key": "web_devices", "entry": "0" * 16, "value": None},
+        ):
+            with pytest.raises(loopback.RequestRefused) as refused:
+                client.request(message)
+            assert refused.value.error == protocol.ERROR_GONE, message
+        assert len(service_state.web_devices()) == 2
+        told = repr(ends.events) + repr(client.request({"t": "service.status"}))
+        assert "web_devices" not in told and row["token_sha256"] not in told
+    finally:
+        srv.shutdown()
+        pump(0.3)
+    assert "web_devices" not in state.SHARED_KEYS and "web_devices" not in protocol.STATE_KEYS
+    reference = Path(__file__).resolve().parent.parent / "docs" / "api"
+    assert not [page.name for page in reference.glob("*.md") if "web_devices" in page.read_text()]
+
+
 def _gone(store, *session_ids):
     """What a trash or a delete does to the store before the forget: the
     sessions leave its scan."""

@@ -1,0 +1,491 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""Who may use the web interface: the rules, with no listener in sight.
+
+The mobile web interface (`~/specs/collins/mobile-web.md` §3.4) lets a phone
+in by three locks, each of them here and each a pure function or a small
+object over an injected clock:
+
+- **the source**: an address on the allow list (`parse_sources`,
+  `source_allowed`), private networks only, the machine itself only when the
+  list names it by host;
+- **the name**: a `Host` header that is one of the listener's own
+  (`host_allowed`);
+- **the device**: a cookie holding a token whose SHA-256 is on file
+  (`DeviceBook`), handed out once against a pairing code (`PairingCodes`)
+  that only the API mints. A form also carries `csrf_for` of that token.
+
+Whatever cannot be read is refused: a setting that does not parse, an address
+that is none, a header with two cookies of our name. Nothing here answers a
+request, logs a token or raises on what a client sent.
+
+Every object is one thread's (the service's main loop). Standard library only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import math
+import re
+import secrets
+import time
+import unicodedata
+from collections import OrderedDict, deque
+from collections.abc import Callable, Iterable, Mapping
+
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+# -- addresses -----------------------------------------------------------------
+
+# The one list the bind address and the allowed sources are both held to.
+# Written out because `ipaddress.is_private` is another list: false for CGNAT
+# (what Tailscale hands out), true for documentation and benchmark ranges.
+PRIVATE_NETWORKS: tuple[Network, ...] = tuple(
+    ipaddress.ip_network(text)
+    for text in (
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "fc00::/7",
+        "::1/128",
+    )
+)
+
+SOURCES_MAX = 64
+
+
+def parse_address(value: object) -> Address | None:
+    """An address from its text (or one already parsed), else None. One with
+    a zone (`fe80::1%eth0`) is None too: the zone takes any text at all, and
+    two spellings of one address would compare unequal."""
+    if isinstance(value, str):
+        try:
+            value = ipaddress.ip_address(value.strip())
+        except ValueError:
+            return None
+    if not isinstance(value, Address) or getattr(value, "scope_id", None) is not None:
+        return None
+    return value
+
+
+def _is_private(network: Network) -> bool:
+    return any(
+        network.version == private.version and network.subnet_of(private) for private in PRIVATE_NETWORKS
+    )
+
+
+def bind_allowed(text: str) -> Address | None:
+    """The address to listen on, or None when *text* is not one address
+    inside `PRIVATE_NETWORKS`."""
+    address = parse_address(text)
+    if address is None or not _is_private(ipaddress.ip_network(address)):
+        return None
+    return address
+
+
+def parse_sources(text: str) -> list[Network] | None:
+    """The networks an allow list names, separated by spaces or commas; `[]`
+    for an empty one. None when any token does not parse or is not inside a
+    private network, or there are more than `SOURCES_MAX`: an allow list is
+    never half applied."""
+    tokens = [token for token in re.split(r"[\s,]+", text) if token]
+    if len(tokens) > SOURCES_MAX:
+        return None
+    networks: list[Network] = []
+    for token in tokens:
+        if "%" in token:  # a zone, as in parse_address
+            return None
+        try:
+            network = ipaddress.ip_network(token, strict=False)
+        except ValueError:
+            return None
+        if not _is_private(network):
+            return None
+        networks.append(network)
+    return networks
+
+
+def source_allowed(addr: object, networks: Iterable[Network] | None, bind: object) -> bool:
+    """Whether a connection from *addr* may talk to the listener on *bind*.
+
+    An IPv4-mapped IPv6 address is the IPv4 one it carries. The machine
+    itself (the bind address, or any loopback) is let in only by an entry
+    that is exactly that host: every process on the box connects from there,
+    a sandboxed session's agent included, so a range written for phones must
+    not cover it. *networks* None (a list that did not parse) lets nobody in,
+    and so does an *addr* or a *bind* that is no address."""
+    source, own = parse_address(addr), parse_address(bind)
+    if source is None or own is None:
+        return False
+    source, own = _unmapped(source), _unmapped(own)
+    entries = [network for network in networks or () if network.version == source.version]
+    if source == own or source.is_loopback:
+        return any(
+            network.prefixlen == network.max_prefixlen and network.network_address == source
+            for network in entries
+        )
+    return any(source in network for network in entries)
+
+
+def _unmapped(address: Address) -> Address:
+    return getattr(address, "ipv4_mapped", None) or address
+
+
+# -- the listener's names --------------------------------------------------------
+
+NAMES_MAX = 8
+_NAME = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*")
+_NAME_LEN_MAX = 253
+
+
+def valid_names(names: str | Iterable[str]) -> list[str]:
+    """The DNS names out of the `web_names` setting (its text, or a list of
+    names): the first `NAMES_MAX` that are names, as typed, each once. What
+    goes in the certificate and what `Host` may say are both this list."""
+    out: list[str] = []
+    for name in names.split() if isinstance(names, str) else names:
+        if len(name) <= _NAME_LEN_MAX and _NAME.fullmatch(name) and name not in out:
+            out.append(name)
+    return out[:NAMES_MAX]
+
+
+def host_allowed(header: str | None, bind: object, port: int, names: str | Iterable[str]) -> bool:
+    """Whether a request's `Host` is the listener's own: `<bind>:<port>` (an
+    IPv6 address in brackets) or `<name>:<port>`, whatever the case."""
+    address = parse_address(bind)
+    if not header or not header.isascii() or address is None:
+        return False
+    own = f"[{address}]" if address.version == 6 else str(address)
+    return header.lower() in {f"{host.lower()}:{port}" for host in (own, *valid_names(names))}
+
+
+# -- devices ---------------------------------------------------------------------
+
+DEVICES_MAX = 20
+DEVICE_NAME_MAX = 64
+TOUCH_S = 3600  # how often a device's last_seen is written, at most
+
+COOKIE_NAME = "__Host-collins_web"
+_COOKIE_MAX_AGE_S = 31_536_000  # a year
+
+_DEVICE_ID = re.compile(r"[0-9a-f]{16}")
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")  # secrets.token_urlsafe(32)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def clean_name(text: str) -> str:
+    """A device's name as it is kept and shown: no control characters (nor
+    a lone surrogate, which no file could be written with), stripped, at
+    most `DEVICE_NAME_MAX` characters, "Phone" when nothing is left."""
+    kept = "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cs"))
+    return kept.strip()[:DEVICE_NAME_MAX].strip() or "Phone"
+
+
+def _is_time(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def clean_devices(raw: object) -> dict[str, dict]:
+    """The `web_devices` table as state.json gave it: the rows that are whole
+    (`{"name", "token_sha256", "created", "last_seen", "source"}` under a
+    device id), the first `DEVICES_MAX` of them, nothing else in one."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict] = {}
+    for device_id, row in raw.items():
+        if len(out) == DEVICES_MAX:
+            break
+        if not (isinstance(device_id, str) and _DEVICE_ID.fullmatch(device_id) and isinstance(row, dict)):
+            continue
+        name, digest, source = row.get("name"), row.get("token_sha256"), row.get("source")
+        created, last_seen = row.get("created"), row.get("last_seen")
+        if not (isinstance(name, str) and isinstance(source, str) and isinstance(digest, str)):
+            continue
+        if not (_SHA256.fullmatch(digest) and _is_time(created) and _is_time(last_seen)):
+            continue
+        address = parse_address(source)
+        out[device_id] = {
+            "name": clean_name(name),
+            "token_sha256": digest,
+            "created": float(created),
+            "last_seen": float(last_seen),
+            "source": str(_unmapped(address)) if address is not None else "",
+        }
+    return out
+
+
+def cookie_header(device_id: str, token: str) -> str:
+    """The `Set-Cookie` value that pairs a browser. The `__Host-` prefix makes
+    the browser itself insist on `Secure`, `Path=/` and no `Domain`."""
+    return (
+        f"{COOKIE_NAME}={device_id}.{token}; Secure; HttpOnly; SameSite=Strict; Path=/; "
+        f"Max-Age={_COOKIE_MAX_AGE_S}"
+    )
+
+
+def cleared_cookie_header() -> str:
+    """The `Set-Cookie` value that makes the browser drop the cookie."""
+    return f"{COOKIE_NAME}=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+
+
+def parse_cookie(header: str | None) -> tuple[str, str] | None:
+    """`(device id, token)` out of a request's `Cookie` header, or None when
+    our cookie is not there, is there twice, or is not of the shape we set.
+    Says nothing about whether the pair is any good: `DeviceBook.check`."""
+    values = [
+        value
+        for name, _eq, value in (part.strip(" \t").partition("=") for part in (header or "").split(";"))
+        if name == COOKIE_NAME
+    ]
+    if len(values) != 1:
+        return None
+    device_id, _dot, token = values[0].partition(".")
+    if not (_DEVICE_ID.fullmatch(device_id) and _TOKEN.fullmatch(token)):
+        return None
+    return device_id, token
+
+
+def _token_sha256(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def csrf_for(token: str) -> str:
+    """The hidden `csrf` field of every form a device is served: made of its
+    own token, so the service keeps nothing for it."""
+    return hmac.new(token.encode(), b"collins-web-csrf", hashlib.sha256).hexdigest()[:32]
+
+
+def csrf_matches(token: str, field: str | None) -> bool:
+    """Whether a posted *field* is the token's, in constant time and for any
+    text at all (`compare_digest` raises on a string that is not ASCII)."""
+    return hmac.compare_digest(csrf_for(token).encode(), (field or "").encode("utf-8", "replace"))
+
+
+class TooManyDevices(Exception):
+    """`DEVICES_MAX` are paired: one has to be revoked first."""
+
+
+class DeviceBook:
+    """The paired devices, over the state's accessors: *read* returns the
+    `web_devices` table, *write* puts one row in it or, with None, takes it
+    out (`AppState.web_devices` and `AppState.set_web_device`). A token is
+    returned once, by `pair`, and only its SHA-256 is ever stored."""
+
+    def __init__(
+        self,
+        read: Callable[[], Mapping[str, dict]],
+        write: Callable[[str, dict | None], None],
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._read = read
+        self._write = write
+        self._clock = clock
+
+    def pair(self, name: str, source: str) -> tuple[str, str]:
+        """A new device: `(its id, its token)`. *source* is the address it
+        paired from, kept for the user to recognise it by. Raises
+        `TooManyDevices` with nothing written."""
+        devices = self._read()
+        if len(devices) >= DEVICES_MAX:
+            raise TooManyDevices(f"{DEVICES_MAX} devices are paired")
+        device_id = secrets.token_hex(8)
+        while device_id in devices:
+            device_id = secrets.token_hex(8)
+        token = secrets.token_urlsafe(32)
+        now = self._clock()
+        self._write(
+            device_id,
+            {
+                "name": clean_name(name),
+                "token_sha256": _token_sha256(token),
+                "created": now,
+                "last_seen": now,
+                "source": source,
+            },
+        )
+        return device_id, token
+
+    def check(self, cookie: str | None) -> str | None:
+        """The device a request's `Cookie` header authenticates, or None."""
+        parsed = parse_cookie(cookie)
+        if parsed is None:
+            return None
+        device_id, token = parsed
+        row = self._read().get(device_id)
+        if row is None:
+            return None
+        good = hmac.compare_digest(_token_sha256(token).encode(), str(row.get("token_sha256")).encode())
+        return device_id if good else None
+
+    def touch(self, device_id: str) -> None:
+        """The device was just seen. Written at most once in `TOUCH_S`, or a
+        page load would be a write of state.json; at once when the stamp on
+        file is in the future (the clock was set back)."""
+        row = self._read().get(device_id)
+        if row is None:
+            return
+        now = self._clock()
+        if not 0 <= now - row["last_seen"] < TOUCH_S:
+            self._write(device_id, {**row, "last_seen": now})
+
+    def revoke(self, device_id: str) -> bool:
+        """Forget a device; False when there is no such one."""
+        if device_id not in self._read():
+            return False
+        self._write(device_id, None)
+        return True
+
+
+# -- pairing codes ---------------------------------------------------------------
+
+CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford's base32
+CODE_LENGTH = 8
+CODE_LIFE_S = 600
+CODES_MAX = 3  # live at once
+FAILURES_MAX = 10  # in any FAILURE_WINDOW_S, from every source together
+FAILURE_WINDOW_S = 600
+LOCK_S = 600
+
+# What people type for what they read: lower case is folded first.
+_FOLD = str.maketrans({"I": "1", "L": "1", "O": "0", "-": None})
+
+
+def _elapsed() -> float:
+    """Seconds that no clock change moves and a suspend does count in, so
+    that ten minutes are ten minutes."""
+    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+
+
+def fold_code(text: str) -> str:
+    """A code as typed, brought to the alphabet's spelling: no dashes or
+    spaces, upper case, I and L as 1, O as 0."""
+    return "".join(text.split()).upper().translate(_FOLD)
+
+
+class PairingCodes:
+    """The live pairing codes, in memory only.
+
+    A code is good for `CODE_LIFE_S`, once; a fourth drops the oldest.
+    `FAILURES_MAX` wrong codes within `FAILURE_WINDOW_S` void every live one
+    and refuse all pairing for `LOCK_S`, *on_locked* being called once with
+    the source of the last. An attempt made while it is locked is refused
+    unread and counts for nothing, so a lock always ends. A code can be
+    minted meanwhile; it cannot be used before the lock is over."""
+
+    def __init__(
+        self,
+        on_locked: Callable[[str], None] | None = None,
+        clock: Callable[[], float] = _elapsed,
+    ) -> None:
+        self._on_locked = on_locked
+        self._clock = clock
+        self._codes: OrderedDict[str, float] = OrderedDict()  # code -> when it dies, oldest first
+        self._failures: deque[float] = deque()
+        self._locked_until: float | None = None
+
+    def mint(self) -> str:
+        """A new code, as it is shown: `XXXX-XXXX`."""
+        self._expire()
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+        self._codes.pop(code, None)
+        self._codes[code] = self._clock() + CODE_LIFE_S
+        while len(self._codes) > CODES_MAX:
+            self._codes.popitem(last=False)
+        return f"{code[:4]}-{code[4:]}"
+
+    def locked(self) -> bool:
+        """Whether pairing is paused after too many wrong codes."""
+        if self._locked_until is not None and self._clock() >= self._locked_until:
+            self._locked_until = None
+        return self._locked_until is not None
+
+    def redeem(self, text: str, source: str) -> bool:
+        """Use the code typed as *text*, from *source*. True exactly once per
+        code; False for a wrong, expired or used one, and for any while
+        `locked`."""
+        if self.locked():
+            return False
+        self._expire()
+        typed = fold_code(text).encode("utf-8", "replace")
+        match = None
+        for code in self._codes:  # every one, whatever the first said
+            if hmac.compare_digest(code.encode(), typed):
+                match = code
+        if match is not None:
+            del self._codes[match]
+            return True
+        self._fail(source)
+        return False
+
+    def _expire(self) -> None:
+        now = self._clock()
+        for code in [code for code, dies in self._codes.items() if now >= dies]:
+            del self._codes[code]
+
+    def _fail(self, source: str) -> None:
+        now = self._clock()
+        self._failures.append(now)
+        while now - self._failures[0] >= FAILURE_WINDOW_S:
+            self._failures.popleft()
+        if len(self._failures) < FAILURES_MAX:
+            return
+        self._failures.clear()
+        self._codes.clear()
+        self._locked_until = now + LOCK_S
+        if self._on_locked is not None:
+            self._on_locked(source)
+
+
+# -- the request rate ------------------------------------------------------------
+
+REQUESTS_PER_S = 20
+BUCKETS_MAX = 256
+
+
+class TokenBucket:
+    """*rate* requests a second, and as many at once after a quiet second."""
+
+    def __init__(self, rate: float = REQUESTS_PER_S, clock: Callable[[], float] = time.monotonic) -> None:
+        self._rate = rate
+        self._clock = clock
+        self._left = float(rate)
+        self._at = clock()
+
+    def take(self) -> bool:
+        """Whether one more request may be answered now."""
+        now = self._clock()
+        self._left = min(float(self._rate), self._left + max(0.0, now - self._at) * self._rate)
+        self._at = now
+        if self._left < 1:
+            return False
+        self._left -= 1
+        return True
+
+
+class SourceBuckets:
+    """A `TokenBucket` per source address, for the `BUCKETS_MAX` seen last."""
+
+    def __init__(self, rate: float = REQUESTS_PER_S, clock: Callable[[], float] = time.monotonic) -> None:
+        self._rate = rate
+        self._clock = clock
+        self._buckets: OrderedDict[object, TokenBucket] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._buckets)
+
+    def take(self, addr: object) -> bool:
+        """Whether one more request from *addr* may be answered now."""
+        address = parse_address(addr)
+        key = _unmapped(address) if address is not None else None
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            bucket = self._buckets[key] = TokenBucket(self._rate, self._clock)
+            while len(self._buckets) > BUCKETS_MAX:
+                self._buckets.popitem(last=False)
+        self._buckets.move_to_end(key)
+        return bucket.take()

@@ -715,6 +715,8 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |
+| The devices paired with the web interface (`web_devices`: device id → name, SHA-256 of its token, when and from where it paired, last seen; `webauth.DeviceBook`) | `state.json` (the service's alone and never a client's: the one record that is **not** in `state.SHARED_KEYS`, so no snapshot, event or `state.get` carries it; `AppState.web_devices` / `set_web_device`) |
+| The web interface's certificate, its key and what it was made for (`cert.pem`, `cert.key` 0600, `cert.json`; `webcert.py`) | `~/.local/share/collins/<app id>/web/` (0700) |
 | The keeper's socket, the pid file it writes beside it and the `flock` it holds for its life (a second keeper for the path exits 0 on it) | `<runtime dir>/collins/<app id>/keeper.sock`, `keeper.pid` and `keeper.lock` |
 | The keeper's systemd user unit (never enabled by a package; started on demand by the service, which spawns `collins-keeper` itself where there is none) | `data/collins-keeper.service`, installed beside the service's by `collins --install-desktop` or `collins-service --install-server-units` (the packages: PR-3.7) |
 | The tree copies `fs.paste` has in flight (destination directory and temporary name each), written around every top temporary directory and read at the next start to remove exactly those trees | `state.json` (`inflight_copies`, the service's alone) |
@@ -737,7 +739,9 @@ e2e checks: `COLLINS_APP_ID`, `COLLINS_PROJECTS_DIR`, `COLLINS_CLAUDE_CONFIG`,
 `COLLINS_PR_STATUS_CACHE`, `COLLINS_SANDBOX_ROOT`, `COLLINS_BWRAP` (a fake
 bubblewrap, like the fake `claude`), `COLLINS_BINDFS` and
 `COLLINS_FUSERMOUNT` (the two tools a live grant is mounted with; a path
-that doesn't exist says "not installed"), `COLLINS_PTY_STATE_DIR` (where
+that doesn't exist says "not installed"), `COLLINS_WEB_DIR` (the web interface's
+certificate) and `COLLINS_OPENSSL` (a fake `openssl`; a path that doesn't
+exist says "not installed"), `COLLINS_PTY_STATE_DIR` (where
 the service saves pty models), `COLLINS_UPLOADS_DIR` (the uploads; the one override that lets an instance on a staged `COLLINS_PROJECTS_DIR` run the orphan sweep; the headless wrapper sets a scratch one for its whole run when the caller set none, and the e2e runner gives every check a scratch one of its own inside whatever the environment names, since two checks count their pending uploads), `COLLINS_DEBUG_API=1` (the service serves the
 `debug.*` probe and applies `scripts/e2e_stubs.py`; never set it outside a
 check), plus `XDG_CONFIG_HOME` / `XDG_STATE_HOME` /
