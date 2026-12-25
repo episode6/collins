@@ -58,24 +58,30 @@ def bridge_session_id(jsonl_path: Path) -> str | None:
     that never was carries none, which is the common case and means there is
     nothing to sync. The last record wins, matching how the CLI re-registers.
     """
-    found: str | None = None
     try:
         with open(jsonl_path, encoding="utf-8", errors="replace") as handle:
-            for line in handle:
-                if '"bridge-session"' not in line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(record, dict) or record.get("type") != "bridge-session":
-                    continue
-                candidate = record.get("bridgeSessionId")
-                if isinstance(candidate, str) and _BRIDGE_ID.match(candidate):
-                    found = candidate
+            return last_bridge_id(handle)
     except OSError as err:
         log.debug("remotearchive: cannot read %s: %s", jsonl_path, err)
         return None
+
+
+def last_bridge_id(lines: Iterable[str]) -> str | None:
+    """The id in the last ``bridge-session`` record among a transcript's
+    *lines*, or None (``remotelink`` reads a part of the file with it)."""
+    found: str | None = None
+    for line in lines:
+        if '"bridge-session"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("type") != "bridge-session":
+            continue
+        candidate = record.get("bridgeSessionId")
+        if isinstance(candidate, str) and _BRIDGE_ID.match(candidate):
+            found = candidate
     return found
 
 
