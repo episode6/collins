@@ -213,7 +213,9 @@ stops one**: only the `agent.stop` job does (`service/bgagents.py`), which a
 window starts for one session after a person answered its dialog, whatever the
 settings say (`agent.check` first; `MainWindow._stop_agents` is the only
 caller). The service reads the list again right before it, never stops one that
-shares its worktree or that it cannot tell about, and refuses the trash of a
+shares its worktree or that it cannot tell about, starts nothing in that
+worktree until the stop is over (`BackgroundAgents.held`; every pty is forked
+through `ServiceCore._spawn_pty`, which asks), and refuses the trash of a
 session whose agent runs. The CLI's own commands go through `providers.run_cli`.
 
 **The wire.** `api/protocol.py` (stdlib-only) is the message table (types,
@@ -977,7 +979,7 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
 
 ```bash
 python3 -m pytest tests/ -q                 # unit suite (GTK-free, ~seconds)
-ruff check collins/ tests/                  # CI pins ruff 0.16.4; rules E F W I UP B
+ruff check collins/ tests/ conformance/ scripts/run_conformance.py scripts/check_conformance_data.py  # CI pins ruff 0.16.4; rules E F W I UP B
 bash .agents/capture-screenshots/scripts/with-headless-display.sh \
     python3 scripts/run_e2e.py [--only NAME] [--shard N/5] # e2e checks behind a headless compositor
 python3 scripts/verify_versions.py          # every version copy agrees

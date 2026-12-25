@@ -281,7 +281,8 @@ not then, by number and target; `paths=True` for code that opens only paths,
 which leaves out what a thread opens beside it. A `KeeperClient` a test makes
 through `KeeperProcess.client()` is closed by `KeeperProcess.close()`.
 
-Also: `ruff check collins/ tests/` (CI pins `ruff==0.16.4`, rules
+Also: `ruff check collins/ tests/ conformance/ scripts/run_conformance.py
+scripts/check_conformance_data.py`, CI's own line (it pins `ruff==0.16.4`, rules
 `E F W I UP B`, `E402` ignored for `gi.require_version` ordering; UP035 means
 `Callable` comes from `collections.abc`).
 

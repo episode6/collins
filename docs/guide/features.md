@@ -1740,13 +1740,22 @@ flipped the switch is refused if it calls it anyway.
     whether anything there is uncommitted. Only once the agent has stopped is
     the session archived, trashed or deleted.
     - While another session works in that worktree, the agent is not stopped
-      and nothing is archived.
+      and nothing is archived. Another background agent the CLI still lists
+      there counts, even a finished one: remove it in the CLI's agent view, or
+      take *Archive Only*.
+    - Unsaved files, and a command in a terminal panel, are asked about before
+      the agent is stopped, by whichever window has the session's tab. *Cancel*
+      in any of them stops nothing.
+    - Collins starts nothing in the worktree while the agent is being stopped. A
+      `claude` you type there in another terminal is not held off.
     - Where Collins can't stop it, or can't tell whether it stopped, it says
       so and offers *Archive Only*, which leaves the agent running. A trash or
       a delete is never done under a running agent.
     - Archiving several asks once for all of them, and names the ones that
       stayed in the list. A project is archived only when every agent in it
-      was stopped.
+      was stopped, and otherwise you are told which were and which weren't.
+    - Background agents started outside Collins in a project's directory, which
+      Collins has no session for, are left running when the project is archived.
   - What it can't stop yet: a **fork** whose ID Collins doesn't know, and a
     session after **`/clear`**, when you archive the new row they write to;
     stop those from their tab, or with the stop button of the row that shows

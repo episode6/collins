@@ -420,7 +420,8 @@ for whoever asks; `scripts/check_archive_stops.py`):
   `note_archived_running` says once per install what an older version left
   running (the ptys, then the background agents once their list has been read;
   a half it could not see is not marked as looked at, and an unread keeper
-  hides both), and `win.stop-archived-running` ends it when asked, by
+  hides both; a list that is late is told of by the poller, `on_first_read`,
+  and nothing polls for it), and `win.stop-archived-running` ends it when asked, by
   `_stop_session` and never by a `store.archive`: that would write a flag of
   its own on a session only its project hides.
 - One session is always the single road (`_archive_session`), picked in select
@@ -435,7 +436,7 @@ Them* of a session whose `background` is set go through two jobs of
 `service/bgagents.py`, and no `store.*` request, setting or timer starts them:
 
 - `agent.check {session}` reads `claude agents --json` afresh and answers `{job,
-  cwd, worktree, dirty, shared, can_stop[, error]}`. `job` null beside a true
+  cwd, worktree, dirty, shared, finished, can_stop[, error]}`. `job` null beside a true
   `can_stop` is "no agent runs it" (`background` is chain-wide, the check goes by
   `own_chain`): the gesture goes on as for any session.
 - `agent.stop {session}` reads and judges everything again, refuses a shared
@@ -449,12 +450,26 @@ Them* of a session whose `background` is set go through two jobs of
   in is dirty and cannot be stopped. *Shared* counts every other listed job, a
   finished one too (the CLI keeps it to be opened again there), a foreground
   session of another terminal, and any pty of the service's in that directory.
+  `finished` is a finished job as the only one: a sentence of its own, and
+  *Archive Only* for an archive.
+- **The worktree is held from the last look to the end of the stop**
+  (`_held`): taken in that look's own landing on the main loop, so that no spawn
+  falls between, and released in `agent_stop`'s `finally`. A look the job's
+  thread gave up on takes none, or nobody would release it. While it is held
+  `ServiceCore.stop_holds` refuses every spawn in the worktree (`_spawn_pty`,
+  the one place that forks a pty), a resume whose transcript goes back into it,
+  and the resume a restart types. A `claude` in a terminal outside Collins
+  cannot be held off, nor the CLI's own choice of a worktree for `-w`.
 - In the window: `_check_agents` (all of a gesture's, before anything is asked),
-  the dialog, the tabs' unsaved files, then `_stop_agents`, one after another,
+  the dialog, what the tabs would lose (`_ask_every_window`: each window asks
+  about its own, and a Cancel in any cancels all of it), then `_stop_agents`,
+  one after another,
   **the stop first and the archive only after it**. `_stop_agent_first` is the
   road of one session, in front of `_set_archived` and behind a trash's own
   confirmation; several have the agents' sentence in the one dialog. A project
-  is all or nothing.
+  is all or nothing: the first failed stop is the last one tried, and its dialog
+  names the agents stopped before it. An agent the CLI lists with no session in
+  Collins is neither stopped nor mentioned.
 - `store.archive` from anyone leaves the agent running, and `store.trash` is
   refused while one runs (`BackgroundAgents.runs_as_agent`).
 
