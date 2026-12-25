@@ -3143,9 +3143,10 @@ class ServiceCore:
         """The forwarder of *pty_id* came (or, None, went): `ready` is
         whether it is there. One that went from a session still running has
         a while to come back (pasta may have died under it), and the session
-        is `starting` meanwhile; so is one whose agent was not seen yet, which
-        is waited for from when it is. A reason is set while the forwarder is
-        there, where nobody sees it, so that each of these is one event."""
+        is `starting` meanwhile; any other reads `off`, one whose agent was
+        not seen yet until it is (`_reach_first_seen`). A reason is set while
+        the forwarder is there, where nobody sees it, so that each of these is
+        one event."""
         if self._reach_pty(pty_id) is None:
             return
         if forwarder is not None:
@@ -3154,11 +3155,11 @@ class ServiceCore:
             self._reach_tell("set_reason", pty_id, reach.REASON_OFF)
             return
         record = self.sessions.get(pty_id)
-        running = bool(self._cli_running.get(pty_id))
-        if self._reach_owed(record) and (running or not record.cli_ever_ran):
+        back = self._reach_owed(record) and bool(self._cli_running.get(pty_id))
+        if back:
             self._reach_tell("set_reason", pty_id, reach.REASON_STARTING)
         self._reach_tell("register_forwarder", pty_id, None)
-        if running:
+        if back:
             self._reach_expected(record)
 
     @staticmethod
@@ -3176,6 +3177,16 @@ class ServiceCore:
             return
         if self._reach_owed(record) and not self.reach.has_forwarder(record.pty_id):
             self._reach_watch.expect(record.pty_id)
+
+    def _reach_first_seen(self, record: hosting.SessionRecord) -> None:
+        """*record*'s agent is seen for the first time since its shell began
+        to start it, or since this service adopted it. Owed a forwarder that is
+        not there, it is `starting` whatever was said before (`off` of a
+        forwarder that came and went already), and a wait that began before
+        begins again (`_reach_expected`, right after)."""
+        if self._reach_owed(record) and not self.reach.has_forwarder(record.pty_id):
+            self._reach_watch.settle(record.pty_id)
+            self._reach_tell("set_reason", record.pty_id, reach.REASON_STARTING)
 
     def _reach_failed(self, pty_id: int) -> None:
         """*pty_id* waited `reach.READY_GRACE_S` for its forwarder."""
@@ -4711,6 +4722,8 @@ class ServiceCore:
         running = bool(running)
         ran_before = self._cli_running.get(pty_id, False)
         if running and record.agent_running():
+            if not record.cli_ever_ran:
+                self._reach_first_seen(record)
             record.cli_ever_ran = True  # a shell alone from here on is the CLI's leaving, not a startup
             self._reach_expected(record)
         elif (running or ran_before) and not record.cli_ever_ran:

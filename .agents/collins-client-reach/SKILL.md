@@ -255,16 +255,18 @@ the pty's shell
   `failed` once.
 - **`starting` is a launch with the launcher in its line and no forwarder yet**,
   a restart's too (`reach_launch_settled`), a forwarder lost while the CLI runs
-  or before it was ever seen (`_reach_forwarder`; `cli_ever_ran`), and an adopted
-  session whose CLI runs (`start_reach`). It ends in `ready`, in `failed` by the watch, in
-  `off` as the CLI leaves, or with the pty. Ask `_reach_owed`, never
+  (`_reach_forwarder`), an adopted session whose CLI runs (`start_reach`), and the
+  first sight of an agent whose forwarder is not there (`_reach_first_seen`): one
+  that came and went before that reads `off` until then. It ends in `ready`, in
+  `failed` by the watch, in `off` as the CLI leaves, or with the pty. Ask `_reach_owed`, never
   `reach_asked`: one attached to an agent of the daemon was asked and reads
   `off`. A reason is set while a forwarder is there to hide it, before one goes
   and after one came, or clients hear a word in between. **It has no clock before
   the CLI is seen**: a line that was never typed (`_held_off`), or whose CLI no
   poll saw, reads `starting` for as long as its shell lives. A clock from the
   launch would call a slow shell `failed` and offer the restart that starts it
-  over.
+  over. `ReadyWatch.expect` changes nothing on a wait that is pending or over: to
+  begin a whole one again, `settle` it first, as the first sight does.
 - **A restarted service** gets the forwarder back within 2 s: it reconnects,
   `_reach_adopted` reads the row. `start_reach` says `starting` of it before any
   client is told, and `failed` 10 s later of one whose forwarder stays away.
