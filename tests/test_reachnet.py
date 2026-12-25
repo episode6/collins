@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -245,6 +246,22 @@ def test_an_entry_whose_pty_is_gone_at_connect_is_dropped(world) -> None:
     memory.open()
     assert state.reach_net == {"there": elsewhere, "runs": on(4)}
     assert client.calls == [(4, "runs", True, None)]
+
+
+def test_an_entry_stands_while_the_service_cannot_list_its_ptys(world) -> None:
+    """Its keeper is there and unread, and the sessions it holds run on."""
+    client, state, store, memory = world
+    kept = {"back": on(1), "over": on(2)}
+    state.reach_net = {**kept, "away": on(3)}
+    store.put_away = {"away"}  # which the list says, whatever the table lacks
+    memory.open(whole=False)
+    assert state.reach_net == kept and client.calls == []
+    assert memory.stored("back", 1) and not memory.stored("back", 4)
+    memory.close()
+    store.table = {1: {"session": "back"}}
+    memory.open()
+    assert state.reach_net == {"back": on(1)}
+    assert client.calls == [(1, "back", True, None)]
 
 
 def test_a_pty_that_ends_takes_its_entry(world) -> None:
@@ -491,17 +508,38 @@ def test_what_the_person_takes_back_is_forgotten_before_it_is_offered(module, na
     assert at["forget_pty"] < at["set_session"]
 
 
-@pytest.mark.parametrize("name", ["_start_service_client", "_on_connected"])
-def test_it_is_opened_on_a_table_a_subscription_has_filled(name) -> None:
-    """Opened on an empty one it would forget every session: the first connect
-    and the reconnect alike."""
+def of_app(name: str) -> ast.FunctionDef:
     path = Path(reachnet.__file__).parent / "app.py"
-    function = next(
+    return next(
         node
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.FunctionDef) and node.name == name
     )
-    at = {
-        ast.unparse(call.func): call.lineno for call in ast.walk(function) if isinstance(call, ast.Call)
-    }
-    assert at["self.store.subscribe"] < at["self.reach_memory.open"]
+
+
+@pytest.mark.parametrize("name", ["_start_service_client", "_on_connected"])
+def test_it_is_opened_on_a_table_a_subscription_has_filled(name) -> None:
+    """Opened on an empty one it would forget every session: the first connect
+    and the reconnect alike. And with this connection's word on the table."""
+    at = {ast.unparse(call): call.lineno for call in ast.walk(of_app(name)) if isinstance(call, ast.Call)}
+    opened = "self.reach_memory.open(whole=self._refresh_service_status())"
+    assert at["self.store.subscribe()"] < at[opened]
+
+
+@pytest.mark.parametrize(
+    ("status", "whole"),
+    [({}, True), ({"keeper_unread": False}, True), ({"keeper_unread": True}, False), (None, False)],
+)
+def test_the_table_is_whole_by_the_services_own_word(status, whole) -> None:
+    """None: it did not answer, so nobody knows. `App` needs a display, so its
+    method is run by itself."""
+
+    class RequestRefused(Exception):
+        pass
+
+    names = ("sandboxstatus", "remotecli", "reachstatus", "apilink", "protocol")
+    space = {name: Mock() for name in names} | {"RequestRefused": RequestRefused}
+    exec(ast.unparse(of_app("_refresh_service_status")), space)
+    app = Mock()
+    app._service_link.call.side_effect = [RequestRefused() if status is None else status]
+    assert space["_refresh_service_status"](app) is whole

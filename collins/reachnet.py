@@ -22,7 +22,8 @@ filed or forgotten for it. An entry is
   lent one started, whose record nobody ticked): `follow`;
 - **removed** by the person's own act, in the same call (`forget_pty`): a link
   that goes, or a quit, right after an untick must not find the entry there. By
-  the pty's end (`over`), and by a connect that finds the pty gone (`open`).
+  the pty's end (`over`), and by a connect that finds the pty gone (`open`),
+  unless the service could not say which ptys there are.
   And when the session is archived, trashed or deleted (`forget_session`), for
   an archive can leave a run going, and its Undo brings the session back;
 - **read** when a tab attaches (`stored`), and after every connect for the
@@ -75,16 +76,19 @@ class NetMemory:
 
     # -- the connection -----------------------------------------------------------
 
-    def open(self) -> None:
+    def open(self, whole: bool = True) -> None:
         """The mirrors hold this connection's snapshot. What ended or was put
         away while this device was not looking is remembered no more, and the
-        rest is offered again."""
+        rest is offered again. *whole* is whether the table names every pty
+        there is: a service that cannot read its keeper lists none of the
+        keeper's, which run on, so what names a missing one stands then (and is
+        lent nothing) until the next open."""
         self._open = True
         ptys = list(self._store.agent_ptys())
         for session, entry in list(self._state.reach_net.items()):
             if not self._made_here(entry):
                 continue
-            if entry.get("pty") not in ptys:
+            if whole and entry.get("pty") not in ptys:
                 self._state.set_reach_net(session, False)
                 continue
             # A session of an archived project is not in the mirror while the

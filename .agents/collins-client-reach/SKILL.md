@@ -512,7 +512,10 @@ The footer's **Client access** chip decides nothing.
   whatever ended the run (a stop, a tab's close, an archive or a trash, another
   client's too) needs no hook of its own: a device that hears the pty's exit
   drops the entry (`over`), and one that was away drops it at `open`, which goes
-  by the table of agent ptys the snapshot has just filled. `over` is for a pty
+  by the table of agent ptys the snapshot has just filled. Not where that table
+  is not `whole`: a service that cannot read its keeper (`service.status`'s
+  `keeper_unread`), or did not answer, leaves out ptys that run on, and an entry
+  that names one stands, lent nothing, until the next open. `over` is for a pty
   that is gone or being killed, **never for a CLI that left its shell** (a
   `pty-exited` with `table` and no status): a restart in the same pty
   (`reach.restart`, *Restart to apply*) is the same run, takes the row out of the

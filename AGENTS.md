@@ -602,8 +602,8 @@ reader and writer of `reach_net`: it files a session that is lent the network
 once its id is known, an inherited grant like a ticked one; forgets it in the
 person's own call (the untick, *Stop Client Access*) before anything else, at
 the pty's end (`over`), at an archive and at a trash; and after every
-subscription drops what names a pty that is gone and lends the rest again
-(`follow`). **An entry is good for the agent pty it names and for no other**,
+subscription drops what names a pty that is gone (unless the service could not
+read its keeper, and so not say) and lends the rest again (`follow`). **An entry is good for the agent pty it names and for no other**,
 with a tab (`stored(session, pty)`) as with none, so a session that ended and
 was started again has Network off until it is ticked; a restart in the same pty
 (`reach.restart`, *Restart to apply*) is no end and keeps it. An entry
