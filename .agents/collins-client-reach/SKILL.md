@@ -253,10 +253,17 @@ the pty's shell
   as the launch; the start-up sweep spares the adopted sessions'.
 - **The forwarder serves only what the redirect sent it.** A connection whose
   original destination is its own listener came another way (the namespace's
-  loopback, pasta's from the machine's) and is closed unread; one outside its
+  loopback, pasta's from the machine's) and is reset unread; one outside its
   list too, on its own copy and not on what nft holds. While the control
   connection is down the list is empty and everything goes out natively. It
-  holds at most `CONNECTIONS_MAX` and tries again every `RETRY_S`.
+  holds at most `CONNECTIONS_MAX` and tries again every `RETRY_S`. What it will
+  not serve it resets, never closes: an ordinary close is an empty answer that
+  reads as whole.
+- **The `reach` event is ahead of the rule**: it is sent as the routes are
+  written to the forwarder, which then runs nft. For some tens of milliseconds a
+  connection to an address just offered goes out natively, and one to an address
+  just taken back is reset; it is never asked of the client, since `open_tcp`
+  goes by the offer.
 - **A cut is a reset** (`Forwarder._sync`): the service's end closed whole while
   the program's own direction is still open is an offer taken back or a window
   gone, never the device's end, and what is held for the program goes with it. A
