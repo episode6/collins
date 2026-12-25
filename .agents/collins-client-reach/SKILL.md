@@ -65,6 +65,12 @@ each way as counts).
 `ReachRelay.open_exec` never asks `ready`: commands need no namespace, no
 `passt`, no probe.
 
+**A window and a service of different versions** need nothing of their own. An
+older window offers nothing and opens no reach channel, so nothing is lent; on
+an older service there is no `reach` in the hello and no chip. Both ends go by
+the caps and by `service.status`'s `reach`, never by a version, and a word that
+is missing leaves the Network box insensitive.
+
 ## The relay (`service/reach.py`)
 
 GTK-free, no Gio, no GLib: every effect is injected, so
@@ -287,6 +293,39 @@ the pty's shell
   service on a thread; who asks before it has landed waits until 2 s after its
   start. `pasta --help` says which options this pasta knows, since it ends at an
   unknown one.
+
+What was measured (26.04's passt, and 24.04's where it says so), so that nobody
+has to again:
+
+- **pasta starts programs of `/bin` and `/usr/bin` alone** under Ubuntu's
+  AppArmor profile, following links (`sleep` is not in them on 26.04), and
+  scrubs their environment. Hence the holder through `/bin/sh -c 'exec "$0"
+  "$@"'`. Under the same profile it can signal nobody: a `PR_SET_PDEATHSIG`
+  never arrives when it dies.
+- **`nsenter` without `--preserve-credentials` fails** ("setgroups failed"), and
+  joined with it the caller is uid 0 there: `unshare -U --map-user` is what makes
+  the session its user again.
+- **The options** (`PASTA_FLAGS`). Without `--no-map-gw` the gateway's address is
+  the service's machine, and the real router is out of reach. Without
+  `--host-lo-to-ns-lo` a server the session binds to its `127.0.0.1` can't be
+  reached from the machine's, which its own adb server has to be; 24.04's pasta
+  lacks the option and does it anyway. The ports stay at pasta's `auto`: what
+  the session binds is bound on the machine too, so two sessions still can't
+  hold one port.
+- **Ubuntu 24.04 with its own `passt` says no** ("clone: Operation not
+  permitted"): the package has a profile for `passt` and none for `pasta`, and
+  the system restricts user namespaces. The packages recommend it there all the
+  same, and ship no profile of their own. A container needs its seccomp filter
+  and AppArmor profile off and `/dev/net/tun`: CI's has none of it.
+- **nft**: a rule ends at a newline or a `;`, never at the chain's brace alone; a
+  set element that overlaps another fails the whole `nft -f -`, which is why the
+  routes are collapsed first; `flush set` with `add element` in one run is fine.
+- **Inside**, no setuid program works (`sudo`, `fusermount3`, so no `sshfs`),
+  files readable through a supplementary group still are, and `bwrap` with its
+  live grants works as outside.
+- **An `adb` server already running on the machine is used by the session's
+  `adb`**, and it dials from outside the namespace: nothing is routed.
+- A ready launch costs about 46 ms and 47 MB resident (13 MB proportional).
 
 ## The window's end (`reachclient.py`)
 
@@ -607,7 +646,8 @@ The footer's **Client access** chip decides nothing.
   on; for the other answer hand the service a `COLLINS_E2E_STUBS` module.
 - **Nothing in CI makes a namespace** (O1: no job for it). Run
   `check_reach_launch.py` and `check_reach_probe.py` on a machine with `passt`
-  after any change to the launcher, the forwarder or the join. A check that
+  after any change to the launcher, the forwarder or the join, and the kit's
+  group, whose connection checks skip in CI with the same words. A check that
   needs one verdict or the other sets `COLLINS_PASTA` to a path that does not
   exist, or the stub `reach_probe`. A session reads `ready` with no namespace
   through `debug_reach_forwarder`, which does not outlive the service. Taking it

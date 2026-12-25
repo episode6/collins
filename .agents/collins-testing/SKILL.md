@@ -919,8 +919,9 @@ finished per turn, the bind, switch, die, close), `level 2`, `families`,
 `client reach`.
 
 **The `client reach` group** (`kit/checks/reach.py`) holds rules 1 to 11 of
-the sessions page's *Client reach* as far as a server without a namespace
-goes, with two clients on one fake session. `kit/reach.py`'s `ReachEnd` is a client's
+the sessions page's *Client reach* with two clients: the offers and the commands
+on a fake session launched plainly, the connections on another launched able to
+route. `kit/reach.py`'s `ReachEnd` is a client's
 end: it offers, reads the opens, answers with bytes and a status of the
 check's choosing, notes every frame that breaks a rule, and runs nothing.
 What asks is `collins-client`, run inside the session by the fake (its probe
@@ -940,10 +941,19 @@ client's connections against each other or against another client's, so
 `ReachEnd.offer` waits for a request sent behind it on the primary. The
 `reach` event's counts move at most every 500 ms (rule 10): wait for the event
 that says a thing, never for the next one.
-A restart goes through both ways where `service.status`'s `reach` is
-"available" (`check_restart`; else only `ready: false`), so a dev box with
-`passt` holds `ready: true` and CI holds that a spawn which asks for it is
-launched plainly. Not held: `tcp` streams, an event's `parent` (the page gives no way to ask for a
+**The connections** need `service.status`'s `reach` to be "available": a dev box
+with `passt` holds them, and CI skips each with the service's words
+(`need_routing`), as `COLLINS_PASTA=/nowhere python3 scripts/run_conformance.py`
+does here. So a change to the launch, the forwarder or the relay's `tcp` half
+wants a run by hand. The probe's `N` connects from its own process
+(`fake_claude.Dialled`, `probe.Connection`), to the documentation networks of
+RFC 5737 alone; `Reach.connect` waits for its `reach.open` and makes another when
+one went out natively, an event being no word that the forwarder has the routes
+yet. A connection no check made fails `check_faults`. A restart is two checks,
+`ready: true` (skipped likewise) and `ready: false`, each of which has a program
+connect afterwards; and CI holds that a spawn which asks for `ready: true` is
+launched plainly. Not held: what a program sees of a refused or a cut connection
+(the page leaves it open: a note), an event's `parent` (the page gives no way to ask for a
 session that another one starts; `check_reach_exec.py` has it), and rule 12, which binds the client.
 
 **The data** (`conformance/data/`) and its gates: `queries.json` is the
