@@ -170,8 +170,9 @@ def test_a_ticked_box_can_always_be_unticked(word, networks, event) -> None:
 @pytest.mark.parametrize("on", [False, True])
 def test_the_network_box_of_a_session_to_come(word, networks, movable, on) -> None:
     """A tick there grants nothing yet, so there is none to take back."""
-    look = reachstatus.network_box(word, networks, None, upcoming=True, on=on)
-    assert (look.sensitive, look.restart) == (movable, False)
+    for event in (None, YES):  # the machine's word stands whatever else was heard
+        look = reachstatus.network_box(word, networks, event, upcoming=True, on=on)
+        assert (look.sensitive, look.restart) == (movable, False)
 
 
 @pytest.mark.parametrize(

@@ -605,6 +605,8 @@ def test_a_lent_networks_entry_keeps_what_else_it_says(app_state):
     assert app_state.AppState().reach_net == {"child": {**kept, "pty": 7}}
     state.set_reach_net("child", True, 9)  # lent on another since
     assert app_state.AppState().reach_net == {"child": {**kept, "pty": 9}}
+    state.set_reach_net("child", True)  # on none that is known
+    assert app_state.AppState().reach_net == {"child": kept}
 
 
 # -- what ui-state.json may hold ------------------------------------------
