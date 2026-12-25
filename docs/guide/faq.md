@@ -33,7 +33,7 @@ and *Delete permanently* actions, both behind a confirmation. See
 
 ## Does anything leave my machine?
 
-Nothing about your sessions does. Collins' own service (`collins-service`) listens on a Unix socket on your machine and nowhere else. When you [connect to a service on another machine](/guide/remote), the window reaches that socket through an ssh forward you started, and nothing listens on the network on either end.
+Nothing about your sessions does. Collins' own service (`collins-service`) listens on a Unix socket on your machine and nowhere else, unless you switch on the [web interface](/guide/features#web-interface), which is off by default and answers only the private addresses you list. When you [connect to a service on another machine](/guide/remote), the window reaches that socket through an ssh forward you started, and nothing listens on the network on either end.
 Everything goes through the `claude` CLI and the login you already have: resuming sessions runs `claude` in a
 terminal; auto-titling and icon generation run headless `claude -p` jobs
 with none of your skills, MCP servers, or the CLI's tools loaded

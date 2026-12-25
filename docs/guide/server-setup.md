@@ -71,7 +71,9 @@ git clone https://github.com/episode6/collins && cd collins
 :::
 
 For sandboxed sessions also install `bubblewrap`, and `bindfs` with `fuse3`
-for directories allowed while a session runs (the packages recommend them).
+for directories allowed while a session runs, and for the
+[web interface](./features#web-interface) `openssl` (the packages recommend
+all four).
 Install `git` and the [GitHub CLI](https://cli.github.com/) too: every git
 and PR action Collins takes runs on the box.
 

@@ -295,6 +295,7 @@ systemd, or no unit, the service spawns `collins-keeper` itself, detached.
 | The session tools' socket | `mcp.sock` beside `api.sock` when `$XDG_RUNTIME_DIR` is set; under the temp directory (`/tmp/collins/<app id>/`) otherwise |
 | The client reach socket | `sock/reach.sock` beside `mcp.sock` (0600, its directory 0700), where a program of a session asks for a command on a client; needs Linux 6.5 or later on the service's machine |
 | `collins-client`, as a session's shells find it | `reach-bin/` under `~/.local/share/collins/<app id>/`, first on their `PATH`, rewritten at every start |
+| The [web interface](./features#web-interface)'s certificate and key | `web/` under `~/.local/share/collins/<app id>/` (0700), made the first time it is switched on |
 | Service state | `~/.config/collins/state.json` |
 | This device's state, `open_tabs` | `~/.config/collins/ui-state.json` |
 
@@ -322,6 +323,7 @@ shell:        /bin/bash (login profile and interactive rc read)
 claude:       /home/you/.local/bin/claude
 ssh agent:    /run/user/1000/gcr/ssh (from systemd; a sandbox gets it with Share SSH agent on)
 bwrap:        /usr/bin/bwrap
+web:          off
 units:        /home/you/.local/share/systemd/user/collins-service.service
 ```
 
@@ -334,6 +336,11 @@ answered, one of *no answer within 5 s*, *`shell` could not be run* (with
 the reason: the shell is not installed) and *no PATH read from either
 round*. In those three the service runs on its own environment. It never
 makes `--check` exit 1.
+
+`web:` is the [web interface](./features#web-interface), as the running
+service sees it: *off*, *listening on https://…*, or what keeps it from
+listening or from letting anybody in; *the service is not running* when there
+is none to ask. It never makes `--check` exit 1.
 
 `units:` names the file the user manager would load
 `collins-service.service` from (your own under `~/.config/systemd/user/`
@@ -462,5 +469,6 @@ it did not send and a redraw it was sent unasked.
 dependency of every package. The service imports no GTK: it runs on a box
 with no display, and its package, `collins-service`, depends on PyGObject,
 GLib and libsoup 3 alone (recommending `bubblewrap`, `bindfs` and `fuse3`
-for sandboxed sessions). Install it without the window on a headless box
+for sandboxed sessions, and `openssl` for the
+[web interface](./features#web-interface)'s certificate). Install it without the window on a headless box
 ([A service on another machine](./remote#install-the-service)).
