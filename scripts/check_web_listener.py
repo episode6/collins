@@ -436,6 +436,7 @@ def main() -> int:
     service = Service()
     status = service.status()
     check("off, until somebody switches it on", not status["enabled"] and not status["listening"], status)
+    check("with nothing made for it", not os.path.exists(f"{E2E}/web"))
     # Once on and off, so that what a first listener makes for good is made.
     port = serve(service)
     Phone(port).get("/cert")

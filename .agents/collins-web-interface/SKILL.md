@@ -101,7 +101,14 @@ a `/32` or `/128` (or the bare address) admits one. A probe that raises counts a
 `status()` says `nonlocal-bind`. A container on a bridge is another host.
 
 `sandboxplan.protected_paths` names the web directory, so that no grant can hand
-the key to a box.
+the key to a box, and no box is built that would see it. The directory is
+therefore under the user's data directory for **every** app id (`webcert.web_dir`),
+never beside the MCP config: a throwaway id's config is in the runtime directory
+and, with none, in `/tmp`, which every box is given, and each sandboxed launch
+would be refused. CI has no runtime directory; to see what it sees, unset
+`XDG_RUNTIME_DIR` (with `WAYLAND_DISPLAY` made absolute) for a check. Nothing is
+made there until the interface is switched on, so a throwaway id leaves nothing
+behind; a test that does switch it on sets `COLLINS_WEB_DIR`.
 
 ## Rules that hold for every later PR
 
