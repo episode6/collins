@@ -238,10 +238,8 @@ def test_sd_notify_without_a_socket_is_false(monkeypatch):
 
 
 @pytest.fixture
-def runtime(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-    (tmp_path / "run").mkdir()
-    return tmp_path / "run"
+def runtime(short_runtime):
+    return short_runtime
 
 
 def _live_socket(path: str):
