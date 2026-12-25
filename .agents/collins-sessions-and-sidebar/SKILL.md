@@ -443,7 +443,13 @@ Them* of a session whose `background` is set go through two jobs of
   worktree, runs `Provider.stop_background_argv` (`claude stop <job id>`, the id
   off that reading, held to `_JOB_ID`; never `kill`, `rm` or `respawn`), then
   reads the list up to three times: done means the job is gone from it or
-  terminal. The CLI's exit status is documented nowhere and is not asked.
+  terminal. The CLI's exit status is documented nowhere and is not asked. A
+  command that ran out of time is judged by the list too, but one still up on it
+  is `unsure` then, as is a list that cannot be read after the stop.
+- **Three endings, three wordings** (`archiverules.not_stopped`): a refusal with
+  a `path` is the worktree somebody works in; `unsure` in the args (`jobclient`
+  puts it there too, for a connection lost with the job under way) never reads as
+  "leave the agent running"; every other refusal and failure is its own words.
 - **What cannot be told is not stopped.** `Provider.read_agents` is None for a
   list that could not be read; `background_agents()`'s `[]` for that would read
   as "no agent", so never use it to decide a stop. A worktree `git status` fails
@@ -456,10 +462,16 @@ Them* of a session whose `background` is set go through two jobs of
   (`_held`): taken in that look's own landing on the main loop, so that no spawn
   falls between, and released in `agent_stop`'s `finally`. A look the job's
   thread gave up on takes none, or nobody would release it. While it is held
-  `ServiceCore.stop_holds` refuses every spawn in the worktree (`_spawn_pty`,
-  the one place that forks a pty), a resume whose transcript goes back into it,
-  and the resume a restart types. A `claude` in a terminal outside Collins
-  cannot be held off, nor the CLI's own choice of a worktree for `-w`.
+  `ServiceCore.held_msgid` refuses every spawn in the worktree (`_spawn_pty`,
+  the one place that forks a pty), a resume whose transcript goes back into it
+  (`held_transcript`: by its last 64 KB and the directory it is filed under,
+  never the whole file, on the main loop),
+  and a `-w` launch anywhere in its repository (`held_repository`: the CLI may
+  hand it that very worktree). **Every place that types a launch into a shell
+  that is up asks too** (`Session._held_off`, right before the line is
+  written): a restart, a worktree put back, a `-w` whose fetch was running when
+  the stop began. Refused, never made to wait. A `claude` in a terminal outside
+  Collins cannot be held off.
 - In the window: `_check_agents` (all of a gesture's, before anything is asked),
   the dialog, what the tabs would lose (`_ask_every_window`: each window asks
   about its own, and a Cancel in any cancels all of it), then `_stop_agents`,
@@ -471,7 +483,8 @@ Them* of a session whose `background` is set go through two jobs of
   names the agents stopped before it. An agent the CLI lists with no session in
   Collins is neither stopped nor mentioned.
 - `store.archive` from anyone leaves the agent running, and `store.trash` is
-  refused while one runs (`BackgroundAgents.runs_as_agent`).
+  refused while one runs as far as the poller's last reading knows
+  (`BackgroundAgents.runs_as_agent`): not before a first one.
 
 **Row menus outlive the rows.** A rebuild (`_rebuild_rows`, an archive
 landing among its causes) destroys every row, and a popover parented on one

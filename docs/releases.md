@@ -80,7 +80,8 @@ downloads of each version, see the
   question names it and says whether it has uncommitted changes. An agent that
   shares its worktree with another session is never stopped, one Collins
   can't stop can be left running with *Archive Only*, and nothing starts in the
-  worktree while its agent is being stopped.
+  worktree while its agent is being stopped, nor a new session in a worktree
+  of the same repository.
 - **Sessions archived while they ran are left running** when you update.
   Collins says so once, in a notification that lists them and offers to stop
   them; *Show archived sessions* finds them later too.

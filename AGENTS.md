@@ -214,8 +214,10 @@ window starts for one session after a person answered its dialog, whatever the
 settings say (`agent.check` first; `MainWindow._stop_agents` is the only
 caller). The service reads the list again right before it, never stops one that
 shares its worktree or that it cannot tell about, starts nothing in that
-worktree until the stop is over (`BackgroundAgents.held`; every pty is forked
-through `ServiceCore._spawn_pty`, which asks), and refuses the trash of a
+worktree, and no `-w` launch in its repository, until the stop is over
+(`ServiceCore.held_msgid`; every pty is forked through `_spawn_pty`, which asks,
+and a launch typed into a shell that is up asks first: `Session._held_off`),
+and refuses the trash of a
 session whose agent runs. The CLI's own commands go through `providers.run_cli`.
 
 **The wire.** `api/protocol.py` (stdlib-only) is the message table (types,

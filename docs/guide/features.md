@@ -1746,10 +1746,12 @@ flipped the switch is refused if it calls it anyway.
     - Unsaved files, and a command in a terminal panel, are asked about before
       the agent is stopped, by whichever window has the session's tab. *Cancel*
       in any of them stops nothing.
-    - Collins starts nothing in the worktree while the agent is being stopped. A
-      `claude` you type there in another terminal is not held off.
+    - While the agent is being stopped Collins starts nothing in its worktree,
+      and no new session with a worktree of its own in that repository, since
+      the CLI may hand it that very one: try again in a moment. A `claude` you
+      type in another terminal is not held off.
     - Where Collins can't stop it, or can't tell whether it stopped, it says
-      so and offers *Archive Only*, which leaves the agent running. A trash or
+      so and offers *Archive Only*, which does nothing about the agent. A trash or
       a delete is never done under a running agent.
     - Archiving several asks once for all of them, and names the ones that
       stayed in the list. A project is archived only when every agent in it
