@@ -7055,7 +7055,7 @@ def test_an_agent_is_not_stopped_while_a_worktree_is_asked_for_in_its_repository
 
 
 @pytest.mark.parametrize(
-    "who", ["another repository's", "without the flag", "its CLI gone", "long ago", "bound"]
+    "who", ["another repository's", "without the flag", "flag dropped", "its CLI gone", "long ago", "bound"]
 )
 def test_a_session_that_enters_no_worktree_there_holds_no_stop(away, agent, entering, monkeypatch, who):
     from collins.service import session as session_mod
@@ -7073,6 +7073,8 @@ def test_a_session_that_enters_no_worktree_there_holds_no_stop(away, agent, ente
             record.cli_ever_ran = True
             os.killpg(os.tcgetpgrp(record.pty().master), signal.SIGKILL)
             assert pump(5, lambda: not record.pty().has_running_command())
+        elif who == "flag dropped":
+            record.session._drop_reserved_worktree()  # refused by the CLI, about to be typed without
         elif who == "long ago":
             monkeypatch.setattr(session_mod, "WORKTREE_ENTER_S", 0.0)
         else:
