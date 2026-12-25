@@ -179,10 +179,15 @@ def make(tmp_path, monkeypatch):
         front.stop()
 
 
-def ask(front, path="/cert", **kw):
+def ask(front, path="/cert", *, known=True, **kw):
     """Send a request through both handlers as libsoup does: the second only
-    when the first gave no status."""
+    when the first gave no status. It comes on a connection that was accepted,
+    unless *known* is False."""
     msg = Message(**kw)
+    peer = web._peer(msg.remote)
+    if known and not any(tracked.peer == peer for tracked in front._connections):
+        conn = Connection(peer[0], peer[1])
+        front._connections.append(web._Tracked(conn, peer, front._clock.now))
     front._on_early(None, msg, path, None)
     msg.early = msg.status
     if not msg.status:
@@ -324,6 +329,21 @@ def test_a_connection_is_closed_past_the_bound_and_not_at_it(make, kw):
     msg.chunk(1)
     assert mine.closed and not other.closed
     msg.chunk(100)  # what was read already may still come
+
+
+@pytest.mark.parametrize(
+    "status, kw", [(500, {"method": "POST", "body": 10}), (500, {}), (403, {"source": "192.168.2.5"})]
+)
+def test_a_request_whose_connection_is_not_known_is_refused(make, caplog, status, kw):
+    """Nothing could be closed past the bound, so it fails closed."""
+    front = make()
+    other = Connection(PHONE, 50002)
+    front._connections.append(web._Tracked(other, web._peer(other.remote), front._clock.now))
+    msg = ask(front, known=False, **kw)
+    assert msg.early == status and msg.accumulates is False
+    assert (msg.body is None) == (status == 403)
+    assert "connection is not known" in caplog.text
+    assert not other.closed
 
 
 # -- the headers of every response --------------------------------------------------------
@@ -603,6 +623,13 @@ def test_no_certificate_is_no_listener_and_the_reason(make):
     front._run.land()
     status = front.status()
     assert not status["listening"] and (status["problem"], status["detail"]) == ("openssl", "not there")
+    # Off and on again looks for it at once, as the problem's sentence says.
+    front._obtain = lambda asked: web.Certificate(webcert.Result(ok=False, problem="cert", detail="now"))
+    for on in (False, True):
+        front.kept["web_enabled"] = on
+        front.apply_settings()
+    front._run.land()
+    assert front.status()["problem"] == "cert"
 
 
 def test_the_worker_never_raises(tmp_path):
@@ -686,6 +713,10 @@ def test_the_pages_keep_to_the_policy(lang):
         ("deutsch", "en"),
         ("*", "en"),
         ("en-US,de", "en"),
+        ("en;q=0, de", "de"),
+        ("fr; q=0.000 ,es", "es"),
+        ("de;Q=0", "en"),
+        ("fr;q=0.01,de", "fr"),
         ("<script>", "en"),
     ],
 )

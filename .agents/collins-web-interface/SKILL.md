@@ -34,7 +34,7 @@ block, raise out of a callback, or leave a descriptor behind.
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
 | `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
 | `webpages.py` | The pages: strings in, HTML out. No Soup, no service object |
-| `webstatus.py` | `web.status` in words, for `--check` and the window |
+| `webstatus.py` | `web.status` in words, for `--check` (no window shows them yet; nor the fingerprint, which is `openssl x509` on `cert.pem`, as the guide has it) |
 
 `ServiceCore.web` is a `WebFront` (None on a core with no state, whose hello then
 lists no `web`). `Service` calls `start_web` after the API socket listens and
@@ -53,7 +53,8 @@ of `web.SETTINGS` changed; a failure there never fails the write.
 - A changed allow list never touches the listener or its connections; another
   address or port closes it and every connection first.
 - A bind that fails (`listen`) is tried again every 60 s, a certificate that
-  fails (`openssl`, `cert`) once a day or on the next settings change.
+  fails (`openssl`, `cert`) once a day or on the next settings change, which
+  the `openssl` sentence tells the user to make.
 - `status()["problem"]` is one of `protocol.WEB_PROBLEMS`. A new one needs its
   sentence in `webstatus.PROBLEMS` (a test holds the two together) and
   `docs/api/`.
@@ -70,7 +71,8 @@ Measured on libsoup 3.6.6 and glib-networking:
 - **An early handler's status does not stop libsoup reading the body**, into
   memory. So `_on_early` calls `_bound_body` for *every* request: only an accepted
   POST's body is kept, everything else is `set_accumulate(False)`, and past
-  `BODY_MAX` (128 KiB) the connection is closed with no answer.
+  `BODY_MAX` (128 KiB) the connection is closed with no answer. A request whose
+  connection is not in `_connections` cannot be bounded, and gets a 500.
 - **`conn.is_closed()` turns true** on the accepted `Gio.SocketConnection` when
   the TLS stream over it ends, however it ends. That is how a place among the 32
   comes free: there is no signal.

@@ -77,10 +77,14 @@ def web_dir(app_id: str) -> Path:
     whatever the id. Never beside the MCP config of a throwaway one
     (`mcptools.config_dir`), which with no runtime directory is in the temp
     directory, and every sandbox box is given that. Nothing is made here until
-    the web interface is on. `COLLINS_WEB_DIR` overrides it."""
+    the web interface is on. `COLLINS_WEB_DIR` overrides it. A relative
+    `XDG_DATA_HOME` is no answer, as the XDG spec has it: a key must not move
+    with the directory the service was started in."""
     if override := os.environ.get("COLLINS_WEB_DIR"):
         return Path(override)
-    base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    base = os.environ.get("XDG_DATA_HOME") or ""
+    if not os.path.isabs(base):
+        base = Path.home() / ".local" / "share"
     return Path(base) / "collins" / app_id / "web"
 
 

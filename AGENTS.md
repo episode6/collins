@@ -564,8 +564,9 @@ accepted POST, the connection closed past it), since libsoup reads a refused
 request's body all the same. The certificate is self-signed, for its address
 and names alone, and can sign nothing. `webpages.py` makes the pages (no
 script, no inline style, the browser's language through `i18n.translate`'s
-`lang`), `webstatus.py` the words of `web.status`' `problem` for the window and
-`--check`. `scripts/check_web_listener.py` holds it over real sockets.
+`lang`), `webstatus.py` the words of `web.status`' `problem` for
+`collins-service --check`, the one place they show so far.
+`scripts/check_web_listener.py` holds it over real sockets.
 
 **Everything Claude-shaped runs on the CLI's own login.** Titles
 (`titles.py`), project icons (`icongen.py`) and login repair

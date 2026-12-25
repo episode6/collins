@@ -27,7 +27,8 @@ def test_every_problem_has_its_sentence():
         ),
         (
             {"enabled": True, "listening": False, "problem": "openssl", "detail": "not found"},
-            "Not listening: openssl, which makes the certificate, is not installed (not found)",
+            "Not listening: openssl, which makes the certificate, is not installed. Once it is, "
+            "switch the web interface off and on again (not found)",
         ),
         ({"enabled": True, "listening": False, "problem": "tomorrow"}, "tomorrow"),
     ],

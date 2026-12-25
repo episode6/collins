@@ -1,7 +1,7 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 
 """What `web.status` says of the web interface, in words: the one place its
-problems are sentences, for `collins-service --check` and the window alike.
+problems are sentences. `collins-service --check` reads it; no window does yet.
 
 GTK-free, and no `gi` at all.
 """
@@ -16,7 +16,11 @@ from .i18n import N_, _
 PROBLEMS = {
     "bind": N_("Not listening: the address is none, or not one of a private network"),
     "port": N_("Not listening: the port is not one from 1024 to 65535"),
-    "openssl": N_("Not listening: openssl, which makes the certificate, is not installed"),
+    # Not looked for again by the minute, so the sentence says what does.
+    "openssl": N_(
+        "Not listening: openssl, which makes the certificate, is not installed. Once it is, switch the "
+        "web interface off and on again"
+    ),
     "cert": N_("Not listening: openssl could not make a certificate"),
     "listen": N_("Not listening: the address and port could not be used (tried again every minute)"),
     "sources": N_("Refusing everybody: the allowed sources do not parse"),

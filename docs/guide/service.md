@@ -340,7 +340,9 @@ makes `--check` exit 1.
 `web:` is the [web interface](./features#web-interface), as the running
 service sees it: *off*, *listening on https://…*, or what keeps it from
 listening or from letting anybody in; *the service is not running* when there
-is none to ask. It never makes `--check` exit 1.
+is none to ask. For it `--check` connects to the running service as a client
+named `collins-service --check` for a moment, which attaches to no session and
+changes nothing. It never makes `--check` exit 1.
 
 `units:` names the file the user manager would load
 `collins-service.service` from (your own under `~/.config/systemd/user/`

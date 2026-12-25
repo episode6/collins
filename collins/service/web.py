@@ -29,11 +29,12 @@ A request meets `_on_early` first (after its headers): the source again, the
 what is left. Neither lets an exception out, and every response carries
 `HEADERS`.
 
-What is wrong is a word in `status()["problem"]`, which the window and
-`collins-service --check` turn into a sentence. Two of them serve: "no-sources"
-and "sources" refuse every request, and "nonlocal-bind" says that this kernel
-lets a program bind any address, so that every source counts as the machine
-itself and only the addresses listed one by one are let in.
+What is wrong is a word in `status()["problem"]`, which
+`collins-service --check` turns into a sentence (`webstatus`). Three of them
+still serve: "no-sources" and "sources" refuse every request, and
+"nonlocal-bind" says that this kernel lets a program bind any address, so that
+every source counts as the machine itself and only the addresses listed one by
+one are let in.
 """
 
 from __future__ import annotations
@@ -516,7 +517,9 @@ class WebFront:
             log.exception("web interface: a request could not be judged")
             status = 500
         try:
-            self._bound_body(msg, keep=status == 0 and msg.get_method() == "POST")
+            if not self._bound_body(msg, keep=status == 0 and msg.get_method() == "POST"):
+                log.warning("web interface: refused a request whose connection is not known")
+                status = status or 500  # a refused source learns no more for it
         except Exception:
             log.exception("web interface: a body could not be bounded")
             status = 500
@@ -542,24 +545,28 @@ class WebFront:
                 return 413
         return 0 if self._buckets.take(peer[0]) else 429
 
-    def _bound_body(self, msg: Soup.ServerMessage, keep: bool) -> None:
+    def _bound_body(self, msg: Soup.ServerMessage, keep: bool) -> bool:
         """Hold the request's body to `BODY_MAX`, in memory only with *keep*:
         see the module docstring. Past the bound the connection is closed, and
-        there is no answer."""
-        if not keep:
-            msg.get_request_body().set_accumulate(False)
+        there is no answer. False when the request's connection is none of
+        ours: nothing could be closed, so the request must be refused."""
         peer = _peer(msg.get_remote_address())
         conn = next((tracked.conn for tracked in self._connections if tracked.peer == peer), None)
+        if not keep or conn is None:
+            msg.get_request_body().set_accumulate(False)
+        if conn is None:
+            return False
         came = 0
 
         def count(_msg, chunk: GLib.Bytes) -> None:
             nonlocal came
             came += chunk.get_size()
-            if came > BODY_MAX and conn is not None and not conn.is_closed():
+            if came > BODY_MAX and not conn.is_closed():
                 log.info("web interface: closed a connection from %s: too long a body", peer[0])
                 self._close(conn)
 
         msg.connect("got-chunk", count)
+        return True
 
     def _on_request(self, _server, msg: Soup.ServerMessage, path: str, _query, *_args) -> None:
         began = self._clock()

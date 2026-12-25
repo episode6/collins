@@ -59,10 +59,12 @@ li { margin: 0.25rem 0; }
 
 def language_for(accept: str | None) -> str:
     """The first language of an `Accept-Language` header that the app has, as
-    its code; English for none. In the header's own order: a browser writes its
-    first choice first."""
+    its code; English for none. In the header's own order, since a browser
+    writes its first choice first; `q=0` is a language that is not wanted."""
     codes = {code for code, _name in i18n.LANGUAGES if code}
     for tag in (accept or "")[:200].split(","):
+        if re.search(r";\s*q=0(\.0*)?\s*$", tag, re.IGNORECASE):
+            continue
         match = re.match(r"\s*([A-Za-z]{2,3})(?![A-Za-z])", tag)
         if match and match[1].lower() in codes:
             return match[1].lower()
@@ -120,7 +122,8 @@ def render_cert(model: dict, lang: str) -> str:
             lang,
             N_(
                 "Compare it with the one your phone shows when it installs the certificate, and with the one "
-                "Collins shows on your computer. If they differ, do not install it."
+                "openssl prints on the computer Collins runs on (the command is in the guide, under Web "
+                "interface). If they differ, do not install it."
             ),
         ),
         "<h2>Android</h2>",

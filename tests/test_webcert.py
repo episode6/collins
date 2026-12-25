@@ -321,6 +321,13 @@ def test_the_directory_is_in_the_data_directory_whatever_the_id(monkeypatch, tmp
         assert not webdir.is_relative_to(outside)
 
 
+def test_a_relative_data_directory_is_ignored(monkeypatch, tmp_path):
+    monkeypatch.delenv("COLLINS_WEB_DIR", raising=False)
+    monkeypatch.setattr(webcert.Path, "home", classmethod(lambda _cls: tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", "data")
+    assert webcert.web_dir("com.example.App") == tmp_path / ".local/share/collins/com.example.App/web"
+
+
 def test_the_directory_follows_the_environment(monkeypatch, tmp_path):
     monkeypatch.delenv("COLLINS_WEB_DIR", raising=False)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))

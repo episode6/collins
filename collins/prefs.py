@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -152,6 +152,9 @@ _GIT_LAYOUTS = [(value, _GIT_LAYOUT_LABELS.get(value, label)) for value, label i
 # diff against it. Enter, leaving the row and closing the dialog save at
 # once.
 _GIT_ENTRY_SETTLE_MS = 600
+# How long the web interface's port keeps still before it is saved: each one
+# saved is a listener closed and another bound, and + is held to get to one.
+_WEB_PORT_SETTLE_MS = 600
 
 
 def _git_branch_ok(text: str) -> bool:
@@ -1587,7 +1590,8 @@ class PreferencesDialog(Adw.Dialog):
         """The web interface's five settings (service/web.py). The three boxes
         save on Enter or their tick alone, never as the typing settles: half
         an address is an address too, and each one saved is another
-        certificate for every phone to trust."""
+        certificate for every phone to trust. The port saves once it settles:
+        each one saved closes the listener and binds another."""
         group = _SearchableGroup(
             title=_("Web interface"),
             description=_("Pages the service offers a phone's browser over HTTPS on a private network"),
@@ -1625,6 +1629,8 @@ class PreferencesDialog(Adw.Dialog):
             port = DEFAULT_SETTINGS["web_port"]
         self._web_port_row.set_value(port)
         self._web_port_row.connect("notify::value", self._on_web_port_changed)
+        self._web_port_save = 0
+        self.connect("closed", lambda *_a: self._flush_web_port())
         group.add(_searchable(self._web_port_row, "tcp"), "web_port")
         self._web_sources_row = entry(
             "web_allowed_sources", _("Allowed sources"), lambda t: webauth.parse_sources(t) is not None,
@@ -1655,9 +1661,31 @@ class PreferencesDialog(Adw.Dialog):
         self._state.set_setting("web_enabled", bool(row.get_active()))
         self._on_change()
 
-    def _on_web_port_changed(self, row: Adw.SpinRow, _pspec) -> None:
-        self._state.set_setting("web_port", int(row.get_value()))
-        self._on_change()
+    def _on_web_port_changed(self, _row: Adw.SpinRow, _pspec) -> None:
+        if self._web_port_save:
+            GLib.source_remove(self._web_port_save)
+
+        def settled() -> bool:
+            self._web_port_save = 0
+            self._commit_web_port()
+            return GLib.SOURCE_REMOVE
+
+        self._web_port_save = GLib.timeout_add(
+            _WEB_PORT_SETTLE_MS, settled, priority=GLib.PRIORITY_DEFAULT
+        )
+
+    def _flush_web_port(self) -> None:
+        """Keep the port now, when one is still settling: the dialog closes."""
+        if self._web_port_save:
+            GLib.source_remove(self._web_port_save)
+            self._web_port_save = 0
+            self._commit_web_port()
+
+    def _commit_web_port(self) -> None:
+        port = int(self._web_port_row.get_value())
+        if port != self._state.get_setting("web_port"):
+            self._state.set_setting("web_port", port)
+            self._on_change()
 
     def _on_web_entry_changed(self, row: Adw.EntryRow, ok: Callable[[str], bool]) -> None:
         if ok(row.get_text().strip()):
