@@ -612,7 +612,8 @@ def check_restart(r: Reach, notes: list[str]) -> None:
     for ready in (True, False) if able else (False,):
         what = f"`reach.restart {{ready: {str(ready).lower()}}}`"
         since, printed = len(r.a.events), r.a.output_len(r.pty)
-        first = {client: len(client.events) for client in (r.a, r.b)}
+        # How it stood, and what is said from here on.
+        stood = {client: (r.facts(client), len(client.events)) for client in (r.a, r.b)}
         reply = r.a.call("reach.restart", pty=r.pty, ready=ready)
         if not reply.ok:
             raise CheckFailed(f"{what}: {reply.describe()}")
@@ -627,8 +628,9 @@ def check_restart(r: Reach, notes: list[str]) -> None:
             raise CheckFailed(f"{what}: no box came back within 20 s")
         r.expect(what, ready=ready, reason="" if ready else "off", session=r.s.id)
         if ready:
-            for client in (r.a, r.b):  # attached all along, so told of every step
-                if fault := coming_up_fault([e.fields for e in r.events(client, first[client])]):
+            for client, (before, first) in stood.items():  # attached all along: told of every step
+                said = [e.fields for e in r.events(client, first)]
+                if fault := coming_up_fault([before, *said]):
                     raise CheckFailed(f"{what}: {client.device}: {fault}")
         # The fake counts its own turns: the first of a new process.
         reply = r.s.prompt("a turn, after the restart")
