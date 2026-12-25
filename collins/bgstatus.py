@@ -52,12 +52,27 @@ _POLL_INTERVAL_S = 20
 _DEBOUNCE_MS = 1000
 
 
+class ListUnreadable(Exception):
+    """The agent CLI's list could not be read (`fetch_background_ids`)."""
+
+
 def fetch_background_ids() -> set[str]:
     """Session ids currently running as background agents, across providers.
-    Shells out to the agent CLI — never call on the main thread."""
+    Shells out to the agent CLI — never call on the main thread.
+
+    Raises `ListUnreadable` when a list could not be read, or no CLI is there to
+    ask: an unread list is not one with no agent on it, and a row that stopped
+    saying "background" would be archived or trashed with nobody asked about
+    the agent. The poller keeps what it last knew."""
     ids: set[str] = set()
-    for provider in available_providers():
-        ids.update(agent.session_id for agent in provider.background_agents())
+    found = available_providers()
+    if not found:
+        raise ListUnreadable("no agent CLI is installed")
+    for provider in found:
+        agents = provider.read_background_agents(include_finished=False)
+        if agents is None:
+            raise ListUnreadable(f"the agent list of {provider.id} could not be read")
+        ids.update(agent.session_id for agent in agents)
     return ids
 
 
@@ -161,6 +176,7 @@ class BackgroundStatusPoller:
         self._monitors: list[Gio.FileMonitor] = []
         self._refresh_running = False
         self._refresh_pending = False
+        self._forgotten = 0  # how often `forget` was called: an older reading is stale
         self.read_once = False  # a reading has landed (an empty one counts, a failed one does not)
         self._debounce_source: int | None = None
         self._poll_source: int | None = None
@@ -219,21 +235,35 @@ class BackgroundStatusPoller:
             self._refresh_pending = True
             return
         self._refresh_running = True
-        threading.Thread(target=self._work, daemon=True).start()
+        forgotten = self._forgotten
+        threading.Thread(target=lambda: self._work(forgotten), daemon=True).start()
 
-    def _work(self) -> None:
+    def forget(self, ids: set[str]) -> None:
+        """These agents are over (`agent.stop` read it off the list itself):
+        drop them now, and any reading that began before, which may still have
+        them."""
+        self._forgotten += 1
+        gone = self.background_ids & ids
+        if gone:
+            self.background_ids = self.background_ids - gone
+            self._on_change(gone)
+
+    def _work(self, forgotten: int) -> None:
         try:
             ids = set(self._fetch())
-        except Exception:
-            ids = None  # keep the last-known set on unexpected failures
+        except Exception as error:
+            log.info("bgstatus: the agent list was not read: %s", error)
+            ids = None  # keep the last-known set
         # It advances the handoff's state on the service (a pending /bg
         # confirmed by the list): PRIORITY_DEFAULT, never default-idle.
-        GLib.idle_add(self._apply, ids, priority=GLib.PRIORITY_DEFAULT)
+        GLib.idle_add(self._apply, ids, forgotten, priority=GLib.PRIORITY_DEFAULT)
 
-    def _apply(self, ids: set[str] | None) -> bool:
+    def _apply(self, ids: set[str] | None, forgotten: int | None = None) -> bool:
         self._refresh_running = False
         if self._stopped:
             return GLib.SOURCE_REMOVE
+        if forgotten is not None and forgotten != self._forgotten:
+            ids, self._refresh_pending = None, True  # read before the stop: ask again
         if ids is not None:
             self.read_once = True
             changed = ids ^ self.background_ids

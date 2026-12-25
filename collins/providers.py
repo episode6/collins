@@ -233,6 +233,21 @@ class EnteredPrompt:
 # double-resuming) a live job. See ClaudeProvider.background_agents.
 _BACKGROUND_TERMINAL_STATES = frozenset({"done", "error", "failed", "stopped"})
 
+# The shape of a job id Collins hands back to the CLI (stop_background_argv).
+_JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def run_cli(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
+    """Run the agent CLI's own management command, its output captured.
+
+    stdin must NOT be inherited: it is the terminal the app was launched from,
+    and the CLI puts any tty stdin into raw mode for its whole run — restored
+    only on a clean exit, so a timeout kill here left that terminal raw/no-echo
+    (unreadable after quit). With /dev/null it never touches the tty."""
+    return subprocess.run(
+        argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, errors="replace"
+    )
+
 # The `--mcp-config` file that gives launched sessions the app's own MCP tools
 # (see mcptools/mcpserver). Set by app.py only once the whole chain — runtime
 # dir, socket service, config file — is actually up; None means commands go
@@ -355,12 +370,35 @@ class BackgroundAgent:
     a background agent has: nothing it prints announces its turns, because the
     daemon spawns it without the terminal declarations the CLI's progress
     emission is gated on. See activity.BackgroundBusyWatch.
+
+    `finished` is the CLI's own word that the job is over
+    (_BACKGROUND_TERMINAL_STATES), though it still lists it. `job_id` is ""
+    only in an `AgentList`, for a job listed with no usable id.
     """
 
     session_id: str
     job_id: str
     cwd: str
     busy: bool = False
+    finished: bool = False
+
+
+@dataclass(frozen=True)
+class ForegroundAgent:
+    """A session the same list names as open in a terminal somewhere: one of
+    our own tabs, or one of a terminal Collins knows nothing of."""
+
+    session_id: str
+    cwd: str
+    pid: int = 0
+
+
+@dataclass(frozen=True)
+class AgentList:
+    """One reading of the agent CLI's list, whole (Provider.read_agents)."""
+
+    background: tuple[BackgroundAgent, ...] = ()
+    foreground: tuple[ForegroundAgent, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -624,8 +662,29 @@ class Provider:
         want the default; /bg-handoff pairing wants them included — pairing
         is about which transcript a job forked from, not whether it is still
         running, and a fork that finished before the pairing caught up is
-        still the fork."""
-        return []
+        still the fork.
+
+        A list that could not be read is empty here. Whoever would act on "no
+        agent" asks `read_background_agents`."""
+        return self.read_background_agents(include_finished) or []
+
+    def read_background_agents(self, include_finished: bool = True) -> list[BackgroundAgent] | None:
+        """`background_agents`, or None when the list could not be read (no
+        CLI, a timeout, an exit status, an answer that is no list)."""
+        listed = self.read_agents()
+        if listed is None:
+            return None
+        return [a for a in listed.background if a.job_id and (include_finished or not a.finished)]
+
+    def read_agents(self) -> AgentList | None:
+        """Everything the agent CLI lists, or None when it could not be read.
+        Shells out: never on the main thread. Base: nothing is listed."""
+        return AgentList()
+
+    def stop_background_argv(self, job_id: str) -> list[str] | None:
+        """The command that stops the background job *job_id* and nothing
+        else, or None when there is none to be had. Base: none."""
+        return None
 
     def background_watch_dir(self) -> Path | None:
         """Directory whose changes hint that background-agent state changed —
@@ -1031,13 +1090,14 @@ class ClaudeProvider(Provider):
             return False
         return words[1:2] == ["attach"]
 
-    def background_agents(self, include_finished: bool = False) -> list[BackgroundAgent]:
-        """Detached sessions, per `claude agents --json`.
+    def read_agents(self) -> AgentList | None:
+        """The sessions of `claude agents --json`, or None when it could not
+        be read: no CLI, an old one without the subcommand, a timeout, bad JSON.
 
-        Only `"kind": "background"` entries count — `"interactive"` ones are
-        sessions open in a foreground TUI somewhere (including our own tabs),
-        which attach doesn't target. Any failure (old CLI without the
-        subcommand, timeout, bad JSON) means "none running" → plain resume.
+        `"kind": "background"` entries are the detached ones, all that
+        `background_agents` answers with; `"interactive"` ones are sessions
+        open in a foreground TUI somewhere (including our own tabs), which
+        attach doesn't target.
 
         A background job the CLI itself considers finished (its own agent
         view buckets these as "Completed") keeps its process resident and
@@ -1053,42 +1113,50 @@ class ClaudeProvider(Provider):
         """
         cli = self.cli_path()
         if cli is None:
-            return []
+            return None
         try:
-            # stdin must NOT be inherited: it is the terminal the app was
-            # launched from, and the CLI puts any tty stdin into raw mode
-            # for its whole run — restored only on a clean exit, so a
-            # timeout kill here left that terminal raw/no-echo (unreadable
-            # after quit). With /dev/null it never touches the tty.
-            out = subprocess.run(
-                [cli, "agents", "--json"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=2,
-            ).stdout
-            agents = json.loads(out)
+            result = run_cli([cli, "agents", "--json"], timeout=2)
+            agents = json.loads(result.stdout) if result.returncode == 0 else None
         except (OSError, subprocess.SubprocessError, ValueError):
-            return []
-        found: list[BackgroundAgent] = []
-        for a in agents if isinstance(agents, list) else []:
-            if not isinstance(a, dict) or a.get("kind") != "background":
+            return None
+        if not isinstance(agents, list):
+            return None
+        background: list[BackgroundAgent] = []
+        foreground: list[ForegroundAgent] = []
+        for a in agents:
+            if not isinstance(a, dict) or not isinstance(session_id := a.get("sessionId"), str):
                 continue
-            if not include_finished and a.get("state") in _BACKGROUND_TERMINAL_STATES:
-                continue
-            session_id = a.get("sessionId")
-            job_id = a.get("id")
-            if isinstance(session_id, str) and isinstance(job_id, str) and job_id:
-                cwd = a.get("cwd")
-                found.append(
+            cwd = a.get("cwd")
+            cwd = cwd if isinstance(cwd, str) else ""
+            if a.get("kind") == "background":
+                job_id = a.get("id")
+                background.append(
                     BackgroundAgent(
                         session_id=session_id,
-                        job_id=job_id,
-                        cwd=cwd if isinstance(cwd, str) else "",
+                        job_id=job_id if isinstance(job_id, str) else "",
+                        cwd=cwd,
                         busy=a.get("status") == "busy",
+                        finished=str(a.get("state")) in _BACKGROUND_TERMINAL_STATES,
                     )
                 )
-        return found
+            else:
+                pid = a.get("pid")
+                foreground.append(
+                    ForegroundAgent(
+                        session_id, cwd, pid if isinstance(pid, int) and not isinstance(pid, bool) else 0
+                    )
+                )
+        return AgentList(tuple(background), tuple(foreground))
+
+    def stop_background_argv(self, job_id: str) -> list[str] | None:
+        """`claude stop <id>`, as the CLI's documentation has it. The id is
+        the list's own, so foreign text: one that is not of an id's shape is
+        never typed on a command line. Never `rm` or `respawn`: those are other
+        things, with rules of their own for the worktree."""
+        cli = self.cli_path()
+        if cli is None or not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
+            return None
+        return [cli, "stop", job_id]
 
     def session_models(self) -> list[tuple[str, str]]:
         # CLI aliases (version-agnostic; resolve to the current model of each tier).

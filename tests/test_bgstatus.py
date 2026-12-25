@@ -6,6 +6,7 @@ import pytest
 from collins import bgstatus
 from collins.bgstatus import (
     BackgroundStatusPoller,
+    ListUnreadable,
     fetch_background_busy_ids,
     fetch_background_ids,
     match_background_fork,
@@ -103,13 +104,58 @@ def test_fetch_background_ids_unions_providers(monkeypatch):
     )
     monkeypatch.setattr(
         ClaudeProvider,
-        "background_agents",
-        lambda self: [
+        "read_background_agents",
+        lambda self, include_finished: [
             BackgroundAgent(session_id="s1", job_id="j1", cwd="/p"),
             BackgroundAgent(session_id="s2", job_id="j2", cwd="/q"),
         ],
     )
     assert fetch_background_ids() == {"s1", "s2"}
+
+
+def test_a_list_that_was_not_read_is_no_empty_one(monkeypatch):
+    """It would take the running look off every agent's row, and with it the
+    question an archive or a trash asks."""
+    monkeypatch.setattr(bgstatus, "available_providers", lambda: [ClaudeProvider()])
+    monkeypatch.setattr(ClaudeProvider, "read_background_agents", lambda self, include_finished: None)
+    with pytest.raises(ListUnreadable):
+        fetch_background_ids()
+    monkeypatch.setattr(bgstatus, "available_providers", list)  # swapping itself under PATH
+    with pytest.raises(ListUnreadable):
+        fetch_background_ids()
+
+
+def test_an_unread_list_leaves_what_was_known(fake_threads, monkeypatch):
+    landed = []
+    monkeypatch.setattr(bgstatus.GLib, "idle_add", lambda fn, *args, **_kw: landed.append((fn, args)))
+
+    def fetch():
+        raise ListUnreadable("no")
+
+    poller = BackgroundStatusPoller(fetch=fetch)
+    poller.background_ids = {"a"}
+    poller.refresh()
+    fake_threads[0].target()
+    (fn, args) = landed[0]
+    fn(*args)
+    assert poller.background_ids == {"a"} and not poller.read_once
+
+
+def test_what_was_forgotten_is_not_brought_back_by_an_older_reading(fake_threads, monkeypatch):
+    landed, changes = [], []
+    monkeypatch.setattr(bgstatus.GLib, "idle_add", lambda fn, *args, **_kw: landed.append((fn, args)))
+    poller = BackgroundStatusPoller(fetch=lambda: {"a", "b"}, on_change=changes.append)
+    poller._apply({"a", "b"})
+    poller.refresh()
+    fake_threads[0].target()  # it read the list while the agent still ran
+    poller.forget({"a", "z"})
+    assert poller.background_ids == {"b"} and changes[-1] == {"a"}
+    fn, args = landed[0]
+    fn(*args)
+    assert poller.background_ids == {"b"}
+    assert len(fake_threads) == 2  # and is asked again
+    poller.forget({"z"})
+    assert len(changes) == 2
 
 
 def test_fetch_background_busy_ids_keeps_only_the_working_ones(monkeypatch):

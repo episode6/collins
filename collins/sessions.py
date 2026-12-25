@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-01. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """Session model + Claude Code transcript parsing.
 
@@ -58,6 +58,17 @@ def worktree_project_root(cwd: str | None) -> str | None:
                 return str(root)
             break
     return None
+
+
+def worktree_dir(cwd: str | None) -> str | None:
+    """The Claude-managed worktree *cwd* is in, `<repo>/.claude/worktrees/<name>`,
+    or None (see `worktree_project_root`)."""
+    root = worktree_project_root(cwd)
+    if root is None:
+        return None
+    parts = Path(cwd).parts
+    depth = len(Path(root).parts) + 3
+    return str(Path(*parts[:depth])) if len(parts) >= depth else None
 
 
 def worktree_shares_project(cwd: str | None, project_dir: str | None) -> bool:

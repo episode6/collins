@@ -99,6 +99,7 @@ def test_resume_attaches_to_finished_resident_background_job(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
 
     class Result:
+        returncode = 0
         stdout = _agents_json_payload("done")
 
     monkeypatch.setattr(providers.subprocess, "run", lambda *a, **k: Result())
@@ -120,6 +121,7 @@ def test_background_agents_never_hands_the_cli_our_tty(monkeypatch):
     seen = {}
 
     class Result:
+        returncode = 0
         stdout = "[]"
 
     def fake_run(*args, **kwargs):
@@ -146,6 +148,7 @@ def test_background_agents_parses_agents_json(monkeypatch):
     )
 
     class Result:
+        returncode = 0
         stdout = payload
 
     monkeypatch.setattr(providers.subprocess, "run", lambda *a, **k: Result())
@@ -190,6 +193,7 @@ def test_background_agents_reads_the_jobs_busy_status(monkeypatch):
     )
 
     class Result:
+        returncode = 0
         stdout = payload
 
     monkeypatch.setattr(providers.subprocess, "run", lambda *a, **k: Result())
@@ -227,6 +231,7 @@ def test_background_agents_excludes_finished_jobs(monkeypatch, state):
     monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
 
     class Result:
+        returncode = 0
         stdout = _agents_json_payload(state)
 
     monkeypatch.setattr(providers.subprocess, "run", lambda *a, **k: Result())
@@ -238,6 +243,7 @@ def test_background_agents_include_finished_keeps_finished_jobs(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
 
     class Result:
+        returncode = 0
         stdout = _agents_json_payload("done")
 
     monkeypatch.setattr(providers.subprocess, "run", lambda *a, **k: Result())
@@ -255,6 +261,68 @@ def test_background_agents_empty_on_error(monkeypatch):
 
     monkeypatch.setattr(providers.subprocess, "run", boom)
     assert ClaudeProvider().background_agents() == []
+
+
+@pytest.mark.parametrize("job_id", ["ab12cd34", "0", "a-b_C", "x" * 64])
+def test_the_stop_is_one_command_for_one_job(monkeypatch, job_id):
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
+    assert ClaudeProvider().stop_background_argv(job_id) == ["/usr/bin/claude", "stop", job_id]
+
+
+@pytest.mark.parametrize("job_id", ["", "-f", "--all", "a/b", "../a", "a b", "a\n", "a;b", "x" * 65, None, 7])
+def test_an_id_of_another_shape_is_never_sent(monkeypatch, job_id):
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
+    assert ClaudeProvider().stop_background_argv(job_id) is None
+
+
+def test_no_cli_and_no_such_provider_have_no_stop(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: None)
+    assert ClaudeProvider().stop_background_argv("ab12cd34") is None
+    assert providers.Provider().stop_background_argv("ab12cd34") is None
+    assert ClaudeProvider().read_background_agents() is None
+    assert providers.Provider().read_background_agents() == []
+
+
+@pytest.mark.parametrize(
+    "stdout, status",
+    [("[]", 1), ("error: unknown command 'agents'", 0), ("", 0), ('{"agents": []}', 0), (None, 0)],
+)
+def test_a_list_that_cannot_be_read_is_not_an_empty_one(monkeypatch, stdout, status):
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
+
+    def run(argv, **_kw):
+        if stdout is None:
+            raise providers.subprocess.TimeoutExpired(argv, 2)
+        return providers.subprocess.CompletedProcess(argv, status, stdout, "")
+
+    monkeypatch.setattr(providers.subprocess, "run", run)
+    assert ClaudeProvider().read_background_agents() is None
+    assert ClaudeProvider().read_agents() is None
+    assert ClaudeProvider().background_agents() == []
+
+
+def test_the_whole_list_has_the_terminals_and_the_jobs_with_no_id(monkeypatch):
+    import json
+
+    monkeypatch.setattr(shutil, "which", lambda cli, **_: f"/usr/bin/{cli}")
+    payload = [
+        {"sessionId": "fg", "kind": "interactive", "cwd": "/p", "pid": 41},
+        {"sessionId": "odd", "kind": "interactive", "pid": True},
+        {"sessionId": "bg", "id": "job", "kind": "background", "cwd": "/q", "state": "stopped"},
+        {"sessionId": "nameless", "kind": "background", "cwd": 3, "state": {"a": 1}},
+    ]
+    monkeypatch.setattr(
+        providers.subprocess,
+        "run",
+        lambda argv, **_kw: providers.subprocess.CompletedProcess(argv, 0, json.dumps(payload), ""),
+    )
+    listed = ClaudeProvider().read_agents()
+    assert [(a.session_id, a.cwd, a.pid) for a in listed.foreground] == [("fg", "/p", 41), ("odd", "", 0)]
+    assert [(a.session_id, a.job_id, a.finished) for a in listed.background] == [
+        ("bg", "job", True), ("nameless", "", False),
+    ]
+    assert [a.session_id for a in ClaudeProvider().read_background_agents()] == ["bg"]
+    assert ClaudeProvider().read_background_agents(include_finished=False) == []
 
 
 def test_commands_none_when_cli_missing(monkeypatch):

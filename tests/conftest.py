@@ -213,6 +213,27 @@ def _nothing_left_in_the_stand_in(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _run_no_real_cli_command(monkeypatch, tmp_path_factory):
+    """`providers.run_cli` is the one road to the CLI's own commands (`agents`,
+    `stop`): only a CLI staged under pytest's temporary directory is ever run,
+    or a `subprocess.run` the test replaced itself. A dev box has a real one,
+    with real agents on its list."""
+    import subprocess
+
+    import collins.providers as providers_mod
+
+    run, real = providers_mod.run_cli, subprocess.run
+    staged = os.path.realpath(tmp_path_factory.getbasetemp()) + os.sep
+
+    def guarded(argv, timeout):
+        if subprocess.run is real and not os.path.realpath(argv[0]).startswith(staged):
+            raise OSError(f"the unit suite runs no real CLI: {argv}")
+        return run(argv, timeout)
+
+    monkeypatch.setattr(providers_mod, "run_cli", guarded)
+
+
+@pytest.fixture(autouse=True)
 def _drop_pr_status_listeners():
     """prstatus's listener registry is module-global, and every PrStore —
     including the one inside every SessionStore a test builds — registers
