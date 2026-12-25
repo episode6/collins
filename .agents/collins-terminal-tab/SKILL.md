@@ -354,14 +354,20 @@ road of `_req_spawn` (the session is the one its `handle` names, `_owner_of`) an
 `_spawn_tool_shell`. A shell of no session has none, and neither has
 `notify_command`.
 
-- **It is read as a pty is forked and never again.** The CLI is a line typed into
-  a shell that already runs, so what types a second line in that shell
-  (`_restart_with`: *Restart to apply*, *Restart to enable*)
-  changes nothing of the agent's environment. A new pty does.
-- **Ready is the launcher in the line** (`options.reach`), asked at each spawn. A
-  worktree that is put back first has no line yet (`Session.launch_settled`), so
-  there it is what was asked and whether this machine can. The launcher may still
-  fall back to a plain launch, with the variables in place.
+- **`session_env` and the session's own are read as a pty is forked and never
+  again.** The CLI is a line typed into a shell that already runs, so what types
+  a second line in that shell (`_restart_with`: *Restart to apply*, *Restart to
+  enable*) changes nothing of them for the agent. A new pty does.
+- **`reach_session_env` comes to the agent with its launch**, never with its pty
+  (`spawn_agent_pty` passes `ready=False`): `_reach_launch_env` puts it in the
+  config each launch able to route reads (`collins-client-reach`), as the values a
+  terminal opened then would have. A launch typed again mints a new id after its
+  config is written, so `session_minted` writes that again.
+- **A terminal has it when the launcher is in the line** (`options.reach`) and
+  the relay's reason is not `failed`. A worktree that is put back first has no
+  line yet (`Session.launch_settled`): there it is what was asked and whether this
+  machine can. Until a launch that fell back is called `failed` (10 s), a terminal
+  has the list and the agent does not.
 - **Order in `_spawn_env`:** an *extra*'s `PATH` goes in before
   `mcptools.browser_environment`, the others after it, and `reach_environment`
   last, so the two directories Collins adds stay in front of any `PATH`. The pty
@@ -373,7 +379,8 @@ road of `_req_spawn` (the session is the one its `handle` names, `_owner_of`) an
   written in the agent pty's row: every write of `pty.options` goes through
   `_row_options`, or the port is lost to the next service, and `adopt_session`
   takes it off the row before the rest is read as options.
-- **The id is `_env_session_id`'s**: a fork under its origin's id has none.
+- **The id is `_env_session_id`'s**: a fork under its origin's id has none, and a
+  variable that asks for one is left out.
 - `sessionenv.PROTECTED` has to hold what `SPAWN_ENV_STRIPPED` strips (a test).
 - Tests: `tests/test_sessionenv.py`, `tests/test_session_env_core.py` (real ptys,
   read off `/proc`), `scripts/check_session_env.py`, the kit's `env` check.

@@ -2061,24 +2061,43 @@ PORT={port}
 
 A value is used as it is written: no quotes, no `$VARIABLES`, no `~`. Two words
 in braces are filled in. `{port}` is a free port on the service's machine, the
-session's own and the same in its terminals; `{session}` is the session's ID,
-empty while it has none. In Preferences a list is one line, its variables
-separated by a semicolon and a space, and it is saved whole or not at all.
+session's own and the same in its terminals; `{session}` is the session's ID, the
+one it started with: a `/clear` does not change it in what already runs. A
+variable that asks for one there isn't is left out.
+
+In Preferences a list is one line, its variables separated by a semicolon and a
+space, and it is saved whole or not at all. So a value with a semicolon before a
+space, or at its end, can't be written there: put it in a session's own
+*Environment…*, or in your shell's startup file.
 
 `HOME`, `USER`, `LOGNAME`, `SHELL`, `XDG_RUNTIME_DIR` and Collins' own variables
 can't be set. *Environment…* shows the lines it did not keep. One for `TERM`,
 `COLORTERM` or `VTE_VERSION` does nothing, since they describe the terminal. A
 `PATH` replaces the one there was, with `collins-client` still in front.
 
-**A program has what it started with.** A change reaches the next terminal you
-open. The agent takes it when its session is stopped and opened again; the
-footer's *Restart to apply* and *Restart to enable* resume it in the terminal it
-is in, with that terminal's variables. The port is picked anew when a session is
-stopped and opened again. A fork starts with none of its origin's own lines, and
-an agent sent to the background with `/bg` runs with the CLI's own variables
-instead.
+**A program has what it started with.** Every change reaches the next terminal you
+open. When the agent takes it depends on the list:
 
-The lists are kept by the service in `state.json`, in plain text.
+- *Session environment* and the session's own: once the session is stopped and
+  opened again. The footer's *Restart to apply* and *Restart to enable* keep the
+  terminal the agent runs in, and those variables with it.
+- *Client network environment*: each time the agent is started with a client's
+  network, *Restart to enable* included. A session started without the network,
+  or whose network could not be had, does not have it. After *Restart to enable*,
+  open a new terminal for the panel to have it too.
+
+The port is picked anew when a session is stopped and opened again, and nothing
+reserves it. A fork starts with none of its origin's own lines, and a session
+another one starts with none of that one's. An agent sent to the background with
+`/bg` has the environment of the CLI's own background process instead.
+
+**In a [sandbox](#starting-sessions)** the variables are inside the box, so a
+token in one is a token the sandboxed session has. They are also those of the
+shell that starts the box: a `PATH`, `PYTHONPATH` or `LD_PRELOAD` that names a
+folder the session can write to lets it out.
+
+The service keeps the lists in `state.json`, as plain text in a file only you can
+read.
 
 ### An adb server for each session
 
@@ -2091,7 +2110,7 @@ already runs on the service's machine, outside its
 ANDROID_ADB_SERVER_PORT={port}
 ```
 
-Then, in a session started with **Network** ticked, have the agent run:
+Then, in a session with **Network** ticked, have the agent run:
 
 ```bash
 adb start-server

@@ -122,7 +122,10 @@ page's opening were added on 2026-12-25 from the wire section of that feature's
 design, used as a source of facts only, by the author of the service's side of
 it, who had its module, the service's core and its session module open. It says
 what a client may send, what a program finds in its environment and when; what is
-Collins' own choice is in its one informative paragraph.
+Collins' own choice is in its one informative paragraph. Which programs have
+`reach_session_env`, and a variable whose session id is unknown, were corrected
+later that day from a ruling on the design, by the same author, who had that
+code and the session launcher's open.
 -->
 
 # Session facts
@@ -1180,21 +1183,22 @@ KiB.
 
 **Two tokens** in a value are replaced as a program starts, wherever they stand
 and any number of times: `{port}` by the session's port and `{session}` by its
-id, which is empty while the server does not know it. No other text in braces
-means anything, and what a token brings in is not read again.
+id. No other text in braces means anything, and what a token brings in is not
+read again. A variable that asks for the id while the server does not know it is
+left out, and so is one that asks for a port when none can be had.
 
 **The port** is a TCP port that nothing on the server's loopback interface
 listened on when it was picked, and no other live session's. A server MUST give
 a session one port, the same in its agent and in each of its terminals, for as
 long as the agent's pty lives, its own restarts included, and SHOULD pick it
-only once a variable asks for it. It is a number and not a reservation. When
-none can be had, a variable that asks for it is left out. `env.get`'s `port` is
-the port, 0 while the session has none.
+only once a variable asks for it. It is a number and not a reservation.
+`env.get`'s `port` is the port, 0 while the session has none.
 
-**The order.** `session_env` first, `reach_session_env` over it when the session
-is able to route, the session's own over both. Over all of them go the variables
-the [terminal contract](./terminal#the-spawn-environment-normative) has the
-server set.
+**The order.** `session_env` first, `reach_session_env` over it for a program
+that has that list (below), the session's own over both. Over all of them go the
+variables the
+[terminal contract](./terminal#the-spawn-environment-normative) has the server
+set.
 
 **Protected names.** No line sets `HOME`, `USER`, `LOGNAME`, `SHELL`,
 `XDG_RUNTIME_DIR`, or a name the server needs for itself, which in Collins is
@@ -1204,13 +1208,21 @@ own on it, such as the one with
 [the program that runs a command on a client](#client-reach), MUST keep that
 directory in front of what a line says.
 
-**When it is read.** As the agent's pty is spawned, for the agent, and as each
-of the session's terminals is spawned, for that terminal; never again. A change
-therefore reaches the next terminal at once, and nothing that already runs. The
-agent takes it with its next pty: a CLI that is exited and resumed in the pty it
-has (`reach.restart`, `sandbox.restart`) keeps the environment of that pty. In
-the same way a terminal goes by whether the session is able to route when the
-terminal starts, and the agent by whether it was to be when its pty was spawned.
+**When they are read.** No program that already runs is changed.
+
+- `session_env` and the session's own lines are read as a pty is spawned: the
+  agent's, for the agent, and each terminal's, for that terminal. A change
+  reaches the next terminal at once, and the agent with its next pty: a CLI that
+  is exited and resumed in the pty it has (`reach.restart`, `sandbox.restart`)
+  keeps what that pty was given.
+- `reach_session_env` is the agent's when, and only when, its CLI was started
+  able to route. It is read at each launch of the CLI, one in the same pty
+  included: a `reach.restart` that makes the session able to route brings the
+  list, one the other way leaves it behind, and a launch asked to be able to
+  route that came up plain does not have it.
+- A terminal has `reach_session_env` when, as it is spawned, the session was
+  launched to be able to route and its `reach` event does not say `failed`.
+
 A shell that belongs to no session gets none of these variables.
 
 **What is refused, and what is dropped.** `env.set` keeps the lines it can and
@@ -1226,7 +1238,13 @@ state's own, or a log.
 other records when the session is deleted. A fork is another session and starts
 with none of its own.
 
-**How Collins does it** (informative). A session's own lines follow it to the id
+**How Collins does it** (informative). The launcher that puts the CLI in the
+session's network hands it `reach_session_env` as it does so; the shell that the
+command was typed into, outside that network, never has the list. For the seconds
+in which a launch that came up plain still reads `starting`, a terminal opened
+then has it and the agent does not. A name in that list has the value a new
+terminal would start with, a line of the session's own over it included. A
+program keeps the id it was started with through a `/clear`. A session's own lines follow it to the id
 a background hand-over gives it. A sandboxed session has the variables as any
 other does, but for the few its sandbox takes away or sets itself (`HOME`, and an
 ssh or gpg agent's socket among them). An agent that the CLI's own daemon runs in

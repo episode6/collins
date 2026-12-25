@@ -437,15 +437,21 @@ one offered nothing with a part is told nothing at all.
 **A session's variables** (the `env` family; `docs/api/sessions.md`'s *Session
 environment* section is the contract). `NAME=value` lines a person writes
 (`sessionenv.py`, stdlib only: the grammar, the bounds, the protected names, the
-tokens `{port}` and `{session}`), in three lists over one another: the settings
-`session_env` and, for a session with the launcher of a client's network in its
-line, `reach_session_env`, then its own (`session_envs`, written by `env.set`
-alone). `ServiceCore._session_env` builds them **as a pty is spawned**, for an
-agent, a panel shell and a tool's shell, and `_spawn_env` lays them over the rest
-but for `PATH`, whose `collins-client` and browser entries stay in front. A box
+tokens `{port}` and `{session}`, a variable whose token has nothing to say left
+out), in three lists over one another: the settings `session_env` and, for a
+session able to use a client's network, `reach_session_env`, then its own
+(`session_envs`, written by `env.set` alone). `ServiceCore._session_env` builds
+them **as a pty is spawned**, for an agent, a panel shell and a tool's shell, and
+`_spawn_env` lays them over the rest but for `PATH`, whose `collins-client` and
+browser entries stay in front. **The agent's pty never has `reach_session_env`**:
+its shell is outside the namespace and outlives a restart in it, so
+`_reach_launch_env` puts that list in each launch's config, and `reachrun.py`
+gives it to the session alone, when it really joined (never to pasta, the holder
+or a plain start; a list it can't read is a plain launch). A box
 has them by inheriting the pty's environment: none is written in a plan. `{port}`
 is `Session.env_port`, kept in the agent pty's row as its options' `env_port`.
-A value may be a secret: never in a log line or a refusal. The window's end is
+A value may be a secret: never in a log line, a refusal or a terminal, and both
+state files are written 0600 (`uistate.write_json_atomic`). The window's end is
 `envdialog.py` (*Environment…*, a row's and a tab's menu) and two rows of
 Preferences.
 
@@ -933,7 +939,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
 | Whether the person was told of the sessions an earlier version archived and left running (`archived_running_notified`: `ptys` and `agents`, each true once looked at) | `state.json` (the service's alone) |
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
-| What a session's launch able to route needs (the tools found, the reach socket, the pty; the launcher reads it once) and what `pasta` said beside it (`.err`) | `$XDG_RUNTIME_DIR/collins/<app id>/reach/<uuid>.json` (0600 in a 0700 directory; no box may be given it; removed with the launch, the rest swept at a service start; with no runtime dir, `~/.local/state/collins/reach/<app id>/`) |
+| What a session's launch able to route needs (the tools found, the reach socket, the pty, and as `env` the variables of `reach_session_env`; the launcher reads it once) and what `pasta` said beside it (`.err`) | `$XDG_RUNTIME_DIR/collins/<app id>/reach/<uuid>.json` (0600 in a 0700 directory; no box may be given it; removed with the launch, the rest swept at a service start; with no runtime dir, `~/.local/state/collins/reach/<app id>/`) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |
 | Each session's own variables (session id → its `NAME=value` lines as typed; a forward carries them, removed with the session's other records), over the settings `session_env` and `reach_session_env` | `state.json` (`session_envs`, the service's alone, by `env.set`: `AppState.session_env` / `set_session_env`) |
 | The web interface's certificate, its key and what it was made for (`cert.pem`, `cert.key` 0600, `cert.json`; `webcert.py`) | `~/.local/share/collins/<app id>/web/` (0700) |

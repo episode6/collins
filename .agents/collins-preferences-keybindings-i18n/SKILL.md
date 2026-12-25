@@ -85,7 +85,8 @@ To add a setting:
    A list typed on one line (`_networks_row`, `_env_row`) is an `Adw.EntryRow`
    with an apply button: kept whole or not at all on `apply`, `error` on the row
    until the next change, and the text left as typed (setting it would offer it to
-   be applied again). `state.setting_allowed` judges the same value on the
+   be applied again). A stored list the line can't show as it is
+   (`sessionenv.fits_text`) makes the row not editable. `state.setting_allowed` judges the same value on the
    service, for a client that did not.
 3. Search words: the dialog's search is Collins' own (`prefssearch.matches`,
    word-wise, unanchored), reading each row's title/subtitle plus the

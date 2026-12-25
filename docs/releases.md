@@ -228,7 +228,8 @@ downloads of each version, see the
   *Environment…* in a session's right-click menu for that one. `{port}` in a
   value is a free port of the session's own, so each session can have, say, its
   own adb server: see [Session environment](/guide/features#session-environment).
-  In the service API it is the `env` family.
+  In the service API it is the `env` family. The app's two state files are now
+  readable by you alone.
 
 - **A session can ask what your machine lends it.** A new session tool,
   `client_access`, tells the agent whether commands may run on your machine and

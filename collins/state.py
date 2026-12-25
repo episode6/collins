@@ -231,7 +231,8 @@ DEFAULT_SETTINGS = {
     # and of a session's terminal, so what already runs keeps what it has.
     "session_env": [],
     # The same for a session launched able to route to a client's network
-    # (client reach), over the ones above. Read in the same place.
+    # (client reach), over the ones above. Read in the same place for a
+    # terminal, and for the agent at each launch, which carries them.
     "reach_session_env": [],
     # The networks this device lends a session whose network is on (client
     # reach), as CIDR strings. Empty: detected, the private networks this
