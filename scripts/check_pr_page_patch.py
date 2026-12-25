@@ -57,7 +57,7 @@ gi.require_version("Adw", "1")
 import e2e_service  # noqa: E402
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
-from collins import i18n, prdetail, prview  # noqa: E402
+from collins import i18n, prdetail, prview, remoteprs  # noqa: E402
 from collins.app import apply_gtk_settings  # noqa: E402
 from collins.prstatus import PullRequest  # noqa: E402
 
@@ -454,6 +454,63 @@ def step_big_file() -> bool:
     # Last, since the menu pops up on the next turn and takes the keyboard.
     labels = view.context_menu_labels("collins/a.py", 0, 0)
     check("a right-click offers Copy and Add note alone", labels == ["Copy", "Add note"], labels)
+    return reopen(step_reopened)
+
+
+def detail_reads() -> int:
+    """The `pr.detail` requests the service has served (its stub's calls)."""
+    return len([c for c in e2e_service.stub_calls() if c["stub"] == "pr_detail"])
+
+
+def reopen(then) -> bool:
+    """Put a new page for the same PR in the window, as a switch away from
+    its session and back does, and run *then* on it."""
+    state["reads"] = detail_reads()
+    state["last"] = state["page"]._detail
+    pr = PullRequest(number=55, url=PR_URL, repository="episode6/collins")
+    state["page"] = prview.PrViewPage(pr, lambda: HOST)
+    state["win"].set_content(state["page"])
+    # Read on the turn that mapped it: nothing has had time to be fetched.
+    state["at_once"] = (state["page"].get_mapped(), state["page"]._detail)
+    return later(then, 800)
+
+
+def step_reopened() -> bool:
+    page = state["page"]
+    mapped, shown = state["at_once"]
+    check("a page opened again is mapped at once", mapped)
+    check("…drawing the last detail read, with no wait", shown is state["last"] and shown is not None)
+    check("…its title and its cards", page._title.get_label() == "A title" and len(column(page)) > 5)
+    check("…and its files", len(sections(page)) == 3, len(sections(page)))
+    check("…asking gh nothing", detail_reads() == state["reads"], detail_reads() - state["reads"])
+    # The PR moves while its page is away.
+    detail = replace(base_detail(), body="Rewritten meanwhile.")
+    e2e_service.update_stubs(pr_detail=prdetail.detail_record(detail))
+    remoteprs.details_moved([PR_URL])
+    return reopen(step_reopened_moved)
+
+
+def step_reopened_moved() -> bool:
+    page = state["page"]
+    _mapped, shown = state["at_once"]
+    check("a PR that moved still draws what was kept", shown is state["last"] and shown is not None)
+    check("…and is read again", detail_reads() == state["reads"] + 1, detail_reads() - state["reads"])
+    check("…showing what changed", page._detail.body == "Rewritten meanwhile.", page._detail.body[:40])
+    # A deep link into a page whose kept detail is out of date waits for the
+    # read; one that fails must not leave it waiting.
+    e2e_service.update_stubs(pr_detail=None)
+    remoteprs.details_moved([PR_URL])
+    reopen(step_deep_link)
+    state["page"].reveal_unresolved()  # before or after the map, as it falls
+    state["page"]._pending_reveal = True
+    return GLib.SOURCE_REMOVE
+
+
+def step_deep_link() -> bool:
+    page = state["page"]
+    check("a failed read says so over the kept detail",
+          page._banner.get_reveal_child() and page._detail is not None)
+    check("…and the deep link lands on it", not page._pending_reveal)
     return done()
 
 

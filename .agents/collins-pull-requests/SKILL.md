@@ -418,6 +418,19 @@ stack query (below). Everything
 parsed is repository content: tolerant parsing, bounded strings, http(s)-only
 URLs, refs must be 40-hex commits (`_oid`).
 
+**The client keeps the details it read** (`remoteprs.fetch_detail` →
+`cached_detail`, by URL, the 16 most recently used, for the app's life): a
+page dies with its tab, and a window shows one session tab, so a page's own
+copy is gone at every switch. `PrViewPage._on_map` draws the kept detail
+whatever its age, and fetches unless `detail_is_current`: under
+`DETAIL_FRESH_S` (60 s), no `details_moved` since it was *asked for*, and its
+summary equal to `prstatus.known`'s. `details_moved` is called by every
+action (`remoteprs._action`, failed ones too; a stack merge calls `all_details_moved`)
+and by `App._on_run_finished`, tab or no tab. Anything new that changes a PR
+must call it. `forget_details` goes with `forget_statuses` at a switch of
+service. A check that builds a second page for a URL gets the first one's
+detail: call `remoteprs.forget_details()` for a page that starts from nothing.
+
 **The stack a PR is in** rides the detail (`prstack.py`, GTK-free,
 `tests/test_prstack.py`). After the diff, `fetch` asks `prstack.fetch(url)`:
 one plain `gh api graphql` (`PullRequest.stack`; no extension needed to

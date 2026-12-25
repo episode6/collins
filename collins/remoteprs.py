@@ -34,12 +34,20 @@ app's link (`apilink.current`). They block on gh, so they are called from
 worker threads, as before. A link that refuses reads as the failure the
 function would have answered (an error's words, None, an empty list).
 
+**The details read are kept** (`cached_detail`), for the app's life and by
+URL: a page dies with its tab, and a window that shows one session closes a
+tab at every switch, so a page alone would load its PR from nothing each
+time its session came back. A new page draws the kept copy at once, and
+reads again only when that is no longer current (`detail_is_current`).
+
 GTK-free: GObject only.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from pathlib import Path
 
 from gi.repository import GObject
@@ -56,6 +64,13 @@ log = logging.getLogger(__name__)
 # What an action answers on a service that serves no `prs` (D5): nothing
 # crosses the wire, and every surface that could reach one is hidden.
 NO_PRS = N_("This service has no pull requests")
+
+# How many PRs' details are kept (a detail holds its whole diff, so this is
+# bounded by count and the least recently used goes first), and how long one
+# is shown again without asking gh. Short of that age it is asked for again
+# as soon as something says the PR moved (see `detail_is_current`).
+DETAILS_KEPT = 16
+DETAIL_FRESH_S = 60.0
 
 
 class RemotePrStore(GObject.Object):
@@ -180,7 +195,14 @@ def _call(message: dict, timeout: float | None = None) -> dict | None:
 
 
 def _action(message: dict, timeout: float | None = None) -> str | None:
-    reply = _call(message, timeout)
+    try:
+        reply = _call(message, timeout)
+    finally:
+        # Failed or not: a wait that ran out may be for an action that lands.
+        if message.get("key") in practions.STACK_MERGES:
+            all_details_moved()  # the stack's other PRs moved with it
+        else:
+            details_moved([message["pr"]["url"]])
     return (reply or {}).get("error") or None
 
 
@@ -229,10 +251,105 @@ def set_thread_resolved(pr: PullRequest, thread_id: str, resolved: bool) -> str 
     return _action({"t": "pr.thread", "pr": _record(pr), "thread": thread_id, "resolved": bool(resolved)})
 
 
+# -- the details kept ----------------------------------------------------------------
+
+_details_lock = threading.Lock()  # fetches land on worker threads
+# `_key` of a URL -> (detail, when it was asked for), least recently used first.
+_details: dict[str, tuple[prdetail.PullRequestDetail, float]] = {}
+# `_key` of a URL -> when the PR was last known to have moved: a detail asked for before
+# then is out of date however young it is, one still on its way included.
+_moved: dict[str, float] = {}
+_all_moved = float("-inf")  # the same for every PR at once (`all_details_moved`)
+_details_service = 0  # bumped by `forget_details`: an older fetch keeps nothing
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _key(url: str) -> str:
+    """One PR whatever case its owner and repository were written in, which
+    is how GitHub reads them (`prstack.index_of` compares the same way)."""
+    return url.lower()
+
+
+def _keep_detail(url: str, detail: prdetail.PullRequestDetail, asked: float, service: int) -> None:
+    url = _key(url)
+    with _details_lock:
+        kept = _details.get(url)
+        if service != _details_service or (kept is not None and kept[1] > asked):
+            return
+        _details.pop(url, None)
+        _details[url] = (detail, asked)
+        while len(_details) > DETAILS_KEPT:
+            _details.pop(next(iter(_details)))
+
+
+def cached_detail(url: str) -> prdetail.PullRequestDetail | None:
+    """The last detail read of *url*, whatever its age, or None. A dictionary
+    lookup, so the main loop may ask."""
+    url = _key(url)
+    with _details_lock:
+        kept = _details.pop(url, None)
+        if kept is None:
+            return None
+        _details[url] = kept  # the most recently used now
+        return kept[0]
+
+
+def detail_is_current(url: str) -> bool:
+    """Whether `cached_detail` can stand in for a new read: young enough, no
+    `details_moved` since it was asked for, and saying what the status cache
+    says (a `pr-status` that brought another state or other checks is news
+    the detail lacks)."""
+    url = _key(url)
+    with _details_lock:
+        kept = _details.get(url)
+        moved = max(_moved.get(url, _all_moved), _all_moved)
+    if kept is None:
+        return False
+    detail, asked = kept
+    if _now() - asked >= DETAIL_FRESH_S or asked <= moved:
+        return False
+    return prstatus.known(detail.summary) == detail.summary
+
+
+def details_moved(urls) -> None:
+    """These PRs have probably changed (an action, a finished run): what is
+    kept of them is still shown, and read again when it is."""
+    now = _now()
+    with _details_lock:
+        for url in urls:
+            _moved[_key(url)] = now
+        # Past the fresh age a mark says nothing the age does not, unless a
+        # read asked for before it is still out; none is out that long.
+        for url in [u for u, at in _moved.items() if now - at > 10 * DETAIL_FRESH_S]:
+            del _moved[url]
+
+
+def all_details_moved() -> None:
+    """`details_moved` for every PR, those whose first read is still on its
+    way included: what a stack merge moves is not known by name here."""
+    global _all_moved
+    with _details_lock:
+        _all_moved = _now()
+
+
+def forget_details() -> None:
+    """Drop everything kept: another service, maybe another gh login."""
+    global _details_service, _all_moved
+    with _details_lock:
+        _details_service += 1
+        _all_moved = float("-inf")
+        _details.clear()
+        _moved.clear()
+
+
 def fetch_detail(url: str) -> prdetail.PullRequestDetail | None:
-    """`prdetail.fetch`, on the service."""
+    """`prdetail.fetch`, on the service; what it answers is kept."""
     if not apilink.has(protocol.CAP_PRS):
         return None
+    asked, service = _now(), _details_service
     reply = _call({"t": "pr.detail", "url": url}) or {}
     record = reply.get("detail")
     detail = prdetail.detail_from_record(record)
@@ -240,6 +357,8 @@ def fetch_detail(url: str) -> prdetail.PullRequestDetail | None:
         # Fill (never overwrite) this client's status cache with the stack's
         # entries it has not heard of, before the page's _landed reads them.
         prdetail.fill_stack_statuses(record, url, detail.stack)
+    if detail is not None:
+        _keep_detail(url, detail, asked, service)
     return detail
 
 

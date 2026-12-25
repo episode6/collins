@@ -46,6 +46,7 @@ from . import (
     remotefiles,
     remotegit,
     remoteicons,
+    remoteprs,
     sandboxstatus,
     sshforward,
     statusicon,
@@ -71,6 +72,7 @@ from .copylabel import open_uri
 from .i18n import _
 from .prefs import apply_color_scheme
 from .prowed import OwedPrPages
+from .prstore import record_urls
 from .reachclient import ReachClient
 from .remotenotify import RemoteNotifications
 from .remoteprs import RemotePrStore
@@ -2659,6 +2661,7 @@ class App(Adw.Application):
             else _("Switching to {name}").format(name=connection.name)
         )
         prstatus.forget_statuses()  # the old service's; the next one replays its own
+        remoteprs.forget_details()
         self._connection.switch(transport, reason)
 
     def connection_label(self) -> str:
@@ -3230,7 +3233,10 @@ class App(Adw.Application):
         """The service counted a finish for *session_id* (D29): the window
         holding its tab re-reads the pull requests and owes the green its
         announcement — the flag the service sets next raises it. With no
-        window holding one the main window owes it."""
+        window holding one the main window owes it. Either way the details
+        kept of its pull requests are out of date: the turn that ended is the
+        likeliest thing to have moved them (`remoteprs.details_moved`)."""
+        remoteprs.details_moved(record_urls(self.store.pr_store.records(session_id)))
         for window in self.get_windows():
             if isinstance(window, MainWindow) and window.run_finished(session_id):
                 return
