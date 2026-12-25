@@ -285,7 +285,8 @@ def drive(win) -> None:
     prefs.force_close()
     until(lambda: win.get_visible_dialog() is None)
     env = terminal(tab, 4)
-    check("it reaches the next terminal, under the session's own", env.get("E2E_ALL") == "a;b", env.get("E2E_ALL"))
+    everyones = env.get("E2E_ALL")
+    check("it reaches the next terminal, under the session's own", everyones == "a;b", everyones)
     check("…which win", env.get("E2E_WHO") == SID, env.get("E2E_WHO"))
     check("a session with no client network has none of that list", "E2E_NET" not in env)
 
@@ -295,7 +296,8 @@ def drive(win) -> None:
     win.open_session(win.store.get_session(SID))
     check("…and is up again", until(lambda: len(agents()) == 2))
     env = agents()[-1]
-    check("now it has the variables", env.get("E2E_WHO") == SID and env.get("E2E_ALL") == "a;b", env.get("E2E_WHO"))
+    found = (env.get("E2E_WHO"), env.get("E2E_ALL"))
+    check("now it has the variables", found == (SID, "a;b"), found)
     check("…and a port", env.get("E2E_PORT", "").isdigit(), env.get("E2E_PORT"))
 
 
