@@ -829,6 +829,17 @@ def test_a_folder_that_cannot_be_watched_is_tried_again(scanned_store):
     assert not scans.pending
 
 
+def test_a_monitor_that_is_refused_is_none(app_state, monkeypatch):
+    """The user's inotify instances can run out: GLib raises then."""
+
+    class _Refusing:
+        def monitor_directory(self, _flags, _cancellable):
+            raise store_mod.GLib.Error("too many open files")
+
+    monkeypatch.setattr(store_mod.Gio.File, "new_for_path", lambda path: _Refusing())
+    assert store_mod.SessionStore(app_state.AppState())._watch("/nowhere") is None
+
+
 def test_manual_refresh_forces_a_rebuild_report(app_state, projects_dir, monkeypatch):
     """refresh(force_rebuild=True) must report an order change even when
     nothing moved: sidebar rows bake in on-disk state at construction time
