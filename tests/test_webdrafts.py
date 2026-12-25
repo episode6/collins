@@ -31,19 +31,22 @@ def rig(app_state, tmp_path, monkeypatch):
     monkeypatch.setattr(chats, "trust_chat_dir", trusted.append)
     state = app_state.AppState(migrate=True, device=False)
     now = SimpleNamespace(s=0.0)
+    copies = webdrafts.Copies()
     work = tmp_path / "alpha"
     work.mkdir()
 
     def desk():
-        return Desk(state, lambda _key: str(work), lambda: now.s)
+        return Desk(state, lambda _key: str(work), lambda: now.s, here.copies)
 
     here = SimpleNamespace(
-        state=state, desk=desk(), now=now, work=str(work), trusted=trusted, restart=lambda: None,
+        state=state, copies=copies, now=now, work=str(work), trusted=trusted, restart=lambda: None,
         drafts=state.get_new_chat_drafts,
         texts=lambda: sorted(record["text"] for record in state.get_new_chat_drafts().values()),
     )  # fmt: skip
 
     def restart():
+        """What the service keeps in memory is gone."""
+        here.copies.clear()
         here.desk = desk()
 
     def window(draft_id, text, **kw):
@@ -53,6 +56,7 @@ def rig(app_state, tmp_path, monkeypatch):
         return draft_id
 
     here.restart, here.window = restart, window
+    restart()
     words = itertools.count()  # each form that is served has its own
 
     def page(draft="", key=ALPHA, device=PHONE, word=None):
@@ -369,7 +373,8 @@ def service(rig, app_state, projects_dir, tmp_path, monkeypatch):
     core = ServiceCore(state=rig.state, state_dir=tmp_path / "pty")
     core.start_store(SessionStore(rig.state))
     client = inproc.LoopbackServer(core).connect(lambda *_a: None, lambda *_a: None)
-    rig.core = core
+    rig.core, rig.copies = core, core.draft_copies
+    rig.restart()
 
     def put(draft_id, value):
         asked = {"t": "state.set", "key": "new_chat_drafts", "entry": draft_id, "value": value}
@@ -426,15 +431,80 @@ def test_a_window_that_removes_a_phones_text(service):
     assert page.save("the phone's on").copied == "moved" and service.texts() == ["the phone's on"]
 
 
-def test_a_draft_that_only_reads_the_same_is_not_written_over(service):
-    """A chat's draft that is gone, after a restart: nothing says that the one
-    with the same text is a copy of it."""
-    page, twin = service.page(key=CHATS_GROUP), service.page(key=CHATS_GROUP)
-    page.save("hello")
-    twin.save("hello")
-    service.state.remove_new_chat_draft(page.draft)
-    service.restart()
-    assert page.save("goodbye").copied == "gone" and service.texts() == ["goodbye", "hello"]
+@pytest.mark.parametrize("key", [ALPHA, CHATS_GROUP])
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_draft_that_only_reads_the_same_is_not_written_over(service, key, gone):
+    page, twin = service.page(key=key), service.page(key=key)
+    draft, other = page.save("hello").draft, twin.save("hello").draft
+    service.put(draft, newchat.seen_draft(service.drafts()[draft]))  # shown, so it leaves no copy
+    if gone:
+        service.remove(draft)
+    else:
+        service.write(draft, "the window's")
+    before = service.drafts()[other]
+    saved = page.save("goodbye")
+    assert saved.copied == ("gone" if gone else "changed") and saved.draft not in (draft, other)
+    assert service.drafts()[other] == before and service.told() == []
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_page_whose_copy_is_forgotten_or_changed_makes_another(service, remove):
+    for restarted in (True, False):
+        page = service.page()
+        draft = page.save("the phone's").draft
+        service.remove(draft) if remove else service.write(draft, "the window's")
+        copy = service.copies[draft]
+        service.restart() if restarted else service.write(copy, "changed in the window")
+        kept = service.drafts()[copy]
+        saved = page.save("the phone's, and more")
+        assert saved.copied == ("gone" if remove else "changed") and saved.draft != copy
+        assert service.drafts()[copy] == kept
+
+
+def test_the_last_copy_of_a_draft_is_the_one_gone_on_in(service):
+    """Copied, and the page has not heard; another page writes the draft, which
+    is copied again. The first page's text is in the older copy: not its own."""
+    page = service.page()
+    draft = page.save("first").draft
+    service.write(draft, "the window's")
+    first = service.copies[draft]
+    service.page(draft).save("second")
+    service.write(draft, "the window's again")
+    assert service.copies[draft] != first and list(service.copies) == [draft]
+    assert page.save("first, and more").copied == "changed"
+    assert service.texts() == ["first", "first, and more", "second", "the window's again"]
+
+
+def test_a_copy_that_is_copied_itself(service):
+    page = service.page()
+    draft = page.save("one").draft
+    service.remove(draft)
+    copy = page.save("one two").draft
+    assert copy == service.copies[draft]
+    service.remove(copy)
+    assert page.save("one two three").copied == "moved" and page.draft == service.copies[copy]
+    assert service.texts() == ["one two three"]
+
+
+def test_the_copies_remembered_are_bounded():
+    copies = webdrafts.Copies()
+    for n in range(webdrafts.COPIES_KEPT_MAX):
+        copies.add(webdrafts.Kept(f"d{n}", f"c{n}", {}, ""))
+    copies.add(webdrafts.Kept("d0", "again", {}, ""))
+    copies.add(webdrafts.Kept("new", "c", {}, ""))
+    assert len(copies) == webdrafts.COPIES_KEPT_MAX and copies["d0"] == "again" and "d1" not in copies
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_chats_copy_shares_the_folder_and_is_gone_on_in(service, remove):
+    page = service.page(key=CHATS_GROUP)
+    draft = page.save("hello").draft
+    cwd = service.drafts()[draft]["cwd"]
+    service.remove(draft) if remove else service.write(draft, "the window's")
+    assert os.listdir(chats.CHATS_DIR) == [os.path.basename(cwd)]
+    saved = page.save("hello there")
+    assert saved.copied == "moved" and saved.draft == service.copies[draft]
+    assert service.drafts()[saved.draft]["cwd"] == cwd
 
 
 def test_an_unmarked_record_is_the_windows_own(service):
@@ -502,6 +572,17 @@ def test_the_copy_and_the_write_are_one_save(service):
     assert saves == [["the phone's", "the window's"]]
 
 
+def test_the_mark_is_the_services_when_the_look_fails_too(service, monkeypatch):
+    monkeypatch.setattr(webdrafts, "before_client_write", lambda *_a: 1 / 0)
+    record = newchat.draft_record(service.work, "claude", "x", None, None, 1.0)
+    service.put("draft-a", {**record, "web": True})
+    assert service.drafts() == {"draft-a": record}
+    service.whole({"draft-b": {**record, "web": True}, "draft-c": "no record"})
+    assert service.drafts() == {"draft-b": record}
+    service.remove("draft-b")
+    assert service.drafts() == {}
+
+
 @pytest.mark.parametrize("remove", [False, True])
 def test_the_mark_outlives_the_service(service, app_state, remove):
     draft = service.page().save("the phone's").draft
@@ -509,8 +590,8 @@ def test_the_mark_outlives_the_service(service, app_state, remove):
     assert record["web"] is True
     drafts = json.loads(json.dumps({draft: record}))
     written = None if remove else {**record, "text": "the window's"}
-    _value, [(_id, kept, msgid)] = webdrafts.before_client_write(drafts, draft, written)
-    assert kept["text"] == "the phone's"
+    _value, [(source, _id, kept, msgid)] = webdrafts.before_client_write(drafts, draft, written)
+    assert (source, kept["text"]) == (draft, "the phone's")
     assert msgid == (webdrafts.REMOVED_MSGID if remove else webdrafts.OVERWRITTEN_MSGID)
 
 

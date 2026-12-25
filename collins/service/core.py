@@ -164,6 +164,7 @@ from .. import (
     chats,
     clisetup,
     mcptools,
+    newchat,
     notifycenter,
     panelhistory,
     proctree,
@@ -348,6 +349,8 @@ class ServiceCore:
         Without one (a check or a test driving ptys alone) the core is the
         pty half only, and the store's requests are `unknown`."""
         self.state = state
+        # Which copy was kept of which phone's draft (`_unseen_drafts`).
+        self.draft_copies = webdrafts_mod.Copies()
         # The web interface (`service/web.py`): None without a state, whose
         # settings it is made of; inert until `start_web`.
         self.web: web_mod.WebFront | None = None
@@ -2277,7 +2280,7 @@ class ServiceCore:
             )
         state = self.state
         before = state.export_key(name)
-        kept: list[tuple[str, dict, str]] = []
+        kept: list[webdrafts_mod.Kept] = []
         if entry is None:
             if name == "settings":
                 return protocol.refuse(
@@ -2316,12 +2319,13 @@ class ServiceCore:
                 return protocol.refuse(
                     message.id, protocol.ERROR_REFUSED, "{key} does not take that value", {"key": name}
                 )
-        for draft_id, record, _msgid in kept:
-            state.new_chat_drafts[draft_id] = record
+        for copy in kept:
+            state.new_chat_drafts[copy.draft] = copy.record
+            self.draft_copies.add(copy)
         if state.export_key(name) != before:
             state.save()  # the write and what was kept of the drafts, in one
-            for _draft_id, _record, msgid in kept:
-                self._tell_of_draft(msgid)
+            for copy in kept:
+                self._tell_of_draft(copy.msgid)
             if name == "settings":
                 # A client's answer to "where is claude" (the welcome, or
                 # Preferences) goes on this PATH at once: the next spawn,
@@ -2341,14 +2345,21 @@ class ServiceCore:
                     self._reach_tell("exec_switched")
         return protocol.reply(message.id)
 
-    def _unseen_drafts(self, entry: str | None, value) -> tuple[object, list[tuple[str, dict, str]]]:
+    def _unseen_drafts(self, entry: str | None, value) -> tuple[object, list[webdrafts_mod.Kept]]:
         """`webdrafts.before_client_write`, which can be the end of no client's
-        write: one it fails on goes on as it came."""
+        write: one it fails on goes on as it came, without the web's mark, which
+        is the service's alone to set."""
         try:
             return webdrafts_mod.before_client_write(self.state.new_chat_drafts, entry, value)
         except Exception:
             log.exception("a client's write of a draft: what it replaces could not be looked at")
-            return value, []
+
+            def unmarked(record):
+                return newchat.seen_draft(record) if isinstance(record, dict) else record
+
+            if entry is not None or not isinstance(value, dict):
+                return unmarked(value), []
+            return {draft_id: unmarked(record) for draft_id, record in value.items()}, []
 
     def _tell_of_draft(self, msgid: str) -> None:
         try:

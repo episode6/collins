@@ -194,9 +194,14 @@ const keepDraft = () => {
   };
   const sorry = (reason) => say(line.dataset.failed.replace("{reason}", () => reason));
 
-  const kept = (answer) => {
+  const kept = (answer, last) => {
     failed = unheard = unpaired = retried = false;
-    if (answer.stale) return;
+    if (answer.stale) {
+      // A save this late or a later one is kept: what is in the form, if there is
+      // no later one. Else that one's own answer, or the lack of it, says.
+      if (last && !dirty()) say(answer.draft ? line.dataset.saved : "");
+      return;
+    }
     if (answer.draft || field.draft.value) {
       const at = answer.draft ? `?draft=${encodeURIComponent(answer.draft)}` : "";
       window.history.replaceState(null, "", form.dataset.here + at);
@@ -259,7 +264,7 @@ const keepDraft = () => {
     clearTimeout(timer);
     if (mine < heard) return;
     heard = mine;
-    if (reply && reply.status === 200) kept(answer);
+    if (reply && reply.status === 200) kept(answer, mine === seq);
     else lost(reply, answer);
   };
 

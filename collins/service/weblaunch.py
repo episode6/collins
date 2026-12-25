@@ -166,7 +166,9 @@ class Launcher:
         self._models_asked: float | None = None
         self._launches: dict[str, Launch] = {}
         # What was written on a phone and not started yet.
-        self.drafts = webdrafts.Desk(core.state, self._folder, clock) if core is not None else None
+        self.drafts = (
+            webdrafts.Desk(core.state, self._folder, clock, core.draft_copies) if core is not None else None
+        )
 
     # -- the form ----------------------------------------------------------------------
 

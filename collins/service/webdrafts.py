@@ -20,8 +20,10 @@ What a page saw of a draft is a fingerprint (`newchat.draft_fingerprint`), which
 the page hands back as `base`. A page's own two saves can cross on the way
 (the one sent as the page is hidden, beside one still in flight) and a reply can
 get lost, which `base` cannot tell from a second writer: `Desk` remembers, per
-served page, where its last save went (`_Page`), in memory. After a restart
-`base` alone decides, and the worst of that is a copy.
+served page, where its last save went (`_Page`), in memory. A page whose text was
+kept as a copy goes on in that copy, which `Copies` knows by the draft it was made
+of: never in a draft that only reads the same. That is in memory too. After a
+restart `base` alone decides, and the worst of that is a copy.
 
 GTK-free, and the main loop's. `web` has the requests, `weblaunch` the form.
 """
@@ -34,6 +36,8 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
+from typing import NamedTuple
 
 from .. import chats, newchat, panelhistory, webauth
 from ..i18n import N_
@@ -46,6 +50,8 @@ GROUP_DRAFTS_MAX = 50  # in a project, or in Chats: past it nothing new is made
 DRAFTS_MAX = 200  # in all, likewise
 COPIES_MAX = 400  # in all, where a copy is refused too: refusing one loses text
 PAGES_MAX = 200
+COPIES_KEPT_MAX = 200  # what `Copies` holds
+EMPTY: Mapping[str, str] = MappingProxyType({})
 SAVES_PER_S, SAVES_BURST = 2, 10  # for each device
 
 # What `decide` says is to be done.
@@ -111,13 +117,11 @@ class Body:
 
 @dataclass(frozen=True)
 class _Page:
-    """Where a page's last accepted save went, and what it wrote. `cwd` is the
-    folder of that draft."""
+    """Where a page's last accepted save went, and what it wrote."""
 
     draft: str
     seq: int
     base: str
-    cwd: str = ""
 
 
 @dataclass(frozen=True)
@@ -127,17 +131,38 @@ class Decision:
     why: str = ""
 
 
+class Kept(NamedTuple):
+    """A copy to be made of the draft *of*: its id, its record, and what to tell
+    the person."""
+
+    of: str
+    draft: str
+    record: dict
+    msgid: str
+
+
+class Copies(OrderedDict):
+    """The last copy kept of each draft, by the draft's id: where a page goes on
+    whose text it is. In memory, so after a restart it goes on in a new draft."""
+
+    def add(self, kept: Kept) -> None:
+        self[kept.of] = kept.draft
+        self.move_to_end(kept.of)
+        while len(self) > COPIES_KEPT_MAX:
+            self.popitem(last=False)
+
+
 def decide(
     drafts: Mapping[str, dict],
     body: Body,
     page: _Page | None = None,
     seq: int | None = None,
-    folder: str = "",
+    copies: Mapping[str, str] = EMPTY,
 ) -> Decision:
     """Where the save *body* goes. *drafts* are those of the page's own project,
-    whose folder is *folder*, or of Chats, which have none. *page* is what is
-    remembered of the page that sent it, whose word on where it writes counts
-    for less than ours: it may not have heard."""
+    or of Chats. *page* is what is remembered of the page that sent it, whose
+    word on where it writes counts for less than ours: it may not have heard.
+    *copies* has the last copy that was kept of each draft (`Copies`)."""
     if page is not None and seq is not None and seq <= page.seq:
         return Decision(SUPERSEDED, page.draft)
     target, expected = (page.draft, page.base) if page is not None else (body.draft, body.base)
@@ -155,24 +180,20 @@ def decide(
     if not worthy:
         return Decision(NOTHING)
     why = GONE if stored is None else CHANGED
-    if expected:
-        # The copy that `before_client_write` made of this page's text has the
-        # folder of the draft. Without it a draft that only reads the same could
-        # be written over: a chat's that is gone, after a restart, is not known.
-        cwd = stored["cwd"] if stored is not None else (page.cwd if page is not None else "") or folder
-        for draft_id, other in drafts.items():
-            same = other["cwd"] == cwd and newchat.draft_fingerprint(other) == expected
-            if draft_id != target and same:
-                return Decision(MOVED, draft_id, why)
+    # This page's own text, kept when a window wrote over it. Never another draft
+    # that reads the same: that is not this page's to write.
+    copy = copies.get(target, "")
+    if expected and copy in drafts and newchat.draft_fingerprint(drafts[copy]) == expected:
+        return Decision(MOVED, copy, why)
     return Decision(COPIED, target, why)
 
 
 def before_client_write(
     drafts: Mapping[str, dict], entry: str | None, value: object
-) -> tuple[object, list[tuple[str, dict, str]]]:
+) -> tuple[object, list[Kept]]:
     """What a client's write of the drafts comes to, before it is applied:
     *value* with no mark in it, which is the service's alone to set, and the
-    drafts to keep beside it, each an id, a record and what to tell the person.
+    drafts to keep beside it.
     *entry* is the draft written, None for all of them at once; *value* None is
     a removal. A write that the state will not take keeps nothing."""
     if entry is not None:
@@ -201,7 +222,7 @@ def before_client_write(
             continue
         copy = {key: slot for key, slot in newchat.seen_draft(stored).items() if key != "layout"}
         told = REMOVED_MSGID if record is None else OVERWRITTEN_MSGID
-        kept.append((newchat.new_draft_id(), {**copy, "created": time.time()}, told))
+        kept.append(Kept(draft_id, newchat.new_draft_id(), {**copy, "created": time.time()}, told))
     return value, kept
 
 
@@ -235,10 +256,18 @@ class Saved:
 
 class Desk:
     """The drafts as the web reads and writes them, over `AppState`. *folder*
-    answers where a new draft of a project belongs, "" for nowhere."""
+    answers where a new draft of a project belongs, "" for nowhere. *copies* is
+    the service's `Copies`, which is only read here."""
 
-    def __init__(self, state, folder: Callable[[tuple[str, str]], str], clock=time.monotonic) -> None:
+    def __init__(
+        self,
+        state,
+        folder: Callable[[tuple[str, str]], str],
+        clock=time.monotonic,
+        copies: Mapping[str, str] = EMPTY,
+    ) -> None:
         self._state = state
+        self._copies = copies
         self._folder = folder
         self._clock = clock
         self._pages: OrderedDict[tuple, _Page] = OrderedDict()
@@ -282,12 +311,10 @@ class Desk:
         key = (device, group, page)
         known = self._pages.get(key) if page and seq is not None else None
         drafts = self.of(group)
-        folder = "" if group == CHATS_GROUP else self._folder(group)
-        decision = decide(drafts, body, known, seq, folder)
+        decision = decide(drafts, body, known, seq, self._copies)
         saved = self._carry_out(decision, group, drafts.get(decision.draft), body)
         if page and seq is not None and not saved.stale:
-            cwd = self._state.get_new_chat_draft(saved.draft)["cwd"] if saved.draft else ""
-            self._pages[key] = _Page(saved.draft, seq, saved.base, cwd)
+            self._pages[key] = _Page(saved.draft, seq, saved.base)
             self._pages.move_to_end(key)
             while len(self._pages) > PAGES_MAX:
                 self._pages.popitem(last=False)

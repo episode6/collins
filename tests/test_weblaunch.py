@@ -41,6 +41,7 @@ class LaunchCore:
 
     def __init__(self, app_state) -> None:
         self.state = app_state.AppState(migrate=True, device=False)
+        self.draft_copies = {}
         self.store = SessionStore(self.state)
         self.ids: set[str] = set()
         self.feed = StoreFeed(self.store, self.state, lambda: self.ids)

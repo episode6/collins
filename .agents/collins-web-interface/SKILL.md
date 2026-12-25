@@ -278,11 +278,19 @@ notices. The records are the window's (`collins-composer-and-new-chat`).
   flight), and a reply gets lost: `Desk._pages` remembers where each served page's
   last save went, by the form's `once` word and the script's `seq`. After a restart
   `base` alone decides, and the worst of it is a copy.
+- **A page goes on in the copy kept of its own draft** (`copied: "moved"`), which
+  `ServiceCore.draft_copies` (`webdrafts.Copies`, draft id to copy id) knows. Do not
+  look for it by folder and text: every draft of a project has the same folder, and
+  two that read the same would become one. A restart forgets it: a third draft.
 - **The mark `web: true`** says that no window has shown this text. Every write from
   the web sets it, `_req_state_set` strips it from every client's write, and a window
   says "I show it" by writing the record it opened. A client's write over a marked
   text it does not begin with, or a removal, keeps the text as a draft first, with a
-  notification. `before_client_write` fails no write of a window, whatever happens.
+  notification. `before_client_write` fails no write of a window, whatever happens,
+  and a write it fails on still loses the mark (`ServiceCore._unseen_drafts`).
+- **That copy of a chat's draft names the chat's folder**: the hook makes none. No
+  chat that is trashed or deleted takes the folder from another session
+  (`SessionStore._trash_chat_dirs`, `SessionStore.delete`), and a start makes it again.
 - **A failed `state.json` write is rolled back in memory** (`Desk._write`), or the same
   save sent again would be a conflict with itself.
 - **Start removes the draft only if it is still what the page saw**, and starts

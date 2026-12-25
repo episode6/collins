@@ -457,6 +457,9 @@ def test_the_script():
     # A browser refuses `keepalive` for more than 64 KiB, and the save with it.
     assert "keepalive: hiding && new Blob([body]).size <= KEEPALIVE_MAX" in script
     assert int(re.search(r"KEEPALIVE_MAX = (\d+);", script)[1]) == 60000
+    # An overtaken save says "Saved" for itself alone: a later one may still fail.
+    assert "if (last && !dirty()) say(answer.draft ? line.dataset.saved : \"\");" in script
+    assert "kept(answer, mine === seq)" in script
     # A redirect is to the pairing page, which a followed one would hide.
     assert 'redirect: "manual"' in script and 'credentials: "same-origin"' in script
     # It says nothing of its own: a string in it is a name.
