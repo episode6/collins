@@ -472,15 +472,15 @@ def reason_fault(events: list[dict]) -> str | None:
 
 def coming_up_fault(events: list[dict]) -> str | None:
     """Rule 10: what a session launched able to route said on its way there.
-    Its last word before `ready: true` is `starting`, and once it has said
-    `starting` it says nothing else until then."""
+    It says `starting` before `ready: true`, and from then on nothing else but
+    `failed`, which a routing that comes late can still follow."""
     stands = _stands(events)
     if (True, "") not in stands:
         return f"it never said `ready: true`: {stands}"
     before = [reason for _ready, reason in stands[: stands.index((True, ""))]]
-    if before and before[-1] != "starting":
+    if before and "starting" not in before:
         return f"it was {before[-1]!r} until it was ready, never `starting`"
-    if "starting" in before and set(before[before.index("starting") :]) != {"starting"}:
+    if before and not set(before[before.index("starting") :]) <= {"starting", "failed"}:
         return f"it was `starting` and then something else before it was ready: {before}"
     return None
 

@@ -1046,7 +1046,9 @@ serving client, below).
     it stand for a bounded time only (Collins: ten seconds). Before that it
     has no bound: a launch that is held back, or a shell that is slow or
     never runs the agent, reads `starting` for as long as the pty lives. A
-    client that reads it offers no restart, which would only start the
+    session that reads `failed` can still become ready: its routing may only
+    be late, and `ready: true` then follows `failed`. A
+    client that reads `starting` offers no restart, which would only start the
     session over. A client takes a reason it does not know for "it cannot
     route". `net` and `exec` say whether a serving client
     exists for the kind, `routes` what the `net` one offered after the

@@ -231,12 +231,21 @@ class CheckTests(unittest.TestCase):
         ):
             self.assertIn("with the reason", checks.reason_fault(wrong) or "")
 
-    def test_a_session_is_starting_and_nothing_else_until_it_is_ready(self):
-        for reasons in (("starting", ""), ("off", "starting", ""), ("",), ("starting", "", "failed")):
+    def test_a_session_is_starting_or_failed_and_nothing_else_until_it_is_ready(self):
+        for reasons in (
+            ("starting", ""),
+            ("off", "starting", ""),
+            ("",),
+            ("starting", "", "failed"),
+            ("starting", "failed", ""),
+            ("failed", "starting", ""),
+        ):
             self.assertIsNone(checks.coming_up_fault(self.said(*reasons)), reasons)
         for reasons, fault in (
             (("off", ""), "never `starting`"),
-            (("starting", "off", ""), "never `starting`"),
+            (("failed", ""), "never `starting`"),
+            (("starting", "off", ""), "something else"),
+            (("starting", "unavailable", ""), "something else"),
             (("starting", "off", "starting", ""), "something else"),
             (("starting", "failed"), "never said `ready: true`"),
             ((), "never said `ready: true`"),
