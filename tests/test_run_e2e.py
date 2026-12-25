@@ -245,10 +245,15 @@ e2e_service.start_keeper(app_id, dict(os.environ))
 client = keeper.KeeperClient(server.keeper_socket_path(app_id))
 client.connect()
 pid, _master = client.spawn(1, ["bash", "-ic", "sleep 300; :"], "/", dict(os.environ), 80, 24)
+deadline = time.monotonic() + 20
+def waited_for(what):
+    if time.monotonic() > deadline:
+        sys.exit(f"20 s and still waiting for {what}")
+    time.sleep(0.02)
 while not (jobs := open(f"/proc/{pid}/task/{pid}/children").read().split()):
-    time.sleep(0.02)
+    waited_for("the shell to start its job")
 while open(f"/proc/{jobs[0]}/comm").read().strip() != "sleep":
-    time.sleep(0.02)
+    waited_for("the job to be the sleep")
 print(jobs[0], flush=True)
 os.kill(os.getpid(), signal.SIGKILL)
 """

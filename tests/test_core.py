@@ -2863,6 +2863,106 @@ def test_a_cli_gone_inside_the_spawn_leaves_its_pty_for_the_client_that_asked(tm
         pump(0.3)
 
 
+def _slow_spawn(tmp_path, monkeypatch, wait_s):
+    """A `spawn` that takes longer than the wait for the client that asked
+    (*wait_s*), and whose CLI is seen up and gone inside it: the rig and the
+    reply, with no turn of the loop after it."""
+    from collins.service import hosting
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=600.0)
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", wait_s)
+    seen = _seen_up_and_gone_in_the_spawn(monkeypatch)
+    stage_cli(f"echo 'no such option'; sleep {wait_s + 0.3}; exit 1")
+    started = time.monotonic()
+    pty = spawn_agent(client, tmp_path)["pty"]
+    assert seen == [True], "the staging never saw the CLI up"
+    assert time.monotonic() - started > wait_s, "the staging was not slow"
+    return srv, core, client, pty
+
+
+def test_a_spawn_slower_than_the_wait_leaves_its_pty_for_the_client_that_asked(tmp_path, monkeypatch):
+    """The launch takes nothing from the wait, which counts from the reply:
+    the pty is there to attach to, and stays once it is shown."""
+    srv, core, client, pty = _slow_spawn(tmp_path, monkeypatch, wait_s=0.3)
+    try:
+        assert pty in core.ptys.ptys, "ended inside the spawn that asked for it"
+        client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+        pump(0.8)  # past where the wait would have ended
+        assert pty in core.ptys.ptys
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("asker", ["never attaches", "goes"])
+def test_a_slow_spawn_nobody_comes_for_is_closed_after_its_reply(tmp_path, monkeypatch, caplog, asker):
+    """What asked for the shell alone to be ended did so inside the request,
+    and nothing asks again by itself (no tick here): the wait's own end does,
+    counted from the reply and saying what it waited for. A client that goes
+    ends the wait at once."""
+    caplog.set_level("INFO", logger="collins.service.hosting")
+    wait_s = 1.0
+    srv, core, client, pty = _slow_spawn(tmp_path, monkeypatch, wait_s=wait_s)
+    replied = time.monotonic()
+    try:
+        assert pty in core.ptys.ptys
+        if asker == "goes":
+            client.close()
+            assert core.sessions[pty].pty().master < 0, "still awaited with its client gone"
+        assert pump(10, lambda: pty not in core.ptys.ptys), "the shell alone was kept for good"
+        if asker == "never attaches":
+            assert time.monotonic() - replied >= wait_s
+        ended = [r.getMessage() for r in caplog.records if "a shell alone with no client" in r.getMessage()]
+        assert len(ended) == 1 and "startup hold" not in ended[0]
+        assert ("the client that asked for it never attached" in ended[0]) is (asker == "never attaches")
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
+@pytest.mark.parametrize("fails", ["refused", "before the pty", "after it", "at the end"])
+def test_a_failed_spawn_leaves_nothing_awaited_for_good(tmp_path, monkeypatch, fails):
+    """However the launch ends, the wait has an end: a pty still there after a
+    failure (nobody was told of it) is awaited no longer than any other."""
+    from collins.service import hosting, ptyserver
+    from collins.service import session as session_mod
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("staged")
+
+    def refused(*_args, **_kwargs):
+        raise ptyserver.SpawnError("staged")
+
+    records = []
+    init = hosting.SessionRecord.__init__
+
+    def noted(self, *args, **kwargs):
+        records.append(self)
+        init(self, *args, **kwargs)
+
+    srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=0.3)
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 0.3)
+    monkeypatch.setattr(hosting.SessionRecord, "__init__", noted)
+    if fails == "refused":
+        monkeypatch.setattr(core.ptys, "spawn", refused)
+    elif fails == "before the pty":
+        monkeypatch.setattr(session_mod.Session, "spawn", boom)
+    elif fails == "after it":
+        monkeypatch.setattr(session_mod.Session, "start_resolver", boom)
+    else:
+        monkeypatch.setattr(core, "publish_pty", boom)
+    stage_cli(None)
+    try:
+        with pytest.raises(loopback.RequestRefused):
+            spawn_agent(client, tmp_path)
+        (record,) = records
+        assert record._awaited is not None and record._awaited[1] is not None, "awaited for good"
+        assert pump(10, lambda: not core.ptys.ptys and not core.sessions), "its pty was kept for good"
+    finally:
+        srv.shutdown()
+        pump(0.3)
+
+
 def test_a_cli_gone_before_the_attach_leaves_its_pty_for_the_client_that_asked(tmp_path, monkeypatch):
     """The same with the loop turning between the reply and the attach: the
     CLI is seen up and seen gone, and the pty is there to attach to."""
@@ -2977,9 +3077,9 @@ def test_a_shell_asked_about_for_good_is_asked_in_the_same_words(tmp_path, monke
     asked = []
     schedule = hosting.SessionRecord._schedule_orphan_recheck
 
-    def scheduled(self, delay_s, why):
+    def scheduled(self, delay_s, why, *over):
         asked.append(why)
-        schedule(self, delay_s, why)
+        schedule(self, delay_s, why, *over)
 
     srv, core, client, _ends = _orphan_rig(tmp_path, monkeypatch, hold_s=0.2)
     monkeypatch.setattr(hosting.SessionRecord, "_schedule_orphan_recheck", scheduled)

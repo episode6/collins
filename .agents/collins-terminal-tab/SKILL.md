@@ -534,8 +534,12 @@ row or anything that would attach to it, so the service ends it rather
 than keep it for its life. A pty mid-close is left to its close flow.
 **The wait for the client that asked:** a pty made by a client's `spawn` is
 not ended as a shell alone until that client has attached, has gone, or
-`hosting.ATTACH_WAIT_S` (2 s) have passed (`SessionRecord.await_attach`,
-called by `_spawn_agent` when the request has a client). A CLI that dies at
+`hosting.ATTACH_WAIT_S` (2 s) have passed since the reply
+(`SessionRecord.await_attach` before the launch, `spawn_answered` in the
+`finally` after it, both from `_spawn_agent` when the request has a client).
+While the request is served the wait cannot run out, however long a box or a
+worktree check takes, and a close asked for in it is asked again when the wait
+is over; every way the launch can fail starts the same clock. A CLI that dies at
 once (a bad option, no login) can be seen up and seen gone inside the `spawn`
 request itself (`refresh_facts` looks twice), or before the `attach` lands,
 and `cli_changed` would end the pty the tab was about to show, with the

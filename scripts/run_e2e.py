@@ -303,7 +303,11 @@ LEFTOVER_WAIT_S = 8.0
 
 
 def marked(mark):
-    """{pid: command line} of the living processes of the run *mark*."""
+    """{pid: command line} of the living processes of the run *mark*. The
+    mark is read from `/proc/<pid>/environ`, the environment as it was at the
+    process's exec: one started with a scrubbed environment (`env -i`, bwrap's
+    `--clearenv`) carries none and is missed, and so is what it starts. This
+    is the backstop, not what ends a check's processes."""
     entry = f"{MARK}={mark}".encode()
     found = {}
     for pid in filter(str.isdigit, os.listdir("/proc")):

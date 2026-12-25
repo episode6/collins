@@ -190,7 +190,11 @@ def _nothing_left_in_the_stand_in(monkeypatch):
     them ("Address already in use", 'stale' where 'none' was meant). What a
     test made there is removed with it, and a file in it is that test's
     error: it wants `short_runtime`."""
-    from collins.api import server as api_server
+    try:
+        from collins.api import server as api_server
+    except (ImportError, ValueError):  # no gi, or no libsoup typelib
+        yield  # nothing here can bind a socket: only the tests that need it fail
+        return
 
     short, made = api_server._short_runtime_dir, set()
 

@@ -1118,12 +1118,23 @@ class ServiceCore:
         # made again rather than the spawn falling back to $HOME (what the
         # window did before it opened the tab, PR-1.12d).
         chats.ensure_chat_dir(message.get("cwd"))
-        if client is not None:
-            # Its tab attaches when it has the reply: a CLI seen up and gone
-            # before that (inside this request, even) leaves a shell that is
-            # the tab's to show, not one alone (`ask` has no client: nobody
-            # is coming, and that shell is ended at once).
-            record.await_attach(client)
+        if client is None:
+            # `ask`'s: nobody is coming, and a shell left alone is ended at once.
+            return self._launch_agent(message, record)
+        # Its tab attaches when it has the reply: a CLI seen up and gone
+        # before that (inside this request, even) leaves a shell that is the
+        # tab's to show, not one alone. The wait's clock starts as the launch
+        # ends, and however it ends: no failure leaves a pty awaited for good.
+        record.await_attach(client)
+        try:
+            return self._launch_agent(message, record)
+        finally:
+            record.spawn_answered()
+
+    def _launch_agent(self, message: protocol.Message, record: hosting.SessionRecord) -> dict:
+        """`_spawn_agent`'s second half: *record*'s session spawned and told
+        of, and the reply."""
+        session, prompt, jsonl_path = record.session, message.get("prompt"), message.get("jsonl_path")
         try:
             session.spawn(message.get("cwd"), message.get("session"))
             if record.spawn_error is not None:
