@@ -3096,8 +3096,9 @@ _TABLE: tuple[MessageType, ...] = (
                 "pty": _req(_PTY),
                 "session": _ID,
                 # Whether the session was launched able to route, and when
-                # not, why: "" (it is), "off", "starting" (it is on its way,
-                # and `ready` or "failed" follows), "unavailable" or "failed".
+                # not, why: "" (it is), "off", "starting" (it is on its way:
+                # `ready`, "failed", or "off" as the agent leaves, follows),
+                # "unavailable" or "failed".
                 "ready": _BOOL,
                 "reason": _SHORT,
                 # Whether a client serves each kind now, the serving

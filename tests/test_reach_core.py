@@ -449,6 +449,20 @@ def test_a_forwarder_that_goes_after_its_cli_leaves_nothing_starting(able):
     assert able.core._reach_watch._waiting == {}
 
 
+def test_a_forwarder_lost_before_its_cli_was_seen_leaves_it_starting(able, monkeypatch):
+    """The wait for another is from when the CLI is seen, as ever."""
+    monkeypatch.setattr(reach, "READY_GRACE_S", 0)
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    able.core._reach_forwarder(pty, forwarder())
+    able.core._reach_forwarder(pty, None)
+    assert stood(client, pty) == ["starting", "ready", "starting"]
+    assert able.core._reach_watch._waiting == {}
+    running(able, pty)
+    assert pump(5, lambda: stood(client, pty)[-1] == "failed")
+    assert stood(client, pty) == ["starting", "ready", "starting", "failed"]
+
+
 def test_a_session_ready_by_the_setting_alone_is_starting_too(able):
     able.settings["reach_new_sessions"] = True
     client = able.client("laptop")
@@ -679,9 +693,6 @@ def test_an_adopted_session_has_as_long_for_its_forwarder(able, places, monkeypa
         for pty, (master, pid) in held.items():
             record = fresh.adopt_session(fresh.ptys.adopt(pty, master, pid, rows[str(pty)]))
             fresh._cli_running[record.pty_id] = True
-        # It was `starting` for the service before: here it reads `off` until
-        # its forwarder is back or has had its time, and is never left there.
-        assert fresh.reach.snapshot(ready)["reason"] == "off"
         assert fresh.reach.snapshot(unable)["reason"] == "unavailable"
         assert [fresh.sessions[pty].session.reach_asked for pty in (ready, unable, plain)] == [
             True, True, False,
@@ -689,6 +700,11 @@ def test_an_adopted_session_has_as_long_for_its_forwarder(able, places, monkeypa
         assert fresh._reach_watch._waiting == {}
         assert fresh.start_reach(APP) is True
         assert list(fresh._reach_watch._waiting) == [ready]
+        # The first a client hears of each, which none has attached to yet.
+        said = {pty: fresh.reach.snapshot(pty) for pty in (ready, unable, plain)}
+        assert [(event["ready"], event["reason"]) for event in said.values()] == [
+            (False, "starting"), (False, "unavailable"), (False, "off"),
+        ]  # fmt: skip
         # Who may be a forwarder goes by the row.
         assert [fresh._reach_holder(pty, 777) for pty in (ready, unable, plain)] == [True, False, False]
         assert places == [(777, held[ready][1], path)]

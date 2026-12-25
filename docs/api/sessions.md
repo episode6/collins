@@ -1040,11 +1040,13 @@ serving client, below).
     waiting for a routing it had to come back), `unavailable` (it was asked
     to and this server could not), `failed` (it was launched so and the
     routing never came up or broke), and the empty string
-    beside `ready: true`. `starting` passes by itself. Once the session's
-    agent runs a server MUST let it stand for a bounded time only (Collins:
-    ten seconds), and follow it with `ready: true` or with `failed`; when
-    the agent or the pty ends first, it is over with them. So a client that
-    reads it waits, and offers no restart, which would only start the
+    beside `ready: true`. `starting` ends in one of four ways: with
+    `ready: true`; with `failed`; with `off`, when the agent leaves first;
+    or with the pty. Once the session's agent has come up a server MUST let
+    it stand for a bounded time only (Collins: ten seconds). Before that it
+    has no bound: a launch that is held back, or a shell that is slow or
+    never runs the agent, reads `starting` for as long as the pty lives. A
+    client that reads it offers no restart, which would only start the
     session over. A client takes a reason it does not know for "it cannot
     route". `net` and `exec` say whether a serving client
     exists for the kind, `routes` what the `net` one offered after the
@@ -1101,8 +1103,8 @@ launched with, which the state key `reach_sessions` records). A server
 that cannot launch a session that way does not refuse the spawn: it
 launches it plainly, and the session's `reach` event says
 `ready: false, reason: "unavailable"`. One that can says `starting` from the
-launch on, to every client that attaches meanwhile, until the session can
-route or the server knows that it will not.
+launch on, to every client that attaches meanwhile, until one of the four
+ends the `reach` event above names.
 
 **Offering again after a reconnect** (informative). A client that keeps a
 note of the sessions a person lent its network to may use `reach_sessions`

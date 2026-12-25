@@ -472,7 +472,8 @@ def main() -> None:
     stub.offer(pty, [SUBNET])
     wait(lambda: word(stub, pty) == ROUTED)
     check("the next service has it back, able to route", word(stub, pty) == ROUTED, (before, stub.said.get(pty)))
-    print(f"      (it stood so to a client that attached at once: {stub.stood[pty]})", flush=True)
+    # Its forwarder tries every other second: it may be back before the attach.
+    check("…and starting until it was", stub.stood[pty] in (["starting", "ready"], ["ready"]), stub.stood[pty])
     said = run(stub, pty, CONNECT)
     check("…and the first connect works", said == READ, said)
 

@@ -2988,13 +2988,16 @@ class ServiceCore:
         logged, and the service and every session run without it. The
         forwarders of the sessions the keeper held have been trying since
         the last service went, and have as long from here as any other to
-        be back. With the
+        be back: `starting` until then, before any client is told. With the
         socket up, `collins-client` is written for the shells to find
         (`mcptools.write_reach_bin`, `_spawn_env`); only then."""
         self._sweep_reach_configs()
         for pty_id, record in list(self.sessions.items()):
-            if self._cli_running.get(pty_id):
-                self._reach_expected(record)
+            if not self._cli_running.get(pty_id):
+                continue
+            if self._reach_owed(record) and not self.reach.has_forwarder(pty_id):
+                self._reach_tell("set_reason", pty_id, reach.REASON_STARTING)
+            self._reach_expected(record)
         if not reachserver.pins_callers():
             log.warning(
                 "commands on clients and their networks need Linux 6.5 or later on this machine: "
@@ -3140,8 +3143,9 @@ class ServiceCore:
         """The forwarder of *pty_id* came (or, None, went): `ready` is
         whether it is there. One that went from a session still running has
         a while to come back (pasta may have died under it), and the session
-        is `starting` meanwhile. A reason is set while the forwarder is there,
-        where nobody sees it, so that each of these is one event."""
+        is `starting` meanwhile; so is one whose agent was not seen yet, which
+        is waited for from when it is. A reason is set while the forwarder is
+        there, where nobody sees it, so that each of these is one event."""
         if self._reach_pty(pty_id) is None:
             return
         if forwarder is not None:
@@ -3150,11 +3154,11 @@ class ServiceCore:
             self._reach_tell("set_reason", pty_id, reach.REASON_OFF)
             return
         record = self.sessions.get(pty_id)
-        back = bool(self._cli_running.get(pty_id)) and self._reach_owed(record)
-        if back:
+        running = bool(self._cli_running.get(pty_id))
+        if self._reach_owed(record) and (running or not record.cli_ever_ran):
             self._reach_tell("set_reason", pty_id, reach.REASON_STARTING)
         self._reach_tell("register_forwarder", pty_id, None)
-        if back:
+        if running:
             self._reach_expected(record)
 
     @staticmethod
