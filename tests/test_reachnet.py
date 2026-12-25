@@ -50,9 +50,9 @@ class State:
     def reach_session(self, session):
         return None if session in self.plain else True
 
-    def set_reach_net(self, session, net, pty=None):
+    def set_reach_net(self, session, net, pty=None, via=None):
         if net:
-            self.reach_net[session] = on(pty)
+            self.reach_net[session] = on(pty, via)
         else:
             self.reach_net.pop(session, None)
 
@@ -95,11 +95,16 @@ class Store:
 def world():
     client, state = Client(), State()
     store = Store(state)
-    return client, state, store, NetMemory(client, state, store)
+    return client, state, store, NetMemory(client, state, store, lambda: list(HERE))
 
 
-def on(pty) -> dict:
-    return {"net": True} if pty is None else {"net": True, "pty": pty}
+HERE = ["me@build", "", ""]
+
+
+def on(pty, via=HERE) -> dict:
+    """An entry, over this connection unless it says."""
+    entry = {"net": True} if pty is None else {"net": True, "pty": pty}
+    return entry if via is None else {**entry, "via": list(via)}
 
 
 KEPT = on(None)
@@ -166,7 +171,49 @@ def test_what_was_left_on_is_lent_again_after_a_connect(world) -> None:
     assert client.calls[1:] == [(3, "b", True, None)]
 
 
-@pytest.mark.parametrize("entry", [on(1), on(None), on("2"), {"net": False, "pty": 2}])
+@pytest.mark.parametrize(
+    "via",
+    [None, [], ["", "", ""], ["me@other", "", ""], ["me@build", "app", ""], ["me@build", "", "x"], "x"],
+)
+@pytest.mark.parametrize("down", [True, False])
+def test_an_entry_made_over_another_connection_is_not_read(world, via, down) -> None:
+    """The block goes by the id a service gives itself: another machine can
+    give the same one, with the same session on the same pty. It is lent
+    nothing, and what it says of its sessions deletes nothing."""
+    client, state, store, memory = world
+    state.reach_net = {"a": on(1, via)}
+    state.plain = set() if down else {"a"}
+    store.table = {1: {"session": "a"}}
+    memory.open()
+    memory.follow()
+    assert not memory.stored("a")
+    assert client.calls == [] and state.reach_net == {"a": on(1, via)}
+    store.put_away = {"a"}  # nor does a list that has it put away
+    memory.close()
+    memory.open()
+    assert state.reach_net == {"a": on(1, via)}
+    store.put_away = set()
+    client.set_session(1, "a", net=True)  # ticked here, it is this one's
+    memory.ticked(1)
+    assert state.reach_net == {"a": on(1)}
+
+
+def test_whatever_entry_there_is_goes_by_what_is_heard_of_its_session(world) -> None:
+    """An untick, an archive, the service letting go of it: each errs toward
+    off."""
+    _client, state, _store, memory = world
+    elsewhere = on(1, ["me@other", "", ""])
+    state.reach_net = {name: dict(elsewhere) for name in ("a", "b", "c", "d", "e")}
+    memory.open()
+    memory.forget_pty(1, "a")
+    memory.forget_session("b")
+    memory.forget_removed("c")
+    state.plain = {"d"}
+    memory.record_changed("reach_sessions", "d")
+    assert state.reach_net == {"e": elsewhere}
+
+
+@pytest.mark.parametrize("entry", [on(1), on(None), on("2"), {**on(2), "net": False}])
 def test_one_started_again_since_is_lent_nothing_by_itself(world, entry) -> None:
     """It ran on another pty when the network was on for it: it may have been
     archived and restored since, by a client this device never heard of."""
@@ -324,6 +371,28 @@ def test_a_removed_session_is_forgotten_by_its_id_alone(world) -> None:
     memory.open()
     memory.forget_removed("a")
     assert state.reach_net == {"old": on(1), "next": on(1)}
+
+
+def test_a_session_that_is_lent_the_network_is_not_forgotten_as_removed(world) -> None:
+    """Off the list and running: the next scan names it again."""
+    client, state, store, memory = world
+    store.table = {1: {"session": "a"}, 2: {"session": "b"}}
+    memory.open()
+    client.set_session(1, "a", net=True)
+    memory.follow()
+    memory.forget_removed("a")
+    assert state.reach_net == {"a": on(1)}
+    client.set_session(1, "a", net=False, exec_=True)  # commands are no reason
+    memory.forget_removed("a")
+    assert state.reach_net == {}
+    # One that was trashed had its pty ended first; another's says nothing.
+    client.set_session(2, "b", net=True)
+    memory.follow()
+    state.reach_net["a"] = on(1)
+    client.records.pop(1)
+    store.table.pop(1)
+    memory.forget_removed("a")
+    assert state.reach_net == {"b": on(2)}
 
 
 def test_what_was_put_away_while_this_device_was_gone_is_lent_nothing(world) -> None:

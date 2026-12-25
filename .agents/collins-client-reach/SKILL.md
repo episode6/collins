@@ -446,6 +446,15 @@ The footer's **Client access** chip decides nothing.
   that is about switching it **on**: a ticked box is always sensitive, or it
   would show access nobody could take back here. The restart lends nothing; the
   box is ticked by hand once it can be.
+- **A session on its way reads like one launched plainly** (`ready: false`,
+  reason `off`) from the spawn, and through a `reach.restart`, until its
+  forwarder registers. The window knows what it asked, so the tab, after a spawn
+  that said `reach: true` or resumed a session `reach_session` has down as able,
+  and the chip, after a restart that was not refused, call `expect_ready`: for
+  `reachstatus.READY_WAIT_S` the box says the session is still starting and
+  offers no restart. `ready: true`, `failed` and `unavailable` are read at once,
+  and an attach to a running session never calls it. A plain new session under
+  `reach_new_sessions` doesn't either: its box offers the restart meanwhile.
 - **The networks it names** are `state`'s `routes` with the network on, and
   `networks()` before that and until the first offer is out (`offered_at`). It
   has them read (`read_networks`) as the popover opens and as a new-chat screen
@@ -473,6 +482,19 @@ The footer's **Client access** chip decides nothing.
   never files its session again (`_settled`). It is **shut** from the loss of a
   link, or a switch, to the end of the next `subscribe`: the table and the
   service's id are the old connection's until then.
+- **An entry counts only over the connection it was filed on**: its `via` is
+  `Connection.via` (target, remote app id, discovery command). The block is chosen by
+  the `service_id` the peer sends and `follow` lends with nobody asked, so a
+  machine that gives another's id, session and pty would be lent this network.
+  Over another connection an entry, or one with no `via`, is not read, **nor
+  removed as it is read**: what that machine says of its sessions must not
+  delete what was left on for the first. A tick there files over it. The
+  person's act and the service's news of a session (`forget_*`,
+  `record_changed`) remove any.
+- **`removed` is no word on a session that is being lent to**: `forget_removed`
+  leaves the entry while a pty the table says runs the session has the network
+  here. A trashed one had its pty ended first. And **a forward copies no entry**
+  (`forward_session`): a later id is filed by being lent on its own pty.
 - **Lent again by itself only on the entry's pty** (`follow`): an archive ends
   the pty and numbers are not reused, so a session archived, restored and
   resumed while this device was away is lent nothing until a tab here opens it.

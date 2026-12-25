@@ -1924,7 +1924,11 @@ here shows that shell.
 the service and come back, or after a quit, a session that is still running has
 it again by itself; one that ended and was started again has it back when you
 open it here. Unticking it, *Stop Client Access*, archiving the session and
-trashing it forget it. **Commands is never remembered** past the connection: it
+trashing it forget it. It is remembered for the connection it was ticked on: over
+another [connection](/guide/remote), to the same service too, you tick it once
+more. (A copy of a service that answers at the same address with the same SSH
+host key is the same service, as far as SSH can tell.)
+**Commands is never remembered** past the connection: it
 is off after a reconnect, when you connect to another service, and after a quit,
 which says so in its dialog.
 
@@ -1956,6 +1960,7 @@ the address it prints.
 **A session is launched able to use it, or not.** Ticked on the new-chat screen,
 the session is. In one that was launched plainly the box can't be ticked, and
 *Restart to enable* exits the agent and resumes the conversation in the same tab.
+While a session you have just started is on its way, the box says so.
 *Client network for new sessions* in [Preferences](#preferences) launches every
 new session so; it lends nothing by itself. A box that is ticked can always be
 unticked, also where it could not be ticked: in a session that was not launched

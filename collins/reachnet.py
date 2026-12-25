@@ -21,9 +21,18 @@ per app, is all that reads it and all that writes it:
 - **read** when a tab attaches (`stored`), and after every connect for the
   sessions no tab shows (`follow`).
 
-**Two facts bound what an entry is good for**, since a session can be archived,
-restored and started again, or trashed, while this device is not connected to
-hear of it. An entry names the pty the network was on for, and with no tab here
+**An entry counts only over the connection it was made on.** Which block of
+`ui-state.json` is read goes by the id a service gives itself, and a lending
+again asks nobody: so an entry says which connection it was filed on (`via`:
+target, remote app id, discovery command), and over any other, or with none, it
+is not read. Nor is it removed by reading it: what one machine says of its
+sessions is no word on what was left on for another's. Filing one here writes
+over it, and the person's own act and the service's news of a session remove
+whatever entry there is.
+
+**Two more facts bound what an entry is good for**, since a session can be
+archived, restored and started again, or trashed, while this device is not
+connected to hear of it. An entry names the pty the network was on for, and with no tab here
 a session is lent it again on that pty alone: an archive ends the pty, and its
 number is never used again. (A tab opened on the session reads the entry
 whatever it names, and the filing that follows writes the new one.) And an entry
@@ -45,19 +54,21 @@ GTK-free: `tests/test_reachnet.py`.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from .state import AppState
 
 
 class NetMemory:
-    """*client* is the app's `ReachClient`, *state* and *store* its mirrors.
-    Main loop only."""
+    """*client* is the app's `ReachClient`, *state* and *store* its mirrors,
+    *via* what names the connection they are over: its target, remote app id
+    and discovery command. Main loop only."""
 
-    def __init__(self, client, state: AppState, store) -> None:
+    def __init__(self, client, state: AppState, store, via: Callable[[], list[str]]) -> None:
         self._client = client
         self._state = state
         self._store = store
+        self._via = via
         self._open = False
         # Each (pty, session) that was filed or forgotten once. A pty that is
         # still ending after its session's archive must not file it again.
@@ -118,17 +129,23 @@ class NetMemory:
 
     def forget_removed(self, session: str) -> None:
         """The service has no *session* any more. This id alone: a trashed
-        original says nothing of the one that continued it."""
-        if self._open:
-            self._state.set_reach_net(session, False)
+        original says nothing of the one that continued it. Not while one of
+        its ptys is lent the network here: it runs, and is only off the list
+        until the next scan. (One that was trashed had its pty ended first.)"""
+        if not self._open:
+            return
+        for pty, row in self._store.agent_ptys().items():
+            if row.get("session") == session and self._client.state(pty)["net"]:
+                return
+        self._state.set_reach_net(session, False)
 
     # -- what is so ---------------------------------------------------------------
 
     def stored(self, session: str | None) -> bool:
-        """Whether the person left the network on for *session*. Never asked of
-        one that has just been filed: the service's record of how it launches
-        can come later."""
-        if not self._open or not session or session not in self._state.reach_net:
+        """Whether the person left the network on for *session*, over this
+        connection. Never asked of one that has just been filed: the service's
+        record of how it launches can come later."""
+        if not self._open or not session or not self._made_here(session):
             return False
         if self._state.reach_session(session) is not True:
             self._state.set_reach_net(session, False)
@@ -160,7 +177,7 @@ class NetMemory:
             if self._client.state(pty)["net"]:
                 self._settled.add((pty, session))
                 if not self._store.is_put_away(session):
-                    self._state.set_reach_net(session, True, pty)
+                    self._state.set_reach_net(session, True, pty, self._via())
         for pty, row in self._store.agent_ptys().items():
             session = row.get("session")
             if pty in self._over or self._client.has(pty):
@@ -173,6 +190,12 @@ class NetMemory:
                 self._client.set_session(pty, session, net=True)
 
     # -- its own ------------------------------------------------------------------
+
+    def _made_here(self, session: str) -> bool:
+        """Whether *session* has an entry, and one that was filed over the
+        connection there is now."""
+        entry = self._state.reach_net.get(session)
+        return entry is not None and entry.get("via") == self._via()
 
     def _running(self) -> set[str]:
         return {row.get("session") or "" for row in self._store.agent_ptys().values()}

@@ -147,6 +147,38 @@ def test_the_network_box(word, networks, event, box) -> None:
     assert reachstatus.network_box(word, networks, event) == box
 
 
+STARTING = "This session is still starting"
+
+
+@pytest.mark.parametrize("on", [False, True])
+@pytest.mark.parametrize(
+    ("word", "event", "starting"),
+    [
+        (reachstatus.AVAILABLE, None, True),
+        (reachstatus.AVAILABLE, {}, True),
+        (reachstatus.AVAILABLE, NO, True),
+        (reachstatus.AVAILABLE, {"ready": False}, True),
+        # Each of these is the service's word on it, and stands at once.
+        (reachstatus.AVAILABLE, YES, False),
+        (reachstatus.AVAILABLE, {"ready": True, "reason": ""}, False),
+        (reachstatus.AVAILABLE, {"ready": False, "reason": "failed"}, False),
+        (reachstatus.AVAILABLE, {"ready": False, "reason": "unavailable"}, False),
+        (CANNOT, None, False),
+        (CANNOT, NO, False),
+        (None, None, False),
+    ],
+)
+def test_the_network_box_of_a_session_that_is_coming_up(word, event, starting, on) -> None:
+    look = reachstatus.network_box(word, FOUND, event, on=on, coming=True)
+    if starting:
+        assert look == (on, STARTING, False)
+    else:
+        assert look == reachstatus.network_box(word, FOUND, event, on=on)
+    # The screen before there is one says what a tick would do.
+    upcoming = reachstatus.network_box(word, FOUND, event, upcoming=True, on=on)
+    assert reachstatus.network_box(word, FOUND, event, upcoming=True, on=on, coming=True) == upcoming
+
+
 @pytest.mark.parametrize("event", [YES, NO, None, {}])
 @pytest.mark.parametrize("networks", [None, [], FOUND])
 @pytest.mark.parametrize("word", [None, CANNOT, reachstatus.AVAILABLE])
@@ -434,3 +466,17 @@ def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
         ("reachchip", "take_ahead", "_ahead"),
         ("reachchip", "take_ahead", "_ahead_net"),
     ]
+
+
+def test_only_a_launch_this_window_asked_for_is_waited_for() -> None:
+    """An attach to a session that runs says nothing of how it came up."""
+    package = Path(reachstatus.__file__).parent
+    callers = []
+    for path in sorted(package.rglob("*.py")):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            for call in ast.walk(function):
+                if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "expect_ready":
+                    callers.append((path.stem, function.name))
+    assert callers == [("reachchip", "_on_restart"), ("terminal", "_service_spawn")]

@@ -563,7 +563,7 @@ def test_update_settings_writes_each_side_it_touched(app_state):
     assert ui["device"]["settings"]["window_width"] == 900
 
 
-def test_a_forward_carries_the_device_records_too(app_state):
+def test_a_forward_carries_the_device_records_but_what_is_lent(app_state):
     state = app_state.AppState()
     state.set_panel_layout("old", {"mode": "bottom"})
     state.set_editor_state("old", {"open": True, "files": []})
@@ -573,7 +573,8 @@ def test_a_forward_carries_the_device_records_too(app_state):
     assert fresh.get_panel_layout("new") == {"mode": "bottom"}
     assert fresh.get_editor_state("new") == {"open": True, "files": []}
     assert fresh.resolve_forward("old") == "new"
-    assert fresh.reach_net == {"old": {"net": True}, "new": {"net": True}}
+    # The new id has an entry once it is lent the network on a pty of its own.
+    assert fresh.reach_net == {"old": {"net": True}}
 
 
 def test_a_lent_network_is_this_devices_record_and_off_is_no_entry(app_state):
@@ -605,6 +606,10 @@ def test_a_lent_networks_entry_keeps_what_else_it_says(app_state):
     assert app_state.AppState().reach_net == {"child": {**kept, "pty": 7}}
     state.set_reach_net("child", True, 9)  # lent on another since
     assert app_state.AppState().reach_net == {"child": {**kept, "pty": 9}}
+    state.set_reach_net("child", True, 9, ["me@box", "", ""])
+    assert app_state.AppState().reach_net == {"child": {**kept, "pty": 9, "via": ["me@box", "", ""]}}
+    state.set_reach_net("child", True, 9, ["", "", ""])  # over another connection since
+    assert app_state.AppState().reach_net == {"child": {**kept, "pty": 9, "via": ["", "", ""]}}
     state.set_reach_net("child", True)  # on none that is known
     assert app_state.AppState().reach_net == {"child": kept}
 

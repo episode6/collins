@@ -154,6 +154,20 @@ def left_ptys(
 # -- one session's network -----------------------------------------------------
 
 
+# How long a session this window launched able to route is taken to be coming
+# up. The service says why one is not there ten seconds after its CLI is; before
+# that come the shell, and in a restart the CLI's own exit.
+READY_WAIT_S = 30.0
+
+
+def may_come(event: Mapping | None) -> bool:
+    """Whether a session that was launched able to route may still be coming
+    up, off the last `reach` event for its pty: until its forwarder is there
+    it reads as one that was launched without."""
+    event = event or {}
+    return not event.get("ready") and event.get("reason") in (None, "off")
+
+
 class NetworkBox(NamedTuple):
     """How the chip's Network box stands: whether it can be moved, the caption
     under it ("" for none), and whether *Restart to enable* is offered."""
@@ -169,11 +183,14 @@ def network_box(
     event: Mapping | None,
     upcoming: bool = False,
     on: bool = False,
+    coming: bool = False,
 ) -> NetworkBox:
     """The Network box of a session (or, *upcoming*, of the one a new-chat
     screen will start). *word* is `service_reach`, *networks* what the session
     is lent, or would be (None: not read yet), *event* the last `reach` event
-    for its pty, *on* whether this device lends it the network.
+    for its pty, *on* whether this device lends it the network, *coming*
+    whether this window launched it able to route a moment ago
+    (`READY_WAIT_S`): a restart would only start it over.
 
     A session that was launched able to route (`ready`) does, whatever the
     service says of another. Of one that was not, the service's machine comes
@@ -187,6 +204,8 @@ def network_box(
         return NetworkBox(on and not upcoming, why or "", False)
     if upcoming:
         ready = True  # it is launched so for the asking
+    elif coming and may_come(event):
+        return NetworkBox(on, _("This session is still starting"), False)
     elif on and ready is False:
         return NetworkBox(True, _("Not in effect until this session is restarted"), True)
     if networks is None:

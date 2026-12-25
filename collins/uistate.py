@@ -49,8 +49,9 @@ spec left room:
   shape puts it there.
 - `reach_net` is the sessions this device lends its network to (client reach,
   `~/specs/collins/client-reach.md` §3.4.2): session id → an entry whose
-  `net` is true and whose `pty` is the agent pty it was last on for. An
-  entry's other keys are kept as they are read.
+  `net` is true, whose `pty` is the agent pty it was last on for and whose
+  `via` names the connection it was filed over (`reachnet`). An entry's other
+  keys are kept as they are read.
 
 `UiState` is the one writer of its file, with the same atomic write
 `AppState` uses (`write_json_atomic`, which lives here so `state.py` can

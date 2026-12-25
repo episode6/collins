@@ -101,6 +101,13 @@ class Connection:
         """What runs on the far side to learn the socket's path."""
         return self.command or REMOTE_COMMAND
 
+    @property
+    def via(self) -> list[str]:
+        """What is connected to and how, whatever the row is called: what a
+        record is filed under that is good for this connection alone
+        (`reachnet`)."""
+        return [self.target, self.remote_app_id, self.command]
+
     def to_record(self) -> dict:
         """The row as the file holds it."""
         record = {"id": self.id, "name": self.name, "kind": self.kind, "target": self.target}

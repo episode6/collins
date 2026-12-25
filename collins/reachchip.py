@@ -18,6 +18,8 @@ A session is launched able to use a client's network or it is not, so Network
 can also be out of reach: *Restart to enable* is then under it, or the word of
 a service whose machine cannot do it at all (`reachstatus.network_box`). That
 is about ticking it: a box that is ticked can be unticked wherever it stands.
+One this window has just launched so reads as one that was not until its
+forwarder is there, so for a while (`expect_ready`) it is said to be starting.
 
 On the new-chat screen there is no session to lend to yet, so a tick there is
 the person's word for the one Send starts: held here, in the tab's memory
@@ -99,6 +101,10 @@ class ReachChip(Gtk.MenuButton):
         self._ahead_net = False
         self._ahead = False
         self._event: dict | None = None
+        # Until when the session is taken to be coming up, and what redraws
+        # the chip then.
+        self._ready_by = 0.0
+        self._ready_timer = 0
         self._rows: list | None = None
         self._ticker = 0
         self.add_css_class("flat")
@@ -166,7 +172,35 @@ class ReachChip(Gtk.MenuButton):
     def on_reach_event(self, event: dict) -> None:
         """A `reach` event for this tab's pty: who serves it now."""
         self._event = event
+        if event.get("ready") is True:
+            self._stop_waiting()
         self.sync()
+
+    def expect_ready(self) -> None:
+        """This window has just had the tab's session launched able to use a
+        client's network, or restarted so. Never said for an attach to one
+        that runs already."""
+        self._stop_waiting()
+        if self._event is not None:
+            # Why the launch before could not is no word on this one.
+            self._event = {**self._event, "reason": "off"}
+        self._ready_by = time.monotonic() + reachstatus.READY_WAIT_S
+        self._ready_timer = GLib.timeout_add(int(reachstatus.READY_WAIT_S * 1000) + 1, self._waited)
+        self.sync()
+
+    def _waited(self) -> bool:
+        self._ready_timer = 0
+        self.sync()
+        return GLib.SOURCE_REMOVE
+
+    def _stop_waiting(self) -> None:
+        self._ready_by = 0.0
+        if self._ready_timer:
+            GLib.source_remove(self._ready_timer)
+            self._ready_timer = 0
+
+    def _coming(self) -> bool:
+        return time.monotonic() < self._ready_by
 
     def forget(self) -> None:
         """The pty is this tab's no more, or the connection is gone: nobody is
@@ -175,6 +209,7 @@ class ReachChip(Gtk.MenuButton):
         detach keeps.)"""
         self._event = None
         self._ahead_net = self._ahead = False
+        self._stop_waiting()
         self.sync()
 
     def take_ahead(self) -> Ahead:
@@ -237,6 +272,7 @@ class ReachChip(Gtk.MenuButton):
             self._event,
             upcoming=upcoming,
             on=self._lends_net(),
+            coming=self._coming(),
         )
         if self._connected() and (upcoming or self._pty() is not None):
             return look
@@ -276,9 +312,10 @@ class ReachChip(Gtk.MenuButton):
 
     def _tooltip(self, net: bool, lends: bool) -> str:
         if self._pty() is not None:
+            coming = self._coming() and reachstatus.may_come(self._event)
             return reachstatus.lent_sentences(
                 {"net": net, "exec": lends, "routes": self._networks() or []},
-                usable=(self._event or {}).get("ready") is not False,
+                usable=coming or (self._event or {}).get("ready") is not False,
             )
         lines = []
         if net:
@@ -348,7 +385,7 @@ class ReachChip(Gtk.MenuButton):
             return
         link.send(
             {"t": "reach.restart", "pty": pty, "ready": True},
-            lambda _reply: None,
+            lambda _reply: self.expect_ready() if self._pty() == pty else None,
             lambda refusal: self._on_toast(translate(refusal.msgid, refusal.details)),
         )
 

@@ -584,7 +584,11 @@ toggle; who serves is the last `reach` event's, under each box
 Network box can be ticked, its caption and *Restart to enable*
 (`reach.restart`) are `reachstatus.network_box`'s, off the event's `ready`, then
 `service.status`'s `reach`, then this device's networks; **a ticked box can
-always be unticked**. The tab says what it knows after an attach whose pty has
+always be unticked**. A session this window has just launched able to route, or
+restarted so, reads as a plain one until its forwarder is there, so for
+`READY_WAIT_S` it is said to be starting, with no restart offered
+(`ReachChip.expect_ready`; never for an attach to one that runs). The
+tab says what it knows after an attach whose pty has
 no record yet (`_reach_start`: a spawn, a running pty, a reconnect), which is
 `exec_=False`, and the network if the person left it on; the one exception
 is a spawn from the new-chat screen whose boxes the person had ticked
@@ -600,7 +604,10 @@ person's own call (the untick, *Stop Client Access*) before anything else, at
 an archive and at a trash, another client's included (`record_changed`,
 `forget_removed`); and after every subscription lends it again
 (`follow`), with no tab only on the pty the entry names, and never for a
-session `reach_sessions` does not have down as launching able to route. It is
+session `reach_sessions` does not have down as launching able to route. An entry
+counts only over the connection it was filed on (its `via`): over any other it
+is not read and not removed by reading, since the block goes by an id the
+service gives itself. It is
 shut between two connections, whose pty numbers and table are not each other's. With
 no tab the sidebar row says it: `App._sync_lent` puts `ReachClient.lent()` on
 the rows (`RemoteStore.set_lent`, through the pty table, to
@@ -896,7 +903,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | --- | --- |
 | The service's half: names, favorites, archived, project order, PR records, attachments, drafts, notifications (each row's text as `msgid` and `args`, plus its English `body` for an older build; a row written before msgids reads its body as its msgid), the service id, and the settings in `state.SERVICE_SETTINGS` | `~/.config/collins/state.json` (`AppState`, synchronous atomic writes) |
 | The marks on each session's diff (`diff_notes`: session id → notes and highlights, `diffnotes.mark_record` each; kept for the git page's life, so only a crash leaves any) and the show_diffs asked for while their session had no tab on any client (`pending_diffs`: session id → the tool's arguments) | `state.json` (the service's alone: `service/diffs.py`, `service/tools.py`) |
-| This device's half: the settings in `state.DEVICE_SETTINGS` (appearance, geometry, keybindings, sounds, tray, Caffeine, composer, editor and git-page looks), and per service: panel layouts, editor states, the last active session, the open tabs (`open_tabs`: session ids and `pty:<id>`, reopened at launch and after a reconnect), the sessions this device lends its network to (`reach_net`: session id → `{"net": true, "pty": <the agent pty it was last on for>}`, never a word of commands; `reachnet.NetMemory` alone writes and reads it) | `~/.config/collins/ui-state.json` (`uistate.UiState`, written through `AppState`; `state.json.pre-split` is the one-time backup the first start after the split leaves) |
+| This device's half: the settings in `state.DEVICE_SETTINGS` (appearance, geometry, keybindings, sounds, tray, Caffeine, composer, editor and git-page looks), and per service: panel layouts, editor states, the last active session, the open tabs (`open_tabs`: session ids and `pty:<id>`, reopened at launch and after a reconnect), the sessions this device lends its network to (`reach_net`: session id → `{"net": true, "pty": <the agent pty it was last on for>, "via": [<target>, <remote app id>, <discovery command>]}`, the connection it was filed over (three empty strings for this computer), never a word of commands; `reachnet.NetMemory` alone writes and reads it) | `~/.config/collins/ui-state.json` (`uistate.UiState`, written through `AppState`; `state.json.pre-split` is the one-time backup the first start after the split leaves) |
 | Headless-run scratch cwd | `~/.config/collins/title-scratch/<uuid>` |
 | Panel shell scrollback (the tab's saves, and the service's own write when a shell exits) | `~/.local/state/collins/panel_history/<session>[.<ordinal>].txt` |
 | Chats virtual project | `~/.local/share/collins/chats/` |

@@ -2753,7 +2753,9 @@ class App(Adw.Application):
         # there, and the same subscribe fills the copy.
         self.store = RemoteStore(link, self.state, pr_store=RemotePrStore(link))
         # Which sessions it lends its network to again after a reconnect.
-        self.reach_memory = NetMemory(self.reach_client, self.state, self.store)
+        self.reach_memory = NetMemory(
+            self.reach_client, self.state, self.store, via=lambda: self.current_connection.via
+        )
         # A session trashed or deleted by another client: what is left of it here.
         self.state.connect_changed(
             lambda key, entry, _reverted: self.reach_memory.record_changed(key, entry)

@@ -177,7 +177,8 @@ downloads of each version, see the
   the networks your computer is on go through your computer, so any program in
   the session reaches the devices there by address. It can be ticked on the
   new-chat screen, takes effect at once, and is remembered for the session on
-  that device until you untick it, stop it from the sidebar row, or archive or
+  that device, over the connection it was ticked on, until you untick it, stop
+  it from the sidebar row, or archive or
   trash the session. The networks are the ones your computer is on by Ethernet or
   Wi-Fi, or the list under Preferences → *Client access*; an edit there, or a
   move to another network, reaches the sessions within seconds. A session that
