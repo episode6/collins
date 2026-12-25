@@ -164,6 +164,21 @@ service and a window, and a user has 128 inotify instances for all of them
 failed on watches that were refused ("a watch of … was refused"), which looks
 like load and is not. For load, run the check alone with a busy loop per core.
 
+**No check asks the desktop's portals.** A GTK start asks `org.freedesktop.
+portal.Desktop` three things (Settings, the host Registry, and Inhibit with the
+first window) and libadwaita one to four more, each blocking for D-Bus' 25 s
+when nothing answers: measured on a bus whose portal never does, 75 s of GTK
+and 25 to 100 s of libadwaita before the first frame, 0.2 s without. A dev box
+whose `xdg-desktop-portal` is stuck is such a bus, and a check run straight
+under the wrapper is on it (the runner gives each a bus of its own), so checks
+with a 100 s deadline "timed out" there. The wrapper and `run_e2e.py` (CI has no
+wrapper) both export `ADW_DISABLE_PORTAL=1` and `GDK_DEBUG=no-portals`. Both are
+needed with GTK 4.22 and libadwaita 1.9, each library having its own;
+`GTK_USE_PORTAL` was GTK 3's, and GTK 4 does not read it. No check is about a
+portal: those that reach a `Gtk.UriLauncher`, a `FileLauncher` or a `FileDialog`
+put a recorder in its place. One that is to be sets both variables back in its
+preamble, before Gtk is imported.
+
 The uploads are isolated twice over. The wrapper exports one scratch
 `COLLINS_UPLOADS_DIR` for everything it runs (so a check run directly
 under it never touches `~/.local/share/collins/uploads`), and the runner
@@ -222,6 +237,16 @@ service must run with no display. `tests/test_client_boundary.py` reads
 cannot import) and fails if the client does again what the service now does:
 the agent-list poller, a transcript read for a /bg handoff, a chat folder,
 the archive sweep.
+
+**A test that binds a socket where the product would takes `short_runtime`**
+(conftest), an `XDG_RUNTIME_DIR` of its own with a short path, removed after it.
+One under `tmp_path` is short enough only when pytest's base directory is: past
+`SOCKET_PATH_MAX` the product goes to `<tmp>/collins-<uid>/<hash of the path>`,
+which nothing of pytest's clears and which is the same place again for the next
+run at that base directory. Eight tests of `test_service_main.py` left their
+sockets there and failed on every second run at one (`--basetemp` in a session's
+scratchpad, a `pytest-N` used again). A test that leaves a file there is an error
+now (`_nothing_left_in_the_stand_in`, for every test).
 
 Real ptys are fine in the unit suite: `tests/test_ptyserver.py` spawns
 `cat` and `sh -c` children on ptys the server owns and iterates the
@@ -379,6 +404,22 @@ check that wants the keeperless stop sets `COLLINS_KEEPER=none` before
 child stays in `/proc` as a zombie until then, which cost every check the whole
 10 s of the wait. A watchdog that leaves through `os._exit` still calls
 `e2e_service._stop_all()` first, as `check_service_restart.py` does.
+
+**A check ends what it started, however it ends.** `e2e_service` starts the
+service and the keeper in sessions of their own, with `PR_SET_PDEATHSIG` and with
+`SIGHUP` at its default. The last matters under `nohup`: an ignored `SIGHUP` is
+inherited through the keeper into every shell and what it runs, and a hang-up is
+all that ends a fake `claude` when its session's shell goes (the shell gave it a
+process group of its own, and the keeper kills only the shell's). Checks run that
+way passed and left each `claude` running for days. Start one by another road
+(your own `Popen` of the service) and it needs the same three. Behind that,
+`run_e2e.py` puts a `COLLINS_E2E_RUN` of its own in each run's environment and,
+when the check is over (a pass, a failure, its timeout, a Ctrl+C), gives whatever
+still carries it 8 s to go, ends it by pid and prints `left running, ended: …`.
+Such a line is a fault to find, not a normal end. Never clean up by a name or a
+command line: other sessions run the same checks on the same machine. To look for
+leftovers of a check run by hand, put a variable of your own in its environment
+and read `/proc/*/environ` for it.
 
 **A patch over a service-side module does not reach the service.** What a
 check used to monkeypatch in its own process (`claudemodels.*`,
