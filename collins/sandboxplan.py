@@ -93,7 +93,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import clisetup, mcptools, sandboxrun, sessions, sshagent, trust
+from . import clisetup, mcptools, sandboxrun, sessions, sshagent, trust, webcert
 
 log = logging.getLogger(__name__)
 
@@ -1320,8 +1320,9 @@ def plan_dir(app_id: str) -> str:
 def protected_paths(app_id: str) -> tuple[str, ...]:
     """Collins' own state on this machine, as absolute paths: the config,
     state and cache directories (XDG overrides honoured, so a test's
-    scratch tree is protected the same way), the plan directory, and the
-    sandbox root — a share or a bind that would carry every box's home
+    scratch tree is protected the same way), the plan directory, the web
+    directory (the key phones trust and the table of the ones paired), and
+    the sandbox root — a share or a bind that would carry every box's home
     into one box is refused. (A box's own home is a descendant of the
     root, not an ancestor of it, and passes.)"""
     home = str(Path.home())
@@ -1333,6 +1334,7 @@ def protected_paths(app_id: str) -> tuple[str, ...]:
         os.path.join(state, "collins"),
         os.path.join(cache, "collins"),
         plan_dir(app_id),
+        str(webcert.web_dir(app_id)),
         sandbox_root(),
     ]
     return tuple(os.path.abspath(p) for p in paths)

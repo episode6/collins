@@ -80,7 +80,20 @@ from dataclasses import dataclass, field
 
 from gi.repository import GLib
 
-from .. import APP_ID, __version__, buildinfo, desktopentry, i18n, is_debug_app_id, providers, sshagent
+from .. import (
+    APP_ID,
+    __version__,
+    apilink,
+    buildinfo,
+    desktopentry,
+    i18n,
+    is_debug_app_id,
+    providers,
+    sshagent,
+    webstatus,
+)
+from ..api import client as api_client
+from ..api import protocol
 from ..api import server as api_server
 from . import keeper as keeper_mod
 from . import units
@@ -88,6 +101,7 @@ from . import units
 log = logging.getLogger(__name__)
 
 CAPTURE_TIMEOUT_S = 5.0
+CHECK_ANSWER_S = 5.0  # how long `--check` waits for the running service
 # How often the service looks for the logged-in session's ssh agent again
 # when nothing is spawned (its own git and gh runs follow it).
 AGENT_REFRESH_S = 60
@@ -479,6 +493,23 @@ def linger_user() -> str:
         return "$USER"
 
 
+def web_verdict(path: str) -> str:
+    """What the service on the socket *path* says of its web interface: only
+    the one running knows whether it listens."""
+    if api_server.probe_socket(path) != "live":
+        return "the service is not running"
+    link = api_client.SocketLink(path, device="collins-service --check")
+    try:
+        link.connect(timeout=CHECK_ANSWER_S)
+        if protocol.CAP_WEB not in link.families:
+            return "the running service has none (an older version?)"
+        return webstatus.summary(link.call({"t": "web.status"}))
+    except (api_client.ConnectionLost, apilink.RequestRefused) as err:
+        return f"the service did not say ({err})"
+    finally:
+        link.shutdown()
+
+
 def check(app_id: str, out=sys.stdout) -> int:
     """`--check`: what a headless box needs, one line each; 1 when a
     requirement is missing (no ``$XDG_RUNTIME_DIR``, no ``claude`` on the
@@ -549,6 +580,7 @@ def check(app_id: str, out=sys.stdout) -> int:
     bwrap = shutil.which("bwrap", path=env.get("PATH"))
     print(f"bwrap:        {bwrap or 'not found (sessions run unsandboxed)'}", file=out)
     print(f"units:        {units.verdict()}", file=out)
+    print(f"web:          {web_verdict(path)}", file=out)
     return 1 if missing else 0
 
 
@@ -834,6 +866,7 @@ class Service:
         for number in (signal.SIGTERM, signal.SIGINT):
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, number, self._on_signal, number)
         path = self.server.listen()
+        core.start_web()
         sd_notify("READY=1", self.notify_socket)
         # As systemd's NotifyAccess/unset_environment would: a spawned shell
         # must not inherit the manager's socket (the core strips it too).
@@ -867,6 +900,7 @@ class Service:
         self.stopping = True
         sd_notify("STOPPING=1", self.notify_socket)
         try:
+            self.core.stop_web()  # whoever may come from a network, first
             self.server.stop_accepting()
             self.core.stop_mcp()
             # The clients go first (PR-1.12c): a client sees its link lost,

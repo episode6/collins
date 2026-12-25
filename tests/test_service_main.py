@@ -856,6 +856,18 @@ def test_check_notes_no_units_and_still_passes(runtime, monkeypatch, tmp_path):
     assert line.startswith("units:        none installed (") and "--install-server-units" in line
 
 
+def test_check_asks_the_running_service_about_the_web_interface(tmp_path):
+    from liveservice import LiveService
+
+    live = LiveService(tmp_path, app_id="com.example.WebLine")
+    assert service_main.web_verdict(live.socket) == "the service is not running"
+    try:
+        live.start()
+        assert service_main.web_verdict(live.socket) == "off"
+    finally:
+        live.stop()
+
+
 def test_main_dispatches_the_unit_options_ahead_of_the_others(monkeypatch):
     calls = []
     monkeypatch.setattr(

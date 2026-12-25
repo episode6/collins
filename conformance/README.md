@@ -142,7 +142,9 @@ and a detail too), `sandbox` (a clean refusal of what does not exist), `tools`
 one attached to the session, none once it has detached, or for
 `open_in_browser` another subscribed one then), `jobs` (an unknown kind is `invalid`), `usage`
 (`models.defaults`), `background` (answered), `shells` (a shell pty, `clear`,
-`panel.key`), `composer` (a cut, a draft restored, a send). `internal` and
+`panel.key`), `composer` (a cut, a draft restored, a send), `web`
+(`web.status`'s shape, and that its parts agree; the kit switches nothing
+on). `internal` and
 `debug` are Collins' own and are skipped.
 
 **Client reach.** The `reach` family has a group of its own, against the

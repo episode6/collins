@@ -94,12 +94,15 @@ Summary:        Headless session service for Collins
 # unsandboxed, as before the feature. bindfs and fuse3 (fusermount3) let a
 # directory allowed to a sandboxed session reach it while it runs; without
 # either the grant applies at the session's next restart. bindfs is in EPEL
-# on RHEL 10, fuse3 in its BaseOS. All three run on the service's side.
+# on RHEL 10, fuse3 in its BaseOS. openssl makes the web interface's
+# certificate; without it that says why it does not listen. All four run on
+# the service's side.
 Requires:       python3-gobject-base
 Requires:       libsoup3
 Recommends:     bubblewrap
 Recommends:     bindfs
 Recommends:     fuse3
+Recommends:     openssl
 
 %description    service
 The half of Collins that runs Claude Code sessions: collins-service holds

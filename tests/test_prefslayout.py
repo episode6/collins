@@ -55,7 +55,7 @@ def test_the_two_pages_cover_the_groups_and_share_the_mixed_ones():
     )
     assert prefslayout.page_groups("service") == (
         "cli", "general", "token_use", "mcp_tools", "sessions", "sandbox", "notifications",
-        "pull_requests", "git",
+        "pull_requests", "git", "web",
     )
 
 

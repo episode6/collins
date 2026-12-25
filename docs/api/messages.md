@@ -69,7 +69,7 @@ This document and the module it is generated from are licensed
 ## Enumerations
 
 - `CAPABILITIES`: The names a service may list in its hello reply's `caps`.  
-  `background`, `composer`, `debug`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `sandbox`, `shells`, `tools`, `usage`
+  `background`, `composer`, `debug`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `sandbox`, `shells`, `tools`, `usage`, `web`
 - `ERRORS`: The error codes a refusal carries; a receiver accepts any code-shaped string.  
   `direction`, `failed`, `gone`, `invalid`, `protocol`, `refused`, `sequence`, `stale`, `unknown`
 - `CHANNELS`: A connection's `channel` in its hello.  
@@ -106,6 +106,8 @@ This document and the module it is generated from are licensed
   `exists`, `no_parent`, `not_a_name`, `outside`
 - `FS_PASTE_ERRORS`: Why one `fs.paste` entry failed (its result's `error`); open: a newer service may add to it.  
   `failed`, `into_itself`, `missing`, `no_room`, `not_a_dir`, `outside`, `source_outside`
+- `WEB_PROBLEMS`: What is wrong with the web interface (`web.status`'s `problem`); open: a newer service may add to it.  
+  `bind`, `cert`, `listen`, `no-sources`, `nonlocal-bind`, `openssl`, `port`, `sources`
 
 ## Conformance
 
@@ -308,6 +310,19 @@ A session reaching a network of one of its clients, or running a command on that
 - `spawn`: the field `reach`. A server that cannot launch the session that way launches it plainly and says so in the `reach` event.
 - The `reach` channel: a hello with `channel: "reach"`, which carries `reach.open`, `reach.result`, `reach.credit`, `reach.close` and the `0x05` frames, and nothing else.
 - `reach-exec` in `caps`: this server may open `exec` streams. It names no family; a server that leaves it out opens only `tcp` ones.
+
+### Family `web`: The web interface
+
+Pages the server itself offers a phone's browser on the local network. The settings whose names start with `web_` configure it, and this family says how it is doing.
+
+**Message types:** `web.status`
+
+**Also:**
+
+- The [service settings](#service-settings) `web_enabled`, `web_bind`, `web_port`, `web_allowed_sources` and `web_names`.
+- `web.status`: `url` is an `https` address exactly while `listening` is true, and switched off (`enabled` false) nothing listens and nothing is a problem.
+- `web.status`: a `problem` with nothing listening is `bind` (the address is none, or not of a private network), `port` (out of range), `openssl` (none is installed, and it makes the certificate), `cert` (it could not make one) or `listen` (the system refused: the port is taken, or the address is not this machine's; the server tries again by itself).
+- `web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program use any address, so no range lets anybody in and only addresses listed one by one do).
 
 ### Family `debug`: The debug probe
 
@@ -3779,6 +3794,41 @@ Family: `internal` · Level 3
 | `detected` | string, at most 4,096 characters | optional |
 | `status` | string, one of `bad-name`, `missing`, `ok`, `version-managed`, `versioned` | optional |
 
+## The web interface
+
+### `web.status`
+
+Whether the server's pages for a phone's browser are being served, where, and with which certificate.
+
+Family: `web` · Level 3
+
+*Optional for another client.* Only for a client that shows or changes the web interface's settings.
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+No fields.
+
+**Reply fields (on `ok: true`)**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `enabled` | boolean | required |
+| `listening` | boolean | required |
+| `url` | string, at most 4,096 characters | required |
+| `problem` | string, at most 32 characters | required |
+| `detail` | string, at most 4,096 characters | required |
+| `cert_sha256` | string, at most 95 characters | required |
+| `cert_expires` | finite number | required |
+| `cert_replaced` | finite number | optional |
+| `devices` | list of at most 20 items of: object (fields below) | required |
+| `devices[].id` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | required |
+| `devices[].name` | string, at most 1,024 characters | required |
+| `devices[].created` | finite number | required |
+| `devices[].last_seen` | finite number | required |
+| `devices[].source` | string, at most 255 characters | required |
+
 ## Git builders
 
 What `git.run`'s `builder` may name, with the keyword arguments its `args` takes. A client never sends a command line: the service builds it, and refuses arguments that don't fit (`invalid`). Every path is taken literally, never as a glob. Each command below runs as `git <command>` in `cwd`; the diff builders also pin git's prefix and quoting settings, so their output doesn't depend on the user's config.
@@ -3888,6 +3938,11 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `sandbox_settings_editable` | boolean | Let sandboxed sessions write the CLI's settings. |
 | `reach_new_sessions` | boolean | Start new sessions able to route to a client's network. |
 | `reach_exec` | boolean | Let a client offer its machine to a session for commands. |
+| `web_enabled` | boolean | Serve the web interface. |
+| `web_bind` | string | The one address it listens on: an IPv4 or IPv6 address of a private network. |
+| `web_port` | integer | Its TCP port, 1024 to 65535. |
+| `web_allowed_sources` | string | The addresses and ranges that may connect to it, separated by spaces or commas. An address of the server's own machine has to be listed by itself, not by a range. |
+| `web_names` | string | Further names its certificate is for, separated by spaces. |
 | `attach_prompt_prs` | boolean | Attach pull requests a session's first prompt links to. |
 | `pr_title_sessions` | boolean | Title a session after its newest pull request. |
 | `cli_title_sessions` | boolean | Show the titles the CLI gives its sessions. |

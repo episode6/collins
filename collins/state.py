@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -215,6 +215,22 @@ DEFAULT_SETTINGS = {
     # reaches a client at its next hello (one whose hello did not list
     # `reach-exec` is asked for no command).
     "reach_exec": True,
+    # The web interface (service/web.py, `WebFront`): the service listens on
+    # one address of a private network and serves pages over HTTPS to the
+    # sources listed, and to nobody else. Each of the five is read by
+    # `WebFront.apply_settings`, at the start and whenever one changes.
+    "web_enabled": False,
+    # The one address to listen on, IPv4 or IPv6. The certificate is made for
+    # it: another address is another certificate for every phone to trust.
+    "web_bind": "",
+    "web_port": 7443,  # 1024 to 65535
+    # Who may connect: addresses and ranges, separated by spaces or commas
+    # (webauth.parse_sources). Nobody while it is empty or does not parse.
+    # An address of the machine itself has to be listed by itself.
+    "web_allowed_sources": "",
+    # Further names in the certificate, separated by spaces, for a machine
+    # that has one on the local network.
+    "web_names": "",
     # Where the Claude Code CLI lives when PATH doesn't say — desktop
     # launches don't get the folders a shell adds (see clisetup). Stored
     # exactly as picked, symlinks unexpanded, so the installer's stable
@@ -520,6 +536,11 @@ SERVICE_SETTINGS: frozenset[str] = frozenset({
     "sandbox_settings_editable",
     "reach_new_sessions",
     "reach_exec",
+    "web_enabled",
+    "web_bind",
+    "web_port",
+    "web_allowed_sources",
+    "web_names",
     *mcptools.default_sandbox_tool_settings(),
     *mcptools.default_tool_settings(),
     "attach_prompt_prs",

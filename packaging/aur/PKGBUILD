@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-22. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 # Maintainer: episode6 <support@episode6.com>
 # Contributor: Máté Molnár <molnar.mate@zengo.eu> (original agent-session-manager)
@@ -40,12 +40,13 @@ package_collins-service() {
   pkgdesc="Headless session service for Collins (collins-service and collins-keeper)"
   # What the service and the keeper import: GLib, GObject and Gio
   # (python-gobject brings glib2 and its typelibs) and libsoup 3; no
-  # markdown library. The sandbox tools run on the service's side.
+  # markdown library. The sandbox tools and openssl run on the service's side.
   depends=('python' 'python-gobject' 'libsoup3')
   optdepends=('claude-code: the CLI every session runs'
               'bubblewrap: run sessions inside a filesystem sandbox'
               'bindfs: allowed directories reach a running sandboxed session'
-              'fuse3: allowed directories reach a running sandboxed session')
+              'fuse3: allowed directories reach a running sandboxed session'
+              'openssl: the certificate of the web interface')
 
   cd "$pkgbase-$pkgver"
   install -d "$pkgdir/usr/lib" "$pkgdir/usr/bin"

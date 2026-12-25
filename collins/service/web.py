@@ -1,0 +1,678 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""The web interface's listener: `WebFront`, the one thing of Collins' that
+listens on a network (`~/specs/collins/mobile-web.md` §3.2, §3.4 to §3.6).
+
+It runs on the main loop of the process that owns every session's terminal, so
+nothing here waits: the certificate (`webcert.ensure`, which runs openssl) is a
+worker thread's, one call at a time, and everything else is GLib's.
+
+**Collins accepts, libsoup serves.** The `Soup.Server` never listens. A
+`Gio.SocketService` accepts, and `_on_incoming` hands on only a connection that
+`_admit` lets through: from an allowed source, and one of at most
+`CONNECTIONS_MAX`. Any other is closed there, before TLS, so it learns nothing
+but that somebody closed it. What follows from a `Soup.Server` used this way
+(measured on libsoup 3.6.6):
+
+- **one response per connection**, whatever the client asks; nothing may come
+  to depend on keep-alive;
+- **an early handler's answer does not stop libsoup reading the body**, and it
+  reads into memory. `_bound_body` is therefore called for every request:
+  nothing but an accepted POST's body is kept, and a connection is closed, with
+  no answer, once more than `BODY_MAX` bytes of body have come down it.
+
+A connection ends by itself after `CONNECTION_IDLE_S` without a byte and, for
+the client that drips them, `CONNECTION_TOTAL_S` after it was accepted.
+
+A request meets `_on_early` first (after its headers): the source again, the
+`Host`, the method, the body's declared size, the rate. `_on_request` serves
+what is left. Neither lets an exception out, and every response carries
+`HEADERS`.
+
+What is wrong is a word in `status()["problem"]`, which the window and
+`collins-service --check` turn into a sentence. Two of them serve: "no-sources"
+and "sources" refuse every request, and "nonlocal-bind" says that this kernel
+lets a program bind any address, so that every source counts as the machine
+itself and only the addresses listed one by one are let in.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import gi
+
+gi.require_version("Soup", "3.0")
+from gi.repository import Gio, GLib, Soup  # noqa: E402
+
+from .. import webauth, webcert, webpages  # noqa: E402
+
+log = logging.getLogger(__name__)
+
+SETTINGS = frozenset({"web_enabled", "web_bind", "web_port", "web_allowed_sources", "web_names"})
+PORT_MIN, PORT_MAX = 1024, 65535
+
+CONNECTIONS_MAX = 32
+CONNECTION_IDLE_S = 30
+CONNECTION_TOTAL_S = 60
+SWEEP_S = 10  # how often the connections are held to CONNECTION_TOTAL_S
+BODY_MAX = 128 * 1024
+
+LISTEN_RETRY_S = 60
+DAY_S = 86_400
+REFUSED_LOG_S = 60  # one line per refused address in this long
+REFUSED_LOG_MAX = 256  # addresses remembered for it
+
+# A documentation address, which no machine holds: `own` saying yes to it says
+# yes to everything (§3.2 rule 4a).
+NOBODYS_ADDRESS = "192.0.2.1"
+
+PROBLEM_BIND = "bind"
+PROBLEM_PORT = "port"
+PROBLEM_NO_SOURCES = "no-sources"
+PROBLEM_SOURCES = "sources"
+PROBLEM_NONLOCAL_BIND = "nonlocal-bind"
+PROBLEM_LISTEN = "listen"
+# and webcert's two, PROBLEM_OPENSSL and PROBLEM_CERT
+
+HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "X-Frame-Options": "DENY",
+    # What libsoup does here anyway, said so that no client waits for more.
+    "Connection": "close",
+}
+HTML = "text/html; charset=utf-8"
+
+
+def url_for(bind: object, port: int) -> str:
+    """The address to open: an IPv6 one in brackets."""
+    return f"https://[{bind}]:{port}/" if getattr(bind, "version", 4) == 6 else f"https://{bind}:{port}/"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The five settings, read: `bind`, `port` None when they are not usable,
+    `networks` None when the list does not parse."""
+
+    enabled: bool = False
+    bind: webauth.Address | None = None
+    port: int | None = None
+    networks: tuple[webauth.Network, ...] | None = ()
+    names: str = ""
+
+    @property
+    def certificate(self) -> tuple:
+        """What the certificate is made for."""
+        return self.bind, tuple(webauth.valid_names(self.names))
+
+
+@dataclass(frozen=True)
+class Certificate:
+    """The certificate to serve, or why there is none."""
+
+    result: webcert.Result
+    bind: webauth.Address | None = None
+    tls: Gio.TlsCertificate | None = None
+    der: bytes = b""
+
+
+@dataclass(frozen=True)
+class _Tracked:
+    conn: Gio.SocketConnection
+    peer: tuple[str, int]
+    since: float
+
+
+def _peer(remote: object) -> tuple[str, int] | None:
+    """The address and port of a connection's other end; None for anything
+    but an internet address."""
+    if not isinstance(remote, Gio.InetSocketAddress):
+        return None
+    return remote.get_address().to_string(), remote.get_port()
+
+
+def _on_thread(work: Callable[[], object], landed: Callable[[Any], None]) -> None:
+    """Run *work* on a thread and *landed*, with what it returned, on the main
+    loop: at the default priority, since the idle one may never come."""
+
+    def run() -> None:
+        result = work()
+
+        def land() -> bool:
+            landed(result)
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(land, priority=GLib.PRIORITY_DEFAULT)
+
+    threading.Thread(target=run, name="collins-web-cert", daemon=True).start()
+
+
+def _debug_seconds(name: str, default: float, debug: bool) -> float:
+    """*default*, or a check's own number, read only beside the debug API."""
+    if debug:
+        try:
+            return max(0.1, float(os.environ[name]))
+        except (KeyError, ValueError):
+            pass
+    return default
+
+
+class WebFront:
+    """See the module docstring. Built with the service's core and inert until
+    `start`; every method is the main loop's."""
+
+    def __init__(
+        self,
+        webdir: str | os.PathLike,
+        get_setting: Callable[[str], Any],
+        *,
+        own: Callable[[webauth.Address], bool] = webauth.address_is_own,
+        ensure: Callable[..., webcert.Result] = webcert.ensure,
+        run: Callable[[Callable[[], object], Callable[[Any], None]], None] = _on_thread,
+        clock: Callable[[], float] = time.monotonic,
+        debug: bool = False,
+    ) -> None:
+        """*own* says whether the machine holds an address, at accept and again
+        for each request; *run* is the worker."""
+        self.webdir = Path(webdir)
+        self._get_setting = get_setting
+        self._own = own
+        self._ensure_certificate = ensure
+        self._run = run
+        self._clock = clock
+        self.idle_s = _debug_seconds("COLLINS_WEB_IDLE_S", CONNECTION_IDLE_S, debug)
+        self.total_s = _debug_seconds("COLLINS_WEB_TOTAL_S", CONNECTION_TOTAL_S, debug)
+        self.sweep_s = min(SWEEP_S, self.total_s)
+
+        self.running = False
+        self.settings = Settings()
+        self._failure: tuple[str, str] = ("", "")  # why there is no listener, and the detail
+        self._logged_failure: tuple[str, str] = ("", "")  # a retry repeats itself every minute
+        self._nonlocal_bind = False
+        self._warned_nonlocal = False
+        self._ensuring = False
+        self._certificate: Certificate | None = None  # the one served
+        self._server: Soup.Server | None = None
+        self._service: Gio.SocketService | None = None
+        self._serving: tuple[webauth.Address, int] | None = None  # where the listener is
+        self._connections: list[_Tracked] = []
+        self._refused: OrderedDict[str, float] = OrderedDict()  # address -> its last log line
+        self._buckets = webauth.SourceBuckets(clock=clock)
+        self._retry_source = 0
+        self._sweep_source = 0
+        self._daily_source = 0
+
+    # -- the settings and the listener's life (§3.2)
+
+    def start(self) -> None:
+        self.running = True
+        self.apply_settings()
+
+    def stop(self) -> None:
+        """No listener, no connection, no timer; a certificate still being made
+        lands on nothing."""
+        self.running = False
+        self._close_listener()
+        self._stop_timer("_daily_source")
+
+    def _read_settings(self) -> Settings:
+        def text(key: str) -> str:
+            value = self._get_setting(key)
+            return value if isinstance(value, str) else ""
+
+        port = self._get_setting("web_port")
+        usable = isinstance(port, int) and not isinstance(port, bool) and PORT_MIN <= port <= PORT_MAX
+        networks = webauth.parse_sources(text("web_allowed_sources"))
+        return Settings(
+            enabled=self._get_setting("web_enabled") is True,
+            bind=webauth.bind_allowed(text("web_bind")),
+            port=port if usable else None,
+            networks=None if networks is None else tuple(networks),
+            names=text("web_names"),
+        )
+
+    def apply_settings(self) -> None:
+        """Make the listener what the settings say: at the start, and whenever
+        one of `SETTINGS` changes."""
+        if not self.running:
+            return
+        wanted = self.settings = self._read_settings()
+        self._failure = ("", "")
+        if self._certificate is not None and self._certificate.bind != wanted.bind:
+            self._certificate = None  # another address's
+        if not wanted.enabled:
+            self._close_listener()
+            self._stop_timer("_daily_source")
+            return
+        if not self._daily_source:
+            self._daily_source = GLib.timeout_add_seconds(DAY_S, self._daily)
+        self._look_for_nonlocal_bind()
+        if wanted.bind is None:
+            self._fail(PROBLEM_BIND)
+        elif wanted.port is None:
+            self._fail(PROBLEM_PORT)
+        else:
+            if self._serving != (wanted.bind, wanted.port):
+                self._close_listener()
+            self._ensure()
+
+    def _fail(self, problem: str, detail: str = "") -> None:
+        """No listener, for this reason."""
+        self._close_listener()
+        self._failure = (problem, detail)
+        if self._logged_failure != self._failure:
+            self._logged_failure = self._failure
+            log.warning("web interface: not listening (%s)%s", problem, f": {detail}" if detail else "")
+
+    def _look_for_nonlocal_bind(self) -> None:
+        self._nonlocal_bind = self._is_own(NOBODYS_ADDRESS)
+        if self._nonlocal_bind and not self._warned_nonlocal:
+            self._warned_nonlocal = True
+            log.warning(
+                "web interface: this machine lets a program bind any address (net.ipv4.ip_nonlocal_bind?), "
+                "so every source counts as the machine itself: only addresses listed one by one are let in"
+            )
+
+    def _is_own(self, address: str) -> bool:
+        try:
+            return bool(self._own(webauth.parse_address(address)))
+        except Exception:
+            log.exception("web interface: whether an address is this machine's could not be told")
+            return True
+
+    def _daily(self) -> bool:
+        """An expired certificate serves nobody, so it is made again here as at
+        a start; and a sysctl may have changed."""
+        try:
+            self._look_for_nonlocal_bind()
+            if self.settings.bind is not None and self.settings.port is not None:
+                self._ensure()
+        except Exception:
+            log.exception("web interface: the daily look failed")
+        return GLib.SOURCE_CONTINUE
+
+    # -- the certificate (§3.3)
+
+    def _ensure(self) -> None:
+        """Have the certificate for the settings, then listen. One at a time:
+        what is asked meanwhile is seen when this one lands."""
+        if self._ensuring:
+            return
+        self._ensuring = True
+        asked = self.settings
+        try:
+            self._run(lambda: self._obtain(asked), lambda got: self._obtained(asked, got))
+        except Exception as err:  # no thread to be had
+            self._ensuring = False
+            self._fail(webcert.PROBLEM_CERT, str(err))
+
+    def _obtain(self, asked: Settings) -> Certificate:
+        """The worker's half: blocks, touches nothing of this object's that
+        changes, and never raises."""
+        try:
+            result = self._ensure_certificate(self.webdir, asked.bind, asked.names)
+            if not result.ok:
+                return Certificate(result)
+            tls = Gio.TlsCertificate.new_from_files(str(result.cert), str(result.key))
+            der = webcert.der_from_pem(result.cert.read_text(encoding="ascii"))
+            return Certificate(result, asked.bind, tls, der)
+        except Exception as err:
+            log.exception("web interface: no certificate")
+            return Certificate(webcert.Result(ok=False, problem=webcert.PROBLEM_CERT, detail=str(err)))
+
+    def _obtained(self, asked: Settings, got: Certificate) -> None:
+        self._ensuring = False
+        wanted = self.settings
+        if not self.running or not wanted.enabled or wanted.bind is None or wanted.port is None:
+            return
+        if asked.certificate != wanted.certificate:
+            self._ensure()  # the settings moved while it was made
+            return
+        if got.tls is None:
+            self._certificate = None
+            self._fail(got.result.problem, got.result.detail)
+            return
+        self._failure = ("", "")
+        self._certificate = got  # every later accept's
+        if got.result.made:
+            log.info("web interface: made a certificate for %s", ", ".join(got.result.sans))
+        self._listen()
+
+    # -- listening
+
+    def _listen(self) -> None:
+        settings = self.settings
+        if self._service is not None or settings.bind is None or settings.port is None:
+            return
+        self._stop_timer("_retry_source")
+        service = Gio.SocketService()
+        # GLib's is 10: past that a phone's burst waits a second for its SYN
+        # to be sent again.
+        service.set_backlog(CONNECTIONS_MAX)
+        try:
+            service.add_address(
+                Gio.InetSocketAddress.new_from_string(str(settings.bind), settings.port),
+                Gio.SocketType.STREAM,
+                Gio.SocketProtocol.TCP,
+                None,
+            )
+            if self._server is None:
+                self._server = self._make_server()
+        except Exception as err:  # GLib.Error: the port is taken, the address not here (yet)
+            service.stop()
+            service.close()
+            self._fail(PROBLEM_LISTEN, getattr(err, "message", None) or str(err))
+            self._retry_source = GLib.timeout_add_seconds(LISTEN_RETRY_S, self._retry)
+            return
+        service.connect("incoming", self._on_incoming)
+        self._service = service
+        self._serving = (settings.bind, settings.port)
+        self._logged_failure = ("", "")
+        log.info("web interface: listening on %s", url_for(settings.bind, settings.port))
+
+    def _make_server(self) -> Soup.Server:
+        server = Soup.Server()
+        # Also on what libsoup answers with no handler asked (a request it
+        # cannot read).
+        server.connect("request-started", lambda _server, msg: self._dress(msg))
+        server.add_early_handler(None, self._on_early)
+        server.add_handler(None, self._on_request)
+        return server
+
+    def _retry(self) -> bool:
+        self._retry_source = 0  # `_listen` sets another if it fails again
+        if self.running and self.settings.enabled and self._certificate is not None:
+            self._failure = ("", "")
+            self._listen()
+        return GLib.SOURCE_REMOVE
+
+    def _close_listener(self) -> None:
+        """Stop listening and end every connection."""
+        self._stop_timer("_retry_source")
+        self._stop_timer("_sweep_source")
+        service, self._service, self._serving = self._service, None, None
+        if service is not None:
+            service.stop()
+            service.close()
+            log.info("web interface: no longer listening")
+        connections, self._connections = self._connections, []
+        for tracked in connections:
+            self._close(tracked.conn)
+
+    def _stop_timer(self, name: str) -> None:
+        source = getattr(self, name)
+        if source:
+            setattr(self, name, 0)
+            GLib.source_remove(source)
+
+    # -- accepting
+
+    def _on_incoming(self, _service, conn: Gio.SocketConnection, _source) -> bool:
+        try:
+            remote, local = conn.get_remote_address(), conn.get_local_address()
+            if not self._admit(remote):
+                self._close(conn)  # before any TLS: no handshake, no HTTP
+                return True
+            conn.get_socket().set_timeout(max(1, int(self.idle_s)))
+            tls = Gio.TlsServerConnection.new(conn, self._certificate.tls)
+            self._connections.append(_Tracked(conn, _peer(remote), self._clock()))
+            if not self._sweep_source:
+                self._sweep_source = GLib.timeout_add(int(self.sweep_s * 1000), self._on_sweep)
+            # The handshake runs on a thread of GLib's task pool, which nothing
+            # else in this process uses: 32 that stall hold up the next
+            # handshake, and that a peer has gone, until the pool has grown or
+            # the idle timeout ends them. Never the main loop.
+            self._server.accept_iostream(tls, local, remote)
+        except Exception:
+            log.exception("web interface: a connection could not be taken")
+            self._close(conn)
+        return True
+
+    def _admit(self, remote: object) -> bool:
+        """Whether a connection from *remote* may go on to TLS."""
+        self._prune()
+        peer = _peer(remote)
+        if peer is None:
+            return False
+        if not self._source_allowed(peer[0]):
+            self._log_refused(peer[0], "is not an allowed source")
+            return False
+        if len(self._connections) >= CONNECTIONS_MAX:
+            self._log_refused(peer[0], f"is one more than {CONNECTIONS_MAX} connections")
+            return False
+        return True
+
+    def _source_allowed(self, address: str) -> bool:
+        return webauth.source_allowed(address, self.settings.networks, self.settings.bind, self._own)
+
+    def _log_refused(self, address: str, why: str) -> None:
+        """Once a minute for each address."""
+        now = self._clock()
+        last = self._refused.get(address)
+        if last is not None and now - last < REFUSED_LOG_S:
+            return
+        self._refused.pop(address, None)
+        while len(self._refused) >= REFUSED_LOG_MAX:
+            self._refused.popitem(last=False)
+        self._refused[address] = now
+        log.info("web interface: refused a connection: %s %s", address, why)
+
+    def _prune(self) -> None:
+        """Forget the connections that are closed, and close the ones that have
+        lasted `total_s`."""
+        now = self._clock()
+        kept = []
+        for tracked in self._connections:
+            if tracked.conn.is_closed():
+                continue
+            if now - tracked.since >= self.total_s:
+                log.debug("web interface: a connection from %s took too long", tracked.peer[0])
+                self._close(tracked.conn)
+                continue
+            kept.append(tracked)
+        self._connections = kept
+
+    def _on_sweep(self) -> bool:
+        try:
+            self._prune()
+        except Exception:
+            log.exception("web interface: the sweep failed")
+        if self._connections:
+            return GLib.SOURCE_CONTINUE
+        self._sweep_source = 0
+        return GLib.SOURCE_REMOVE
+
+    @staticmethod
+    def _close(conn: Gio.IOStream) -> None:
+        try:
+            conn.close(None)
+        except GLib.Error as err:
+            log.debug("web interface: closing a connection: %s", err.message)
+
+    # -- a request
+
+    def _on_early(self, _server, msg: Soup.ServerMessage, path: str, _query, *_args) -> None:
+        """Everything the headers decide. A status set here is the answer:
+        libsoup then leaves `_on_request` out."""
+        began = self._clock()
+        try:
+            status = self._judge(msg)
+        except Exception:
+            log.exception("web interface: a request could not be judged")
+            status = 500
+        try:
+            self._bound_body(msg, keep=status == 0 and msg.get_method() == "POST")
+        except Exception:
+            log.exception("web interface: a body could not be bounded")
+            status = 500
+        if status:
+            self._refuse(msg, status)
+            self._log_request(msg, path, began)
+
+    def _judge(self, msg: Soup.ServerMessage) -> int:
+        """The status to refuse the request with, or 0."""
+        peer = _peer(msg.get_remote_address())
+        if peer is None or not self._source_allowed(peer[0]):
+            return 403
+        headers, settings = msg.get_request_headers(), self.settings
+        if not webauth.host_allowed(headers.get_one("Host"), settings.bind, settings.port, settings.names):
+            return 421
+        method = msg.get_method()
+        if method not in ("GET", "POST"):
+            return 405
+        if method == "POST":
+            if headers.get_encoding() != Soup.Encoding.CONTENT_LENGTH:
+                return 411
+            if not 0 <= headers.get_content_length() <= BODY_MAX:
+                return 413
+        return 0 if self._buckets.take(peer[0]) else 429
+
+    def _bound_body(self, msg: Soup.ServerMessage, keep: bool) -> None:
+        """Hold the request's body to `BODY_MAX`, in memory only with *keep*:
+        see the module docstring. Past the bound the connection is closed, and
+        there is no answer."""
+        if not keep:
+            msg.get_request_body().set_accumulate(False)
+        peer = _peer(msg.get_remote_address())
+        conn = next((tracked.conn for tracked in self._connections if tracked.peer == peer), None)
+        came = 0
+
+        def count(_msg, chunk: GLib.Bytes) -> None:
+            nonlocal came
+            came += chunk.get_size()
+            if came > BODY_MAX and conn is not None and not conn.is_closed():
+                log.info("web interface: closed a connection from %s: too long a body", peer[0])
+                self._close(conn)
+
+        msg.connect("got-chunk", count)
+
+    def _on_request(self, _server, msg: Soup.ServerMessage, path: str, _query, *_args) -> None:
+        began = self._clock()
+        try:
+            self._route(msg, path)
+        except Exception:
+            log.exception("web interface: a request failed")
+            self._refuse(msg, 500)
+        self._log_request(msg, path, began)
+
+    def _route(self, msg: Soup.ServerMessage, path: str) -> None:
+        serve = {
+            "/cert": self._cert_page,
+            "/collins.crt": self._cert_file,
+            "/collins.mobileconfig": self._cert_profile,
+            "/static/app.css": self._css,
+        }.get(path)
+        if msg.get_method() != "GET":
+            self._refuse(msg, 404 if serve is None else 405, allow="GET")
+        elif serve is not None:
+            serve(msg)
+        elif (path or "").startswith("/static/"):
+            self._refuse(msg, 404)
+        else:
+            self._respond(msg, 200, HTML, webpages.render_coming({}, self._language(msg)))
+
+    def _cert_page(self, msg: Soup.ServerMessage) -> None:
+        model = {"fingerprint": webcert.fingerprint(self._certificate.der)}
+        self._respond(msg, 200, HTML, webpages.render_cert(model, self._language(msg)))
+
+    def _cert_file(self, msg: Soup.ServerMessage) -> None:
+        msg.get_response_headers().replace("Content-Disposition", 'attachment; filename="collins.crt"')
+        self._respond(msg, 200, "application/x-x509-ca-cert", self._certificate.der)
+
+    def _cert_profile(self, msg: Soup.ServerMessage) -> None:
+        profile = webcert.mobileconfig(self._certificate.der, socket.gethostname(), self.settings.bind)
+        self._respond(msg, 200, "application/x-apple-aspen-config", profile)
+
+    def _css(self, msg: Soup.ServerMessage) -> None:
+        self._respond(msg, 200, "text/css; charset=utf-8", webpages.CSS)
+
+    # -- a response
+
+    @staticmethod
+    def _language(msg: Soup.ServerMessage) -> str:
+        return webpages.language_for(msg.get_request_headers().get_list("Accept-Language"))
+
+    @staticmethod
+    def _dress(msg: Soup.ServerMessage) -> None:
+        """The headers of every response, whatever its status."""
+        headers = msg.get_response_headers()
+        for name, value in HEADERS.items():
+            headers.replace(name, value)
+
+    def _respond(self, msg: Soup.ServerMessage, status: int, content_type: str, body: str | bytes) -> None:
+        self._dress(msg)
+        msg.set_status(status, None)
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        msg.set_response(content_type, Soup.MemoryUse.COPY, data)
+
+    def _refuse(self, msg: Soup.ServerMessage, status: int, allow: str = "GET, POST") -> None:
+        """An error: with a page, but for a source or a name that is not ours
+        to talk to, which gets the number alone. Never raises."""
+        try:
+            if status in (403, 421):
+                self._dress(msg)
+                msg.set_status(status, None)
+                return
+            if status == 405:
+                msg.get_response_headers().replace("Allow", allow)
+            self._respond(msg, status, HTML, webpages.render_error({"status": status}, self._language(msg)))
+        except Exception:
+            log.exception("web interface: an error page failed")
+            msg.set_status(500, None)
+
+    def _log_request(self, msg: Soup.ServerMessage, path: str, began: float) -> None:
+        """Never the query, a cookie or a code."""
+        if not log.isEnabledFor(logging.DEBUG):
+            return
+        peer = _peer(msg.get_remote_address())
+        ms = (self._clock() - began) * 1000
+        what = msg.get_method()[:20], (path or "")[:200]
+        log.debug("web: %r %r %d %d ms %s", *what, msg.get_status(), ms, peer and peer[0])
+
+    # -- what it says of itself
+
+    def status(self) -> dict:
+        """`web.status`'s answer. `cert_replaced` is there only for a
+        certificate that took another's place: when it did, or 0 where that is
+        not known."""
+        settings, serving = self.settings, self._serving
+        problem, detail = self._failure
+        if settings.enabled and not problem:
+            if settings.networks is None:
+                problem = PROBLEM_SOURCES
+            elif not settings.networks:
+                problem = PROBLEM_NO_SOURCES
+            elif self._nonlocal_bind:
+                problem = PROBLEM_NONLOCAL_BIND
+        status = {
+            "enabled": settings.enabled,
+            "listening": serving is not None,
+            "url": url_for(*serving) if serving is not None else "",
+            "problem": problem,
+            "detail": detail,
+            "cert_sha256": "",
+            "cert_expires": 0,
+            "devices": [],
+        }
+        if self._certificate is not None:
+            result = self._certificate.result
+            status["cert_sha256"] = webcert.fingerprint(self._certificate.der)
+            status["cert_expires"] = result.not_after
+            if result.replaced:
+                status["cert_replaced"] = result.made_at
+        return status

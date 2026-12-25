@@ -1110,8 +1110,9 @@ class ApiServer:
         )
 
     def _caps(self) -> list[str]:
-        """This service serves every family; `debug` only when it was started
-        with the debug API on, and `reach-exec` (which names no family: it
+        """This service serves every family (`web` as long as its core has a
+        web interface, which only a test's has not); `debug` only when it was
+        started with the debug API on, and `reach-exec` (which names no family: it
         says this server may ask a client to run a command) only while the
         `reach_exec` setting is on, read at each hello. What a client's
         primary hello listed is kept (`SocketClient.reach_exec`), and a
@@ -1120,6 +1121,8 @@ class ApiServer:
         allowed = getattr(self.core, "reach_exec_allowed", None)
         if allowed is not None and not allowed():
             caps = caps - {protocol.CAP_REACH_EXEC}
+        if getattr(self.core, "web", None) is None:
+            caps = caps - {protocol.CAP_WEB}
         caps = sorted(caps)
         if self.debug:
             caps.append(protocol.CAP_DEBUG)

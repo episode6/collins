@@ -20,7 +20,8 @@ that is only subscribed, nobody once it has detached, or for
 `open_in_browser` a subscribed client then. `jobs`: an
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
 `store.forward` answered. `shells`: a shell pty, `clear`, `panel.key`.
-`composer`: the cut and the draft's restore on the fake's box. `internal`
+`composer`: the cut and the draft's restore on the fake's box. `web`:
+`web.status`'s shape, and that its parts agree. `internal`
 and `debug` are Collins' own and are not checked.
 """
 
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -585,6 +587,45 @@ def check_composer(run: Run, client: apiclient.Client, notes: list[str]) -> None
         client.call("close", pty=s.pty, mode="kill")
 
 
+def check_web(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """The reference, under Family `web`: what `web.status` answers, and how
+    its fields hang together. The settings are left as they are: switching the
+    pages on opens a network port on the server's machine."""
+    run.need("web")
+    reply = client.call("web.status")
+    if not reply.ok:
+        raise CheckFailed(f"web.status: {reply.describe()}")
+    numbers = (int, float)
+    for name, kind in (
+        ("enabled", bool),
+        ("listening", bool),
+        ("url", str),
+        ("problem", str),
+        ("detail", str),
+        ("cert_sha256", str),
+        ("cert_expires", numbers),
+        ("devices", list),
+    ):
+        value = reply.get(name)
+        if not isinstance(value, kind) or (kind is numbers and isinstance(value, bool)):
+            raise CheckFailed(f"web.status: `{name}` is {value!r}: {reply.describe()}")
+    replaced = reply.get("cert_replaced", 0)
+    if not isinstance(replaced, numbers) or isinstance(replaced, bool):
+        raise CheckFailed(f"web.status: `cert_replaced` is {replaced!r}")
+    enabled, listening, url = reply["enabled"], reply["listening"], reply["url"]
+    if listening != url.startswith("https://") or (url and not listening):
+        raise CheckFailed(f"web.status: `listening` is {listening} and `url` {url!r}")
+    if not enabled and (listening or reply["problem"]):
+        raise CheckFailed(f"web.status: switched off, and {reply.describe()}")
+    if listening and re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){31}", reply["cert_sha256"]) is None:
+        raise CheckFailed(f"web.status: listening with the fingerprint {reply['cert_sha256']!r}")
+    for device in reply["devices"]:
+        missing = [k for k in ("id", "name", "created", "last_seen", "source") if k not in device]
+        if missing:
+            raise CheckFailed(f"web.status: a device without {missing}: {device!r}")
+    notes.append(f"enabled {enabled}, listening {listening}, problem {reply['problem']!r}")
+
+
 def run_families(run: Run) -> None:
     r = run.reporter
     r.group("families")
@@ -610,6 +651,7 @@ def run_families(run: Run) -> None:
         ("background", "store.forward and close {mode: background} answered", check_background),
         ("shells", "a shell pty, clear, panel.key", check_shells),
         ("composer", "cut, draft.restore, send on the fake's box", check_composer),
+        ("web", "web.status, and that its parts agree", check_web),
     )
     for family, name, check in checks:
         label = f"{family}: {name}"

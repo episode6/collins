@@ -1,0 +1,752 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""The web interface's listener (`collins/service/web.py`) with no socket: its
+two handlers on a made-up message, `_admit` and the sweep on made-up
+connections, the settings on a worker the test runs itself. The same rules on
+real connections are scripts/check_web_listener.py's."""
+
+import logging
+import types
+
+import gi
+import pytest
+
+gi.require_version("Soup", "3.0")
+from gi.repository import Gio, GLib, Soup  # noqa: E402
+
+from collins import i18n, webcert, webpages  # noqa: E402
+from collins.service import web  # noqa: E402
+
+PHONE = "192.168.1.21"
+BIND = "192.168.1.20"
+HOST = f"{BIND}:7443"
+DER = b"not really a certificate"
+
+SETTINGS = {
+    "web_enabled": True,
+    "web_bind": BIND,
+    "web_port": 7443,
+    "web_allowed_sources": "192.168.1.0/24",
+    "web_names": "",
+}
+
+
+def _address(text, port=50000):
+    return Gio.InetSocketAddress.new_from_string(text, port)
+
+
+class Message:
+    """A `Soup.ServerMessage` as far as the handlers use one, its headers and
+    its body libsoup's own."""
+
+    def __init__(
+        self, source=PHONE, method="GET", host=HOST, port=50000, body=None, chunked=False, **headers
+    ):
+        self.remote = _address(source, port)
+        self.method = method
+        self.request = Soup.MessageHeaders.new(Soup.MessageHeadersType.REQUEST)
+        self.response = Soup.MessageHeaders.new(Soup.MessageHeadersType.RESPONSE)
+        self.accumulates = True
+        self.status = 0
+        self.body = None
+        self.handlers = {}
+        if host is not None:
+            self.request.append("Host", host)
+        if body is not None:
+            self.request.set_content_length(body)
+        if chunked:
+            self.request.set_encoding(Soup.Encoding.CHUNKED)
+        for name, value in headers.items():
+            self.request.append(name.replace("_", "-"), value)
+
+    def get_remote_address(self):
+        return self.remote
+
+    def get_method(self):
+        return self.method
+
+    def get_request_headers(self):
+        return self.request
+
+    def get_response_headers(self):
+        return self.response
+
+    def get_request_body(self):
+        return types.SimpleNamespace(set_accumulate=lambda on: setattr(self, "accumulates", on))
+
+    def connect(self, signal, handler):
+        self.handlers[signal] = handler
+
+    def set_status(self, status, _phrase):
+        self.status = status
+
+    def get_status(self):
+        return self.status
+
+    def set_response(self, content_type, _use, data):
+        self.response.replace("Content-Type", content_type)
+        self.body = data
+
+    def chunk(self, size):
+        self.handlers["got-chunk"](self, GLib.Bytes.new(b"x" * size))
+
+    @property
+    def text(self):
+        return (self.body or b"").decode()
+
+
+class Connection:
+    """A `Gio.SocketConnection` that knows whether it is closed."""
+
+    def __init__(self, source=PHONE, port=50000):
+        self.remote = _address(source, port)
+        self.closed = False
+
+    def is_closed(self):
+        return self.closed
+
+    def close(self, _cancellable):
+        self.closed = True
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class Worker:
+    """The certificate's thread, run when the test says."""
+
+    def __init__(self):
+        self.jobs = []
+
+    def __call__(self, work, landed):
+        self.jobs.append((work, landed))
+
+    def land(self):
+        work, landed = self.jobs.pop(0)
+        landed(work())
+
+
+def nobody(_address):
+    return False
+
+
+@pytest.fixture
+def make(tmp_path, monkeypatch):
+    """A `WebFront` that listens as far as it knows: `serve=False` leaves the
+    settings to the test. The listener's own half is a stub."""
+    fronts = []
+    # No socket: what `_listen` has to do is noted.
+    listened = []
+
+    def listen(self):
+        if self._service is None:
+            listened.append((str(self.settings.bind), self.settings.port))
+            self._service = types.SimpleNamespace(stop=lambda: None, close=lambda: None)
+            self._serving = (self.settings.bind, self.settings.port)
+
+    monkeypatch.setattr(web.WebFront, "_listen", listen)
+
+    def build(*, serve=True, own=nobody, **settings):
+        kept = {**SETTINGS, **settings}
+        front = web.WebFront(tmp_path / "web", kept.get, own=own, run=Worker(), clock=Clock())
+        front.kept, front.listened = kept, listened
+        front._obtain = lambda asked: web.Certificate(
+            webcert.Result(
+                ok=True,
+                sha256="ab" * 32,
+                not_after=2_000_000_000,
+                made_at=1_700_000_000,
+                sans=(f"IP:{asked.bind}",),
+            ),
+            asked.bind,
+            object(),
+            DER,
+        )
+        fronts.append(front)
+        if serve:
+            front.start()
+            while front._run.jobs:
+                front._run.land()
+        return front
+
+    yield build
+    for front in fronts:
+        front.stop()
+
+
+def ask(front, path="/cert", **kw):
+    """Send a request through both handlers as libsoup does: the second only
+    when the first gave no status."""
+    msg = Message(**kw)
+    front._on_early(None, msg, path, None)
+    msg.early = msg.status
+    if not msg.status:
+        front._on_request(None, msg, path, None)
+    return msg
+
+
+# -- who is let in ---------------------------------------------------------------------
+
+
+def test_the_certificate_page_is_served_to_an_allowed_source(make):
+    msg = ask(make())
+    assert msg.status == 200 and msg.early == 0
+    assert webcert.fingerprint(DER) in msg.text
+    assert 'href="/collins.crt"' in msg.text and 'href="/collins.mobileconfig"' in msg.text
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {},
+        {"method": "POST", "body": 10},
+        {"method": "POST", "chunked": True},
+        {"method": "POST", "body": 10**9},
+        {"method": "DELETE"},
+        {"host": "elsewhere:1"},
+        {"host": None},
+    ],
+)
+def test_a_refused_source_gets_the_number_and_nothing_else(make, kw):
+    msg = ask(make(), source="192.168.2.5", **kw)
+    assert msg.early == 403
+    assert msg.body is None
+    assert msg.response.get_one("Connection") == "close"
+
+
+def test_a_source_the_machine_holds_is_let_in_by_host_and_not_by_range(make):
+    def own(address):
+        return str(address) == PHONE
+
+    assert ask(make(own=own)).status == 403
+    assert ask(make(own=own, web_allowed_sources=f"192.168.1.0/24 {PHONE}")).status == 200
+
+
+@pytest.mark.parametrize("sources", ["", "192.168.1.0/24 nonsense", "8.8.8.0/24"])
+def test_a_list_that_is_empty_or_does_not_parse_lets_nobody_in(make, sources):
+    front = make(web_allowed_sources=sources)
+    assert ask(front).status == 403
+    assert not front._admit(_address(PHONE))
+    status = front.status()
+    assert status["listening"] and status["problem"] == ("sources" if sources else "no-sources")
+
+
+@pytest.mark.parametrize("host", [None, "", BIND, f"{BIND}:7444", "collins.example:7443", "evil.example"])
+def test_a_name_that_is_not_ours_is_misdirected(make, host):
+    msg = ask(make(), host=host)
+    assert msg.early == 421 and msg.body is None
+
+
+def test_a_name_of_the_setting_is_ours(make):
+    assert ask(make(web_names="box.lan"), host="BOX.lan:7443").status == 200
+
+
+# -- what is refused before a handler --------------------------------------------------
+
+
+@pytest.mark.parametrize("method", ["HEAD", "PUT", "OPTIONS", "DELETE", "BREW"])
+def test_only_get_and_post(make, method):
+    msg = ask(make(), method=method)
+    assert msg.early == 405 and msg.response.get_one("Allow") == "GET, POST"
+
+
+def test_a_body_has_to_say_how_long_it_is_and_be_short_enough(make):
+    front = make()
+    assert ask(front, method="POST").early == 411
+    assert ask(front, method="POST", chunked=True).early == 411
+    assert ask(front, method="POST", body=web.BODY_MAX + 1).early == 413
+    assert ask(front, method="POST", body=2**62).early == 413
+    assert ask(front, method="POST", body=web.BODY_MAX).early == 0
+
+
+def test_twenty_requests_a_second_for_each_source(make):
+    front = make()
+    assert [ask(front).status for _ in range(20)] == [200] * 20
+    assert ask(front).early == 429
+    assert ask(front, source="192.168.1.22").status == 200
+    front._clock.now += 1
+    assert ask(front).status == 200
+
+
+def test_a_source_with_no_right_to_ask_spends_nothing(make):
+    front = make()
+    for _ in range(50):
+        assert ask(front, host="elsewhere").early == 421
+    assert ask(front).status == 200
+
+
+# -- the body (D39) ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "status, kw",
+    [
+        (403, {"source": "192.168.2.5", "method": "POST", "body": 10}),
+        (405, {"method": "PUT", "body": 10}),
+        (411, {"method": "POST", "chunked": True}),
+        (413, {"method": "POST", "body": web.BODY_MAX + 1}),
+        (421, {"host": "elsewhere", "method": "POST", "body": 10}),
+        (0, {"method": "GET", "body": 10}),
+        (0, {"method": "GET"}),
+    ],
+)
+def test_only_an_accepted_post_has_its_body_kept(make, status, kw):
+    msg = ask(make(), **kw)
+    assert msg.early == status and msg.accumulates is False
+
+
+def test_a_post_over_the_rate_has_its_body_dropped_too(make):
+    front = make()
+    for _ in range(20):
+        assert ask(front, method="POST", body=10).accumulates is True
+    late = ask(front, method="POST", body=10)
+    assert late.early == 429 and late.accumulates is False
+
+
+@pytest.mark.parametrize(
+    "kw", [{"method": "POST", "body": 10}, {"method": "PUT"}, {"source": "192.168.2.5"}, {}]
+)
+def test_a_connection_is_closed_past_the_bound_and_not_at_it(make, kw):
+    front = make()
+    source = kw.get("source", PHONE)
+    mine, other = Connection(source, 50001), Connection(source, 50002)
+    for conn in (other, mine):
+        front._connections.append(web._Tracked(conn, web._peer(conn.remote), 0))
+    msg = ask(front, port=50001, **kw)
+    msg.chunk(web.BODY_MAX // 2)
+    msg.chunk(web.BODY_MAX // 2)
+    assert not mine.closed
+    msg.chunk(1)
+    assert mine.closed and not other.closed
+    msg.chunk(100)  # what was read already may still come
+
+
+# -- the headers of every response --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path, kw",
+    [
+        ("/cert", {}),
+        ("/", {}),
+        ("/collins.crt", {}),
+        ("/collins.mobileconfig", {}),
+        ("/static/app.css", {}),
+        ("/static/none.js", {}),
+        ("/cert", {"method": "POST", "body": 1}),
+        ("/cert", {"method": "POST"}),
+        ("/cert", {"method": "PUT"}),
+        ("/cert", {"method": "POST", "body": 10**9}),
+        ("/cert", {"host": "x"}),
+        ("/cert", {"source": "10.0.0.1"}),
+    ],
+)
+def test_every_response_has_the_headers(make, path, kw):
+    msg = ask(make(), path, **kw)
+    assert msg.status
+    for name, value in web.HEADERS.items():
+        assert msg.response.get_list(name) == value, name
+    assert "unsafe" not in web.HEADERS["Content-Security-Policy"]
+
+
+def test_a_failure_is_a_page_and_is_logged(make, monkeypatch, caplog):
+    front = make()
+    monkeypatch.setattr(web.webpages, "render_cert", lambda *_a: 1 / 0)
+    msg = ask(front)
+    assert msg.status == 500 and "ZeroDivisionError" in caplog.text
+    assert "ZeroDivisionError" not in msg.text and "Something went wrong" in msg.text
+    assert msg.response.get_one("Cache-Control") == "no-store"
+
+
+def test_a_request_that_cannot_be_judged_is_not_served(make, monkeypatch):
+    front = make()
+    monkeypatch.setattr(web.webauth, "source_allowed", lambda *_a: 1 / 0)
+    msg = ask(front)
+    assert msg.early == 500 and msg.accumulates is False
+
+
+# -- the routes -----------------------------------------------------------------------------
+
+
+def test_the_files(make):
+    front = make()
+    crt = ask(front, "/collins.crt")
+    assert crt.body == DER and crt.response.get_one("Content-Type") == "application/x-x509-ca-cert"
+    profile = ask(front, "/collins.mobileconfig")
+    assert profile.response.get_one("Content-Type") == "application/x-apple-aspen-config"
+    assert b"com.apple.security.root" in profile.body and BIND.encode() in profile.body
+    css = ask(front, "/static/app.css")
+    assert css.text == webpages.CSS and css.response.get_one("Content-Type").startswith("text/css")
+
+
+def test_every_other_page_is_still_to_come(make):
+    front = make()
+    for path in ("/", "/pair", "/p/thing", "/s/1", "/cert/", "/collins.key", "/cert.key"):
+        msg = ask(front, path)
+        assert msg.status == 200 and "Pairing arrives in the next version." in msg.text, path
+    assert ask(front, "/static/app.js").status == 404
+    assert ask(front, "/", method="POST", body=3).status == 404
+    page = ask(front, "/cert", method="POST", body=3)
+    assert page.status == 405 and page.response.get_one("Allow") == "GET"
+
+
+def test_the_language_is_the_browsers(make):
+    front = make()
+    assert '<html lang="de">' in ask(front, Accept_Language="de-DE,de;q=0.9,en;q=0.8").text
+    assert '<html lang="en">' in ask(front, Accept_Language="ja,en").text
+
+
+# -- accepting ---------------------------------------------------------------------------------
+
+
+def _track(front, port, since=None):
+    conn = Connection(port=port)
+    since = front._clock.now if since is None else since
+    front._connections.append(web._Tracked(conn, web._peer(conn.remote), since))
+    return conn
+
+
+def test_a_connection_from_nowhere_known_is_not_admitted(make):
+    front = make()
+    assert front._admit(_address(PHONE))
+    assert not front._admit(_address("192.168.2.5"))
+    assert not front._admit(None)
+    assert not front._admit(Gio.UnixSocketAddress.new("/tmp/x"))
+
+
+def test_the_cap_and_a_closed_connection_freeing_a_place(make):
+    front = make()
+    conns = [_track(front, 40000 + n) for n in range(web.CONNECTIONS_MAX)]
+    assert not front._admit(_address(PHONE))
+    conns[3].closed = True
+    assert front._admit(_address(PHONE))
+    assert len(front._connections) == web.CONNECTIONS_MAX - 1
+
+
+def test_a_refused_address_is_logged_once_a_minute(make, caplog):
+    caplog.set_level(logging.INFO, logger=web.__name__)
+    front = make()
+    caplog.clear()
+    for _ in range(5):
+        front._admit(_address("192.168.2.5"))
+    front._admit(_address("192.168.2.6"))
+    assert [r.message.count("refused") for r in caplog.records] == [1, 1]
+    front._clock.now += web.REFUSED_LOG_S
+    front._admit(_address("192.168.2.5"))
+    assert len(caplog.records) == 3
+    for n in range(300):
+        front._admit(_address(f"10.1.{n // 256}.{n % 256}"))
+    assert len(front._refused) == web.REFUSED_LOG_MAX
+
+
+def test_a_connection_that_is_not_admitted_is_closed_before_tls(make):
+    front = make()
+
+    class Incoming(Connection):
+        def get_remote_address(self):
+            return self.remote
+
+        def get_local_address(self):
+            return _address(BIND)
+
+        def get_socket(self):
+            raise AssertionError("a refused connection got that far")
+
+    conn = Incoming("192.168.2.5")
+    assert front._on_incoming(None, conn, None) is True
+    assert conn.closed and front._connections == []
+    # And one that is admitted and then cannot be taken leaves nothing open.
+    conn = Incoming()
+    assert front._on_incoming(None, conn, None) is True
+    assert conn.closed
+
+
+def test_the_sweep_ends_what_is_a_minute_old(make):
+    front = make()
+    now = front._clock.now
+    old, young = _track(front, 40000, now - 61), _track(front, 40001, now - 59)
+    assert front._on_sweep() is GLib.SOURCE_CONTINUE
+    assert old.closed and not young.closed
+    young.closed = True
+    front._sweep_source = 77
+    assert front._on_sweep() is GLib.SOURCE_REMOVE  # nothing tracked, no timer
+    assert front._sweep_source == 0
+
+
+def test_an_accept_ends_what_is_a_minute_old_too(make):
+    front = make()
+    old = _track(front, 40000, front._clock.now - 60)
+    assert front._admit(_address(PHONE)) and old.closed
+
+
+# -- the settings --------------------------------------------------------------------------------
+
+
+def test_off_it_does_nothing(make):
+    front = make(web_enabled=False)
+    assert front.listened == [] and front._daily_source == 0
+    status = front.status()
+    assert status["enabled"] is False and status["listening"] is False
+    assert (status["url"], status["problem"]) == ("", "")
+
+
+def test_on_it_listens_and_says_where(make):
+    front = make()
+    assert front.listened == [(BIND, 7443)]
+    status = front.status()
+    assert status["url"] == f"https://{BIND}:7443/" and status["problem"] == ""
+    assert status["cert_sha256"] == webcert.fingerprint(DER)
+    assert status["cert_expires"] == 2_000_000_000 and "cert_replaced" not in status
+    assert make(web_bind="fd00::5", web_allowed_sources="fd00::/8").status()["url"] == "https://[fd00::5]:7443/"
+
+
+@pytest.mark.parametrize(
+    "settings, problem",
+    [
+        ({"web_bind": ""}, "bind"),
+        ({"web_bind": "0.0.0.0"}, "bind"),
+        ({"web_bind": "8.8.8.8"}, "bind"),
+        ({"web_bind": "box.lan"}, "bind"),
+        ({"web_port": 443}, "port"),
+        ({"web_port": 65536}, "port"),
+        ({"web_port": True}, "port"),
+    ],
+)
+def test_a_setting_that_cannot_stand_leaves_nothing_listening(make, settings, problem):
+    front = make(**settings)
+    status = front.status()
+    assert status["problem"] == problem and not status["listening"] and front.listened == []
+
+
+def test_a_kernel_that_binds_anything_is_said_and_served(make, caplog):
+    front = make(own=lambda address: True)
+    status = front.status()
+    assert status["problem"] == "nonlocal-bind" and status["listening"]
+    front.apply_settings()
+    assert caplog.text.count("bind any address") == 1
+    assert ask(front).status == 403  # by a range
+
+
+def test_a_probe_that_fails_counts_as_the_machine(make):
+    def own(_address):
+        raise OSError("no descriptors")
+
+    front = make(own=own)
+    assert front.status()["problem"] == "nonlocal-bind" and ask(front).status == 403
+
+
+def test_switching_off_ends_the_connections_and_the_timers(make):
+    front = make()
+    conn = _track(front, 40000)
+    front.kept["web_enabled"] = False
+    front.apply_settings()
+    assert conn.closed and not front.status()["listening"]
+    assert front._daily_source == front._sweep_source == front._retry_source == 0
+
+
+def test_a_new_list_is_the_next_requests_with_the_listener_left_alone(make):
+    front = make()
+    conn = _track(front, 40000)
+    front.kept["web_allowed_sources"] = "192.168.2.0/24"
+    front.apply_settings()
+    assert ask(front).early == 403 and ask(front, source="192.168.2.5").status == 200
+    front._run.land()
+    assert front.listened == [(BIND, 7443)] and not conn.closed
+
+
+def test_a_landing_for_settings_that_have_moved_starts_nothing(make):
+    front = make(serve=False)
+    front.start()
+    front.kept["web_bind"] = "192.168.1.30"
+    front.apply_settings()
+    assert len(front._run.jobs) == 1  # one certificate at a time
+    front._run.land()
+    assert front.listened == [] and len(front._run.jobs) == 1
+    front._run.land()
+    assert front.listened == [("192.168.1.30", 7443)]
+    assert front._certificate.bind == front.settings.bind
+
+
+@pytest.mark.parametrize("how", ["off", "stop"])
+def test_a_landing_after_the_end_starts_nothing(make, how):
+    front = make(serve=False)
+    front.start()
+    if how == "stop":
+        front.stop()
+    else:
+        front.kept["web_enabled"] = False
+        front.apply_settings()
+    front._run.land()
+    assert front.listened == [] and front._certificate is None
+
+
+def test_another_address_is_another_listener_and_never_the_old_certificate(make):
+    front = make()
+    conn = _track(front, 40000)
+    front.kept["web_bind"] = "192.168.1.30"
+    front.apply_settings()
+    assert conn.closed and not front.status()["listening"] and front.status()["cert_sha256"] == ""
+    front._run.land()
+    assert front.status()["url"] == "https://192.168.1.30:7443/"
+
+
+def test_no_certificate_is_no_listener_and_the_reason(make):
+    front = make()
+    failed = webcert.Result(ok=False, problem="openssl", detail="not there")
+    front._obtain = lambda asked: web.Certificate(failed)
+    front.apply_settings()
+    front._run.land()
+    status = front.status()
+    assert not status["listening"] and (status["problem"], status["detail"]) == ("openssl", "not there")
+
+
+def test_the_worker_never_raises(tmp_path):
+    def broken(*_a, **_k):
+        raise RuntimeError("boom")
+
+    front = web.WebFront(tmp_path, SETTINGS.get, own=nobody, ensure=broken)
+    got = front._obtain(front._read_settings())
+    assert got.tls is None and got.result.problem == "cert" and "boom" in got.result.detail
+
+
+def test_a_certificate_that_replaced_another_says_when(make):
+    front = make()
+    result = webcert.Result(ok=True, not_after=9, made_at=5, replaced="cd" * 32)
+    front._certificate = web.Certificate(result, front.settings.bind, object(), DER)
+    assert front.status()["cert_replaced"] == 5
+
+
+def test_an_address_that_is_taken_is_tried_again(tmp_path):
+    """On a real socket, a loopback one: what `_listen` leaves behind."""
+    holder = Gio.SocketListener()
+    port = holder.add_any_inet_port(None)
+    try:
+        settings = {**SETTINGS, "web_bind": "127.0.0.1", "web_port": port}
+        front = web.WebFront(tmp_path, settings.get, own=nobody)
+        front.running = True
+        front.settings = front._read_settings()
+        front._certificate = web.Certificate(webcert.Result(ok=True), front.settings.bind, object(), DER)
+        front._listen()
+        status = front.status()
+        assert status["problem"] == "listen" and status["detail"] and not status["listening"]
+        assert front._retry_source
+        holder.close()
+        GLib.source_remove(front._retry_source)
+        assert front._retry() is GLib.SOURCE_REMOVE
+        assert front.status()["listening"] and front.status()["problem"] == "" and not front._retry_source
+        front.stop()
+        assert not front.status()["listening"]
+    finally:
+        holder.close()
+
+
+def test_the_checks_own_timeouts_need_the_debug_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("COLLINS_WEB_IDLE_S", "2")
+    monkeypatch.setenv("COLLINS_WEB_TOTAL_S", "4")
+    plain = web.WebFront(tmp_path, SETTINGS.get)
+    assert (plain.idle_s, plain.total_s) == (web.CONNECTION_IDLE_S, web.CONNECTION_TOTAL_S) == (30, 60)
+    checked = web.WebFront(tmp_path, SETTINGS.get, debug=True)
+    assert (checked.idle_s, checked.total_s) == (2, 4)
+
+
+# -- the pages -----------------------------------------------------------------------------------------
+
+
+def test_what_goes_in_a_page_is_escaped():
+    page = webpages.render_cert({"fingerprint": '<b a="1">&\'</b>'}, "en")
+    assert "&lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt;" in page and "<b a" not in page
+
+
+@pytest.mark.parametrize("lang", [code for code, _name in i18n.LANGUAGES if code])
+def test_the_pages_keep_to_the_policy(lang):
+    """No inline style or script, nothing from elsewhere, a viewport."""
+    pages = [webpages.render_cert({"fingerprint": "AB"}, lang), webpages.render_coming({}, lang)]
+    pages += [webpages.render_error({"status": n}, lang) for n in (404, 405, 411, 413, 429, 500, 418)]
+    for page in pages:
+        assert page.startswith("<!DOCTYPE html>") and f'<html lang="{lang}">' in page
+        assert "style=" not in page and "<style" not in page and "<script" not in page and "http" not in page
+        assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page
+        assert page.count("<h1>") == 1
+    assert "url(" not in webpages.CSS and "@import" not in webpages.CSS
+
+
+@pytest.mark.parametrize(
+    "header, lang",
+    [
+        (None, "en"),
+        ("", "en"),
+        ("fr", "fr"),
+        ("DE-at;q=0.8", "de"),
+        ("ja, es-MX;q=0.5, de", "es"),
+        ("deutsch", "en"),
+        ("*", "en"),
+        ("en-US,de", "en"),
+        ("<script>", "en"),
+    ],
+)
+def test_the_language_asked_for(header, lang):
+    assert webpages.language_for(header) == lang
+
+
+# -- the service's core ------------------------------------------------------------------------------------
+
+
+def test_a_client_switches_it_and_reads_how_it_is_doing(app_state, projects_dir, tmp_path, monkeypatch):
+    import inproc
+
+    from collins.service.core import ServiceCore
+    from collins.store import SessionStore
+
+    monkeypatch.setenv("COLLINS_WEB_DIR", str(tmp_path / "web"))
+    state = app_state.AppState(migrate=True, device=False)
+    core = ServiceCore(state=state, state_dir=tmp_path / "pty")
+    core.start_store(SessionStore(state))
+    client = inproc.LoopbackServer(core).connect(lambda *_a: None, lambda *_a: None)
+
+    def switch(key, value):
+        client.request({"t": "state.set", "key": "settings", "entry": key, "value": value})
+        return client.request({"t": "web.status"})
+
+    try:
+        # Set before `start_web`, a setting waits for it.
+        assert switch("web_enabled", True)["enabled"] is False
+        core.start_web()
+        assert client.request({"t": "web.status"})["problem"] == "bind"
+        applied = []
+        monkeypatch.setattr(core.web, "apply_settings", lambda: applied.append(1))
+        for key, value in (("web_port", 7444), ("web_names", "box.lan"), ("web_allowed_sources", "10.0.0.1")):
+            switch(key, value)
+        assert len(applied) == 3
+        switch("web_port", 7444)  # what it was already
+        switch("git_log_page", 30)
+        assert len(applied) == 3
+        monkeypatch.setattr(core.web, "apply_settings", lambda: 1 / 0)
+        switch("web_enabled", False)  # saved all the same
+        assert state.get_setting("web_enabled") is False
+        core.stop_web()
+        assert core.web.running is False
+    finally:
+        core.shutdown()
+
+
+def test_a_core_with_no_state_has_none(tmp_path):
+    import inproc
+
+    from collins.api.protocol import RequestRefused
+    from collins.service.core import ServiceCore
+
+    core = ServiceCore(state_dir=tmp_path / "pty")
+    client = inproc.LoopbackServer(core).connect(lambda *_a: None, lambda *_a: None)
+    try:
+        core.start_web()
+        core.stop_web()
+        with pytest.raises(RequestRefused) as refused:
+            client.request({"t": "web.status"})
+        assert refused.value.error == "unknown"
+    finally:
+        core.shutdown()

@@ -95,7 +95,7 @@ may show that the two differ and must not behave differently because of it.
  "version": "0.2.0", "service_id": "a1b2…", "host": "laptop",
  "implementation": "collins-service",
  "caps": ["background", "composer", "files", "git", "internal", "jobs", "local",
-          "prs", "reach", "reach-exec", "sandbox", "shells", "tools", "usage"],
+          "prs", "reach", "reach-exec", "sandbox", "shells", "tools", "usage", "web"],
  "local_proof": {"path": "/run/user/1000/collins/com.episode6.Collins/local-proof", "length": 32}}
 ```
 
@@ -144,7 +144,8 @@ the model catalog and project icons), `background` (background agents),
 `shells` (panel shells), `composer` (reading and editing the CLI's input box),
 `internal` (what the Collins service keeps for its own window and tests),
 `reach` (a session reaching a client's network, or running a command on a
-client's machine, over streams), `reach-exec` (this server may ask a client
+client's machine, over streams), `web` (pages the server offers a phone's
+browser), `reach-exec` (this server may ask a client
 to run a command: without it a `reach` server opens connections only) and
 `debug` (the service was started with its debug API on and serves `debug.*`,
 which no client outside Collins' own test suite should rely on). Every name
@@ -377,7 +378,10 @@ The sequence the Collins window follows, which any client can:
    the sandbox (`sandbox.*`), git (`git.*`, with `git.run` taking one of the
    [git builders](./messages#git-builders)), files (`fs.*`) and
    [client reach](./sessions#client-reach) (`reach.*`, for a client that lends
-   a session its network or its machine). The
+   a session its network or its machine). `web.status` says how the pages a
+   server offers a phone's browser are doing: whether they are served, at which
+   address and with which certificate. A client switches them on and off with
+   the `web_` settings and never needs the family for its own work. The
    service's own requests sit beside them: `service.status`, which every
    server answers, and `service.restart`.
 
@@ -565,8 +569,9 @@ whoever reaches the socket is already the service's user.
 
 ## Connecting over ssh
 
-The service opens no network port and has no login of its own. To reach one
-on another machine, forward its Unix socket with ssh, which supplies the
+The service opens no network port for this API and has no login of its own. (A
+server of the `web` family may offer a browser pages on a port, which are no
+part of this API and carry none of it.) To reach a service on another machine, forward its Unix socket with ssh, which supplies the
 authentication, the encryption and the host verification. The protocol does
 not change: the WebSockets and the plain HTTP above all run over the forward
 as they do over the socket itself. It takes two ssh commands. A Python
@@ -736,8 +741,8 @@ under its summary in the reference and gathered in
 Levels 0 to 2 are the `core` family and build on each other, and Levels 1 and 2
 together are the *sessions* profile to aim for first. Everything else is a
 family behind a `caps` name, optional at any level: `git`, `files`, `prs`,
-`sandbox`, `tools`, `jobs`, `usage`, `background`, `shells`, `composer`, `reach`
-and `internal`, and `debug`, Collins' own test probe, which no other server serves.
+`sandbox`, `tools`, `jobs`, `usage`, `background`, `shells`, `composer`, `reach`,
+`web` and `internal`, and `debug`, Collins' own test probe, which no other server serves.
 A family may also cover part of a core message, such as `spawn`'s
 `kind: "shell"` or `close`'s `background` mode; Conformance lists those parts.
 A `spawn` field whose value asks for nothing is accepted and ignored by every
@@ -790,6 +795,7 @@ connected, empty sidebar with no dialog. Without a family:
 | `shells` | No terminal panel, and Ctrl+J does nothing. |
 | `composer` | Typing goes to the agent. The composer sends through `prompt`, into an empty box only, as the model and effort menus do with `/model` and `/effort`. A closed draft is kept and never typed back. |
 | `reach` | No client reach switches in Preferences, and no offer is ever sent. A session's connections all start from the server's own machine. |
+| `web` | No web interface settings in Preferences. |
 | `internal` | No *Restart service* or CLI path row. The editor follows `agent_cwd` itself, a close is timed by the window and ends in `kill`, and a protocol mismatch offers only Quit. |
 
 Three more things matter for a server. A `subscribe` you refuse, or a first one

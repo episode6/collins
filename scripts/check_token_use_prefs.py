@@ -149,6 +149,7 @@ HEADINGS = {
     "footer_apps": "Footer apps",
     "pull_requests": "Pull requests",
     "git": "Git",
+    "web": "Web interface",
     "caffeine": "Caffeine Mode",
     "editor": "Editor",
 }

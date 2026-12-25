@@ -37,6 +37,8 @@ SPEC_SERVICE_SETTINGS = {
     # Client reach: the default for new sessions, and the owner's off switch
     # for commands on clients.
     "reach_new_sessions", "reach_exec",
+    # The web interface (service/web.py).
+    "web_enabled", "web_bind", "web_port", "web_allowed_sources", "web_names",
 }
 
 # The spec's §3.8 service top-level keys that the code writes. The spec also
@@ -66,9 +68,10 @@ NEW_DEVICE_SETTINGS = {"quit_detach_migrated", "quit_notice_shown"}
 
 # Service settings added since v0.1.4: the command a notification with no
 # client attached runs (PR-3.4) and how long a finish waits for it, the shells'
-# browser redirect, and client reach's two.
+# browser redirect, client reach's two, and the web interface's five.
 NEW_SERVICE_SETTINGS = {
     "notify_command", "notify_finish_delay", "redirect_browser_opens", "reach_new_sessions", "reach_exec",
+    "web_enabled", "web_bind", "web_port", "web_allowed_sources", "web_names",
 }
 
 # Every settings key v0.1.4 wrote, frozen as a literal: the migration
@@ -184,6 +187,7 @@ def test_the_prefslayout_sides_agree_with_the_split():
         "footer_apps": "device",
         "pull_requests": "mixed",
         "git": "mixed",
+        "web": "service",
         "caffeine": "device",
         "editor": "device",
     }

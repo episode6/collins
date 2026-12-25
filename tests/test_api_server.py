@@ -148,7 +148,7 @@ def test_hello_answers_the_services_facts(served):
     reply = client.hello()
     assert reply["ok"] and reply["protocol"] == protocol.PROTOCOL
     assert reply["min_protocol"] == protocol.MIN_PROTOCOL
-    assert set(reply["caps"]) == protocol.CAPABILITIES
+    assert set(reply["caps"]) == protocol.CAPABILITIES - {protocol.CAP_WEB}  # no state, no web interface
     assert reply["implementation"] == "collins-service"
     assert reply["local_proof"] == {"path": server.proof_file, "length": 32}
     assert reply["service_id"] and reply["version"]
@@ -1138,7 +1138,11 @@ def test_the_hello_lists_reach_exec_only_while_the_service_allows_commands(tmp_p
         settings["reach_exec"] = False
         second = Raw(path)
         caps = second.hello(client_id="b")["caps"]
-        assert set(caps) == protocol.CAPABILITIES - {protocol.CAP_DEBUG, protocol.CAP_REACH_EXEC}
+        assert set(caps) == protocol.CAPABILITIES - {
+            protocol.CAP_DEBUG,
+            protocol.CAP_REACH_EXEC,
+            protocol.CAP_WEB,  # a core with no state has no web interface
+        }
         # A client outside the window reads the same caps in its refusal.
         third = Raw(path)
         beyond = protocol.PROTOCOL + 5

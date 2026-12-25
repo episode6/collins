@@ -458,6 +458,7 @@ CAP_REACH = "reach"
 # Names no family, as `local` does not: a server that lists it may open `exec`
 # streams, and one that does not opens only `tcp` ones.
 CAP_REACH_EXEC = "reach-exec"
+CAP_WEB = "web"  # web.status: the server's pages for a phone's browser
 CAPABILITIES = frozenset(
     {
         CAP_LOCAL,
@@ -475,6 +476,7 @@ CAPABILITIES = frozenset(
         CAP_INTERNAL,
         CAP_REACH,
         CAP_REACH_EXEC,
+        CAP_WEB,
     }
 )
 
@@ -856,6 +858,24 @@ _REACH_ROUTES = Field(K_LIST, high=REACH_ROUTES_MAX, item=_s(REACH_ROUTE_MAX))
 _REACH_OFFERED = Field(K_LIST, high=REACH_OFFER_LIST_MAX, item=Field(K_SCALAR))
 _REACH_HOST = Field(K_STR, high=REACH_HOST_MAX, pattern=re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}"))
 _REACH_ARGV = Field(K_LIST, low=1, high=REACH_ARGV_MAX, item=_s(REACH_ARG_MAX))
+
+# The web interface (the `web` cap): the pages a server offers a phone's
+# browser. A problem a client does not know is shown as it is.
+WEB_PROBLEMS = frozenset(
+    {"bind", "port", "no-sources", "sources", "nonlocal-bind", "openssl", "cert", "listen"}
+)
+WEB_FINGERPRINT_MAX = 95  # 32 pairs of hex digits and their colons
+WEB_DEVICES_MAX = 20
+_WEB_DEVICE = Field(
+    K_OBJ,
+    fields={
+        "id": _req(_ID),
+        "name": _req(_NAME),
+        "created": _req(_NUM),
+        "last_seen": _req(_NUM),
+        "source": _req(_HOST),
+    },
+)
 
 # Git over the API (§3.23, D33). A builder is named by its Python name in
 # gitops' registry; its args are a bounded JSON object the service hands
@@ -3194,6 +3214,39 @@ _TABLE: tuple[MessageType, ...] = (
             },
         ),
     ),
+    # -- the web interface
+    MessageType(
+        "web.status",
+        "Whether the server's pages for a phone's browser are being served, where, and with which "
+        "certificate.",
+        family=CAP_WEB, level=3,
+        request=_request(
+            reply={
+                # Whether it is switched on (the setting `web_enabled`), and
+                # whether it is listening now.
+                "enabled": _req(_BOOL),
+                "listening": _req(_BOOL),
+                # The address to open in a browser; "" when not listening.
+                "url": _req(_s(PATH_MAX)),
+                # What is wrong, one of `WEB_PROBLEMS`, "" for nothing.
+                # `detail` is the system's own words on it, "" for none.
+                "problem": _req(_SHORT),
+                "detail": _req(_s(ARG_TEXT_MAX)),
+                # The certificate it serves: its SHA-256 fingerprint as a
+                # phone shows it (pairs of upper-case hex digits with colons),
+                # and when it expires. "" and 0 before there is one.
+                "cert_sha256": _req(_s(WEB_FINGERPRINT_MAX)),
+                "cert_expires": _req(_NUM),
+                # Only when this certificate took another's place, so that
+                # every phone has to trust it again: when that was, 0 where
+                # it is not known.
+                "cert_replaced": _NUM,
+                # The phones let in, each with the address it was last seen
+                # from.
+                "devices": _req(Field(K_LIST, high=WEB_DEVICES_MAX, item=_WEB_DEVICE)),
+            }
+        ),
+    ),
 )
 
 TYPES: Mapping[str, MessageType] = {entry.name: entry for entry in _TABLE}
@@ -3428,6 +3481,17 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
         "boolean", "Start new sessions able to route to a client's network.",
     ),
     "reach_exec": ServiceSetting("boolean", "Let a client offer its machine to a session for commands."),
+    "web_enabled": ServiceSetting("boolean", "Serve the web interface."),
+    "web_bind": ServiceSetting(
+        "string", "The one address it listens on: an IPv4 or IPv6 address of a private network.",
+    ),
+    "web_port": ServiceSetting("integer", "Its TCP port, 1024 to 65535."),
+    "web_allowed_sources": ServiceSetting(
+        "string",
+        "The addresses and ranges that may connect to it, separated by spaces or commas. An address of the "
+        "server's own machine has to be listed by itself, not by a range.",
+    ),
+    "web_names": ServiceSetting("string", "Further names its certificate is for, separated by spaces."),
     "attach_prompt_prs": ServiceSetting("boolean", "Attach pull requests a session's first prompt links to."),
     "pr_title_sessions": ServiceSetting("boolean", "Title a session after its newest pull request."),
     "cli_title_sessions": ServiceSetting("boolean", "Show the titles the CLI gives its sessions."),
@@ -3497,6 +3561,7 @@ OPTIONAL_TYPES: Mapping[str, str] = {
     "reach.result": _REACH_OPTIONAL,
     "reach.credit": _REACH_OPTIONAL,
     "reach.close": _REACH_OPTIONAL,
+    "web.status": "Only for a client that shows or changes the web interface's settings.",
 }
 
 # What a server must serve: `OPTIONAL_TYPES` above is the client's reading of
@@ -3766,6 +3831,24 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
         ),
         state_keys=("reach_sessions",),
         status_fields=("reach",),
+    ),
+    CAP_WEB: Conformance(
+        "The web interface",
+        "Pages the server itself offers a phone's browser on the local network. The settings whose names "
+        "start with `web_` configure it, and this family says how it is doing.",
+        (
+            "The [service settings](#service-settings) `web_enabled`, `web_bind`, `web_port`, "
+            "`web_allowed_sources` and `web_names`.",
+            "`web.status`: `url` is an `https` address exactly while `listening` is true, and switched off "
+            "(`enabled` false) nothing listens and nothing is a problem.",
+            "`web.status`: a `problem` with nothing listening is `bind` (the address is none, or not of a "
+            "private network), `port` (out of range), `openssl` (none is installed, and it makes the "
+            "certificate), `cert` (it could not make one) or `listen` (the system refused: the port is "
+            "taken, or the address is not this machine's; the server tries again by itself).",
+            "`web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the "
+            "list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program "
+            "use any address, so no range lets anybody in and only addresses listed one by one do).",
+        ),
     ),
     CAP_DEBUG: Conformance(
         "The debug probe",
