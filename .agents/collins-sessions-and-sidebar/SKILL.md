@@ -218,10 +218,7 @@ where the client can compute the state change, a plain
 `state.request(msg)` or `link.call` (when the caller needs the reply)
 where only the service can. A new **state key** goes in
 `state.SHARED_KEYS` (attribute, form, cleaner, writable) and travels by
-itself. One that no client may see stays out of it, with a comment where
-it is declared: `web_devices` (the web interface's paired devices) is the
-only one, pinned by `test_the_web_interfaces_devices_never_reach_a_client`.
-Folder trust is `store.folder_trust` / `trust_folder`
+itself. Folder trust is `store.folder_trust` / `trust_folder`
 (`trust.check` / `trust.grant`), the CLI's config being the service
 machine's. `store.pr_store` is the mirror of the service store's
 `PrStore` (`remoteprs.RemotePrStore`), and the sandbox host keeps

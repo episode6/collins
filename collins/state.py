@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-23. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -54,7 +54,7 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import autodelete, mcptools, newchat, notifycenter, panelhistory, panellayout, uistate, webauth
+from . import autodelete, mcptools, newchat, notifycenter, panelhistory, panellayout, uistate
 from .claudemodels import NO_MODEL
 from .uistate import SERVICE_SCOPED_SETTINGS
 
@@ -1159,13 +1159,6 @@ class AppState:
         # recorded until the tree lands or its undo removes it; the
         # service that starts next removes what is left and clears it.
         self.inflight_copies: list[dict] = []
-        # The devices paired with the web interface, as webauth.clean_devices
-        # keeps them: device id -> {"name", "token_sha256", "created",
-        # "last_seen", "source"}. The service's alone, and never a client's:
-        # not in SHARED_KEYS on purpose, so that no snapshot, event or
-        # state.get carries it. Read and written through web_devices() and
-        # set_web_device().
-        self._web_devices: dict[str, dict] = {}
         # The notification history, newest first, as notifycenter records
         # ({id, session_id, title, project, kind, body, when, read, count}).
         # Messages and bells only — a finished run's synthetic row stands for
@@ -1319,7 +1312,6 @@ class AppState:
         self.ptys = _clean_ptys(data.get("ptys"))
         self.pty_next_id = _clean_next_id(data.get("pty_next_id"))
         self.inflight_copies = _clean_inflight_copies(data.get("inflight_copies"))
-        self._web_devices = webauth.clean_devices(data.get("web_devices"))
         self.notifications = notifycenter.clean_records(data.get("notifications"))
         settings = dict(data.get("settings") or {})
         # Read-time, one-way migration of the auto_title_sessions switch the
@@ -1454,7 +1446,6 @@ class AppState:
             "ptys": self.ptys,
             "pty_next_id": self.pty_next_id,
             "inflight_copies": self.inflight_copies,
-            "web_devices": self._web_devices,
             "notifications": self.notifications,  # newest first; never sort
             "settings": {
                 k: v for k, v in self.settings.items()
@@ -2172,28 +2163,6 @@ class AppState:
         if not self.inflight_copies:
             return
         self.inflight_copies = []
-        self.save()
-
-    # -- the devices paired with the web interface
-
-    def web_devices(self) -> dict[str, dict]:
-        """The paired devices by id, a copy (webauth.DeviceBook reads them)."""
-        return {device_id: dict(row) for device_id, row in self._web_devices.items()}
-
-    def set_web_device(self, device_id: str, row: dict | None) -> None:
-        """Keep a device's row, or with None forget the device. A row that is
-        not whole is not kept (`webauth.clean_devices`): it would not survive
-        the next load either. One write, none when nothing changes."""
-        devices = {k: v for k, v in self._web_devices.items() if k != device_id}
-        if row is not None:
-            clean = webauth.clean_devices({device_id: row})
-            if not clean:
-                log.warning("web device %s: a row that is not whole, not kept", device_id)
-                return
-            devices = {**self._web_devices, **clean}
-        if devices == self._web_devices:
-            return
-        self._web_devices = devices
         self.save()
 
     def get_process_baseline(self, session_id: str) -> set[str]:

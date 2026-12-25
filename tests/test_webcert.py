@@ -201,6 +201,17 @@ def test_a_description_from_before_made_reads_as_no_date(fake, web):
     assert found.ok and not found.made and found.made_at == 0
 
 
+@pytest.mark.parametrize("value", [10**400, -(10**400), float("inf"), True, "soon", None])
+def test_a_time_that_is_none_is_no_crash(fake, web, value):
+    webcert.ensure(web, BIND, [], now=NOW)
+    info = json.loads((web / "cert.json").read_text())
+    (web / "cert.json").write_text(json.dumps({**info, "made": value}))
+    assert webcert.read_info(web)["made"] == 0
+    (web / "cert.json").write_text(json.dumps({**info, "not_after": value}))
+    assert webcert.read_info(web) is None
+    assert webcert.ensure(web, BIND, [], now=NOW).made
+
+
 def test_an_expired_one_and_a_renewed_one_are_made_again(fake, web):
     first = webcert.ensure(web, BIND, [], now=NOW)
     renewed = webcert.ensure(web, BIND, [], renew=True, now=NOW + 1)
@@ -298,6 +309,8 @@ def test_the_directory_is_beside_the_mcp_config(monkeypatch, tmp_path):
     assert webcert.web_dir(app_id) == tmp_path / "collins" / app_id / "web"
     monkeypatch.setenv("COLLINS_WEB_DIR", str(tmp_path / "w"))
     assert webcert.web_dir(app_id) == tmp_path / "w"
+    assert webcert.DEVICES_FILE == "devices.json"
+    assert webcert.DEVICES_FILE not in (webcert.KEY_FILE, webcert.CERT_FILE, webcert.INFO_FILE)
 
 
 # -- for the phone -------------------------------------------------------------------------

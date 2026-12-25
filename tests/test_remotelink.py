@@ -3,6 +3,7 @@
 """The claude.ai address of a remote-controlled session."""
 
 import json
+import os
 
 import pytest
 
@@ -53,9 +54,29 @@ def filler(size):
 
 @pytest.fixture
 def reads(monkeypatch):
-    """The paths `bridge_id_bounded` was asked for, in order."""
-    asked, real = [], remotelink.bridge_id_bounded
-    monkeypatch.setattr(remotelink, "bridge_id_bounded", lambda path: asked.append(path.name) or real(path))
+    """Every read of a transcript, as (its name, offset, bytes read)."""
+    asked = []
+
+    class Handle:
+        def __init__(self, path, mode):
+            self.path, self.file = path, open(path, mode)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.file.close()
+
+        def __getattr__(self, name):
+            return getattr(self.file, name)
+
+        def read(self, size):
+            at = self.file.tell()
+            data = self.file.read(size)
+            asked.append((os.path.basename(self.path), at, len(data)))
+            return data
+
+    monkeypatch.setattr(remotelink, "open", Handle, raising=False)
     return asked
 
 
@@ -132,30 +153,139 @@ def test_the_bounded_read_agrees_with_the_whole_one(tmp_path):
 # -- the cache ---------------------------------------------------------------------------
 
 
+def append(path, data):
+    with path.open("ab") as handle:
+        handle.write(data)
+
+
 def test_a_link_once_found_is_never_read_again(tmp_path, reads):
     path = tmp_path / "s.jsonl"
     path.write_bytes(record(ID_A))
     cache = remotelink.LinkCache()
     assert cache.link(path) == remotelink.url_for(ID_A)
-    path.write_bytes(record(ID_A) + FILLER * 5)
+    append(path, FILLER * 5)
     assert cache.link(path) == cache.link(str(path)) == remotelink.url_for(ID_A)
     path.unlink()
     assert cache.link(path) == remotelink.url_for(ID_A)
-    assert reads == ["s.jsonl"]
+    assert len(reads) == 1
 
 
-def test_a_miss_is_read_again_only_after_it_has_grown(tmp_path, reads):
+def test_after_a_miss_only_what_was_appended_is_read(tmp_path, reads):
     path = tmp_path / "s.jsonl"
-    path.write_bytes(FILLER * 2)
+    path.write_bytes(filler(remotelink.HEAD_BYTES * 2))
+    size = path.stat().st_size
     cache = remotelink.LinkCache()
     assert cache.link(path) == cache.link(path) == ""
-    path.write_bytes(record(ID_A))  # smaller: not grown
-    assert cache.link(path) == "" and len(reads) == 1
-    path.write_bytes(FILLER * 3)
-    assert cache.link(path) == cache.link(path) == "" and len(reads) == 2
-    path.write_bytes(FILLER * 3 + record(ID_A))
+    assert reads == [
+        ("s.jsonl", size - remotelink.TAIL_BYTES, remotelink.TAIL_BYTES),
+        ("s.jsonl", 0, remotelink.HEAD_BYTES),
+    ]
+    del reads[:]
+    for _ in range(3):
+        append(path, FILLER * 2)
+        assert cache.link(path) == cache.link(path) == ""
+        assert reads == [("s.jsonl", size, 2 * len(FILLER))]
+        size += 2 * len(FILLER)
+        del reads[:]
+    append(path, FILLER + record(ID_A) + FILLER)
     assert cache.link(path) == cache.link(path) == remotelink.url_for(ID_A)
-    assert len(reads) == 3
+    assert reads == [("s.jsonl", size, 2 * len(FILLER) + len(record(ID_A)))]
+
+
+@pytest.mark.parametrize("before", [b"", FILLER, FILLER * 400])
+def test_a_record_caught_half_written_is_read_whole_the_next_time(tmp_path, reads, before):
+    path = tmp_path / "s.jsonl"
+    whole = record(ID_A)
+    path.write_bytes(before + whole[:30])
+    cache = remotelink.LinkCache()
+    assert cache.link(path) == ""
+    del reads[:]
+    assert cache.link(path) == "" and reads == []  # the same size
+    append(path, whole[30:40])
+    assert cache.link(path) == "" and reads == [("s.jsonl", len(before), 40)]
+    del reads[:]
+    append(path, whole[40:])
+    assert cache.link(path) == remotelink.url_for(ID_A)
+    assert reads == [("s.jsonl", len(before), len(whole))]
+
+
+def test_a_long_append_is_entered_near_its_end(tmp_path, reads):
+    path = tmp_path / "s.jsonl"
+    path.write_bytes(FILLER)
+    cache = remotelink.LinkCache()
+    cache.link(path)
+    del reads[:]
+    # An id further back than the tail of what was appended is given up.
+    append(path, record(ID_A) + filler(remotelink.TAIL_BYTES))
+    size = path.stat().st_size
+    assert cache.link(path) == ""
+    assert reads == [("s.jsonl", size - remotelink.TAIL_BYTES, remotelink.TAIL_BYTES)]
+    del reads[:]
+    append(path, filler(remotelink.TAIL_BYTES) + record(ID_B))
+    assert cache.link(path) == remotelink.url_for(ID_B)
+    size = path.stat().st_size
+    assert reads == [("s.jsonl", size - remotelink.TAIL_BYTES, remotelink.TAIL_BYTES)]
+
+
+def test_a_line_longer_than_the_tail_is_given_up(tmp_path, reads):
+    giant = b"y" * (remotelink.TAIL_BYTES + 5000)
+    first, later = tmp_path / "first.jsonl", tmp_path / "later.jsonl"
+    first.write_bytes(giant)
+    later.write_bytes(FILLER)
+    cache = remotelink.LinkCache()
+    assert cache.link(first) == cache.link(later) == ""
+    append(later, giant)
+    assert cache.link(later) == ""
+    for path in (first, later):
+        size = path.stat().st_size
+        append(path, b"z\n" + record(ID_A))
+        del reads[:]
+        assert cache.link(path) == remotelink.url_for(ID_A)
+        assert reads == [(path.name, size, 2 + len(record(ID_A)))]
+
+
+def test_a_file_cut_short_or_replaced_is_read_as_new(tmp_path, reads):
+    path, other = tmp_path / "s.jsonl", tmp_path / "other"
+    cache = remotelink.LinkCache()
+    path.write_bytes(FILLER * 3)
+    assert cache.link(path) == ""
+    with path.open("r+b") as handle:  # the same file, with less in it
+        handle.write(record(ID_A))
+        handle.truncate(len(record(ID_A)))
+    del reads[:]
+    assert cache.link(path) == remotelink.url_for(ID_A) and reads == [("s.jsonl", 0, len(record(ID_A)))]
+
+    cache = remotelink.LinkCache()
+    path.write_bytes(FILLER * 3)
+    assert cache.link(path) == ""
+    other.write_bytes(record(ID_B) + FILLER * 5)  # another one, longer
+    os.replace(other, path)
+    del reads[:]
+    assert cache.link(path) == remotelink.url_for(ID_B) and reads[0][1] == 0
+    cache = remotelink.LinkCache()
+    path.write_bytes(FILLER * 3)
+    assert cache.link(path) == ""
+    other.write_bytes(record(ID_B) + b"x" * (3 * len(FILLER) - len(record(ID_B)) - 1) + b"\n")
+    os.replace(other, path)  # and one of the very same size
+    assert cache.link(path) == remotelink.url_for(ID_B)
+
+
+def test_a_read_that_fails_is_not_tried_again_at_that_size(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    path.write_bytes(record(ID_A))
+    tried, real = [], remotelink._first_read
+
+    def broken(handle, size):
+        tried.append(size)
+        raise OSError("bad sector")
+
+    monkeypatch.setattr(remotelink, "_first_read", broken)
+    cache = remotelink.LinkCache()
+    assert cache.link(path) == cache.link(path) == "" and len(tried) == 1
+    monkeypatch.setattr(remotelink, "_first_read", real)
+    assert cache.link(path) == ""
+    append(path, FILLER)
+    assert cache.link(path) == remotelink.url_for(ID_A)  # whole: nothing was read of it yet
 
 
 def test_an_id_that_makes_no_link_is_a_miss(tmp_path):
@@ -163,7 +293,7 @@ def test_an_id_that_makes_no_link_is_a_miss(tmp_path):
     path.write_bytes(record("cse_short"))
     cache = remotelink.LinkCache()
     assert cache.link(path) == ""
-    path.write_bytes(record("cse_short") + record(ID_A))
+    append(path, record(ID_A))
     assert cache.link(path) == remotelink.url_for(ID_A)
 
 
@@ -183,7 +313,7 @@ def test_the_cache_is_bounded_and_drops_the_least_recently_used(tmp_path, reads,
         cache.link(paths[0])
         assert reads == []
         cache.link(paths[1])
-        assert reads == [paths[1].name]
+        assert [name for name, _at, _size in reads] == [paths[1].name]
     assert len(cache._found) == len(cache._missed) == 3
 
 
@@ -198,10 +328,10 @@ def test_a_file_that_cannot_be_read_is_no_link(tmp_path, monkeypatch):
     path.write_bytes(record(ID_A))  # it was not there: nothing remembered
     assert cache.link(path) == remotelink.url_for(ID_A)
 
-    def boom(_path):
+    def boom(_data):
         raise RecursionError("nested")
 
-    monkeypatch.setattr(remotelink, "bridge_id_bounded", boom)
+    monkeypatch.setattr(remotelink, "_last_id", boom)
     other = tmp_path / "other.jsonl"
     other.write_bytes(FILLER)
     assert cache.link(other) == ""

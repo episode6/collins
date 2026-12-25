@@ -6,8 +6,11 @@ listener's names, the paired devices, the pairing codes, the request rate."""
 import errno
 import hashlib
 import ipaddress
+import json
+import os
 import re
 import socket
+import stat
 from pathlib import Path
 
 import pytest
@@ -316,6 +319,7 @@ def test_the_names_are_the_valid_ones_whichever_way_they_come():
     text = "nas.lan bad_name a..b .x x. a,b nas.lan IP:10.0.0.1 " + "n" * 254 + " box"
     assert webauth.valid_names(text) == ["nas.lan", "box"]
     assert webauth.valid_names(["nas.lan", "a b", "box\n", ""]) == ["nas.lan"]
+    assert webauth.valid_names("Nas.lan box nas.LAN BOX") == ["Nas.lan", "box"]  # one name, one place
     assert webauth.valid_names(" ".join(f"n{n}" for n in range(12))) == [f"n{n}" for n in range(8)]
     # A name that is none is no Host either.
     assert not webauth.host_allowed("bad_name:7443", BIND, 7443, text)
@@ -342,8 +346,12 @@ def book():
     return made
 
 
-def cookie(device_id, token):
-    return f"{webauth.COOKIE_NAME}={device_id}.{token}"
+PORT = 7443
+NAME = "__Host-collins_web_7443"
+
+
+def cookie(device_id, token, port=PORT):
+    return f"__Host-collins_web_{port}={device_id}.{token}"
 
 
 def test_a_paired_device_is_known_by_its_cookie_and_only_the_hash_is_kept(book):
@@ -356,46 +364,60 @@ def test_a_paired_device_is_known_by_its_cookie_and_only_the_hash_is_kept(book):
         }
     }
     assert token not in repr(book.rows)
-    assert webauth.clean_devices(book.rows) == book.rows  # state.json keeps it whole
-    assert book.check(cookie(device_id, token)) == device_id
-    assert book.check(f"theme=dark; {cookie(device_id, token)}; a=b") == device_id
+    assert webauth.clean_devices(book.rows) == book.rows  # its file keeps it whole
+    assert book.check(cookie(device_id, token), PORT) == device_id
+    assert book.check(f"theme=dark; {cookie(device_id, token)}; a=b", PORT) == device_id
 
 
 def test_a_wrong_token_or_an_unknown_device_is_nobody(book):
     device_id, token = book.pair("Pixel", PHONE)
     other_id, other_token = book.pair("Tablet", PHONE)
     assert device_id != other_id and token != other_token
-    assert book.check(cookie(device_id, other_token)) is None
-    assert book.check(cookie(device_id, "A" * 43)) is None
-    assert book.check(cookie("0" * 16, token)) is None
-    assert book.check(cookie(device_id, book.rows[device_id]["token_sha256"][:43])) is None
+    assert book.check(cookie(device_id, other_token), PORT) is None
+    assert book.check(cookie(device_id, "A" * 43), PORT) is None
+    assert book.check(cookie("0" * 16, token), PORT) is None
+    assert book.check(cookie(device_id, book.rows[device_id]["token_sha256"][:43]), PORT) is None
     assert book.revoke(device_id) and not book.revoke(device_id)
-    assert book.check(cookie(device_id, token)) is None
-    assert book.check(cookie(other_id, other_token)) == other_id
+    assert book.check(cookie(device_id, token), PORT) is None
+    assert book.check(cookie(other_id, other_token), PORT) == other_id
 
 
 def test_a_malformed_cookie_is_nobody(book):
     device_id, token = book.pair("Pixel", PHONE)
     good = cookie(device_id, token)
     for header in (
-        None, "", ";", webauth.COOKIE_NAME, f"{webauth.COOKIE_NAME}=", f"{webauth.COOKIE_NAME}={device_id}",
-        f"{webauth.COOKIE_NAME}={token}", good + "x", good + ".", good + "\n", good[:-1],
-        f"collins_web={device_id}.{token}", good.lower(), f'{webauth.COOKIE_NAME}="{device_id}.{token}"',
+        None, "", ";", NAME, f"{NAME}=", f"{NAME}={device_id}",
+        f"{NAME}={token}", good + "x", good + ".", good + "\n", good[:-1],
+        f"collins_web={device_id}.{token}", good.lower(), f'{NAME}="{device_id}.{token}"',
         cookie(device_id.upper() + "g", token), cookie(device_id, "é" * 43),
         # Two of them: nobody can say which one the browser holds for us.
         f"{good}; {good}", f"{cookie('0' * 16, 'A' * 43)}; {good}",
     ):
-        assert book.check(header) is None, header
-    assert webauth.parse_cookie(good) == (device_id, token)
+        assert book.check(header, PORT) is None, header
+    assert webauth.parse_cookie(good, PORT) == (device_id, token)
 
 
 def test_the_cookie_is_bound_to_this_host_and_out_of_reach_of_scripts():
-    pair, *attributes = webauth.cookie_header("0" * 16, "t" * 43).split("; ")
-    assert pair == f"__Host-collins_web={'0' * 16}.{'t' * 43}"
+    pair, *attributes = webauth.cookie_header("0" * 16, "t" * 43, 7443).split("; ")
+    assert pair == f"__Host-collins_web_7443={'0' * 16}.{'t' * 43}"
     assert set(attributes) == {"Secure", "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=31536000"}
-    pair, *attributes = webauth.cleared_cookie_header().split("; ")
-    assert pair == "__Host-collins_web="
+    pair, *attributes = webauth.cleared_cookie_header(7443).split("; ")
+    assert pair == "__Host-collins_web_7443="
     assert set(attributes) == {"Secure", "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=0"}
+
+
+def test_another_ports_cookie_is_not_ours(book):
+    """A browser keeps cookies per host: two services on one address see each
+    other's."""
+    device_id, token = book.pair("Pixel", PHONE)
+    ours, theirs = cookie(device_id, token), cookie("0" * 16, "A" * 43, 7444)
+    assert webauth.cookie_name(7444) == "__Host-collins_web_7444"
+    assert book.check(f"{theirs}; {ours}", PORT) == book.check(f"{ours}; {theirs}", PORT) == device_id
+    assert book.check(theirs, PORT) is None
+    # Ours under another port's name is not ours, nor under none.
+    assert book.check(cookie(device_id, token, 7444), PORT) is None
+    assert book.check(ours, 7444) is None and book.check(ours, 744) is None
+    assert book.check(f"__Host-collins_web={device_id}.{token}", PORT) is None
 
 
 def test_the_21st_device_is_refused(book):
@@ -435,6 +457,7 @@ def test_last_seen_is_written_once_an_hour(book):
         ("Pixel", "Pixel"), ("  Pixel 9\n", "Pixel 9"), ("a\x00b\x1b[31m\x7f\x9b", "ab[31m"), ("", "Phone"),
         (" \t\n", "Phone"), ("\x00", "Phone"), ("x" * 65, "x" * 64), ("  " + "x" * 70, "x" * 64),
         ("Zoë's 📱", "Zoë's 📱"), ("<b>&", "<b>&"), ("a\ud800b", "ab"),
+        ("a\u202eb\u200bc\u2028d\u2029e\ufefff\u2066g", "abcdefg"), ("\u202e\u200b", "Phone"),
     ],
 )
 def test_a_device_name_is_cleaned(book, text, name):
@@ -449,6 +472,8 @@ def test_the_table_read_from_disk_keeps_only_whole_rows():
         "1" * 16: {**good, "token_sha256": "a" * 63},
         "2" * 16: {**good, "token_sha256": "A" * 64},
         "3" * 16: {**good, "created": float("nan")},
+        "a" * 16: {**good, "created": 10**400},
+        "b" * 16: {**good, "last_seen": -(10**400)},
         "4" * 16: {**good, "last_seen": True},
         "5" * 16: {**good, "name": None},
         "6" * 16: {k: v for k, v in good.items() if k != "source"},
@@ -462,6 +487,129 @@ def test_the_table_read_from_disk_keeps_only_whole_rows():
     }
     assert webauth.clean_devices([good]) == {} and webauth.clean_devices(None) == {}
     assert len(webauth.clean_devices({f"{n:016x}": good for n in range(30)})) == 20
+
+
+# -- the file they are kept in -------------------------------------------------------------
+
+
+ROW = {"name": "Pixel", "token_sha256": "a1" * 32, "created": 5.0, "last_seen": 6.0, "source": PHONE}
+ONE, TWO = "1" * 16, "2" * 16
+
+
+def full_disk(*_args):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@pytest.fixture
+def path(tmp_path):
+    return tmp_path / "devices.json"
+
+
+def test_the_devices_file_is_kept_for_the_next_service(path):
+    devices = webauth.DeviceFile(path)
+    assert devices.read() == {} and not path.exists()  # reading makes nothing
+    old = os.umask(0)
+    try:
+        devices.write(ONE, {**ROW, "extra": "dropped"})
+    finally:
+        os.umask(old)
+    devices.write(TWO, ROW)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert [entry.name for entry in path.parent.iterdir()] == ["devices.json"]
+    assert json.loads(path.read_text()) == {ONE: ROW, TWO: ROW}
+    assert webauth.DeviceFile(path).read() == devices.read() == {ONE: ROW, TWO: ROW}
+    devices.read()[ONE]["name"] = "Mine"  # what is handed out is a copy
+    devices.read().clear()
+    assert devices.read() == {ONE: ROW, TWO: ROW}
+    devices.write(ONE, None)
+    assert ONE not in path.read_text() and webauth.DeviceFile(path).read() == {TWO: ROW}
+
+
+@pytest.mark.parametrize("content", [b"", b"{", b"[]", b"null", b"\xff\xfe", b"[" * 100_000, b'{"1": {}}'])
+def test_a_devices_file_that_cannot_be_read_is_no_devices(path, content):
+    path.write_bytes(content)
+    devices = webauth.DeviceFile(path)
+    assert devices.read() == {}
+    devices.write(ONE, ROW)
+    assert webauth.DeviceFile(path).read() == {ONE: ROW}
+
+
+def test_the_devices_file_is_written_only_for_a_change(path, monkeypatch):
+    devices = webauth.DeviceFile(path)
+    devices.write(ONE, ROW)
+    writes, replace = [], os.replace
+    monkeypatch.setattr(webauth.os, "replace", lambda *args: writes.append(args) or replace(*args))
+    devices.write(ONE, dict(ROW))
+    devices.write(TWO, None)
+    assert writes == []
+    devices.write(ONE, {**ROW, "last_seen": 7.0})
+    assert len(writes) == 1
+
+
+@pytest.mark.parametrize(
+    "row", [{}, {"name": "Pixel"}, {**ROW, "token_sha256": "the token"}, {**ROW, "source": None},
+            {**ROW, "created": 10**400}],
+)
+def test_a_row_that_is_not_whole_changes_nothing(path, row):
+    devices = webauth.DeviceFile(path)
+    devices.write(ONE, ROW)
+    for device_id in (ONE, TWO):
+        with pytest.raises(ValueError):
+            devices.write(device_id, row)
+    with pytest.raises(ValueError):
+        devices.write("nope", ROW)
+    assert devices.read() == webauth.DeviceFile(path).read() == {ONE: ROW}
+
+
+def test_a_revoke_holds_when_it_cannot_be_written(path, monkeypatch):
+    devices = webauth.DeviceFile(path)
+    book = webauth.DeviceBook(devices.read, devices.write)
+    device_id, token = book.pair("Pixel", PHONE)
+    other_id, _token = book.pair("Tablet", PHONE)
+    with monkeypatch.context() as broken:
+        broken.setattr(webauth.os, "replace", full_disk)
+        with pytest.raises(OSError):
+            book.revoke(device_id)
+    assert book.check(cookie(device_id, token), PORT) is None
+    assert [entry.name for entry in path.parent.iterdir()] == ["devices.json"]
+    # It is still on disk, until the next write of any kind.
+    assert device_id in webauth.DeviceFile(path).read()
+    devices.write(device_id, None)
+    assert set(webauth.DeviceFile(path).read()) == {other_id}
+
+
+def test_no_token_is_handed_out_for_a_device_not_on_disk(path, monkeypatch):
+    devices = webauth.DeviceFile(path)
+    book = webauth.DeviceBook(devices.read, devices.write)
+    book.pair("Tablet", PHONE)
+    before = devices.read()
+    with monkeypatch.context() as broken:
+        broken.setattr(webauth.os, "replace", full_disk)
+        with pytest.raises(OSError):
+            book.pair("Pixel", PHONE)
+        assert devices.read() == before
+    with pytest.raises(ValueError):
+        book.pair("Pixel", None)
+    assert devices.read() == webauth.DeviceFile(path).read() == before
+
+
+def test_a_stamp_that_cannot_be_written_refuses_nobody(path, monkeypatch):
+    clock = Clock()
+    devices = webauth.DeviceFile(path)
+    book = webauth.DeviceBook(devices.read, devices.write, clock)
+    device_id, token = book.pair("Pixel", PHONE)
+    clock.now += 3600
+    monkeypatch.setattr(webauth.os, "replace", full_disk)
+    book.touch(device_id)
+    assert book.check(cookie(device_id, token), PORT) == device_id
+
+
+def test_a_paired_device_survives_a_restart_with_its_hash_alone_on_disk(path):
+    devices = webauth.DeviceFile(path)
+    device_id, token = webauth.DeviceBook(devices.read, devices.write).pair("Pixel", PHONE)
+    assert token not in path.read_text()
+    again = webauth.DeviceFile(path)
+    assert webauth.DeviceBook(again.read, again.write).check(cookie(device_id, token), PORT) == device_id
 
 
 # -- CSRF ------------------------------------------------------------------------------

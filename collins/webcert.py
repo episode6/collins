@@ -13,7 +13,7 @@ is merely close to its end.
 `ensure` runs `openssl` and blocks, so it is a worker thread's. The three files
 of the web directory (`cert.key`, `cert.pem`, `cert.json`) are written under
 temporary names and put in place together only once the new pair has been read
-back, so a failure leaves the old one whole. The key never leaves the
+back, so an openssl that fails leaves the old one whole. The key never leaves the
 directory (0700, the key 0600).
 
 GTK-free, and no `gi` at all.
@@ -24,7 +24,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import math
 import os
 import plistlib
 import re
@@ -46,6 +45,7 @@ log = logging.getLogger(__name__)
 KEY_FILE = "cert.key"
 CERT_FILE = "cert.pem"
 INFO_FILE = "cert.json"
+DEVICES_FILE = "devices.json"  # the phones paired under it: webauth.DeviceFile
 _KEY_TMP = KEY_FILE + ".tmp"
 _CERT_TMP = CERT_FILE + ".tmp"
 
@@ -191,10 +191,6 @@ def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
-def _is_time(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
 def read_info(webdir: str | os.PathLike) -> dict | None:
     """`cert.json`, what the certificate on disk was made for: `sans`,
     `not_after`, `sha256`, `made` (when; 0 in a file without it), and `replaced`, the fingerprint of
@@ -210,7 +206,9 @@ def read_info(webdir: str | os.PathLike) -> dict | None:
     if not isinstance(info, dict) or not has_key:
         return None
     sans, not_after, made = info.get("sans"), info.get("not_after"), info.get("made")
-    if not (isinstance(sans, list) and all(isinstance(san, str) for san in sans) and _is_time(not_after)):
+    if not (isinstance(sans, list) and all(isinstance(san, str) for san in sans)):
+        return None
+    if not webauth.is_time(not_after):
         return None
     if info.get("sha256") != hashlib.sha256(der).hexdigest():
         return None
@@ -218,7 +216,7 @@ def read_info(webdir: str | os.PathLike) -> dict | None:
         "sans": sans,
         "not_after": not_after,
         "sha256": info["sha256"],
-        "made": made if _is_time(made) else 0,
+        "made": made if webauth.is_time(made) else 0,
         "replaced": info["replaced"] if _is_sha256(info.get("replaced")) else "",
     }
 
@@ -239,8 +237,10 @@ def _last_sha256(directory: Path) -> str:
 @dataclass(frozen=True)
 class Result:
     """What `ensure` left: with *ok*, the certificate to serve; otherwise the
-    `web.status` *problem* ("openssl" or "cert") and its *detail*, with
-    whatever was on disk before left as it was."""
+    `web.status` *problem* ("openssl" or "cert") and its *detail*. A
+    certificate that was there is then still there, unless it was the last
+    step that failed, the renames into place: `read_info` takes what that
+    leaves for none, and the next `ensure` makes another."""
 
     ok: bool
     problem: str = ""

@@ -12,7 +12,7 @@ object over an injected clock:
 - **the name**: a `Host` header that is one of the listener's own
   (`host_allowed`);
 - **the device**: a cookie holding a token whose SHA-256 is on file
-  (`DeviceBook`), handed out once against a pairing code (`PairingCodes`)
+  (`DeviceBook` over a `DeviceFile`), handed out once against a pairing code (`PairingCodes`)
   that only the API mints. A form also carries `csrf_for` of that token.
 
 Whatever cannot be read is refused: a setting that does not parse, an address
@@ -20,16 +20,20 @@ that is none, a header with two cookies of our name. Nothing here answers a
 request, logs a token or raises on what a client sent.
 
 Every object is one thread's (the service's main loop). Standard library only,
-and `address_is_own` is the one function that asks the system anything.
+and pure but for two: `address_is_own` asks the kernel, `DeviceFile` is a file.
 """
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import hmac
 import ipaddress
+import json
+import logging
 import math
+import os
 import re
 import secrets
 import socket
@@ -37,6 +41,9 @@ import time
 import unicodedata
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -187,18 +194,21 @@ _NAME_LEN_MAX = 253
 
 def valid_names(names: str | Iterable[str]) -> list[str]:
     """The DNS names out of the `web_names` setting (its text, or a list of
-    names): the first `NAMES_MAX` that are names, as typed, each once. What
-    goes in the certificate and what `Host` may say are both this list."""
-    out: list[str] = []
+    names): the first `NAMES_MAX` that are names, as typed, each once
+    whatever its case. What goes in the certificate and what `Host` may say
+    are both this list."""
+    out: dict[str, str] = {}
     for name in names.split() if isinstance(names, str) else names:
-        if len(name) <= _NAME_LEN_MAX and _NAME.fullmatch(name) and name not in out:
-            out.append(name)
-    return out[:NAMES_MAX]
+        if len(name) <= _NAME_LEN_MAX and _NAME.fullmatch(name):
+            out.setdefault(name.lower(), name)
+    return list(out.values())[:NAMES_MAX]
 
 
 def host_allowed(header: str | None, bind: object, port: int, names: str | Iterable[str]) -> bool:
     """Whether a request's `Host` is the listener's own: `<bind>:<port>` (an
-    IPv6 address in brackets) or `<name>:<port>`, whatever the case."""
+    IPv6 address in brackets) or `<name>:<port>`, whatever the case. The port
+    is always there: a browser leaves out 443 alone, and `web_port` is 1024
+    to 65535."""
     address = parse_address(bind)
     if not header or not header.isascii() or address is None:
         return False
@@ -212,7 +222,6 @@ DEVICES_MAX = 20
 DEVICE_NAME_MAX = 64
 TOUCH_S = 3600  # how often a device's last_seen is written, at most
 
-COOKIE_NAME = "__Host-collins_web"
 _COOKIE_MAX_AGE_S = 31_536_000  # a year
 
 _DEVICE_ID = re.compile(r"[0-9a-f]{16}")
@@ -220,20 +229,31 @@ _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")  # secrets.token_urlsafe(32)
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+_NOT_IN_A_NAME = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
 def clean_name(text: str) -> str:
-    """A device's name as it is kept and shown: no control characters (nor
-    a lone surrogate, which no file could be written with), stripped, at
-    most `DEVICE_NAME_MAX` characters, "Phone" when nothing is left."""
-    kept = "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cs"))
+    """A device's name as it is kept and shown: no control or format
+    character, line separator or lone surrogate (it comes from the phone, and
+    a bidi override would rewrite the line it is listed on), stripped, at most
+    `DEVICE_NAME_MAX` characters, "Phone" when nothing is left."""
+    kept = "".join(ch for ch in text if unicodedata.category(ch) not in _NOT_IN_A_NAME)
     return kept.strip()[:DEVICE_NAME_MAX].strip() or "Phone"
 
 
-def _is_time(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+def is_time(value: object) -> bool:
+    """Whether a value out of a JSON file can be a time: a finite number. JSON
+    has integers of any length, and one too long for a float is none."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def clean_devices(raw: object) -> dict[str, dict]:
-    """The `web_devices` table as state.json gave it: the rows that are whole
+    """The table of paired devices as its file gave it: the rows that are whole
     (`{"name", "token_sha256", "created", "last_seen", "source"}` under a
     device id), the first `DEVICES_MAX` of them, nothing else in one."""
     if not isinstance(raw, dict):
@@ -248,7 +268,7 @@ def clean_devices(raw: object) -> dict[str, dict]:
         created, last_seen = row.get("created"), row.get("last_seen")
         if not (isinstance(name, str) and isinstance(source, str) and isinstance(digest, str)):
             continue
-        if not (_SHA256.fullmatch(digest) and _is_time(created) and _is_time(last_seen)):
+        if not (_SHA256.fullmatch(digest) and is_time(created) and is_time(last_seen)):
             continue
         address = parse_address(source)
         out[device_id] = {
@@ -261,28 +281,112 @@ def clean_devices(raw: object) -> dict[str, dict]:
     return out
 
 
-def cookie_header(device_id: str, token: str) -> str:
+class DeviceFile:
+    """The paired devices on disk: `devices.json` in the app id's web
+    directory (`webcert.DEVICES_FILE`), beside the certificate they were
+    paired under, 0600.
+
+    Not a key of state.json, which every app id's service writes whole from
+    its own memory: a phone paired with one would pass at another, and a
+    revoke would be written back by the other's next save. This file has one
+    writer, the one service its app id allows."""
+
+    def __init__(self, path: str | os.PathLike) -> None:
+        self._path = Path(path)
+        self._devices: dict[str, dict] | None = None  # once read
+        self._behind = False  # the file, after a write that failed
+
+    def read(self) -> dict[str, dict]:
+        """The devices by id, a copy. Read from the file once; one that is
+        missing, unreadable or no table is no devices, and phones pair again."""
+        return {device_id: dict(row) for device_id, row in self._table().items()}
+
+    def write(self, device_id: str, row: dict | None) -> None:
+        """Keep a device's row, or with None forget the device: in memory
+        first, then the whole file, unless that would change nothing.
+
+        OSError when the file could not be written, with the change standing
+        in memory: a revoked device is out for the service's life even on a
+        full disk, and the next write that works takes it off the disk.
+        ValueError, and nothing changed, for a row that is not whole."""
+        devices = dict(self._table())
+        if row is None:
+            devices.pop(device_id, None)
+        else:
+            clean = clean_devices({device_id: row})
+            if not clean:
+                raise ValueError("not a whole device row")
+            devices.update(clean)
+        if devices == self._devices and not self._behind:
+            return
+        self._devices = devices
+        self._behind = True
+        self._save(devices)
+        self._behind = False
+
+    def _table(self) -> dict[str, dict]:
+        if self._devices is None:
+            try:
+                raw = json.loads(self._path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                raw = None
+            except (OSError, ValueError, RecursionError) as err:
+                log.warning("webauth: no devices read from %s: %s", self._path, err)
+                raw = None
+            self._devices = clean_devices(raw)
+        return self._devices
+
+    def _save(self, devices: dict[str, dict]) -> None:
+        tmp = self._path.with_name(self._path.name + ".tmp")
+        tmp.unlink(missing_ok=True)
+        try:
+            descriptor = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+            with open(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(devices, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self._path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
+
+
+# -- the cookie ------------------------------------------------------------------
+
+
+def cookie_name(port: int) -> str:
+    """The cookie of the listener on *port*. The port is in the name because
+    browsers keep cookies per host and not per port: two services on one
+    address would overwrite each other's at every pairing. The name confines
+    nothing: any HTTPS server on the host is sent it, whatever its port."""
+    return f"__Host-collins_web_{port}"
+
+
+def cookie_header(device_id: str, token: str, port: int) -> str:
     """The `Set-Cookie` value that pairs a browser. The `__Host-` prefix makes
     the browser itself insist on `Secure`, `Path=/` and no `Domain`."""
     return (
-        f"{COOKIE_NAME}={device_id}.{token}; Secure; HttpOnly; SameSite=Strict; Path=/; "
+        f"{cookie_name(port)}={device_id}.{token}; Secure; HttpOnly; SameSite=Strict; Path=/; "
         f"Max-Age={_COOKIE_MAX_AGE_S}"
     )
 
 
-def cleared_cookie_header() -> str:
+def cleared_cookie_header(port: int) -> str:
     """The `Set-Cookie` value that makes the browser drop the cookie."""
-    return f"{COOKIE_NAME}=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+    return f"{cookie_name(port)}=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
 
 
-def parse_cookie(header: str | None) -> tuple[str, str] | None:
+def parse_cookie(header: str | None, port: int) -> tuple[str, str] | None:
     """`(device id, token)` out of a request's `Cookie` header, or None when
-    our cookie is not there, is there twice, or is not of the shape we set.
-    Says nothing about whether the pair is any good: `DeviceBook.check`."""
+    the cookie of *port*'s listener is not there, is there twice, or is not of
+    the shape we set. Another port's is not looked at. Says nothing about
+    whether the pair is any good: `DeviceBook.check`."""
+    ours = cookie_name(port)
     values = [
         value
         for name, _eq, value in (part.strip(" \t").partition("=") for part in (header or "").split(";"))
-        if name == COOKIE_NAME
+        if name == ours
     ]
     if len(values) != 1:
         return None
@@ -298,7 +402,9 @@ def _token_sha256(token: str) -> str:
 
 def csrf_for(token: str) -> str:
     """The hidden `csrf` field of every form a device is served: made of its
-    own token, so the service keeps nothing for it."""
+    own token, so the service keeps nothing for it. Not to be dropped because
+    the cookie is `SameSite=Strict`: to a browser a page from another port of
+    our address is the same site, and only this and `Origin` stop it."""
     return hmac.new(token.encode(), b"collins-web-csrf", hashlib.sha256).hexdigest()[:32]
 
 
@@ -313,10 +419,10 @@ class TooManyDevices(Exception):
 
 
 class DeviceBook:
-    """The paired devices, over the state's accessors: *read* returns the
-    `web_devices` table, *write* puts one row in it or, with None, takes it
-    out (`AppState.web_devices` and `AppState.set_web_device`). A token is
-    returned once, by `pair`, and only its SHA-256 is ever stored."""
+    """The paired devices, over `DeviceFile.read` and `DeviceFile.write`:
+    *read* returns the table, *write* puts one row in it or, with None, takes
+    it out. A token is returned once, by `pair`, and only its SHA-256 is ever
+    stored."""
 
     def __init__(
         self,
@@ -330,8 +436,9 @@ class DeviceBook:
 
     def pair(self, name: str, source: str) -> tuple[str, str]:
         """A new device: `(its id, its token)`. *source* is the address it
-        paired from, kept for the user to recognise it by. Raises
-        `TooManyDevices` with nothing written."""
+        paired from, kept for the user to recognise it by. `TooManyDevices`
+        with nothing written, or what the write raised with the device gone
+        again: no token is handed out for a row that is not on disk."""
         devices = self._read()
         if len(devices) >= DEVICES_MAX:
             raise TooManyDevices(f"{DEVICES_MAX} devices are paired")
@@ -340,21 +447,25 @@ class DeviceBook:
             device_id = secrets.token_hex(8)
         token = secrets.token_urlsafe(32)
         now = self._clock()
-        self._write(
-            device_id,
-            {
-                "name": clean_name(name),
-                "token_sha256": _token_sha256(token),
-                "created": now,
-                "last_seen": now,
-                "source": source,
-            },
-        )
+        row = {
+            "name": clean_name(name),
+            "token_sha256": _token_sha256(token),
+            "created": now,
+            "last_seen": now,
+            "source": source,
+        }
+        try:
+            self._write(device_id, row)
+        except OSError:
+            with contextlib.suppress(OSError):
+                self._write(device_id, None)
+            raise
         return device_id, token
 
-    def check(self, cookie: str | None) -> str | None:
-        """The device a request's `Cookie` header authenticates, or None."""
-        parsed = parse_cookie(cookie)
+    def check(self, cookie: str | None, port: int) -> str | None:
+        """The device a request's `Cookie` header authenticates to the
+        listener on *port*, or None."""
+        parsed = parse_cookie(cookie, port)
         if parsed is None:
             return None
         device_id, token = parsed
@@ -366,17 +477,22 @@ class DeviceBook:
 
     def touch(self, device_id: str) -> None:
         """The device was just seen. Written at most once in `TOUCH_S`, or a
-        page load would be a write of state.json; at once when the stamp on
-        file is in the future (the clock was set back)."""
+        page load would be a write of the file; at once when the stamp on
+        file is in the future (the clock was set back). A write that fails is
+        logged: no request is worth refusing for a stamp."""
         row = self._read().get(device_id)
         if row is None:
             return
         now = self._clock()
         if not 0 <= now - row["last_seen"] < TOUCH_S:
-            self._write(device_id, {**row, "last_seen": now})
+            try:
+                self._write(device_id, {**row, "last_seen": now})
+            except OSError as err:
+                log.warning("webauth: last_seen not written: %s", err)
 
     def revoke(self, device_id: str) -> bool:
-        """Forget a device; False when there is no such one."""
+        """Forget a device; False when there is no such one. What the write
+        raises is raised, with the device already refused."""
         if device_id not in self._read():
             return False
         self._write(device_id, None)
