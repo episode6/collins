@@ -305,7 +305,10 @@ own `ghostty` and footer-app stubs on `PATH` and under a scratch
 ({**os.environ, "HOME": ...})`), so nothing reaches the desktop even
 when a gate is broken. A window's actions are `win.lookup_action(name).
 activate(variant)`: `win.activate_action("name", …)` without the `win.`
-prefix does nothing and makes a "nothing happened" assertion vacuous.
+prefix does nothing and makes a "nothing happened" assertion vacuous. So does
+`until(lambda: not win.store.pty_running(pty))` right after a raw `spawn`: the
+window has not heard of the pty yet. Ask the service, by what the next step
+depends on (`e2e_service.core_call("shares_directory", sid, path)`).
 
 **The probe** (D27). A session's logic runs on the service, so a
 check never reads a tab's privates: `tab.probe(name)`,
