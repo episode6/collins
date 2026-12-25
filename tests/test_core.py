@@ -6782,6 +6782,12 @@ def test_a_fork_is_a_session_of_its_own_from_its_first_prompt(away, forking):
     assert told.value.msgid == protocol.ALREADY_RUNNING_MSGID
 
 
+def test_a_forks_start_is_held_for_no_work_as_a_new_sessions_is(away, forking):
+    activity = away.core.start_activity()
+    session = forking.session(forking.fork(away.write(away.tmp / "alpha")))
+    assert activity.startup_held(session)  # what its CLI draws on its way up is no turn
+
+
 def test_the_archive_of_a_forks_row_ends_it_and_its_origins_does_not(away, forking):
     origin = away.write(away.tmp / "alpha")
     pty = forking.fork(origin)

@@ -771,6 +771,13 @@ def test_a_late_hold_is_let_go_once_the_agent_is_read_to_be_over(unknown, read):
     assert _late_timers(unknown) == []
 
 
+def test_a_late_hold_knows_its_agent_by_its_job_too(unknown):
+    """A `/clear` in the agent, say: the same job, under another id."""
+    unknown.cli.list([job("another", "job1", unknown.tree)])
+    unknown.check()
+    assert unknown.bg.holding
+
+
 def test_a_late_hold_is_let_go_once_the_agent_has_left_the_list(unknown):
     unknown.cli.list([])
     unknown.check()
