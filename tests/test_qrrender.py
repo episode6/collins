@@ -75,3 +75,44 @@ def test_half_blocks_round_trip_of_rows():
         back.append("".join(modules[c][0] for c in line))
         back.append("".join(modules[c][1] for c in line))
     assert back == rows + ["0" * SIZE]
+
+
+COMPLEMENT = str.maketrans(" █▀▄", "█ ▄▀")
+
+
+def test_half_blocks_inverted_is_the_complement():
+    rows = qrrender.matrix(URL)
+    plain = qrrender.half_blocks(rows)
+    assert qrrender.half_blocks(rows, invert=True) == plain.translate(COMPLEMENT)
+
+
+def test_half_blocks_inverted_draws_the_quiet_zone():
+    lines = qrrender.half_blocks(qrrender.matrix(URL), invert=True).split("\n")
+    full = "█" * SIZE
+    assert lines[:2] == [full] * 2
+    assert lines[-2:] == [full] * 2
+    assert all(line.startswith("████") and line.endswith("████") for line in lines)
+
+
+def test_half_blocks_inverted_round_trip_of_rows():
+    rows = qrrender.matrix(URL)
+    modules = {"█": "00", "▄": "10", "▀": "01", " ": "11"}
+    back = []
+    for line in qrrender.half_blocks(rows, invert=True).split("\n"):
+        back.append("".join(modules[c][0] for c in line))
+        back.append("".join(modules[c][1] for c in line))
+    assert back == rows + ["0" * SIZE]
+
+
+def test_ansi_blocks_colours_every_line():
+    rows = qrrender.matrix(URL)
+    start, end = "\x1b[38;5;16;48;5;231m", "\x1b[0m"
+    lines = qrrender.ansi_blocks(rows).split("\n")
+    plain = qrrender.half_blocks(rows).split("\n")
+    assert len(lines) == len(plain)
+    for line, bare in zip(lines, plain, strict=True):
+        assert line.startswith(start)
+        assert line.endswith(end)
+        inner = line[len(start) : -len(end)]
+        assert "\x1b" not in inner
+        assert inner == bare
