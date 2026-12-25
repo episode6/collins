@@ -125,7 +125,8 @@ what a client may send, what a program finds in its environment and when; what i
 Collins' own choice is in its one informative paragraph. Which programs have
 `reach_session_env`, and a variable whose session id is unknown, were corrected
 later that day from an amendment of that design, by the same author, who had that
-code and the session launcher's open.
+code and the session launcher's open; so were a line's length and when Collins
+knows a session, from the same design.
 -->
 
 # Session facts
@@ -1171,15 +1172,15 @@ fields and bounds.
 session [launched able to route](#client-reach) to a client's network; and
 the session's own, which `env.get` reads and `env.set` replaces.
 
-**A line** is `NAME=value`. The name is letters, digits and `_`, no digit
-first, at most 256 characters; white space before it is ignored. The value is
+**A line** is `NAME=value`. The name is letters, digits and `_`, no digit first,
+at most 256 characters; white space before it is ignored. The value is
 everything after the first `=`, as it is written, at most 4096 characters, with
-no control character but a tab. No shell reads it: quotes, `$` and `~` stand for
-themselves. An empty line says nothing and need not be kept. A line whose first
-visible character is `#` is a comment, kept with the rest and never a variable.
-When two lines of a list set one name the later one counts, and a server MAY
-drop the earlier. A list sets at most 64 variables, in at most 256 lines and 64
-KiB.
+no control character but a tab. A whole line, a comment too, is at most 8192
+characters. No shell reads it: quotes, `$` and `~` stand for themselves. An
+empty line says nothing and need not be kept. A line whose first visible
+character is `#` is a comment, kept with the rest and never a variable. When two
+lines of a list set one name the later one counts, and a server MAY drop the
+earlier. A list sets at most 64 variables, in at most 256 lines and 64 KiB.
 
 **Two tokens** in a value are replaced as a program starts, wherever they stand
 and any number of times: `{port}` by the session's port and `{session}` by its

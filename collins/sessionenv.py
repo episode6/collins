@@ -32,6 +32,10 @@ ENTRIES_MAX = 64  # variables in one list
 # child in one execve.
 LINES_MAX = 256
 LIST_BYTES_MAX = 64 * 1024
+# Characters of one line, a comment's and the white space before a name
+# included: what the API carries (`protocol.ENV_LINE_MAX`, held equal by a
+# test), so that a file edited by hand holds no line a reply could not.
+LINE_MAX = 8192
 
 PORT_TOKEN = "{port}"
 SESSION_TOKEN = "{session}"
@@ -93,6 +97,9 @@ def _walk(lines: object) -> tuple[list[tuple[str | None, str, str]], list[str]]:
     for line in lines if isinstance(lines, (list, tuple)) else ():
         if not isinstance(line, str) or not line.strip():
             continue
+        if len(line) > LINE_MAX:
+            bad.append(line)
+            continue
         comment = line.lstrip().startswith("#")
         pair = None if comment else _parse(line)
         length = _size(line)
@@ -135,6 +142,14 @@ def clean(lines: object) -> tuple[list[str], list[str]]:
     dropped."""
     kept, bad = _walk(lines)
     return [line for _name, _value, line in kept], bad
+
+
+def text_lines(text: str) -> list[str]:
+    """The lines of a text box, blank ones left out. A newline alone ends one
+    (a pasted CRLF too): a value may hold the other characters that
+    `str.splitlines` splits at."""
+    lines = [line.removesuffix("\r") for line in text.split("\n")]
+    return [line for line in lines if line.strip()]
 
 
 def expand(value: str, *, port: int, session: str) -> str:

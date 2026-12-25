@@ -71,6 +71,24 @@ def test_a_list_is_bounded_and_what_is_replaced_makes_room():
     assert env.NAME_MAX + 1 + env.VALUE_MAX <= protocol.ENV_LINE_MAX
 
 
+def test_a_line_longer_than_the_wire_takes_is_dropped():
+    note, padded = "#" * env.LINE_MAX, " " * (env.LINE_MAX - 3) + "A=1"
+    assert env.clean([note, padded]) == ([note, padded], [])
+    assert env.clean(["B=1", note + "#", " " + padded]) == (["B=1"], [note + "#", " " + padded])
+
+
+def test_the_line_bound_is_the_wires():
+    assert env.LINE_MAX == protocol.ENV_LINE_MAX
+
+
+def test_the_dialogs_text_splits_at_newlines_alone():
+    lines = ["A=one\x85two\u2028three\u2029four", "# why", "B= x "]
+    assert env.clean(lines) == (lines, [])
+    assert env.text_lines("\n".join(lines)) == lines
+    assert env.text_lines("A=1\r\n\r\n  \nB=2\r\n") == ["A=1", "B=2"]
+    assert env.text_lines("") == []
+
+
 @pytest.mark.parametrize("junk", [None, True, 3, "A=1", {"A": "1"}, [1, None, ["A=1"], {"A": 1}]])
 def test_what_is_no_list_of_lines_is_no_variables(junk):
     assert env.clean(junk) == ([], [])

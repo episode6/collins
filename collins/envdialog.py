@@ -21,7 +21,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gtk, Pango  # noqa: E402
 
-from . import apilink, remotefiles, remotestate  # noqa: E402
+from . import apilink, remotefiles, remotestate, sessionenv  # noqa: E402
 from .api import protocol  # noqa: E402
 from .i18n import _  # noqa: E402
 
@@ -43,8 +43,7 @@ def save(session_id: str, text: str, landed: Landed) -> None:
     "dropped"})` as above. An empty text forgets them."""
     if not apilink.has(protocol.CAP_ENV):
         return
-    lines = [line for line in text.splitlines() if line.strip()]
-    message = {"t": "env.set", "session": session_id, "lines": lines}
+    message = {"t": "env.set", "session": session_id, "lines": sessionenv.text_lines(text)}
     remotefiles.off_main(lambda: apilink.call(message), landed, name="env-set")
 
 

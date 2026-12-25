@@ -1809,6 +1809,22 @@ def test_forwarding_a_session_carries_its_variables(app_state):
     assert state.session_env("theirs") == ["A=2"]
 
 
+def test_a_stored_line_too_long_for_the_wire_is_dropped_at_load(app_state):
+    """Else `env.get` has a reply it cannot send."""
+    import json
+
+    from collins.api import protocol
+
+    state = app_state.AppState()
+    state.save()
+    path = app_state._STATE_FILE
+    data = json.loads(path.read_text())
+    longest = "# " + "x" * (protocol.ENV_LINE_MAX - 2)
+    data["session_envs"] = {"s1": [longest + "x", longest, " " * protocol.ENV_LINE_MAX + "A=1", "B=2"]}
+    path.write_text(json.dumps(data))
+    assert app_state.AppState().session_env("s1") == [longest, "B=2"]
+
+
 def test_what_is_no_variable_is_dropped_on_load(app_state):
     import json
 
