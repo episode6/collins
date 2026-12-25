@@ -489,3 +489,19 @@ def test_what_the_person_takes_back_is_forgotten_before_it_is_offered(module, na
         if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
     }
     assert at["forget_pty"] < at["set_session"]
+
+
+@pytest.mark.parametrize("name", ["_start_service_client", "_on_connected"])
+def test_it_is_opened_on_a_table_a_subscription_has_filled(name) -> None:
+    """Opened on an empty one it would forget every session: the first connect
+    and the reconnect alike."""
+    path = Path(reachnet.__file__).parent / "app.py"
+    function = next(
+        node
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    )
+    at = {
+        ast.unparse(call.func): call.lineno for call in ast.walk(function) if isinstance(call, ast.Call)
+    }
+    assert at["self.store.subscribe"] < at["self.reach_memory.open"]
