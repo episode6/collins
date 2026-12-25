@@ -5,9 +5,11 @@ function from a plain dict and a language to the text of a page.
 
 Everything put into a page goes through `_h` (escaped, quotes too) or is markup
 written here, and the response headers (`service/web.py`) allow no inline style
-and no script: what a page looks like is `CSS`, served as one file. The strings
-are the app's own catalogue's, in the language the browser asks for
-(`language_for`).
+and no inline script: what a page looks like is `CSS`, served as one file, and
+the one script is `NEW_SESSION_JS`, for the pickers of the New session form. It
+has no text of its own (each is in an attribute the page has, translated), and
+the page works without it. The strings are the app's own catalogue's, in the
+language the browser asks for (`language_for`).
 
 GTK-free, and no `gi` at all.
 """
@@ -19,8 +21,9 @@ import re
 from urllib.parse import quote
 
 from . import i18n
+from .claudemodels import EFFORT_LABELS, EFFORT_LEVELS
 from .i18n import N_
-from .remotelink import RC_OFF, RC_OFF_MANAGED
+from .remotelink import RC_OFF, RC_OFF_MANAGED, RC_UNSET
 from .webauth import DEVICE_NAME_MAX
 
 CSS = """\
@@ -58,11 +61,18 @@ li { margin: 0.25rem 0; }
 button.row { width: 100%; border: 0; font-family: inherit; font-size: 1rem; }
 button.quiet { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
 label { display: block; margin: 1rem 0 0.25rem; font-weight: 600; }
-input[type="text"] {
+input[type="text"], textarea, select {
   display: block; width: 100%; min-height: 56px; padding: 0.5rem 1rem;
   border: 1px solid var(--line); border-radius: 12px;
   background: var(--card); color: var(--fg); font: inherit;
 }
+textarea { min-height: 7rem; resize: vertical; }
+select:disabled { color: var(--dim); }
+label.box { display: flex; align-items: center; gap: 0.75rem; min-height: 44px; margin: 0.5rem 0 0; }
+label.box { font-weight: 400; }
+label.box input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--accent); }
+.pickers { display: flex; gap: 0.75rem; }
+.pickers > div { flex: 1; min-width: 0; }
 .notice {
   padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 12px;
   background: var(--card);
@@ -98,6 +108,43 @@ blockquote {
 """
 
 
+# Each model of the form says what its effort list may have: `data-efforts` (none:
+# every level) and `data-default-effort`. Served as a file; ES2017.
+NEW_SESSION_JS = """\
+"use strict";
+// The effort list follows the model, as in Collins' own window: only the levels
+// the model takes, the default it runs at, and a pick it does not take let go.
+// The server checks all of it again. Every text here is one the page has.
+document.addEventListener("DOMContentLoaded", () => {
+  const model = document.getElementById("model");
+  const effort = document.getElementById("effort");
+  if (!model || !effort) return;
+  const levels = Array.from(effort.options).filter((option) => option.value);
+  const unpicked = Array.from(effort.options).find((option) => !option.value);
+  const follow = () => {
+    const facts = model.options[model.selectedIndex].dataset;
+    const takes = facts.efforts === undefined ? null : facts.efforts.split(" ").filter(Boolean);
+    for (const option of levels) {
+      const taken = !takes || takes.includes(option.value);
+      option.hidden = option.disabled = !taken;
+      option.textContent = option.dataset.label;
+      if (!taken && option.selected) effort.value = "";
+    }
+    const own = levels.find((option) => option.value === facts.defaultEffort);
+    const none = Boolean(takes) && !takes.length;
+    effort.disabled = none;
+    if (none) unpicked.textContent = effort.dataset.noneLabel;
+    else if (!own) unpicked.textContent = effort.dataset.plainLabel;
+    else unpicked.textContent = effort.dataset.defaultLabel.replace("{level}", () => own.dataset.label);
+  };
+  model.addEventListener("change", follow);
+  // A browser may put its own memory of a form back after the page is ready.
+  window.addEventListener("pageshow", follow);
+  follow();
+});
+"""
+
+
 def language_for(accept: str | None) -> str:
     """The first language of an `Accept-Language` header that the app has, as
     its code; English for none. In the header's own order, since a browser
@@ -128,15 +175,15 @@ def _page(lang: str, title: str, body: str) -> str:
     return _page_named(lang, _t(lang, title), body)
 
 
-def _page_named(lang: str, heading: str, body: str, back: str = "") -> str:
-    """A whole page with a heading that is markup already, as *body* is, and
-    the way back (`_back`) over it."""
+def _page_named(lang: str, heading: str, body: str, back: str = "", head: str = "") -> str:
+    """A whole page with a heading that is markup already, as *body* is, the
+    way back (`_back`) over it, and *head* for what else its head has."""
     return (
         "<!DOCTYPE html>\n"
         f'<html lang="{_h(lang)}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{heading} · Collins</title>\n"
-        '<link rel="stylesheet" href="/static/app.css">\n'
+        f'<link rel="stylesheet" href="/static/app.css">\n{head}'
         f"</head>\n<body>\n<main>\n{back}<h1>{heading}</h1>\n{body}\n</main>\n</body>\n</html>\n"
     )
 
@@ -275,11 +322,24 @@ def _back(path: str, name: str) -> str:
     return f'<nav><a href="{_h(path)}">‹ {name}</a></nav>\n'
 
 
+def _hidden(name: str, value: str) -> str:
+    return f'<input type="hidden" name="{name}" value="{_h(value)}">'
+
+
+def _notice(lang: str, notice: tuple[str, dict]) -> str:
+    """A msgid and its args, which may name an effort level, in a frame."""
+    msgid, args = notice
+    said = dict(args)
+    if said.get("level") in EFFORT_LABELS:
+        said["level"] = i18n.translate(EFFORT_LABELS[said["level"]], None, lang)
+    return f'<p class="notice">{_t(lang, msgid, **said)}</p>'
+
+
 def _button(lang: str, action: str, label: str, csrf: str, quiet: bool = False) -> str:
     """A form of one button."""
     return (
         f'<form method="post" action="{_h(action)}">'
-        f'<input type="hidden" name="csrf" value="{_h(csrf)}">'
+        f"{_hidden('csrf', csrf)}"
         f'<button class="row{" quiet" if quiet else ""}">{_t(lang, label)}</button></form>'
     )
 
@@ -362,18 +422,118 @@ def render_home(model: dict, lang: str) -> str:
             _item(group_path(group["kind"], group["name"]), _group_name(lang, group), "".join(facts))
         )
     parts.append(_list(items))
+    parts.append(f'<a class="row" href="/projects/new">{_t(lang, N_("Add project"))}</a>')
     parts.append(_button(lang, "/logout", N_("Unpair this phone"), model["csrf"], quiet=True))
     return _page(lang, N_("Projects"), "\n".join(parts))
 
 
+# The boxes of the New session form, by the name of each: what it says.
+BOXES = {
+    "sandboxed": N_("Sandboxed"),
+    "worktree": N_("Worktree"),
+    "trust": N_("Trust this folder for Claude Code"),
+}
+
+
+def _box(lang: str, name: str, ticked: bool) -> str:
+    checked = " checked" if ticked else ""
+    return (
+        f'<label class="box"><input type="checkbox" name="{name}" value="1"{checked}>'
+        f"{_t(lang, BOXES[name])}</label>"
+    )
+
+
+def _model_option(model: dict, label: str, picked: str) -> str:
+    """One model of the picker, with what the effort list needs of it; *label*
+    is markup."""
+    facts = ""
+    if model["efforts"] is not None:
+        facts += f' data-efforts="{_h(" ".join(model["efforts"]))}"'
+    if model["own_effort"]:
+        facts += f' data-default-effort="{_h(model["own_effort"])}"'
+    chosen = " selected" if model["id"] == picked else ""
+    return f'<option value="{_h(model["id"])}"{facts}{chosen}>{label}</option>'
+
+
+def _model_picker(lang: str, form: dict) -> str:
+    own = form["own_model"]
+    name = _t(lang, N_("Default ({name})"), name=own["label"]) if own["label"] else _t(lang, N_("Default"))
+    parts = [f'<label for="model">{_t(lang, N_("Model"))}</label>', '<select id="model" name="model">']
+    parts.append(_model_option(own, name, form["model"]))
+    for family in form["families"]:
+        parts.append(f'<optgroup label="{_h(family["name"])}">')
+        parts += [_model_option(model, _h(model["label"]), form["model"]) for model in family["models"]]
+        parts.append("</optgroup>")
+    return "\n".join([*parts, "</select>"])
+
+
+def _effort_picker(lang: str, form: dict) -> str:
+    """Every level, since with no script nothing here follows the model: the ones
+    the model picked by now does not take say so, and the server refuses them."""
+    models = [form["own_model"], *(model for family in form["families"] for model in family["models"])]
+    runs = next((model for model in models if model["id"] == form["model"]), form["own_model"])
+    texts = {
+        "data-default-label": N_("Default ({level})"),
+        "data-plain-label": N_("Default"),
+        "data-none-label": N_("This model has no effort setting"),
+    }
+    said = " ".join(f'{name}="{_t(lang, text)}"' for name, text in texts.items())
+    default = _t(lang, N_("Default"))
+    if runs["own_effort"]:
+        level = i18n.translate(EFFORT_LABELS[runs["own_effort"]], None, lang)
+        default = _t(lang, N_("Default ({level})"), level=level)
+    parts = [
+        f'<label for="effort">{_t(lang, N_("Effort"))}</label>',
+        f'<select id="effort" name="effort" {said}>',
+        f'<option value="">{default}</option>',
+    ]
+    for level in EFFORT_LEVELS:
+        label = _t(lang, EFFORT_LABELS[level])
+        shown = label
+        if runs["efforts"] is not None and level not in runs["efforts"]:
+            name = i18n.translate(EFFORT_LABELS[level], None, lang)
+            shown = _t(lang, N_("{level} (not for this model)"), level=name)
+        chosen = " selected" if level == form["effort"] else ""
+        parts.append(f'<option value="{level}" data-label="{label}"{chosen}>{shown}</option>')
+    return "\n".join([*parts, "</select>"])
+
+
+def _new_session(lang: str, here: str, chat: bool, form: dict, csrf: str) -> str:
+    """The form that starts a session, or a chat (`weblaunch.Launcher.form`)."""
+    boxes = form["boxes"]
+    parts = [
+        f"<h2>{_t(lang, N_('New chat') if chat else N_('New session'))}</h2>",
+        _notice(lang, form["notice"]) if form["notice"] else "",
+        f'<form method="post" action="{_h(here)}/new">',
+        _hidden("csrf", csrf),
+        _hidden("once", form["once"]),
+        _hidden("boxes", " ".join(boxes)),
+        f'<label for="prompt">{_t(lang, N_("Prompt"))}</label>',
+        # The newline is not the prompt's: a browser drops the first of a textarea.
+        f'<textarea id="prompt" name="prompt" rows="4" required>\n{_h(form["prompt"])}</textarea>',
+        f'<div class="pickers">\n<div>{_model_picker(lang, form)}</div>',
+        f"<div>{_effort_picker(lang, form)}</div>\n</div>",
+    ]
+    parts += [_box(lang, name, boxes[name]) for name in ("sandboxed", "worktree") if name in boxes]
+    if "trust" in boxes:
+        text = N_("This folder isn't trusted yet")
+        parts.append(f'<p class="dim">{_t(lang, text)}</p>')
+        parts.append(_box(lang, "trust", boxes["trust"]))
+    parts += [f'<button class="row">{_t(lang, N_("Start"))}</button>', "</form>"]
+    return "\n".join(part for part in parts if part)
+
+
 def render_group(model: dict, lang: str) -> str:
     """The sessions of a project, or of a group that is none. *model*: `csrf`,
-    the group's `kind` and `name`, the `sessions` of this `page` of `pages`
-    (`render_session` says what one is)."""
+    the group's `kind` and `name`, its New session `form` (None where nothing
+    starts), the `sessions` of this `page` of `pages` (`render_session` says
+    what one is)."""
     here, csrf = group_path(model["kind"], model["name"]), model["csrf"]
     parts = []
-    if model["kind"] == "proj":
-        parts.append(_button(lang, f"{here}/new", N_("New session"), csrf))
+    form = model["form"]
+    if form is not None:
+        parts.append(_new_session(lang, here, model["kind"] == "chats", form, csrf))
+        parts.append(f"<h2>{_t(lang, N_('Sessions'))}</h2>")
     if model["sessions"]:
         parts.append(
             _list(
@@ -396,9 +556,9 @@ def render_group(model: dict, lang: str) -> str:
         older = f'<a href="{_h(here)}?page={page + 1}">{_t(lang, N_("Older"))}</a>' if page < pages else ""
         where = _t(lang, N_("Page {page} of {pages}"), page=page, pages=pages)
         parts.append(f'<nav class="pages"><span>{newer}</span>{where}<span>{older}</span></nav>')
-    return _page_named(
-        lang, _group_name(lang, model), "\n".join(parts), _back("/", _t(lang, N_("Projects")))
-    )
+    script = '<script src="/static/newsession.js" defer></script>\n' if form is not None else ""
+    back = _back("/", _t(lang, N_("Projects")))
+    return _page_named(lang, _group_name(lang, model), "\n".join(parts), back, script)
 
 
 def render_session(model: dict, lang: str) -> str:
@@ -418,11 +578,85 @@ def render_session(model: dict, lang: str) -> str:
     return _page_named(lang, _h(session["title"]), "\n".join(parts), back)
 
 
-def render_coming(model: dict, lang: str) -> str:
-    """What a button that does nothing yet answers. *model*: the page it is on,
-    `back`."""
-    body = f'<p><a href="{_h(model["back"])}">{_t(lang, N_("Back"))}</a></p>'
-    return _page(lang, N_("Coming in the next version"), body)
+# -- what was started ------------------------------------------------------------------
+
+REFRESH_S = 2
+
+# Said after a minute with no link, of a word of `remotelink.on_at_startup`.
+NO_LINK = {
+    **REMOTE_CONTROL_OFF,
+    RC_UNSET: N_(
+        "Remote Control may not be on for this session. Set it at startup with /config in Claude Code."
+    ),
+}
+
+
+def render_launch(model: dict, lang: str) -> str:
+    """What came of a start. *model*: the `group` it leads back to, its `state`
+    ("queued", "starting", "running", "link" or "failed", with the `text` for
+    that: a msgid and its args), its `link`, whether it is `slow` (a minute, and
+    the page no longer looks again), whether its prompt was `kept` as a draft,
+    the id of its `session` once that has a page, and `remote_control` (a word
+    of `remotelink.on_at_startup`)."""
+    state, slow, parts = model["state"], model["slow"], []
+    looks = False
+    if state == "failed":
+        parts.append(_notice(lang, model["text"]))
+    elif state == "link":
+        parts.append(_paragraph(lang, N_("Started.")))
+        parts.append(_action(lang, model, ""))
+    elif state == "running" and slow:
+        parts.append(_paragraph(lang, N_("Started, but no Remote Control link yet")))
+        if model["remote_control"] in NO_LINK:
+            parts.append(f'<p class="notice">{_t(lang, NO_LINK[model["remote_control"]])}</p>')
+    elif state == "starting" and slow:
+        text = N_(
+            "Still starting. Claude Code may be waiting for an answer in its terminal: open the session in a "
+            "Collins window to see. Your prompt is kept as a draft if it can't be typed."
+        )
+        parts.append(_paragraph(lang, text))
+    else:
+        looks = True
+        text = N_("Started. Waiting for Remote Control…") if state == "running" else N_("Starting…")
+        parts.append(_paragraph(lang, text))
+    if model["kept"]:
+        text = N_("Your prompt is kept as a draft, in the sidebar of every Collins window.")
+        parts.append(_paragraph(lang, text))
+    if model["session"] and not looks:
+        href = f"/s/{quote(model['session'], safe='')}"
+        parts.append(f'<p><a href="{href}">{_t(lang, N_("Show the session"))}</a></p>')
+    group = model["group"]
+    back = _back(group_path(group["kind"], group["name"]), _group_name(lang, group))
+    head = f'<meta http-equiv="refresh" content="{REFRESH_S}">\n' if looks else ""
+    return _page_named(lang, _t(lang, N_("New session")), "\n".join(parts), back, head)
+
+
+def render_unsent(model: dict, lang: str) -> str:
+    """A `prompt` for a project that is not on the list any more."""
+    text = N_("This project is not on the list any more, so nothing was started. Your prompt:")
+    body = f"{_paragraph(lang, text)}\n<blockquote>{_h(model['prompt'])}</blockquote>"
+    return _page_named(lang, _t(lang, N_("Not started")), body, _back("/", _t(lang, N_("Projects"))))
+
+
+def render_add_project(model: dict, lang: str) -> str:
+    """The form that puts a folder in the list. *model*: `csrf`, the `path` and
+    `trust` as they were sent, and the `notice` that says what is wrong."""
+    where = N_("Its whole path on the machine Collins runs on: ~/dev/thing, say.")
+    parts = [
+        _notice(lang, model["notice"]) if model["notice"] else "",
+        '<form method="post" action="/projects/new">',
+        _hidden("csrf", model["csrf"]),
+        f'<label for="path">{_t(lang, N_("Folder"))}</label>',
+        f'<input type="text" id="path" name="path" value="{_h(model["path"])}" autocapitalize="none" '
+        'autocorrect="off" spellcheck="false" required>',
+        f'<p class="dim">{_t(lang, where)}</p>',
+        _box(lang, "trust", model["trust"]),
+        f'<p class="dim">{_t(lang, N_("Claude Code runs only in folders you trust."))}</p>',
+        f'<button class="row">{_t(lang, N_("Add project"))}</button>',
+        "</form>",
+    ]
+    back = _back("/", _t(lang, N_("Projects")))
+    return _page_named(lang, _t(lang, N_("Add project")), "\n".join(part for part in parts if part), back)
 
 
 # -- for what went wrong ---------------------------------------------------------------

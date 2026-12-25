@@ -58,12 +58,19 @@ import os
 import threading
 import time
 import urllib.request
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import N_
+
 log = logging.getLogger(__name__)
 
-CREDENTIALS_PATH = Path.home() / ".claude" / ".credentials.json"
+# The variable is `usage.credentials_path`'s too: a check's service, which asks
+# for the models of a page it serves, must not find the person's own login.
+CREDENTIALS_PATH = Path(
+    os.environ.get("COLLINS_CLAUDE_CREDENTIALS") or Path.home() / ".claude" / ".credentials.json"
+)
 _MODELS_URL = "https://api.anthropic.com/v1/models"
 _TIMEOUT_S = 10
 _CACHE_TTL_S = 86_400  # a day: the catalog changes a few times a year
@@ -107,6 +114,14 @@ _DISPLAY_ORDER = ("mythos", "fable", "opus", "sonnet", "haiku")
 # The Models API reports which of these each model supports (see
 # `ClaudeModel.efforts`); the CLI is the one that names them.
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+# What a picker calls each, as a msgid.
+EFFORT_LABELS = {
+    "low": N_("Low"),
+    "medium": N_("Medium"),
+    "high": N_("High"),
+    "xhigh": N_("Extra high"),
+    "max": N_("Max"),
+}
 
 
 @dataclass(frozen=True)
@@ -520,6 +535,13 @@ def cached_models() -> list[ClaudeModel] | None:
         return sort_models(_cached) if _cached is not None else None
 
 
+def refresh_is_due() -> bool:
+    """Whether `available_models` would ask the API now: nothing is cached or
+    what is has gone stale, and no query has just failed. Never the network."""
+    _load_disk_once()
+    return _serve_cache() is None
+
+
 def cache_fetched_at() -> float:
     """When the cached list was fetched (unix time), or 0.0 with no cache at
     all. What Preferences dates its "12 models, updated 3h ago" line from."""
@@ -657,6 +679,24 @@ def short_name(model_id: str) -> str:
         return (model_id or "").strip()
     version = [p for p in parts if p.isdigit() and len(p) != _DATE_LEN]
     return " ".join(filter(None, (tier.capitalize(), ".".join(version))))
+
+
+def model_label(model_id: str, catalog: Iterable[ClaudeModel]) -> str:
+    """What a launch picker calls a model, a pick or the CLI's default as its
+    settings write it: the display name of the *catalog* row the id resolves to
+    (`catalog_id`, so an ``opus`` alias reads as the Opus it stands for), else
+    the short name read off the id."""
+    models = list(catalog)
+    listed = catalog_id(model_id, models)
+    for model in models:
+        if model.id == listed:
+            return model.display_name
+    return short_name(model_id) or model_id
+
+
+def family_name(model_id: str) -> str:
+    """What the family `grouped_models` puts a model in is called: "Opus"."""
+    return _model_group(model_id).capitalize()
 
 
 def _tier(model_id: str) -> int:

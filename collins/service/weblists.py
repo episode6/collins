@@ -45,6 +45,11 @@ def groups(feed) -> list[tuple[tuple, list]]:
     return [(key, rows.get(key, [])) for key in keys]
 
 
+def listed(feed, key: tuple) -> bool:
+    """Whether the group *key* is on the list."""
+    return key in dict(groups(feed))
+
+
 def home(feed) -> list[dict]:
     """The groups as `webpages.render_home` takes them."""
     listed, running = [], feed.running() if feed is not None else set()

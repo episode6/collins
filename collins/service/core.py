@@ -473,6 +473,7 @@ class ServiceCore:
                 state.get_setting,
                 notify=self._web_notify,
                 feed=lambda: self.feed,
+                core=self,
                 debug=self.debug,
             )
         self._started = time.time()

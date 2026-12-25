@@ -16,8 +16,12 @@ a phone does. On loopback, with this check's address on the list by itself:
 - `collins-service --web-pair` prints the same whether or not a terminal reads
   it, and no code, token or cookie is in what the service logged;
 - the projects, one project and one session of a staged store, by the paired
-  phone: whatever is in a name or a title is text, the address on the list is the
-  one that answers, and the two buttons that do nothing yet say so;
+  phone: whatever is in a name or a title is text, and the address on the list is
+  the one that answers;
+- what a phone starts, with a stub CLI in a pty of the service's: a project put
+  in the list and trusted, a session of it whose prompt is typed once and whose
+  page comes to its link, the same form sent twice, a chat in a folder of its own,
+  and a session that ended resumed, each launch the phone's own;
 - one response for each connection;
 - the source gate: the same address inside a range only is closed before the
   handshake; so is another address this machine has, with its range listed, and
@@ -62,6 +66,7 @@ os.environ["COLLINS_DEBUG_API"] = "1"
 os.environ["COLLINS_APP_ID"] = f"com.episode6.Collins.E2E.{RUN}"
 os.environ["COLLINS_PROJECTS_DIR"] = f"{E2E}/projects"
 os.environ["COLLINS_CLAUDE_CONFIG"] = f"{E2E}/claude.json"
+os.environ["COLLINS_CLAUDE_CREDENTIALS"] = f"{E2E}/credentials.json"  # there is none
 os.environ["COLLINS_CHATS_DIR"] = f"{E2E}/chats"
 os.environ["COLLINS_WEB_DIR"] = f"{E2E}/web"
 os.environ["COLLINS_WEB_IDLE_S"] = str(IDLE_S)
@@ -104,8 +109,44 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
 os.makedirs(f"{E2E}/.claude")
 with open(f"{E2E}/.claude/settings.json", "w", encoding="utf-8") as fh:
     fh.write('{"remoteControlAtStartup": false}')
+# The stub CLI: an input box, the prompt pasted into it kept, and its transcript,
+# which says that it is under Remote Control. On a resume it says that again.
+BRIDGE = "0123456789abcdef"
+SENT = f"{E2E}/sent"
 with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
-    fh.write("#!/bin/sh\nexit 0\n")
+    fh.write(f"""#!/usr/bin/env python3
+import glob, json, os, re, sys, time, tty
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+if "agents" in sys.argv:
+    print("[]")
+if not os.isatty(0) or "--help" in sys.argv or "agents" in sys.argv:
+    sys.exit(0)
+tty.setraw(0)
+sys.stdout.write("\\r\\x1b[K\\u276f\\u00a0")
+sys.stdout.flush()
+if "--resume" in sys.argv:
+    [path] = glob.glob("{E2E}/projects/*/" + sys.argv[sys.argv.index("--resume") + 1] + ".jsonl")
+else:
+    typed = b""
+    while b"\\x1b[201~" not in typed:
+        typed += os.read(0, 1)
+    prompt = re.search(rb"\\x1b\\[200~(.*)\\x1b\\[201~", typed, re.S)[1].decode()
+    with open("{SENT}", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({{"prompt": prompt, "cwd": os.getcwd(), "argv": sys.argv[1:]}}) + "\\n")
+    folder = "{E2E}/projects/" + re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
+    os.makedirs(folder, exist_ok=True)
+    sid = sys.argv[sys.argv.index("--session-id") + 1]
+    path = folder + "/" + sid + ".jsonl"
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({{
+            "type": "user", "cwd": os.getcwd(), "sessionId": sid, "timestamp": "2026-12-01T10:00:00.000Z",
+            "message": {{"role": "user", "content": prompt}},
+        }}) + "\\n")
+with open(path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"type": "bridge-session", "bridgeSessionId": "cse_{BRIDGE}"}}) + "\\n")
+time.sleep(600)
+""")
 os.chmod(f"{E2E}/bin/claude", 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 
@@ -116,7 +157,7 @@ import web_client  # noqa: E402
 from web_client import read_to_end  # noqa: E402
 
 from collins import webauth, webcert  # noqa: E402
-from collins.service import web  # noqa: E402
+from collins.service import ptyserver, web  # noqa: E402
 
 LOOPBACK = "127.0.0.1"
 CERT = f"{E2E}/web/{webcert.CERT_FILE}"
@@ -177,6 +218,14 @@ class Service:
             if wanted(status) or time.monotonic() > deadline:
                 return status
             time.sleep(0.05)
+
+    def ended(self) -> bool:
+        """End every session there is; whether there was none."""
+        asked = {"t": "debug.sandbox", "target": "core", "name": "agent_pty_sessions", "args": [True]}
+        ptys = list(self.link.call(asked)["value"])
+        for pty in ptys:
+            self.link.call({"t": "close", "pty": int(pty), "mode": "kill"})
+        return not ptys
 
     def descriptors(self) -> int:
         return len(os.listdir(f"/proc/{self.pid}/fd"))
@@ -363,7 +412,7 @@ def check_lists(service: Service, phone: web_client.Phone) -> None:
     status, page = get(nasty, page="/")
     ids = re.findall(r'<a class="open" href="/s/([^"]+)">', page)
     check("a project's sessions, newest first", status == 200 and ids == [PLAIN, SECOND], (status, ids))
-    check("a title is text", "Look &lt;script&gt;alert(1)" in page and "<script" not in page, page)
+    check("a title is text", "Look &lt;script&gt;alert(1)" in page and "<script>" not in page, page)
     status, page = get(f"/s/{PLAIN}", page=nasty)
     quoted = f"<blockquote>{escape(FIRST)}</blockquote>"
     check("a session, its prompt text too", status == 200 and quoted in page, status)
@@ -375,16 +424,109 @@ def check_lists(service: Service, phone: web_client.Phone) -> None:
         check(f"{path[:12]} is not found", get(path)[0] == 404)
     field = re.search(r'name="csrf" value="([0-9a-f]{32})"', home)[1]
     SECRETS.append(field)
-    for path, page in ((f"{nasty}/new", nasty), (f"/s/{PLAIN}/resume", f"/s/{PLAIN}")):
-        status, _headers, body = phone.post(path, {"csrf": field}, page=page)
-        what = path.rpartition("/")[2]
-        check(f"the button for {what} says it is coming", status == 501 and b"next version" in body, status)
-        status, _headers, body = phone.post(path, {"csrf": field}, browser=False)
-        check("and is refused from no page of ours", (status, body) == (403, b""), status)
+    forms = (("/p/beta/new", "/p/beta"), ("/chats/new", "/chats"), ("/projects/new", "/projects/new"))
+    for path, page in (*forms, (f"/s/{PLAIN}/resume", f"/s/{PLAIN}")):
+        time.sleep(0.06)
+        status, _headers, body = phone.post(path, {"csrf": field, "prompt": "x"}, browser=False)
+        check(f"{path[:14]} is refused from no page of ours", (status, body) == (403, b""), status)
         status, _headers, _body = phone.post(path, {"csrf": "0" * 32}, page=page)
         check("and without the device's field", status == 403, status)
     phone.post("/logout", {"csrf": field}, page="/")
     check("unpaired again", phone.cookies == {} and service.status()["devices"] == [])
+    time.sleep(1)  # the rate
+
+
+def check_starts(service: Service, phone: web_client.Phone) -> None:
+    """What the paired phone starts, each over the page it is on."""
+    code = service.link.call({"t": "web.pair"})["code"]
+    SECRETS.append(code)
+    phone.post("/pair", {"code": code, "name": "Starter"}, page=f"/pair?code={code}")
+    SECRETS.extend(value.partition(".")[2] for value in phone.cookies.values())
+
+    def get(path):
+        time.sleep(0.06)
+        status, _headers, body = phone.get(path)
+        return status, body.decode()
+
+    def send(page, action="", **fields):
+        """The form at *page*, as a browser sends it with *fields* filled in."""
+        _status, html = get(page)
+        form = html[html.index(f'action="{action or page}"'):]
+        form = form[: form.index("</form>")]
+        hidden = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', form))
+        time.sleep(0.06)
+        return post(action or page, {**hidden, **fields}, page)
+
+    def post(path, fields, page):
+        status, headers, body = phone.post(path, fields, page=page)
+        return status, headers.get("Location") or "", body.decode(), fields
+
+    def sent() -> list[dict]:
+        if not os.path.exists(SENT):
+            return []
+        with open(SENT, encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh]
+
+    def until(ready, timeout: float = 20.0):
+        deadline = time.monotonic() + timeout
+        while not (found := ready()) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        return found
+
+    link = f"https://claude.ai/code/session_{BRIDGE}"
+    work = f"{E2E}/work shop"
+    os.mkdir(work)
+    status, _where, page, _form = send("/projects/new", path=f"{E2E}/nowhere")
+    check("a folder that is not there is no project", status == 422 and "nowhere" in page, status)
+    status, where, _page, _form = send("/projects/new", path=work)
+    here = "/p/work%20shop"
+    check("a project is added", (status, where) == (303, here) and get(here)[0] == 200, (status, where))
+    SECRETS.append("Just asking")  # nor are the words of a prompt
+    prompt = "Build <b>it</b>\r\nand $(date) \u201cmore\u201d"
+    status, _where, page, _form = send(here, f"{here}/new", prompt=prompt)
+    check("nothing starts in a folder nobody trusts", status == 422 and "Trust this folder" in page, status)
+    check("and the prompt is still in the form", "Build &lt;b&gt;it&lt;/b&gt;" in page and sent() == [])
+    wanted = {"model": "opus", "effort": "high", "trust": "1"}
+    status, launch, _page, form = send(here, f"{here}/new", prompt=prompt, **wanted)
+    started = status == 303 and re.fullmatch(r"/launch/[0-9a-f]{16}", launch)
+    check("trusted, it starts", started, (status, launch))
+    status, page = get(launch)
+    check("with a page that looks again", status == 200 and 'http-equiv="refresh"' in page, page)
+    again = post(f"{here}/new", form, here)
+    check("a second tap is the same one", again[:2] == (303, launch), again[:2])
+    page = until(lambda: link in (page := get(launch)[1]) and page)
+    check("which comes to its link, and no longer looks", page and "http-equiv" not in page, get(launch)[1])
+    [one] = sent() or [{}]
+    typed = prompt.replace("\r\n", "\n")
+    check("its prompt typed once, as it was written", one.get("prompt") == typed, sent())
+    argv = one.get("argv", [])
+    check("where and as it was asked", one.get("cwd") == work and "opus" in argv and "high" in argv, one)
+    drafts = service.link.call({"t": "state.get", "key": "new_chat_drafts"})["value"]
+    check("no draft is left of it", not drafts, drafts)
+    ids = until(lambda: re.findall(r'href="/s/([^"]+)"', get(here)[1]))
+    check("the project lists it", len(ids or []) == 1 and link in get(f"/s/{ids[0]}")[1], ids)
+    cookies, phone.cookies = phone.cookies, {}
+    check("nobody else's page", get(launch)[0] == 303)
+    phone.cookies = cookies
+
+    status, launch, _page, _form = send("/chats", "/chats/new", prompt="Just asking")
+    check("a chat starts", status == 303 and until(lambda: link in get(launch)[1]), (status, get(launch)[1]))
+    folders = [f"{E2E}/chats/{name}" for name in os.listdir(f"{E2E}/chats")]
+    check("in a folder made for it", folders == [sent()[-1]["cwd"]], (folders, sent()[-1]))
+    listed = until(lambda: re.findall(r'href="/s/([^"]+)"', get("/chats")[1]))
+    check("and is one of the chats", len(listed or []) == 1 and "/chats" in get(f"/s/{listed[0]}")[1], listed)
+
+    status, where, _page, _form = post(f"/s/{ids[0]}/resume", {"csrf": form["csrf"]}, f"/s/{ids[0]}")
+    check("a running session is not resumed", (status, where) == (303, f"/s/{ids[0]}"), (status, where))
+
+    check("they end", until(service.ended))
+    until(lambda: "/resume" in get(f"/s/{ids[0]}")[1])
+    status, launch, _page, _form = send(f"/s/{ids[0]}", f"/s/{ids[0]}/resume")
+    check("one that ended is resumed", status == 303 and launch.startswith("/launch/"), (status, launch))
+    check("and has its link", until(lambda: link in get(launch)[1]), get(launch)[1])
+    check("with nothing typed into it", len(sent()) == 2)
+    until(service.ended)
+    phone.post("/logout", {"csrf": form["csrf"]}, page="/")
     time.sleep(1)  # the rate
 
 
@@ -637,10 +779,16 @@ def main() -> int:
     status = service.status()
     check("off, until somebody switches it on", not status["enabled"] and not status["listening"], status)
     check("with nothing made for it", not os.path.exists(f"{E2E}/web"))
-    # Once on and off, so that what a first listener makes for good is made.
+    # Once on and off, so that what a first listener makes for good is made, and
+    # what a first session does: the keeper is asked about it on a connection
+    # that then stays (`PtyServer._on_kept_poll`), once it has lived a moment.
     port = serve(service)
     Phone(port).get("/cert")
     service.set(web_enabled=False)
+    service.link.call({"t": "spawn", "kind": "agent", "cwd": E2E, "cols": 120, "rows": 40})
+    time.sleep(2 * ptyserver.KEPT_POLL_MS / 1000)
+    while not service.ended():
+        time.sleep(0.2)
     time.sleep(0.5)
     descriptors = service.descriptors()
 
@@ -648,6 +796,7 @@ def main() -> int:
     check_pages(service, phone)
     check_pairing(service, phone)
     check_lists(service, phone)
+    check_starts(service, phone)
     check_command(service)
     check_lock(service, phone)
     check_plain_http(phone)

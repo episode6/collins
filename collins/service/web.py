@@ -80,7 +80,7 @@ from gi.repository import Gio, GLib, Soup  # noqa: E402
 from .. import qrrender, remotelink, webauth, webcert, webpages  # noqa: E402
 from ..i18n import N_  # noqa: E402
 from ..models import CHATS_GROUP, FAV_GROUP  # noqa: E402
-from . import weblists  # noqa: E402
+from . import weblaunch, weblists  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -240,12 +240,13 @@ class WebFront:
         clock: Callable[[], float] = time.monotonic,
         notify: Callable[[str, dict[str, str]], object] = lambda _msgid, _args: None,
         feed: Callable[[], Any] = lambda: None,
+        core: Any = None,
         debug: bool = False,
     ) -> None:
         """*own* says whether the machine holds an address, at accept and again
         for each request; *run* is the worker; *notify* tells the person, with a
         msgid and its args; *feed* is the store's `StoreFeed`, once there is
-        one."""
+        one; *core* is the `ServiceCore`, which starts the sessions."""
         self.webdir = Path(webdir)
         self._get_setting = get_setting
         self._own = own
@@ -276,6 +277,7 @@ class WebFront:
         self.codes = webauth.PairingCodes(on_locked=self._on_locked)
         self._feed = feed
         self.links = remotelink.LinkCache()
+        self.launcher = weblaunch.Launcher(core, clock)
         self._remote_control: tuple[float, str] | None = None  # when it was read, and what it was
         # By path, then method. A path that is not public is a paired device's
         # to ask for. The `*` is a name (`_find`).
@@ -290,10 +292,14 @@ class WebFront:
             "/": {"GET": self._home},
             "/favorites": {"GET": lambda msg, asked: self._group(msg, asked, FAV_GROUP)},
             "/chats": {"GET": lambda msg, asked: self._group(msg, asked, CHATS_GROUP)},
+            "/chats/new": {"POST": lambda msg, asked: self._new_session(msg, asked, CHATS_GROUP)},
             "/p/*": {"GET": lambda msg, asked: self._group(msg, asked, ("proj", asked.name))},
-            "/p/*/new": {"POST": self._new_session},
+            "/p/*/new": {"POST": lambda msg, asked: self._new_session(msg, asked, ("proj", asked.name))},
             "/s/*": {"GET": self._session},
             "/s/*/resume": {"POST": self._resume},
+            "/launch/*": {"GET": self._launch},
+            "/projects/new": {"GET": self._project_page, "POST": self._add_project},
+            "/static/newsession.js": {"GET": self._script},
             "/logout": {"POST": self._logout},
         }
         self._retry_source = 0
@@ -698,7 +704,7 @@ class WebFront:
         """A paired device's route for *path*, as it was sent, and the name in
         it: one whole segment, whatever is in it. None for no route."""
         parts, name = path.split("/"), ""
-        if len(parts) > 2 and parts[1] in ("p", "s"):
+        if len(parts) > 2 and parts[1] in ("p", "s", "launch"):
             try:
                 # A project's name can be half a surrogate pair (`group_path`).
                 parts[2], name = "*", unquote(parts[2], errors="surrogatepass")
@@ -735,8 +741,10 @@ class WebFront:
             self._refuse(msg, 400)
 
     @staticmethod
-    def _form(msg: Soup.ServerMessage) -> dict[str, str]:
-        """The fields of a posted form; `_BadForm` for anything else."""
+    def _form(msg: Soup.ServerMessage, prose: str = "") -> dict[str, str]:
+        """The fields of a posted form; `_BadForm` for anything else. The field
+        *prose* may be as long as the body: whoever reads it says so on the page
+        if it is too long, where a bare error would lose what was written."""
         content_type, _params = msg.get_request_headers().get_content_type()
         if (content_type or "").lower() != FORM:
             raise _BadForm
@@ -745,7 +753,7 @@ class WebFront:
             fields = parse_qsl(body.decode("utf-8"), keep_blank_values=True, max_num_fields=FIELDS_MAX)
         except ValueError:  # UnicodeDecodeError is one
             raise _BadForm from None
-        if any(len(text) > FIELD_MAX for field in fields for text in field):
+        if any(len(text) > FIELD_MAX for name, value in fields if name != prose for text in (name, value)):
             raise _BadForm
         return dict(fields)
 
@@ -804,11 +812,11 @@ class WebFront:
         self._tell(PAIRED_MSGID, source=source, name=self._device_file.read()[device]["name"])
         self._see_other(msg, "/", webauth.cookie_header(device, token, self.settings.port))
 
-    def _own_form(self, msg: Soup.ServerMessage, asked: _Asked) -> dict[str, str] | None:
+    def _own_form(self, msg: Soup.ServerMessage, asked: _Asked, prose: str = "") -> dict[str, str] | None:
         """The fields of a form that was served to the device that sends it;
         None for any other, which is refused here. Every POST of a paired
         device goes through this."""
-        fields = self._form(msg)
+        fields = self._form(msg, prose)
         if webauth.csrf_matches(asked.token, fields.get("csrf")):
             return fields
         self._respond(msg, 403, HTML, webpages.render_error({"status": 403}, self._language(msg)))
@@ -851,9 +859,14 @@ class WebFront:
         model = {"groups": weblists.home(self._feed()), "remote_control": self._remote_control_now()}
         self._show(msg, asked, webpages.render_home, model)
 
-    def _group(self, msg: Soup.ServerMessage, asked: _Asked, key: tuple) -> None:
+    def _group(
+        self, msg: Soup.ServerMessage, asked: _Asked, key: tuple, form: dict | None = None, status: int = 200
+    ) -> None:
+        """A group's page; *form* is its form come back, with what is wrong."""
         model = weblists.group(self._feed(), key, asked.query.get("page") or "", self.links)
-        self._show(msg, asked, webpages.render_group, model)
+        if model is not None:
+            model["form"] = form or self.launcher.form(key)
+        self._show(msg, asked, webpages.render_group, model, status)
 
     def _session_of(self, asked: _Asked) -> dict | None:
         if not SESSION_ID.fullmatch(asked.name):
@@ -863,20 +876,53 @@ class WebFront:
     def _session(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
         self._show(msg, asked, webpages.render_session, self._session_of(asked))
 
-    def _new_session(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
-        if self._own_form(msg, asked) is not None:
-            key = "proj", asked.name
-            listed = key in dict(weblists.groups(self._feed()))
-            self._coming(msg, asked, webpages.group_path(*key) if listed else "")
+    # -- what a phone starts (§3.8, §3.9)
+
+    def _new_session(self, msg: Soup.ServerMessage, asked: _Asked, key: tuple) -> None:
+        fields = self._own_form(msg, asked, prose="prompt")
+        if fields is None:
+            return
+        if not weblists.listed(self._feed(), key):
+            # Archived since its page was loaded, say. The prompt is on no
+            # other page.
+            prompt = fields.get("prompt", "").strip()
+            self._show(msg, asked, webpages.render_unsent, {"prompt": prompt} if prompt else None, 404)
+            return
+        launch, form = self.launcher.start(key, asked.device, fields)
+        if launch:
+            self._see_other(msg, f"/launch/{launch}")
+        else:
+            self._group(msg, asked, key, form, 422)
 
     def _resume(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
-        if self._own_form(msg, asked) is not None:
-            self._coming(msg, asked, f"/s/{asked.name}" if self._session_of(asked) is not None else "")
+        if self._own_form(msg, asked) is None:
+            return
+        found = self._session_of(asked)
+        if found is None:
+            self._refuse(msg, 404)
+            return
+        launch = self.launcher.resume(asked.name, asked.device) if found["session"]["resumable"] else ""
+        self._see_other(msg, f"/launch/{launch}" if launch else f"/s/{asked.name}")
 
-    def _coming(self, msg: Soup.ServerMessage, asked: _Asked, back: str) -> None:
-        """PR-W4 makes these two buttons do something. *back* is the page the
-        button is on, "" for one there is not."""
-        self._show(msg, asked, webpages.render_coming, {"back": back} if back else None, 501)
+    def _launch(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        model = self.launcher.page(asked.name, asked.device, self.links)
+        if model is not None:
+            model["remote_control"] = self._remote_control_now()
+        self._show(msg, asked, webpages.render_launch, model)
+
+    def _project_page(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        self._show(msg, asked, webpages.render_add_project, {"path": "", "trust": False, "notice": None})
+
+    def _add_project(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        fields = self._own_form(msg, asked)
+        if fields is None:
+            return
+        name, wrong = self.launcher.add_project(fields)
+        if wrong is None:
+            self._see_other(msg, webpages.group_path("proj", name))
+            return
+        model = {"path": fields.get("path", ""), "trust": "trust" in fields, "notice": wrong}
+        self._show(msg, asked, webpages.render_add_project, model, 422)
 
     # -- the certificate's pages, and the style sheet
 
@@ -894,6 +940,9 @@ class WebFront:
 
     def _css(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         self._respond(msg, 200, "text/css; charset=utf-8", webpages.CSS)
+
+    def _script(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
+        self._respond(msg, 200, "text/javascript; charset=utf-8", webpages.NEW_SESSION_JS)
 
     # -- a response
 

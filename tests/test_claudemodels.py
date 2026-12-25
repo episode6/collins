@@ -1087,3 +1087,16 @@ def test_cli_default_effort_ranks_files_before_entries(monkeypatch, tmp_path):
         {"effortLevel": "high", "modelSettings": {"claude-opus-5": {"effortLevel": 3}, "x": 1}},
     )
     assert claudemodels.cli_default_effort(None, "claude-opus-5") == "high"
+
+
+def test_the_login_is_the_one_the_environment_names(tmp_path):
+    """Read as the module loads: in a process of its own."""
+    import subprocess
+    import sys
+
+    env = {"COLLINS_CLAUDE_CREDENTIALS": str(tmp_path / "x.json"), "PYTHONPATH": ":".join(sys.path)}
+    said = subprocess.run(
+        [sys.executable, "-c", "from collins import claudemodels as c; print(c.CREDENTIALS_PATH)"],
+        env=env, capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    assert said.stdout.strip() == str(tmp_path / "x.json")
