@@ -254,7 +254,7 @@ class Forwarder:
 
     def close(self) -> None:
         for pair in list(self.pairs):
-            self._drop(pair)
+            self._drop(pair, reset=True)  # nothing that is still open is whole
         self._lose_control(flush=False)
         self._selector.close()
 

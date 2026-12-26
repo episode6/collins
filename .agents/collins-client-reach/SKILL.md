@@ -267,8 +267,9 @@ the pty's shell
 - **A cut is a reset** (`Forwarder._sync`): the service's end closed whole while
   the program's own direction is still open is an offer taken back or a window
   gone, never the device's end, and what is held for the program goes with it. A
-  half-close is the device's end and is passed on as one. What stays: a program
-  that ended its own direction first reads a cut as an end.
+  half-close is the device's end and is passed on as one. What stays, and
+  the page allows: a program that ended its own direction first reads a cut as an
+  end. The forwarder's own end (`close`) resets every pair it holds.
 - **`ready` is the forwarder being there**, nothing else, and that proves the
   namespace: only its holder can register, it does so with its rule loaded, and
   the supervisor starts the CLI only after a join worked. It does not prove that

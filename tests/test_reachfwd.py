@@ -466,6 +466,19 @@ def test_dropped_after_the_service_had_said_its_end(bench):
     assert not bench.forwarder.pairs
 
 
+def test_the_forwarder_going_resets_what_is_open(bench):
+    """The supervisor is gone, and with it the forwarder: whatever a program
+    still reads is cut, its own direction ended or not."""
+    bench.control("192.168.1.0/24")
+    going_on, _ = bench.joined()
+    only_reading, end = bench.joined()
+    only_reading.shutdown(socket.SHUT_WR)
+    bench.spin()
+    assert end.recv(100) == b"" and len(bench.forwarder.pairs) == 2
+    bench.forwarder.close()
+    assert ended(going_on) == "reset" and ended(only_reading) == "reset"
+
+
 def test_the_program_resetting(bench):
     bench.control("192.168.1.0/24")
     app, end = bench.joined()
@@ -497,7 +510,18 @@ def _one_too_many(bench):
         bench.accept()
 
 
-@pytest.mark.parametrize("arrange", [_to_the_listener, _outside_the_list, _one_too_many])
+def _of_no_known_destination(bench):
+    bench.control("192.168.1.0/24")
+
+    def broken(_conn):
+        raise OSError(92, "Protocol not available")
+
+    bench.forwarder.original_dst = broken
+
+
+@pytest.mark.parametrize(
+    "arrange", [_to_the_listener, _outside_the_list, _one_too_many, _of_no_known_destination]
+)
 def test_a_connection_it_will_not_serve_is_reset_not_ended(bench, arrange):
     """The program has sent nothing, so an ordinary close would read as an
     answer that is empty and whole. The service is never asked."""
@@ -516,16 +540,6 @@ def test_the_list_taken_back_is_nothing_served(bench):
     bench.service.settimeout(0.05)
     with pytest.raises(TimeoutError):
         bench.service.accept()
-
-
-def test_a_destination_that_cannot_be_read(bench):
-    bench.control("192.168.1.0/24")
-
-    def broken(_conn):
-        raise OSError(92, "Protocol not available")
-
-    bench.forwarder.original_dst = broken
-    assert ended(bench.program()) == "reset" and not bench.forwarder.pairs
 
 
 def test_one_connection_too_many(bench):
