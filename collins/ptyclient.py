@@ -39,6 +39,12 @@ one before it is dropped, the rest are coalesced to the latest per
 steps and drags are never dropped and flush what was pending ahead of
 them.
 
+Selecting
+---------
+Any `feed()` ends a selection VTE is dragging, so output that arrives
+between the press and the release of a drag that is VTE's waits in a
+`selectionhold.SelectionHold` (GTK-free, its own tests) and is fed after it.
+
 Sizing
 ------
 The service's pty is sized by its active client (§3.3): the last one to
@@ -65,13 +71,14 @@ import logging
 import socket
 from collections.abc import Callable
 
-from gi.repository import Adw, GLib, Gtk, Vte
+from gi.repository import Adw, Gdk, GLib, Gtk, Vte
 
 from . import sizerole
 from .api import protocol
 from .i18n import _
 from .mouserate import MOTION_COALESCE_MS, MotionCoalescer, is_passive
 from .redrawguard import RedrawGuard
+from .selectionhold import SelectionHold
 from .sizerole import SizeRole
 
 log = logging.getLogger(__name__)
@@ -278,6 +285,14 @@ class ClientTerminal:
         click.connect("pressed", self._on_pressed)
         terminal.add_controller(click)
         self.click = click
+        # The drag of a selection, off the raw events: a click gesture stops
+        # hearing one as soon as the pointer has moved.
+        self.hold = SelectionHold()
+        drag = Gtk.EventControllerLegacy()
+        drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        drag.connect("event", self._on_pointer_event)
+        terminal.add_controller(drag)
+        terminal.connect("unmap", lambda *_a: self._end_hold())
         if isinstance(terminal, ClientVte):
             terminal.on_allocated = self._on_allocated
 
@@ -291,24 +306,71 @@ class ClientTerminal:
     def on_output(self, pty: int, data: bytes, flags: int) -> None:
         """An output frame for *pty* (the client's `on_output` routes
         here for this terminal's pty)."""
-        if pty != self.pty or self._exited:
+        if pty != self.pty or self._exited or self.hold.take(data, flags):
             return
+        self._end_hold()  # frames kept before this one, if it was one too many
+        self._feed(data, flags)
+
+    def _feed(self, data: bytes, flags: int) -> None:
         reset, sentinel = self.guard.on_frame(flags)
         if reset:
             # A redraw the service sent on its own (flow control, a resize
             # for another client): the screen it lands on is stale.
-            log.info("pty %s: the service sent a redraw it was not asked for; resetting the terminal", pty)
+            log.info(
+                "pty %s: the service sent a redraw it was not asked for; resetting the terminal", self.pty
+            )
             self.terminal.reset(True, True)
         self.terminal.feed(data)
         if sentinel is not None:
             # The guard stays up until VTE has answered this sentinel.
             self.terminal.feed(sentinel)
 
+    # -- a selection being dragged
+
+    def _on_pointer_event(self, controller: Gtk.EventControllerLegacy, _event) -> bool:
+        """Never claims anything. VTE hears each event after this does."""
+        event = controller.get_current_event()  # the signal's own is None in PyGObject
+        if event is None:
+            return Gdk.EVENT_PROPAGATE
+        kind = event.get_event_type()
+        if kind == Gdk.EventType.BUTTON_PRESS:
+            if event.get_button() == Gdk.BUTTON_PRIMARY and not self.guard.up:
+                self.hold.press()
+        elif self.hold.held and (
+            kind == Gdk.EventType.GRAB_BROKEN
+            or (kind == Gdk.EventType.BUTTON_RELEASE and event.get_button() == Gdk.BUTTON_PRIMARY)
+            # A release that never came here.
+            or (
+                kind == Gdk.EventType.MOTION_NOTIFY
+                and not event.get_modifier_state() & Gdk.ModifierType.BUTTON1_MASK
+            )
+        ):
+            # After VTE has had the release and finished its selection.
+            self._end_hold_soon()
+        return Gdk.EVENT_PROPAGATE
+
+    def _end_hold_soon(self) -> None:
+        """`_end_hold` once this event is over, unless another drag has begun
+        by then: its own release feeds what is kept."""
+        press = self.hold.presses
+
+        def end() -> bool:
+            if self.hold.presses == press:
+                self._end_hold()
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(end, priority=GLib.PRIORITY_DEFAULT)
+
+    def _end_hold(self) -> None:
+        for data, flags in self.hold.drain():
+            self._feed(data, flags)
+
     def on_event(self, event: dict) -> None:
         if event.get("pty") != self.pty:
             return
         kind = event.get("t")
         if kind == "pty-exited":
+            self._end_hold()
             self._exited = True
             self._cancel_motion()
             self._on_exited(event.get("status"))
@@ -368,6 +430,7 @@ class ClientTerminal:
         """Show *pty*: reset the VTE, raise the guard, ask for the redraw
         at this VTE's grid. The attach reply."""
         self.pty = pty
+        self.hold.drain()  # of the stream before: the redraw has it
         self._exited = False
         self._focus_reporting = False
         self._motion = MotionCoalescer()
@@ -403,6 +466,7 @@ class ClientTerminal:
             except Exception:
                 log.debug("detach of pty %s failed", self.pty, exc_info=True)
         self._cancel_motion()
+        self.hold.drain()
         self.pty = None
 
     def grid(self) -> tuple[int, int]:
@@ -422,6 +486,9 @@ class ClientTerminal:
             data = (text or "").encode("utf-8", "surrogateescape")
         if not data:
             return
+        if self.hold.commit(data):
+            # Not from inside VTE's own handler.
+            self._end_hold_soon()
         was_up = self.guard.up
         if not self.guard.on_commit(data):
             self.dropped_commits += 1
@@ -460,6 +527,10 @@ class ClientTerminal:
         self._motion.flush()
 
     def _on_focus_changed(self, terminal, _pspec) -> None:
+        if self.hold.held and not terminal.has_focus():
+            # A dialog or another window came over the drag: its release may
+            # never be heard here.
+            self._end_hold_soon()
         if self.pty is None or self._exited:
             return
         try:
