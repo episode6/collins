@@ -138,7 +138,20 @@ fixture clearing `prstatus._listeners` (every `SessionStore` a test builds
 registers a `PrStore` there). `make_transcript_lines(cwd, text)` builds
 realistic JSONL entries. **No test runs a command of the real CLI**: `conftest`
 refuses any `providers.run_cli` whose program is not one staged under pytest's
-own directories, a `claude stop` above all. Modules with injectable transports (`usage`,
+own directories, a `claude stop` above all. Nor is a real one started by any other
+road: `conftest._start_no_real_cli` is an audit hook, there from the import to
+the end of the process, that refuses a `claude` or a `gh` no test staged to `Popen`,
+`posix_spawn` and every `exec`, a forked pty child's included. It is no fixture
+because a `SessionStore` over sessions with no name asks for their titles on a
+thread that outlives its test: with the test's PATH put back, that thread found
+the dev box's own and ran it on the user's login. So a test that starts a store
+sets `title_model` to `"none"`. The hook sees nothing that a **shell** starts: a
+test that types a command has a staged CLI first on the shell's PATH, and a
+service of its own a scratch `HOME` (`LiveService` gives one), since a login
+shell reads the profile there and Ubuntu's puts `~/.local/bin` first. To look for
+a leak, run the suite under `env -i` with a `claude` that logs its argv first on
+PATH and in the `.profile` and `.bashrc` of a scratch `HOME`: it must log
+nothing. Modules with injectable transports (`usage`,
 `remotearchive`, `remoteimages`, `updatecheck`, `claudemodels`) are tested
 against fakes or a local HTTP server, never the network.
 
@@ -240,6 +253,18 @@ cannot import) and fails if the client does again what the service now does:
 the agent-list poller, a transcript read for a /bg handoff, a chat folder,
 the archive sweep.
 
+**A passed test's `tmp_path` is removed as it ends**
+(`tmp_path_retention_policy = "failed"` in `pyproject.toml`): the suite writes
+some 50,000 files, and three runs of them used up /tmp's inodes. A failed test's
+folder stays, under `--basetemp` too. So a test never reads another's folder, and
+ends every process that it started there: a child of its child as well
+(`_end_tree` in `tests/test_proctree.py`). What `tmp_path_factory.mktemp` makes is
+the session's and stays with a run at a `--basetemp`; keep it small.
+
+**A process is not its command line the moment it is there.** Its `environ` reads
+empty for a few ms after the exec: `tests/procenv.py`'s `environ_of(pid,
+program)` waits for both.
+
 **A test that binds a socket where the product would takes `short_runtime`**
 (conftest), an `XDG_RUNTIME_DIR` of its own with a short path, removed after it.
 One under `tmp_path` is short enough only when pytest's base directory is: past
@@ -253,9 +278,11 @@ now (`_nothing_left_in_the_stand_in`, for every test).
 Real ptys are fine in the unit suite: `tests/test_ptyserver.py` spawns
 `cat` and `sh -c` children on ptys the server owns and iterates the
 default GLib main context by hand (its `pump`), no display, no GTK. Put the
-pty in raw mode from the master side (`tty.setraw(master)`) rather than
-with `stty` in the child: the child's `stty` races the first write, and the
-line discipline's `^[` echo of an escape then lands in the output.
+pty in raw mode from the master side (`tty.setraw(master, termios.TCSANOW)`)
+rather than with `stty` in the child: the child's `stty` races the first write,
+and the line discipline's `^[` echo of an escape then lands in the output.
+`setraw`'s default, `TCSAFLUSH`, waits for the tty's write lock, which a child
+that has filled the pty holds until it is read: the thread that reads hangs.
 Three more that made tests fail under load (2026-12-01): never count the
 tty's **echo** as output (the kernel drops it whenever the master is
 written faster than it is read, so a 65 KiB line came back as 24 to 70
@@ -465,6 +492,17 @@ must follow the next. The `upgrade` run takes it for real: `stop_service` and
 `scripts/stub_server.py` is a whole Level 0 server, for looking at the window by
 hand; it prints what it refuses.
 
+**No check uses the login of whoever runs it.** Importing `e2e_service` points
+`COLLINS_USAGE_FIXTURE` at `scripts/e2e_usage.json` and
+`COLLINS_CLAUDE_CREDENTIALS` at no file (`leave_the_login_alone`), in the
+environment the check and its service share: 68 checks named neither and asked
+Anthropic for the usage of the dev box's own account. A check about a login names
+its own credentials before that import and is then given no fixture
+(`check_welcome.py`). The one check that builds an `App()` without the harness
+(`check_remote_connecting.py`) names neither: no service ever starts under it, and
+only a service asks Anthropic anything. `tests/test_run_e2e.py` holds all of them
+to it.
+
 **The harness owns the service, never the window.** `start_service` replaces
 `connection.spawn_service` in the check's process with a refusal. Without it
 the window's connection manager, which looks again a second after its link
@@ -539,6 +577,18 @@ different cores, and hold the race open in the check for the proof.
 (`on_disk()` in `check_tabless_prs.py`) and assert first that it has what the
 window has not, or the case proves nothing. In the unit suite,
 `test_remote_prs.py`'s `Wire.hold` / `release()` is the same.
+
+**A stand-in leaves when the check lets it.** One that takes 3 s to go, where the
+product makes a CLI go after 3 s, is a race with the product
+(`check_archive_running.py`). It waits for a file the check writes, and the
+product's own budget is widened meanwhile (`debug_patch`), except where being
+forced is the subject.
+
+**Every answer that a text is made of.** The clone dialog's note waits for the
+list, for the service's gh and for the destination, each asked apart, and a
+`Gtk.SearchEntry` says what was typed a second time after its own delay, which may
+have the widget ask again. Wait for all of them, and look again after the wait
+(`await_destination` in `check_clone_repo.py`).
 
 **The first layout is not the layout.** A `GtkSource.View` gets its height a
 beat after its first allocation, so for a moment every hunk of a diff is its

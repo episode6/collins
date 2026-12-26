@@ -1781,12 +1781,14 @@ class ReachClient:
         """The clean end: the service hears the exit status, nothing is
         signalled, and the leader is reaped behind that word. The guard is
         told first: what the service was told is over is left alone by it
-        too, whatever the command left running."""
+        too, whatever the command left running. So is the log: whoever has
+        heard that a command is over finds how it ended there."""
         command = stream.command
         with self._commands_lock:
             if command.hung_up_at is not None:
                 return  # ended from outside this instant: that end stands
             command.finished = True
+            command.row["code"] = stream.exit_code
             self._unlist_locked(command)
         self._drop(stream)
         self._send_close(stream.id, "exit", stream.exit_code)

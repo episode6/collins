@@ -168,8 +168,8 @@ downloads of each version, see the
   the client) or its machine (a command run there), over streams on a
   WebSocket of their own; [Client reach](/api/sessions#client-reach) is the
   contract. The service relays such streams and its Preferences have the
-  two switches that govern them (*Client network for new sessions*, off,
-  and *Commands on clients*, on).
+  two switches that govern them (*Start new sessions ready for client network*,
+  off, and *Commands on clients*, on).
 
 - **Let a session use your computer's network.** In a window connected to a
   service on another machine, the *Client access* chip in the session's footer
@@ -188,15 +188,16 @@ downloads of each version, see the
   [Client access](/guide/features#client-access) says what it carries and what
   else it lends.
 
-- **Sessions that can use a client's network.** With *Client network for new
-  sessions* on, a session is launched in a network namespace of its own, where
-  connections to the subnets a client lends go to that client and everything
-  else goes out as before; `reach.restart` in the service API restarts a
-  running session that way, or back. The service's machine needs `pasta` (the
-  `passt` package), `nft` (`nftables`), both new recommended dependencies of
-  `collins-service`, and, as commands do, Linux 6.5;
+- **Sessions that can use a client's network.** With *Start new sessions ready
+  for client network* on, a session is launched in a network namespace of its
+  own, where connections to the subnets a client lends go to that client and
+  everything else goes out as before; `reach.restart` in the service API
+  restarts a running session that way, or back. The service's machine needs
+  `pasta` (the `passt` package), `nft` (`nftables`), both new recommended
+  dependencies of `collins-service`, and, as commands do, Linux 6.5;
   `collins-service --check` and Preferences say what is missing, and a session
-  that can't be launched so is launched as usual. `sudo` and other setuid programs do not work in one.
+  that can't be launched so is launched as usual. `sudo` and other setuid
+  programs do not work in one.
 
 - **A session's view survives its restart.** After the CLI was restarted in
   its terminal (*Restart to apply*) or quit there, the service stopped
@@ -219,9 +220,9 @@ downloads of each version, see the
   passes what it has on to the ones it starts with `start_session`; each is
   stopped by itself, and *Stop Client Access* says how many others still have
   access.
-  [Client access](/guide/features#client-access) has the details. *Client
-  network for new sessions* is unavailable, with the reason under it, on a
-  service that cannot launch such a session.
+  [Client access](/guide/features#client-access) has the details. *Start
+  new sessions ready for client network* is unavailable, with the reason under
+  it, on a service that cannot launch such a session.
 
 - **Variables for your sessions.** *Session environment* in Preferences sets
   environment variables for every session and its terminals, *Client network
@@ -301,6 +302,10 @@ downloads of each version, see the
   the session's terminal first. It now keeps that terminal for the window that
   asked for it. One that no window comes for is ended 2 seconds later; that of
   a session started by another session or from a phone still ends at once.
+
+- **A session's exit status is no longer lost.** When its process was still
+  exiting as the service asked about it, it could be reported as ended with no
+  status.
 
 - **A slow shell startup no longer ends a session no window shows.** With
   zsh, a program run by your `.zshrc` could make Collins think Claude Code

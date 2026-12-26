@@ -867,6 +867,19 @@ def test_a_command_a_signal_ended_exits_128_and_its_number(world):
     assert world.client.commands(PTY)[0]["code"] == 128 + signal.SIGTERM
 
 
+def test_the_log_says_how_a_command_ended_before_the_service_hears_of_it(world):
+    send, logged = world.client._send_close, []
+
+    def closing(*close):
+        logged.append(world.client.commands(PTY)[0]["code"])
+        return send(*close)
+
+    world.monkeypatch.setattr(world.client, "_send_close", closing)
+    world.start("sh", "-c", "exit 6")
+    assert world.closed() == ("exit", 6)
+    assert logged == [6]
+
+
 @pytest.mark.parametrize("fails", [OSError("no pidfd"), None])
 def test_a_leaders_exit_is_seen_with_a_pidfd_or_without(world, fails):
     """Without one the reactor looks every tick; with one it sleeps for as

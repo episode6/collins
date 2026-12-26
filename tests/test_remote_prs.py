@@ -469,6 +469,7 @@ def test_a_stack_merge_is_waited_for_longer_than_any_other_action(wired, monkeyp
 
     seen = []
     monkeypatch.setattr(practions, "perform", lambda key, pr: seen.append((key, pr.url)))
+    monkeypatch.setattr(practions, "comment", lambda pr, body: seen.append(("comment", pr.url)))
     pr = prstatus.PullRequest(number=1, url=URL1, repository="o/r")
     assert remoteprs.perform(practions.STACK_MERGE, pr) is None
     message, timeout = wired.requests[-1]

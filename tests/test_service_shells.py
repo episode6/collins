@@ -13,6 +13,7 @@ import time
 import inproc as loopback
 import pytest
 from gi.repository import GLib
+from procenv import environ_of
 
 import collins.panelhistory as panelhistory
 from collins import providers
@@ -97,11 +98,6 @@ def spawn_shell(client, cwd, **extra):
     return pty
 
 
-def child_environ(pid):
-    with open(f"/proc/{pid}/environ", "rb") as f:
-        return dict(item.split(b"=", 1) for item in f.read().split(b"\0") if b"=" in item)
-
-
 # -- the spawn
 
 
@@ -112,9 +108,9 @@ def test_a_panel_shell_has_vtes_variables_and_no_progress_declarations(tmp_path,
     srv, client, _ends = make(tmp_path, environment=lambda: bare)
     restore_shell.append(srv)
     pty = spawn_shell(client, tmp_path)
-    env = child_environ(srv.core.ptys.get(pty).child_pid())
-    assert env[b"TERM"] == b"xterm-256color" and env[b"COLORTERM"] == b"truecolor"
-    assert b"ConEmuANSI" not in env and b"TERM_PROGRAM" not in env
+    env = environ_of(srv.core.ptys.get(pty).child_pid(), CAT)
+    assert env["TERM"] == "xterm-256color" and env["COLORTERM"] == "truecolor"
+    assert "ConEmuANSI" not in env and "TERM_PROGRAM" not in env
     assert srv.core.ptys.get(pty).kind == "shell"
 
 
@@ -141,18 +137,18 @@ def test_the_found_ssh_agent_reaches_every_shell_but_a_sandboxed_one(tmp_path, r
     )
     restore_shell.append(srv)
     first = srv.core.ptys.get(spawn_shell(client, tmp_path))
-    assert child_environ(first.child_pid())[b"SSH_AUTH_SOCK"] == b"/run/user/1000/gcr/ssh"
+    assert environ_of(first.child_pid(), CAT)["SSH_AUTH_SOCK"] == "/run/user/1000/gcr/ssh"
     boxed = srv.core.ptys.get(spawn_shell(client, tmp_path, sandbox=True, sandbox_box="box-1"))
-    assert child_environ(boxed.child_pid())[b"SSH_AUTH_SOCK"] == b"/inherited/dead"
+    assert environ_of(boxed.child_pid(), CAT)["SSH_AUTH_SOCK"] == "/inherited/dead"
     assert asked == ["/run/user/1000/gcr/ssh"]  # the sandboxed spawn never asked
     # A new login's socket reaches the next shell; none found leaves the
     # variable out rather than handing on the dead one.
     found[0] = "/run/user/1000/keyring/ssh"
     again = srv.core.ptys.get(spawn_shell(client, tmp_path))
-    assert child_environ(again.child_pid())[b"SSH_AUTH_SOCK"] == b"/run/user/1000/keyring/ssh"
+    assert environ_of(again.child_pid(), CAT)["SSH_AUTH_SOCK"] == "/run/user/1000/keyring/ssh"
     found[0] = None
     gone = srv.core.ptys.get(spawn_shell(client, tmp_path))
-    assert b"SSH_AUTH_SOCK" not in child_environ(gone.child_pid())
+    assert "SSH_AUTH_SOCK" not in environ_of(gone.child_pid(), CAT)
 
 
 def test_a_sandboxed_agents_environment_never_gets_the_found_agent(tmp_path):

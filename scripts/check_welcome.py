@@ -119,6 +119,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
+RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR")  # before the import below makes one of its own
 import e2e_service  # noqa: E402
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
@@ -539,6 +540,11 @@ if exit_code == 0 and not SECOND:
     # The relaunch: this script again, on the same scratch tree, as a second
     # process — the state file it reads is the one Continue wrote.
     print("\n=== relaunch ===", flush=True)
-    result = subprocess.run([sys.executable, os.path.abspath(__file__), RELAUNCH, E2E])
+    # In the runtime directory this one was given, not in the one made for this
+    # one's service: two deep, a socket's path is too long.
+    env = {k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+    if RUNTIME_DIR:
+        env["XDG_RUNTIME_DIR"] = RUNTIME_DIR
+    result = subprocess.run([sys.executable, os.path.abspath(__file__), RELAUNCH, E2E], env=env)
     exit_code = result.returncode
 sys.exit(exit_code)

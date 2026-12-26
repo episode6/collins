@@ -3143,7 +3143,7 @@ class ServiceCore:
         for pty_id, record in list(self.sessions.items()):
             if not self._cli_running.get(pty_id):
                 continue
-            if self._reach_owed(record) and not self.reach.has_forwarder(pty_id):
+            if self._reach_awaited(record):
                 self._reach_tell("set_reason", pty_id, reach.REASON_STARTING)
             self._reach_expected(record)
         if not reachserver.pins_callers():
@@ -3316,14 +3316,19 @@ class ServiceCore:
         options = record.session.options if record is not None else None
         return options is not None and bool(options.reach)
 
+    def _reach_awaited(self, record: hosting.SessionRecord | None) -> bool:
+        """Whether *record*'s line had the launcher in it and its forwarder is
+        not there."""
+        if record is None or record.pty_id is None:
+            return False
+        return self._reach_owed(record) and not self.reach.has_forwarder(record.pty_id)
+
     def _reach_expected(self, record: hosting.SessionRecord | None) -> None:
         """*record*'s CLI is up: when its line had the network launcher in
         it, its forwarder should be there within `reach.READY_GRACE_S`. (The
         launcher that could not make the namespace started the session
         plainly, and has nobody else to tell.)"""
-        if record is None or record.pty_id is None:
-            return
-        if self._reach_owed(record) and not self.reach.has_forwarder(record.pty_id):
+        if self._reach_awaited(record):
             self._reach_watch.expect(record.pty_id)
 
     def _reach_first_seen(self, record: hosting.SessionRecord) -> None:
@@ -3332,7 +3337,7 @@ class ServiceCore:
         not there, it is `starting` whatever was said before (`off` of a
         forwarder that came and went already), and a wait that began before
         begins again (`_reach_expected`, right after)."""
-        if self._reach_owed(record) and not self.reach.has_forwarder(record.pty_id):
+        if self._reach_awaited(record):
             self._reach_watch.settle(record.pty_id)
             self._reach_tell("set_reason", record.pty_id, reach.REASON_STARTING)
 

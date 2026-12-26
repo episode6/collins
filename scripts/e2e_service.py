@@ -66,6 +66,29 @@ if _old_runtime:
 
 from collins.api import server as api_server  # noqa: E402
 
+# An account with nothing used and nothing to show.
+USAGE_FIXTURE = os.path.join(REPO, "scripts", "e2e_usage.json")
+NO_LOGIN = "/nonexistent/collins-e2e/credentials.json"
+
+
+def leave_the_login_alone(env) -> None:
+    """No check asks Anthropic anything with the login of whoever runs it: the
+    service reads the usage panel's answer off a fixture (which also keeps a
+    dying login from being repaired by a real `claude`) and finds no login for
+    the model list or the claude.ai archive, as in CI. A check that names a
+    fixture or a login of its own, before it imports this, is about one and
+    keeps what it named: `check_welcome.py` runs on an expired login and no
+    fixture."""
+    if not env.get("COLLINS_CLAUDE_CREDENTIALS"):
+        env["COLLINS_CLAUDE_CREDENTIALS"] = NO_LOGIN
+        if not env.get("COLLINS_USAGE_FIXTURE"):
+            env["COLLINS_USAGE_FIXTURE"] = USAGE_FIXTURE
+
+
+# Here, for every check and however it is run: by the runner, by hand, under
+# the wrapper or not.
+leave_the_login_alone(os.environ)
+
 WAIT_S = 20.0
 STOP_S = 15.0
 
@@ -258,6 +281,7 @@ def start_service(
     app_id = app_id or env.get("COLLINS_APP_ID") or os.environ["COLLINS_APP_ID"]
     env["COLLINS_APP_ID"] = app_id
     env["COLLINS_DEBUG_API"] = "1"
+    leave_the_login_alone(env)  # one a check put together by itself
     env["PYTHONPATH"] = REPO + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     if stubs is not None:
         import json

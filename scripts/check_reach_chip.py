@@ -34,8 +34,8 @@ A window on a real service, with a session of a stand-in `claude`:
   another client or by an archive, and was started again. A box
   that is ticked can be unticked wherever it could not be ticked;
 - **another client's offer** shows as "Served by" with its name;
-- **Preferences**: *Client network for new sessions* takes no choice on a
-  service without pasta, with the service's reason under it, and keeps the value
+- **Preferences**: *Start new sessions ready for client network* takes
+  no choice on a service without pasta, with the service's reason under it, and keeps the value
   it has; on one that says it can, it takes one.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
@@ -1153,7 +1153,7 @@ def steps():
     word = link.call({"t": "service.status"})["reach"]
     dialog = PreferencesDialog(win.state, lambda: None)
     first, second = dialog._reach_new_row, dialog._reach_exec_row
-    check("Client network for new sessions takes no choice", not first.get_sensitive())
+    check("Start new sessions ready for client network takes no choice", not first.get_sensitive())
     check("…for the service's own reason", first.get_subtitle() == word == "pasta is not installed", (first.get_subtitle(), word))
     check("…and shows the value it has", first.get_active() is True)
     check("Commands on clients does", second.get_sensitive() and second.get_active() is True)
@@ -1263,7 +1263,7 @@ def steps():
     # This service says it can launch a session able to route.
     first = PreferencesDialog(win.state, lambda: None)._reach_new_row
     can = first.get_sensitive() and first.get_active() is True and "pasta" not in first.get_subtitle()
-    check("Client network for new sessions takes a choice there", can, first.get_subtitle())
+    check("Start new sessions ready for client network takes a choice there", can, first.get_subtitle())
     first.set_active(False)
     yield from wait(lambda: AppState().get_setting("reach_new_sessions") is False)
     check("…and keeps it", AppState().get_setting("reach_new_sessions") is False)

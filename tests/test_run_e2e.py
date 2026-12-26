@@ -5,6 +5,7 @@ environment, and nothing it started left running once it is over."""
 
 import argparse
 import importlib.util
+import json
 import os
 import signal
 import subprocess
@@ -12,6 +13,8 @@ import sys
 import time
 
 import pytest
+
+from collins import usage
 
 _PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -274,3 +277,42 @@ def test_a_killed_check_takes_its_sessions_along_under_nohup_too(tmp_path, short
     if left:
         os.kill(int(job), signal.SIGKILL)
     assert not left, "the job outlived the check that started it"
+
+
+_LOGIN = ("COLLINS_USAGE_FIXTURE", "COLLINS_CLAUDE_CREDENTIALS")
+
+
+@pytest.mark.parametrize("own", [{}, {_LOGIN[0]: "/mine/usage.json"}, {_LOGIN[1]: "/mine/login.json"}])
+def test_no_check_asks_anthropic_with_the_users_login(short_runtime, own):
+    """What a check's service is started with, once the check has imported
+    `e2e_service`: a fixture for the usage panel and a login that isn't there,
+    but for what the check named itself. One about a login of its own is left
+    with no fixture."""
+    env = {k: v for k, v in os.environ.items() if k not in _LOGIN}
+    told = "import e2e_service, os, sys; print(*map(os.environ.get, sys.argv[1:]))"
+    said = subprocess.run(
+        [sys.executable, "-c", told, *_LOGIN],
+        env={**env, **own, "PYTHONPATH": run_e2e.SCRIPTS_DIR}, capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    fixture, login = said.stdout.split()
+    if _LOGIN[1] in own:
+        assert (fixture, login) == ("None", "/mine/login.json")
+        return
+    assert not os.path.exists(login)
+    if own:
+        assert fixture == "/mine/usage.json"
+    else:
+        with open(fixture, encoding="utf-8") as fh:
+            assert usage.parse_snapshot(json.load(fh), subscription="fixture").bars == []
+
+
+def test_every_check_with_a_window_starts_its_service_through_the_harness():
+    """`e2e_service` is where a check is kept off the user's login, and its
+    runtime directory, its processes and its end are looked after."""
+    without = []
+    for path in _all_checks():
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        if "App()" in source and "import e2e_service" not in source:
+            without.append(os.path.basename(path))
+    assert without == ["check_remote_connecting.py"], "(which has no service at all)"

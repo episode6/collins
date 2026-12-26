@@ -39,6 +39,10 @@ class LiveService:
         self.config = tmp_path / "config"
         self.env = {
             **os.environ,
+            # Its login shell reads the profile in HOME, and Ubuntu's own puts
+            # ~/.local/bin first: a dev box's `claude`, before the PATH below.
+            # The login in ~/.claude is no test's either.
+            "HOME": str(tmp_path / "home"),
             "COLLINS_APP_ID": app_id,
             "COLLINS_PROJECTS_DIR": str(tmp_path / "projects"),
             "COLLINS_CLAUDE_CONFIG": str(tmp_path / "claude.json"),
@@ -68,7 +72,7 @@ class LiveService:
             self.env["COLLINS_DEBUG_API"] = "1"
         else:
             self.env.pop("COLLINS_DEBUG_API", None)
-        for name in ("projects", "chats"):
+        for name in ("projects", "chats", "home"):
             (tmp_path / name).mkdir(exist_ok=True)
         (tmp_path / "claude.json").write_text("{}")
         (self.config / "collins").mkdir(parents=True, exist_ok=True)

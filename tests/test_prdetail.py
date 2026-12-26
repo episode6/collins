@@ -24,12 +24,14 @@ URL = "https://github.com/episode6/collins/pull/263"
 
 
 @pytest.fixture(autouse=True)
-def clean_status_cache():
+def clean_status_cache(monkeypatch):
     """fetch() absorbs into prstatus's module cache and remembers the signed-in
-    login there for the run; keep tests independent of both."""
+    login there for the run, as prstatus does that it found no gh, after which
+    nobody is asked who is signed in; keep tests independent of all three."""
     prstatus._statuses.clear()
     prstatus._inflight.clear()
     prstatus._viewer = ""
+    monkeypatch.setattr(prstatus, "_gh_missing", False)
     yield
     prstatus._statuses.clear()
     prstatus._inflight.clear()

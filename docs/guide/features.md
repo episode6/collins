@@ -1963,8 +1963,9 @@ the session is. In one that was launched plainly the box can't be ticked, and
 *Restart to enable* exits the agent and resumes the conversation in the same tab.
 While a session launched so is on its way, the box says so, in whichever window
 you look at it, and offers no restart.
-*Client network for new sessions* in [Preferences](#preferences) launches every
-new session so; it lends nothing by itself. A box that is ticked can always be
+*Start new sessions ready for client network* in [Preferences](#preferences)
+launches every new session so. That makes a session ready and lends it nothing:
+you still tick **Network** to allow it. A box that is ticked can always be
 unticked, also where it could not be ticked: in a session that was not launched
 able to use the network, or while your computer is on no network.
 
@@ -2370,7 +2371,7 @@ is hidden rather than greyed out:
 | `shells` | The terminal panel, its toggle and Ctrl+J |
 | `composer` | Typing into the composer: keys go to the agent, Send and the model and effort menus type into an empty box only, and a closed draft is kept rather than put back |
 | `internal` | *Restart service* and the CLI path row |
-| `reach` | The footer's *Client access* chip, the *Client network for new sessions* and *Commands on clients* switches, the *Client access* group |
+| `reach` | The footer's *Client access* chip, the *Start new sessions ready for client network* and *Commands on clients* switches, the *Client access* group |
 | `env` | *Environment…* on a session's row and tab, *Session environment* and *Client network environment* in Preferences |
 | `web` | The Preferences group *Web interface* |
 
@@ -2431,8 +2432,9 @@ tracking from the agent** (on: the sidebar's working indicator reads the
 CLI's own progress announcements) with a **Poll for background sessions**
 fallback (off), the service's two switches for
 [client reach](/api/sessions#client-reach) on the *Service* page —
-**Client network for new sessions** (off: whether a new session is launched
-able to use the network of a client that [lends it](#client-access); on a service
+**Start new sessions ready for client network** (off: whether a new session is
+launched ready to use the network of a client that [lends it](#client-access),
+which still takes ticking *Network* on the session; on a service
 that cannot make such a launch the switch is unavailable, with the reason
 under it) and **Commands on clients** (on: whether a client may offer its
 machine to a session for commands; off, the service asks no client to run
