@@ -11,7 +11,7 @@ stub starts the shell where it is. What the window does is held here:
 
 - **where one is opened**: the Client access chip's button and a panel strip's
   tab menu, while the session can route and this window lends it its network;
-- **what it is**: titled *Network terminal N*, with the chip's icon and one line
+- **what it is**: titled *Network N*, with the chip's icon and one line
   of note; never Ctrl+J's terminal; its layout record says `reach`; a page of it
   dragged into another tab's panel goes back, with a toast;
 - **its network's end**: the banner, "(ended)", *Open New*, which closes the old
@@ -486,7 +486,7 @@ def steps():
 
     # -- what it is --
     number = net.number
-    title = f"Network terminal {number}"
+    title = f"Network {number}"
     check("the button opens one, so titled", titles(tab) == [title] and net.network, titles(tab))
     check("...with the chip's icon", net.page_icon() == reachchip.ICON, net.page_icon())
     check("...asked for in the session's network", [s.get("reach") for s in SPAWNS] == [True], SPAWNS)
@@ -680,7 +680,7 @@ def steps():
         tab = yield from go(A)
         net = next((s for s in tab.panel_shells() if s.pty_id == pty), None)
         yield from until(lambda: net is not None and "MARK" in on_screen(net))
-        words = f"Network terminal {net.number if net is not None else 0}" + (" (ended)" if over else "")
+        words = f"Network {net.number if net is not None else 0}" + (" (ended)" if over else "")
         check(f"back, {what}: the same shell in the same page", net is not None and place(tab, net) == was
               and words in titles(tab), (titles(tab), listed(A)))
         text = on_screen(net)
@@ -730,7 +730,7 @@ def steps():
     net = tab.panel_shells()[0]
     check("it is one here too, without the keyboard",
           net.pty_id == spawned["pty"] and net.network and titles(tab) == [net.page_title()]
-          and net.page_title().startswith("Network terminal ") and focus(win) == "the agent",
+          and net.page_title().startswith("Network ") and focus(win) == "the agent",
           (titles(tab), focus(win)))
     check("...and not Ctrl+J's", tab._dock.panel_terminal is None, tab._dock.panel_terminal)
     yield from go(B)

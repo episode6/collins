@@ -1959,7 +1959,8 @@ class PanelTerminal(Gtk.Box):
         if self.sandboxed:
             return _("Sandboxed shell {number}").format(number=self._number)
         if self._network:
-            title = _("Network terminal {number} (ended)") if self._ended else _("Network terminal {number}")
+            # Short, or a tab of ordinary width fades out before the number.
+            title = _("Network {number} (ended)") if self._ended else _("Network {number}")
             return title.format(number=self._number)
         return _("Terminal {number}").format(number=self._number)
 

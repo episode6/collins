@@ -2025,7 +2025,7 @@ Network Terminal** in the chip's popover, or pick *New network terminal* in the
 menu of a panel tab. Both work while the session is able to use the network and
 this window lends it.
 
-The tab is called *Network terminal* and has the chip's icon. `Ctrl+J` never
+The tab is called *Network* with a number, and has the chip's icon. `Ctrl+J` never
 brings it up, and it can't be moved to another session's panel. Otherwise it is a
 terminal like the others: it keeps running, with what runs in it, when you
 switch to another session or quit the window, and it ends with a session that you

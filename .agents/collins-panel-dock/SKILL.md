@@ -252,7 +252,9 @@ the last shell page; the strip's tab menu offers *New sandboxed shell*
 while `set_sandboxed_shell_offer` says there is a plan.
 
 **The Network terminal is a shell too**, one in its session's client network
-(`collins-client-reach`): `PanelTerminal(network=True)`, `page_state` adds
+(`collins-client-reach`): `PanelTerminal(network=True)`, the title is
+*Network N* or *Network N (ended)* (short, or a tab of ordinary width fades out
+before the number), `page_state` adds
 `"reach": True`, `_restore_node` and `open_running_shell` pass `reach=`, the
 strip's menu offers *New network terminal* while `set_network_shell_offer` says
 so, and Ctrl+J never binds to one. What differs from the sandboxed one:
