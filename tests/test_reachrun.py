@@ -6,6 +6,7 @@ session starts it as a plain one, and how it waits for it. The tools are
 stand-ins; scripts/check_reach_launch.py makes the real namespace."""
 
 import ast
+import contextlib
 import errno
 import functools
 import json
@@ -667,6 +668,36 @@ NO_JOIN = {
     "the join is refused": ({"nsenter": REFUSED_JOIN}, None, "the namespace can't be joined"),
     "the join can't be run": ({"nsenter": VANISHES}, None, None),
 }
+
+
+def test_the_holder_is_asked_after_its_namespaces_are_open(launch_holder):
+    """The order is what tells a number that changed hands in between: asked
+    before, the process named would be the holder and the one opened another's."""
+    pid, start = launch_holder
+
+    def open_here():
+        """How many descriptors this process has of each of *pid*'s two."""
+        ours = []
+        for fd in os.listdir("/proc/self/fd"):
+            with contextlib.suppress(FileNotFoundError):  # the listing's own
+                ours.append(os.readlink(f"/proc/self/fd/{fd}"))
+        return [ours.count(os.readlink(f"/proc/{pid}/ns/{name}")) for name in ("user", "net")]
+
+    before, asked = open_here(), []
+
+    def started(which):
+        asked.append((which, open_here()))
+        return start
+
+    namespaces = reachrun.open_namespaces(pid, start, started=started)
+    try:
+        assert asked == [(pid, [count + 1 for count in before])]
+        assert [os.fstat(fd).st_ino for fd in namespaces] == [
+            os.stat(f"/proc/{pid}/ns/{name}").st_ino for name in ("user", "net")
+        ]
+    finally:
+        for fd in namespaces:
+            os.close(fd)
 
 
 @pytest.mark.parametrize("name", NO_JOIN)

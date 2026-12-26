@@ -76,7 +76,6 @@ from typing import Protocol
 
 from .. import reachrun, sandboxplan
 from ..api import protocol
-from ..i18n import N_
 
 log = logging.getLogger(__name__)
 
@@ -105,12 +104,10 @@ REASON_FAILED = "failed"
 READY_REASONS = frozenset({REASON_OFF, REASON_STARTING, REASON_UNAVAILABLE, REASON_FAILED})
 # Why a panel shell asked for in its session's network was not started. It is
 # there or it is not started: a plain shell would look the same.
-REACH_SHELL_SESSION_MSGID = N_("A network terminal needs a session — the shell was not started")
-REACH_SHELL_NOT_READY_MSGID = N_("This session is not on a client's network — the shell was not started")
-REACH_SHELL_NOT_LENT_MSGID = N_("No window lends this session its network — the shell was not started")
-REACH_SHELL_SANDBOX_MSGID = N_(
-    "A sandboxed shell cannot join the client's network — the shell was not started"
-)
+REACH_SHELL_SESSION_MSGID = "A network terminal needs a session — the shell was not started"
+REACH_SHELL_NOT_READY_MSGID = "This session is not on a client's network — the shell was not started"
+REACH_SHELL_NOT_LENT_MSGID = "No window lends this session its network — the shell was not started"
+REACH_SHELL_SANDBOX_MSGID = "A sandboxed shell cannot join the client's network — the shell was not started"
 
 # How long a client has to answer `reach.open` before the relay gives up:
 # the client's own bound, and room for the answer to cross.
