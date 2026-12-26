@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-25. Full change history: git log for this file.
+fork. Last modified: 2026-12-26. Full change history: git log for this file.
 -->
 
 # Features
@@ -1857,10 +1857,10 @@ fills while it's on.
   minutes after the last one stops, Caffeine Mode dozes but stays armed: a
   session picking work back up — tomorrow morning included — takes hold of
   the machine again, until you click the cup off.
-- **Over a remote connection**, *Until idle* counts only the sessions this
-  window shows: the others work on the service's machine, whether this one
-  sleeps or not. While the connection is down no session counts, so the
-  machine may sleep once those five minutes are over.
+- **Over a remote connection**, *Until idle* counts the service's sessions the
+  same way, so this computer stays awake while any of them works. While the
+  connection is down no session counts, so the machine may sleep once those
+  five minutes are over.
 - **Keep screen on** decides how far "awake" goes: on holds the screen
   too; off (the default) lets the screen blank while the computer still
   can't sleep — for an overnight run you don't want lighting up the room.

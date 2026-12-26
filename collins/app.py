@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-26. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -3628,17 +3628,18 @@ class App(Adw.Application):
 
     def _sessions_working(self) -> bool:
         """Whether any session is working right now, for keeping this machine
-        awake: one with a tab in some window, and, where the service runs on
-        this machine, any row it calls busy, tab or no tab
-        (caffeine.any_working says which rows count: no archived one, and none
-        only a /bg agent runs). A remote service's work goes on whether this
-        machine sleeps or not, so there only what a window shows counts. With
-        the link down nothing does (caffeine.link_counts): the grace starts,
-        which a service that is only restarting is back well within."""
+        awake: any row the service calls busy, tab or no tab, on this machine
+        or a remote one (caffeine.any_working says which rows count: no
+        archived one, and none only a /bg agent runs), or a tab in some window
+        that has no row yet. A window shows one session, so counting only what
+        it shows would let a click in the sidebar decide whether this machine
+        sleeps. With the link down nothing counts (caffeine.link_counts): the
+        grace starts, which a service that is only restarting is back well
+        within."""
         connection = self._connection
         if not link_counts(connection.state if connection is not None else None):
             return False
-        if self.local and any_working(self.store.items_unordered(), self.store.row_out_of_sight):
+        if any_working(self.store.items_unordered(), self.store.row_out_of_sight):
             return True
         for window in self.get_windows():
             working = getattr(window, "has_working_session", None)

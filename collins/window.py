@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-26. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -5376,9 +5376,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         Read live by Caffeine Mode's "while sessions are working" and by
         nothing else (see the app's _sessions_working), beside the store's
-        rows, which speak for sessions with no tab: what this adds is a tab
-        with no row to be counted by, a new thread's placeholder, and over a
-        remote connection, where the rows are not asked, every tab. An
+        rows, which speak for every session that has one: what this adds is
+        a tab with no row to be counted by, a new thread's placeholder. An
         archived session is skipped here and not in _busy_sessions, which the
         header's pole reads too (beside every listed row).
 
