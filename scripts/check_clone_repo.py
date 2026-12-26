@@ -183,18 +183,22 @@ def selected(dialog) -> str | None:
 
 
 def await_destination(dialog, timeout_s: float = 10.0) -> None:
-    """Run the main loop until the destination check has landed: the
+    """Run the main loop until the destination check has landed and stands: the
     dialog asks the service (`fs.stat` with `check_empty`) a beat after the last
-    change, off the main loop, and Clone waits for the answer."""
+    change, off the main loop, and Clone waits for the answer. The search entry
+    says again what was typed into it, after a delay of its own, and the list it
+    fills anew has the dialog ask once more: an answer that this undoes is not
+    the last one."""
     settle()
     context = GLib.MainContext.default()
     deadline = time.monotonic() + timeout_s
     while dialog._status is None and time.monotonic() < deadline:
-        if not context.iteration(False):
-            time.sleep(0.01)
+        while dialog._status is None and time.monotonic() < deadline:
+            if not context.iteration(False):
+                time.sleep(0.01)
+        settle()
     if dialog._status is None:
         check("the destination check landed", False, "timed out")
-    settle()
 
 
 def type_into(dialog, text: str) -> None:
@@ -265,7 +269,13 @@ def stage() -> bool:
         dialog._dest_label.get_text() == f"{CODE}/<repository>",
         dialog._dest_label.get_text(),
     )
-    poll(lambda: not dialog._loading, step_filter, what="the repository list")
+    # Two questions, whose answers come in either order: which repositories
+    # there are, and whether the service has a gh to clone them with (the note).
+    poll(
+        lambda: not dialog._loading and dialog._service_gh is not None,
+        step_filter,
+        what="the repository list and the service's gh",
+    )
     return GLib.SOURCE_REMOVE
 
 
