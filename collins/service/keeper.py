@@ -37,10 +37,14 @@ there are others; a control message carries a bounded number of fds and
 the kernel drops the rest without a word (the review of PR 629, M3), so
 no reply ever carries more than a page of them. A `reap` of a child the
 keeper forked waits ``wait`` seconds at most for its status and drops the
-entry (and closes its master) once the status is known; one of an adopted
-pid, which the keeper cannot wait for, answers ``status: null`` and
-``alive`` off ``/proc`` (the pid *and its start time*: a recycled pid is
-not the child, N1). A request of another protocol is refused ``protocol``
+entry (and closes its master) once the status is known. Such a child is
+``alive`` until its status is collected, and ``/proc`` is never asked about
+it: a child that has exited a moment ago is not running there and has no
+status yet, and "over, status unknown" would lose it for good. `list`
+collects before it answers. One of an adopted pid, which the keeper cannot
+wait for, or of a child it can wait for no longer, answers ``status: null``
+and ``alive`` off ``/proc`` (the pid *and its start time*: a recycled pid
+is not the child, N1). A request of another protocol is refused ``protocol``
 with the keeper's and ``held``, how many ptys it holds, which is what a
 newer service decides by (PR-3.6's ruling on an older keeper).
 
@@ -394,7 +398,7 @@ def _recv_line(
 
 
 class _Entry:
-    __slots__ = ("id", "pid", "fd", "status", "adopted", "start", "exited_at")
+    __slots__ = ("id", "pid", "fd", "status", "adopted", "start", "exited_at", "lost")
 
     def __init__(self, pty_id: int, pid: int, fd: int, adopted: bool = False) -> None:
         self.id = pty_id
@@ -404,9 +408,14 @@ class _Entry:
         self.adopted = adopted
         self.start = pid_start(pid)
         self.exited_at: float | None = None
+        self.lost = False  # ours, and its status can't be collected any more
 
     def alive(self) -> bool:
-        return self.status is None and process_alive(self.pid, self.start)
+        if self.status is not None:
+            return False
+        if self.adopted or self.lost:
+            return process_alive(self.pid, self.start)
+        return True  # ours: alive until waitpid says otherwise
 
     def listed(self) -> dict:
         try:
@@ -518,6 +527,8 @@ class Keeper:
         child still held, remove the socket and the pid file."""
         signal.signal(signal.SIGTERM, self._on_term)
         signal.signal(signal.SIGINT, self._on_term)
+        # A handler and never SIG_IGN: the kernel would reap the children by
+        # itself, and no exit status would ever be collected.
         signal.signal(signal.SIGCHLD, self._wake)
         signal.signal(signal.SIGPIPE, signal.SIG_IGN)
         try:
@@ -699,6 +710,7 @@ class Keeper:
         limit = limit if whole else LIST_PAGE
         ids = sorted(key for key in self.ptys if key > after)
         page, rest = ids[:limit], ids[limit:]
+        self.reap_exited()  # what has exited by now is said to be over, with its status
         entries = [self.ptys[key] for key in page]
         listed = [entry.listed() for entry in entries]
         fds = [entry.fd for entry in entries] if with_fds else []
@@ -750,6 +762,11 @@ class Keeper:
             try:
                 pid, status = os.waitpid(-1, os.WNOHANG)
             except ChildProcessError:
+                # No child at all: whatever had these reaped, their statuses
+                # are gone, and /proc is all that is left to ask.
+                for entry in by_pid.values():
+                    if entry.status is None:
+                        entry.lost = True
                 return
             if pid == 0:
                 return
@@ -772,6 +789,7 @@ class Keeper:
             with contextlib.suppress(OSError):
                 self.listener.close()
             self.listener = None
+        self.reap_exited()  # or a leader already gone would have its group hung up as a live one's
         live = [entry for entry in self.ptys.values() if entry.alive()]
         for entry in live:
             _signal_group(entry.pid, signal.SIGHUP)

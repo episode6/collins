@@ -302,6 +302,10 @@ downloads of each version, see the
   asked for it. One that no window comes for is ended 2 seconds later; that of
   a session started by another session or from a phone still ends at once.
 
+- **A session's exit status is no longer lost.** When its process was still
+  exiting as the service asked about it, it could be reported as ended with no
+  status.
+
 - **A slow shell startup no longer ends a session no window shows.** With
   zsh, a program run by your `.zshrc` could make Collins think Claude Code
   had come and gone, and a session started with `start_session` was ended

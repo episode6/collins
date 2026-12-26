@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -390,6 +391,114 @@ def test_systemd_killmode_process_leaves_the_child(runtime):
         subprocess.run(["systemctl", "--user", "stop", unit], check=False, capture_output=True, timeout=20)
         subprocess.run(["systemctl", "--user", "reset-failed", unit], check=False, capture_output=True,
                        timeout=20)  # fmt: skip
+
+
+# -- a child's end, collected ----------------------------------------------------------------
+
+
+@pytest.fixture
+def table(tmp_path, monkeypatch):
+    """A keeper that listens nowhere, driven by hand: `run(argv)` puts a child
+    of this process in its table, `zombie()` one that has exited and has not
+    been waited for, and `collects(pid)` lets the keeper's wait reach that child
+    alone (a real `waitpid(-1)` in here would take other tests' children)."""
+    bare = keeper.Keeper(str(tmp_path / "k.sock"))
+    waitpid, started = os.waitpid, []
+
+    def run(argv, adopted=False):
+        pid, master = keeper.spawn_on_pty(argv, "/tmp", ENV, 80, 24)
+        started.append(pid)
+        entry = keeper._Entry(len(started), pid, master, adopted=adopted)
+        bare.ptys[entry.id] = entry
+        return entry
+
+    def zombie(adopted=False):
+        entry = run(["true"], adopted)
+        wait_for(lambda: proc_stat(entry.pid)["state"] == "Z", what="the child's exit")
+        assert not keeper.pid_alive(entry.pid)
+        return entry
+
+    def collects(pid, first=()):
+        answers = list(first)
+        monkeypatch.setattr(
+            keeper.os, "waitpid", lambda _any, flags: answers.pop(0) if answers else waitpid(pid, flags)
+        )
+
+    def collects_nothing():
+        def none(_any, _flags):
+            raise ChildProcessError(10, "No child processes")
+
+        monkeypatch.setattr(keeper.os, "waitpid", none)
+
+    yield SimpleNamespace(
+        keeper=bare, run=run, zombie=zombie, waitpid=waitpid,
+        collects=collects, collects_nothing=collects_nothing,
+    )  # fmt: skip
+    for pid in started:
+        try:
+            waited, _status = waitpid(pid, os.WNOHANG)
+            if waited == 0:
+                os.kill(pid, signal.SIGKILL)
+                waitpid(pid, 0)
+        except ChildProcessError:
+            pass  # waited for by the test, or by the keeper it drove
+    for entry in bare.ptys.values():
+        os.close(entry.fd)
+    bare._selector.close()
+    os.close(bare._wake_r)
+    os.close(bare._wake_w)
+
+
+def test_a_forked_child_is_alive_until_its_status_is_collected(table):
+    entry = table.zombie()
+    assert entry.alive()
+    _pid, entry.status = table.waitpid(entry.pid, 0)
+    assert entry.status == 0 and not entry.alive()
+
+
+def test_a_reap_between_the_exit_and_the_collection_keeps_the_entry_and_its_status(table):
+    """The child finishes exiting right behind the look for its status."""
+    entry = table.zombie()
+    table.collects(entry.pid, first=[(0, 0)])
+    assert table.keeper._reap(entry, 0) == {"ok": True, "status": None, "alive": True}
+    assert table.keeper.ptys == {entry.id: entry} and os.fstat(entry.fd)
+    assert table.keeper._reap(entry, 0) == {"ok": True, "status": 0, "alive": False}
+    assert table.keeper.ptys == {}
+
+
+def test_a_list_collects_before_it_answers(table):
+    entry = table.zombie()
+    table.collects(entry.pid)
+    (listed,) = table.keeper._list({"fds": False})[0]["ptys"]
+    assert listed["alive"] is False and listed["status"] == 0
+
+
+def test_a_child_the_keeper_cannot_wait_for_is_judged_by_proc(table):
+    gone, runs = table.zombie(), table.run(["sleep", "30"])
+    table.waitpid(gone.pid, 0)
+    table.collects_nothing()
+    table.keeper.reap_exited()
+    assert gone.lost and runs.lost
+    assert table.keeper._reap(gone, 0) == {"ok": True, "status": None, "alive": False}
+    assert table.keeper.ptys == {runs.id: runs} and runs.alive()
+
+
+def test_an_adopted_pid_is_still_judged_by_proc(table):
+    entry = table.zombie(adopted=True)
+    assert not entry.alive() and entry.status is None
+
+
+def test_a_stop_hangs_up_no_group_whose_leader_has_exited(table, monkeypatch):
+    gone, runs = table.zombie(), table.run(["sleep", "30"])
+    signalled = []
+    monkeypatch.setattr(keeper, "_signal_group", lambda pid, sig: (signalled.append(pid), os.kill(pid, sig)))
+    # Each wait takes whichever of the two has exited.
+    waits = iter([gone.pid])
+    monkeypatch.setattr(
+        keeper.os, "waitpid", lambda _any, flags: table.waitpid(next(waits, runs.pid), flags)
+    )
+    table.keeper.close()
+    assert signalled == [runs.pid] and os.WTERMSIG(runs.status) == signal.SIGHUP
 
 
 # -- the saved modes ---------------------------------------------------------------------------

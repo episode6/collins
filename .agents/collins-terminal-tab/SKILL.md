@@ -1633,7 +1633,9 @@ The `Session` is the service's (spec §3.19). The pieces:
   the keeper has no pty for. A kept child's exit is the master's EOF plus
   the keeper's `reap` (`_reap_kept`, a timer while it lives on) and the
   kept poll of its `list` (`KEPT_POLL_MS`) for a child that died with its
-  slave held; a keeper that goes is restarted (`_keeper_lost`, the
+  slave held (a `reap` or a `list` that lands while the child is exiting says
+  `alive`, and the timer asks again: never "over, status unknown" of a child
+  the keeper forked); a keeper that goes is restarted (`_keeper_lost`, the
   `keeper_restart` callable) and handed every kept master with `adopt`,
   the statuses unknown from then on (`pty-exited` with `status: null`).
   The CLI's `/bg` daemon and its agents hold no pty of the service's and
