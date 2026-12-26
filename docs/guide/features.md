@@ -453,7 +453,8 @@ Enter opens, Esc closes.
   `Ctrl+C` `Ctrl+C`, which works from whatever the agent happens to be
   showing) in the background first — or, the dialog's default,
   **detaches the session** instead, leaving it running in the Collins
-  service to re-attach to later (archiving keeps *Exit Session* the default). While a session is focused, the header's stop button
+  service to re-attach to later. [Archiving](#bulk-actions-housekeeping) a
+  session always stops it. While a session is focused, the header's stop button
   exits it directly, skipping the dialog. The same button is on the sidebar
   row of **every running session**, one with no tab included, so a session
   can be stopped without opening it. Collins never sends the CLI's `/bg`: a background agent you
@@ -506,10 +507,7 @@ Enter opens, Esc closes.
   session whose agent is still starting is detached like any other. The preference's choices are
   *Leave Running* (the default; an install that had *Ask* moves to it
   once), *Ask*, *Stop Sessions* and *Hide Window* (a *Background Session*
-  saved by an older version reads as *Leave Running*). **When archiving a
-  running session** offers *Ask*, *Exit Session* and *Detach Session*; the
-  row of a session that is exiting stays, greyed out, until it has stopped,
-  then slides away.
+  saved by an older version reads as *Leave Running*).
 - **Restart service** (the main menu) restarts the Collins service after
   saying what the restart means: how many sessions run, how many of them
   are working, and that they **keep running through it** — a small
@@ -1713,9 +1711,35 @@ flipped the switch is refused if it calls it anyway.
 - **Select mode** (sidebar menu → *Select multiple sessions*) to open, star,
   archive, or trash many sessions at once.
 - **Archive** sessions you're done with (kept on disk; toggle *Show
-  archived sessions* to see and restore them). Archiving a session with an open tab
-  closes the tab too, and whole **projects** can be archived from their
-  header's right-click menu.
+  archived sessions* to see and restore them). Whole **projects** can be
+  archived from their header's right-click menu.
+- **Archiving a session stops it**, with its tab open or not, and so does
+  trashing or deleting its transcript. The agent is asked to exit first and
+  ended when it doesn't. The row stays, greyed out, until the session has
+  stopped, then slides away. **Undo** brings the row back, not the running
+  agent: open the session to resume it.
+  - An idle session is archived without a question. One that is working asks
+    first, *Cancel* or *Stop and Archive*. Archiving several, or a project,
+    asks once and says how many running sessions it stops and how many of
+    them are working; their rows leave together, right away.
+  - Preferences → **When archiving or trashing a running session** set to
+    *Never Ask* leaves those questions out. Unsaved files in the editor and a command
+    running in a terminal panel are still asked about, and *Cancel* there
+    archives nothing. A trash or a delete always asks.
+  - Another Collins window that has the session open closes its tab. If that
+    tab has unsaved files, the question comes up there.
+  - A transcript goes to the trash only once nothing writes it any more, so
+    a trash can be refused: because the session would not stop, because a
+    session was `/clear`ed into this one, or because a session Collins has no
+    ID for runs in the same project.
+  - What it can't stop yet: a **background agent** you started yourself with
+    `/bg` runs on. So does a **fork** whose ID Collins doesn't know, and a
+    session after **`/clear`**, when you archive the new row they write to;
+    stop those from their tab, or with the stop button of the row that shows
+    them running.
+  - Sessions that an earlier version archived while they ran are left
+    running. Collins tells you about them once, in a notification that lists
+    them and offers *Stop Them*.
 - **Archiving a session in a git worktree** first asks whether to move
   the worktree to the trash — *Keep Worktree*, *Trash Worktree*, or
   *Cancel*, which leaves the session where it is. Either answer archives
@@ -1743,7 +1767,7 @@ flipped the switch is refused if it calls it anyway.
   [How It Works](/guide/how-it-works#archiving-on-claude-ai).)
 - **Delete archived sessions…** (sidebar menu) clears the lot in one go,
   and the confirmation spells out the damage first: how many transcripts,
-  in which projects. Any dialog that would empty a project out offers to
+  in which projects, and how many sessions it has to stop. Any dialog that would empty a project out offers to
   keep it in the sidebar as an empty header, so *New session here* still
   works.
 - **Delete archived sessions automatically** (Preferences → *Session
@@ -1846,9 +1870,10 @@ row has the mark from the start, and that is where you stop it. Stopping the
 first session leaves the ones it started with what they have; *Stop Client
 Access* then says how many other sessions still have access.
 
-Archiving a session, or its project, or trashing its transcript ends the access
-too, unless a tab still shows it or *Show archived sessions* still lists it.
-Undo brings the session back without it. When the agent has exited and another
+Archiving a session, or its project, or trashing its transcript stops the
+session, and the access ends with it; Undo brings the session back without
+either. A session you opened from *Show archived sessions* keeps its access
+while a tab shows it or the list does. When the agent has exited and another
 window holds on to its shell, the access ends after half a minute, unless a tab
 here shows that shell.
 
@@ -2196,8 +2221,8 @@ permission prompts inside**, **Share GitHub CLI login**, **Share SSH
 agent**, **Let sandboxed sessions write settings and hooks**, and a
 status row saying whether bubblewrap was found and whether allowed
 directories reach a running session — what to do **when quitting with running sessions** (leave
-running / ask / stop sessions / hide) and **when archiving a running session** (ask /
-exit / detach), **Archive on claude.ai too**, **Delete
+running / ask / stop sessions / hide) and **when archiving or trashing a running session**
+(ask / never ask; it is [stopped](#bulk-actions-housekeeping) either way), **Archive on claude.ai too**, **Delete
 archived sessions after** (a number and a unit; 0 never), **Exact busy
 tracking from the agent** (on: the sidebar's working indicator reads the
 CLI's own progress announcements) with a **Poll for background sessions**

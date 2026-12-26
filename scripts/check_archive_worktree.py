@@ -15,12 +15,14 @@ repository:
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \
         python3 scripts/check_archive_worktree.py
 
-One session, never opened in a tab (so the archive lands on the tabless
-path, with no CLI to spawn), filed the way the CLI files a session that
+One session, for most of it not running (so the archive lands at once),
+filed the way the CLI files a session that
 lives in a worktree, and the worktree itself cut for real under the staged
 repository. The setting is walked through never, always and ask, with the
 worktree brought back by Undo (always, and the ask round's Trash answer) or
-put back between rounds; a last round makes the session a background agent,
+put back between rounds. Two rounds run it with no tab: its worktree goes
+only once it has stopped, and one that outlasts the archive's wait keeps it.
+A last round makes the session a background agent,
 which must keep its worktree whatever the setting. The ask round is answered
 every way it can be: Cancel (nothing archived), Keep (archived, worktree
 stays), Trash (archived, worktree in the trash, Undo restores both).
@@ -88,9 +90,26 @@ SHIM = f"{E2E}/bin/claude"
 for path in (f"{E2E}/chats", f"{E2E}/config/collins", f"{E2E}/bin", _PROJECT, REPO):
     os.makedirs(path, exist_ok=True)
 # Discovery only lists sessions of an agent whose CLI is on PATH, and CI has
-# no claude: a shim that is never run stands in for it (no tab opens here).
+# no claude: a shim stands in for it. Resumed (the session with no tab), it
+# takes two seconds over its Ctrl+C and says whether its directory was still
+# there at the end of them.
+LAST_SEEN = f"{E2E}/last-seen"
 with open(SHIM, "w", encoding="utf-8") as fh:
-    fh.write("#!/bin/sh\nexit 0\n")
+    fh.write(
+        r"""#!/usr/bin/env python3
+import os, sys, time, tty
+if "--resume" not in sys.argv:
+    sys.exit(0)
+tty.setraw(0)
+sys.stdout.write("\r\x1b[K\u276f\u00a0")
+sys.stdout.flush()
+while b"\x03" not in os.read(0, 4096):
+    pass
+time.sleep(2)
+with open("@LAST_SEEN@", "w") as fh:
+    fh.write(str(os.path.isdir("@WORKTREE@")))
+""".replace("@LAST_SEEN@", LAST_SEEN).replace("@WORKTREE@", WORKTREE)
+    )
 os.chmod(SHIM, 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
@@ -154,7 +173,8 @@ gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
 from gi.repository import Adw, GLib  # noqa: E402
 
-from collins import i18n  # noqa: E402
+from collins import i18n, trust  # noqa: E402
+from collins import window as window_mod  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.sessions import recreate_worktree  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -202,6 +222,8 @@ def put_back() -> None:
 put_back()
 
 i18n.init(AppState().get_setting("language"))
+trust.trust_dir(REPO)
+trust.trust_dir(WORKTREE)
 # The service is its own process (PR-1.12b): started here, with this
 # check's environment, before the app connects to it.
 e2e_service.start_service()
@@ -369,6 +391,88 @@ def step_trash_undone() -> bool:
     check("trash, undone: the session is back", not win.state.is_archived(SESSION))
     check("trash, undone: the worktree is back", worktree_works())
     check("trash, undone: no dialog", win.get_visible_dialog() is None)
+    put_back()
+    win.state.set_setting("archive_worktree", "always")
+    return run_with_no_tab(step_running)
+
+
+def run_with_no_tab(then) -> bool:
+    """The session resumed in its worktree and its tab put away; then *then*."""
+    win = state["win"]
+    if os.path.exists(LAST_SEEN):
+        os.unlink(LAST_SEEN)
+    win.open_session(win.store.get_session(SESSION))
+    looks = 0
+
+    def look() -> bool:
+        nonlocal looks
+        looks += 1
+        page = win._page_for(SESSION)
+        if looks < 100 and not (page is not None and page.get_child().takes_prompt()):
+            return GLib.SOURCE_CONTINUE
+        win.detach_page(page)
+        GLib.timeout_add(500, then)
+        return GLib.SOURCE_REMOVE
+
+    GLib.timeout_add(100, look)
+    return GLib.SOURCE_REMOVE
+
+
+def step_running() -> bool:
+    win = state["win"]
+    check("running, no tab: it runs in the worktree",
+          win.store.pty_for(SESSION) is not None and win._page_for(SESSION) is None)
+    archive()
+    return later(step_running_stops, 1000)
+
+
+def step_running_stops() -> bool:
+    check("running, no tab: the worktree is there while it stops",
+          worktree_exists() and not os.path.exists(LAST_SEEN))
+    return later(step_running_stopped, 4500)
+
+
+def step_running_stopped() -> bool:
+    win = state["win"]
+    said = open(LAST_SEEN, encoding="utf-8").read() if os.path.exists(LAST_SEEN) else ""
+    check("running, no tab: it was archived, and its worktree outlived it",
+          win.state.is_archived(SESSION) and said == "True", said)
+    check("running, no tab: the worktree is in the trash", not worktree_exists())
+    undo()
+    return later(step_running_undone)
+
+
+def step_running_undone() -> bool:
+    check("running, no tab, undone: the worktree is back", worktree_works())
+    put_back()
+    return run_with_no_tab(step_outlasting)
+
+
+def step_outlasting() -> bool:
+    """One that outlasts the archive's wait keeps its worktree."""
+    win = state["win"]
+    state["toasts"] = []
+    win.show_toast = state["toasts"].append
+    state["wait"], window_mod.ARCHIVE_STOP_WAIT_S = window_mod.ARCHIVE_STOP_WAIT_S, 0.5
+    archive()
+    return later(step_outlasted, 5000)
+
+
+def step_outlasted() -> bool:
+    win = state["win"]
+    window_mod.ARCHIVE_STOP_WAIT_S = state["wait"]
+    del win.show_toast
+    check("outlasting the wait: archived, and stopped after it",
+          win.state.is_archived(SESSION) and win.store.pty_for(SESSION) is None)
+    check("outlasting the wait: the worktree stays, and a toast says so",
+          worktree_exists() and state["toasts"] == ["The session was still stopping; its worktree was left"],
+          state["toasts"])
+    undo()
+    return later(step_stage_background)
+
+
+def step_stage_background() -> bool:
+    win = state["win"]
     # A session running on as a background agent keeps its worktree whatever
     # the setting says: it is still working in there.
     put_back()

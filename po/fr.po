@@ -410,11 +410,14 @@ msgstr "Mode sombre / clair"
 msgid "Language"
 msgstr "Langue"
 
-msgid "When archiving a running session"
-msgstr "Lors de l’archivage d’une session en cours"
+msgid "When archiving or trashing a running session"
+msgstr "Lors de l’archivage ou de la mise à la corbeille d’une session en cours"
 
-msgid "Archiving a session that is still running also closes its tab"
-msgstr "Archiver une session encore en cours ferme aussi son onglet"
+msgid "The session is stopped either way. Unsaved files and background agents are always asked about"
+msgstr "La session est arrêtée dans tous les cas. Les fichiers non enregistrés et les agents d’arrière-plan font toujours l’objet d’une question"
+
+msgid "Never Ask"
+msgstr "Ne jamais demander"
 
 msgid "When quitting with running sessions"
 msgstr "À la fermeture avec des sessions en cours"

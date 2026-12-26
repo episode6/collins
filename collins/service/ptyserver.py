@@ -242,8 +242,10 @@ import signal
 import struct
 import termios
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -414,6 +416,17 @@ class _Attachment:
         self.attached = 0
 
 
+@dataclass(frozen=True)
+class Stopping:
+    """A foreground job hung up by a close and not known to be gone: the pty
+    it ran on (which may have left the table), that pty's directory, and when
+    to stop asking (monotonic)."""
+
+    pty_id: int
+    cwd: str
+    until: float
+
+
 class Pty:
     """One terminal: the child, its master, its filter and screen, its
     sinks. Implements the `PtyPort` of §3.5 (`write`, `resize`, `child_pid`,
@@ -426,6 +439,10 @@ class Pty:
         self.cwd = cwd
         self.cols, self.rows = cols, rows
         self.pid: int | None = None
+        # When the child was started (`time.time()`): what it can have written
+        # is no older. 0.0 for an adopted one whose start cannot be read, which
+        # leaves every file possible.
+        self.started = time.time()
         self.master: int = -1
         self.session: str | None = None
         self.box: str | None = None
@@ -671,6 +688,8 @@ class PtyServer:
         self._next_id = max(1, next_id)
         self.vte_version = vte_version
         self.ptys: dict[int, Pty] = {}
+        # The foreground jobs closes hung up, by process group (`stopping`).
+        self._stopping: dict[int, Stopping] = {}
         self._seq = 0  # orders the sinks' acts and attaches (`_detach`'s heir)
         self._term: dict = {}  # the last term any client sent: the fallback (see pty_term)
         self._in_flight: dict[int, threading.Thread] = {}  # pty id -> its save worker
@@ -896,6 +915,7 @@ class PtyServer:
             set_window_size(master, cols, rows)
         except OSError as exc:
             log.warning("pty %d: TIOCSWINSZ failed on the adopted master: %s", pty_id, exc)
+        pty.started = (keeper_mod.process_start_wall(pid) if alive else None) or 0.0
         if not alive:
             pty._reaped = True
             pty.exit_status = None
@@ -1720,22 +1740,25 @@ class PtyServer:
             fg = pty.foreground_pgrp()
             self._signal_group(pty, signal.SIGHUP)
             if fg and fg > 0 and fg != pty.pid:
-                self._end_foreground_group(pty.id, fg)
+                self._end_foreground_group(pty, fg)
             if not pty._kill_source:
                 pty._kill_source = GLib.timeout_add(CLOSE_GRACE_MS, self._on_close_grace_over, pty)
         self._close_master(pty)
         self._maybe_finish(pty)
 
-    @staticmethod
-    def _end_foreground_group(pty_id: int, pgrp: int) -> None:
+    def _end_foreground_group(self, pty: Pty, pgrp: int) -> None:
         """SIGHUP to the job's own group now and SIGKILL after the grace,
         on a timer of its own: the shell usually dies of its HUP at once
         and the pty is finished (its sources gone) before the grace is
-        over, which must not spare a job that ignores HUP."""
+        over, which must not spare a job that ignores HUP. Until the group is
+        gone it is in `stopping`: a pty out of the table is no word that its
+        CLI has written its last."""
+        pty_id = pty.id
         try:
             os.killpg(pgrp, signal.SIGHUP)
         except (ProcessLookupError, PermissionError):
             return
+        self._stopping[pgrp] = Stopping(pty_id, pty.cwd, time.monotonic() + CLOSE_GRACE_MS / 1000 + 1.0)
 
         def kill() -> bool:
             try:
@@ -1746,6 +1769,18 @@ class PtyServer:
             return GLib.SOURCE_REMOVE
 
         GLib.timeout_add(CLOSE_GRACE_MS, kill)
+
+    def stopping(self) -> list[Stopping]:
+        """The foreground jobs a close hung up that still live
+        (`proctree.group_lives`: one nobody reaps is over all the same). One
+        past its time is dropped though its number answers: the group was
+        killed a second before, and what has the number now is somebody
+        else's."""
+        now = time.monotonic()
+        for pgrp, entry in list(self._stopping.items()):
+            if now >= entry.until or not proctree.group_lives(pgrp):
+                del self._stopping[pgrp]
+        return list(self._stopping.values())
 
     def _signal_group(self, pty: Pty, sig: int) -> None:
         try:

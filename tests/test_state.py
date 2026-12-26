@@ -5,6 +5,8 @@
 import json
 import time
 
+import pytest
+
 from collins.claudemodels import NO_MODEL
 from collins.state import (
     clamp_window_size,
@@ -207,15 +209,80 @@ def test_caffeine_idle_grace_setting(app_state):
 
 def test_running_session_behavior_settings(app_state):
     state = app_state.AppState()
-    # Archiving asks; quitting leaves the sessions running in the service
-    # (detach, D30: the default since PR-1.12c).
+    # Archiving asks before it stops a working session; quitting leaves the
+    # sessions running in the service (detach, D30: the default since PR-1.12c).
     assert state.get_setting("archive_running_session") == "ask"
     assert state.get_setting("quit_with_running_sessions") == "detach"
-    state.set_setting("archive_running_session", "background")
+    state.set_setting("archive_running_session", "exit")
     state.set_setting("quit_with_running_sessions", "exit")
     fresh = app_state.AppState()
-    assert fresh.get_setting("archive_running_session") == "background"
+    assert fresh.get_setting("archive_running_session") == "exit"
     assert fresh.get_setting("quit_with_running_sessions") == "exit"
+
+
+@pytest.mark.parametrize("stored", ["detach", "background", "", "never"])
+def test_an_archive_answer_that_is_gone_reads_as_ask_and_is_written_so(app_state, stored):
+    """Leaving the session running (`detach`), or handing it to the CLI
+    (`background`), never agreed to a stop with no question."""
+    app_state.AppState(migrate=True).save()
+    path = app_state._STATE_FILE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["settings"]["archive_running_session"] = stored
+    path.write_text(json.dumps(data), encoding="utf-8")
+    # Any reader sees `ask`; the service's own instance writes it back.
+    assert app_state.AppState().get_setting("archive_running_session") == "ask"
+    on_disk = json.loads(path.read_text(encoding="utf-8"))["settings"]["archive_running_session"]
+    assert on_disk == stored
+    service = app_state.AppState(migrate=True, device=False)
+    assert service.get_setting("archive_running_session") == "ask"
+    assert json.loads(path.read_text(encoding="utf-8"))["settings"]["archive_running_session"] == "ask"
+
+
+def test_a_stored_never_ask_stays(app_state):
+    app_state.AppState(migrate=True).set_setting("archive_running_session", "exit")
+    service = app_state.AppState(migrate=True, device=False)
+    assert service.get_setting("archive_running_session") == "exit"
+    assert app_state.setting_allowed("archive_running_session", "exit")
+    assert not app_state.setting_allowed("archive_running_session", "detach")
+    assert app_state.setting_allowed("quit_with_running_sessions", "anything")
+
+
+def test_the_look_for_archived_sessions_that_run_is_remembered(app_state):
+    state = app_state.AppState(migrate=True, device=False)
+    assert state.archived_running_notified == {"ptys": False, "agents": False}
+    state.set_archived_running_notified("ptys")
+    fresh = app_state.AppState(migrate=True, device=False)
+    assert fresh.archived_running_notified == {"ptys": True, "agents": False}
+    fresh.set_archived_running_notified("agents")
+    fresh = app_state.AppState(migrate=True, device=False)
+    assert fresh.archived_running_notified == {"ptys": True, "agents": True}
+    assert "archived_running_notified" not in app_state.SHARED_KEYS
+
+
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        (True, (True, True)),
+        (False, (False, False)),
+        (None, (False, False)),
+        ({"ptys": True}, (True, False)),
+        ({"ptys": 1, "agents": "yes", "more": True}, (False, False)),
+    ],
+)
+def test_the_looks_are_read_whatever_was_stored(app_state, stored, read):
+    assert app_state._clean_looks(stored) == dict(zip(("ptys", "agents"), read, strict=True))
+
+
+def test_a_rows_own_chain_stops_at_the_first_id_with_a_row(app_state):
+    state = app_state.AppState()
+    state.forward_session("a", "b")
+    state.forward_session("b", "c")
+    state.forward_session("c", "d")
+    assert state.own_chain("a", lambda _sid: False) == ["a", "b", "c", "d"]
+    assert state.own_chain("a", {"a", "b"}.__contains__) == ["a"]
+    assert state.own_chain("a", {"a", "c"}.__contains__) == ["a", "b"]
+    assert state.own_chain("b", {"a", "b"}.__contains__) == ["b", "c", "d"]
+    assert state.own_chain("x", lambda _sid: True) == ["x"]
 
 
 def test_archive_worktree_setting(app_state):

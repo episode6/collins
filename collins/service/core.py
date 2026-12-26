@@ -153,6 +153,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -182,7 +183,7 @@ from .. import uploads as uploads_mod
 from ..api import protocol
 from ..i18n import N_, english
 from ..shellinput import shell_command
-from ..state import DEFAULT_SETTINGS, MAP, SCALAR, SHARED_KEYS
+from ..state import DEFAULT_SETTINGS, MAP, SCALAR, SHARED_KEYS, setting_allowed
 from . import (
     bgagents,
     gitfeed,
@@ -239,6 +240,34 @@ HELD_BY_KEEPER_MSGID = N_("This session is running in a keeper this Collins serv
 # How long stop_sessions waits for every close flow (the agent's exit
 # budget, the shell's, the SIGKILL grace) before shutting what is left.
 STOP_BOUND_S = 30.0
+# How long end_sessions gives the close flows before it shuts what is left:
+# past the exit's budget and the shell's, for a close some client began and
+# left waiting on an answer of its own.
+END_BOUND_S = 15.0
+END_POLL_MS = 100
+# Why a transcript was left where it is, and a worktree: a session in it that
+# would not end, or that started meanwhile.
+STILL_RUNNING_MSGID = N_("The session is still running")
+HELD_TRANSCRIPT_MSGID = N_("The session runs under a keeper this service cannot read")
+CLEARED_INTO_MSGID = N_("A running session was cleared into this one; stop it first")
+UNNAMED_WRITER_MSGID = N_(
+    "A session with no known ID is running in this project and may be writing this transcript; stop it first"
+)
+# How long after its start a session with no known id may be about to write a
+# file nobody can date yet, and how much older than a pty's start a file's own
+# time may read and still be its child's.
+UNNAMED_YOUNG_S = 5.0
+UNNAMED_SLACK_S = 2.0
+WORKTREE_IN_USE_MSGID = N_("A session is still running in this worktree")
+# The row about sessions archived while they ran (note_archived_running).
+ARCHIVED_RUNNING_MSGID = N_("Archived sessions still running: {n} ({names})")
+ARCHIVED_RUNNING_MORE_MSGID = N_("Archived sessions still running: {n} ({names} and {more} more)")
+# How long the one look for sessions archived while they ran waits for the
+# first reading of the agent list, how often it asks for one that is late, and
+# how much of a name its row carries.
+ARCHIVED_RUNNING_WAIT_S = 30
+ARCHIVED_RUNNING_LATE_S = 10
+ARCHIVED_RUNNING_NAME_MAX = 80
 # How long a job's thread waits for its main-loop landing (the repair's
 # forward, the worktree ask's sharing verdict) before reporting anyway.
 LANDING_WAIT_S = 10.0
@@ -250,6 +279,19 @@ SWEEP_POLL_S = 3600
 
 # The requests the service makes of itself (`ServiceCore.ask`).
 ASKABLE = frozenset({"spawn", "close", "sandbox.derive", "sandbox.drop"})
+
+
+@dataclass(frozen=True)
+class _AgentFacts:
+    """What an agent pty runs, and where, for a session that is put away: its
+    session, the id its CLI was launched with while it has none, its own
+    directory and the agent's, and when it started."""
+
+    session: str | None
+    minted: str
+    cwd: str
+    agent_cwd: str | None
+    started: float
 
 
 class Client(Protocol):
@@ -506,6 +548,17 @@ class ServiceCore:
         # hosting.SessionRecord._send_changed): a session counts as running
         # only while it does (cli_changed).
         self._cli_running: dict[int, bool] = {}
+        # The sessions being ended because they were put away (end_sessions):
+        # each ending's timer, with the ptys it waits for.
+        self._endings: dict[int, frozenset[int]] = {}
+        # What ran on a pty that has left the table while its hung-up CLI may
+        # still live (`PtyServer.stopping`): pty id -> the facts its record
+        # went with.
+        self._stopping_facts: dict[int, _AgentFacts] = {}
+        # The one look for sessions archived while they ran, while it waits.
+        self._archived_look = 0
+        # Those it has told of in this run: its two halves can name the same.
+        self._archived_told: set[str] = set()
         # The plan files the adopted ptys launched from (PR-3.6): what the
         # start-up sweep of plan files keeps.
         self._adopted_plans: set[str] = set()
@@ -792,7 +845,9 @@ class ServiceCore:
 
             store = SessionStore(self.state)
         self.store = store
-        self.feed = storefeed.StoreFeed(store, self.state, running=self.running_sessions)
+        self.feed = storefeed.StoreFeed(
+            store, self.state, running=self.running_sessions, unlisted=self._unlisted_flags
+        )
         # The notification history (PR-1.11): the service's, over the same
         # state, published to the same subscribers.
         self.notifications = notifications_mod.ServiceNotifications(
@@ -2153,6 +2208,10 @@ class ServiceCore:
         if pty.kind != "shell":
             ran = self.agent_pty_sessions(include_finished=True).get(pty.id)
             self._cli_running.pop(pty.id, None)
+            if any(entry.pty_id == pty.id for entry in self.ptys.stopping()):
+                gone = self.sessions.get(pty.id)
+                agent_cwd = gone.session.current_agent_cwd() if gone is not None else None
+                self._stopping_facts[pty.id] = _AgentFacts(ran, pty.minted, pty.cwd, agent_cwd, pty.started)
             # Its reach streams end (`pty`) while their clients are still
             # attached to be told, and everything kept for it goes.
             self._reach_tell("pty_exited", pty.id)
@@ -2204,7 +2263,16 @@ class ServiceCore:
             args = {"session": session_id if session is not None else None}
             if session is not None:
                 args.update(path=str(session.jsonl_path), cwd=session.cwd or "")
-        job_id = self.jobs.start(message.get("kind"), args, client.deliver)
+        before = None
+        if message.get("kind") == "worktree.trash":
+            state = args.get("state")
+            path = state.get("worktreePath") if isinstance(state, dict) else None
+            if isinstance(path, str) and path:
+                if self._stopping_in(path):
+                    before = self._when_free(path)
+                elif self.runs_in(path):
+                    return protocol.refuse(message.id, protocol.ERROR_REFUSED, WORKTREE_IN_USE_MSGID)
+        job_id = self.jobs.start(message.get("kind"), args, client.deliver, before=before)
         return protocol.reply(message.id, job=job_id)
 
     # -- notifications (PR-1.11; service.notifications)
@@ -2412,6 +2480,13 @@ class ServiceCore:
                     "{setting} is a setting of this device, not of the service",
                     {"setting": entry},
                 )
+            if name == "settings" and value is not None and not setting_allowed(entry, value):
+                return protocol.refuse(
+                    message.id,
+                    protocol.ERROR_INVALID,
+                    "{setting} does not take that value",
+                    {"setting": entry},
+                )
             if name == "new_chat_drafts":
                 value, kept = self._unseen_drafts(entry, value)
             if not state.import_entry(name, entry, value):
@@ -2502,29 +2577,96 @@ class ServiceCore:
         return protocol.reply(message.id)
 
     def _req_store_archive(self, message: protocol.Message, client: Client) -> dict:
+        """Archiving stops what runs (`end_sessions`), whoever asks and
+        whether the session was archived before; the reply does not wait for
+        it. A restore starts nothing.
+
+        A session whose running CLI no fact names (a fork, one that was
+        cleared: `unnamed_writer`) is archived all the same, and that CLI is
+        never ended by a session's archive: evidence is enough to refuse a
+        trash, never to end somebody's work. This is the one place that decides
+        it. A project's archive does end it (`_req_store_archive_project`)."""
         sessions = list(message.get("sessions"))
         if message.get("archived"):
             self.store.archive_many(sessions)
+            self.end_sessions(self.session_ptys(sessions))
         else:
             self.store.restore_many(sessions)
         return protocol.reply(message.id)
 
     def _req_store_archive_project(self, message: protocol.Message, client: Client) -> dict:
-        self.store.set_project_archived(message.get("project"), bool(message.get("archived")))
+        """As `store.archive`, for every session of the project, and for the
+        agent ptys that run in the project with no session anybody knows: the
+        gesture names the project, so ending those is no guess
+        (`project_ptys`)."""
+        project, archived = message.get("project"), bool(message.get("archived"))
+        self.store.set_project_archived(project, archived)
+        if archived:
+            self.end_sessions(self.project_ptys(project))
         return protocol.reply(message.id)
 
-    def _req_store_trash(self, message: protocol.Message, client: Client) -> dict:
-        errors = self.store.trash_many(list(message.get("sessions")))
-        return protocol.reply(
-            message.id,
-            errors={sid: str(error)[: protocol.ARG_TEXT_MAX] for sid, error in errors.items()},
-        )
+    def _req_store_trash(self, message: protocol.Message, client: Client) -> dict | protocol.Deferred:
+        sessions = list(message.get("sessions"))
 
-    def _req_store_delete(self, message: protocol.Message, client: Client) -> dict:
-        error = self.store.delete(message.get("session"))
-        if error:
-            return protocol.reply(message.id, error=str(error)[: protocol.ARG_TEXT_MAX])
-        return protocol.reply(message.id)
+        def trash() -> dict:
+            errors = self._still_in_use(sessions)
+            errors.update(self.store.trash_many([sid for sid in sessions if sid not in errors]))
+            return protocol.reply(
+                message.id,
+                errors={sid: str(error)[: protocol.ARG_TEXT_MAX] for sid, error in errors.items()},
+            )
+
+        return self._once_stopped(message, sessions, trash)
+
+    def _req_store_delete(self, message: protocol.Message, client: Client) -> dict | protocol.Deferred:
+        session_id = message.get("session")
+
+        def delete() -> dict:
+            error = self._still_in_use([session_id]).get(session_id) or self.store.delete(session_id)
+            if error:
+                return protocol.reply(message.id, error=str(error)[: protocol.ARG_TEXT_MAX])
+            return protocol.reply(message.id)
+
+        return self._once_stopped(message, [session_id], delete)
+
+    def _still_in_use(self, session_ids: list[str]) -> dict[str, str]:
+        """Which of these sessions' transcripts must stay where they are, and
+        why, asked right before they would go: session id -> the reason. One a
+        CLI still runs in (it would not end, or it was started while the
+        others were ending), and one a CLI may be writing that no fact names, or
+        that a keeper nobody can read holds (`unnamed_writer`)."""
+        errors = {}
+        for sid in session_ids:
+            session = self.store.get_session(sid)
+            if self.session_ptys([sid]):
+                errors[sid] = STILL_RUNNING_MSGID
+            elif session is not None and (reason := self.unnamed_writer(session)):
+                errors[sid] = reason
+        return errors
+
+    def _once_stopped(
+        self, message: protocol.Message, session_ids: list[str], then: Callable[[], dict]
+    ) -> dict | protocol.Deferred:
+        """*then*'s reply, once nothing of the service's runs *session_ids*
+        any more: at once when nothing does, else as a deferred reply, when
+        they have ended or would not (*then* looks again: `_still_in_use`)."""
+        ptys = self.session_ptys(session_ids)
+        if not ptys:
+            return then()
+        deferred = protocol.Deferred()
+
+        def ended(_alive: set[int]) -> None:
+            try:
+                reply = then()
+            except Exception:
+                log.exception("%s: failed once its sessions had ended", message.type)
+                reply = protocol.refuse(
+                    message.id, protocol.ERROR_FAILED, "{type}: failed on the service", {"type": message.type}
+                )
+            deferred.settle(reply)
+
+        self.end_sessions(ptys, ended)
+        return deferred
 
     def _req_store_forward(self, message: protocol.Message, client: Client) -> dict:
         self.store.record_forward(message.get("session"), message.get("to"))
@@ -3287,9 +3429,117 @@ class ServiceCore:
             self.sweep_archived()
             self.sweep_orphan_uploads()
         self.sweep_pending_uploads()
+        self._watch_archived_running()
         if not self._sweep_source:
             self._sweep_source = GLib.timeout_add_seconds(SWEEP_POLL_S, self._sweep_tick)
         self.check_gh()
+
+    def _agents_read(self) -> bool:
+        """Whether a reading of the CLI's agent list has landed in this run."""
+        return self.background is not None and self.background.poller.read_once
+
+    def _watch_archived_running(self) -> None:
+        """Have `note_archived_running` look, on the first start of a version
+        that stops what is archived: once the store's first scan is in, and the
+        first reading of the agent list or `ARCHIVED_RUNNING_WAIT_S`. A list
+        that has not been read by then is looked at when it is, if it is in
+        this run. With a keeper nobody can read there is no look in this run:
+        it would find nothing, and be the only one."""
+        if self.state is None or self.store is None or self.keeper_unread:
+            return
+        if all(self.state.archived_running_notified.values()):
+            return
+        deadline = time.monotonic() + ARCHIVED_RUNNING_WAIT_S
+
+        def look() -> bool:
+            read = self._agents_read()
+            if not self.store.applied or not (read or time.monotonic() >= deadline):
+                return GLib.SOURCE_CONTINUE
+            self._archived_look = 0
+            try:
+                self.note_archived_running()
+            except Exception:  # never let housekeeping take the service down
+                log.warning("the look for archived sessions that run failed", exc_info=True)
+            if not read and self.background is not None and not self.keeper_unread:
+                self._archived_look = GLib.timeout_add_seconds(ARCHIVED_RUNNING_LATE_S, look)
+            return GLib.SOURCE_REMOVE
+
+        self._archived_look = GLib.timeout_add(500, look)
+
+    def _unlisted_flags(self, session_id: str) -> dict:
+        """What a client is told of a session with no row, whose flags no item
+        holds: an archived one may run on, and what stops it asks about that."""
+        flags = {}
+        if self.activity is not None:
+            flags["busy"] = session_id in self.activity.tracker.busy()
+        if self.background is not None:
+            flags["background"] = self.background.row_background(session_id)
+        return flags
+
+    def archived_running(self, ptys: bool = True, agents: bool = True) -> list[str]:
+        """The sessions put away (archived, or their project is) that run: an
+        agent pty whose CLI runs (*ptys*), or a background agent (*agents*).
+        Each by the row that stands for it: its own where the store lists it,
+        else the archived one it went on from. One with a row still in the list
+        is not among them, whatever became of the ids it had before."""
+        store, state = self.store, self.state
+        running: set[str] = set()
+        if ptys:
+            running |= self.running_sessions()
+            running.update(
+                record.session.session_id
+                for record in self._records()
+                if not record.session.fork
+                and record.session.session_id
+                and record.session.has_running_command()
+            )
+        if agents and self.background is not None:
+            running |= set(self.background.background_ids)
+        found = []
+        for session in store.all_sessions():
+            session_id = session.session_id
+            if running.intersection(state.own_chain(session_id, self._listed)) and (
+                state.is_archived(session_id) or state.is_project_archived(session.project_name)
+            ):
+                found.append(session_id)
+        return found
+
+    def note_archived_running(self) -> None:
+        """Say, once in this state file's life, that sessions are archived and
+        run on: an earlier version left them so, and nothing here ends what no
+        gesture named. A row of the notification history, which a window turns
+        into the question whether to stop them. A look that finds none is the
+        one look all the same, and is spent only on what it could see: the ptys
+        at once, the background agents when their list has been read (with a row
+        of their own then, for those the first did not have), and neither while
+        a keeper nobody can read holds the ptys."""
+        if self.state is None or self.keeper_unread:
+            return
+        looked = self.state.archived_running_notified
+        due = [half for half in ("ptys", "agents") if not looked[half]]
+        if not self._agents_read() and "agents" in due:
+            due.remove("agents")
+        if not due:
+            return
+        found = [
+            sid
+            for sid in self.archived_running(ptys="ptys" in due, agents="agents" in due)
+            if sid not in self._archived_told
+        ]
+        self._archived_told.update(found)
+        self.state.set_archived_running_notified(*due)
+        if not found or self.notifications is None:
+            return
+        names = [
+            self.store.display_name(self.store.get_session(sid))[:ARCHIVED_RUNNING_NAME_MAX]
+            for sid in found
+        ]
+        args: dict[str, Any] = {"n": len(names), "names": ", ".join(names[:3])}
+        msgid = ARCHIVED_RUNNING_MSGID
+        if len(names) > 3:
+            args["more"] = len(names) - 3
+            msgid = ARCHIVED_RUNNING_MORE_MSGID
+        self.notifications.post(notifycenter.KIND_ARCHIVED_RUNNING, "", "Collins", "", msgid, args)
 
     def _sweep_tick(self) -> bool:
         self.sweep_archived()
@@ -3395,10 +3645,10 @@ class ServiceCore:
     def trash_expired_archives(self, session_ids: list[str]) -> list[str]:
         """The automatic delete (autodelete.maybe_sweep's *trash*): the path
         of *Delete archived sessions…* without the dialog. A session still
-        running (an agent pty on the service, or a background agent) is
-        skipped — it comes round again tomorrow — and a project this
-        empties is kept as an empty header: an automatic delete has nobody
-        to ask. Returns the ids that were not trashed."""
+        running (an agent pty on the service, or a background agent), or that
+        a running one may be writing (`unnamed_writer`), is skipped — it
+        comes round again tomorrow — and a project this empties is kept as
+        an empty header: an automatic delete has nobody to ask. Returns the ids that were not trashed."""
         from ..store import emptied_projects
 
         store, state = self.store, self.state
@@ -3407,7 +3657,10 @@ class ServiceCore:
         wanted = [
             sid
             for sid in session_ids
-            if sid in sessions_by_id and state.is_archived(sid) and not running(sid)
+            if sid in sessions_by_id
+            and state.is_archived(sid)
+            and not running(sid)
+            and not self.unnamed_writer(sessions_by_id[sid])
         ]
         skipped = [sid for sid in session_ids if sid not in wanted]
         if not wanted:
@@ -3483,8 +3736,11 @@ class ServiceCore:
         (`finishpush`), which `_push_finished` sends. The pull requests of a
         session no client has a tab for are re-read here
         (`SessionRecord.run_finished`)."""
+        ending = frozenset().union(*self._endings.values())
         for record in self._records():
             if record.session.session_id == session_id and not record.session.fork:
+                if record.pty_id in ending:
+                    return  # stopped because it was put away: nobody waits for this run
                 record.run_finished()
         self._broadcast(
             {
@@ -3501,6 +3757,9 @@ class ServiceCore:
         session has stood idle since): the notify_command, only while no
         client is subscribed (§3.13)."""
         if self.notifications is not None and not self._subscribers:
+            session = self.store.get_session(session_id) if self.store is not None else None
+            if session is not None and self.store.is_out_of_sight(session):
+                return  # put away since: nobody waits for this run
             item = self.store.get_item(session_id) if self.store is not None else None
             self.notifications.sink(
                 notifycenter.KIND_FINISHED,
@@ -4150,6 +4409,144 @@ class ServiceCore:
         (each item's `running` field)."""
         return {sid for sid in self.agent_pty_sessions().values() if sid}
 
+    # -- whose pty is whose, for a session that is put away
+
+    def _listed(self, session_id: str) -> bool:
+        """Whether the store lists a session by this id, with a row of its own."""
+        return self.store is not None and self.store.get_session(session_id) is not None
+
+    def _agents(self) -> dict[int, _AgentFacts]:
+        """Every agent pty that may still run or write, its CLI up or not, and
+        what it runs: the live ones, and those that have left the table with
+        their CLI's group hung up and not gone yet (`PtyServer.stopping`)."""
+        stopping = {entry.pty_id for entry in self.ptys.stopping()}
+        for pty_id in [pty_id for pty_id in self._stopping_facts if pty_id not in stopping]:
+            del self._stopping_facts[pty_id]
+        table = dict(self._stopping_facts)
+        for pty_id, session in self.agent_pty_sessions(include_finished=True).items():
+            pty = self.ptys.ptys[pty_id]
+            if getattr(pty, "_finished", False):
+                continue
+            record = self.sessions.get(pty_id)
+            agent_cwd = record.session.current_agent_cwd() if record is not None else None
+            table[pty_id] = _AgentFacts(session, pty.minted, pty.cwd, agent_cwd, pty.started)
+        return table
+
+    def session_ptys(self, session_ids: list[str]) -> list[int]:
+        """The agent ptys that run one of these sessions, or are still being
+        killed with one: what putting them away ends. A session's own, or one
+        a CLI was launched with this id for and is not bound to yet
+        (`Pty.minted`: the store can list the transcript first), or a later id
+        its conversation went on under and this row alone stands for
+        (`AppState.own_chain`). Never an earlier id, never a fork (the table
+        never says a fork runs its origin), never a session this one
+        started."""
+        wanted: set[str] = set()
+        for session_id in session_ids:
+            if self.state is not None:
+                wanted.update(self.state.own_chain(session_id, self._listed))
+            else:
+                wanted.add(session_id)
+        return [
+            pty_id for pty_id, facts in self._agents().items() if (facts.session or facts.minted) in wanted
+        ]
+
+    def project_ptys(self, project: str) -> list[int]:
+        """The agent ptys of *project*: each whose session the store files
+        there, and each whose session it does not know, or that has none yet,
+        whose directory is the project's."""
+        found = []
+        for pty_id, facts in self._agents().items():
+            session_id = facts.session or facts.minted
+            session = self.store.get_session(session_id) if session_id else None
+            if session is not None:
+                name = session.project_name
+            else:
+                name = sessions.project_name_for_cwd(facts.cwd or "")
+            if name == project:
+                found.append(pty_id)
+        return found
+
+    def unnamed_writer(self, session: sessions.Session) -> str | None:
+        """Why *session*'s transcript may be the one a running CLI writes
+        though no fact says so, as a msgid; None when nothing suggests it. A
+        fork's id is never learned, a `/clear` goes on in a new file under the
+        old id, and a new session is nameless for a moment. This is evidence,
+        good for leaving a file where it is and for nothing else: **no pty is
+        ever ended on it**."""
+        if session.session_id in self.held_session_ids():
+            return HELD_TRANSCRIPT_MSGID
+        path = Path(session.jsonl_path)
+        try:
+            written = path.stat().st_mtime
+        except OSError:
+            return None  # nothing there to take from anybody
+        now = time.time()
+        agents = self._agents()
+        near = {
+            pty_id: facts
+            for pty_id, facts in agents.items()
+            if written >= facts.started - UNNAMED_SLACK_S or now - facts.started < UNNAMED_YOUNG_S
+        }
+        if not near:
+            return None
+        provider = providers.get_provider(session.provider)
+        named = {facts.session or facts.minted for facts in agents.values()} - {None, ""}
+        if named.intersection(provider.transcript_origins(path)):
+            return CLEARED_INTO_MSGID
+        for pty_id, facts in near.items():
+            if facts.session or facts.minted:
+                continue
+            record = self.sessions.get(pty_id)
+            if record is not None and not (
+                self._cli_running.get(pty_id) or record.session.has_running_command()
+            ):
+                continue  # a shell alone writes no transcript
+            if any(path in provider.transcripts_for_cwd(cwd) for cwd in {facts.cwd, facts.agent_cwd} if cwd):
+                return UNNAMED_WRITER_MSGID
+        return None
+
+    def runs_in(self, path: str) -> bool:
+        """Whether a session's CLI runs in the directory *path* or below it:
+        where its shell started, or where the agent is now."""
+        for record in self._records():
+            pty = self.ptys.ptys.get(record.pty_id)
+            if pty is None or not (self._cli_running.get(pty.id) or record.session.has_running_command()):
+                continue
+            places = {pty.cwd, record.session.current_agent_cwd()}
+            if any(sessions.path_within(path, cwd) for cwd in places if cwd):
+                return True
+        return False
+
+    def _stopping_in(self, path: str) -> bool:
+        """Whether a job a close hung up is still dying in *path*."""
+        self._agents()  # prunes the facts
+        places = {entry.cwd for entry in self.ptys.stopping()}
+        places.update(facts.agent_cwd for facts in self._stopping_facts.values())
+        return any(sessions.path_within(path, cwd) for cwd in places if cwd)
+
+    def _when_free(self, path: str) -> Callable[[], None]:
+        """What a worktree's trash waits for on its job's thread: the jobs
+        still dying in *path* gone (looked at here, on the main loop), then
+        no session's CLI running there."""
+        landed = threading.Event()
+        free = [False]
+
+        def look() -> bool:
+            if self._stopping_in(path):
+                return GLib.SOURCE_CONTINUE
+            free[0] = not self.runs_in(path)
+            landed.set()
+            return GLib.SOURCE_REMOVE
+
+        GLib.timeout_add(250, look, priority=GLib.PRIORITY_DEFAULT)
+
+        def wait() -> None:
+            if not landed.wait(LANDING_WAIT_S) or not free[0]:
+                raise jobs.JobRefused(WORKTREE_IN_USE_MSGID)
+
+        return wait
+
     def table_row(self, pty_id: int) -> dict | None:
         """The `pty` event a subscriber is sent for one row of the pty
         table (``table: true``: the sidebar's, never a view's); None for a
@@ -4310,23 +4707,7 @@ class ServiceCore:
             except Exception:
                 log.exception("could not record the sessions to resume")
         for record in chosen:
-            pty_id = record.pty_id
-            if pty_id is None or pty_id not in self.ptys.ptys:
-                continue
-            session = record.session
-            exit_text = None
-            try:
-                exit_text = session.provider.graceful_exit()
-            except Exception:  # noqa: BLE001 - a provider's failure is not the stop's
-                log.exception("stop: no exit keystrokes for %s", record.handle)
-            force = self._force_close_for(pty_id)
-            if exit_text and session.has_running_command():
-                try:
-                    session.begin_close(exit_text, False, force)
-                    continue
-                except Exception:  # noqa: BLE001
-                    log.exception("stop: the close flow of %s failed", record.handle)
-            force()
+            self._end_record(record)
         deadline = time.monotonic() + STOP_BOUND_S
 
         def settled() -> bool:
@@ -4351,6 +4732,78 @@ class ServiceCore:
 
         GLib.timeout_add(100, settled)
         return ids
+
+    def _end_record(self, record: hosting.SessionRecord) -> None:
+        """End one session with nobody left to ask: the provider's exit
+        keystrokes and the close flow that goes with them, forced by the
+        service itself when its budget runs out; at once where there are no
+        keystrokes, or no CLI to take them."""
+        pty_id = record.pty_id
+        if pty_id is None or pty_id not in self.ptys.ptys:
+            return
+        session = record.session
+        exit_text = None
+        try:
+            exit_text = session.provider.graceful_exit()
+        except Exception:  # noqa: BLE001 - a provider's failure is not the stop's
+            log.exception("stop: no exit keystrokes for %s", record.handle)
+        force = self._force_close_for(pty_id)
+        if exit_text and session.has_running_command():
+            try:
+                session.begin_close(exit_text, False, force)
+                return
+            except Exception:  # noqa: BLE001
+                log.exception("stop: the close flow of %s failed", record.handle)
+        force()
+
+    def end_sessions(self, pty_ids: list[int], done: Callable[[set[int]], None] | None = None) -> None:
+        """End the agent ptys *pty_ids*, whose sessions a person put away
+        (archived, trashed or deleted): each as `stop_sessions` ends one
+        (`_end_record`), but nothing is recorded to resume. One already
+        closing is left to that close. What is still there after `END_BOUND_S`
+        is closed by force. *done* is called once, with what is left: with
+        nothing as soon as the last one has gone, else with those still there
+        when even the force's own grace has passed. A service that stops
+        meanwhile never calls it (`_stop_services`): its ptys leave the table
+        because the keeper has them, not because they ended."""
+        wanted = frozenset(pty_ids)
+        for pty_id in wanted:
+            record = self.sessions.get(pty_id)
+            if pty_id not in self.ptys.ptys:
+                continue  # hung up already: only waited for
+            if record is None:
+                self.force_close(pty_id)
+            elif not record.session.closing:
+                log.info("session %s: put away; ending it", record.handle)
+                self._end_record(record)
+        if not wanted:
+            if done is not None:
+                done(set())
+            return
+        deadline = time.monotonic() + END_BOUND_S
+        give_up = deadline + ptyserver.CLOSE_GRACE_MS / 1000 + 1
+        forced = False
+        source = 0
+
+        def look() -> bool:
+            nonlocal forced
+            stopping = {entry.pty_id for entry in self.ptys.stopping()}
+            alive = {pty_id for pty_id in wanted if pty_id in self.ptys.ptys or pty_id in stopping}
+            now = time.monotonic()
+            if alive and not forced and now >= deadline:
+                forced = True
+                log.warning("%d session(s) put away still up; closing them", len(alive))
+                for pty_id in alive & set(self.ptys.ptys):
+                    self.force_close(pty_id)
+            if alive and now < give_up:
+                return GLib.SOURCE_CONTINUE
+            self._endings.pop(source, None)
+            if done is not None:
+                done(alive)
+            return GLib.SOURCE_REMOVE
+
+        source = GLib.timeout_add(END_POLL_MS, look)
+        self._endings[source] = wanted
 
     def force_close(self, pty_id: int) -> None:
         """End agent pty *pty_id* now: its session's close poll stopped and
@@ -4413,6 +4866,15 @@ class ServiceCore:
 
     def _stop_services(self) -> None:
         self.cancel_restart()
+        # Nothing that waits for a session to end goes on: a suspend empties
+        # the pty table with every session still running in the keeper, and a
+        # transcript would be trashed under one.
+        for source in self._endings:
+            GLib.source_remove(source)
+        self._endings.clear()
+        if self._archived_look:
+            GLib.source_remove(self._archived_look)
+            self._archived_look = 0
         self._stop_starter()
         # Every reach stream ends with the service, the stop's and the
         # suspend's alike (the clients are disconnected by then, so there

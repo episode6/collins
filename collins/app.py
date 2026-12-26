@@ -92,6 +92,10 @@ log = logging.getLogger(__name__)
 # needs at runtime has to live in here (see pyproject.toml's package-data).
 _PACKAGE_ICONS = Path(__file__).resolve().parent / "icons"
 
+# What the desktop notification about archived sessions that run on is sent and
+# withdrawn under: it has no session's key.
+ARCHIVED_RUNNING_KEY = "collins-archived-running"
+
 # Icon-theme search-path roots, most specific first; the first that exists wins.
 #
 # Collins' action icons are app-private artwork sitting on generic names —
@@ -1769,6 +1773,11 @@ class App(Adw.Application):
         open_update.connect("activate", self._on_open_update)
         self.add_action(open_update)
 
+        # The same for the notification about archived sessions that run on.
+        stop_archived = Gio.SimpleAction.new("stop-archived-running", None)
+        stop_archived.connect("activate", self._on_stop_archived_running)
+        self.add_action(stop_archived)
+
         # Every notification Collins has raised, and the badges' number (see
         # notifycenter). One per app, shared by every window, loaded from and
         # written back to state.json through the listener below — connected
@@ -1788,6 +1797,8 @@ class App(Adw.Application):
         # when its row is read (the update has no session key to be
         # withdrawn under; see _on_notifications_changed).
         self._update_desktop_sent = False
+        # The same for the one about archived sessions that run on.
+        self._archived_desktop_sent = False
         self.notification_center.connect(self._on_notifications_changed)
 
         self._status_icon: statusicon.StatusIcon | None = None
@@ -1995,6 +2006,11 @@ class App(Adw.Application):
         ):
             self._update_desktop_sent = False
             self.withdraw_notification(updatecheck.DESKTOP_KEY)
+        if self._archived_desktop_sent and not self.notification_center.has_unread_kind(
+            notifycenter.KIND_ARCHIVED_RUNNING
+        ):
+            self._archived_desktop_sent = False
+            self.withdraw_notification(ARCHIVED_RUNNING_KEY)
         self.refresh_status_icon()
 
     def _on_session_archived(self, _store, session_id: str) -> None:
@@ -2816,13 +2832,6 @@ class App(Adw.Application):
             + reachstatus.left_ptys(lent, self._lent_left, time.monotonic(), shown)
         )
 
-    def withdraw_forgotten(self, session_id: str) -> None:
-        """*session_id*'s transcript was trashed or deleted: what this device
-        lends the session goes with it, shown or not (D33)."""
-        self.take_back_access(
-            [pty for pty, session in self._lent_sessions().items() if session == session_id]
-        )
-
     def _lent_sessions(self) -> dict[int, str | None]:
         """The agent ptys this device lends something, and whose they are."""
         lent = self.reach_client.lent() if self.reach_client is not None else {}
@@ -3362,11 +3371,15 @@ class App(Adw.Application):
             window.run_finished_unshown(session_id)
 
     def _on_row_posted(self, row: notifycenter.Notification) -> None:
-        """The service posted *row*, a message or a bell of a session with no
-        tab or a word of the web interface's (RemoteNotifications.on_posted):
-        the main window announces it. A session some window has a tab for is
-        announced from its tab. What the launch's own snapshot brings comes
+        """The service posted *row* (RemoteNotifications.on_posted): a message
+        or a bell of a session with no tab or a word of the web interface's,
+        which the main window announces (a session some window has a tab for is
+        announced from its tab), or the word that archived sessions run on,
+        which is no session's. What the launch's own snapshot brings comes
         before there is a window, and waits for it (`_announce_owed`)."""
+        if row.kind == notifycenter.KIND_ARCHIVED_RUNNING:
+            self.announce_archived_running(row)
+            return
         if row.session_id and session_window(self, row.session_id) is not None:
             return
         window = self._main_window()
@@ -3858,21 +3871,8 @@ class App(Adw.Application):
         notifications* switch has its say the way it does for every card
         (notifycenter.without_cards). Public for the e2e check, which
         hands in a release rather than asking GitHub for one."""
-        center = self.notification_center
-        row = updatecheck.notification(center, release)
-        windows = [w for w in self.get_windows() if isinstance(w, MainWindow)]
-        active = next((w for w in windows if w.is_active()), None)
-        focus = notifycenter.FOCUS_ELSEWHERE if active is not None else notifycenter.FOCUS_UNFOCUSED
-        deliveries = notifycenter.delivery(notifycenter.KIND_UPDATE, focus)
-        if not self.state.get_setting("inapp_notifications"):
-            deliveries = notifycenter.without_cards(deliveries)
-        if notifycenter.DELIVER_ROW in deliveries:
-            row = center.post(row)
-        if notifycenter.DELIVER_CARD in deliveries and active is not None:
-            active.notify_cards.show(row)
-        if notifycenter.DELIVER_SOUND in deliveries:
-            notifysound.play(self.state.get_setting(notifypanel.SOUND_SETTING))
-        if notifycenter.DELIVER_DESKTOP in deliveries:
+        row = updatecheck.notification(self.notification_center, release)
+        if self._announce_of_no_session(row, post=True):
             notification = Gio.Notification.new(row.title)
             notification.set_body(row.body)
             notification.set_icon(Gio.ThemedIcon.new(self.get_application_id() or APP_ID))
@@ -3880,6 +3880,47 @@ class App(Adw.Application):
             self._update_desktop_sent = True
             self.send_notification(updatecheck.DESKTOP_KEY, notification)
         return GLib.SOURCE_REMOVE
+
+    def announce_archived_running(self, row: notifycenter.Notification) -> None:
+        """Sessions archived by an earlier version run on (the service's row,
+        once in its state file's life): announced as an update is, and a click
+        asks whether to stop them (`win.stop-archived-running`)."""
+        if self._announce_of_no_session(row):
+            notification = Gio.Notification.new(row.title)
+            notification.set_body(row.body)
+            notification.set_icon(Gio.ThemedIcon.new(self.get_application_id() or APP_ID))
+            notification.set_default_action("app.stop-archived-running")
+            self._archived_desktop_sent = True
+            self.send_notification(ARCHIVED_RUNNING_KEY, notification)
+
+    def _announce_of_no_session(self, row: notifycenter.Notification, post: bool = False) -> bool:
+        """Deliver *row*, which no session raised, where the user is: the card
+        and the sound, the row itself with *post* (else it is in the history
+        already). True when a desktop notification is wanted as well, which
+        only the caller knows the click of."""
+        windows = [w for w in self.get_windows() if isinstance(w, MainWindow)]
+        active = next((w for w in windows if w.is_active()), None)
+        focus = notifycenter.FOCUS_ELSEWHERE if active is not None else notifycenter.FOCUS_UNFOCUSED
+        deliveries = notifycenter.delivery(row.kind, focus)
+        if not self.state.get_setting("inapp_notifications"):
+            deliveries = notifycenter.without_cards(deliveries)
+        if post and notifycenter.DELIVER_ROW in deliveries:
+            row = self.notification_center.post(row)
+        if notifycenter.DELIVER_CARD in deliveries and active is not None:
+            active.notify_cards.show(row)
+        if notifycenter.DELIVER_SOUND in deliveries:
+            notifysound.play(self.state.get_setting(notifypanel.SOUND_SETTING))
+        return notifycenter.DELIVER_DESKTOP in deliveries
+
+    def _on_stop_archived_running(self, *_args) -> None:
+        """The desktop notification's click: the question, on a main window."""
+        self._present_main_window()
+        window = self._main_window()
+        if window is not None:
+            window.activate_action("win.stop-archived-running", None)
+        for row in self.notification_center.rows():
+            if row.kind == notifycenter.KIND_ARCHIVED_RUNNING:
+                self.notification_center.mark_read(row.id)
 
     def _on_open_update(self, _action, param: GLib.Variant) -> None:
         """The desktop notification's click: open the release's page from

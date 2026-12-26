@@ -334,9 +334,12 @@ def test_mark_caps_mirror_the_stores_caps():
 
 
 def test_post_kinds_are_the_notifications_a_client_has_to_make():
+    """Not a finished run, the word that archived sessions still run, nor the
+    web interface's: those are the service's to say."""
     from collins import notifycenter
 
-    assert p.POST_KINDS == notifycenter.KINDS - {notifycenter.KIND_FINISHED, notifycenter.KIND_WEB}
+    own = {notifycenter.KIND_FINISHED, notifycenter.KIND_ARCHIVED_RUNNING, notifycenter.KIND_WEB}
+    assert p.POST_KINDS == notifycenter.KINDS - own
 
 
 # ---- the table -------------------------------------------------------------------

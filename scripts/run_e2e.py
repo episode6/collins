@@ -67,7 +67,7 @@ SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 CHECK_SECONDS = {
     "check_server_families.py": 74.4,  # run 41350346194 (PR 646)
     "check_remote_connecting.py": 4.5,  # measured locally (PR 696)
-    "check_reach_exec.py": 28.0,  # measured locally
+    "check_reach_exec.py": 60.0,  # measured locally
     "check_web_listener.py": 43.0,  # measured locally (7 s of it the timeouts it waits for)
     "check_web_sidebar.py": 25.0,  # measured locally
     "check_prefs_web.py": 19.0,  # measured locally
@@ -75,13 +75,14 @@ CHECK_SECONDS = {
     "check_tabless_notifications.py": 60.0,  # measured locally
     "check_tabless_presence.py": 45.0,  # measured locally
     "check_reach_launch.py": 10.5,  # measured locally (a skip in CI: no namespace there)
-    "check_reach_chip.py": 56.0,  # measured locally (three service restarts)
+    "check_reach_chip.py": 75.0,  # measured locally (three service restarts)
     "check_tabless_prs.py": 32.0,  # measured locally
     "check_single_tab.py": 32.0,  # measured locally
     "check_single_tab_text.py": 27.0,  # measured locally
     "check_start_session_worktree.py": 28.5,  # measured locally
-    "check_archive_worktree.py": 28.3,
-    "check_archive_running.py": 12.0,  # not yet timed on CI: estimated
+    "check_archive_worktree.py": 50.0,  # measured locally
+    "check_archive_running.py": 50.0,  # measured locally
+    "check_archive_stops.py": 80.0,  # measured locally
     "check_pr_refresh_on_finish.py": 18.5,
     "check_composer_paste_back.py": 18.1,
     "check_sandbox_policy.py": 29.0,

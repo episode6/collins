@@ -114,9 +114,12 @@ via the base class, never `_SearchableGroup.add` (the filter calls
 `get_title()` on `group.rows`). `Adw.ComboRow` values get ~130 px: short
 labels, explanation in the subtitle (a two-line subtitle squeezes the value
 to ~40 px). `Adw.ComboRow` section headers need libadwaita 1.6 (floor is
-1.5) — lists stay flat. Behaviour settings (`archive_running_session`,
-`quit_with_running_sessions`) are enums `ask | exit | background` (quit
-adds `hide` and `detach`, its default since PR-1.12c; an install that had
+1.5) — lists stay flat. Behaviour settings are enums. `archive_running_session` is `ask | exit`
+(*Ask* / *Never Ask*: whether to ask, the session is stopped either way;
+`state.SETTING_CHOICES` holds it to the two, an older `detach` or
+`background` read as `ask` and written back, another value over the API
+refused). `quit_with_running_sessions` is `ask | exit | hide | detach`
+(`detach` its default since PR-1.12c; an install that had
 `ask` moves to `detach` once, `state.migrate_device_settings`, marked by
 the row-less `quit_detach_migrated`). The status-icon row watches host availability live
 (`_on_status_icon_host`).

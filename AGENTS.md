@@ -200,6 +200,14 @@ left behind after the agent exits is not a running row. The service
 refuses to spawn a second CLI on a session already running (`refused`,
 "This session is already running in the Collins service", `args.pty`; fork
 spawns are exempt), and the client attaches instead.
+**Putting a session away ends it, and the service is what makes that so**:
+`store.archive`, `store.archive-project`, `store.trash` and `store.delete` all
+go through `ServiceCore.end_sessions` (the way a client's stop goes: exit keys,
+then a kill), a trash and a delete answering only once the file is nobody's.
+What a gesture ends is `session_ptys`: the ptys of the row's `own_chain` and no
+others; no sweep, restore, service start or automatic delete ends anything.
+A window asks (`collins/archiverules.py` words it) and holds the row until the
+pty is gone.
 
 **The wire.** `api/protocol.py` (stdlib-only) is the message table (types,
 direction, fields and bounds), `validate` / `validate_response`, JSON
@@ -571,13 +579,12 @@ the rows (`RemoteStore.set_lent`, through the pty table, to
 (`win.stop-client-access`) stand while something is on, and on the status
 icon's menu line; the quit dialog says what a quit ends (both count
 conversations, `RemoteStore.lent_sessions`, not ptys). **What is lent needs
-a place that shows it**: a session put away (archived, its project archived, by
-its own id or an earlier one of its forward chain; its transcript gone by
-another client's hand) with no tab and no row here is taken back
+a place that shows it**: an archive or a trash ends the session and the access
+with it, and one that runs while archived (opened from the shown archive) is
+taken back once it has no tab and no row here
 (`App.withdraw_put_away`, at an archive, a refresh of the list, a tab's detach,
 a move of what is lent and a move of the pty table;
-`reachstatus.put_away_ptys` decides, off the mirrors alone), and one whose
-transcript this device removed outright. So is a pty that has been out of the
+`reachstatus.put_away_ptys` decides, off the mirrors alone). So is a pty that has been out of the
 table, alive, for `REACH_LEFT_S` with no tab here (its CLI left a shell another
 client holds: `reachstatus.left_ptys`).
 Preferences' *Client
@@ -869,6 +876,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | MCP socket | `$XDG_RUNTIME_DIR/collins/<app id>/mcp.sock` |
 | The client reach socket, alone in its directory (0700; every sandboxed box is given it read-only) | `$XDG_RUNTIME_DIR/collins/<app id>/sock/reach.sock` |
 | The API socket and the local proof (`local-proof`: 32 random bytes, 0600, minted at each service start; the client reads it from its *own* filesystem at a path it computes itself, and sends no proof if it is not a regular 0600 file of its uid) | `$XDG_RUNTIME_DIR/collins/<app id>/api.sock` and `local-proof` (0700 directory; with no runtime dir, `~/.local/state/collins/<app id>/`) |
+| Whether the person was told of the sessions an earlier version archived and left running (`archived_running_notified`: `ptys` and `agents`, each true once looked at) | `state.json` (the service's alone) |
 | The sessions a stopping service ended, resumable when a client reopens its `open_tabs` (empty when a keeper kept them running) | `state.json` (`resume_on_start`, the service's alone) |
 | What a session's launch able to route needs (the tools found, the reach socket, the pty; the launcher reads it once) and what `pasta` said beside it (`.err`) | `$XDG_RUNTIME_DIR/collins/<app id>/reach/<uuid>.json` (0600 in a 0700 directory; no box may be given it; removed with the launch, the rest swept at a service start; with no runtime dir, `~/.local/state/collins/reach/<app id>/`) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |
@@ -1034,7 +1042,7 @@ spec's `%changelog`.
 
 | Area | Modules | Skill |
 | --- | --- | --- |
-| Session discovery, the store and its mirror, sidebar, state.json and its mirror, titles, worktrees, background agents, busy detection, adding and cloning projects | `sessions` `providers` `store` `remotestore` `models` `state` `remotestate` `sidebar` `titles` `bgstatus` `bgblock` `service/bgagents` `activity` `trust` `chats` `projecticons` `remoteicons` `uploads` `clonerepo` `clonedialog` | `collins-sessions-and-sidebar` |
+| Session discovery, the store and its mirror, sidebar, state.json and its mirror, titles, worktrees, background agents, busy detection, adding and cloning projects | `sessions` `providers` `store` `remotestore` `archiverules` `models` `state` `remotestate` `sidebar` `titles` `bgstatus` `bgblock` `service/bgagents` `activity` `trust` `chats` `projecticons` `remoteicons` `uploads` `clonerepo` `clonedialog` | `collins-sessions-and-sidebar` |
 | The session tab: VTE, spawn/resume/attach, close flows, prompt-line reading, links (the click resolved on the service, the transcript's tail read there, the root's names), the "is this a git checkout" question, footer, transcript resolver | `terminal` `window` `shellinput` `linkpatterns` `transcriptlinks` `service/transcripttail` `checkouts` `transcript` `vtehtml` `proctree` `taborder` | `collins-terminal-tab` |
 | Service (the split): `collins-service`'s process (lock, login-shell capture, stop sequence, `--check`); the keeper (every pty child's parent, the masters handed over its socket, the adoption and the repaint at the next start); the pty stream filter, query responder and mode tracker; the screen model of record with its goldens, parity check and redraw; the pty server (spawn, the read loop and write queue, attach by redraw, the active client's size, sinks and their flow control, exit, the saved model, the `ptys` table); the request router; a session on the service (`Session`, its hosted record and pushed facts, the busy and finish tracker, background agents); the socket (server, client with its sync channel, the connection manager and its reconnect); the client's mirror of a session, the childless VTE and its ports; the API's message table, validation, framing, binary header, protocol version; the debug API | `service/main` `service/keeper` `service/core` `service/termstream` `service/termscreen` `service/ptyserver` `service/storefeed` `service/jobs` `service/diffs` `service/gitfeed` `service/files` `service/session` `service/hosting` `service/ports` `service/tracking` `service/finish` `service/bgagents` `api/protocol` `api/server` `api/client` `apilink` `versionmismatch` `connection` `clientsession` `ptyclient` `jobclient` `remotediffs` `remotegit` `blobcache` `remotestore` `remotestate` `sandboxstatus` `bgblock` | `collins-terminal-tab` (the stream, the screen model, the pty server, Session, the client side, detach and reopen), `collins-panel-dock` (panel shells on the pty server, the history the service writes), `collins-session-mcp-tools` (the protocol), `collins-sessions-and-sidebar` (the store and state over the API, the mirrors, running rows, background agents), `collins-sandboxed-sessions` (the sandbox host on the service), `collins-testing` (the per-check service, the debug API) |
 | Client reach: a session running commands on the machine of the window that shows it, or launched able to use its network (which no window lends yet): the relay (offers, the serving client, streams and their windows, the `reach` event), the socket a session's programs ask on and who is answered, `collins-client` and its environment, the window's end (what a session is lent, the commands it runs here, the connections it has dialled here and their ends), which networks this device lends, the guard for a window that dies, the launch in a namespace with its forwarder and the probe, the footer's Client access chip | `service/reach` `service/reachserver` `reachrun` `reachfwd` `reachexec` `reachclient` `reachroutes` `reachguard` `reachchip` `reachstatus` | `collins-client-reach` |

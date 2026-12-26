@@ -60,8 +60,9 @@ row's name and star are re-projected at once (as they are for any change
 of a name, a title switch or the favorites in the mirror, a write made
 straight on the state included). The new row order of a
 favorite or an archive waits for the service's `rows`: one round trip.
-`trash_many`, `delete` and the lookups wait for their reply (`Link.call`,
-on the sync channel), so their callers wait the way they wait on a dialog.
+`trash`, `trash_many` and `delete` call back: the service stops the sessions
+first, which can take it some twenty seconds, and the main loop does not wait
+for that. The lookups wait for their reply (`Link.call`, on the sync channel).
 
 **Forwarders kept for the e2e checks and the panel code**: `sessions`
 (the dict of every session, paging), `pr_store` (the mirror of the
@@ -77,7 +78,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from gi.repository import Gio, GObject
@@ -85,6 +86,7 @@ from gi.repository import Gio, GObject
 from . import apilink, chats, uistate
 from .api import protocol
 from .api.protocol import RequestRefused
+from .i18n import translate
 from .models import SessionItem
 from .sessions import Session, project_name_for_cwd, worktree_project_root
 from .state import merge_project_order, move_in_order
@@ -191,9 +193,6 @@ class RemoteStore(GObject.Object):
         self._fields: dict[str, dict] = {}  # session id -> its item fields, as last sent
         self._items: dict[str, SessionItem] = {}
         self._paged = False
-        # The sessions the service said are gone from its store (`item`'s
-        # `removed`): a transcript trashed or deleted, by this client or not.
-        self._removed: set[str] = set()
         self._missing: set[str] = set()  # lookups that found nothing, until the next rows
         self._summary = {"total": 0, "hidden": 0, "size": 0, "projects": (), "chats": 0}
         self._projects: frozenset[str] = frozenset()
@@ -235,7 +234,6 @@ class RemoteStore(GObject.Object):
         so the sidebar redraws once, not twice."""
         self.known_sessions.clear()
         self._fields.clear()
-        self._removed.clear()
         self._paged = False
         self._missing.clear()
         self.kept_open_tabs = []
@@ -253,9 +251,7 @@ class RemoteStore(GObject.Object):
         if event.get("removed"):
             self.known_sessions.pop(session_id, None)
             self._fields.pop(session_id, None)
-            self._removed.add(session_id)
             return
-        self._removed.discard(session_id)
         changed = {k: v for k, v in event.items() if k not in ("t", "session", "removed")}
         fields = self._fields.setdefault(session_id, {})
         fields.update(changed)
@@ -497,16 +493,43 @@ class RemoteStore(GObject.Object):
         return bool(self._fields.get(session_id, {}).get("running")) or self._table_runs(session_id)
 
     def pty_for(self, session_id: str) -> int | None:
-        """The agent pty running *session_id*, or the session its forward
-        chain continued under (newest first); None when none runs it."""
-        if not session_id:
-            return None
-        chain = list(reversed(self.state.forward_chain(session_id))) or [session_id]
-        for sid in chain:
+        """The agent pty running *session_id*, or an id it continued under
+        that has no row of its own (newest first): what an archive of the
+        session ends. None when none runs it."""
+        return self._newest_pty(self.own_chain(session_id)) if session_id else None
+
+    def pty_to_open(self, session_id: str) -> int | None:
+        """The agent pty a click on *session_id* shows: running it, or any id
+        its forward chain went on under (newest first), one with a row of its
+        own included. That row's word that it replaced this one comes a moment
+        after the forward does, and a click in between must not start a second
+        CLI on the older transcript. For showing only: what a person ends is
+        `pty_for`'s."""
+        return self._newest_pty(self.state.forward_chain(session_id)) if session_id else None
+
+    def _newest_pty(self, chain: list[str]) -> int | None:
+        for sid in reversed(chain):
             for pty, row in sorted(self._agent_ptys.items()):
                 if row.get("session") == sid:
                     return pty
         return None
+
+    def own_chain(self, session_id: str) -> list[str]:
+        """The ids *session_id*'s row speaks for (`AppState.own_chain`), by
+        the sessions this mirror was told of."""
+        return self.state.own_chain(session_id, self.known_sessions.__contains__)
+
+    def project_ptys(self, project_name: str) -> list[int]:
+        """The agent ptys an archive of the project ends, as
+        `ServiceCore.project_ptys` finds them: by the session where it is
+        known, else by the directory."""
+        found = []
+        for pty, row in sorted(self._agent_ptys.items()):
+            session = self.known_sessions.get(row.get("session") or "")
+            name = session.project_name if session else project_name_for_cwd(row.get("cwd") or "")
+            if name == project_name:
+                found.append(pty)
+        return found
 
     def agent_ptys(self) -> dict[int, dict]:
         """Every agent pty the service runs: pty id -> ``{"session": id or
@@ -639,14 +662,11 @@ class RemoteStore(GObject.Object):
         )
 
     def is_put_away(self, session_id: str) -> bool:
-        """Whether nothing brings the session a row in the list as it is: its
-        transcript went, or it, its project or a session it continued was
-        archived. By what this mirror holds: the service is never asked."""
-        if session_id in self._removed:
-            return True
+        """Whether nothing brings the session a row in the list as it is: it,
+        its project or a session it continued was archived. By what this
+        mirror holds: the service is never asked."""
         # A row stands for the ids its conversation went on under (`lent_ptys`),
-        # so an archive of an earlier one puts this one away too. Not a
-        # removal: the row of the id that goes on may only be late.
+        # so an archive of an earlier one puts this one away too.
         earlier = (old for old in self.state.session_forwards if session_id in self.state.forward_chain(old))
         return any(map(self._is_archived, {session_id, *earlier}))
 
@@ -733,6 +753,27 @@ class RemoteStore(GObject.Object):
         self._take_records(reply.get("sessions"))
         self._paged = True
 
+    def page_archived_again(self) -> None:
+        """The archived sessions as they are now: `busy` and `background` of
+        one with no row move with no event to say so."""
+        self._paged = False
+        self._page_archived()
+
+    def is_busy(self, session_id: str) -> bool:
+        """Whether the session works right now, with a row or without."""
+        return bool(self._said(session_id, "busy"))
+
+    def background_of(self, session_id: str) -> str:
+        """An `item`'s `background` ("running", "pending" or ""), with a row
+        or without."""
+        return str(self._said(session_id, "background") or "")
+
+    def _said(self, session_id: str, prop: str):
+        item = self._items.get(session_id)
+        if item is not None:
+            return item.get_property(prop)
+        return self._fields.get(session_id, {}).get(prop)
+
     # -- mutations (each a request; see the module docstring) -------------------------
 
     def refresh(self, force_rebuild: bool = False) -> None:
@@ -794,25 +835,35 @@ class RemoteStore(GObject.Object):
             mutate=lambda: self.state.set_project_archived(project_name, archived),
         )
 
-    def trash(self, session_id: str) -> str | None:
-        """Move the transcript to trash. Returns an error message or None."""
-        return self.trash_many([session_id]).get(session_id)
+    def trash(self, session_id: str, then: Callable[[str], None]) -> None:
+        """Move the transcript to the trash, its session stopped first; *then*
+        is called with why it was not, or ""."""
+        self.trash_many([session_id], lambda errors: then(errors.get(session_id, "")))
 
-    def trash_many(self, session_ids: list[str]) -> dict[str, str]:
+    def trash_many(self, session_ids: list[str], then: Callable[[dict[str, str]], None]) -> None:
+        """Move the transcripts to the trash, their sessions stopped first;
+        *then* is called with why for each that was not."""
         if not session_ids:
-            return {}
-        try:
-            reply = self._link.call({"t": "store.trash", "sessions": list(session_ids)})
-        except RequestRefused as refusal:
-            return {session_id: refusal.msgid for session_id in session_ids}
-        return dict(reply.get("errors") or {})
+            then({})
+            return
 
-    def delete(self, session_id: str) -> str | None:
-        try:
-            reply = self._link.call({"t": "store.delete", "session": session_id})
-        except RequestRefused as refusal:
-            return refusal.msgid
-        return reply.get("error") or None
+        def replied(reply: dict) -> None:
+            then({sid: translate(why) for sid, why in (reply.get("errors") or {}).items()})
+
+        def refused(refusal: RequestRefused) -> None:
+            why = translate(refusal.msgid, refusal.details)
+            then(dict.fromkeys(session_ids, why))
+
+        self._link.send({"t": "store.trash", "sessions": list(session_ids)}, replied, refused)
+
+    def delete(self, session_id: str, then: Callable[[str], None]) -> None:
+        """Delete the transcript, its session stopped first; *then* as
+        `trash`'s."""
+        self._link.send(
+            {"t": "store.delete", "session": session_id},
+            lambda reply: then(translate(reply.get("error") or "")),
+            lambda refusal: then(translate(refusal.msgid, refusal.details)),
+        )
 
     def record_forward(self, old_id: str, new_id: str) -> None:
         if not apilink.has(protocol.CAP_BACKGROUND):

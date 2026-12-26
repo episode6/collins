@@ -7,18 +7,20 @@
 """Level 2, the store: the list a person organises.
 
 A session the sessions checks bound (or one made here) is renamed, starred,
-looked up, archived and restored; a notification is posted and seen; folder
-trust is asked; the transcript's tail and export are answered.
+looked up, archived and restored; one that runs is ended by an archive and by a
+trash; a notification is posted and seen; folder trust is asked; the
+transcript's tail and export are answered.
 """
 
 from __future__ import annotations
 
+import os
 import time
 
 from .. import client as apiclient
 from ..reporter import CheckFailed
 from ..runner import TERM, Run
-from .sessions import spawn_session
+from .sessions import Session, spawn_session
 
 
 def a_session(run: Run, client: apiclient.Client, notes: list[str]) -> str:
@@ -26,6 +28,15 @@ def a_session(run: Run, client: apiclient.Client, notes: list[str]) -> str:
     if run.known_session:
         if any(e.type == "item" and e.get("session") == run.known_session for e in client.events):
             return run.known_session
+    s = a_running_session(run, client, notes)
+    client.call("close", pty=s.pty, mode="kill")
+    client.wait_for(lambda e: e.type == "pty-exited" and e.get("pty") == s.pty, 15.0)
+    run.known_session = s.id
+    return s.id
+
+
+def a_running_session(run: Run, client: apiclient.Client, notes: list[str]) -> Session:
+    """A session of the check's own, bound, listed and running."""
     s = spawn_session(run, client, notes)
     if not client.wait_until(lambda: s.facts().get("takes_prompt") is True, 15.0):
         raise CheckFailed("the fake's box never came up")
@@ -34,10 +45,7 @@ def a_session(run: Run, client: apiclient.Client, notes: list[str]) -> str:
         raise CheckFailed("the session was not bound")
     s.id = s.facts()["session"]
     client.wait_until(lambda: "path" in s.item(), 5.0)
-    client.call("close", pty=s.pty, mode="kill")
-    client.wait_for(lambda e: e.type == "pty-exited" and e.get("pty") == s.pty, 15.0)
-    run.known_session = s.id
-    return s.id
+    return s
 
 
 def item(client: apiclient.Client, session: str) -> dict:
@@ -118,6 +126,41 @@ def check_archive(run: Run, client: apiclient.Client, session: str, notes: list[
     client.pump(1.0)
 
 
+def check_archive_ends(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    s = a_running_session(run, client, notes)
+    since = len(client.events)
+    started = time.monotonic()
+    reply = client.call("store.archive", sessions=[s.id], archived=True)
+    if not reply.ok:
+        raise CheckFailed(f"store.archive: {reply.describe()}")
+    if client.wait_for(lambda e: e.type == "pty-exited" and e.get("pty") == s.pty, 25.0, since) is None:
+        raise CheckFailed("the archived session's pty was not ended (no `pty-exited` in 25 s)")
+    notes.append(f"pty-exited {time.monotonic() - started:.1f} s after the archive")
+
+
+def check_trash_ends(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    s = a_running_session(run, client, notes)
+    path = s.item().get("path")
+    if not isinstance(path, str) or not os.path.isfile(path):
+        raise CheckFailed(f"the session's `path` is no file here: {path!r}")
+    since = len(client.events)
+    reply = client.call("store.trash", sessions=[s.id], timeout=30)
+    if not reply.ok:
+        raise CheckFailed(f"store.trash: {reply.describe()}")
+    left = os.path.exists(path)
+    ended = client.wait_for(lambda e: e.type == "pty-exited" and e.get("pty") == s.pty, 2.0, since)
+    if ended is None:
+        raise CheckFailed("store.trash answered with the session's pty still up")
+    errors = reply.get("errors") or {}
+    if s.id in errors:
+        if not left:
+            raise CheckFailed(f"the file is gone though the reply names it: {errors[s.id]!r}")
+        notes.append(f"ended, the trash refused the file: {errors[s.id]!r}")
+        return
+    if left:
+        raise CheckFailed("the transcript is still there after store.trash, and `errors` does not say why")
+
+
 def check_notify(run: Run, client: apiclient.Client, session: str, notes: list[str]) -> None:
     other = run.client("conformance-notify-other")
     other.subscribe()
@@ -173,8 +216,6 @@ def check_trust_and_transcript(run: Run, client: apiclient.Client, session: str,
 def run_level2(run: Run) -> None:
     r = run.reporter
     r.group("level 2")
-    import os
-
     if not os.path.isfile(run.options.fake_claude):
         r.skip("a session to organise", f"no fake claude at {run.options.fake_claude}")
         return
@@ -188,6 +229,8 @@ def run_level2(run: Run) -> None:
     r.run("store.favorite", check_favorite, run, client, session)
     r.run("store.lookup", check_lookup, run, client, session)
     r.run("store.archive, put-away, store.page-archived", check_archive, run, client, session)
+    r.run("store.archive ends a running session", check_archive_ends, run, client)
+    r.run("store.trash ends a running session first", check_trash_ends, run, client)
     r.run("notify.post, the notify event, seen", check_notify, run, client, session)
     r.run(
         "trust.check, the transcript's tail and export, store.refresh",

@@ -112,13 +112,22 @@ class StoreFeed:
     """The store and state half of the service's events. See the module
     docstring."""
 
-    def __init__(self, store, state, running: Callable[[], set[str]] | None = None) -> None:
+    def __init__(
+        self,
+        store,
+        state,
+        running: Callable[[], set[str]] | None = None,
+        unlisted: Callable[[str], dict] | None = None,
+    ) -> None:
         """*running* answers the session ids an agent pty on the service
         names right now (`ServiceCore.running_sessions`): each item's
-        `running` field (PR-1.12c, §3.21)."""
+        `running` field (PR-1.12c, §3.21). *unlisted* answers the flags it
+        can of a session the store keeps no row of (an archived one), whose
+        flags no item holds."""
         self.store = store
         self.state = state
         self._running = running or (lambda: set())
+        self._unlisted = unlisted or (lambda _session_id: {})
         self._subscribers: dict[int, Subscriber] = {}
         self._published: dict[str, Any] = {
             name: copy.deepcopy(state.export_key(name)) for name in SHARED_KEYS
@@ -163,15 +172,17 @@ class StoreFeed:
 
     def page(self, client) -> list[dict]:
         """Send *client* every session kept out of sight, and keep them
-        current from now on. Returns what was sent, as `item` records: the
-        reply carries them, since the events land on another connection."""
+        current from now on; asked again, those that changed since: a flag of
+        one with no row moves with no event. Returns what was sent, as `item`
+        records: the reply carries them, since the events land on another
+        connection."""
         sub = self._subscribers.get(id(client))
         if sub is None:
             return []
         sub.paged = True
         sent: list[dict] = []
         for session in self.store.all_sessions():
-            if session.session_id not in sub.known and self._sync_item(sub, session):
+            if self._sync_item(sub, session):
                 sent.append(self.item_record(session))
         return sent
 
@@ -332,7 +343,7 @@ class StoreFeed:
             subtitle = _("replaced") if forward == "moved" else _relative_time(session.last_active)
             favorite = self.state.is_favorite(session_id)
             syncing = forward == "syncing"
-            flags = dict(_FLAG_DEFAULTS)
+            flags = {**_FLAG_DEFAULTS, **self._unlisted(session_id)}
         fields = {
             "path": _path_or_none(str(session.jsonl_path)) or "/",
             "cwd": _path_or_none(session.cwd),

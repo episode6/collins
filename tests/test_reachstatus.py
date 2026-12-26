@@ -214,10 +214,10 @@ def test_a_pty_out_of_the_table_that_nothing_shows_is_taken_back(left, tabs, tak
 
 def test_what_is_lent_is_looked_at_wherever_its_last_place_can_go() -> None:
     """An archive, a refresh of the list, a tab that detaches, a change of what
-    is lent, a pty's row in the table moving, and one out of it for too long;
-    a transcript that went takes it back outright (D33)."""
+    is lent, a pty's row in the table moving, and one out of it for too long
+    (D33). A transcript that goes takes nothing back: its session has ended."""
     package = Path(reachstatus.__file__).parent
-    callers = {"withdraw_put_away": [], "withdraw_forgotten": []}
+    callers = {"withdraw_put_away": []}
     for module in ("app", "window"):
         for function in ast.walk(ast.parse((package / f"{module}.py").read_text(encoding="utf-8"))):
             if isinstance(function, ast.FunctionDef):
@@ -233,7 +233,6 @@ def test_what_is_lent_is_looked_at_wherever_its_last_place_can_go() -> None:
             ("app", "_on_left_due"),
             ("window", "_on_close_page"),
         ],
-        "withdraw_forgotten": [("window", "_forget_on_device")],
     }
 
 

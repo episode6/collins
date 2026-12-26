@@ -40,6 +40,7 @@ from .api import protocol
 from .api.protocol import RequestRefused
 
 __all__ = [
+    "ANSWER_LOST_MSGID",
     "Link",
     "RequestRefused",
     "absent",
@@ -57,6 +58,11 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
+
+# What a link refuses a request with that it had sent and will not hear the
+# answer to, the connection having gone: the service may have done it all the
+# same. One that was never sent is refused "Not connected to the service".
+ANSWER_LOST_MSGID = "the connection was closed"
 
 # The caps that came with the families, every one but those a pre-family
 # service could already list (`local`, `debug`, `git`, `files`).

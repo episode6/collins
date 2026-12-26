@@ -410,11 +410,14 @@ msgstr "Dunkel- / Hellmodus"
 msgid "Language"
 msgstr "Sprache"
 
-msgid "When archiving a running session"
-msgstr "Beim Archivieren einer laufenden Sitzung"
+msgid "When archiving or trashing a running session"
+msgstr "Beim Archivieren oder Löschen einer laufenden Sitzung"
 
-msgid "Archiving a session that is still running also closes its tab"
-msgstr "Das Archivieren einer noch laufenden Sitzung schließt auch ihren Tab"
+msgid "The session is stopped either way. Unsaved files and background agents are always asked about"
+msgstr "Die Sitzung wird in jedem Fall beendet. Nach ungespeicherten Dateien und Hintergrund-Agenten wird immer gefragt"
+
+msgid "Never Ask"
+msgstr "Nie fragen"
 
 msgid "When quitting with running sessions"
 msgstr "Beim Beenden mit laufenden Sitzungen"

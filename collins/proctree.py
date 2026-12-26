@@ -93,6 +93,56 @@ def process_session(pid: int) -> tuple[int, int] | None:
         return None
 
 
+def _group_member(pid: int, pgrp: int) -> bool | None:
+    """Whether *pid* is a process of the group *pgrp* that can still run code;
+    None when it is not one of the group's, or is gone. Raises when it is there
+    and can't be read. A zombie runs nothing, unless it is a leader whose other
+    threads go on (the kernel shows such a one as a zombie too)."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            fields = fh.read().rpartition(b")")[2].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    # state, ppid, pgrp, ..., num_threads
+    if int(fields[2]) != pgrp:
+        return None
+    return fields[0] not in (b"Z", b"X") or int(fields[17]) > 1
+
+
+def _only_zombies_in(pgrp: int) -> bool:
+    """One look at /proc: the group *pgrp* has members and none can run code."""
+    if _group_member(pgrp, pgrp):
+        return False  # its leader, asked first: the look of a job still up is one read
+    found = False
+    for name in os.listdir("/proc"):
+        if name.isdigit():
+            member = _group_member(int(name), pgrp)
+            if member:
+                return False
+            found = found or member is not None
+    return found
+
+
+def group_lives(pgrp: int) -> bool:
+    """Whether a process of the group *pgrp*, one this user can signal, can
+    still run code.
+
+    The kernel's own answer (`killpg(pgrp, 0)`) counts zombies, and an orphan
+    stays one for good where nothing reaps it: a container whose first process
+    is no init. So a group that answers is looked at in /proc, twice before it
+    is called dead, since a member can start another behind one look and end.
+    Where /proc doesn't say, the kernel's answer stands.
+    """
+    try:
+        os.killpg(pgrp, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    try:
+        return not (_only_zombies_in(pgrp) and _only_zombies_in(pgrp))
+    except (OSError, ValueError, IndexError):
+        return True
+
+
 def is_agent_process(pid: int, cli: str) -> bool:
     """Whether *pid* looks like the agent CLI rather than something it spawned.
 

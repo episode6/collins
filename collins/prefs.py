@@ -109,12 +109,12 @@ _CARD_SCHEMES = [
 
 _REACH_NEW_SUBTITLE = N_("Launch sessions able to route to a client's network")
 
-# What closing a running session's tab does when a setting stands in for the
-# confirmation dialog. The labels match the dialog buttons they replace.
+# Archiving or trashing a running session stops it either way; the setting is
+# whether a working one is asked about first. "exit" is the word an older
+# window knows for asking nothing.
 _RUNNING_BEHAVIORS = [
     ("ask", N_("Ask")),
-    ("exit", N_("Exit Session")),
-    ("detach", N_("Detach Session")),
+    ("exit", N_("Never Ask")),
 ]
 
 # Quitting has its own answers (split-service spec §3.21, D30): leave every
@@ -718,8 +718,11 @@ class PreferencesDialog(Adw.Dialog):
         sessions_group.add(_searchable(self._cli_title_row, "rename", "cli", "title"), "cli_title_sessions")
         self._add_running_behavior_row(
             sessions_group,
-            _("When archiving a running session"),
-            _("Archiving a session that is still running also closes its tab"),
+            _("When archiving or trashing a running session"),
+            _(
+                "The session is stopped either way. Unsaved files and "
+                "background agents are always asked about"
+            ),
             "archive_running_session",
         )
         if apilink.has(protocol.CAP_JOBS):  # a worktree's trash is a job (D5)

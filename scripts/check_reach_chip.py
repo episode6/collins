@@ -130,7 +130,7 @@ def check(label: str, ok: object, detail: object = "") -> None:
 
 
 def watchdog() -> None:
-    time.sleep(110)
+    time.sleep(170)
     print("timed out", file=sys.stderr)
     e2e_service._stop_all()
     os._exit(3)
@@ -308,9 +308,20 @@ def opened(win, sid: str, pty: int):
     return win._page_for(sid).get_child()
 
 
+def resumed(win, sid: str):
+    """The tab on session *sid*, which is not running, started again."""
+    win.open_session(win.store.get_session(sid))
+    yield from wait(lambda: win._page_for(sid) is not None)
+    tab = win._page_for(sid).get_child()
+    yield from wait(lambda: tab.pty_id and tab.takes_prompt() and win.store.pty_for(sid) == tab.pty_id)
+    return tab
+
+
 def put_away(win):
-    """Archived or trashed, a session is lent something for as long as a row or
-    a tab still shows it (D33)."""
+    """Archived or trashed, a session is stopped, and what it was lent goes
+    with it, a tab open on it or not. One a person opens from the shown archive
+    runs while archived, and is lent something for as long as a row or a tab
+    still shows it (D33)."""
     device = app._service_link.device
     commands = app.reach_client
 
@@ -319,6 +330,10 @@ def put_away(win):
         yield from wait(lambda: event_says(tab._reach_chip, True, device))
         yield from wait(lambda: marked(win, tab.session_id))
         return tab.session_id, tab.pty_id
+
+    def over(pty):
+        yield from wait(lambda: pty not in win.store.agent_ptys() and commands.lent() == {})
+        return pty not in win.store.agent_ptys() and commands.lent() == {}
 
     tab = yield from started(win)
     sid, pty = yield from lending(tab)
@@ -329,68 +344,66 @@ def put_away(win):
     yield from wait(lambda: tabs_of(win) == [other])
     check("a session with no tab is lent, a command running", lent(pty) and running(asleep) and marked(win, sid))
     win.archive_session(sid)
-    yield from wait(lambda: commands.lent() == {})
-    check("archived, it is lent nothing", commands.lent() == {}, commands.lent())
+    ended = yield from over(pty)
+    check("archived, it is stopped and lent nothing", ended, (commands.lent(), win.store.agent_ptys()))
+    yield from wait(lambda: sid not in win.store.row_ids())
     check("…with no row for it", sid not in win.store.row_ids())
-    yield from wait(lambda: last_offer(pty).get("exec") is False)
-    check("…the service told", last_offer(pty).get("exec") is False, last_offer(pty))
     ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
     check("…its command ended", ended)
     yield from wait(lambda: tray_lines() == [])
     check("…and the status icon's line gone", tray_lines() == [], tray_lines())
-    check("…the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
     win._undo_archive_now()
     yield from wait(lambda: sid in win.sidebar._rows)
     yield 500
     check("Undo brings its row back, and not the access", sid in win.sidebar._rows and not marked(win, sid))
     check("…nor any record of it", commands.lent() == {} and STOP not in row_menu(win, sid), commands.lent())
 
-    # The archive shown: its row says it, until the archive is hidden again.
-    tab = yield from opened(win, sid, pty)
-    yield from lending(tab)
-    other = yield from started(win)
-    yield from wait(lambda: tabs_of(win) == [other])
+    # Opened from the shown archive, it runs while archived: its tab says what
+    # it is lent, then its row, until the archive is hidden again.
     win.store.set_show_archived(True)
     win.archive_session(sid)
     yield from wait(lambda: win.store.state.is_archived(sid) and win.store.row_out_of_sight(sid))
+    tab = yield from resumed(win, sid)
+    pty = tab.pty_id
+    yield from lending(tab)
+    other = yield from started(win)
+    yield from wait(lambda: tabs_of(win) == [other])
     yield 500
-    check("archived with the archive shown, it keeps the access", lent(pty), commands.lent())
+    check("opened from the shown archive, it keeps the access with no tab", lent(pty), commands.lent())
     check("…its row the mark and the way to stop it", marked(win, sid) and STOP in row_menu(win, sid))
     win.store.set_show_archived(False)
     yield from wait(lambda: commands.lent() == {})
     check("the archive hidden again takes it back", commands.lent() == {}, commands.lent())
+    check("…the session running on, for no gesture named it", pty in win.store.agent_ptys())
+    win.store.set_show_archived(True)
+    yield from wait(lambda: sid in win.sidebar._rows)
+    tab = yield from opened(win, sid, pty)
+    yield from lending(tab)
+    win.store.set_show_archived(False)
+    yield 500
+    check("in a tab, the box stays ticked with the archive hidden", lent(pty) and tab._reach_chip._box.get_active())
+    win.detach_page(page_of(win, tab))
+    yield from wait(lambda: commands.lent() == {})
+    check("…until the tab goes", commands.lent() == {} and tab not in tabs_of(win), commands.lent())
     win.store.set_archived(sid, False)
     yield from wait(lambda: sid in win.sidebar._rows)
 
     # A project archived under an open tab.
     tab = yield from opened(win, sid, pty)
     yield from lending(tab)
+    win.state.set_setting("archive_running_session", "exit")
     win.activate_action("win.archive-project", GLib.Variant("s", "alpha"))
-    yield from wait(lambda: sid not in win.store.row_ids())
-    yield 500
-    check("its project archived under its tab, the box stays ticked", lent(pty) and tab._reach_chip._box.get_active())
-    win.detach_page(page_of(win, tab))
-    yield from wait(lambda: commands.lent() == {})
-    check("…until the tab goes", commands.lent() == {} and tab not in tabs_of(win), commands.lent())
-    check("…with the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
+    ended = yield from over(pty)
+    check("its project archived under its tab, it is stopped and lent nothing", ended, commands.lent())
+    yield from wait(lambda: tab not in tabs_of(win))
+    check("…and its tab gone", tab not in tabs_of(win))
+    win.state.set_setting("archive_running_session", "ask")
     win.store.set_project_archived("alpha", False)
     yield from wait(lambda: sid in win.sidebar._rows)
 
-    # Leave Running, the archive's own detach.
-    tab = yield from opened(win, sid, pty)
-    yield from lending(tab)
-    win.state.set_setting("archive_running_session", "detach")
-    win.archive_session(sid)
-    yield from wait(lambda: commands.lent() == {})
-    check("archived and left running, it is lent nothing", commands.lent() == {}, commands.lent())
-    running_on = pty in win.store.agent_ptys() and tab not in tabs_of(win)
-    check("…its tab gone and the session running", running_on, win.store.agent_ptys())
-    win.state.set_setting("archive_running_session", "ask")
-    win.store.set_archived(sid, False)
-    yield from wait(lambda: sid in win.sidebar._rows)
-
     # Its transcript gone. (Deleted: a trash would go to the user's own.)
-    tab = yield from opened(win, sid, pty)
+    tab = yield from resumed(win, sid)
+    pty = tab.pty_id
     yield from lending(tab)
     other = yield from started(win)
     yield from wait(lambda: tabs_of(win) == [other])
@@ -398,16 +411,16 @@ def put_away(win):
     win.activate_action("win.delete-session", GLib.Variant("s", sid))
     yield from wait(lambda: win.get_visible_dialog() is not None)
     dialog = win.get_visible_dialog()
+    check("a delete says it will be stopped", "will be stopped first" in dialog.get_body(), dialog.get_body())
     dialog.emit("response", "confirm")
     dialog.force_close()
-    yield from wait(lambda: commands.lent() == {})
-    check("its transcript gone, it is lent nothing", commands.lent() == {}, commands.lent())
-    check("…with the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
+    ended = yield from over(pty)
+    check("deleted, it is stopped and lent nothing", ended, commands.lent())
 
-    # Gone by another client's hand: asked on the link, so that nothing of this
-    # window's own delete runs, and it hears only that the session was removed.
+    # By another client's hand: asked on the link, so that nothing of this
+    # window's own delete runs.
     def deleted_elsewhere(sid: str) -> None:
-        app._service_link.call({"t": "store.delete", "session": sid})
+        app._service_link.send({"t": "store.delete", "session": sid})
 
     win.tab_view.set_selected_page(page_of(win, other))
     sid, pty = yield from lending(other)
@@ -415,17 +428,13 @@ def put_away(win):
     yield from wait(lambda: tabs_of(win) == [shown])
     check("another is lent, with no tab", lent(pty) and marked(win, sid))
     deleted_elsewhere(sid)
-    yield from wait(lambda: commands.lent() == {})
-    check("deleted by another client, it is lent nothing", commands.lent() == {}, commands.lent())
+    ended = yield from over(pty)
+    check("deleted by another client, it is stopped and lent nothing", ended, commands.lent())
     sid, pty = yield from lending(shown)
     deleted_elsewhere(sid)
-    yield from wait(lambda: sid not in win.store.row_ids())
-    yield 500
-    check("deleted so under its tab, the box stays ticked", lent(pty) and shown._reach_chip._box.get_active())
-    win.detach_page(page_of(win, shown))
-    yield from wait(lambda: commands.lent() == {})
-    check("…until the tab goes", commands.lent() == {} and shown not in tabs_of(win), commands.lent())
-    check("…with the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
+    ended = yield from over(pty)
+    yield from wait(lambda: shown not in tabs_of(win))
+    check("deleted so under its tab, that goes too", ended and shown not in tabs_of(win), commands.lent())
 
 
 def restarted(win, tab, stubs: dict):
@@ -609,6 +618,7 @@ def steps():
 
     # -- a session put away ----------------------------------------------------------------
     yield from put_away(win)
+    check("the project's archive ended its other session too", pty not in win.store.agent_ptys())
 
     # -- a session that ends in its tab -----------------------------------------------------
     ending = yield from started(win)
@@ -750,7 +760,8 @@ def steps():
     win.state.set_setting("reach_routes", [])
 
     # -- a reconnect (D3) -------------------------------------------------------------------------
-    tab = yield from opened(win, sid, pty)
+    tab = yield from resumed(win, sid)
+    pty, off = tab.pty_id, {**off, "pty": tab.pty_id}
     chip = tab._reach_chip
     yield from wait(lambda: chip._box.get_mapped() or chip._box.get_sensitive())
     tick(chip, True)

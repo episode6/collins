@@ -826,6 +826,22 @@ def test_web_rows_are_kept_and_never_share_one():
     assert [r["kind"] for r in clean_records(c.to_records(), now=NOW + 60)] == [notifycenter.KIND_WEB] * 2
 
 
+def test_archived_sessions_that_run_are_delivered_as_an_update_is():
+    kind = notifycenter.KIND_ARCHIVED_RUNNING
+    for focus in (FOCUS_SELECTED, FOCUS_ELSEWHERE, FOCUS_UNFOCUSED):
+        assert delivery(kind, focus) == delivery(notifycenter.KIND_UPDATE, focus)
+    # And the row survives the file.
+    c, _changes = center()
+    row = c.post(c.make(kind, "", "", "", "Archived sessions still running: 1 (A)"))
+    assert notifycenter.Notification.from_record(row.to_record()).kind == kind
+
+
+def test_a_kind_from_a_newer_build_costs_its_own_row_only():
+    record = {"id": "x", "kind": "from-the-future", "when": NOW, "body": "?"}
+    known = {"id": "y", "kind": "message", "when": NOW, "body": "hello"}
+    assert [r["id"] for r in notifycenter.clean_records([record, known], NOW)] == ["y"]
+
+
 def test_update_ids_name_the_version():
     assert notifycenter.update_id("0.1.3") == "update:0.1.3"
     assert notifycenter.update_version("update:0.1.3") == "0.1.3"

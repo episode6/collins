@@ -568,7 +568,7 @@ class SocketLink(apilink.Link):
             channel.ws = None
         if ws is not None:
             self._post(lambda: self._close_socket(ws))
-        self._fail_pending(channel, "the connection was closed")
+        self._fail_pending(channel, apilink.ANSWER_LOST_MSGID)
 
     def close(self) -> None:
         """Close every channel: asked for, so not a loss. `on_down` hears
@@ -1048,7 +1048,7 @@ class SocketLink(apilink.Link):
             channel.closing = True
         if ws is not None:
             self._close_socket(ws)
-        self._fail_pending(channel, "the connection was closed")
+        self._fail_pending(channel, apilink.ANSWER_LOST_MSGID)
         if not installed:
             return
         log.warning("api client: the reach channel closed: %s", reason)
