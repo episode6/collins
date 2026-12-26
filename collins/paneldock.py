@@ -1113,19 +1113,29 @@ class PanelDock(Adw.Bin):
                 strip.select_busy_page()
                 return
 
-    def open_shell_page(self, sandboxed: bool = False):
+    def open_shell_page(self, sandboxed: bool = False, reach: bool = False):
         """Append a fresh shell tab beside the last shell page — the
         + button's move, made for run_in_terminal when every open shell is
         busy. *sandboxed* asks for the shell that runs inside the session's
-        sandbox (see PanelStrip.new_shell). Returns the new shell unselected
+        sandbox, *reach* for the one in its client network (see
+        PanelStrip.new_shell). Returns the new shell unselected
         (the caller reveals it), or None when there is no strip to sit
         beside — no shells at all, which is `show_panel_terminal`'s case
-        (or, for a sandboxed one, `open_page`'s), not this one."""
+        (or, for one of those two, `open_page`'s), not this one."""
         for shell in reversed(self.shell_pages()):
             strip = self._strip_of(shell)  # skips a lifted page's shell
             if strip is not None:
-                return strip.new_shell(select=False, sandboxed=sandboxed)
+                return strip.new_shell(select=False, sandboxed=sandboxed, reach=reach)
         return None
+
+    def open_network_shell_beside(self, old, cwd: str | None):
+        """A new Network terminal in the strip of *old*, one whose network has
+        ended, started in *cwd*: selected, with the keyboard (*Open New*). None
+        when *old* is in no strip any more."""
+        if self._max is not None and self._max.widget is old:
+            self.restore_maximized()
+        strip = self._strip_of(old)
+        return strip.new_shell(reach=True, cwd=cwd) if strip is not None else None
 
     def open_running_shell(self, entry: dict) -> None:
         """A page for a shell that runs already and that no page here shows
@@ -1141,6 +1151,7 @@ class PanelDock(Adw.Bin):
         strip.new_shell(
             select=False,
             sandboxed=bool(entry["sandboxed"]),
+            reach=bool(entry.get("reach")),
             focus=False,
             hist=entry["ordinal"],
             attach=entry["pty"],
@@ -1292,6 +1303,7 @@ class PanelDock(Adw.Bin):
                         restore_text=shell_texts.get(page["hist"]),
                         select=False,
                         sandboxed=bool((running or page).get("sandboxed")),
+                        reach=bool((running or page).get("reach")),
                         hist=page["hist"],
                         attach=running["pty"] if running is not None else None,
                     )
@@ -1698,12 +1710,14 @@ class PanelDock(Adw.Bin):
         happened to select behind it."""
         self._recent = widget
         # Ctrl+J is the user's own shell: a shell running inside the
-        # session's sandbox (PanelTerminal.sandboxed) never takes the
-        # binding, however it arrived.
+        # session's sandbox (PanelTerminal.sandboxed) or in its client
+        # network (PanelTerminal.network) never takes the binding, however it
+        # arrived.
         if (
             arrived
             and getattr(widget, "page_kind", None) == "shell"
             and not getattr(widget, "sandboxed", False)
+            and not getattr(widget, "network", False)
             and self.panel_terminal is None
         ):
             self._toggle_shell = widget

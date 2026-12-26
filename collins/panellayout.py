@@ -19,6 +19,7 @@ strips exist) the serialized split tree:
               "a": node, "b": node}
     page  := {"kind": "shell", "hist": ordinal}    # panelhistory file key
            | {"kind": "shell", "hist": ordinal, "sandboxed": true}  # inside the box
+           | {"kind": "shell", "hist": ordinal, "reach": true}  # in the client's network
            | {"kind": <other>, ...}                # future kinds (e.g. "pr")
 
 A split's "size" is the managed child's pixel extent (the value its
@@ -39,6 +40,7 @@ entry when nothing usable remains. `from_legacy` converts the pre-tree
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +82,9 @@ def _valid_page(page: object) -> dict | None:
         # anything but a literal true reads as the plain kind.
         if page.get("sandboxed") is True:
             clean["sandboxed"] = True
+        # And one in the session's client network, the same way.
+        if page.get("reach") is True:
+            clean["reach"] = True
         return clean
     return dict(page)
 
@@ -181,35 +186,35 @@ def validate(entry: object) -> dict | None:
     return clean
 
 
-def prune(entry: dict, kinds: set[str]) -> dict:
+def prune(entry: dict, kinds: set[str], keep: Callable[[dict], bool] | None = None) -> dict:
     """Drop tree pages whose kind isn't in *kinds* (a layout saved by a
-    build that knows more page kinds than this one), collapsing emptied
-    strips — the sibling promotes, exactly as a live strip collapses — and
-    the tree itself once only the terminal remains. Operates on a
-    `validate`d entry; returns a new one."""
+    build that knows more page kinds than this one) and, of the rest, those
+    *keep* says no to, collapsing emptied strips — the sibling promotes,
+    exactly as a live strip collapses — and the tree itself once only the
+    terminal remains. Operates on a `validate`d entry; returns a new one."""
     clean = {k: v for k, v in entry.items() if k != "tree"}
     tree = entry.get("tree")
     if tree is not None:
-        tree = _prune_node(tree, kinds)
+        tree = _prune_node(tree, kinds, keep)
         if tree is not None and "terminal" not in tree:
             clean["tree"] = tree
     return clean
 
 
-def _prune_node(node: dict, kinds: set[str]) -> dict | None:
+def _prune_node(node: dict, kinds: set[str], keep: Callable[[dict], bool] | None) -> dict | None:
     if "terminal" in node:
         return node
     if "strip" in node:
         strip = node["strip"]
-        pages = [p for p in strip["pages"] if p["kind"] in kinds]
+        pages = [p for p in strip["pages"] if p["kind"] in kinds and (keep is None or keep(p))]
         if not pages:
             return None
         selected = strip["selected"]
         if not 0 <= selected < len(pages):
             selected = 0
         return {"strip": {**strip, "selected": selected, "pages": pages}}
-    a = _prune_node(node["a"], kinds)
-    b = _prune_node(node["b"], kinds)
+    a = _prune_node(node["a"], kinds, keep)
+    b = _prune_node(node["b"], kinds, keep)
     if a is None:
         return b
     if b is None:

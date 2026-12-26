@@ -1577,6 +1577,18 @@ def test_tool_shells_keeps_a_sandboxed_session_off_the_users_shell():
     assert mcptools.tool_shells([object()], sandboxed=True) == []
 
 
+def test_tool_shells_passes_over_a_network_terminal_that_waits():
+    """No shell is in it: a command typed there would run whenever one starts."""
+
+    class Shell:
+        sandboxed = False
+        unstarted = False
+
+    plain, waiting = Shell(), Shell()
+    waiting.unstarted = True
+    assert mcptools.tool_shells([waiting, plain], sandboxed=False) == [plain]
+
+
 def test_tool_shells_drops_a_shell_left_in_the_box_before_a_restart():
     """A shell keeps the box it spawned in: --die-with-parent ties that box
     to the shell's own pty, not to the session, so *Restart to apply* leaves

@@ -234,7 +234,7 @@ def make_dock() -> PanelDock:
     dock = PanelDock(terminal, None, "bottom")
 
     def factory():
-        strip = PanelStrip(shell_factory=lambda sandboxed=False: None)
+        strip = PanelStrip(shell_factory=lambda sandboxed=False, reach=False: None)
         strip.set_cwd_lookup(lambda: None)
         return strip
 

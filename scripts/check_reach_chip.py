@@ -951,9 +951,11 @@ def steps():
     yield from wait(lambda: chip._box.get_mapped())
     kinds = (Gtk.CheckButton, Gtk.Switch, Gtk.Button)
     switches = [w for w in children(chip._content) if isinstance(w, kinds) and w.get_mapped()]
-    check("its popover holds the Network box and the Commands box", switches == [chip._net_box, chip._box], switches)
+    boxes = [chip._net_box, chip._shell, chip._box]
+    check("its popover holds the Network box, with its button, and the Commands box", switches == boxes, switches)
     named = [w.get_label() for w in switches]
-    check("…so named", named == ["Network", "Commands"], named)
+    check("…so named", named == ["Network", "Open Network Terminal", "Commands"], named)
+    check("…the button of no use yet", not chip._shell.get_sensitive())
     lines = said(chip)
     cannot = (False, False, "The service's machine cannot do this: pasta is not installed", False)
     check("Network is out of reach there, with the service's reason", net_box(chip) == cannot, net_box(chip))

@@ -1864,9 +1864,13 @@ def tool_shells(shells: list, sandboxed: bool, plan: str | None = None) -> list:
     the box it spawned in (`sandbox_plan`), which a *Restart to apply*
     leaves behind — it may still hold a directory the user has revoked
     since. A shell that hasn't spawned yet (None) takes the session's plan
-    when it does, so it counts. Omitted, no box is singled out."""
+    when it does, so it counts. Omitted, no box is singled out.
+
+    A Network terminal whose page has no shell in it (`unstarted`: it waits for
+    the session's network) is none to read or type into: what was typed would
+    run whenever that one starts."""
     if not sandboxed:
-        return list(shells)
+        return [shell for shell in shells if not getattr(shell, "unstarted", False)]
     boxed = [shell for shell in shells if getattr(shell, "sandboxed", False)]
     if plan is None:
         return boxed

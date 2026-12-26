@@ -1176,6 +1176,10 @@ class PanelTerminal(Gtk.Box):
         # Emitted when the shell's terminal rings BEL (a PanelPage may emit
         # this; the strip re-emits it for the window's visual bell).
         "bell": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # Emitted when the title or icon this page gives moved (PanelPage): a
+        # Network terminal whose network ended, or a page whose shell is
+        # another kind than it was built as.
+        "title-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(
@@ -1187,6 +1191,10 @@ class PanelTerminal(Gtk.Box):
         handle_lookup: Callable[[], str | None] | None = None,
         keeps_lookup: Callable[[], bool] | None = None,
         on_ordinal: Callable[[int], None] | None = None,
+        network: bool = False,
+        offer_lookup: Callable[[], bool] | None = None,
+        routes_lookup: Callable[[], list[str]] | None = None,
+        on_open_new: Callable[[PanelTerminal], None] | None = None,
     ) -> None:
         """*keeps_lookup* (`TerminalTab.keeps_shells`) says whether the shell
         runs on when this widget goes with no close of its own; none, and it
@@ -1207,7 +1215,17 @@ class PanelTerminal(Gtk.Box):
         scrollback persistence as any shell. *box_lookup* (`() -> the
         session's box id`) is what names the box to the service:
         the service spawns the shell on the plan its own records hold for
-        that box (service.core)."""
+        that box (service.core).
+
+        *network* builds a **Network terminal**: a shell in the network
+        namespace of its session's running agent, whose connections to the lent
+        networks go through the client (client reach). It is started there or
+        not at all, so with nowhere to join the page waits. Of a shell that
+        runs, the service says which kind it is, whatever the page was built
+        as (`_take_reach`), and the three that follow serve either way:
+        *offer_lookup* whether one can be started now, *routes_lookup* the
+        networks this device lends, *on_open_new* opens another in place of one
+        whose network has ended (*Open New*)."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self._number = number
         self._plan_lookup = plan_lookup
@@ -1216,6 +1234,16 @@ class PanelTerminal(Gtk.Box):
         self._handle_lookup = handle_lookup
         self._keeps_lookup = keeps_lookup
         self._on_ordinal = on_ordinal
+        self._offer_lookup = offer_lookup
+        self._routes_lookup = routes_lookup
+        self._on_open_new = on_open_new
+        self._network = network
+        self._ended = False  # the network this shell joined is over, for good
+        # No shell was started, for want of a network to start it in: asked for
+        # again when that may have changed (`retry_reach`), in this directory.
+        self._waiting = False
+        self._waiting_cwd: str | None = None
+        self._restored = ""  # the history it was opened with
         # The plan file this shell's box was actually built from, once it
         # has spawned. A box outlives the plan it was built from: after the
         # session's *Restart to apply* the tab holds a new plan, and a
@@ -1250,7 +1278,9 @@ class PanelTerminal(Gtk.Box):
         self._history_paint: str | None = None
         self.terminal = ptyclient.ClientVte()
         self._client = _pty_client(self._on_service_output, self._on_service_event)
-        self._view = ptyclient.ClientTerminal(self.terminal, self._client, on_exited=self._on_pty_exited)
+        self._view = ptyclient.ClientTerminal(
+            self.terminal, self._client, on_exited=self._on_pty_exited, on_pty_event=self._on_pty_event
+        )
         self.terminal.set_scrollback_lines(10_000)
         self.terminal.set_scroll_on_output(False)
         self.terminal.set_scroll_on_keystroke(True)
@@ -1265,12 +1295,13 @@ class PanelTerminal(Gtk.Box):
 
         # The scrolled terminal in the frame that pins it while another
         # device owns the size (PR-3.5).
-        scrolled = ptyclient.TerminalFrame(self._view)
-        self.append(scrolled)
+        self._frame = ptyclient.TerminalFrame(self._view)
+        self.append(self._frame)
 
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._on_key_pressed)
         self.terminal.add_controller(keys)
+        self.connect("map", self._on_map)
         # A page destroyed with no close of its own (its tab's window closed
         # with idle tabs): the tab's rule says whether the shell outlives it.
         self.connect("destroy", lambda *_a: self._on_destroyed())
@@ -1305,6 +1336,24 @@ class PanelTerminal(Gtk.Box):
         it does). What tells a shell left over from the box before a
         *Restart to apply* from one running in the session's current box."""
         return self._spawn_plan
+
+    @property
+    def network(self) -> bool:
+        """Whether this is a Network terminal: a shell in its session's client
+        network, or a page that waits to start one. Ctrl+J never binds to it
+        and it stays in its session's dock (see paneldock, tabguard)."""
+        return self._network
+
+    @property
+    def network_ended(self) -> bool:
+        """Whether the network this shell was started in is over: the agent it
+        was opened beside restarted or left. The shell runs on without one."""
+        return self._ended
+
+    @property
+    def unstarted(self) -> bool:
+        """A Network terminal with no shell in it."""
+        return self._network and not self._has_pty()
 
     def note(self, text: str) -> None:
         """Feed a dim one-line note into this shell's scrollback — said to
@@ -1342,7 +1391,7 @@ class PanelTerminal(Gtk.Box):
             info = client.request({"t": "pty.info", "pty": pty})
             if info.get("cols") and info.get("rows"):
                 self.terminal.set_size(int(info["cols"]), int(info["rows"]))
-            view.attach(pty)
+            self._take_reach(view.attach(pty))
         except RequestRefused as refusal:
             if _pty_unknown(refusal):
                 view.pty = None
@@ -1372,6 +1421,97 @@ class PanelTerminal(Gtk.Box):
             self._handle_lookup() if self._handle_lookup is not None else None,
         )
 
+    # -- a Network terminal --------------------------------------------------
+
+    def _take_reach(self, reply: dict) -> None:
+        """What the service says of the shell just attached: which kind it is
+        and, of one in its session's network, whether that network stands. Its
+        word and never this page's: one built as a Network terminal over an
+        ordinary shell shows an ordinary shell. It says what the shell was
+        started for, not that a shell runs."""
+        said = reply.get("reach")
+        self._waiting = False
+        self._show_network(said is not None, said == "ended")
+
+    def _on_pty_event(self, event: dict) -> None:
+        """`ended` as it happens. Nothing takes it back."""
+        if event.get("reach") == "ended":
+            self._show_network(True, True)
+
+    def _show_network(self, network: bool, ended: bool) -> None:
+        moved = (network, ended) != (self._network, self._ended)
+        self._network, self._ended = network, ended
+        self._sync_network_banner()
+        if moved:
+            self.emit("title-changed")
+
+    def _can_open_network(self) -> bool:
+        return self._offer_lookup is not None and self._offer_lookup()
+
+    def _sync_network_banner(self) -> None:
+        if self._ended:
+            self._frame.set_network_banner(
+                _("This terminal's network ended with the agent it was opened beside"),
+                _("Open New") if self._can_open_network() else None,
+                self._open_new,
+            )
+        elif self._waiting:
+            self._frame.set_network_banner(_("Waiting for this session's client network"))
+        else:
+            self._frame.set_network_banner(None)
+
+    def _open_new(self) -> None:
+        if self._on_open_new is not None:
+            self._on_open_new(self)
+
+    def _wait_for_network(self, cwd: str | None) -> None:
+        """No shell was started: say what the page waits for."""
+        self._spawned = False
+        self._pending_input.clear()  # it was for a shell of now
+        self._waiting, self._waiting_cwd = True, cwd
+        self._sync_network_banner()
+
+    def sync_network(self, retry: bool) -> None:
+        """What the tab's session can reach, or is lent, moved; *retry*: a
+        Network terminal can be opened now that could not be, as far as this
+        window knew."""
+        if retry:
+            self.retry_reach()
+        self._sync_network_banner()
+
+    def retry_reach(self) -> None:
+        """Start the shell of a page that waits, if it is on screen: one that
+        is not tries as it is shown (`_on_map`)."""
+        if self._waiting and not self._client.closed and self.get_mapped():
+            self.open_shell(self._waiting_cwd)
+
+    def _on_map(self, _widget) -> None:
+        if not self._waiting:
+            return
+
+        def shown() -> bool:
+            self.retry_reach()
+            return GLib.SOURCE_REMOVE
+
+        # Not from here: a page is mapped in the middle of dock surgery.
+        GLib.idle_add(shown, priority=GLib.PRIORITY_DEFAULT)
+
+    def _close_plain_shell(self, pty: int) -> None:
+        """The service lists `reach-shell` and started an ordinary shell when
+        asked for one in the session's network: it goes unseen, and the page
+        says so. Not asked for again."""
+        self._spawned = False
+        self._pending_input.clear()
+        if apilink.has(protocol.CAP_SHELLS):
+            try:
+                self._client.request({"t": "panel.key", "pty": pty, "history": None})
+                self._client.request({"t": "close", "pty": pty, "mode": "kill"})
+            except (RequestRefused, ValueError) as exc:
+                _log.warning("the plain shell on pty %s was not closed: %s", pty, exc)
+        self._waiting = False
+        self._sync_network_banner()
+        self.terminal.feed(_("This service started a plain shell — it was closed").encode() + b"\r\n")
+
     def _file_under(self, ordinal: object) -> None:
         """Take the ordinal the service filed this shell under. It is the one
         every later save has to name (the shell's own exit writes its history
@@ -1385,6 +1525,7 @@ class PanelTerminal(Gtk.Box):
         self._spawned = True
         self._ever_spawned = True
         if restore_text:
+            self._restored = restore_text
             self.terminal.feed(restore_text.replace("\n", "\r\n").encode())
             marker = _("── restored panel history ──")
             self.terminal.feed(f"\r\n\x1b[2m{marker}\x1b[0m\r\n".encode())
@@ -1412,20 +1553,27 @@ class PanelTerminal(Gtk.Box):
                 )
                 return
             sandboxed = True
+        if self._network and not self._can_open_network():
+            # In the session's network or nowhere. The history stays on the
+            # widget, and goes into the pty of the spawn that finds one.
+            self._wait_for_network(cwd)
+            return
         # The service runs the launcher on the plan its records hold for
         # the session's box, and queues the `cd` (core).
-        self._service_spawn(cwd, sandboxed=sandboxed)
+        self._service_spawn(cwd, sandboxed=sandboxed, reach=self._network)
 
     # -- the service (see the class docstring) -----------------------------
 
-    def _service_spawn(self, cwd: str, sandboxed: bool) -> None:
+    def _service_spawn(self, cwd: str, sandboxed: bool, reach: bool = False) -> None:
         """Ask the service for a ``shell`` pty in *cwd* at this terminal's
         grid (a sandboxed one by the session's box), show it, paint the
         restored history into it before the shell has said anything, and
         hand it the input queued meanwhile. A refusal is fed to the widget
         where VTE's spawn error was. The service's spawn returns once the
         child has exec'd, so the pid is known here, as VTE's callback knew
-        it."""
+        it. *reach* asks for it in the session's client network: the service
+        starts it there or refuses, and the page then waits, its ordinal and
+        its restored history as they were."""
         if not apilink.has(protocol.CAP_SHELLS):
             # Every way to a shell page is hidden on such a service (D5).
             self._pending_input.clear()
@@ -1449,19 +1597,32 @@ class PanelTerminal(Gtk.Box):
             box = self._box_lookup() if self._box_lookup is not None else ""
             if box:
                 request["sandbox_box"] = box
+        if reach and apilink.has(protocol.CAP_REACH_SHELL):
+            request["reach"] = True
+        elif reach:
+            # It would drop the field, and start a plain shell.
+            self._wait_for_network(cwd)
+            return
+        pty = None
         try:
             reply = client.request(request)
             pty = int(reply["pty"])
+            if reach and reply.get("reach") != "joined":
+                self._close_plain_shell(pty)
+                return
             # One that another shell of the session has is not granted; a
             # service from before `shells-kept` says nothing, and took it.
             self._file_under(reply.get("ordinal"))
-            view.attach(pty)
+            self._take_reach(view.attach(pty))
             # Where the service started it (D39): *cwd*, or its fallback.
             self.started_cwd = reply.get("cwd") or cwd
         except RequestRefused as exc:
             reason = _(exc.msgid).format_map(exc.details) if exc.msgid else _("failed to start shell")
             self._pending_input.clear()
             self.terminal.feed(reason.encode())
+            if reach and pty is None:
+                self.terminal.feed(b"\r\n")  # it may be asked for, and refused, again
+                self._wait_for_network(cwd)
             return
         except (ValueError, KeyError) as exc:
             self._pending_input.clear()
@@ -1474,6 +1635,10 @@ class PanelTerminal(Gtk.Box):
         history, self._history_paint = self._history_paint, None
         if history:
             self._paint(history)
+        if reach:
+            # "Joining": the launcher has yet to, and says so itself if it can't.
+            routes = ", ".join(self._routes_lookup() if self._routes_lookup is not None else ())
+            self.note(_("joining the session's client network: {routes}").format(routes=routes))
         pending, self._pending_input = self._pending_input, []
         for data in pending:
             client.send_input(pty, data)
@@ -1530,6 +1695,8 @@ class PanelTerminal(Gtk.Box):
         self._spawned = False  # a fresh shell is spawned on the next show
         self._child_pid = None
         self._spawn_plan = None  # the next spawn takes the plan of its day
+        self._ended, self._restored = False, ""  # both the shell's that is gone
+        self._sync_network_banner()
         self._pending_input.clear()
         self.terminal.reset(True, True)
         self.emit("shell-exited")
@@ -1539,9 +1706,13 @@ class PanelTerminal(Gtk.Box):
         save, `ServiceCore.write_panel_history`): its
         pty's id, so the service captures its model, or the widget's text
         when it has no pty (a sandboxed shell that never found a plan
-        still holds the history it was restored with)."""
+        still holds the history it was restored with). A Network terminal
+        that waits keeps the history it came with, and none of what the page
+        was told meanwhile."""
         if self._has_pty():
             return int(self._view.pty)
+        if self._network:
+            return self._restored
         return _capture_contents(self.terminal)
 
     def release_pty(self) -> None:
@@ -1602,7 +1773,7 @@ class PanelTerminal(Gtk.Box):
             return
         client.claim(view.pty)
         try:
-            view.attach(view.pty)
+            self._take_reach(view.attach(view.pty))
             if self._child_pid is None:  # the link went under its first attach
                 self._take_facts(self._pty_info() or {})
         except RequestRefused as refusal:
@@ -1648,6 +1819,11 @@ class PanelTerminal(Gtk.Box):
         of its pty's shell (Pty.process_cwd)."""
         found = self._pty_info()
         return found.get("process_cwd") if found is not None else None
+
+    def cwd_now(self) -> str | None:
+        """Where this shell is, else where it was started."""
+        found = self._pty_info() or {}
+        return found.get("process_cwd") or self.started_cwd
 
     def follow_cwd(self, cwd: str | None) -> bool:
         """Ask for this shell to be `cd`ed to *cwd* if it is sitting idle
@@ -1732,7 +1908,7 @@ class PanelTerminal(Gtk.Box):
             pty = self._view.pty
             try:
                 self._client.request({"t": "clear", "pty": pty})
-                self._view.attach(pty)
+                self._take_reach(self._view.attach(pty))
             except (RequestRefused, ValueError):
                 self.terminal.reset(False, True)
             self._write(b"\x0c")
@@ -1742,10 +1918,13 @@ class PanelTerminal(Gtk.Box):
     def page_state(self) -> dict:
         """This shell's slot in a serialized dock layout (see panellayout):
         its kind plus the history ordinal its scrollback file is keyed by,
-        and whether it ran inside the sandbox — restored as the same kind."""
+        and whether it ran inside the sandbox or in the session's client
+        network — restored as the same kind."""
         state = {"kind": "shell", "hist": self.hist}
         if self.sandboxed:
             state["sandboxed"] = True
+        if self._network:
+            state["reach"] = True
         return state
 
     def capture_contents(self) -> str:
@@ -1779,10 +1958,15 @@ class PanelTerminal(Gtk.Box):
     def page_title(self) -> str:
         if self.sandboxed:
             return _("Sandboxed shell {number}").format(number=self._number)
+        if self._network:
+            title = _("Network terminal {number} (ended)") if self._ended else _("Network terminal {number}")
+            return title.format(number=self._number)
         return _("Terminal {number}").format(number=self._number)
 
     def page_icon(self) -> str | None:
-        return sandboxchip.ICON if self.sandboxed else None
+        if self.sandboxed:
+            return sandboxchip.ICON
+        return reachchip.ICON if self._network else None
 
     def grab_page_focus(self) -> None:
         self.terminal.grab_focus()
@@ -1999,6 +2183,8 @@ class TerminalTab(Gtk.Box):
         # The session's shells that ran before this tab opened (`panel.list`)
         # and that no page shows yet, and the timer that opens pages for them.
         self._live_shells: list[dict] = []
+        # `ReachChip.network_standing` when the Network terminals last heard.
+        self._network_standing: tuple = ()
         self._found_source = 0
         self._records_source: int | None = None
         # The new-chat screen, while the tab is one (None after begin_session
@@ -2968,6 +3154,7 @@ class TerminalTab(Gtk.Box):
         elif kind == "reach":
             if event.get("pty") == self.session.pty:
                 self._reach_chip.on_reach_event(event)
+                self._sync_network_shells()
         else:
             self._view.on_event(event)
 
@@ -3377,6 +3564,7 @@ class TerminalTab(Gtk.Box):
             memory=_reach_memory,
             on_toast=lambda text: self.emit("toast", text),
             upcoming=lambda: self.is_new_chat,
+            on_open_shell=self.open_network_shell,
         )
         self._reach_chip.set_visible(False)
         self._model_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
@@ -3588,6 +3776,7 @@ class TerminalTab(Gtk.Box):
         self._sync_attachments_handle()
         self._sync_follow_judge()
         self._dock.apply_families()
+        self._sync_network_shells()
         self._sync_saved_records()
 
     def _start_cwd_tick(self) -> None:
@@ -3859,12 +4048,29 @@ class TerminalTab(Gtk.Box):
 
     def sync_reach(self) -> None:
         """What this session is lent moved outside its chip (the sidebar
-        row's *Stop Client Access*)."""
+        row's *Stop Client Access*), or on it, which this hears of too."""
         self._reach_chip.sync()
+        self._sync_network_shells()
 
     def reach_link_lost(self) -> None:
         """The connection went, and what was lent over it."""
         self._reach_chip.forget()
+        self._sync_network_shells()
+
+    def _shell_offer(self) -> bool:
+        """Whether a Network terminal can be opened here now: on every way to
+        one, never on the way back to one that runs."""
+        return self._reach_chip.offers_shell()
+
+    def _sync_network_shells(self) -> None:
+        """Each Network terminal's banner, and the start of one that waits:
+        when one can be opened, and again when who serves the network has moved
+        since it was refused."""
+        standing = self._reach_chip.network_standing
+        retry = standing[0] and standing != self._network_standing
+        self._network_standing = standing
+        for shell in self.panel_shells():
+            shell.sync_network(retry)
 
     def _can_switch_model(self) -> bool:
         """Whether this provider can switch a running session's model — the
@@ -5882,6 +6088,9 @@ class TerminalTab(Gtk.Box):
         strip.set_sandboxed_shell_offer(
             lambda: self.session.sandbox_plan_path is not None and apilink.has(protocol.CAP_SHELLS)
         )
+        # And its "New network terminal", while the session has a network to
+        # open one in.
+        strip.set_network_shell_offer(self._shell_offer)
         # A page arriving or the last one leaving is what makes (or unmakes)
         # a new-chat screen a draft worth keeping; no-ops after the session
         # starts (see _note_new_chat_change).
@@ -5889,14 +6098,17 @@ class TerminalTab(Gtk.Box):
         strip.connect("page-touched", lambda *_a: self._note_new_chat_change())
         return strip
 
-    def _make_panel_shell(self, sandboxed: bool = False) -> PanelTerminal:
+    def _make_panel_shell(self, sandboxed: bool = False, reach: bool = False) -> PanelTerminal:
         """A new shell page, its tab-title number and its persistent
         history ordinal both dock-assigned (a layout restore gives it the
         saved ordinal before it spawns, and the service has the last word:
         `PanelTerminal._file_under`). *sandboxed* builds the
         shell that runs inside this session's box — reading the plan at
         spawn, so one restored before the launch settled retries on its
-        next show, and one restored into an unsandboxed tab never starts."""
+        next show, and one restored into an unsandboxed tab never starts.
+        *reach* builds a Network terminal, which waits the same way for the
+        session's client network. Every shell gets what one needs: the service
+        can say of a shell that runs that it is one."""
         lookup = (lambda: self.session.sandbox_plan_path) if sandboxed else None
         box = (lambda: self.session.sandbox_box) if sandboxed else None
         shell = PanelTerminal(
@@ -5907,6 +6119,10 @@ class TerminalTab(Gtk.Box):
             handle_lookup=lambda: self.session.handle,
             keeps_lookup=self.keeps_shells,
             on_ordinal=self._dock.note_ordinal,
+            network=reach,
+            offer_lookup=self._shell_offer,
+            routes_lookup=self._reach_chip.lent_routes,
+            on_open_new=self._reopen_network_shell,
         )
         shell.hist = self._dock.next_hist_ordinal()
         return shell
@@ -6338,6 +6554,32 @@ class TerminalTab(Gtk.Box):
         self._note_new_chat_change()
         return shell
 
+    def open_network_shell(self) -> None:
+        """A fresh Network terminal, a shell in this session's client network,
+        beside the last shell page or in a strip of its own, with the keyboard:
+        the Client access chip's button. Nothing where none can be started."""
+        if not self._shell_offer():
+            return
+        self._show_found_shells()  # numbered before the one that opens here
+        shell = self._dock.open_shell_page(reach=True)
+        if shell is None:
+            shell = self._make_panel_shell(reach=True)
+            side = "below" if self._dock.home_position == "bottom" else "right"
+            self._dock.open_page(shell, side=side)
+            shell.open_shell(self.current_agent_cwd())
+        else:
+            self._dock.reveal_page(shell)
+
+    def _reopen_network_shell(self, old: PanelTerminal) -> None:
+        """*Open New* over a Network terminal whose network has ended: another
+        beside it, where that one is now. The old one goes with its history, as
+        any shell closed, unless a command runs in it."""
+        if not self._shell_offer():
+            return
+        new = self._dock.open_network_shell_beside(old, old.cwd_now())
+        if new is not None and not old.has_running_command():
+            self._dock.close_page(old)
+
     def reveal_panel_shell(self, shell) -> None:
         """Put *shell* on the user's screen without moving keyboard focus
         (PanelDock.reveal_page, on its quiet setting)."""
@@ -6581,8 +6823,12 @@ class TerminalTab(Gtk.Box):
         if not layout:
             return
         self._layout_restored = True
-        known = panellayout.prune(layout, _PAGE_KINDS)
-        layout = panellayout.prune(known, self._restorable_kinds())
+        # A Network terminal whose shell is gone comes back where this window
+        # could open one, now or later. One on the service's own machine never
+        # can, so there the page is dropped for good.
+        keep = self._not_a_gone_network_page if apilink.is_local() else None
+        known = panellayout.prune(layout, _PAGE_KINDS, keep)
+        layout = self._restorable(known)
         # What a family's absence pruned is still the session's: it comes back
         # with the family, and a view of it is never written over it.
         self._layout_record = known if layout != known else None
@@ -6612,7 +6858,7 @@ class TerminalTab(Gtk.Box):
         record = self._layout_record
         return (
             record is not None
-            and panellayout.prune(record, self._restorable_kinds()) == record
+            and self._restorable(record) == record
             and self._dock.is_fresh
             and self._dock.capture_layout() == self._layout_seed
         )
@@ -6646,6 +6892,20 @@ class TerminalTab(Gtk.Box):
             if self._editor_can_return():
                 self.restore_editor_state(self._editor_record)
         return GLib.SOURCE_REMOVE
+
+    def _restorable(self, layout: dict) -> dict:
+        """*layout* less the pages the service's families can't bring back now.
+        A Network terminal that runs is shown on any of them; one whose shell
+        is gone waits for a service that can start another (`reach-shell`)."""
+        keep = None if apilink.has(protocol.CAP_REACH_SHELL) else self._not_a_gone_network_page
+        return panellayout.prune(layout, self._restorable_kinds(), keep)
+
+    def _not_a_gone_network_page(self, page: dict) -> bool:
+        """False for a saved Network terminal none of the session's running
+        shells (`find_live_shells`) answers to."""
+        if page.get("kind") != "shell" or page.get("reach") is not True:
+            return True
+        return any(entry["ordinal"] == page["hist"] for entry in self._live_shells)
 
     @staticmethod
     def _restorable_kinds() -> set[str]:

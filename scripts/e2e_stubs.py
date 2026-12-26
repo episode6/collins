@@ -57,7 +57,10 @@ The data (every key optional)::
                 namespace to join (`ServiceCore._reach_join_argv`). The session
                 has to be one that could have been joined all the same: lent a
                 network, with a forwarder and a holder (`debug_reach_forwarder`,
-                `debug_reach_holder`). Each is recorded with its agent's pty
+                `debug_reach_holder`, which here also makes the session one that
+                was launched able to route). Each is recorded with its agent's pty.
+                A command in place of true is what is started instead: a
+                stand-in for the launcher itself (`update_stubs`)
     refuse_subscribe  how many of the first `subscribe`s to refuse `unknown`: a
                 server whose first subscribe fails, which is the Reconnecting
                 banner and no failed startup (spec D6)
@@ -70,6 +73,7 @@ did in one process.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import threading
@@ -259,13 +263,25 @@ def apply() -> None:
             self._landed.set(),
         )
     if data.get("reach_join_plain"):
+        from collins import providers
         from collins.service import core
 
         def join_argv(self, owner, command):
             _record("reach_join_plain", [owner])
-            return list(command)
+            stand_in = _data().get("reach_join_plain")
+            return stand_in if isinstance(stand_in, list) else list(command)
 
         core.ServiceCore._reach_join_argv = join_argv
+        name_holder = core.ServiceCore.debug_reach_holder
+
+        def holder(self, pty_id, pid):
+            name_holder(self, pty_id, pid)
+            session = self.sessions[pty_id].session
+            if session.options is None or not session.options.reach_config:
+                options = session.options or providers.SessionOptions()
+                session.options = dataclasses.replace(options, reach_config="/nonexistent/reach.json")
+
+        core.ServiceCore.debug_reach_holder = holder
     if data.get("refuse_subscribe"):
         _refuse_subscribe(int(data["refuse_subscribe"]))
     if "gh_json" in data:

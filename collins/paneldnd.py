@@ -46,7 +46,7 @@ from gi.repository import Adw, Gdk, GLib, GObject, Graphene, Gsk, Gtk  # noqa: E
 
 from .dockzones import hit, insert_index, zone_rect  # noqa: E402
 from .i18n import _  # noqa: E402
-from .tabguard import guard  # noqa: E402
+from .tabguard import guard, stays_with_its_session  # noqa: E402
 
 
 class PageDrag(GObject.Object):
@@ -402,6 +402,13 @@ def guard_view(view: Adw.TabView, group, fallback=None) -> None:
     view.connect("destroy", guard.unregister)
 
 
+def _say(view: Adw.TabView, text: str) -> None:
+    """A toast in the window *view* is in, where the page was dropped."""
+    show_toast = getattr(view.get_root(), "show_toast", None)
+    if show_toast is not None:
+        show_toast(text)
+
+
 def _on_guarded_attach(view: Adw.TabView, page: Adw.TabPage, _pos: int) -> None:
     verdict = guard.should_bounce(view, page.get_child())
     if verdict is None:
@@ -425,6 +432,8 @@ def _on_guarded_attach(view: Adw.TabView, page: Adw.TabPage, _pos: int) -> None:
                 finally:
                     guard.suppressed = False
                 target.set_selected_page(p)
+                if stays_with_its_session(widget):
+                    _say(view, _("A network terminal stays with its session"))
                 break
         return GLib.SOURCE_REMOVE
 

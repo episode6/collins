@@ -636,6 +636,9 @@ auto-launched — below or beside the agent terminal, with **tabs of its own**:
   clears it (screen and saved history). Shells open in the agent's **current
   working directory** (worktree-aware), or in the home folder of the
   service's machine when that directory is gone.
+- With the service on another machine, a tab can be a **Network terminal**: a
+  shell that reaches the devices on your computer's network ([a terminal on your
+  network](#a-terminal-on-your-network)).
 - The tab row's **+** opens another shell tab; each tab's **✕** closes it,
   asking first if a command is still running. Typing `exit` closes a tab
   too, and closing the last one hides the panel.
@@ -1959,8 +1962,12 @@ session has all of this already.
 ```bash
 curl http://192.168.1.20/          # a board on your desk
 adb connect 192.168.1.31:5555      # a phone on your Wi-Fi
-ssh pi@192.168.1.40
+ssh -F /dev/null pi@192.168.1.40
 ```
+
+`ssh` refuses the files of `/etc/ssh/ssh_config.d`, whose owner it can't see from
+such a session, on a system that has any (Ubuntu and Fedora do). `-F` with a file
+of your own, or with `/dev/null` for none, leaves them out.
 
 The box names the networks it lends: the private ones your computer is on by
 Ethernet or Wi-Fi, or your own list under
@@ -2008,6 +2015,34 @@ has an address there too, so a session can reach what listens on that address: a
 dev server on all interfaces, `sshd`, a database, a container's published port.
 A firewall on your computer that filters only what comes in from the network does
 not stop it. What listens on `localhost` alone stays out of reach.
+
+#### A terminal on your network
+
+A tab of the [terminal panel](#terminal-panel) is an ordinary shell of the
+service's machine, also in a session that has Network. For one that is on the
+session's network, so that what you type reaches your devices too, press **Open
+Network Terminal** in the chip's popover, or pick *New network terminal* in the
+menu of a panel tab. Both work while the session is able to use the network and
+this window lends it.
+
+The tab is called *Network terminal* and has the chip's icon. `Ctrl+J` never
+brings it up, and it can't be moved to another session's panel. Otherwise it is a
+terminal like the others: it keeps running, with what runs in it, when you
+switch to another session or quit the window, and it ends with a session that you
+stop or archive. It carries what the session's network does and has the same
+limits: TCP over IPv4 by address, and no `sudo`.
+
+- **It is the network of one run of the agent.** When the agent restarts or
+  leaves, the terminal has no network at all, not the internet either, and it
+  stays that way after a resume. Its tab then says *(ended)*, and **Open New**
+  above it opens another in the same folder; the old one closes, unless a command
+  runs in it.
+- **It never runs as an ordinary shell instead.** With no network to join, a
+  reopened one shows its history and waits until there is one.
+- Take the network back, and an open one stays: it reaches what the service's
+  machine does, as the agent then does.
+- A window of an older version shows one that another window opened as an ordinary
+  terminal.
 
 ### Commands
 
@@ -2139,11 +2174,29 @@ adb start-server
 adb connect 192.168.1.31:5555
 ```
 
-Start the server in the session and not in its terminal panel: a terminal is
-outside the session's network, and a server started there reaches nothing on
-yours. Once it runs, `adb` in the session's terminals talks to it. Run `adb
-kill-server` before you end the session, or the server stays behind with no
-network.
+Once the server runs, `adb` in the session's terminals talks to it. To start it
+by hand, use a [Network terminal](#a-terminal-on-your-network), where any `adb` is
+right whichever comes first. An ordinary terminal is outside the session's
+network: a server started there reaches nothing on yours, and the agent's `adb`
+uses it too, until `adb kill-server`.
+
+**To pair a phone** that has *Wireless debugging* on, in a Network terminal:
+
+1. On the phone, *Pair device with pairing code* shows an address with a port and
+   a six-digit code. Run `adb pair 192.168.1.31:37251` with that port, and type
+   the code.
+2. Run `adb connect 192.168.1.31:40123` with the port on the *Wireless debugging*
+   screen itself, which is another one.
+3. `adb devices` lists the phone, for the agent as well.
+
+`adb` can't find the phone by itself, since its discovery is not TCP: read both
+ports off the phone, and don't use the QR code. With **Commands** ticked and `adb`
+on your computer, `collins-client adb mdns services` lists them. The phone trusts
+the key of the server it was paired with. All your sessions' servers share one,
+but for a server that an agent in a [sandbox](#starting-sessions) started.
+
+Run `adb kill-server` before you end the session, or the server stays behind with
+no network.
 
 ## Web interface
 
@@ -2389,7 +2442,7 @@ is hidden rather than greyed out:
 | `shells` | The terminal panel, its toggle and Ctrl+J |
 | `composer` | Typing into the composer: keys go to the agent, Send and the model and effort menus type into an empty box only, and a closed draft is kept rather than put back |
 | `internal` | *Restart service* and the CLI path row |
-| `reach` | The footer's *Client access* chip, the *Start new sessions ready for client network* and *Commands on clients* switches, the *Client access* group |
+| `reach` | The footer's *Client access* chip and new Network terminals, the *Start new sessions ready for client network* and *Commands on clients* switches, the *Client access* group |
 | `env` | *Environment…* on a session's row and tab, *Session environment* and *Client network environment* in Preferences |
 | `web` | The Preferences group *Web interface* |
 

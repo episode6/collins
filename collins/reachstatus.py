@@ -2,7 +2,7 @@
 
 """The words of client reach the window shows, with no widget in them.
 
-Three things, all GTK-free (`tests/test_reachstatus.py`):
+Four things, all GTK-free (`tests/test_reachstatus.py`):
 
 - **the service's word on routing** (`service.status`'s `reach`): whether a
   session can be launched there able to route to a client's network. The app
@@ -16,15 +16,18 @@ Three things, all GTK-free (`tests/test_reachstatus.py`):
   and never the state's.
 - **what a sidebar row says** of a session this device lends something, a tab
   open on it or not: the mark's colour and its tooltip.
+- **whether a Network terminal can be opened** (`shell_offer`): a panel shell in
+  the session's client network.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from typing import NamedTuple
 
-from .i18n import _
+from .api import protocol
+from .i18n import N_, _
 from .sizerole import device_label
 
 log = logging.getLogger(__name__)
@@ -49,6 +52,21 @@ REACH_LEFT_S = 30.0
 # it hears nothing: the service gives a CLI that does not leave 12 s
 # (`service.session.RESTART_GIVE_UP_TICKS`), and says so in the terminal alone.
 RESTART_WAIT_S = 15.0
+
+# What a hello has to list before a window offers a Network terminal. Without
+# `reach-shell` a service drops the field that asks for one, and starts a plain
+# shell.
+SHELL_CAPS = (protocol.CAP_SHELLS, protocol.CAP_REACH, protocol.CAP_REACH_SHELL)
+
+# Why the service starts no shell in a session's network, as it says it
+# (`service.reach`, REACH_SHELL_*_MSGID), here for the catalogue: a refusal is
+# shown by its msgid (`terminal.PanelTerminal`). A test holds the two equal.
+SHELL_REFUSALS: tuple[str, ...] = (
+    N_("A network terminal needs a session — the shell was not started"),
+    N_("This session is not on a client's network — the shell was not started"),
+    N_("No window lends this session its network — the shell was not started"),
+    N_("A sandboxed shell cannot join the client's network — the shell was not started"),
+)
 
 _word: str | None = None
 _listeners: list[Callable[[str | None], None]] = []
@@ -239,6 +257,22 @@ def connections_open(event: Mapping | None) -> str:
     if count <= 0:
         return ""
     return _("1 connection open") if count == 1 else _("{n} connections open").format(n=count)
+
+
+def shell_offer(local: bool, caps: Container[str], event: Mapping | None, net: bool) -> bool:
+    """Whether this window offers a Network terminal for a session: a panel
+    shell in the network the session's agent is in. *local*: the client is on
+    the service's machine, and has nothing to lend. *caps*: what the hello
+    lists. *event*: the last `reach` event for the session's pty, *net*:
+    whether this device lends it the network. Of a terminal that runs this says
+    nothing: that one is shown whatever stands here."""
+    return (
+        not local
+        and all(cap in caps for cap in SHELL_CAPS)
+        and event is not None
+        and event.get("ready") is True
+        and net is True
+    )
 
 
 # -- who serves one session ----------------------------------------------------

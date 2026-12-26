@@ -34,6 +34,11 @@ again after every toggle, so none is ever ticked for what is off
 who serves the session is the service's word, the last `reach` event
 (`reachstatus.serving`); what ran here is `ReachClient.commands`; and the
 networks named are the ones lent, or `ReachClient.networks` while none is.
+
+Under the networks is *Open Network Terminal*, where the service can start a
+panel shell in the session's network (`reach-shell`); the tab opens it. Whether
+one can be opened now is `offers_shell`, off the same facts as the boxes, for the
+tab's other ways to one as well.
 """
 
 from __future__ import annotations
@@ -56,6 +61,10 @@ ICON = "collins-client-access-symbolic"
 
 _CHIP_ICON_PX = 12
 _CAPTION_CHARS = 44
+
+# How long a click on *Open Network Terminal* waits for the popover to be gone:
+# its closing puts the keyboard back where it was, over any grab made meanwhile.
+_POPDOWN_MS = 50
 
 # How often an open popover reads its facts again: a command that is being
 # ended has its status only once it is gone, and an offer that changes nothing
@@ -80,7 +89,8 @@ class ReachChip(Gtk.MenuButton):
     none to lend to), *session* its session's id, *client* the app's
     `ReachClient` and *memory* its `NetMemory` (None with no app behind the
     tab), *upcoming* whether the tab is a new-chat screen, whose Send starts
-    the session a tick is for, *on_toast* what says a refusal."""
+    the session a tick is for, *on_toast* what says a refusal, *on_open_shell*
+    the tab's way to open a Network terminal."""
 
     def __init__(
         self,
@@ -90,6 +100,7 @@ class ReachChip(Gtk.MenuButton):
         memory: Callable[[], object | None],
         on_toast: Callable[[str], None],
         upcoming: Callable[[], bool] = lambda: False,
+        on_open_shell: Callable[[], None] = lambda: None,
     ) -> None:
         super().__init__()
         self._pty = pty
@@ -98,6 +109,7 @@ class ReachChip(Gtk.MenuButton):
         self._memory = memory
         self._on_toast = on_toast
         self._upcoming = upcoming
+        self._on_open_shell = on_open_shell
         # Ticked on the new-chat screen, for its session.
         self._ahead_net = False
         self._ahead = False
@@ -128,6 +140,9 @@ class ReachChip(Gtk.MenuButton):
         self._restart.add_css_class("suggested-action")
         self._restart.connect("clicked", self._on_restart)
         self._net_note = _caption("")
+        self._shell = Gtk.Button(label=_("Open Network Terminal"), halign=Gtk.Align.START)
+        self._shell.add_css_class("flat")
+        self._shell.connect("clicked", self._on_shell)
         self._open = _caption("")
         self._box = Gtk.CheckButton(label=_("Commands"))
         self._toggled = self._box.connect("toggled", self._on_toggled)
@@ -153,6 +168,7 @@ class ReachChip(Gtk.MenuButton):
             self._restart,
             self._net_note,
             self._open,
+            self._shell,
             self._commands,
         ):
             self._content.append(widget)
@@ -176,6 +192,30 @@ class ReachChip(Gtk.MenuButton):
         if reachstatus.restart_told(event, self._clicked_on):
             self._restart_over()
         self.sync()
+
+    @property
+    def network_standing(self) -> tuple:
+        """What a Network terminal the service refused is worth asking for
+        again on: whether one can be opened, and who serves the network. The
+        service hears of a tick here a moment after it is made."""
+        event = self._event or {}
+        return self.offers_shell(), event.get("net") is True, tuple(event.get("routes") or ())
+
+    def offers_shell(self) -> bool:
+        """Whether a Network terminal can be opened for this tab's session now
+        (`reachstatus.shell_offer`)."""
+        pty, client = self._pty(), self._client()
+        return reachstatus.shell_offer(
+            apilink.is_local(),
+            {cap for cap in reachstatus.SHELL_CAPS if apilink.has(cap)},
+            self._event,
+            pty is not None and client is not None and client.state(pty)["net"] is True,
+        )
+
+    def lent_routes(self) -> list[str]:
+        """The networks this device lends the tab's session, as last offered."""
+        pty, client = self._pty(), self._client()
+        return client.state(pty)["routes"] if pty is not None and client is not None else []
 
     def forget(self) -> None:
         """The pty is this tab's no more, or the connection is gone: nobody is
@@ -282,6 +322,8 @@ class ReachChip(Gtk.MenuButton):
         _say(self._net_caption, look.caption)
         _say(self._open, reachstatus.connections_open(self._event))
         self._sync_note(self._net_note, "net", net)
+        self._shell.set_visible(apilink.has(protocol.CAP_REACH_SHELL) and apilink.has(protocol.CAP_SHELLS))
+        self._shell.set_sensitive(self.offers_shell())
         self._commands.set_visible(apilink.has(protocol.CAP_REACH) and apilink.has(protocol.CAP_REACH_EXEC))
         self._sync_note(self._note, "exec", lends)
         self._sync_log()
@@ -350,6 +392,15 @@ class ReachChip(Gtk.MenuButton):
         elif self._can_lend():
             self._ahead_net = box.get_active()
         self.sync()
+
+    def _on_shell(self, _button: Gtk.Button) -> None:
+        self.get_popover().popdown()
+
+        def gone() -> bool:
+            self._on_open_shell()
+            return GLib.SOURCE_REMOVE
+
+        GLib.timeout_add(_POPDOWN_MS, gone)
 
     def _on_restart(self, _button: Gtk.Button) -> None:
         """Exit the CLI and resume it able to use a client's network. It
