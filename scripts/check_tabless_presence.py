@@ -20,7 +20,7 @@ told to:
 - an archive stops it; opened from the shown archive and at work it is in
   neither, with a tab or without;
 - with the link down nothing is working, and for a client that is not local a
-  session at work counts only in a tab;
+  session at work counts as it does for a local one, with a tab or without;
 - a session that ended is in the menu no more;
 - one that has no id is a "New session" row, whose click attaches its pty;
 - both kinds of row have a stop button, which ends the session with no tab;
@@ -392,12 +392,13 @@ def script():
 
     # -- a client that is not local --
     e2e_service.drop_local(app._service_link)
-    check("not local, a session at work with no tab does not hold this machine",
-          not app.local and app.store.get_item(sid).busy and not app._sessions_working())
+    check("not local, a session at work with no tab holds this machine too",
+          not app.local and win._page_for(sid) is None
+          and app.store.get_item(sid).busy and app._sessions_working())
     app.activate_action("focus-session", GLib.Variant("s", sid))
     yield from until(lambda: win._page_for(sid) is not None, 5)
     yield from until(lambda: app._sessions_working(), 5)
-    check("...and one in a tab does", win._page_for(sid) is not None and app._sessions_working())
+    check("...and so does one in a tab", win._page_for(sid) is not None and app._sessions_working())
     app._connection.state = connection.LOST
     lost = app._sessions_working()
     app._connection.state = up

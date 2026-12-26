@@ -438,8 +438,9 @@ working and releases `caffeine_idle_grace_minutes` after the last stops,
 re-arming when work resumes. `App._sessions_working` is polled once a second:
 any store row that counts (`caffeine.any_working`), tab or no tab, or a
 window's `has_working_session` (a placeholder tab, which has no row). The rows
-are asked only when `App.local`: a remote service's work goes on whether this
-machine sleeps or not, so there only the tabs hold it. While the connection is
+are asked over a remote connection too (never gate them on `App.local`: a
+window shows one session, so a click in the sidebar would start the grace
+while others work). While the connection is
 not `connected` neither is asked (`caffeine.link_counts`): `busy` is then the
 last word before the loss, and the grace starts instead. A row
 counts when it is `busy`, not archived, and `running` or not `background`: a

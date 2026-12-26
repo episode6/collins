@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-25. Full change history: git log for this file.
+fork. Last modified: 2026-12-26. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -270,7 +270,8 @@ downloads of each version, see the
   lists and counts the running ones too, one with no name yet as *New
   session*; picking one that has no tab opens it. An archived session is
   left out of both, even while it runs. Over a remote connection *Until
-  idle* counts only the sessions in tabs, and with the connection down none.
+  idle* counts every session of that service the same way, and with the
+  connection down none.
 
 - **A window shows one session at a time.** Opening a session puts away the
   one you were looking at: it keeps running in the service, as a running
