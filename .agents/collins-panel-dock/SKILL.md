@@ -276,6 +276,14 @@ the glue, as the tab's.
   the workspace itself; `sandbox_plan` is the pty's `plan`. The client
   still checks `plan_lookup()` first, so "no plan" is the same message and
   the same retry on the next show.
+- **The ordinal is the service's to settle** (`PanelShells.ordinal_for`): the
+  `ordinal` a `spawn` asks for stands unless it is 0 or a live shell of the
+  session has it, and then the shell gets the next one above them all (one
+  being closed counts for nothing: a tab put away and reopened right after asks
+  for the ordinals of the shells it has just closed). The reply's `ordinal`
+  says which; one filed under another key later (`panel.key`, the session's id
+  bound) moves the same way where its own is taken. With neither a `history` nor
+  a `handle` that names a session there is nothing to clash with.
 - **The cwd is the service's to judge (D39, PR-2.8).** `_spawn` sends the
   cwd it was given (no `Path.is_dir`); the service starts the shell there
   or, when that is no directory on its machine, in its `$HOME`
@@ -308,8 +316,10 @@ the glue, as the tab's.
   hands the service the key and `{ordinal: shell.history_source()}` (the
   pty id, or the widget's text for a shell with no pty) and
   `ServiceCore.write_panel_history` writes each from its model
-  (`PtyServer.capture`: the live model; a pty already gone has none, its
-  model file removed with its row) with
+  (`PanelShells.last_text`: the live model; for one that has just ended, what
+  its exit wrote, since a stopped session's shells go with its agent and the
+  window's save as it hears of that comes after; for one gone that wrote
+  nothing, nothing) with
   `panelhistory.save_all`'s keep-set, path and cap. The moments are the
   same three (a draft save, the tab's close, the quit), and at the tab's
   close the window then ends the shells (`tab.release_panel_ptys()`, after
@@ -324,6 +334,29 @@ the glue, as the tab's.
   model (before the model is dropped) under the key `spawn`'s `history` or
   a `panel.key` request gave it; once the page is closed for good the key
   is none, so a closed shell's history goes with it.
+- **What ends one is the service's rule** (`service/panelshells.py`, whose
+  docstring has it whole; `tests/test_shell_life.py` holds it on real ptys). A
+  shell belongs to its session (`PanelShells.of_session`: filed under its id, or
+  a panel of its agent pty), and three things end it: its own child or a close
+  of it, its session being **stopped** (a client's `close` of the agent pty in
+  any mode marks `SessionRecord.stopped`, never cleared, and `_on_pty_exit` ends
+  the shells after that pty) and its session being put away
+  (`ServiceCore.end_sessions(…, sessions=)`, whether or not it runs; a trash and
+  a delete wait for them). **Not an agent that left by itself**: `force_close`
+  marks nothing, because the orphan sweep of a shell alone goes through it too,
+  and `ServiceCore.ask` (no client) marks nothing either. What outlives its
+  agent is taken over by the session's next one (`take_over`: `handle` and
+  `owner`), found meanwhile by `panel.list`. A shell nobody could ever find (no
+  key or a draft's, no live owner) gets `SHELL_ORPHAN_HOLD_S` from its last
+  detach, from an adoption, from its owner's exit; `judge` is the one place that
+  starts and calls off that hold, so call it wherever a key, an owner or an
+  attachment moves. A pty adopted with no row (`Pty.unrecorded`, in its row from
+  then on) is never judged: it may be an agent. The window of today still
+  closes its shells at every detach, so what outlives a tab is a killed
+  window's.
+- **A sandboxed shell holds its box** (`PanelShells._hold_box`, beside the
+  agent's own hold), so the box of a session that never got an id is not removed
+  under it as the agent goes; the last one out forgets it.
 - **The end.** `pty-exited` is `child-exited` (`_on_pty_exited`); the X
   closing a shell page calls `page_closed()` → `release_pty()` (`close`,
   detach, the client closed; idempotent), and so do the shell's own

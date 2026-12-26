@@ -474,7 +474,8 @@ holds; `_release_sandbox_plan` unlinks the plan and releases the lease
 (before a restart's rebuild, and in `shell_exited`, which then asks
 `forget_box` — a no-op for a box a session names, and what removes
 the box of a launch that never produced a transcript, its grants with
-it). `tab.sandboxed`
+it; a sandboxed panel shell holds the box too, and the last one out forgets it:
+`service/panelshells.py`). `tab.sandboxed`
 is the
 launch record (as launched, not as the settings now say). A sandboxed *fork*
 is a new session whose command forks (`collins-terminal-tab`): its box, minted
