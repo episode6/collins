@@ -189,7 +189,8 @@ frame with flag `0x01` discarded; each side ending its own direction first; an
 offer with fewer networks ending the connections outside them and no other; the
 bound on all streams, commands among them; that a program whose connection was
 refused or cut reads a reset, and that one which had ended its own direction is
-not left waiting (it may read an end, and a note says which); and that a session restarted
+not left waiting (it may read an end, and a note says which), nor one that had
+read the client's end and goes on sending, whose writes fail; and that a session restarted
 `ready: false` asks for no connection. A server that is not `available` (its
 machine makes no network namespace, as in most containers) has these skipped,
 one by one, with the server's own reason.

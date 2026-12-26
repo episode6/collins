@@ -61,6 +61,12 @@ class Stream:
         return self.closed.get("reason") if self.closed is not None else None
 
 
+def _number(value: object) -> int:
+    """*value* where it is a number, else 0: that it is none is the client's to
+    report, and this end only has to go on."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def _networks(fields: dict) -> list:
     """The networks an offer names, of those the page lets a server use. One
     it cannot read names none; the kit reads what its own checks send."""
@@ -135,7 +141,7 @@ class ReachEnd:
             self.streams.append(
                 Stream(event.get("stream"), event.get("pty"), str(event.get("kind")),
                        list(event.get("argv") or []), event, self.client.reach,
-                       str(event.get("host") or ""), int(event.get("port") or 0))
+                       str(event.get("host") or ""), _number(event.get("port")))
             )  # fmt: skip
             self._asked(self.streams[-1])
             return
@@ -144,7 +150,7 @@ class ReachEnd:
             self.faults.append(f"{event.type} for stream {event.get('stream')}, which was never opened")
             return
         if event.type == "reach.credit":
-            stream.credited += int(event.get("bytes") or 0)
+            stream.credited += _number(event.get("bytes"))
             if stream.credited > stream.sent:
                 self.faults.append(
                     f"stream {stream.id}: {stream.credited} bytes credited of {stream.sent} sent"

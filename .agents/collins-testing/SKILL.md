@@ -955,7 +955,9 @@ connect afterwards; and CI holds that a spawn which asks for `ready: true` is
 launched plainly. A connection that is refused or cut has to read as a reset
 (`Reach.is_reset`) while the program has not ended its own direction, so a check
 that asks for one must not half-close first; of one that has, the page allows an
-end too, and `check_cut_while_reading` notes which (Collins: an end). Not held: how soon an offer is in force (a note with the
+end too, and `check_cut_while_reading` notes which (Collins: an end). One that
+has read the client's end sees the cut only as it writes
+(`check_cut_while_writing`): it writes until that fails, and the first may not. Not held: how soon an offer is in force (a note with the
 count), an event's `parent` (the page gives no way to ask for a
 session that another one starts; `check_reach_exec.py` has it), and rule 12, which binds the client.
 

@@ -9,6 +9,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -113,6 +114,13 @@ class ReachEndTests(unittest.TestCase):
             self.assertEqual(ask("192.0.2.10"), [])
             self.end.send_offer({"pty": 2, "routes": ["192.0.2.0/25"], **withdrawn})
             self.assertEqual(len(ask("192.0.2.10")), 1, withdrawn)
+
+    def test_a_number_that_is_none_leaves_the_listener_alive(self):
+        for number, port in enumerate(("http", True, None, [80]), 1):
+            self.event(t="reach.open", stream=number, pty=2, kind="tcp", host="192.0.2.10", port=port)
+            self.assertEqual((self.end.streams[-1].id, self.end.streams[-1].port), (number, 0))
+        self.event(t="reach.credit", stream=1, bytes="many")
+        self.assertEqual(self.end.streams[0].credited, 0)
 
     def test_an_open_that_crossed_a_new_offer_goes_by_either(self):
         self.client.send_event = lambda *_args, **_fields: None
@@ -267,6 +275,21 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(peer.recv(100), b"more")
         self.dialled.end_input()
         self.until(lambda: self.connection.status == 0)
+
+    def test_a_write_that_fails_after_the_far_end_is_no_clean_end(self):
+        peer = self.accept()
+        peer.sendall(b"all of it")
+        peer.shutdown(socket.SHUT_WR)
+        self.until(lambda: self.connection.eof)
+        peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        peer.close()
+
+        deadline = time.monotonic() + 20
+        while self.connection.running() and time.monotonic() < deadline:
+            self.dialled.type(b"more")
+            time.sleep(0.02)
+        self.assertEqual(bytes(self.connection.stdout), b"all of it")
+        self.assertTrue(self.connection.broken(), self.connection.ended())
 
     def test_a_reset_is_no_clean_end(self):
         peer = self.accept()
@@ -452,6 +475,40 @@ class CheckTests(unittest.TestCase):
             cut()
         with self.assertRaisesRegex(CheckFailed, "neither a reset nor an end.*ETIMEDOUT"):
             cut(f"end {errno.ETIMEDOUT}")
+
+    def test_a_program_that_goes_on_sending_has_to_be_told_of_the_cut(self):
+        def cut(*after):
+            """The check, on a server whose program reports *after* once it
+            has read the answer, its end, and written again."""
+            r = self.reach()
+            r.a, r.s = mock.Mock(), mock.Mock(pty=2)
+            r.ends[r.a] = mock.Mock()
+            r.until = lambda condition, _timeout: condition()
+            r.reset = r.expect = r.ends_with = lambda *_args, **_fields: None
+
+            def connect(_host):
+                said = ["p 1 up", f"p 1 out {b'all of the answer'.hex()}", "p 1 eof"]
+
+                def take(_prefix):
+                    taken = said[:]
+                    said.clear()
+                    return taken
+
+                connection = probe.Connection(mock.Mock(take=take), "1")
+                connection.wait_eof = lambda: connection.running() and connection.eof
+                connection.type = lambda _data: said.extend(f"p 1 {report}" for report in after)
+                return connection, mock.Mock()
+
+            r.connect = connect
+            with mock.patch.object(checks, "EVENT_S", 0.05):
+                checks.check_cut_while_writing(r, [])
+
+        for broken in (errno.EPIPE, errno.ECONNRESET):
+            cut(f"end {broken}")
+        with self.assertRaisesRegex(CheckFailed, "still sending.*still open"):
+            cut()
+        with self.assertRaisesRegex(CheckFailed, "still sending.*a clean end"):
+            cut("end 0")
 
     def test_a_connection_no_program_made_fails(self):
         r = self.reach()

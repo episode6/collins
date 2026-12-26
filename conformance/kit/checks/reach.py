@@ -1591,6 +1591,41 @@ def check_cut_while_reading(r: Reach, notes: list[str]) -> None:
     notes.append("a program that was only reading saw, of a cut by " + ", by ".join(seen))
 
 
+def check_cut_while_writing(r: Reach, notes: list[str]) -> None:
+    """Rule 8, of a program that has read the client's last byte and end and is
+    still sending: the cut leaves it what it read, and its writes fail."""
+    r.reset()
+    end = r.ends[r.a]
+    for cut in ("reset", "offer"):
+        end.offer(r.pty, net=True, routes=NET_A)
+        r.expect("a network offered", net=True)
+        connection, stream = r.connect(HOST_A)
+        end.answer(stream)
+        end.write(stream, b"all of the answer")
+        end.frame(stream, eof=True)
+        if not connection.wait_eof() or bytes(connection.stdout) != b"all of the answer":
+            raise CheckFailed(
+                f"after the client's last frame the program had read {bytes(connection.stdout)!r} and "
+                f"its connection was {connection.ended()}"
+            )
+        if cut == "reset":
+            end.close(stream, reason="reset")
+        else:
+            end.offer(r.pty)
+            r.ends_with(stream, r.a, "offer", "the network taken back")
+        # A write may still be taken by the system before the reset is there.
+        deadline = time.monotonic() + EVENT_S
+        while connection.running() and time.monotonic() < deadline:
+            connection.type(b"more")
+            r.until(lambda connection=connection: not connection.running(), 0.2)
+        if not connection.broken():
+            raise CheckFailed(
+                f"cut (`{cut}`) after the client's end, a program that was still sending wrote for "
+                f"{EVENT_S:.0f} s: {connection.ended()}, expected its writes to fail"
+            )
+    r.expect("both are over", streams=0)
+
+
 def check_routes_narrowed(r: Reach, notes: list[str]) -> None:
     """Rule 9: a new offer ends the connections its networks leave out,
     `offer`, and no other."""
@@ -1712,6 +1747,7 @@ CONNECTION_CHECKS = (
     ("a connection: whom it is asked of, and the bytes each way", check_connection),
     ("either side ends its own direction of a connection", check_half_closes),
     ("a cut under a program that is only reading", check_cut_while_reading),
+    ("a cut under a program that is still sending, after the client's end", check_cut_while_writing),
     ("the networks narrowed under open connections", check_routes_narrowed),
     ("the bound on all streams", check_all_streams),
 )

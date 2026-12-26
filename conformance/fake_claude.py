@@ -1239,6 +1239,7 @@ class Dialled:
         self.seq = seq
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.ended = threading.Event()  # this end's direction
+        self.refused = 0  # why a write failed
         threading.Thread(target=self.run, args=(str(spec["host"]), int(spec["port"])), daemon=True).start()
 
     def say(self, text: str) -> None:
@@ -1253,6 +1254,7 @@ class Dialled:
                 self.say(f"out {data.hex()}")
             self.say("eof")
             self.ended.wait()
+            status = self.refused
         except OSError as error:
             status = error.errno or errno.EIO
         self.socket.close()
@@ -1261,8 +1263,11 @@ class Dialled:
     def type(self, data: bytes) -> None:
         try:
             self.socket.sendall(data)
-        except OSError:
-            pass  # it is over: its status says the rest
+        except OSError as error:
+            # It is over. Nothing more is read once the far end has ended its
+            # direction, so there only a write can tell.
+            self.refused = error.errno or errno.EIO
+            self.ended.set()
 
     def end_input(self) -> None:
         try:
