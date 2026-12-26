@@ -2488,21 +2488,25 @@ class ServiceCore:
             self._broadcast(
                 {"t": "pty-exited", "pty": pty.id, "status": pty.exit_status, "table": True}
             )
-            if self.feed is not None and ran:
-                self.feed.refresh_running({ran})
-            if record is not None:
-                status = -1 if pty.exit_status is None else int(pty.exit_status)
-                try:
-                    record.session.shell_exited(status)
-                except Exception:
-                    log.exception("session %s: the exit's clean-up failed", record.handle)
-                if self.activity is not None:
-                    self.activity.ended(record)
-            if self.background is not None:
-                self.background.session_ended(ran or pty.session)
-            if self.tools is not None and pty.session:
-                self.tools.agent_exited(pty.session)
-            self.shells.agent_exited(pty, ran, stopped=record is not None and record.stopped)
+            try:
+                if self.feed is not None and ran:
+                    self.feed.refresh_running({ran})
+                if record is not None:
+                    status = -1 if pty.exit_status is None else int(pty.exit_status)
+                    try:
+                        record.session.shell_exited(status)
+                    except Exception:
+                        log.exception("session %s: the exit's clean-up failed", record.handle)
+                    if self.activity is not None:
+                        self.activity.ended(record)
+                if self.background is not None:
+                    self.background.session_ended(ran or pty.session)
+                if self.tools is not None and pty.session:
+                    self.tools.agent_exited(pty.session)
+            finally:
+                # Whatever failed before it: nothing else ever ends the shells
+                # of a session that was stopped.
+                self.shells.agent_exited(pty, ran, stopped=record is not None and record.stopped)
             return
         self.shells.exited(pty)
 
@@ -2926,7 +2930,10 @@ class ServiceCore:
         """*then*'s reply, once nothing of the service's runs *session_ids*
         any more, a panel shell of theirs included, whose last word is a file
         of theirs: at once when nothing does, else as a deferred reply, when
-        they have ended or would not (*then* looks again: `_still_in_use`)."""
+        they have ended or would not (*then* looks again: `_still_in_use`, at
+        the agents alone. A panel shell that outlived even the force is no
+        reason to keep a transcript: it holds none, and the worst it does is
+        write its history file after the session is gone)."""
         ptys = self.session_ptys(session_ids)
         if not ptys and not self.session_shells(session_ids):
             return then()

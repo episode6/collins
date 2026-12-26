@@ -11,10 +11,12 @@ their ordinals."""
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import tempfile
 import uuid
+from types import SimpleNamespace
 
 import inproc as loopback
 import pytest
@@ -29,8 +31,9 @@ from test_core import (  # noqa: F401  (fixtures)
     stage_cli,
 )
 from test_keeper import ENV, KeeperProcess, Sink, kill_child
+from test_sandboxgrants import BOX, _call, _plan, _settle, _World
 
-from collins import newchat, panelhistory, providers
+from collins import newchat, panelhistory, providers, sandboxplan
 from collins.api import protocol
 from collins.service import core as core_mod
 from collins.service import keeper, panelshells
@@ -313,6 +316,29 @@ def test_a_close_whose_budget_runs_out_ends_the_shells_too(life, monkeypatch):
     assert pty in life.core.ptys.ptys
     assert life.gone(agent) and life.gone(pty)
     assert "mark-42" in saved(sid)
+
+
+@pytest.mark.parametrize("fails", ["feed", "activity", "background", "tools"])
+def test_a_stopped_sessions_shells_end_whatever_else_its_exit_does(life, monkeypatch, fails):
+    """The exit tells the rows, the tracker, the background agents and the
+    tools of it: one of them failing leaves no shell behind, which nothing
+    would ever end."""
+    def broken(*_args):
+        raise RuntimeError("no")
+
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    pty = life.shell(history=sid, handle=life.handle(agent))
+    name = {"activity": "ended", "background": "session_ended", "tools": "agent_exited"}.get(fails)
+    with monkeypatch.context() as patched:
+        if name is None:
+            patched.setattr(life.core.feed, "refresh_running", broken)
+        else:
+            patched.setattr(life.core, fails, SimpleNamespace(**{name: broken}))
+        # Marked and hung up, so that nothing but the exit is under test.
+        life.core.sessions[agent].stopped = True
+        life.core.ptys.close(agent)
+        assert life.gone(agent) and life.gone(pty)
 
 
 def test_a_close_that_is_refused_stops_nothing(life, monkeypatch):
@@ -844,6 +870,97 @@ def test_a_sandboxed_shell_says_so_and_holds_its_box(life, monkeypatch, tmp_path
     life.client.request({"t": "close", "pty": two, "mode": "kill"})
     assert life.gone(two)
     assert host.holds == [] and calls == ["box-1"]
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["a session's box", "nobody's box"])
+def test_a_sandboxed_shell_whose_agent_left_runs_on_in_its_box(life, tmp_path, monkeypatch, named):
+    """With the real host and the real live grants over a pretend bindfs (no
+    test here may mount one): the plan file goes with the agent, and what it
+    was allowed while it ran is unmounted, so the shell's box is left with no
+    mount in it and nothing makes one there. The box stays for as long as the
+    shell runs in it, then goes with it unless a session names it."""
+    monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(life.tmp / "boxes"))
+    monkeypatch.setattr(providers, "sandboxed_shell_argv", lambda plan, shell: ["/bin/sh"])
+    sid, allowed = life.ids["alpha1"], life.tmp / "lib"
+    allowed.mkdir()
+    agent = life.run(sid)
+    record, core = life.core.sessions[agent], life.core
+    host = core.sandbox_host = sandboxplan.SandboxHost("com.example.Boxed", life.state)
+    world = _World(life.tmp, life.state)
+    grants = core.sandbox_grants = world.grants(host)
+    try:
+        plan = tmp_path / "plan.json"
+        plan.write_text(json.dumps(_plan(life.tmp, life.tmp)))
+        record.session.sandbox_box, record.session.sandbox_plan_path = BOX, str(plan)
+        host.hold(BOX)
+        if named:
+            life.state.set_sandboxed(sid, True, box=BOX)
+        grants.register(sandboxplan.load_plan(str(plan)))
+        life.state.set_sandbox_grants(BOX, [str(allowed)])
+        _call(grants.allow, BOX, str(allowed))
+        assert grants.live_paths(BOX) == [str(allowed)] and len(world.table.points()) == 1
+        pty = life.shell(history=sid, handle=record.handle, sandbox=True, sandbox_box=BOX)
+
+        os.kill(core.ptys.get(agent).child_pid(), signal.SIGKILL)
+        assert life.gone(agent) and life.alive(pty)
+        _settle(grants)
+        assert not plan.exists()
+        assert world.table.points() == [] and all(proc.poll() is not None for proc in world.procs)
+        assert not grants.registered(BOX)
+        _call(grants.allow, BOX, str(allowed))
+        assert world.table.points() == []
+        assert host.held(BOX) and os.path.isdir(sandboxplan.box_dir(BOX))
+        assert core.shells.of_session({sid}) == [core.ptys.get(pty)]
+
+        life.client.request({"t": "close", "pty": pty, "mode": "kill"})
+        assert life.gone(pty) and not host.held(BOX)
+        removed = pump(1 if named else 5, lambda: not os.path.isdir(sandboxplan.box_dir(BOX)))
+        assert removed is not named
+    finally:
+        grants.shutdown()
+        core.sandbox_grants = None
+
+
+def test_a_sandboxed_shell_whose_plan_is_gone_is_adopted_in_its_box(kept_app, tmp_path, monkeypatch):
+    """Its agent left, its plan file with it, and then the service was started
+    again. The row still names the plan, which nothing reads: the shell runs
+    on, is found as a sandboxed one, and its box is held before the sweeps."""
+    first = kept_app()
+    sid, box = str(uuid.uuid4()), "0123456789abcdef" * 2
+    plan = tmp_path / "gone.json"
+    pty_id = first.ptys.spawn(
+        "shell", ["sleep", "314"], str(tmp_path), ENV, 80, 24, history=sid, box=box, plan=str(plan)
+    )
+    pid = kept_app.child(first, pty_id)
+    first.ptys.suspend()
+
+    held = {}
+    second = kept_app()
+
+    def sweep_plans(_app_id, keep=()):
+        held["plans"] = (second.sandbox_host.held(box), set(keep))
+        return 0
+
+    monkeypatch.setenv("COLLINS_SANDBOX_ROOT", str(tmp_path / "boxes"))
+    monkeypatch.setattr(sandboxplan, "sweep_plans", sweep_plans)
+    monkeypatch.setattr(
+        sandboxplan.SandboxHost, "sweep_boxes", lambda host: held.setdefault("boxes", host.held(box)) and 0
+    )
+    monkeypatch.setattr(sandboxplan, "probe_async", lambda _done: None)
+    assert second.adopt_ptys() == [pty_id]
+    second.start_sandbox_host(kept_app.app)
+    try:
+        assert pump(5, lambda: "boxes" in held)
+        assert held == {"plans": (True, set()), "boxes": True}
+        assert not second.sandbox_grants.registered(box)
+        assert second.ptys.get(pty_id).plan == str(plan) and not plan.exists()
+        rows = panelshells.rows(second.shells.listed(session_id=sid))
+        assert [(row["pty"], row["sandboxed"]) for row in rows] == [(pty_id, True)]
+        assert keeper.pid_alive(pid) and second.shells._holds == {}
+    finally:
+        second.sandbox_grants.shutdown()
+        second.sandbox_grants = None
+        second.ptys.suspend()
 
 
 def test_an_adopted_sandboxed_shells_box_is_held_before_the_sweep(life):
