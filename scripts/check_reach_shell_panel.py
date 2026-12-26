@@ -578,7 +578,8 @@ def steps():
     busy._frame.network_banner.emit("button-clicked")
     yield from until(lambda: len(tab.panel_shells()) == 3)
     yield 400
-    check("...and keeps one that runs a command", busy in tab.panel_shells() and runs(busy.pty_id), titles(tab))
+    check("...and keeps one that runs a command, asking nothing", busy in tab.panel_shells() and runs(busy.pty_id)
+          and win.get_visible_dialog() is None, titles(tab))
     net = only(s for s in tab.panel_shells() if s.network and s is not busy)
     yield from up(net)
     busy._write(b"\x03")
