@@ -1340,7 +1340,10 @@ def minting(agent, tmp_path, monkeypatch):
             provider=provider, pty=term, screen=term, host=host, scheduler=clock,
             cwd=str(folder), **kwargs,
         )
-        session.spawn(str(folder), kwargs.get("session_id"))
+        origin = kwargs.get("fork_of")
+        if origin:
+            session.set_transcript_path(kwargs.get("jsonl_path"))
+        session.spawn(str(folder), kwargs.get("session_id") or origin)
         clock.advance(0)
         if kwargs.get("session_id") is None:
             session.start_resolver(str(folder))
@@ -1561,6 +1564,137 @@ def test_a_resume_types_no_id(minting, monkeypatch, fork):
     session, _host = minting(session_id="abc", fork=fork)
     assert session.pty.writes == ["claude --resume abc" + " --fork-session" * fork + "\n"]
     assert session.minted_id is None
+
+
+# A fork, with a CLI that takes its id: a new session whose command forks.
+
+ORIGIN = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+
+
+def test_a_fork_types_the_id_it_will_have(minting):
+    session, host = minting(fork_of=ORIGIN)
+    assert session.pty.writes == [
+        f"claude --resume {ORIGIN} --fork-session --session-id {session.minted_id}\n"
+    ]
+    assert _typed_id(session.pty.writes[0]) == session.minted_id != ORIGIN
+    assert host.minted_ids == [session.minted_id]
+    assert session.session_id is None and session.fork is False and host.resolved == []
+    other, _host = minting(fork_of=ORIGIN)
+    assert other.minted_id != session.minted_id  # never one the CLI may have begun
+
+
+def test_a_fork_binds_its_own_transcript_and_no_other(minting):
+    """Its origin's, which is the newest and still written to, another fork's
+    and one from outside are left alone, whatever was sent."""
+    provider, clock = minting.provider, minting.clock
+    origins = provider.write(minting.folder, ORIGIN, mtime=clock.wall + 600)
+    session, host = minting(fork_of=ORIGIN, jsonl_path=str(origins))
+    assert session.transcript_path == str(origins)  # the footer's facts, from the start
+    session.write_text("go on\r")
+    provider.write(minting.folder, str(uuid.uuid4()), mtime=clock.wall + 60)
+    _cleared(minting, str(uuid.uuid4()), ORIGIN, mtime=clock.wall + 90)  # the origin's own successor
+    for _ in range(4):
+        os.utime(origins, (clock.wall + 900,) * 2)
+        _tick(clock)
+    assert host.resolved == [] and session.session_id is None
+    assert session.transcript_path == str(origins)
+    own = provider.write(minting.folder, session.minted_id, mtime=clock.wall - 60)
+    _tick(clock)
+    assert host.resolved == [session.minted_id] == [session.session_id]
+    assert session.transcript_path == str(own)
+    assert host.forks == []
+
+
+def test_a_fork_cleared_before_its_first_prompt_binds_its_successor(minting):
+    session, host = minting(fork_of=ORIGIN)
+    session.write_text("/clear\r")
+    after = str(uuid.uuid4())
+    _cleared(minting, after, session.minted_id, ORIGIN)
+    _tick(minting.clock)
+    assert host.resolved == [after]
+
+
+def test_a_fork_is_restarted_as_the_session_it_became(minting):
+    """Never before its transcript exists: there is nothing to resume, and
+    its origin is not to be forked a second time."""
+    session, host = minting(fork_of=ORIGIN)
+    session.write_text("go on\r")
+    assert not session.can_restart()
+    minting.provider.write(minting.folder, session.minted_id)
+    _tick(minting.clock)
+    own = session.session_id
+    assert session.can_restart() and session.restart_reach(False)
+    session.pty.foreground = SHELL_PID  # the CLI exits
+    minting.clock.advance(session_mod.RESTART_POLL_MS)
+    assert session.pty.writes[-1] == f"claude --resume {own}\n"
+    assert session.minted_id is None
+
+
+def test_an_option_a_fork_carries_cuts_no_worktree(minting):
+    from collins.providers import SessionOptions
+
+    session, _host = minting(fork_of=ORIGIN, options=SessionOptions(worktree=True, permission_mode="plan"))
+    words = session.pty.writes[0].split()
+    assert "-w" not in words and words[-2:] == ["--permission-mode", "plan"]
+    assert session.worktree_launch is False
+
+
+@pytest.mark.parametrize("why", ["no cli", "no flag"])
+def test_a_fork_with_no_id_is_not_launched_and_binds_nothing(minting, monkeypatch, why):
+    """The CLI went, or was replaced, between the spawn's look and the line."""
+    if why == "no cli":
+        monkeypatch.setattr(MintingClaude, "cli_path", lambda self: None)
+    else:
+        minting.provider.lists_the_flag = False
+    session, host = minting(fork_of=ORIGIN)
+    assert session.pty.writes == [] and session.minted_id is None and host.minted_ids == []
+    (said,) = [line for line in host.painted() if "warning" in line]
+    assert ("not found in PATH" in said) == (why == "no cli")
+    assert ("no longer takes an id for a fork; fork the session again" in said) == (why == "no flag")
+
+
+@pytest.mark.parametrize("outcome", ["back", "lost", "no flag"])
+def test_a_fork_whose_worktree_is_put_back_first(minting, monkeypatch, outcome):
+    """The pty is up and searched for before there is a command, or an id:
+    nothing is bound by its folder meanwhile, nor when none is ever typed."""
+    provider, clock = minting.provider, minting.clock
+    worktree = f"{minting.folder}/.claude/worktrees/w1"
+    monkeypatch.setattr(session_mod, "recreatable_worktree", lambda path, where: {"worktreePath": worktree})
+    monkeypatch.setattr(session_mod, "recreate_worktree", lambda state: outcome != "lost")
+    held: list = []
+    monkeypatch.setattr(clock, "background", held.append)
+    session, host = minting(fork_of=ORIGIN, jsonl_path=f"{minting.folder}/origin.jsonl")
+    assert session.launch_pending and session.pty.writes == [] and session.minted_id is None
+    session.write_text("typed ahead")
+    provider.write(minting.folder, str(uuid.uuid4()), mtime=clock.wall + 60)
+    _tick(clock)
+    assert host.resolved == []
+    provider.lists_the_flag = outcome != "no flag"
+    held.pop()()
+    clock.advance(0)
+    provider.write(minting.folder, str(uuid.uuid4()), mtime=clock.wall + 90)
+    _tick(clock)
+    assert host.resolved == [] and session.session_id is None
+    if outcome == "no flag":
+        assert not any("--resume" in line for line in session.pty.writes)
+        return
+    line = session.pty.writes[-1]
+    assert line == f"claude --resume {ORIGIN} --fork-session --session-id {session.minted_id}\n"
+    assert host.minted_ids == [session.minted_id]
+    provider.write(minting.folder, session.minted_id)
+    _tick(clock)
+    assert host.resolved == [session.minted_id]
+
+
+def test_a_fork_is_held_off_by_its_origins_transcript(minting):
+    """Resumed, the origin's transcript goes back into the worktree it was
+    in: asked of that file, right before the line is typed."""
+    path = f"{minting.folder}/origin.jsonl"
+    session, host = minting(fork_of=ORIGIN, jsonl_path=path)
+    assert [(cwd, str(asked), new) for cwd, asked, new in host.asked_held] == [(minting.folder, path, False)]
+    host.why_held = "held"
+    session.shell_spawned()  # the line is asked about again each time
+    assert len(session.pty.writes) == 1 and "held" in host.painted()
 
 
 @pytest.mark.parametrize("wake", ["shown", "prompt", "turn"])

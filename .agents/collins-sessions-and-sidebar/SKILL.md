@@ -246,8 +246,8 @@ while the link is down; the active one is reopened at launch and on a
 reconnect that finds no tab (attached where the CLI still runs, else resumed); a shell-only tab is never in it.
 
 **A spawn is refused while the session runs.** A `spawn` for a session that
-already has a live agent pty whose CLI runs (not a fork's, nor against a
-fork's origin) is refused `refused` with `protocol.ALREADY_RUNNING_MSGID`
+already has a live agent pty whose CLI runs (not to fork it, nor against a
+fork that wears that id) is refused `refused` with `protocol.ALREADY_RUNNING_MSGID`
 and the pty id in `args`, so two CLIs never write one transcript; the
 window attaches to the named pty instead. A shell-only agent pty is closed
 and the resume proceeds.
@@ -407,8 +407,10 @@ for whoever asks; `scripts/check_archive_stops.py`):
   (`RemoteStore.pty_to_open`, not `pty_for`): the later row's `moved` comes a
   moment after the forward, and a click in between must attach, not start a
   second CLI.
-- A pty with no id, and a fork's before it has one, is ended by no archive of a
-  session; a project's archive ends it by its directory (`project_ptys`).
+- A pty with no id is ended by no archive of a session; a project's archive ends
+  it by its directory (`project_ptys`). A fork's has none before its first prompt,
+  and for its whole life where it wears its origin's id (a CLI with no
+  `--session-id`, unsandboxed); otherwise its row's archive ends it like any.
 - `store.trash` and `store.delete` are deferred: they end, wait until the
   processes are gone, look again (`_still_in_use`), and leave the file with a
   reason in `errors` when somebody may still write it. `unnamed_writer` is
@@ -446,6 +448,19 @@ Them* of a session whose `background` is set go through two jobs of
   terminal. The CLI's exit status is documented nowhere and is not asked. A
   command that ran out of time is judged by the list too, but one still up on it
   is `unsure` then, as is a list that cannot be read after the stop.
+- **Two refusals pass by themselves.** `ENTERING_MSGID` (`entering: true`): a
+  session launched with `-w` in the agent's repository is in no worktree yet, and
+  the CLI may be about to hand it that one (`Session.entering_worktree`, asked in
+  the last look through `ServiceCore._entering_worktrees`). It counts only with no
+  id yet, a CLI that has not left, its cwd in no worktree but the launch
+  directory's, and for `WORKTREE_ENTER_S` (120 s) after the line was typed: one
+  standing at a trust question would refuse every stop for good. **Two sessions
+  it misses, both accepted**: one whose CLI stood at a question (folder trust, a
+  login) for more than those two minutes and is answered while a stop runs, and
+  a `-w` typed just before a service restart (the typed time is not saved, so an
+  adopted session never counts). `agent.check` does not know of the refusal: it
+  still says `can_stop`. The window shows it with *Close* alone. `SETTLING_MSGID` (`unsure: true`): the late hold
+  below.
 - **Three endings, three wordings** (`archiverules.not_stopped`): a refusal with
   a `path` is the worktree somebody works in; `unsure` in the args (`jobclient`
   puts it there too, for a connection lost with the job under way) never reads as
@@ -472,6 +487,14 @@ Them* of a session whose `background` is set go through two jobs of
   written): a restart, a worktree put back, a `-w` whose fetch was running when
   the stop began. Refused, never made to wait. A `claude` in a terminal outside
   Collins cannot be held off.
+- **A stop nobody knows the end of hands its hold on** (`_late_holds`), since the
+  daemon may still take the worktree: until a job's own reading of the list
+  (`_read_agent`: every `agent.check` and `agent.stop`) has neither the session
+  nor the job as up, and `HOLD_UNSURE_S` (120 s, a timer) at most. **The poller's
+  readings let go of nothing**: they have session ids alone, and the job may be up
+  under another. Nor does a reading that failed. An agent in no worktree leaves
+  no hold, and may be asked to stop again. Everything that asks `_held` asks both
+  (`_holds`).
 - In the window: `_check_agents` (all of a gesture's, before anything is asked),
   the dialog, what the tabs would lose (`_ask_every_window`: each window asks
   about its own, and a Cancel in any cancels all of it), then `_stop_agents`,
@@ -519,8 +542,9 @@ mirrors only, never to a view). `RemoteStore` keeps the table
 `unresolved_ptys`, `pty_running`) and emits `running-changed`. A pty whose
 session is not bound yet has no session in it: the id its CLI was launched with
 is in the service's own row alone (`minted` in `state.json`). A fork's
-pty names the forked id once a sandboxed fork's resolver found it, else
-nothing (`ServiceCore.agent_pty_sessions`), and a fork's spawn is never
+pty is a new session's: nothing, then its own id. (With `fork` on, a CLI with no
+`--session-id`, it names the forked id once a sandboxed fork's resolver found it,
+else nothing: `ServiceCore.agent_pty_sessions`.) A fork's spawn is never
 refused for its origin's pty, nor the origin's for a fork's. Only a pty
 whose CLI runs is in the table: the facts' `running_command`
 (`SessionRecord._send_changed` → `ServiceCore.cli_changed`) adds the row
@@ -808,12 +832,12 @@ dialog opens no folder and runs no `which` of this device's).
 
 ## Footguns
 
-- A fresh session is launched with an id Collins minted (`claude
+- A fresh session, a fork included, is launched with an id Collins minted (`claude
   --session-id`) and binds the transcript of that name alone (or the one a
   `/clear` before its first prompt began, which names it), so two in one cwd
   don't race, nor after a service restart, which finds that id in the pty's row.
-  With a CLI without the flag, a `--continue` or a sandboxed fork the folder
-  decides: two unresolved tabs in one cwd that were
+  With a CLI without the flag (a sandboxed fork there too) or a `--continue` the
+  folder decides: two unresolved tabs in one cwd that were
   both sent something race for the same new transcript (one sent nothing claims
   none); serialize spawn→inject→resolve per project root (the `start_session`
   tool does, on the service: `startsession.SessionStarter._chains`).

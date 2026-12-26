@@ -81,7 +81,15 @@ downloads of each version, see the
   shares its worktree with another session is never stopped, one Collins
   can't stop can be left running with *Archive Only*, and nothing starts in the
   worktree while its agent is being stopped, nor a new session in a worktree
-  of the same repository.
+  of the same repository. When nobody can tell whether the agent stopped, that
+  holds for up to two minutes more.
+- **A fork is a session of its own.** Forking a session now gives the fork its
+  ID from the start (with a Claude Code that has `--session-id`), so its tab,
+  row, title, drafts and pull requests are its own from its first prompt on,
+  opening its row finds the one that runs, *Restart to apply* works in it, and
+  archiving or trashing it stops it and leaves the one you forked alone. A
+  fork starts with the pull requests of the session it was forked from, and the
+  tab you forked in opens no page for them.
 - **Sessions archived while they ran are left running** when you update.
   Collins says so once, in a notification that lists them and offers to stop
   them; *Show archived sessions* finds them later too.

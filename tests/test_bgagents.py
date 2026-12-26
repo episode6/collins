@@ -552,8 +552,9 @@ def stopping(world, tmp_path, monkeypatch):
     cli = StagedCLI(tmp_path / "cli")
     sid = ids["alpha1"]
     cli.list([job(sid, "job1", tree)])
-    bg, poller, _timers, sleeps = make(world, cli)
-    asked = SimpleNamespace(shares=False, mine=set())
+    bg, poller, timers, sleeps = make(world, cli)
+    asked = SimpleNamespace(shares=False, mine=set(), entering=[])
+    bg._entering = lambda: asked.entering
     bg._shares = lambda session_id, path: asked.shares
     bg._owns_pids = lambda pids: bool(pids & asked.mine)
     poller.background_ids = {sid}
@@ -567,7 +568,7 @@ def stopping(world, tmp_path, monkeypatch):
 
     return SimpleNamespace(
         bg=bg, poller=poller, sleeps=sleeps, store=store, state=state, ids=ids, sid=sid, cli=cli,
-        repo=repo, tree=tree, asked=asked, check=check, stop=stop, worker=worker,
+        repo=repo, tree=tree, asked=asked, check=check, stop=stop, worker=worker, timers=timers,
     )
 
 
@@ -724,8 +725,136 @@ def test_the_worktree_is_held_from_the_last_look_to_the_end_of_the_stop(stopping
         with pytest.raises(RuntimeError if how == "raises" else bgagents.jobs.JobFailed):
             bg.agent_stop(stopping.worker, inputs)
     # The look's own landing, the stop, whatever came between, the release.
-    assert len(seen) >= 3 and all(seen[:-1]) and seen[-1] is False
-    assert not bg.holding
+    on = how in ("cannot tell", "times out")  # held on: the agent may go yet
+    assert len(seen) >= 3 and all(seen[:-1]) and seen[-1] is on
+    assert bg.holding is on and bg._held == {}
+
+
+@pytest.fixture
+def unknown(stopping):
+    """The agent was asked to stop, and the list could not be read after it."""
+    stopping.cli.on_stop("touch unreadable")
+    with pytest.raises(bgagents.jobs.JobFailed) as told:
+        stopping.stop()
+    assert told.value.details["unsure"] is True
+    (stopping.cli.dir / "unreadable").unlink()
+    assert stopping.bg.held(str(stopping.tree)) and stopping.bg.held_repository(str(stopping.repo))
+    return stopping
+
+
+HOLD_MS = int(bgagents.HOLD_UNSURE_S * 1000)
+
+
+def _late_timers(stopping):
+    return [ms for ms, *_rest in stopping.timers.pending.values() if ms == HOLD_MS]
+
+
+def test_a_late_hold_is_let_go_once_the_agent_is_read_to_be_over(unknown):
+    def look(**fields):
+        entry = job(unknown.sid, "job1", unknown.tree, **fields)
+        unknown.cli.list([job("other", "job2", unknown.repo), entry])
+        unknown.check()
+        return unknown.bg.holding
+
+    assert look() and look()  # still up, and still up
+    assert not look(state="stopped")
+    assert _late_timers(unknown) == []
+
+
+def test_a_late_hold_stands_through_the_pollers_readings(unknown):
+    """They list sessions alone, and the job may be up under another id."""
+    for ids in ({unknown.sid}, {"other"}, set()):
+        unknown.poller.report(ids)
+        assert unknown.bg.holding and _late_timers(unknown) == [HOLD_MS]
+    unknown.timers.fire(HOLD_MS)
+    assert not unknown.bg.holding
+
+
+def test_a_late_hold_knows_its_agent_by_its_job_too(unknown):
+    """A `/clear` in the agent, say: the same job, under another id."""
+    unknown.cli.list([job("another", "job1", unknown.tree)])
+    unknown.poller.report({"another"})
+    unknown.check()
+    assert unknown.bg.holding
+
+
+def test_a_late_hold_knows_its_agent_by_its_session_too(unknown):
+    unknown.cli.list([job(unknown.sid, "job9", unknown.tree)])
+    unknown.check()
+    assert unknown.bg.holding
+
+
+def test_a_late_hold_is_let_go_once_the_agent_has_left_the_list(unknown):
+    unknown.cli.list([])
+    unknown.check()
+    assert not unknown.bg.holding and _late_timers(unknown) == []
+
+
+def test_a_late_hold_outlasts_a_list_that_cannot_be_read_and_not_its_time(unknown):
+    (unknown.cli.dir / "unreadable").touch()
+    assert unknown.check()["can_stop"] is False
+    assert unknown.bg.holding and _late_timers(unknown) == [HOLD_MS]
+    unknown.timers.fire(HOLD_MS)
+    assert not unknown.bg.holding and not unknown.bg.held_repository(str(unknown.repo))
+
+
+def test_no_second_stop_while_the_first_may_still_happen(unknown):
+    ran = list(unknown.cli.stops)
+    with pytest.raises(bgagents.jobs.JobRefused) as told:
+        unknown.stop()
+    assert (told.value.msgid, told.value.details) == (bgagents.SETTLING_MSGID, {"unsure": True})
+    assert unknown.cli.stops == ran and _late_timers(unknown) == [HOLD_MS]  # and no longer for it
+    unknown.timers.fire(HOLD_MS)
+    unknown.cli.on_stop("echo '[]' > agents.json")
+    assert unknown.stop() == {"worktree_removed": False}
+    assert not unknown.bg.holding
+
+
+def test_another_rows_agent_can_be_stopped_meanwhile(unknown):
+    other = unknown.ids["beta1"]
+    unknown.cli.list([job(unknown.sid, "job1", unknown.tree), job(other, "job2", unknown.repo)])
+    unknown.cli.on_stop("true")
+    with pytest.raises(bgagents.jobs.JobFailed) as told:
+        unknown.stop(other)
+    assert told.value.msgid == bgagents.NOT_STOPPED_MSGID
+    assert unknown.cli.stops[-1] == "stop job2" and unknown.bg.held(str(unknown.tree))
+
+
+@pytest.mark.parametrize("how", ["succeeds", "fails", "refused", "in no worktree"])
+def test_a_stop_whose_end_is_known_or_harmless_holds_nothing_on(stopping, how):
+    if how == "succeeds":
+        stopping.stop()
+    elif how == "refused":
+        stopping.asked.shares = True
+        refused(stopping, bgagents.SHARED_MSGID, bgagents.jobs.JobRefused)
+    else:
+        if how == "in no worktree":
+            stopping.cli.list([job(stopping.sid, "job1", stopping.repo)])
+        stopping.cli.on_stop("true" if how == "fails" else "touch unreadable")
+        with pytest.raises(bgagents.jobs.JobFailed):
+            stopping.stop()
+    assert not stopping.bg.holding and _late_timers(stopping) == []
+
+
+def test_a_service_stop_lets_go_of_a_late_hold_and_takes_none(unknown):
+    unknown.bg.stop()
+    assert not unknown.bg.holding and _late_timers(unknown) == []
+    unknown.bg._hold_late(str(unknown.tree), "job1", {unknown.sid})
+    assert not unknown.bg.holding
+
+
+def test_a_session_on_its_way_into_a_worktree_of_the_repository_holds_the_stop(stopping, tmp_path):
+    """The CLI may hand it the very one the agent leaves."""
+    elsewhere = tmp_path / "another"
+    elsewhere.mkdir()
+    git(elsewhere, "init", "-q")
+    stopping.asked.entering = [str(elsewhere), str(stopping.repo)]
+    told = refused(stopping, bgagents.ENTERING_MSGID, bgagents.jobs.JobRefused)
+    assert told.details == {"entering": True} and not stopping.bg.holding
+    said = stopping.check()  # it is over in a moment, so the question is asked
+    assert said["can_stop"] is True and said["shared"] is False
+    stopping.asked.entering = [str(elsewhere)]
+    assert stopping.stop() == {"worktree_removed": False}
 
 
 def test_what_is_held_is_the_worktree_and_what_is_in_it(stopping, tmp_path):
@@ -1015,7 +1144,7 @@ def test_a_stop_that_hangs_is_not_known_to_have_failed(stopping, monkeypatch, le
         stopping.stop()
     assert (told.value.msgid, told.value.details) == (bgagents.UNSURE_STOPPED_MSGID, {"unsure": True})
     assert len(stopping.sleeps) == bgagents.STOP_READS - 1 and all(held)
-    assert stopping.poller.background_ids == {stopping.sid} and not stopping.bg.holding
+    assert stopping.poller.background_ids == {stopping.sid} and stopping.bg.held(str(stopping.tree))
 
 
 def test_a_stop_that_hangs_after_it_worked_is_one(stopping, monkeypatch):

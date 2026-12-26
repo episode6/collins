@@ -686,6 +686,8 @@ A stub `claude` that the tab spawns and types into must:
    if "--session-id" in sys.argv:
        sid = sys.argv[sys.argv.index("--session-id") + 1]
    ```
+   A fork (`--resume O --fork-session --session-id F`) writes `F.jsonl`, a copy of
+   `O.jsonl`, at its first prompt, and never touches O's.
    The real CLI writes it at the first prompt, and **a new session nothing was
    sent to is given none** (`Session._nothing_sent`). A stand-in that writes
    its own as it starts needs a key from the check first:

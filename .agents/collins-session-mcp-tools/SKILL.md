@@ -672,7 +672,7 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   `Pty.owner` names), for `tools.SHELL_TOOLS` (`open_in_browser`) only;
   the client reach socket asks the same function. Never go from a shell
   to its session by the history key: that is a session id, and a fork
-  runs under its origin's. A shell with no owner (a client that sent no
+  can run under its origin's (a CLI with no `--session-id`). A shell with no owner (a client that sent no
   `handle`) is nobody's. A sandboxed session's
   Ctrl+J shell gets the opener but is held to the session's box policy
   (off by default), so it falls back.

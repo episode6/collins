@@ -36,7 +36,7 @@ GTK-free (the unit suite drives it through a fake client).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from . import apilink, editorfiles
@@ -150,6 +150,11 @@ class ClientSession:
         self.handle: str | None = None
         self.session_id = session_id
         self.fork = bool(fork)
+        # The session this tab was opened to fork, for the tab's life: no
+        # event says it, and `fork` and `session_id` stop saying it at the
+        # first one (`inherits`).
+        self.fork_origin: str | None = session_id if fork else None
+        self._origin_urls: frozenset[str] | None = None  # the PRs it had, from the first ask on
         self.options = options
         # A --continue of the newest conversation in the cwd: the service
         # assembles the command (PR-3.0 item 1); the tab only asks for it.
@@ -215,6 +220,17 @@ class ClientSession:
         return changed
 
     # -- the decisions the tab makes on the session's events (GTK-free) ---------------
+
+    def inherits(self, url: str, origin_urls: Iterable[str]) -> bool:
+        """Whether *url* is a pull request this tab's fork has from the
+        session it was forked from, whose list holds *origin_urls* now. The
+        list is taken at the first ask, with the fork's first announcement: a
+        PR its origin picks up later is news to the fork."""
+        if self.fork_origin is None:
+            return False
+        if self._origin_urls is None:
+            self._origin_urls = frozenset(origin_urls)
+        return url in self._origin_urls
 
     @staticmethod
     def cut_action(state: str | None, composer_open: bool, known: bool = True) -> str:

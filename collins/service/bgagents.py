@@ -120,6 +120,14 @@ NOT_STOPPED_MSGID = N_("Claude Code did not stop the background agent")
 NOT_STOPPED_WHY_MSGID = N_("Claude Code did not stop the background agent: {error}")
 UNSURE_STOPPED_MSGID = N_("Collins could not tell whether the background agent stopped")
 UNSURE_STOPPED_WHY_MSGID = N_("Collins could not tell whether the background agent stopped: {error}")
+SETTLING_MSGID = N_("This background agent's stop has not settled yet; try again in a moment")
+ENTERING_MSGID = N_(
+    "Not stopped: a session of this repository is still entering its worktree; try again in a moment"
+)
+# How long the worktree of an agent that may still be stopping stays held
+# (`BackgroundAgents._late_holds`): a stop that has not happened by then is not
+# coming, as far as can be told.
+HOLD_UNSURE_S = 120.0
 # Why nothing is started in a worktree meanwhile (`BackgroundAgents.held`).
 HELD_MSGID = N_("A background agent in this worktree is being stopped")
 # And no `claude -w` in its repository, which may pick that very worktree
@@ -147,6 +155,15 @@ class _Look(NamedTuple):
     shared: bool = False  # somebody does
     finished: bool = False  # and only a finished agent, which the CLI still lists
     unsure: str = ""  # why it cannot be told, as a msgid
+    entering: bool = False  # a `claude -w` of its repository may yet be handed it
+
+
+class _LateHold(NamedTuple):
+    """The hold on the worktree of an agent whose stop ended unknown."""
+
+    job_id: str
+    own: frozenset[str]  # the ids of the row it was stopped from
+    timer: int  # lets go of it whatever the list says
 
 
 def _works_in(worktree: str, cwd: str) -> bool:
@@ -218,8 +235,10 @@ class BackgroundAgents:
     sessions' `hosting.SessionRecord`s; *activity* is the tracker the busy
     feed goes to (None: no feed); *running()* the session ids an agent pty
     on the service runs; *shares(session, path)* whether another session's
-    agent pty works in *path* (None: nobody can tell), and *owns_pids(pids)*
-    whether one of these processes is an agent pty's. The poller, the timers, the threads and the
+    agent pty works in *path* (None: nobody can tell), *owns_pids(pids)*
+    whether one of these processes is an agent pty's, and *entering()* where
+    each agent pty was started whose CLI was asked for a worktree and is not
+    in it yet. The poller, the timers, the threads and the
     landings are GLib's unless a test hands in its own."""
 
     def __init__(
@@ -232,6 +251,7 @@ class BackgroundAgents:
         running: Callable[[], set[str]] = lambda: set(),
         shares: Callable[[str, str], bool | None] = lambda session_id, path: False,
         owns_pids: Callable[[set[int]], bool] = lambda pids: False,
+        entering: Callable[[], list[str]] = lambda: [],
         get_setting: Callable[[str], Any] = lambda key: None,
         fetch_ids: Callable[[], set[str]] = bgstatus.fetch_background_ids,
         fetch_busy: Callable[[], set[str]] = bgstatus.fetch_background_busy_ids,
@@ -251,6 +271,7 @@ class BackgroundAgents:
         self._running = running
         self._shares = shares
         self._owns_pids = owns_pids
+        self._entering = entering
         self._get_setting = get_setting
         self._fetch_busy = fetch_busy
         self._watch_dirs = watch_dirs
@@ -275,6 +296,8 @@ class BackgroundAgents:
         # The worktrees an agent is being stopped in, each with how many stops
         # hold it: nothing is started there (`held`). The main loop's.
         self._held: dict[str, int] = {}
+        # Those held on after a stop nobody knows the end of, by the path.
+        self._late_holds: dict[str, _LateHold] = {}
         self._busy_poll: int | None = None
         self._busy_fetching = False
         self._stopped = False
@@ -301,6 +324,8 @@ class BackgroundAgents:
         no worktree held."""
         self._stopped = True
         self._held.clear()
+        for path in list(self._late_holds):
+            self._release_late(path)
         self.poller.stop()
         for source in self.pending.values():
             self._source_remove(source)
@@ -744,6 +769,9 @@ class BackgroundAgents:
         listed = provider.read_agents()
         if listed is None:
             return _AgentFound(problem=LIST_UNREAD_MSGID)
+        if self._late_holds:
+            up = [a for a in listed.background if not a.finished]
+            self._land(self._late_read, {a.session_id for a in up}, {a.job_id for a in up})
         mine = [a for a in listed.background if a.session_id in own and not a.finished]
         if not mine:
             return _AgentFound(problem=STILL_PENDING_MSGID if inputs.get("pending") else "")
@@ -785,7 +813,7 @@ class BackgroundAgents:
     def held(self, cwd: str) -> bool:
         """Whether *cwd* is in a worktree whose agent is being stopped, which
         the CLI may delete with it. On the main loop."""
-        return any(_works_in(path, cwd) for path in self._held)
+        return any(_works_in(path, cwd) for path in self._holds())
 
     def held_transcript(self, path: Path) -> bool:
         """Whether a resume of the transcript at *path* goes back into a
@@ -794,20 +822,23 @@ class BackgroundAgents:
         entered. On the main loop, so never by the whole file."""
         where = worktree_at_end(path)
         if where is None:
-            return any(filed_under(path, tree) for tree in self._held)
+            return any(filed_under(path, tree) for tree in self._holds())
         return bool(where) and self.held(where)
 
     def held_repository(self, cwd: str) -> bool:
         """Whether an agent is being stopped in a worktree of the repository
         *cwd* is in: a `claude -w` there may take an unchanged worktree for
         its session, and that one is about to go. On the main loop."""
-        roots = {os.path.realpath(root) for root in map(worktree_project_root, self._held) if root}
+        roots = {os.path.realpath(root) for root in map(worktree_project_root, self._holds()) if root}
         return bool(roots) and _repository_of(cwd) in roots
 
     @property
     def holding(self) -> bool:
-        """Whether any agent is being stopped in a worktree."""
-        return bool(self._held)
+        """Whether any agent is being stopped in a worktree, or may be yet."""
+        return bool(self._held or self._late_holds)
+
+    def _holds(self) -> set[str]:
+        return {*self._held, *self._late_holds}
 
     def _release(self, path: str) -> None:
         """The stop that held *path* is over, or the service (`stop`)."""
@@ -815,9 +846,48 @@ class BackgroundAgents:
         if left > 0:
             self._held[path] = left
 
+    def _hold_late(self, path: str, job_id: str, own: set[str]) -> None:
+        """The stop of *job_id* is over and its end is not known: the CLI's
+        daemon may still take the worktree at *path* away. Held on until a
+        job's own reading of the list has the agent as over (`_late_read`),
+        and for `HOLD_UNSURE_S` at most. An agent in no worktree has nothing
+        to hold. On the main loop."""
+        if self._stopped or not path:
+            return
+        self._release_late(path)
+        timer = self._timeout_add(int(HOLD_UNSURE_S * 1000), self._late_over, path)
+        self._late_holds[path] = _LateHold(job_id, frozenset(own), timer)
+
+    def _late_over(self, path: str) -> bool:
+        late = self._late_holds.pop(path, None)
+        if late is not None:
+            log.info("agent.stop: job %s was not seen to end; %s is let go", late.job_id, path)
+        return False  # one-shot
+
+    def _release_late(self, path: str) -> None:
+        late = self._late_holds.pop(path, None)
+        if late is not None:
+            self._source_remove(late.timer)
+
+    def _late_read(self, sessions: set[str], job_ids: set[str]) -> None:
+        """A job's reading of the agent list landed (`_read_agent`): the
+        running agents' *sessions* and their *job_ids*. An agent that is on
+        neither is over, and its worktree let go. The poller's readings don't
+        come here: they have no job ids, and the agent may be up under
+        another session id."""
+        for path, late in list(self._late_holds.items()):
+            if not late.own & sessions and late.job_id not in job_ids:
+                self._release_late(path)
+
+    def _settling(self, own: set[str]) -> bool:
+        """Whether an agent of one of these ids was asked to stop a moment ago
+        and may still do so. From a job's thread too."""
+        return any(late.own & own for late in list(self._late_holds.values()))
+
     def _judge(self, session_id: str, found: _AgentFound) -> _Look:
-        """Whether another session works in the agent's worktree. On the main
-        loop, and asked again right before a stop."""
+        """Whether another session works in the agent's worktree, or may be on
+        its way into it. On the main loop, and asked again right before a
+        stop."""
         path = found.worktree
         if not path:
             return _Look()
@@ -842,7 +912,14 @@ class BackgroundAgents:
             return _Look(shared=True, finished=True)
         nowhere = [a for a in found.others if not a.cwd and not a.finished]
         nowhere += [a for a in elsewhere if not a.cwd]
-        return _Look(unsure=OTHERS_UNKNOWN_MSGID if shares is None or nowhere else "")
+        if shares is None or nowhere:
+            return _Look(unsure=OTHERS_UNKNOWN_MSGID)
+        # The CLI may hand an unchanged worktree to a `-w` that was typed
+        # before there was a hold: it is in none so far, so no look above sees
+        # it.
+        root = worktree_project_root(path)
+        root = os.path.realpath(root) if root else ""
+        return _Look(entering=bool(root) and any(_repository_of(cwd) == root for cwd in self._entering()))
 
     def _judged(self, session_id: str, found: _AgentFound, hold: bool = False) -> _Look:
         """`_judge` from a job's thread. One that fails, or does not land in
@@ -864,7 +941,7 @@ class BackgroundAgents:
                 log.exception("agent.stop: who else works in %s could not be judged", found.worktree)
             with turn:
                 if not late:
-                    if hold and found.worktree and not (look.shared or look.unsure):
+                    if hold and found.worktree and not (look.shared or look.unsure or look.entering):
                         self._held[found.worktree] = self._held.get(found.worktree, 0) + 1
                     verdict.append(look)
             landed.set()
@@ -905,7 +982,8 @@ class BackgroundAgents:
         """The ``agent.stop`` job, on its thread: the CLI's stop for the
         row's agent, once a person has said so at a window. Everything is read
         and judged anew, and what cannot be told is not stopped. From that
-        look until this is over the worktree is held. ``done`` means the list
+        look until this is over the worktree is held, and on from there when
+        its end is not known (`_hold_late`). ``done`` means the list
         says the agent is over; ``worktree_removed`` that the CLI took its
         worktree with it."""
         inputs = args.get("inputs")
@@ -918,6 +996,8 @@ class BackgroundAgents:
         if agent is None:
             self._land(self._agent_over, inputs["session"])
             return {"worktree_removed": False}
+        if self._settling(set(inputs["own"])):
+            raise jobs.JobRefused(SETTLING_MSGID, {"unsure": True})
         provider = self._get_provider(inputs.get("provider") or "claude")
         argv = provider.stop_background_argv(agent.job_id)
         if argv is None:
@@ -930,6 +1010,8 @@ class BackgroundAgents:
             raise jobs.JobRefused(SHARED_MSGID, {"path": found.worktree})
         if look.unsure:
             raise jobs.JobFailed(look.unsure)
+        if look.entering:
+            raise jobs.JobRefused(ENTERING_MSGID, {"entering": True})
         try:
             return self._stop_held(inputs, found, provider, argv)
         finally:
@@ -952,6 +1034,9 @@ class BackgroundAgents:
         over = self._is_over(provider, agent, set(inputs["own"]))
         if late and not over:
             over = None
+        if over is None:
+            # Lands ahead of the release of this stop's own hold.
+            self._land(self._hold_late, found.worktree, agent.job_id, set(inputs["own"]))
         if not over:
             log.warning("agent.stop: job %s %s: %s", agent.job_id,
                         "is not known to be over" if over is None else "is still up", said)

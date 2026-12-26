@@ -163,7 +163,21 @@ transcript never names are deleted. All three parts exist twice:
 | save, only when it moved | `_remember_prs`, `_saved_pr_records` | `_save_prs`, `_written_prs` (None while a tab has it) |
 
 - Both save what the footer shows: the newest `MAX_PR_CHIPS` (20).
-- A fork and a session with no id are skipped everywhere.
+- A session with no id is skipped everywhere, and so is one with `fork` on (a
+  fork that wears its origin's id, with a CLI that has no `--session-id`). Any
+  other fork keeps a list of its own from its bind, which starts with the
+  `pr-link` records copied from its origin's transcript. Those are announced as
+  new to it (`pr-attached`) and open no page: `TerminalTab._inherited_pr` asks, at
+  the announcement and for a page owed, whether the URL was on the saved list of
+  `ClientSession.fork_origin`, the id the tab was opened to fork. That list is
+  taken once, at the first ask (`ClientSession.inherits`): a PR the origin picks up
+  later is news to the fork, and an origin whose list this window does not hold
+  yet has nothing on it, so each inherited page opens once. Chips, marks and the
+  saved list are untouched. A tab opened later over a running fork is an
+  attach and has no `fork_origin`: a fork put away before its first prompt,
+  reopened from its row and then prompted opens them. So does one shown by
+  another window or by a window started since, and one bound with no tab open
+  (as pages owed): each inherited PR once.
 - A read lands the list with the restored PRs merged in
   (`Session._apply_update` reads it back off `tracked_prs`), or a restore that
   came during the read would be undone by its save, and the PRs announced as

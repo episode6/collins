@@ -119,7 +119,7 @@ payload). `ExecEnd` is the `LocalEnd` over it.
 - **Who asks is the kernel's word**, never the line's. `_reach_caller`: the
   agent's own process tree, else the one owner of the panel shells in the
   caller's ancestry (`SessionTools.find_shell_owner`). Never go from a shell to
-  its session by the history key: a fork shares its origin's.
+  its session by the history key: a fork can share its origin's.
 - **A program that left its shell's process tree is refused** (`session`): a
   daemon's double fork, `sshfs` (measured, 3.7.3). It is not a bug to work
   around here.

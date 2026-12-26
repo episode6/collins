@@ -87,7 +87,8 @@ notification=row)` with a focus that is never `selected`:
 
 **The id such a row is filed under** is its sidebar row's
 (`ServiceCore._row_id`, for the bell and for `notify_user`): the forked
-conversation's for a fork that knows it (only a sandboxed one ever does), a
+conversation's for a fork that wears its origin's id and has found its own (a
+sandboxed one, with a CLI that has no `--session-id`), a
 resolved session's own, else `pty:<id>`, never a fork's origin. A `pty:` row
 sets no unread flag; opening its pty reads it (`_open_placeholder`). Once the
 session has an id (`session_resolved`, `session_forked`) `_refile_rows` moves
@@ -373,7 +374,8 @@ again (`App._present_main_window`); every dialog presents through
 (`traymodel.tabless_sessions`, GTK-free, the window passing its reads), so
 several windows never list one session twice: the store's `running` rows, and
 one `pty:<n>` "New session" row per `store.unresolved_ptys()` entry (an unsent
-thread, an unsandboxed fork for its whole life), as the sidebar has. An
+thread, a fork before its first prompt; an unsandboxed fork for its whole life
+with a CLI that has no `--session-id`), as the sidebar has. An
 archived session that still runs is in neither the list nor Caffeine's count,
 with a tab or without, *Show archived sessions* on or off: with it off the
 client has no row to count, and a click on one would open nothing.
@@ -381,8 +383,9 @@ client has no row to count, and a click on one would open nothing.
 `tabless_sessions` and `any_working` and asked of the tabs in `tray_sessions`
 and `has_working_session`; not in `_busy_sessions`, which the header's pole
 reads beside every listed row's `busy`. "No tab" is asked
-by the id and by the pty (`_session_shown_on_device`): a sandboxed fork's tab
-is bound to no conversation's id while its row reads `running`. A tab with no
+by the id and by the pty (`_session_shown_on_device`): with such a CLI a
+sandboxed fork's tab is bound to no conversation's id while its row reads
+`running`. A tab with no
 id yet is a count (`tray_placeholders`), never a row. The repaints come from
 the store's own signals (`busy-changed`, `running-changed`, `refreshed`, which
 a rename ends in) and the center's, not from tabs alone: a row with no tab has
@@ -440,8 +443,8 @@ machine sleeps or not, so there only the tabs hold it. While the connection is
 not `connected` neither is asked (`caffeine.link_counts`): `busy` is then the
 last word before the loss, and the grace starts instead. A row
 counts when it is `busy`, not archived, and `running` or not `background`: a
-fork is tracked under its origin's id, so its work marks the origin's row,
-which nothing runs. A /bg agent with no pty of the service's holds nothing; one
+fork that wears its origin's id (a CLI with no `--session-id`) is tracked under
+it, so its work marks the origin's row, which nothing runs. A /bg agent with no pty of the service's holds nothing; one
 a session is attached to is that session's row, `running`, and counts. A check that arms Caffeine replaces `App.inhibit` / `App.uninhibit`
 first, and seeds `caffeine_on_launch` off.
 

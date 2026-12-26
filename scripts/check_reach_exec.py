@@ -137,7 +137,7 @@ encoded = "".join(c if c.isalnum() else "-" for c in cwd)
 folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], encoded)
 os.makedirs(folder, exist_ok=True)
 sid = str(uuid.uuid4())
-if "--session-id" in sys.argv:
+if "--session-id" in sys.argv:  # a new session's, and a fork's
     sid = sys.argv[sys.argv.index("--session-id") + 1]
 now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
 with open(os.path.join(folder, sid + ".jsonl"), "w") as fh:
@@ -430,10 +430,12 @@ def steps():
     before = tabs_of(win)
     win.open_session(win.store.get_session(origin.session_id), fork=True)
     fork = next((tab for tab in tabs_of(win) if tab not in before), None)
-    check("the running session was forked", fork is not None and fork.fork)
     if fork is None:
+        check("the running session was forked", False)
         app.quit()
         return
+    typed = fork.probe("initial_command") or ""
+    check("the running session was forked", f"--resume {origin.session_id} --fork-session --session-id" in typed, typed)
     yield from wait(lambda: ready(fork))
     fork_shell = fork.open_panel_shell()
     shells = {"origin": (origin, shell), "fork": (fork, fork_shell)}

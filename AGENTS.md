@@ -207,14 +207,19 @@ then a kill), a trash and a delete answering only once the file is nobody's.
 What a gesture ends is `session_ptys`: the ptys of the row's `own_chain` and no
 others; no sweep, restore, service start or automatic delete ends anything.
 A window asks (`collins/archiverules.py` words it) and holds the row until the
-pty is gone.
+pty is gone. **A fork is a new session whose command forks**: launched under an id
+of its own (`claude --resume O --fork-session --session-id F`; `Session.fork_of`
+names O, for the launch alone), it touches nothing of O's. Only a CLI without
+`--session-id` leaves a fork wearing its origin's id (`fork=True`).
 **A background agent of the CLI's (`/bg`) is no pty, and none of those requests
 stops one**: only the `agent.stop` job does (`service/bgagents.py`), which a
 window starts for one session after a person answered its dialog, whatever the
 settings say (`agent.check` first; `MainWindow._stop_agents` is the only
 caller). The service reads the list again right before it, never stops one that
 shares its worktree or that it cannot tell about, starts nothing in that
-worktree, and no `-w` launch in its repository, until the stop is over
+worktree, and no `-w` launch in its repository, until the stop is over (two
+minutes more at most when nobody can tell), nor stops one while a `-w` session
+of that repository is in no worktree yet
 (`ServiceCore.held_msgid`; every pty is forked through `_spawn_pty`, which asks,
 and a launch typed into a shell that is up asks first: `Session._held_off`),
 and refuses the trash of a

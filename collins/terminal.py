@@ -2331,8 +2331,13 @@ class TerminalTab(Gtk.Box):
 
     @property
     def fork(self) -> bool:
-        """Whether the tab forked the session it was opened with."""
+        """Whether the tab forked the session it was opened with, and has no
+        id of its own to file anything under."""
         return self.session.fork
+
+    @fork.setter
+    def fork(self, fork: bool) -> None:
+        self.session.fork = fork
 
     @property
     def provider(self) -> Provider:
@@ -3991,9 +3996,11 @@ class TerminalTab(Gtk.Box):
         again is not reopened, and a resume (whose PRs are all on that list
         before any of this runs) opens nothing at all.
 
-        A fork's tab sits on the original's session id and would open a second
+        A fork's tab that sits on the original's session id would open a second
         copy of the same page beside it, so it sits this out — the same reason
-        it never writes the list either.
+        it never writes the list either. A fork with an id of its own opens
+        what it picks up, and not what came with its copy of the original's
+        conversation (`_inherited_pr`).
 
         The open is held off for a beat rather than run here or from the next
         idle. This arrives re-entrantly inside the hub write — for the tab's
@@ -4008,21 +4015,37 @@ class TerminalTab(Gtk.Box):
         """
         if not self._auto_open_prs or self.fork or session_id != self.session_id:
             return
+        if self._inherited_pr(url):
+            return
         GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._open_attached_pr_page, url)
+
+    def _inherited_pr(self, url: str) -> bool:
+        """Whether this tab's session is a fork that has *url* from the
+        session it was forked from. Its transcript starts as a copy, so its
+        list starts with that session's PRs, each new to it and none of them
+        news (`ClientSession.inherits`)."""
+        origin = self.session.fork_origin
+        if not origin or self._pr_store is None:
+            return False
+        return self.session.inherits(url, (pr.url for pr in from_records(self._pr_store.records(origin))))
 
     def open_owed_pr_pages(self, urls: list[str]) -> None:
         """Open the pages of the pull requests this session picked up while
         it had no tab (`prowed.OwedPrPages`; the window hands them over once,
         as it restores the tab's PRs). Each as `_on_hub_pr_attached` opens
-        one: with the setting on, not in a fork's tab, a beat later and
-        without the keyboard. A page the restored layout already has is
+        one: with the setting on, not in the tab of a fork that wears its
+        origin's id, not a PR a fork inherited, a beat later and without the
+        keyboard. A page the restored layout already has is
         shown, not opened a second time.
 
         One after another, a beat apart and in the order given: each is a
         page's worth of dock surgery and a `gh` fetch. A tab put away
         before the last one is up drops the rest: the session was looked
         at, and its chips name every PR."""
-        if not urls or not self._auto_open_prs or self.fork:
+        if not self._auto_open_prs or self.fork:
+            return
+        urls = [url for url in urls if not self._inherited_pr(url)]
+        if not urls:
             return
 
         def open_next(url: str, *rest: str) -> bool:

@@ -349,7 +349,8 @@ The sequence the Collins window follows, which any client can:
    activity; `model`, `effort` and `permission_mode` are read off the
    transcript, null while unknown; `landed`, `reset` and `finished` each
    mark something happening: sent true every time it does, and never
-   false, and `forked` names the id a fork resolved to. `landed` comes
+   false, and `forked` names the id a fork resolved to when its CLI took
+   none at the launch (otherwise that is its `session`). `landed` comes
    with every read of the transcript, so expect
    it often, even from an idle session. What each fact means, what every
    server must guarantee of it and what any reading of it off Claude Code
@@ -459,7 +460,7 @@ the session's agent pty rings (a `BEL` in its output) with no client attached to
 it. They reach every subscribed client as `notify` events, like any other row,
 and what to show for one is the client's to decide. Such a row's `session` is
 `pty:<pty id>` while the agent on the pty has no session id the server knows
-(a fresh session, a fork): it names the pty to attach to. Once the server
+(a session, forked or not, before its first prompt): it names the pty to attach to. Once the server
 learns the id, it may send the row again, with the same `notification` and the
 session's id in `session`: the row moved, and there is nothing new to announce.
 A server may also bound how often it posts a pty's bell, and send one event for

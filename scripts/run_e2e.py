@@ -76,14 +76,14 @@ CHECK_SECONDS = {
     "check_tabless_presence.py": 45.0,  # measured locally
     "check_reach_launch.py": 10.5,  # measured locally (a skip in CI: no namespace there)
     "check_reach_chip.py": 75.0,  # measured locally (three service restarts)
-    "check_tabless_prs.py": 32.0,  # measured locally
+    "check_tabless_prs.py": 40.0,  # measured locally
     "check_single_tab.py": 32.0,  # measured locally
     "check_single_tab_text.py": 27.0,  # measured locally
     "check_start_session_worktree.py": 28.5,  # measured locally
     "check_archive_worktree.py": 50.0,  # measured locally
     "check_archive_running.py": 50.0,  # measured locally
     "check_archive_stops.py": 80.0,  # measured locally
-    "check_archive_agents.py": 45.0,  # measured locally
+    "check_archive_agents.py": 55.0,  # measured locally
     "check_pr_refresh_on_finish.py": 18.5,
     "check_composer_paste_back.py": 18.1,
     "check_sandbox_policy.py": 29.0,

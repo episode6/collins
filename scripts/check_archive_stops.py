@@ -19,6 +19,11 @@ that leaves on Ctrl+C. Held here (the row's timing is
   the CLI had to be forced and writes as it dies; one that may be the file of
   a session nobody can name is refused, and says so, and an answer lost with
   the connection is told as that;
+- a fork is a session of its own from its first prompt: its tab is filed under
+  the id it was launched with, its row's archive ends it and leaves its origin
+  running, and its origin's leaves it; before the prompt it is a running "New
+  session" row, which its stop button ends. A CLI that takes no id at a fork
+  leaves it one nobody can name;
 - another window's tab of the session asks there, its Cancel cancels the
   archive here, and it closes when the session is stopped;
 - a session archived by an earlier version while it ran is left running, told
@@ -57,16 +62,17 @@ os.environ["XDG_CACHE_HOME"] = f"{E2E}/cache"
 os.environ["COLLINS_USAGE_FIXTURE"] = f"{E2E}/usage.json"  # no word to Anthropic
 os.environ.pop("COLLINS_KEEPER", None)
 
-ALPHA, BETA, GAMMA = (f"{E2E}/dev/{name}" for name in ("alpha", "beta", "gamma"))
+ALPHA, BETA, GAMMA, DELTA = (f"{E2E}/dev/{name}" for name in ("alpha", "beta", "gamma", "delta"))
 ASKS = f"{E2E}/asks"  # what this script leaves for the stub, a file per session and word
 NO_ID = f"{E2E}/no-id"  # while it is there the stub writes no transcript
+OLD = f"{E2E}/old"  # while it is there the stub knows no --session-id
 ASIDE = f"{E2E}/trashed"
 STATE = f"{E2E}/config/collins/state.json"
 SHIM = f"{E2E}/bin/claude"
 NOTES = f"{ALPHA}/notes.txt"
 
 for path in (f"{E2E}/projects", f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins",
-             ALPHA, BETA, GAMMA, ASKS, ASIDE):
+             ALPHA, BETA, GAMMA, DELTA, ASKS, ASIDE):
     os.makedirs(path, exist_ok=True)
 with open(NOTES, "w", encoding="utf-8") as fh:
     fh.write("notes\n")
@@ -82,12 +88,12 @@ with open(STATE, "w", encoding="utf-8") as fh:
 # The stand-in: a transcript, the CLI's box, its progress hint while
 # <sid>.busy is there, and Ctrl+C to leave by. With <sid>.stubborn it does not
 # leave by that, takes two seconds over a SIGHUP, and writes its transcript as
-# its last act.
+# its last act. A fork given its id copies its origin's at its first input.
 _SHIM = r"""#!/usr/bin/env python3
 import json, os, select, signal, sys, time, tty, uuid
 argv = sys.argv[1:]
 if "--help" in argv:
-    print("  --session-id <uuid>")
+    print("" if os.path.exists("@OLD@") else "  --session-id <uuid>")
     sys.exit(0)
 if argv[:1] == ["agents"]:
     print("[]")
@@ -97,9 +103,9 @@ if "-p" in argv or "--version" in argv:
 cwd = os.getcwd()
 folder = os.path.join(os.environ["COLLINS_PROJECTS_DIR"], "".join(c if c.isalnum() else "-" for c in cwd))
 os.makedirs(folder, exist_ok=True)
-named = [argv[argv.index(flag) + 1] for flag in ("--resume", "--session-id") if flag in argv]
-if "--fork-session" in argv:
-    named = []
+forks = "--fork-session" in argv
+flags = ("--session-id",) if forks else ("--resume", "--session-id")
+named = [argv[argv.index(flag) + 1] for flag in flags if flag in argv]
 sid = named[0] if named else str(uuid.uuid4())
 transcript = os.devnull if os.path.exists("@NO_ID@") else os.path.join(folder, sid + ".jsonl")
 
@@ -119,8 +125,16 @@ def hung_up(*_args):
         open(os.path.join("@ASKS@", sid + ".died"), "w").close()
     os._exit(0)
 
+def copied(origin):
+    with open(os.path.join(folder, origin + ".jsonl")) as fh:
+        said = fh.read().replace(origin, sid)
+    with open(transcript, "a") as fh:
+        fh.write(said)
+
 signal.signal(signal.SIGHUP, hung_up)
-write("a session")
+owed = argv[argv.index("--resume") + 1] if forks and named else ""
+if not owed:
+    write("a session")
 tty.setraw(0)
 sys.stdout.write("\r\x1b[K\u276f\u00a0")
 sys.stdout.flush()
@@ -137,11 +151,14 @@ while True:
             break
         if not chunk or (b"\x03" in chunk and not asked("stubborn")):
             break
+        if owed and b"\r" in chunk:
+            copied(owed)
+            owed = ""
 if asked("stubborn"):
     hung_up()
 """
 with open(SHIM, "w", encoding="utf-8") as fh:
-    fh.write(_SHIM.replace("@ASKS@", ASKS).replace("@NO_ID@", NO_ID))
+    fh.write(_SHIM.replace("@ASKS@", ASKS).replace("@NO_ID@", NO_ID).replace("@OLD@", OLD))
 os.chmod(SHIM, 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 
@@ -181,7 +198,7 @@ def watchdog() -> None:
 
 threading.Thread(target=watchdog, daemon=True).start()
 i18n.init(AppState().get_setting("language"))
-for directory in (ALPHA, BETA, GAMMA):
+for directory in (ALPHA, BETA, GAMMA, DELTA):
     trust.trust_dir(directory)
 service = e2e_service.start_service(stubs={"transcripts_aside": ASIDE})
 app = App()
@@ -201,6 +218,16 @@ def ask(sid: str, word: str, on: bool = True) -> None:
         open(path, "w").close()
     elif os.path.exists(path):
         os.unlink(path)
+
+
+def cli_is_old(old: bool) -> None:
+    """Whether the stub takes `--session-id`. The service asks a CLI that has
+    changed on the disk again."""
+    if old:
+        open(OLD, "w").close()
+    else:
+        os.unlink(OLD)
+    os.utime(SHIM)
 
 
 def asked_in(window):
@@ -483,8 +510,10 @@ def trashed(win, d, e, pty_e):
     check("...and nothing writes the file again",
           files_of(e) == [] and os.path.exists(f"{ASIDE}/{e}.jsonl"), files_of(e))
 
-    # Refused while a session nobody can name may be writing it: a fork's id
-    # is the CLI's own, so its row is known and what runs it is not.
+    # Refused while a session nobody can name may be writing it: with a CLI
+    # that takes no id at a fork the id is the CLI's own, so its row is known
+    # and what runs it is not.
+    cli_is_old(True)
     f, _pty_f = yield from started(win, GAMMA, "Session F")
     known = set(win.store.row_ids())
     win.open_session(win.store.get_session(f), fork=True)
@@ -501,6 +530,7 @@ def trashed(win, d, e, pty_e):
     yield from answer(win, "ok")
     check("...the file and the row stand", len(files_of(forked)) == 1 and in_list(win, forked), files_of(forked))
     check("...and the nameless one runs on", running(win, fork_pty) == [fork_pty])
+    cli_is_old(False)
     win._stop_pty(fork_pty)
     yield from until(lambda: not running(win, fork_pty), 15)
     yield 1500
@@ -542,6 +572,66 @@ def trashed(win, d, e, pty_e):
           and toasts == ["Stopped and archived “Session F”"], (said, toasts))
     del win.show_toast
     win.activate_action("win.archive-project", GLib.Variant("s", "gamma"))
+
+
+def forked(win, origin: str):
+    """A fork of *origin* in the tab in front, its box up."""
+    win.open_session(win.store.get_session(origin), fork=True)
+    page = win.tab_view.get_selected_page()
+    tab = page.get_child()
+    yield from until(lambda: tab.takes_prompt() and running(win, tab.pty_id))
+    return page, tab
+
+
+def a_fork(win):
+    o, pty_o = yield from started(win, DELTA, "Session O")
+    before = open(files_of(o)[0], encoding="utf-8").read()
+    page, tab = yield from forked(win, o)
+    pty = tab.pty_id
+    command = tab.probe("initial_command") or ""
+    minted = tab.probe("minted_id")
+    check("a fork is launched with an id of its own",
+          bool(minted) and f"--resume {o} --fork-session --session-id {minted}" in command, command)
+    check("...which is no session's before its first prompt",
+          tab.session_id is None and page.get_title() == "Session O (fork)" and win._page_for(minted) is None
+          and pty in win.store.unresolved_ptys(), (tab.session_id, page.get_title()))
+    win.archive_session(o)
+    yield from until(lambda: win.state.is_archived(o) and not running(win, pty_o))
+    yield 500
+    check("its origin's archive ends its origin alone", running(win, pty, pty_o) == [pty])
+    yield from undo(win, o)
+
+    tab.feed_child_text("go\r")
+    yield from until(lambda: tab.session_id and in_list(win, minted) and "(fork)" not in page.get_title())
+    check("prompted, its tab is that session's", tab.session_id == minted and win._page_for(minted) is page
+          and not tab.fork, tab.session_id)
+    check("...and says so no more that it is a fork", "(fork)" not in page.get_title(), page.get_title())
+    lit = [sid for sid, row in win.sidebar._rows.items() if row.has_css_class("active-tab")]
+    check("...its row the one in front", lit == [minted], lit)
+    check("...and its origin's transcript as it was", open(files_of(o)[0], encoding="utf-8").read() == before)
+
+    pty_o = yield from resumed(win, o)
+    yield from until(lambda: win._page_for(minted) is None)
+    check("both run, the origin in front", running(win, pty, pty_o) == [pty, pty_o])
+    win.archive_session(minted)
+    yield from until(lambda: win.state.is_archived(minted) and not running(win, pty))
+    yield 500
+    check("the fork's row archived, the fork ends and its origin does not",
+          win.state.is_archived(minted) and running(win, pty, pty_o) == [pty_o] and in_list(win, o))
+
+    # Never prompted: a running "New session" row.
+    page, tab = yield from forked(win, o)
+    pty = tab.pty_id
+    win.detach_page(page)
+    yield from until(lambda: tab.get_root() is None and f"pty:{pty}" in win.sidebar._placeholder_rows)
+    check("a fork nobody prompted is a running row with no tab",
+          running(win, pty) == [pty] and f"pty:{pty}" in win.sidebar._placeholder_rows,
+          list(win.sidebar._placeholder_rows))
+    win._on_sidebar_close_placeholder(win.sidebar, f"pty:{pty}")
+    yield from until(lambda: not running(win, pty), 15)
+    check("...whose stop button ends it, and nothing else", running(win, pty, pty_o) == [pty_o])
+    win._stop_pty(pty_o)
+    yield from until(lambda: not running(win, pty_o), 15)
 
 
 def another_window(win, a):
@@ -642,6 +732,7 @@ def steps():
     a, b, pty_b = yield from one_session(win)
     c, d, e, pty_e = yield from several(win, a, b, pty_b)
     yield from trashed(win, d, e, pty_e)
+    yield from a_fork(win)
     yield from another_window(win, a)
     yield from an_earlier_version(win, a, b, c)
 

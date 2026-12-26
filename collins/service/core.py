@@ -1195,11 +1195,17 @@ class ServiceCore:
                 log.info("spawn: session %s has a shell-only pty %d; closing it", wanted, live.pty_id)
                 live.session.end_close()
                 self.ptys.close(live.pty_id)
+        # A fork launched with an id of its own is a new session from here on:
+        # only the command, and what this request settles above and below (its
+        # box, its reach, the directory put back), know of its origin. A CLI
+        # that takes no id leaves it a session that wears its origin's.
+        forks = bool(wanted and message.get("fork") and provider.supports_session_id())
         record = hosting.SessionRecord(
             self,
             provider=provider,
-            session_id=message.get("session"),
-            fork=bool(message.get("fork")),
+            session_id=None if forks else wanted,
+            fork=bool(message.get("fork")) and not forks,
+            fork_of=wanted if forks else None,
             options=options,
             continue_recent=bool(message.get("continue_recent")),
             cwd=message.get("cwd"),
@@ -1215,7 +1221,7 @@ class ServiceCore:
             message.get("rows") or ptyserver.termscreen.DEFAULT_ROWS,
         )
         session = record.session
-        session.fork_resolve = bool(message.get("fork_resolve"))
+        session.fork_resolve = bool(message.get("fork_resolve")) and not forks
         prompt = message.get("prompt")
         if prompt:
             session.hold_new_chat_prompt(prompt)
@@ -1224,6 +1230,8 @@ class ServiceCore:
         except Exception:
             # Nothing of client reach can stop a launch (as below).
             log.exception("reading how the session was to launch failed; it launches plainly")
+        # A fork's tail stays on its origin's transcript until its own is bound:
+        # the model and the effort it goes on with are there from the start.
         session.set_transcript_path(jsonl_path)
         # A chat's throwaway folder may have been swept or trashed since:
         # made again rather than the spawn falling back to $HOME (what the
@@ -1254,8 +1262,13 @@ class ServiceCore:
                 return protocol.refuse(
                     message.id, protocol.ERROR_FAILED, "failed to start shell: {msg}", {"msg": "no pty"}
                 )
-            fresh = message.get("session") is None
-            if jsonl_path is None and fresh:
+            forks = session.fork_of is not None
+            fresh = message.get("session") is None or forks
+            if forks:
+                # With no id in its command nothing it could bind is its own.
+                if session.minted_id is not None or session.launch_pending:
+                    session.start_resolver(session.cwd or message.get("cwd"))
+            elif jsonl_path is None and fresh:
                 session.start_resolver(session.cwd or message.get("cwd"))
             elif session.fork_resolve:
                 session.start_resolver(session.cwd or message.get("cwd"))
@@ -3320,6 +3333,7 @@ class ServiceCore:
             running=lambda: {sid for sid in self.agent_pty_sessions(include_finished=True).values() if sid},
             shares=self.shares_directory,
             owns_pids=lambda pids: any(r.session.owns_pid_ancestors(pids) for r in self._records()),
+            entering=self._entering_worktrees,
             get_setting=self._get_setting,
             **kwargs,
         )
@@ -4588,6 +4602,17 @@ class ServiceCore:
                 if sessions.path_within(path, cwd) or sessions.path_within(real, os.path.realpath(cwd)):
                     return True
         return None if self.keeper_unread else False
+
+    def _entering_worktrees(self) -> list[str]:
+        """Where each agent pty was started whose CLI has been asked for a
+        worktree and is in none yet. One whose CLI has left enters none."""
+        return [
+            record.session.cwd
+            for record in self._records()
+            if record.session.cwd
+            and not (record.cli_ever_ran and not record.session.has_running_command())
+            and record.session.entering_worktree()
+        ]
 
     def _stopping_in(self, path: str) -> bool:
         """Whether a job a close hung up is still dying in *path*."""

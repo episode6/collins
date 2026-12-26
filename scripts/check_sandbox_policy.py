@@ -195,9 +195,31 @@ while True:
     if not data or b"\x03" in data:
         break
 """
-with open(SHIM, "w", encoding="utf-8") as fh:
-    fh.write(_SHIM)
-os.chmod(SHIM, 0o755)
+# The same of a later version, which takes an id for a fork (`forked_by_id`): its
+# first Return writes the transcript of that name, a copy of its origin's. Its
+# box is one `takes_prompt` reads: a no-break space, at the start of a row.
+_SHIM_BY_ID = _SHIM.replace("""    sys.exit(0)
+""", """    print("  --session-id <uuid>")
+    sys.exit(0)
+""", 1).replace("\u276f ", "\\r\\x1b[K\u276f\\u00a0", 1).replace("""        break
+""", """        break
+    if b"\\r" in data and "--fork-session" in sys.argv:
+        origin, own = (sys.argv[sys.argv.index(flag) + 1] for flag in ("--resume", "--session-id"))
+        with open(f"@PROJECT@/{origin}.jsonl") as fh:
+            said = fh.read().replace(origin, own)
+        with open(f"@PROJECT@/{own}.jsonl", "w") as fh:
+            fh.write(said)
+""", 1).replace("@PROJECT@", _PROJECT)
+
+
+def stage_cli(text: str) -> None:
+    with open(SHIM + ".new", "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(SHIM + ".new", 0o755)
+    os.replace(SHIM + ".new", SHIM)
+
+
+stage_cli(_SHIM)
 
 # The fake bubblewrap: `bwrap --args <fd> -- cmd…` — dump the payload the
 # launcher fed over the fd, one launch per blank-line-separated block, then
@@ -1177,7 +1199,8 @@ def fourth_up(fourth) -> None:
 
 
 def forked() -> None:
-    """A fork starts with a copy of its origin's grants, taken once."""
+    """A fork starts with a copy of its origin's grants, taken once. This CLI
+    takes no id, so the fork wears its origin's."""
     win = state["win"]
     host = probe_host()
     origin = win.store.get_session(ORIGIN)
@@ -1219,7 +1242,51 @@ def forked() -> None:
     check("the fork's list stays put", host.grants(box) == [OTHER], host.grants(box))
     host.revoke(box, OTHER)
     check("…and the origin's, when the fork drops one", host.grants(ORIGIN_BOX) == [OTHER, EXTRA])
-    narrowed()
+    forked_by_id()
+
+
+def forked_by_id() -> None:
+    """With a CLI that takes an id for it, a sandboxed fork is a session of its
+    own from its first prompt, its box recorded against its id."""
+    win, host = state["win"], probe_host()
+    stage_cli(_SHIM_BY_ID)
+    before = {win.tab_view.get_nth_page(i).get_child() for i in range(win.tab_view.get_n_pages())}
+    win.open_session(win.store.get_session(ORIGIN), fork=True)
+    fork = next(
+        tab for i in range(win.tab_view.get_n_pages())
+        if (tab := win.tab_view.get_nth_page(i).get_child()) not in before
+    )
+    e2e_service.settle()
+    typed = fork.probe("initial_command") or ""
+    minted = fork.probe("minted_id") or ""
+    check("a sandboxed fork is launched with an id of its own",
+          bool(minted) and fork.sandboxed
+          and f"--resume {ORIGIN} --fork-session --session-id {minted}" in typed, typed)
+    box = fork.launch_options.sandbox_box
+    check("…in a box of its own, with what its origin holds",
+          box != ORIGIN_BOX and host.grants(box) == host.grants(ORIGIN_BOX), (box, host.grants(box)))
+    held = AppState()
+    before_it = (held.sandbox_box(ORIGIN), host.grants(ORIGIN_BOX), held.reach_session(ORIGIN))
+    ticks = {"n": 0}
+
+    def bound() -> bool:
+        ticks["n"] += 1
+        if fork.session_id is None and ticks["n"] < 150:
+            if ticks["n"] % 10 == 0 and fork.takes_prompt():
+                fork.feed_child_text("go\r")
+            return GLib.SOURCE_CONTINUE
+        e2e_service.settle()
+        now = AppState()
+        check("…and is that session from its first prompt", fork.session_id == minted, fork.session_id)
+        check("…its box recorded against its id", now.sandbox_box(minted) == box, now.sandbox_box(minted))
+        check("…with nothing of its origin's moved",
+              (now.sandbox_box(ORIGIN), host.grants(ORIGIN_BOX), now.reach_session(ORIGIN)) == before_it)
+        check("…and it can be restarted, as no nameless fork can", fork.can_restart_sandboxed())
+        stage_cli(_SHIM)
+        narrowed()
+        return GLib.SOURCE_REMOVE
+
+    GLib.timeout_add(100, bound)
 
 
 def narrowed() -> None:
