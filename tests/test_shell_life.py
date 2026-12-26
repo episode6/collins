@@ -241,7 +241,7 @@ def test_a_close_that_is_refused_stops_nothing(life, monkeypatch):
     agent = life.run(sid)
     pty = life.shell(history=sid, handle=life.handle(agent))
     record = life.core.sessions[agent]
-    monkeypatch.setattr(type(record.session.provider), "background_exit", lambda self: "")
+    monkeypatch.setattr(record.session.provider, "background_exit", lambda self: "")
     with pytest.raises(loopback.RequestRefused):
         life.client.request({"t": "close", "pty": agent, "mode": "background"})
     assert record.stopped is False
