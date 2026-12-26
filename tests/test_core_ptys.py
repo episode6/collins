@@ -13,6 +13,7 @@ import time
 import inproc as loopback
 import pytest
 from gi.repository import GLib
+from procenv import environ_of
 
 from collins import mcptools
 from collins.api import protocol
@@ -109,11 +110,6 @@ def test_the_ptys_row_says_where_the_service_started_it(server, tmp_path, monkey
     assert announce and announce[-1]["cwd"] == str(home)
 
 
-def child_environ(pid):
-    with open(f"/proc/{pid}/environ", "rb") as f:
-        return dict(item.split(b"=", 1) for item in f.read().split(b"\0") if b"=" in item)
-
-
 def test_the_spawn_environment_follows_the_progress_setting(server, tmp_path):
     """The service's own environment (here a bare one, so a test run from
     inside an agent tab, which carries the spoofs itself, proves nothing)
@@ -126,22 +122,22 @@ def test_the_spawn_environment_follows_the_progress_setting(server, tmp_path):
     try:
         client = srv.connect(ends.on_output, ends.on_event)
         pty = spawn(client, kind="agent")  # an agent's pty carries the declarations
-        env = child_environ(core.ptys.get(pty).child_pid())
+        env = environ_of(core.ptys.get(pty).child_pid(), CAT)
     finally:
         srv.shutdown()
         pump(0.3)
-    assert env[b"TERM"] == b"xterm-256color" and env[b"COLORTERM"] == b"truecolor"
-    assert env[b"ConEmuANSI"] == b"ON" and env[b"TERM_PROGRAM"] == b"kitty"
-    assert env[b"VTE_VERSION"] == b"8400"
+    assert env["TERM"] == "xterm-256color" and env["COLORTERM"] == "truecolor"
+    assert env["ConEmuANSI"] == "ON" and env["TERM_PROGRAM"] == "kitty"
+    assert env["VTE_VERSION"] == "8400"
 
     core = ServiceCore(state_dir=tmp_path / "pty2", get_setting=lambda key: False, environment=lambda: bare)
     other = loopback.LoopbackServer(core)
     try:
         c2 = other.connect(ends.on_output, ends.on_event)
         pty2 = spawn(c2, kind="agent")
-        env2 = child_environ(core.ptys.get(pty2).child_pid())
-        assert b"ConEmuANSI" not in env2 and b"TERM_PROGRAM" not in env2
-        assert env2[b"TERM"] == b"xterm-256color"
+        env2 = environ_of(core.ptys.get(pty2).child_pid(), CAT)
+        assert "ConEmuANSI" not in env2 and "TERM_PROGRAM" not in env2
+        assert env2["TERM"] == "xterm-256color"
     finally:
         other.shutdown()
         pump(0.3)
@@ -241,9 +237,9 @@ def test_an_agent_and_a_panel_shell_are_started_with_collins_client(reach_core, 
     ends = Client()
     client = srv.connect(ends.on_output, ends.on_event)
     for kind in ("agent", "shell"):
-        env = child_environ(core.ptys.get(spawn(client, kind=kind)).child_pid())
-        assert env[b"PATH"].startswith(mcptools.reach_bin_dir(REACH_APP).encode() + b":")
-        assert env[b"COLLINS_REACH_SOCKET"] == mcptools.reach_socket_path(REACH_APP).encode()
+        env = environ_of(core.ptys.get(spawn(client, kind=kind)).child_pid(), CAT)
+        assert env["PATH"].startswith(mcptools.reach_bin_dir(REACH_APP) + ":")
+        assert env["COLLINS_REACH_SOCKET"] == mcptools.reach_socket_path(REACH_APP)
     srv.shutdown()
     pump(0.3)
 

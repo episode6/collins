@@ -5,7 +5,6 @@ agent, a panel shell and a tool's shell find in their environment, the port
 they share and keep across a restart of the service, what a box is given, and
 the two requests."""
 
-import io
 import json
 import logging
 import os
@@ -20,6 +19,7 @@ from types import SimpleNamespace
 import inproc as loopback
 import pytest
 from gi.repository import GLib
+from procenv import environ_of
 
 from collins import claudemodels, mcptools, providers, sandboxplan, sandboxrun, sessionenv, sessions, trust
 from collins.api import protocol
@@ -89,7 +89,7 @@ class Served:
         return self.core._spawn_tool_shell(self.session(agent), False)
 
     def env(self, pty):
-        return environ_of(self.core.ptys.get(pty).child_pid())
+        return environ_of(self.core.ptys.get(pty).child_pid(), CAT)
 
     def ready(self, agent, on=True):
         """What a launch with (or without) a client's network leaves."""
@@ -99,25 +99,6 @@ class Served:
         with pytest.raises(loopback.RequestRefused) as caught:
             self.client.request(request)
         return caught.value
-
-
-def environ_of(pid, seconds=10.0):
-    """What the pty's cat was started with. A spawn returns once the exec can't
-    fail any more, which is a moment before the kernel has laid the variables
-    out: until then the process is cat already and its environment reads
-    empty. It is never read in part, and never empty afterwards."""
-    program, deadline = os.path.realpath(CAT), time.monotonic() + seconds
-    while True:
-        exe = os.readlink(f"/proc/{pid}/exe")  # first: from the exec on, the rest is the new program's
-        with open(f"/proc/{pid}/environ", "rb") as fh:
-            found = fh.read()
-        if exe == program and found:
-            return dict(item.decode().split("=", 1) for item in found.split(b"\0") if b"=" in item)
-        assert time.monotonic() < deadline, (
-            f"after {seconds} s process {pid} is {exe}, not {program} with its environment: "
-            f"{len(found)} bytes of one"
-        )
-        time.sleep(0.001)
 
 
 @pytest.fixture
@@ -130,22 +111,6 @@ def served(tmp_path, app_state, projects_dir, monkeypatch):
 
 
 # -- what each pty finds ----------------------------------------------------------------
-
-
-def test_an_environment_is_read_once_the_exec_has_laid_it_out(monkeypatch):
-    """The moment after a spawn returned, held open, and one that never ends."""
-    program, reads = [os.path.realpath(CAT)], [b"", b"", b"A=1\0B=two = 2\0"]
-    readlink = os.readlink
-    monkeypatch.setattr(os, "readlink", lambda path: program[0] if path == "/proc/1/exe" else readlink(path))
-    monkeypatch.setitem(globals(), "open", lambda *_a: io.BytesIO(reads.pop(0) if reads else b""))
-    assert environ_of(1) == {"A": "1", "B": "two = 2"} and not reads
-    with pytest.raises(AssertionError, match="0 bytes"):
-        environ_of(1, seconds=0.01)
-    # Its parent's, which it has until the exec.
-    program[0] = "/usr/bin/python3"
-    reads.append(b"PARENT=1\0")
-    with pytest.raises(AssertionError, match="is /usr/bin/python3"):
-        environ_of(1, seconds=0)
 
 
 def test_a_session_and_its_terminals_start_with_the_same_variables(served):
@@ -523,7 +488,7 @@ def test_the_port_stays_across_a_restart_of_the_service_and_goes_with_the_pty(se
         record = fresh.adopt_session(fresh.ptys.adopt(agent, master, pid, rows[str(agent)]))
         assert record.session.env_port == port and record.session.options is None
         shell = fresh._spawn_tool_shell(record.session, False)
-        env = environ_of(fresh.ptys.get(shell).child_pid())
+        env = environ_of(fresh.ptys.get(shell).child_pid(), CAT)
         assert env["ANDROID_ADB_SERVER_PORT"] == str(port)
         # Kept through a write of the row for another reason.
         fresh.reach_launch_settled(record)
