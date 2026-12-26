@@ -655,9 +655,15 @@ def another_window(win, a):
     win.archive_session(a)
     yield from until(lambda: asked_in(other))
     yield from answer(other, "discard")
-    yield from until(lambda: win.state.is_archived(a), 15)
+    # The row here goes when the CLI has left; the tab there closes when its
+    # shell has too, which is a moment later and has no bound against the
+    # row's slide.
+    yield from until(
+        lambda: win.state.is_archived(a) and other._page_for(a) is None and not running(win, pty), 15
+    )
     check("answered, its tab closes there and it is archived here",
-          win.state.is_archived(a) and other._page_for(a) is None and not running(win, pty))
+          win.state.is_archived(a) and other._page_for(a) is None and not running(win, pty),
+          (win.state.is_archived(a), other._page_for(a) is None, running(win, pty)))
     yield from undo(win, a)
     other.close()
     yield from until(lambda: other not in app.get_windows(), 5)
