@@ -36,7 +36,8 @@ def _spawn_tree(parent_dir, child_dir, parent_shape, child_shape):
     # The real interpreter is spelled out: a python started as `claude` or
     # `bwrap` finds *that* program on PATH as its own sys.executable.
     parent_code = _PARENT.format(argv=child_argv, python=sys.executable, cwd=str(child_dir))
-    proc = subprocess.Popen(_argv(parent_shape, parent_code), executable=sys.executable, cwd=str(parent_dir))
+    proc = subprocess.Popen(_argv(parent_shape, parent_code), executable=sys.executable, cwd=str(parent_dir),
+                            start_new_session=True)  # a group of their own, for `_end_tree`
     deadline = time.monotonic() + 10
     # Wait for the child to exist *and* to have exec'd: between the fork and
     # the exec it still carries its parent's command line.
@@ -45,9 +46,14 @@ def _spawn_tree(parent_dir, child_dir, parent_shape, child_shape):
         if children and proctree.process_argv(children[0]) == child_argv:
             return proc
         time.sleep(0.05)
-    proc.kill()
-    proc.wait(timeout=5)
+    _end_tree(proc)
     pytest.skip("child process never appeared")
+
+
+def _end_tree(proc):
+    """Both of them: the child would sleep on in the test's folder."""
+    os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait(timeout=5)
 
 
 @pytest.fixture
@@ -64,8 +70,7 @@ def tree(tmp_path):
 
     yield make
     for proc in procs:
-        proc.kill()
-        proc.wait(timeout=5)
+        _end_tree(proc)
 
 
 WRAPPER = ["claude", "bg-pty-host"]

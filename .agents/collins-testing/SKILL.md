@@ -138,7 +138,20 @@ fixture clearing `prstatus._listeners` (every `SessionStore` a test builds
 registers a `PrStore` there). `make_transcript_lines(cwd, text)` builds
 realistic JSONL entries. **No test runs a command of the real CLI**: `conftest`
 refuses any `providers.run_cli` whose program is not one staged under pytest's
-own directories, a `claude stop` above all. Modules with injectable transports (`usage`,
+own directories, a `claude stop` above all. Nor is a real one started by any other
+road: `conftest._start_no_real_cli` is an audit hook, there from the import to
+the end of the process, that refuses a `claude` no test staged to `Popen`,
+`posix_spawn` and every `exec`, a forked pty child's included. It is no fixture
+because a `SessionStore` over sessions with no name asks for their titles on a
+thread that outlives its test: with the test's PATH put back, that thread found
+the dev box's own and ran it on the user's login. So a test that starts a store
+sets `title_model` to `"none"`. The hook sees nothing that a **shell** starts: a
+test that types a command has a staged CLI first on the shell's PATH, and a
+service of its own a scratch `HOME` (`LiveService` gives one), since a login
+shell reads the profile there and Ubuntu's puts `~/.local/bin` first. To look for
+a leak, run the suite under `env -i` with a `claude` that logs its argv first on
+PATH and in the `.profile` and `.bashrc` of a scratch `HOME`: it must log
+nothing. Modules with injectable transports (`usage`,
 `remotearchive`, `remoteimages`, `updatecheck`, `claudemodels`) are tested
 against fakes or a local HTTP server, never the network.
 
@@ -239,6 +252,18 @@ service must run with no display. `tests/test_client_boundary.py` reads
 cannot import) and fails if the client does again what the service now does:
 the agent-list poller, a transcript read for a /bg handoff, a chat folder,
 the archive sweep.
+
+**A passed test's `tmp_path` is removed as it ends**
+(`tmp_path_retention_policy = "failed"` in `pyproject.toml`): the suite writes
+some 50,000 files, and three runs of them used up /tmp's inodes. A failed test's
+folder stays, under `--basetemp` too. So a test never reads another's folder, and
+ends every process that it started there: a child of its child as well
+(`_end_tree` in `tests/test_proctree.py`). What `tmp_path_factory.mktemp` makes is
+the session's and stays with a run at a `--basetemp`; keep it small.
+
+**A process is not its command line the moment it is there.** Its `environ` reads
+empty for a few ms after the exec: `tests/procenv.py`'s `environ_of(pid,
+program)` waits for both.
 
 **A test that binds a socket where the product would takes `short_runtime`**
 (conftest), an `XDG_RUNTIME_DIR` of its own with a short path, removed after it.
