@@ -262,7 +262,10 @@ each taken from the code the message replaces:
   shell's pty under a new key (the resolver bound the tab) or none (the
   shell's page closed for good, so its history goes with it). The service
   writes a shell's history from its model when its child exits, before the
-  model is dropped (§3.15).
+  model is dropped (§3.15). It is the authority on ordinals: two live shells
+  of one session never have the same one, and the reply's `ordinal` is what
+  the shell was filed under. `panel.list` answers with a session's live
+  shells, each under its ordinal.
 - `tool` is a UI-bound tool call the service hands one client (one attached
   to the session's pty; for `open_in_browser` any subscribed one will do):
   `call` (its id), the session, the tool's name and its arguments, a JSON
@@ -462,6 +465,11 @@ CAP_REACH = "reach"
 # Names no family, as `local` does not: a server that lists it may open `exec`
 # streams, and one that does not opens only `tcp` ones.
 CAP_REACH_EXEC = "reach-exec"
+# Names no family either: a `shells` server that lists it keeps a session's
+# shells until the session is stopped or put away, and serves `panel.list`. A
+# client leaves a shell running on purpose only where it is listed: nothing
+# would ever end it elsewhere.
+CAP_SHELLS_KEPT = "shells-kept"
 CAP_ENV = "env"  # env.*: the variables a session and its terminals start with
 CAP_WEB = "web"  # web.*: the server's pages for a phone's browser
 CAPABILITIES = frozenset(
@@ -481,6 +489,7 @@ CAPABILITIES = frozenset(
         CAP_INTERNAL,
         CAP_REACH,
         CAP_REACH_EXEC,
+        CAP_SHELLS_KEPT,
         CAP_ENV,
         CAP_WEB,
     }
@@ -488,7 +497,8 @@ CAPABILITIES = frozenset(
 
 # A message type's `family`: one of the caps above, or this for the types every
 # server serves at its level. `local` names no family (its request is core),
-# and neither does `reach-exec` (it says what a `reach` server may ask).
+# and neither do `reach-exec` (it says what a `reach` server may ask) and
+# `shells-kept` (it says how long a `shells` server keeps a shell).
 FAMILY_CORE = "core"
 # A `MessageType.level` for the types of a family behind a cap. The core's are
 # 0 (the wire), 1 (sessions and terminals) and 2 (the store).
@@ -698,6 +708,7 @@ PRS_MAX = 100
 SEEN_MAX = 200  # notifycenter.ROW_CAP: the most rows a history holds
 GRANTS_MAX = 256
 TOOLS_MAX = 64
+PANEL_SHELLS_MAX = 64  # the shells `panel.list` answers with, the lowest ordinals
 ROWS_MAX = 10_000  # sessions a store message names: the sidebar's rows, a bulk mutation
 MAX_COLS = 2000
 MAX_ROWS = 1000
@@ -1403,8 +1414,11 @@ _TABLE: tuple[MessageType, ...] = (
                 "handle": _ID,
                 "cols": _COLS,
                 "rows": _ROWS,
-                # A shell's panel history: the key its file is under and
-                # its ordinal (panelhistory's).
+                # A shell's panel history: the key its file is under (the
+                # session's id) and its ordinal, which tells the shells of
+                # one session apart. The server settles the ordinal: 0, or
+                # one that a live shell of the session has, gets the next
+                # free one (the reply's `ordinal`).
                 "history": _ID,
                 "ordinal": _i(0, 65535),
             },
@@ -1416,12 +1430,14 @@ _TABLE: tuple[MessageType, ...] = (
             # service fell back to (its `$HOME`; for an agent whose worktree
             # is gone, the repository first). The pty's row says the same,
             # and the tab and its shells take it from here.
+            # `ordinal` is a shell's: the one it was filed under.
             reply={
                 "pty": _req(_PTY),
                 "cols": _req(_COLS),
                 "rows": _req(_ROWS),
                 "handle": _ID,
                 "cwd": _PATH,
+                "ordinal": _i(0, 65535),
             },
         ),
     ),
@@ -1436,6 +1452,41 @@ _TABLE: tuple[MessageType, ...] = (
         # session resolves. One the server does not know names nobody; with
         # none, the shell stays whose it was.
         request=_request({"pty": _req(_PTY), "history": _req(_null(_ID)), "handle": _ID}),
+    ),
+    MessageType(
+        "panel.list",
+        "The live shells of a session, by its id or by its agent's pty (one of the two), lowest ordinal "
+        "first.",
+        family=CAP_SHELLS, level=3,
+        # Served where `shells-kept` is listed. The shells filed under the
+        # id and those that belong to the session on the agent pty, whichever
+        # of the two the request names. An id or a pty the server does not
+        # know is an empty list; a live pty that is no agent's is refused.
+        request=_request(
+            {"session": _ID, "pty": _PTY},
+            reply={
+                "shells": _req(
+                    Field(
+                        K_LIST,
+                        high=PANEL_SHELLS_MAX,
+                        item=Field(
+                            K_OBJ,
+                            fields={
+                                "pty": _req(_PTY),
+                                "ordinal": _req(_i(0, 65535)),
+                                "sandboxed": _req(_BOOL),
+                                # Where the server started it, as in `pty.info`.
+                                "cwd": _PATH,
+                                "cols": _req(_COLS),
+                                "rows": _req(_ROWS),
+                                "running_command": _req(_BOOL),
+                            },
+                        ),
+                    )
+                )
+            },
+            one_of=("session", "pty"),
+        ),
     ),
     MessageType(
         "panel.history",
@@ -3674,6 +3725,7 @@ OPTIONAL_TYPES: Mapping[str, str] = {
     "cwd.settle": "Only for a file view that follows the agent's directory.",
     "shells.follow": "Only for a client with shells beside a new chat.",
     "panel.key": "Only for a client that keeps its shells' scrollback between runs.",
+    "panel.list": "Only for a client that finds a session's running shells again.",
     "panel.history": "Only for a client that keeps its shells' scrollback between runs.",
     "finish.witness": "No Collins client sends this; only the test suite does.",
     "baseline.absorb": "No Collins client sends this; only the test suite does.",
@@ -3913,8 +3965,15 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
     ),
     CAP_SHELLS: Conformance(
         "Panel shells",
-        "Plain shells beside a session, and their history.",
-        ("`spawn`: `kind: \"shell\"`.",),
+        "Plain shells beside a session, and their history. How long a shell lives is in "
+        "[Panel shells](./sessions#panel-shells).",
+        (
+            "`spawn`: `kind: \"shell\"`, the fields `history`, `ordinal` and `handle`, and the reply's "
+            "`ordinal`.",
+            "`shells-kept` in `caps`: this server keeps a session's shells until the session is stopped or "
+            "put away, and serves `panel.list`. It names no family; a server that leaves it out may leave a "
+            "shell running for good when its client goes, so a client ends its shells itself there.",
+        ),
     ),
     CAP_COMPOSER: Conformance(
         "The composer",

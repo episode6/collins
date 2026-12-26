@@ -126,14 +126,17 @@ with, on the plan the service's own records hold for that box (the
 own records, `session_for_box`), and is refused when there is none; the plan is the pty's
 (its row's ``plan``, read back as the shell's `sandbox_plan`), and a cwd
 inside the box's workspace other than where bwrap lands the shell is one
-queued ``cd`` away, typed before anything else. ``clear`` on a shell wipes
+queued ``cd`` away, typed before anything else. A shell belongs to its
+session and outlives the clients that show it: what ends one, which ordinal
+it has and which session finds it again (`panel.list`) is
+`panelshells.PanelShells` (`shells`). ``clear`` on a shell wipes
 its model (`PtyServer.clear`); on an agent it is the composer's erase of
 the box (the provider's clear keys for what the box holds). The panel history is written here
 from the models: by the tab's three saves (`write_panel_history`), and
-(PR-1.11, §3.15) by the core itself when a shell's child exits, from its
+(PR-1.11, §3.15) when a shell's child exits, from its
 model before the model is dropped, under the key and ordinal the shell was
 spawned with (`spawn`'s ``history`` and ``ordinal``) or re-filed under
-since (`panel.key`, or `rekey_shells` when the session its ``handle``
+since (`panel.key`, or `PanelShells.rekey` when the session its ``handle``
 names resolves; none once the shell's page closed for good, so a closed
 shell's history goes with it). The cwd,
 foreground and inner-shell reads a panel shell asks of its pty are the pty
@@ -152,7 +155,7 @@ import shlex
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -190,6 +193,7 @@ from . import (
     gitfeed,
     hosting,
     jobs,
+    panelshells,
     prfeed,
     ptyserver,
     reach,
@@ -440,6 +444,8 @@ class ServiceCore:
             on_role=self._on_pty_role,
             on_detach=self._on_pty_detach,
         )
+        # The panel shells: whose each is, and what ends one (panelshells).
+        self.shells = panelshells.PanelShells(self)
         # Client reach: the streams between a session and a client that
         # offered it its network or its machine. Every agent pty's attach,
         # detach, exit and change of active client is told to it below, and
@@ -596,7 +602,8 @@ class ServiceCore:
         with no row is adopted as an anonymous shell (kind ``shell``, its
         cwd read off ``/proc``, no session: PR-3.6's ruling, the review of
         PR 629's Q3) and never signalled for the absence of a row. Then
-        every adopted program is made to repaint, and the model files of
+        every adopted program is made to repaint, a shell no session could
+        find is given its hold (`PanelShells.judge`), and the model files of
         ptys not in the table are pruned. **A keeper whose list cannot be
         read leaves everything as it is** (M3): no row dropped, no model
         pruned, nothing adopted; `keeper_unread` says so. Only this app
@@ -638,7 +645,10 @@ class ServiceCore:
             grid = (entry.get("cols"), entry.get("rows"))
             if row is None:
                 log.warning("pty %d: held by the keeper with no row in the state; adopted as a shell", pty_id)
-                row = {"kind": "shell", "cwd": proctree.process_cwd(pid) or str(Path.home())}
+                # Said in its row from here on: what runs on it is not known,
+                # and no hold ever ends it (`Pty.unrecorded`).
+                where = proctree.process_cwd(pid) or str(Path.home())
+                row = {"kind": "shell", "cwd": where, "unrecorded": True}
             try:
                 pty = self.ptys.adopt(pty_id, fd, pid, row, alive=alive, grid=grid)
             except Exception:
@@ -678,6 +688,9 @@ class ServiceCore:
                 # Already gone: the EOF its master reads finishes it
                 # (`_maybe_finish`); a shell's history is written there.
                 GLib.idle_add(self._finish_adopted_dead, pty, priority=GLib.PRIORITY_DEFAULT)
+        # Every agent is back by now, so a shell whose own did not come is
+        # told from one whose did.
+        self.shells.judge_all()
         pruned = self.ptys.prune_models()
         if pruned:
             log.info("pruned %d model file(s) of ptys no longer in the table", pruned)
@@ -1051,6 +1064,7 @@ class ServiceCore:
                     "no sandbox plan for this session — the shell was not started",
                 )
             argv = providers.sandboxed_shell_argv(plan, shell)
+        history = message.get("history")
         try:
             # A panel shell is the user's own: no progress declarations,
             # which the VTE path never gave one either.
@@ -1065,8 +1079,8 @@ class ServiceCore:
                 box=box,
                 plan=plan,
                 progress=False,
-                history=message.get("history"),
-                ordinal=int(message.get("ordinal") or 0),
+                history=history,
+                ordinal=self.shells.ordinal_for(int(message.get("ordinal") or 0), history, owner),
                 owner=owner,
             )
         except ptyserver.SpawnError as exc:
@@ -1077,9 +1091,12 @@ class ServiceCore:
             )
         pty = self.ptys.get(pty_id)
         pty.handle = message.get("handle")
+        self.shells.opened(pty)
         if plan:
             self._enter_cwd_in_box(pty_id, plan, cwd)
-        return protocol.reply(message.id, pty=pty_id, cols=pty.cols, rows=pty.rows, cwd=pty.cwd)
+        return protocol.reply(
+            message.id, pty=pty_id, cols=pty.cols, rows=pty.rows, cwd=pty.cwd, ordinal=pty.ordinal
+        )
 
     def held_msgid(self, cwd: object, transcript: object = None, worktree: bool = False) -> str:
         """Why nothing may start in *cwd* right now, as a msgid; "" when it
@@ -1200,8 +1217,15 @@ class ServiceCore:
                     )
                 # The CLI left and only the shell sits on the pty (a quit
                 # before 1.12c's attach): that pty is ended, its row and
-                # history kept, and the resume takes a fresh one.
+                # history kept, and the resume takes a fresh one, with the
+                # session's panel shells (`_launch_agent`), unless they were
+                # to go with this pty: a stop this resume did not wait for.
                 log.info("spawn: session %s has a shell-only pty %d; closing it", wanted, live.pty_id)
+                if live.stopped:
+                    try:
+                        self.shells.agent_exited(self.ptys.get(live.pty_id), wanted, stopped=True)
+                    except Exception:
+                        log.exception("pty %d: its session's panel shells could not be ended", live.pty_id)
                 live.session.end_close()
                 self.ptys.close(live.pty_id)
         # A fork launched with an id of its own is a new session from here on:
@@ -1301,6 +1325,13 @@ class ServiceCore:
                 self.ptys.close(record.pty_id)
             raise
         pty = self.ptys.get(record.pty_id)
+        resumed = message.get("session")
+        if resumed:
+            try:
+                self.shells.take_over(record, resumed)
+            except Exception:
+                # Nor can anything of its panel shells: the session is up.
+                log.exception("pty %d: its session's panel shells could not be taken over", record.pty_id)
         # Every subscriber's sidebar hears of the new agent pty (PR-1.12c).
         # The broadcast is queued before the reply is returned, but the
         # requester's client lands the reply first (a `call` returns before
@@ -1782,7 +1813,9 @@ class ServiceCore:
                 self.sandbox_grants.sync(box)
         if session.reach_asked and self.state is not None:
             self.state.set_reach_session(session_id, True)
-        self.rekey_shells(record, session_id)
+        self.shells.rekey(record, session_id)
+        # A --continue goes on with a session that may have shells of its own.
+        self.shells.take_over(record, session_id)
         self._refile_rows(record, session_id)
         if self.activity is not None:
             self.activity.resolved(record)
@@ -1804,13 +1837,6 @@ class ServiceCore:
         self._refile_rows(record, session_id)
         if record.pty_id is not None:
             self.publish_pty(record.pty_id)
-
-    def rekey_shells(self, record: hosting.SessionRecord, session_id: str) -> None:
-        """File the history of every panel shell of *record*'s session (the
-        shells spawned with its handle) under the id it resolved to."""
-        for pty in self.ptys.ptys.values():
-            if pty.kind == "shell" and getattr(pty, "handle", None) == record.handle:
-                pty.history = session_id
 
     # -- a session's saved pull requests while it has no tab: the service
     # restores, adopts and saves them as a tab does while there is one
@@ -2245,6 +2271,9 @@ class ServiceCore:
             raise
         finally:
             self._reach_attaching = None
+        shown = self.ptys.ptys.get(pty_id)
+        if shown is not None:
+            self.shells.judge(shown)  # a shell left to nobody has somebody again
         record = self.sessions.get(pty_id)
         if record is not None:
             # The session's facts, whole, before any live word (§3.19).
@@ -2291,7 +2320,9 @@ class ServiceCore:
     def _req_close(self, message: protocol.Message, client: Client) -> dict:
         """A session's close: `exit` types the agent's own exit keys and
         `background` its handoff command, `text` typed instead when sent
-        (§5 ruling 54); `kill` and `force` end the pty."""
+        (§5 ruling 54); `kill` and `force` end the pty. However it is
+        spelled, a client's close is somebody stopping the session, and its
+        panel shells go once its pty has (`SessionRecord.stopped`)."""
         pty_id = message.get("pty")
         mode = message.get("mode")
         record = self.sessions.get(pty_id)
@@ -2327,9 +2358,11 @@ class ServiceCore:
                 # before the /bg is typed: the agents listed so far are noted
                 # first.
                 self.background.handoff(record)
+            record.stopped = record.stopped or client is not None
             record.session.begin_close(text, mode == "background", record.close_budget)
             return protocol.reply(message.id)
         if record is not None:
+            record.stopped = record.stopped or client is not None
             record.session.end_close()
             record.budget_spent = False
         self.ptys.close(pty_id)
@@ -2375,16 +2408,34 @@ class ServiceCore:
         is written from and the terminal tools read)."""
         return protocol.reply(message.id, text=self.ptys.capture(message.get("pty"))[: protocol.TEXT_MAX])
 
+    def _req_panel_list(self, message: protocol.Message, client: Client) -> dict:
+        """A session's live shells, by its id or by its agent's pty: what a
+        client that opens it finds again (`PanelShells.listed`)."""
+        session_id, pty_id = message.get("session"), message.get("pty")
+        if session_id is not None and pty_id is not None:
+            return protocol.refuse(
+                message.id, protocol.ERROR_INVALID, "Name the session or its agent's pty, not both"
+            )
+        if pty_id is not None:
+            pty = self.ptys.ptys.get(pty_id)
+            if pty is None:
+                return protocol.reply(message.id, shells=[])
+            if pty.kind == "shell":
+                return protocol.refuse(
+                    message.id, protocol.ERROR_REFUSED, "Only an agent's pty has panel shells"
+                )
+        found = self.shells.listed(session_id=session_id, agent=pty_id)
+        return protocol.reply(message.id, shells=panelshells.rows(found[: protocol.PANEL_SHELLS_MAX]))
+
     def _req_panel_key(self, message: protocol.Message, client: Client) -> dict:
         """File a shell's history under a new key (the resolver bound its
         tab to a session id), or under none (its page closed for good)."""
         pty = self.ptys.get(message.get("pty"))
         if pty.kind != "shell":
             return protocol.refuse(message.id, protocol.ERROR_REFUSED, "Only a shell has a panel history")
-        pty.history = message.get("history")
         if message.get("handle"):
             # A shell opened before its session was spawned (the new-chat
-            # screen's) learns the session it belongs to: `rekey_shells`
+            # screen's) learns the session it belongs to: `PanelShells.rekey`
             # re-files it when the session resolves, and the programs in it
             # act for that session (`_owner_of`). A handle that names nobody
             # clears the owner, it does not leave the last one: that one may
@@ -2395,16 +2446,19 @@ class ServiceCore:
             # until it is named again is the refusing side.
             pty.handle = message.get("handle")
             self.ptys.set_owner(pty, self._owner_of(pty.handle))
+        self.shells.file(pty, message.get("history"))
+        self.shells.judge(pty)
         return protocol.reply(message.id)
 
     def _on_pty_exit(self, pty: ptyserver.Pty) -> None:
         """A shell's child exited: its history, from its model while the
-        model is still whole (§3.15). A shell filed under no key (a fork's,
-        a page closed for good, a tab with no session yet) writes nothing.
-        An agent's exit is its session's (`Session.shell_exited`: the box
-        released, the plan unlinked), closes the shell the tools opened for
-        its session while it had no tab (SessionTools.agent_exited) and
-        drops the session once the exit is reported."""
+        model is still whole (§3.15, `PanelShells.exited`). A shell filed
+        under no key (a fork's, a page closed for good, a tab with no session
+        yet) writes nothing. An agent's exit is its session's
+        (`Session.shell_exited`: the box released, the plan unlinked), ends
+        its panel shells when the session was stopped and only then
+        (`PanelShells.agent_exited`), and drops the session once the exit is
+        reported."""
         if pty.kind != "shell":
             ran = self.agent_pty_sessions(include_finished=True).get(pty.id)
             self._cli_running.pop(pty.id, None)
@@ -2438,10 +2492,9 @@ class ServiceCore:
                 self.background.session_ended(ran or pty.session)
             if self.tools is not None and pty.session:
                 self.tools.agent_exited(pty.session)
+            self.shells.agent_exited(pty, ran, stopped=record is not None and record.stopped)
             return
-        if not pty.history:
-            return
-        panelhistory.save(pty.history, pty.screen.capture_contents(), pty.ordinal)
+        self.shells.exited(pty)
 
     # -- jobs (PR-1.11)
 
@@ -2785,9 +2838,9 @@ class ServiceCore:
         return protocol.reply(message.id)
 
     def _req_store_archive(self, message: protocol.Message, client: Client) -> dict:
-        """Archiving stops what runs (`end_sessions`), whoever asks and
-        whether the session was archived before; the reply does not wait for
-        it. A restore starts nothing. A background agent of the CLI's runs on:
+        """Archiving stops what runs (`end_sessions`), its panel shells too,
+        whoever asks and whether the session was archived before; the reply
+        does not wait for it. A restore starts nothing. A background agent of the CLI's runs on:
         only a person at a window can say to stop one (`agent.stop`).
 
         A session whose running CLI no fact names (a fork, one that was
@@ -2798,7 +2851,7 @@ class ServiceCore:
         sessions = list(message.get("sessions"))
         if message.get("archived"):
             self.store.archive_many(sessions)
-            self.end_sessions(self.session_ptys(sessions))
+            self.end_sessions(self.session_ptys(sessions), sessions=sessions)
         else:
             self.store.restore_many(sessions)
         return protocol.reply(message.id)
@@ -2811,7 +2864,7 @@ class ServiceCore:
         project, archived = message.get("project"), bool(message.get("archived"))
         self.store.set_project_archived(project, archived)
         if archived:
-            self.end_sessions(self.project_ptys(project))
+            self.end_sessions(self.project_ptys(project), sessions=self.store.project_sessions(project))
         return protocol.reply(message.id)
 
     def _req_store_trash(self, message: protocol.Message, client: Client) -> dict | protocol.Deferred:
@@ -2861,10 +2914,11 @@ class ServiceCore:
         self, message: protocol.Message, session_ids: list[str], then: Callable[[], dict]
     ) -> dict | protocol.Deferred:
         """*then*'s reply, once nothing of the service's runs *session_ids*
-        any more: at once when nothing does, else as a deferred reply, when
+        any more, a panel shell of theirs included, whose last word is a file
+        of theirs: at once when nothing does, else as a deferred reply, when
         they have ended or would not (*then* looks again: `_still_in_use`)."""
         ptys = self.session_ptys(session_ids)
-        if not ptys:
+        if not ptys and not self.session_shells(session_ids):
             return then()
         deferred = protocol.Deferred()
 
@@ -2878,7 +2932,7 @@ class ServiceCore:
                 )
             deferred.settle(reply)
 
-        self.end_sessions(ptys, ended)
+        self.end_sessions(ptys, ended, sessions=session_ids)
         return deferred
 
     def _req_store_forward(self, message: protocol.Message, client: Client) -> dict:
@@ -3425,6 +3479,7 @@ class ServiceCore:
         ]
         for record in adopted:
             host.hold(record.session.sandbox_box)
+        self.shells.hold_boxes()
         swept = sandboxplan.sweep_plans(app_id, keep=self._adopted_plans)
         if swept:
             log.info("sandbox: swept %d stale plan file(s)", swept)
@@ -4140,7 +4195,9 @@ class ServiceCore:
         its going were told to the relay before they reached the pty
         server (their sink is forgotten by now, so this does nothing);
         what is left is the pty server detaching a sink by itself because
-        it failed, which the relay hears as any other detach."""
+        it failed, which the relay hears as any other detach. A shell nobody
+        shows any more may be one nobody can find (`PanelShells.judge`)."""
+        self.shells.judge(pty)
         entry = self._reach_sinks.get(pty.id, {}).get(id(sink))
         if entry is not None and self._reach_forget_sink(pty.id, sink):
             self._reach_tell("client_detached", entry[1], pty.id)
@@ -4454,7 +4511,8 @@ class ServiceCore:
 
     def _spawn_tool_shell(self, session, sandboxed: bool) -> int | None:
         """A panel shell for run_in_terminal with no tab on any client: the
-        user's shell in the session's directory, filed under its history; a
+        user's shell in the session's directory, filed under its history and
+        ending as any other of its session does (`panelshells`); a
         sandboxed session's in its own box, on the plan its records hold.
         Raises `_HeldError` where none may start right now."""
         shell = os.environ.get("SHELL") or "/bin/bash"
@@ -4480,6 +4538,7 @@ class ServiceCore:
                 plan=plan,
                 progress=False,
                 history=session.session_id,
+                ordinal=self.shells.ordinal_for(0, session.session_id, owner),
                 owner=owner,
             )
         except _HeldError:
@@ -4488,6 +4547,7 @@ class ServiceCore:
             log.exception("tools: a shell for run_in_terminal failed to start")
             return None
         self.ptys.get(pty_id).handle = session.handle
+        self.shells.opened(self.ptys.get(pty_id))
         if plan:
             self._enter_cwd_in_box(pty_id, plan, cwd)
         return pty_id
@@ -4551,9 +4611,10 @@ class ServiceCore:
         self, key: str, shells: dict[int, int | str], keep: set[int] = frozenset(), partial: bool = False
     ) -> None:
         """Write a session's panel history (spec §3.15): each shell under
-        its ordinal, from its pty's live model (`PtyServer.capture`; a pty
-        already gone writes nothing, its file cleared) when *shells* names
-        a pty id, else the text given (a shell with no pty: what its widget
+        its ordinal, from its pty's live model when *shells* names a pty id
+        (one that has just ended with its session: what it wrote as it did,
+        `PanelShells.last_text`; one gone that wrote nothing has its file
+        cleared), else the text given (a shell with no pty: what its widget
         shows).
         The mapping is the keep-set: files under ordinals it does not name
         are dropped, as `panelhistory.save_all` does; the path and the cap
@@ -4566,7 +4627,7 @@ class ServiceCore:
             if isinstance(source, str):
                 texts[ordinal] = source
             else:
-                texts[ordinal] = self.ptys.capture(int(source))
+                texts[ordinal] = self.shells.last_text(int(source))
         if partial:
             # Only what is named is written; the keep-set went before.
             for ordinal, text in texts.items():
@@ -4739,15 +4800,28 @@ class ServiceCore:
         (`AppState.own_chain`). Never an earlier id, never a fork (the table
         never says a fork runs its origin), never a session this one
         started."""
+        wanted = self._own_ids(session_ids)
+        return [
+            pty_id for pty_id, facts in self._agents().items() if (facts.session or facts.minted) in wanted
+        ]
+
+    def _own_ids(self, session_ids: Iterable[str]) -> set[str]:
+        """The ids the rows *session_ids* speak for (`AppState.own_chain`)."""
         wanted: set[str] = set()
         for session_id in session_ids:
             if self.state is not None:
                 wanted.update(self.state.own_chain(session_id, self._listed))
             else:
                 wanted.add(session_id)
-        return [
-            pty_id for pty_id, facts in self._agents().items() if (facts.session or facts.minted) in wanted
-        ]
+        return wanted
+
+    def session_shells(self, session_ids: Iterable[str], agents: Iterable[int] = ()) -> list[int]:
+        """The panel shells of these sessions, whether or not they run, and
+        those of the agent ptys *agents*: what putting them away ends beside
+        `session_ptys`. One already being closed is in it too, to be waited
+        for."""
+        found = self.shells.of_session(self._own_ids(session_ids), set(agents), closing=True)
+        return [pty.id for pty in found]
 
     def project_ptys(self, project: str) -> list[int]:
         """The agent ptys of *project*: each whose session the store files
@@ -5079,26 +5153,44 @@ class ServiceCore:
                 log.exception("stop: the close flow of %s failed", record.handle)
         force()
 
-    def end_sessions(self, pty_ids: list[int], done: Callable[[set[int]], None] | None = None) -> None:
+    def end_sessions(
+        self,
+        pty_ids: list[int],
+        done: Callable[[set[int]], None] | None = None,
+        sessions: Iterable[str] = (),
+    ) -> None:
         """End the agent ptys *pty_ids*, whose sessions a person put away
         (archived, trashed or deleted): each as `stop_sessions` ends one
         (`_end_record`), but nothing is recorded to resume. One already
-        closing is left to that close. What is still there after `END_BOUND_S`
+        closing is left to that close. The panel shells of *sessions* (the
+        same sessions, and those of them that do not run) end as well: at once
+        where no agent of theirs is left, else once it has gone, as in a
+        session that is stopped (`PanelShells.agent_exited`). What is still
+        there after `END_BOUND_S`
         is closed by force. *done* is called once, with what is left: with
         nothing as soon as the last one has gone, else with those still there
         when even the force's own grace has passed. A service that stops
         meanwhile never calls it (`_stop_services`): its ptys leave the table
         because the keeper has them, not because they ended."""
-        wanted = frozenset(pty_ids)
-        for pty_id in wanted:
+        shells = self.session_shells(sessions, pty_ids)
+        wanted = frozenset((*pty_ids, *shells))
+        waited_for = set()  # the agents whose exit ends their shells
+        for pty_id in pty_ids:
             record = self.sessions.get(pty_id)
             if pty_id not in self.ptys.ptys:
                 continue  # hung up already: only waited for
             if record is None:
                 self.force_close(pty_id)
-            elif not record.session.closing:
+                continue
+            record.stopped = True
+            waited_for.add(pty_id)
+            if not record.session.closing:
                 log.info("session %s: put away; ending it", record.handle)
                 self._end_record(record)
+        for pty_id in shells:
+            pty = self.ptys.ptys.get(pty_id)
+            if pty is not None and pty.owner not in waited_for:
+                self.shells.end(pty, "its session was put away")
         if not wanted:
             if done is not None:
                 done(set())
@@ -5115,7 +5207,7 @@ class ServiceCore:
             now = time.monotonic()
             if alive and not forced and now >= deadline:
                 forced = True
-                log.warning("%d session(s) put away still up; closing them", len(alive))
+                log.warning("%d pty(s) of sessions put away still up; closing them", len(alive))
                 for pty_id in alive & set(self.ptys.ptys):
                     self.force_close(pty_id)
             if alive and now < give_up:
@@ -5189,6 +5281,7 @@ class ServiceCore:
 
     def _stop_services(self) -> None:
         self.cancel_restart()
+        self.shells.stop()
         # Nothing that waits for a session to end goes on: a suspend empties
         # the pty table with every session still running in the keeper, and a
         # transcript would be trashed under one.

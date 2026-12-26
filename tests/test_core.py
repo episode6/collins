@@ -5935,7 +5935,8 @@ def away(app_state, projects_dir, tmp_path, monkeypatch):
     scan()
     client.request({"t": "subscribe"})
     yield SimpleNamespace(
-        core=core, state=state, store=store, client=client, ends=ends, ids=ids, root=root, tmp=tmp_path,
+        core=core, server=srv, state=state, store=store, client=client, ends=ends, ids=ids, root=root,
+        tmp=tmp_path,
         scan=scan, write=write, run=run, gone=gone, archive=archive, trash=trash, path=path,
     )
     srv.shutdown()
