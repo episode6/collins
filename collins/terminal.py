@@ -172,6 +172,14 @@ def _pty_unknown(refusal: RequestRefused) -> bool:
 
 
 
+def _keeps_shells() -> bool:
+    """Whether the service keeps a session's panel shells until the session is
+    stopped or put away (`shells-kept`), and says which there are
+    (`panel.list`). Without it a tab that goes ends its shells, as nothing else
+    ever would."""
+    return apilink.has(protocol.CAP_SHELLS) and apilink.has(protocol.CAP_SHELLS_KEPT)
+
+
 def _pty_client(on_output, on_event):
     """A tab's or a panel shell's client of the service (spec §3.20): a
     `api.client.PtyClient` on the app's link (`apilink.current`; an e2e
@@ -1177,8 +1185,13 @@ class PanelTerminal(Gtk.Box):
         box_lookup: Callable[[], str] | None = None,
         history_lookup: Callable[[], str | None] | None = None,
         handle_lookup: Callable[[], str | None] | None = None,
+        keeps_lookup: Callable[[], bool] | None = None,
+        on_ordinal: Callable[[int], None] | None = None,
     ) -> None:
-        """*handle_lookup* (`() -> the tab's session's handle`) names the
+        """*keeps_lookup* (`TerminalTab.keeps_shells`) says whether the shell
+        runs on when this widget goes with no close of its own; none, and it
+        ends with it. *on_ordinal* hears the ordinal the service filed the
+        shell under. *handle_lookup* (`() -> the tab's session's handle`) names the
         agent session this shell is a panel of, so the service re-files its
         history when that session resolves (`PanelShells.rekey`,
         PR-1.12a). *history_lookup* (`() -> the key the tab's panel history is
@@ -1201,6 +1214,8 @@ class PanelTerminal(Gtk.Box):
         self._box_lookup = box_lookup
         self._history_lookup = history_lookup
         self._handle_lookup = handle_lookup
+        self._keeps_lookup = keeps_lookup
+        self._on_ordinal = on_ordinal
         # The plan file this shell's box was actually built from, once it
         # has spawned. A box outlives the plan it was built from: after the
         # session's *Restart to apply* the tab holds a new plan, and a
@@ -1209,8 +1224,10 @@ class PanelTerminal(Gtk.Box):
         # run in the box it runs in itself (see mcptools.tool_shells).
         self._spawn_plan: str | None = None
         # The persistent panel-history ordinal this shell saves its
-        # scrollback under (see panelhistory); assigned by the dock's shell
-        # factory, overwritten by layout restore. Never renumbered — pages
+        # scrollback under (see panelhistory), which is also what finds the
+        # shell again when its session is opened next. The dock's shell
+        # factory proposes one, a layout restore the saved one, and the
+        # service settles it (`_file_under`). Never renumbered here — pages
         # move between strips, so a positional key would drift.
         self.hist = 0
         self._child_pid: int | None = None
@@ -1254,13 +1271,19 @@ class PanelTerminal(Gtk.Box):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._on_key_pressed)
         self.terminal.add_controller(keys)
-        # A page destroyed with no close of its own (its tab's window
-        # closed with idle tabs): the shell must not outlive it.
-        self.connect("destroy", lambda *_a: self.release_pty())
+        # A page destroyed with no close of its own (its tab's window closed
+        # with idle tabs): the tab's rule says whether the shell outlives it.
+        self.connect("destroy", lambda *_a: self._on_destroyed())
 
     @property
     def ever_spawned(self) -> bool:
         return self._ever_spawned
+
+    @property
+    def pty_id(self) -> int | None:
+        """The service pty this page shows; None before the spawn, after the
+        exit and once released or detached."""
+        return self._view.pty if self._has_pty() else None
 
     @property
     def number(self) -> int:
@@ -1292,15 +1315,71 @@ class PanelTerminal(Gtk.Box):
         if not self._paint(line):
             self.terminal.feed(line.encode())
 
-    def open_shell(self, cwd: str | None, restore_text: str | None = None) -> None:
+    def open_shell(
+        self, cwd: str | None, restore_text: str | None = None, attach: int | None = None
+    ) -> None:
         """Spawn the shell on first show; on later shows follow the agent's
         cwd (it may have moved into a worktree) if the shell sits idle.
         `restore_text` (first spawn only) is replayed into the scrollback
-        before the shell starts — the previous tab's saved panel history."""
-        if not self._spawned:
-            self._spawn(cwd, restore_text)
-        else:
+        before the shell starts — the previous tab's saved panel history.
+        *attach* is a shell of the session that is running already
+        (`panel.list`): it is shown instead, with the scrollback the service
+        holds, and the text only serves if it has ended meanwhile."""
+        if self._spawned:
             self._sync_cwd(cwd)
+        elif attach is None or not self._attach_running(attach):
+            self._spawn(cwd, restore_text)
+
+    def _attach_running(self, pty: int) -> bool:
+        """Show the running shell on *pty*, as the session tab shows a running
+        agent (`TerminalTab._service_attach`): at the pty's own grid, which
+        this terminal's allocation then resizes. False when the service no
+        longer has it."""
+        view, client = self._view, self._client
+        client.claim(pty)
+        info: dict = {}
+        try:
+            info = client.request({"t": "pty.info", "pty": pty})
+            if info.get("cols") and info.get("rows"):
+                self.terminal.set_size(int(info["cols"]), int(info["rows"]))
+            view.attach(pty)
+        except RequestRefused as refusal:
+            if _pty_unknown(refusal):
+                view.pty = None
+                return False
+            # The link went under it: the pty stays claimed, and the next
+            # `connected` attaches it (`reattach`).
+            _log.info("panel shell %s could not be attached yet: %s", pty, refusal)
+            view.pty = pty
+        except ValueError:
+            view.pty = None
+            return False
+        self._spawned = True
+        self._ever_spawned = True
+        self._take_facts(info)
+        return True
+
+    def _take_facts(self, info: dict) -> None:
+        """What a spawn's reply says and an attach has to read off the pty's
+        `pty.info`, and the names this tab has for the shell's session: the
+        handle is new to it, and a shell filed under no key gets the
+        session's."""
+        self._child_pid = info.get("child_pid")
+        self._spawn_plan = info.get("plan") if self.sandboxed else None
+        self.started_cwd = info.get("cwd")
+        self.set_history_key(
+            self._history_lookup() if self._history_lookup is not None else None,
+            self._handle_lookup() if self._handle_lookup is not None else None,
+        )
+
+    def _file_under(self, ordinal: object) -> None:
+        """Take the ordinal the service filed this shell under. It is the one
+        every later save has to name (the shell's own exit writes its history
+        there), and what finds the shell again."""
+        if isinstance(ordinal, int) and not isinstance(ordinal, bool):
+            self.hist = ordinal
+        if self._on_ordinal is not None:
+            self._on_ordinal(self.hist)
 
     def _spawn(self, cwd: str | None, restore_text: str | None = None) -> None:
         self._spawned = True
@@ -1359,7 +1438,9 @@ class PanelTerminal(Gtk.Box):
         if history:
             # The service writes the scrollback here when the shell exits.
             request["history"] = history
-            request["ordinal"] = self.hist
+        # Said with no key too: the shells of a new-chat screen that is no
+        # draft yet are told apart by it.
+        request["ordinal"] = self.hist
         handle = self._handle_lookup() if self._handle_lookup is not None else None
         if handle:
             request["handle"] = handle
@@ -1371,6 +1452,9 @@ class PanelTerminal(Gtk.Box):
         try:
             reply = client.request(request)
             pty = int(reply["pty"])
+            # One that another shell of the session has is not granted; a
+            # service from before `shells-kept` says nothing, and took it.
+            self._file_under(reply.get("ordinal"))
             view.attach(pty)
             # Where the service started it (D39): *cwd*, or its fallback.
             self.started_cwd = reply.get("cwd") or cwd
@@ -1479,9 +1563,25 @@ class PanelTerminal(Gtk.Box):
         view.detach()
         client.close()
 
+    def detach_pty(self) -> None:
+        """Stop showing the shell and leave it running on the service, where
+        its session finds it again (as `TerminalTab.detach_pty` leaves an
+        agent). Idempotent, and nothing for a page released already."""
+        if self._client.closed:
+            return
+        self._view.detach()
+        self._client.close()
+
+    def _on_destroyed(self) -> None:
+        if self._keeps_lookup is not None and self._keeps_lookup():
+            self.detach_pty()
+        else:
+            self.release_pty()
+
     def close_pty(self) -> None:
         """End the shell's pty on the service and keep its history (the
-        app's quit: `TerminalTab.close_panel_ptys`)."""
+        app's quit where the service keeps no shells:
+        `TerminalTab.close_panel_ptys`)."""
         view, client = self._view, self._client
         if client.closed:
             return
@@ -1503,6 +1603,8 @@ class PanelTerminal(Gtk.Box):
         client.claim(view.pty)
         try:
             view.attach(view.pty)
+            if self._child_pid is None:  # the link went under its first attach
+                self._take_facts(self._pty_info() or {})
         except RequestRefused as refusal:
             if _pty_unknown(refusal):
                 self._on_pty_exited(None)
@@ -1894,6 +1996,10 @@ class TerminalTab(Gtk.Box):
         # where in a tab that restored none it is one nobody used.
         self._layout_restored = False
         self._editor_restored = False
+        # The session's shells that ran before this tab opened (`panel.list`)
+        # and that no page shows yet, and the timer that opens pages for them.
+        self._live_shells: list[dict] = []
+        self._found_source = 0
         self._records_source: int | None = None
         # The new-chat screen, while the tab is one (None after begin_session
         # or for a tab that never was), and the draft id its panel history is
@@ -2908,6 +3014,10 @@ class TerminalTab(Gtk.Box):
         if "finished" in changed:
             self.emit("run-finished")
         if "session_id" in changed and self.session.session_id:
+            if self.session.continue_recent:
+                # Which session a --continue goes on with is known only now,
+                # and it may have shells from before.
+                self.find_live_shells()
             self.emit("session-resolved", self.session.session_id)
         if "forked" in changed and self.session.forked:
             self.emit("fork-resolved", self.session.forked)
@@ -3038,11 +3148,14 @@ class TerminalTab(Gtk.Box):
             pass
 
     def close_panel_ptys(self) -> None:
-        """The app is quitting: end every panel shell's pty on the service
-        (a shell is not reattached across a quit, even since PR-1.12c; the
-        service writes its history from the model when it exits, under the
-        key the tab's saves filed it by). The agent's pty is left running
-        (§3.10: quitting ends nothing)."""
+        """The app is quitting with this tab still in its window: its panel
+        shells are left running as its agent is (§3.10: quitting ends
+        nothing), where the service keeps them. Elsewhere, and for a tab with
+        no session to find them by, they end; the service writes the history
+        of each as it exits, under the key the tab's saves filed it by."""
+        if self.keeps_shells():
+            self.detach_panel_ptys()
+            return
         for shell in self._dock.shell_pages():
             close = getattr(shell, "close_pty", None)
             if close is not None:
@@ -3954,8 +4067,8 @@ class TerminalTab(Gtk.Box):
         # service (§3.21; idempotent, and a no-op for a tab released or
         # detached already).
         self.connect("destroy", lambda *_a: self.detach_pty())
-        # Nor its panel shells' (a stowed or maximized one included).
-        self.connect("destroy", lambda *_a: self.release_panel_ptys())
+        # Its panel shells' too (a stowed or maximized one included).
+        self.connect("destroy", lambda *_a: self.detach_panel_ptys())
         # A new-chat screen's pending re-ask on reconnect goes with the tab.
         self.connect("destroy", lambda *_a: self._disarm_checkout_reask())
         self.connect("destroy", lambda *_a: self._drop_side_panel_timer())
@@ -5778,8 +5891,9 @@ class TerminalTab(Gtk.Box):
 
     def _make_panel_shell(self, sandboxed: bool = False) -> PanelTerminal:
         """A new shell page, its tab-title number and its persistent
-        history ordinal both dock-assigned (layout restore overwrites the
-        ordinal with the saved one right after). *sandboxed* builds the
+        history ordinal both dock-assigned (a layout restore gives it the
+        saved ordinal before it spawns, and the service has the last word:
+        `PanelTerminal._file_under`). *sandboxed* builds the
         shell that runs inside this session's box — reading the plan at
         spawn, so one restored before the launch settled retries on its
         next show, and one restored into an unsandboxed tab never starts."""
@@ -5791,6 +5905,8 @@ class TerminalTab(Gtk.Box):
             box_lookup=box,
             history_lookup=self._shell_history_key,
             handle_lookup=lambda: self.session.handle,
+            keeps_lookup=self.keeps_shells,
+            on_ordinal=self._dock.note_ordinal,
         )
         shell.hist = self._dock.next_hist_ordinal()
         return shell
@@ -6129,6 +6245,7 @@ class TerminalTab(Gtk.Box):
         # showing something else) is no reason to move the panel.
         if self._dock.panel_terminal is None and default_mode in ("bottom", "right"):
             self._dock.set_home_position(default_mode)
+        self._show_found_shells()  # those first: the terminal asked for may be one of them
         restore = None
         if not self._dock.ever_spawned:
             texts = self._load_panel_history()
@@ -6190,6 +6307,7 @@ class TerminalTab(Gtk.Box):
         `shells` (D5)."""
         if not apilink.has(protocol.CAP_SHELLS):
             return None
+        self._show_found_shells()  # numbered before the one that opens here
         if sandboxed:
             return self.open_sandboxed_shell(focus=False)
         if not self._dock.shell_pages():
@@ -6288,6 +6406,11 @@ class TerminalTab(Gtk.Box):
             return
         if self._layout_record is not None:
             return  # the mapping is the keep-set, and this dock's is a view's
+        # The app's link and not this tab's own client: the tab's close has
+        # let that one go by the time it saves.
+        link = apilink.current()
+        if link is None:
+            return
         shells = []
         for shell in self._dock.shell_pages():
             source = shell.history_source()
@@ -6297,14 +6420,12 @@ class TerminalTab(Gtk.Box):
             else:
                 entry["pty"] = int(source)
             shells.append(entry)
-        if self._client.closed:
-            return
         # The mapping is the keep-set, so it goes in one request when it
         # fits the frame; larger, the texts follow one per request
         # (panelhistory.history_requests).
         try:
             for message in panelhistory.history_requests(history_id, shells):
-                self._client.request(message)
+                link.call(message)
         except (RequestRefused, ValueError) as exc:
             _log.warning("panel history of %s not written: %s", history_id, exc)
 
@@ -6316,11 +6437,104 @@ class TerminalTab(Gtk.Box):
 
     def release_panel_ptys(self) -> None:
         """The tab is closing for good: end every panel shell's pty on the
-        service. After `save_panel_history`, which reads their models."""
+        service, one it found running and has not shown yet included. After
+        `save_panel_history`, which reads their models."""
+        link = apilink.current()
+        for entry in self._take_found_shells():
+            if link is not None and apilink.has(protocol.CAP_SHELLS):
+                try:
+                    link.call({"t": "close", "pty": entry["pty"], "mode": "kill"})
+                except (RequestRefused, ValueError):
+                    pass
         for shell in self._dock.shell_pages():
             release = getattr(shell, "release_pty", None)
             if release is not None:
                 release()
+
+    # -- panel shells that outlive the tab (panel-shells-survive-detach.md) --
+
+    def keeps_shells(self) -> bool:
+        """Whether this tab's panel shells run on when it goes away: the
+        service keeps them, there is a session to find them by (an id that is
+        its own and not a fork's origin's, else a live agent pty), and its CLI
+        has not exited. The shells of a session that is over end with its tab
+        (L1): the service ends none for an agent that left by itself. Asked of
+        the session's facts and never of the view, which `detach_pty` clears
+        before the shells are seen to."""
+        session = self.session
+        if not _keeps_shells() or self.is_new_chat or session.cli_exited():
+            return False
+        return bool(self._shell_history_key()) or session.pty is not None
+
+    def detach_panel_ptys(self) -> None:
+        """The tab goes and its session runs on: so do its panel shells, for
+        the next tab on the session (`find_live_shells`). Where nothing would
+        keep them, or nobody could find them, they end (`release_panel_ptys`)."""
+        if not self.keeps_shells():
+            self.release_panel_ptys()
+            return
+        self._take_found_shells()
+        for shell in self._dock.shell_pages():
+            detach = getattr(shell, "detach_pty", None)
+            if detach is not None:
+                detach()
+
+    def find_live_shells(self) -> None:
+        """This tab opened a session, running or resumed: ask the service
+        which panel shells it has already. Those a page of the saved layout
+        names are attached as `restore_panel_layout` rebuilds it; the rest
+        (another device opened them, `run_in_terminal` did with no tab here, a
+        window died before it saved) get a page each a beat later. A fork and
+        a new chat have none to find."""
+        self._take_found_shells()
+        if self.fork or self.is_new_chat or not apilink.has(protocol.CAP_SHELLS_KEPT):
+            return
+        if not apilink.has(protocol.CAP_SHELLS):
+            return
+        ask: dict = {"t": "panel.list"}
+        if self.session_id:
+            ask["session"] = self.session_id
+        elif self.session.pty is not None:
+            ask["pty"] = self.session.pty
+        else:
+            return
+        try:
+            entries = self._client.request(ask).get("shells") or []
+        except (RequestRefused, ValueError) as exc:
+            _log.info("the panel shells of %s could not be listed: %s", self.session_id, exc)
+            return
+        shown = {shell.pty_id: shell for shell in self._dock.shell_pages()}
+        for entry in entries:
+            page = shown.get(entry["pty"])
+            if page is not None:
+                page._file_under(entry["ordinal"])  # filed under another key since
+                continue
+            self._live_shells.append(entry)
+            self._dock.note_ordinal(entry["ordinal"])
+        if self._live_shells:
+            self._found_source = GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._found_shells_settled)
+
+    def _take_found_shells(self) -> list[dict]:
+        """The shells found running that no page shows yet, the wait to show
+        them called off."""
+        if self._found_source:
+            GLib.source_remove(self._found_source)
+            self._found_source = 0
+        found, self._live_shells = self._live_shells, []
+        return found
+
+    def _found_shells_settled(self) -> bool:
+        self._found_source = 0
+        self._show_found_shells()
+        return GLib.SOURCE_REMOVE
+
+    def _show_found_shells(self) -> None:
+        """A page for each shell found running that the layout did not know,
+        without the keyboard: a beat after the tab opened, as any dock surgery
+        nobody asked for (`_open_attached_pr_page`), or at once when the
+        person asks for the panel meanwhile."""
+        for entry in self._take_found_shells():
+            self._dock.open_running_shell(entry)
 
     def clear_panel_history(self) -> None:
         """Wipe every panel tab's scrollback and the persisted history files.
@@ -6377,7 +6591,11 @@ class TerminalTab(Gtk.Box):
             self._dock.seed_home_sizes(sizes)
         tree = layout.get("tree")
         if tree:
-            self._dock.restore_layout(tree, self._load_panel_history())
+            # A shell the tree names that runs already is attached; what no
+            # page takes is left for `_show_found_shells`.
+            self._dock.restore_layout(tree, self._load_panel_history(), self._live_shells)
+            if self._found_source and not self._live_shells:
+                self._take_found_shells()
         if self._layout_record is not None:
             self._layout_seed = self._dock.capture_layout()
 
@@ -6419,6 +6637,7 @@ class TerminalTab(Gtk.Box):
             return GLib.SOURCE_REMOVE  # the tab went meanwhile
         with self._dock.focus_held():
             if self._layout_can_return():
+                self.find_live_shells()  # nobody could ask while the family was missing
                 self.restore_panel_layout(self._layout_record)
             if self._editor_can_return():
                 self.restore_editor_state(self._editor_record)

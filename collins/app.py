@@ -3460,14 +3460,13 @@ class App(Adw.Application):
                 log.exception("ending the commands of client reach failed")
         connection = getattr(self, "_connection", None)
         if connection is not None:
-            # The panel shells this client spawned end with it (a shell is
-            # not reattached across a quit, even since PR-1.12c: the
-            # service writes each one's history when it exits and the
-            # reopened tab paints it back); the agents live on.
+            # What is left of the tabs' panel shells is let go, to run on
+            # with their sessions. A quit that closed its windows left none:
+            # each tab's own went as its page closed, or as its window did.
             for window in self.get_windows():
                 if isinstance(window, MainWindow):
                     window.close_panel_ptys()
-            # Quitting the client ends nothing else on the service (§3.10):
+            # Quitting the client ends nothing on the service (§3.10):
             # the link closes, the agent ptys live on, and the next client
             # attaches.
             apilink.set_current(None)

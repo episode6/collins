@@ -797,6 +797,7 @@ class MainWindow(Adw.ApplicationWindow):
             for tab in self._terminal_tabs():
                 if tab.pty_id is not None and tab.unstarted_thread():
                     tab.release_pty()
+                    tab.release_panel_ptys()
             self._close_for_good()
             return False  # tabs drained (or the user insisted) — really close
         self._last_active_session = self.active_tab_entry() or ""
@@ -827,8 +828,11 @@ class MainWindow(Adw.ApplicationWindow):
             # attach whose CLI is still coming up among them — detach as
             # the window goes, their sessions running on (quitrules).
             for tab in self._terminal_tabs():
-                if self._quit_fate(tab, behavior) == quitrules.RELEASE:
+                fate = self._quit_fate(tab, behavior)
+                if fate == quitrules.RELEASE:
                     tab.release_pty()
+                if fate != quitrules.DETACH:
+                    tab.release_panel_ptys()  # the window going would leave them running
                 tab.release_editor()  # the window's panes go with it: their watches too
             self._close_for_good()
             return False  # nothing running or unsaved; continue with the normal close
@@ -1367,8 +1371,8 @@ class MainWindow(Adw.ApplicationWindow):
             self._ask_restart_service()
 
     def close_panel_ptys(self) -> None:
-        """The app is quitting: every tab's panel shells end on the service
-        (`TerminalTab.close_panel_ptys`); the agents keep running."""
+        """The app is quitting: every tab still here lets its panel shells go
+        (`TerminalTab.close_panel_ptys`), which run on as the agents do."""
         for i in range(self.tab_view.get_n_pages()):
             tab = self.tab_view.get_nth_page(i).get_child()
             if isinstance(tab, TerminalTab):
@@ -1474,9 +1478,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _busy_tab_count(self) -> int:
         """Tabs that make quitting a question: an agent owning its terminal,
-        or a command running in a tab's terminal panel (the quit ends panel
-        shells, so the dialog has to say so; its heading counts the agents
-        alone). An unstarted New Thread (empty input box, first
+        or a command running in a terminal panel that the quit would end
+        (`_panel_ends`; the dialog has to say so, and its heading counts the
+        agents alone). An unstarted New Thread (empty input box, first
         prompt never sent) has nothing going on, so it doesn't count — and a
         quit with only such tabs open takes _on_close_request's nothing-busy
         fast path, which releases its pty (quitrules: nothing to keep) rather
@@ -1487,7 +1491,7 @@ class MainWindow(Adw.ApplicationWindow):
             tab = self.tab_view.get_nth_page(i).get_child()
             if isinstance(tab, TerminalTab) and (
                 (tab.has_running_command() and not tab.unstarted_thread())
-                or tab.panel_has_running_command()
+                or self._panel_ends(tab)
             ):
                 count += 1
         return count
@@ -1503,9 +1507,20 @@ class MainWindow(Adw.ApplicationWindow):
         )
 
     def _panel_busy(self) -> bool:
-        """Whether a command runs in any tab's terminal panel: the quit ends
-        the panel shells, so the dialog names it (`quitrules.quit_body`)."""
+        """Whether a command runs in any tab's terminal panel: the quit
+        dialog names it (`quitrules.quit_body`)."""
         return any(tab.panel_has_running_command() for tab in self._terminal_tabs())
+
+    def _panel_ends(self, tab: TerminalTab, behavior: str | None = None) -> bool:
+        """Whether quitting now would end a command running in *tab*'s
+        terminal panel: its shells go with the tab where nothing keeps them
+        (`TerminalTab.keeps_shells`), and with a session the quit ends.
+        *behavior* is the quit's, the one being asked for by default."""
+        if behavior is None:
+            stored = self.state.get_setting("quit_with_running_sessions")
+            behavior = "detach" if self._quit_detach else stored
+        outlives = tab.keeps_shells() and self._quit_fate(tab, behavior) == quitrules.DETACH
+        return not outlives and tab.panel_has_running_command()
 
     def _editor_dirty_total(self) -> int:
         """Unsaved editor buffers across every tab — counted separately from
@@ -1645,11 +1660,13 @@ class MainWindow(Adw.ApplicationWindow):
                 self.tab_view.close_page(page)
 
         behavior = self.state.get_setting("quit_with_running_sessions")
-        if detach and not self._panel_busy():
+        # Whether every panel's running command outlives a plain Quit.
+        keeps_shells = not any(self._panel_ends(tab, "detach") for tab in self._terminal_tabs())
+        if detach and keeps_shells:
             # The status icon's Quit: the sessions run on in the service, so
             # there is nothing to ask — whatever the setting says. A command
-            # running in a terminal panel would end with its tab, so that one
-            # still gets the dialog below, whatever the setting says too.
+            # in a terminal panel that would end with its tab still gets the
+            # dialog below, whatever the setting says too.
             do_detach()
             return
         if not detach and behavior == "exit":
@@ -1664,8 +1681,8 @@ class MainWindow(Adw.ApplicationWindow):
         # silently: the dialog offers all the answers instead. The words
         # are quitrules' (GTK-free): the heading counts the agents alone
         # (*busy* counts a tab busy only in its panel too), and the body
-        # names a panel's running command, which Quit and Stop Sessions
-        # both end with its tab.
+        # names a panel's running command: whether it runs on with its
+        # session, or Quit ends it with its tab as Stop Sessions does.
         app = self.get_application()
         other_windows = any(
             isinstance(w, MainWindow) and w is not self and not w.closed_for_good
@@ -1676,6 +1693,7 @@ class MainWindow(Adw.ApplicationWindow):
         body = quitrules.quit_body(
             other_windows=other_windows,
             panel_busy=self._panel_busy(),
+            keeps_shells=keeps_shells,
             tray_present=bool(getattr(app, "tray_host_present", False)),
             first_notice=first_notice,
             lent=self.store.lent_sessions(),
@@ -2753,6 +2771,7 @@ class MainWindow(Adw.ApplicationWindow):
         if tab.attach_refused:
             tab.detach_pty()
             return None
+        tab.find_live_shells()  # by its pty: such a session has no saved layout
         page = self._add_tab(
             tab,
             _("New chat") if chats.is_chat_cwd(cwd) else GLib.path_get_basename(cwd),
@@ -2933,6 +2952,9 @@ class MainWindow(Adw.ApplicationWindow):
         if not fork:
             self._pages[bound_id] = page
             self._sync_status(bound_id)
+            # The panel shells it has from before run on: found first, so that
+            # the rebuilt dock shows those and spawns the others.
+            tab.find_live_shells()
             saved_panel = self.state.get_panel_layout(bound_id)
             if saved_panel:  # rebuild the dock the way this session left it
                 tab.restore_panel_layout(saved_panel)
@@ -5069,8 +5091,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         def do_detach() -> None:
             # Detach instead (§3.21): the tab closes, the agent runs on in
-            # the Collins service. The editors were settled before this
-            # dialog; the panel shells end with the tab, as on a close.
+            # the Collins service, and its panel shells beside it where the
+            # service keeps them. The editors were settled before this dialog.
             self._close_asking.discard(page)
             if not self._page_alive(page):
                 return
@@ -5106,7 +5128,7 @@ class MainWindow(Adw.ApplicationWindow):
         if can_detach:
             body += " " + _("Detaching instead keeps the agent running in the "
                             "Collins service — open the session later to re-attach.")
-            if panel_busy:
+            if panel_busy and not tab.keeps_shells():
                 body += " " + _("The command ends either way.")
         # A panel-only-busy tab has no agent session to exit — say "Close Tab".
         confirm_label = _("Exit Session") if agent_busy else _("Close Tab")
@@ -6786,9 +6808,10 @@ class MainWindow(Adw.ApplicationWindow):
         """Close *page* and leave its session running in the Collins service
         (§3.21, D12): no question about the session — nothing of it ends —
         and its row stays, a running row. Unsaved editor buffers still get
-        their Save Changes? first; the panel shells end with the tab, their
-        history written as on a close. False when there is nothing running
-        to leave (a new-chat screen, a session that has ended)."""
+        their Save Changes? first; the panel shells run on with the session
+        (`TerminalTab.detach_panel_ptys`), their history written as on a
+        close. False when there is nothing running to leave (a new-chat
+        screen, a session that has ended)."""
         tab = page.get_child()
         if not isinstance(tab, TerminalTab) or tab.is_new_chat or tab.pty_id is None:
             return False
@@ -6827,7 +6850,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _make_room(self) -> bool:
         """A window shows one session: every tab but the selected one
         detaches, or closes when it has nothing running, with no question
-        (`quitrules.switch_fate`). A tab holding what a detach would end
+        (`quitrules.switch_fate`). A tab holding what the switch would end
         stays open, said once in a toast until it is selected again."""
         self._make_room_source = 0
         selected = self.tab_view.get_selected_page()
@@ -6856,6 +6879,7 @@ class MainWindow(Adw.ApplicationWindow):
                 panel_busy=panel_busy,
                 unsent=unsent,
                 untouched=terminal and tab.untouched(),
+                keeps_shells=terminal and tab.keeps_shells(),
             )
             if fate == quitrules.KEEP:
                 if editor_dirty:
@@ -7063,10 +7087,14 @@ class MainWindow(Adw.ApplicationWindow):
             self._save_panel_layout(tab)
             self._save_editor_state(tab)
             self._save_composer_draft(tab)
-            # The panel shells' ptys end with the tab, after the
-            # service has written their history from their models; the
-            # editor's file watches with them.
-            tab.release_panel_ptys()
+            # The panel shells run on with a session that was detached, and
+            # end with any other tab (its session was stopped, has exited, or
+            # never was one), after the service has written their history from
+            # their models. The editor's file watches end either way.
+            if detaching:
+                tab.detach_panel_ptys()
+            else:
+                tab.release_panel_ptys()
             tab.release_editor()
         session_id = self._session_id_of(page)
         if session_id:

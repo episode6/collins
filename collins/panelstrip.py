@@ -311,16 +311,26 @@ class PanelStrip(Gtk.Box):
         select: bool = True,
         sandboxed: bool = False,
         focus: bool = True,
+        hist: int | None = None,
+        attach: int | None = None,
     ):
         """Append a shell page (its shell spawns right away) and optionally
         select it. `restore_text` seeds the scrollback (session restore).
         *sandboxed* asks the factory for the shell that runs inside the
         session's sandbox instead of the user's own. *focus* False is
         `add_page`'s: the first page of an empty strip is selected whatever
-        *select* says, and that selection is quiet too."""
+        *select* says, and that selection is quiet too. *hist* is the
+        history ordinal the page was saved with, in place of the factory's.
+        *attach* is the pty of a shell that runs already, shown and not
+        spawned (see `PanelTerminal.open_shell`)."""
         shell = self._shell_factory(sandboxed=sandboxed)
+        if hist is not None:
+            shell.hist = hist
         self.add_page(shell, select=False, focus=focus)
-        shell.open_shell(self._cwd(), restore_text)
+        if attach is None:
+            shell.open_shell(self._cwd(), restore_text)
+        else:
+            shell.open_shell(self._cwd(), restore_text, attach=attach)
         if select:
             self.select_widget(shell, focus=focus)
         return shell
