@@ -6443,6 +6443,10 @@ class TerminalTab(Gtk.Box):
         for entry in self._take_found_shells():
             if link is not None and apilink.has(protocol.CAP_SHELLS):
                 try:
+                    # Under no key first, as `PanelTerminal.release_pty`: the
+                    # save has pruned the files of every shell no page shows,
+                    # and this one's exit would write its own again.
+                    link.call({"t": "panel.key", "pty": entry["pty"], "history": None})
                     link.call({"t": "close", "pty": entry["pty"], "mode": "kill"})
                 except (RequestRefused, ValueError):
                     pass

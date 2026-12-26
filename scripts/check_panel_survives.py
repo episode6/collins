@@ -19,6 +19,8 @@ and real shells in their terminal panels:
 - an agent that dies with no tab leaves its shells, which a resume finds;
 - the shells of a session that has exited with its tab on screen end with that
   tab, and a command running in one keeps the tab, with its toast;
+- a tab closed for good before a shell it found has its page ends that shell,
+  which leaves no history file;
 - a session that is stopped from its row, or archived, takes its shells along;
 - a fork with an id of its own keeps the shells opened on it;
 - the panel asked for before the shells found have their pages opens those;
@@ -483,15 +485,42 @@ def steps():
           sorted(shown(win)) == [A, B] and TOASTS == [said] and runs(ptys[0]), (shown(win), TOASTS))
     win.open_session(store.get_session(A))
     yield 300
-    tab.panel_shells()[0]._write(b"\x03")
-    yield from until(lambda: not tab.panel_has_running_command())
+    # Again until it takes: bash goes on with the loop when the Ctrl+C falls
+    # just as a `sleep` of it ends by itself.
+    for _ in range(10):
+        tab.panel_shells()[0]._write(b"\x03")
+        if (yield from until(lambda: not tab.panel_has_running_command(), 1)):
+            break
     if tab.cli_exited():  # selecting it does not resume it
         yield from go(B)
         yield from until(lambda: not alive(ptys[0]))
         check("...and once that is over goes with its shell", shown(win) == [B] and not alive(ptys[0]),
-              (shown(win), alive(ptys[0])))
+              (shown(win), alive(ptys[0]), runs(ptys[0])))
     else:
         check("selecting an exited tab does not resume it", False)
+
+    # -- closed for good before a shell found has its page --
+    tab = yield from go(A)
+    if not tab.panel_shells():
+        yield from new_shell(tab)
+    kept = tab.panel_shells()[0]
+    yield from go(B)
+    left = theirs.request({"t": "spawn", "kind": "shell", "cwd": REPO, "history": A, **size})
+    theirs.send_input(left["pty"], b"echo FOR''GOTTEN\r")
+    yield from until(lambda: "FORGOTTEN" in call({"t": "pty.capture", "pty": left["pty"]})["text"])
+    win.open_session(store.get_session(A))
+    tab = tab_of(win, A)
+    found, pages = [row["pty"] for row in tab._live_shells], [s.hist for s in tab.panel_shells()]
+    page = win._page_for(A)
+    win._confirmed_closes.add(page)
+    win.tab_view.close_page(page)
+    # Of the pty itself: `panel.list` leaves out a shell that is closing.
+    yield from until(lambda: tab_of(win, A) is None and not alive(left["pty"]))
+    yield 500
+    check("a tab closed for good at once ends a shell it had found and not shown",
+          found == [left["pty"]] and pages == [kept.hist] and not alive(left["pty"]), (found, pages, kept.hist, left, alive(left["pty"])))
+    check("...which leaves no history file, as no saved page names one", history(A, left["ordinal"]) == "",
+          history(A, left["ordinal"])[-60:])
 
     # -- stopped, archived --
     tab = yield from go(A)
