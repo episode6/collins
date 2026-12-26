@@ -5,6 +5,7 @@ footer's Client access chip says of a session's commands."""
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -491,3 +492,34 @@ def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
         ("reachchip", "take_ahead", "_ahead"),
         ("reachchip", "take_ahead", "_ahead_net"),
     ]
+
+
+ALL_CAPS = {"shells", "reach", "reach-shell"}
+
+
+@pytest.mark.parametrize(
+    "local, caps, event, net, offered",
+    [
+        (False, ALL_CAPS, {"ready": True}, True, True),
+        (True, ALL_CAPS, {"ready": True}, True, False),  # nothing to lend a machine by itself
+        (False, ALL_CAPS - {"reach-shell"}, {"ready": True}, True, False),  # it would start a plain shell
+        (False, ALL_CAPS - {"reach"}, {"ready": True}, True, False),
+        (False, ALL_CAPS - {"shells"}, {"ready": True}, True, False),
+        (False, ALL_CAPS, {"ready": False, "reason": "starting"}, True, False),
+        (False, ALL_CAPS, {}, True, False),
+        (False, ALL_CAPS, {"ready": 1}, True, False),
+        (False, ALL_CAPS, None, True, False),  # nothing heard of the session yet
+        (False, ALL_CAPS, {"ready": True, "net": True}, False, False),  # another client's network
+    ],
+)
+def test_when_a_network_terminal_can_be_opened(local, caps, event, net, offered) -> None:
+    assert reachstatus.shell_offer(local, caps, event, net) is offered
+
+
+def test_the_refusals_of_a_network_terminal_are_the_service_s() -> None:
+    """Kept here for the catalogue alone: the page shows what the service says."""
+    from collins.service import reach
+
+    said = {getattr(reach, name) for name in dir(reach) if re.fullmatch(r"REACH_SHELL_\w+_MSGID", name)}
+    assert len(said) == 4
+    assert set(reachstatus.SHELL_REFUSALS) == said

@@ -390,7 +390,11 @@ launched able to route, with real namespaces and a stub client that answers
 change; the stub `reach_probe` hands a service either verdict), and
 `check_reach_shell.py` a panel shell opened in such a session's namespace, on the
 same terms (the stub `reach_join_plain` stands in for the join where there is no
-namespace);
+namespace, or for the launcher with a command of the check's own);
+`check_reach_shell_panel.py` is the window's page of such a shell on that stub,
+in CI too: the session is made one that routes with `debug_reach_forwarder` and
+`debug_reach_holder` (a `sleep` of the check's, killed to end the network, which
+the service sees on a 2 s timer), and the window's Network box has to be ticked;
 the window's end,
 `reachclient`, is tested on a fake link with real processes and, `Live` in
 `tests/test_reach_client.py`, against a real service through them. A

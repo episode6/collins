@@ -205,6 +205,14 @@ downloads of each version, see the
   [Client access](/guide/features#client-access) says what it carries and what
   else it lends.
 
+- **A terminal on your computer's network.** *Open Network Terminal* in the
+  *Client access* popover, or *New network terminal* in a panel tab's menu, opens
+  a shell in the session's own network, so `curl`, `ssh` or `adb` typed there
+  reach the devices your computer does. It lasts as long as the agent's current
+  run: after a restart its tab says so and offers a new one. It never runs as an
+  ordinary shell instead. See [A terminal on your
+  network](/guide/features#a-terminal-on-your-network).
+
 - **Sessions that can use a client's network.** With *Start new sessions ready
   for client network* on, a session is launched in a network namespace of its
   own, where connections to the subnets a client lends go to that client and

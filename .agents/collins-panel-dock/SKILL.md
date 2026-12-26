@@ -43,10 +43,10 @@ levels); it keeps its own end slot on the tab.
   `page-attached` and unwires on `page-detached`, so they follow a page moved
   with `Adw.TabView.transfer_page`. Strip signals: `empty`, `bell`,
   `page-touched(widget, arrived)`. Shells come from an injected
-  `shell_factory(sandboxed=False)` (avoids a terminal.py import cycle),
-  always called with the keyword — a factory that can't build the
-  sandboxed kind must raise rather than hand back a plain shell under
-  that title (the four check scripts' fakes take and ignore it).
+  `shell_factory(sandboxed=False, reach=False)` (avoids a terminal.py import
+  cycle), always called with the keywords — a factory that can't build the
+  kind asked for must raise rather than hand back a plain shell under
+  that title (the check scripts' fakes take and ignore them).
 - `panedsizer.PanedSizer` + `panelsizing` (pure arithmetic): remembers an
   end-child size per key, re-applies it across settle passes
   (50/150/300 ms) while a gate stays up, cedes to a live user drag
@@ -250,6 +250,27 @@ the dock-wide numbering, and Ctrl+J never binds to one
 (`_on_page_touched`). `open_shell_page(sandboxed=True)` sits one beside
 the last shell page; the strip's tab menu offers *New sandboxed shell*
 while `set_sandboxed_shell_offer` says there is a plan.
+
+**The Network terminal is a shell too**, one in its session's client network
+(`collins-client-reach`): `PanelTerminal(network=True)`, `page_state` adds
+`"reach": True`, `_restore_node` and `open_running_shell` pass `reach=`, the
+strip's menu offers *New network terminal* while `set_network_shell_offer` says
+so, and Ctrl+J never binds to one. What differs from the sandboxed one:
+
+- **Its kind is the service's word** (`_take_reach`, after every attach), so it
+  can change under a page: `title-changed` has the strip draw the tab again,
+  and `_on_page_attached` draws it as well, since it can move while the page is
+  in no strip.
+- **A page can have no shell and wait** (`_waiting`, `unstarted`): the banner
+  says so, `history_source` is the text it was restored with, and `retry_reach`
+  starts one when the tab hears of a network (`_sync_network_shells`) or the page
+  is mapped. Only a page on screen tries; never call it for a hidden one. The
+  terminal tools pass over it (`mcptools.tool_shells`).
+- **A restore can leave one out**: `panellayout.prune(…, keep=)` drops a saved
+  page whose shell is gone (`_not_a_gone_network_page`), from the record itself in
+  a local window, from the view alone where the service lists no `reach-shell`.
+- `tabguard` bounces every page out of another tab's dock; of this one the person
+  is told (`stays_with_its_session`).
 
 ## Panel shells on the pty server
 

@@ -2,7 +2,7 @@
 
 """Unit tests for the tab-DnD constraint policy (tabguard)."""
 
-from collins.tabguard import TabGuard
+from collins.tabguard import TabGuard, stays_with_its_session
 
 
 class View:
@@ -122,3 +122,22 @@ def test_group_comparison_is_equality_not_identity():
     page = object()
     guard.on_detached(a, page)
     assert guard.should_bounce(b, page) is None
+
+
+def test_a_panel_page_never_lands_in_another_session_s_dock():
+    """Whatever its kind; of a Network terminal the person is told why."""
+
+    class Page:
+        def __init__(self, network: bool | None) -> None:
+            if network is not None:
+                self.network = network
+
+    guard = TabGuard()
+    here, elsewhere = View("strip"), View("another tab's strip")
+    guard.register(here, "dock-1")
+    guard.register(elsewhere, "dock-2")
+    for network, told in ((True, True), (False, False), (None, False)):
+        page = object()
+        guard.on_detached(here, page)
+        assert guard.should_bounce(elsewhere, page) == ("dock-1", here)
+        assert stays_with_its_session(Page(network)) is told
