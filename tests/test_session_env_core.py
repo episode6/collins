@@ -64,6 +64,9 @@ def fake_cli(monkeypatch, tmp_path):
 class Served:
     def __init__(self, tmp_path, state):
         self.settings = state.settings  # as a service reads them
+        # The store scans `projects_dir`: no title is asked for, whose thread
+        # would go on after the test.
+        self.settings["title_model"] = "none"
         self.tmp_path = tmp_path
         self.core = ServiceCore(state=state, state_dir=tmp_path / "pty")
         self.core.start_store(SessionStore(state))

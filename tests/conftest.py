@@ -2,6 +2,7 @@
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
 # fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
+import errno
 import json
 import os
 import shutil
@@ -231,6 +232,49 @@ def _run_no_real_cli_command(monkeypatch, tmp_path_factory):
         return run(argv, timeout)
 
     monkeypatch.setattr(providers_mod, "run_cli", guarded)
+
+
+# Where this run's staged CLIs are, once pytest has said (`_staged_clis_are_here`).
+_STAGED: list[str] = []
+
+
+def _start_no_real_cli(event, args):
+    """No `claude` but one staged under pytest's temporary directory is started
+    by this process or by a child it forks. A `SessionStore` over sessions with
+    no name asks for their titles, on a thread, with the CLI it finds: on a dev
+    box that was the real one, on the user's login. CI has none, and a start
+    refused here fails as it does there: no such file.
+
+    An audit hook and no fixture, since the thread can outlive its test: one
+    holds from here to the end of the process, between two tests and after the
+    last, over `Popen`, `posix_spawn` and every `exec`, a forked pty child's
+    included. What a *shell* starts is not this process's: a test that types a
+    command into one has a staged CLI first on its PATH, and a service of its own
+    a scratch HOME, whose profile cannot put another before it (`LiveService`)."""
+    if event == "subprocess.Popen":
+        program, env = args[0], args[3]
+    elif event in ("os.exec", "os.posix_spawn"):
+        program, env = args[0], args[2]
+    else:
+        return
+    if not isinstance(program, str | bytes | os.PathLike):
+        return
+    program = os.fsdecode(program)
+    if os.sep not in program:
+        program = shutil.which(program, path=(env or os.environ).get("PATH")) or program
+    real = os.path.realpath(program)
+    if os.path.basename(program) != "claude" and "/claude/versions/" not in real:
+        return
+    if not any(real.startswith(directory) for directory in _STAGED):
+        raise FileNotFoundError(errno.ENOENT, "the unit suite starts no real CLI", program)
+
+
+sys.addaudithook(_start_no_real_cli)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _staged_clis_are_here(tmp_path_factory):
+    _STAGED.append(os.path.realpath(tmp_path_factory.getbasetemp()) + os.sep)
 
 
 @pytest.fixture(autouse=True)
