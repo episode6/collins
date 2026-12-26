@@ -484,18 +484,21 @@ def not_stopped(win):
     pty = apilink.call(spawn).get("pty")
     check("...until a check of it finds the agent over", pty is not None)
     win._stop_pty(pty)
-    yield from until(lambda: not win.store.pty_running(pty))
+    # The service is asked: the window may not have heard of the pty yet, and its
+    # shell, at work in the agent's worktree until it is gone, takes its time.
+    gone = yield from until(lambda: not e2e_service.core_call("shares_directory", FAILS, path))
+    check("...and that one is gone again", gone)
 
     # A `claude -w` typed a moment ago may be handed the worktree the agent leaves.
     yield from agents(win, (FAILS, "fails4", path))
     entering = win.start_background_session(ALPHA, worktree=True, is_git=True)
     yield from until(entering.takes_prompt)
     win.archive_session(FAILS)
-    yield from question(win)
+    asked = yield from question(win)
     yield from answer(win, "confirm")
     said = yield from question(win)
     check("an agent is not stopped while a session here is on its way into a worktree",
-          said == (STANDS, ENTERING, ["Close"]), said)
+          asked and asked[0] == STOP and said == (STANDS, ENTERING, ["Close"]), (asked, said))
     yield from answer(win, "ok")
     check("...nor archived", here(win, FAILS) and stops() == [])
     with open(ENTERS, "w", encoding="utf-8") as fh:

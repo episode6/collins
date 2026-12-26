@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import uuid
 from pathlib import Path
@@ -93,11 +94,16 @@ _BLOCK_DEFAULTS: dict[str, object] = {
 
 def write_json_atomic(path: Path, payload: object) -> None:
     """Write *payload* as JSON to *path* through a sibling temp file and a
-    rename, so a crash mid-write leaves the old file whole. The parent
-    directory is created."""
+    rename, so a crash mid-write leaves the old file whole. The file is this
+    user's alone (a session's variables may hold a secret), also over one
+    that was not. The parent directory is created."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    text = json.dumps(payload, indent=2, ensure_ascii=False)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        os.fchmod(fd, 0o600)  # one a crash left behind keeps the mode it had
+        fh.write(text)
     tmp.replace(path)
 
 

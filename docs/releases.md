@@ -222,6 +222,15 @@ downloads of each version, see the
   network for new sessions* is unavailable, with the reason under it, on a
   service that cannot launch such a session.
 
+- **Variables for your sessions.** *Session environment* in Preferences sets
+  environment variables for every session and its terminals, *Client network
+  environment* for the sessions able to use a client's network, and
+  *Environment…* in a session's right-click menu for that one. `{port}` in a
+  value is a free port of the session's own, so each session can have, say, its
+  own adb server: see [Session environment](/guide/features#session-environment).
+  In the service API it is the `env` family. The app's two state files are now
+  readable by you alone.
+
 - **A session can ask what your machine lends it.** A new session tool,
   `client_access`, tells the agent whether commands may run on your machine and
   which of its networks are lent to it; `collins-client COMMAND`, on the `PATH` of

@@ -38,6 +38,7 @@ from . import (
     contextmenu,
     desktopentry,
     dialogs,
+    envdialog,
     footerapps,
     gitloads,
     gitops,
@@ -506,12 +507,9 @@ class MainWindow(Adw.ApplicationWindow):
         # shell tab could be dropped onto the session tab bar (tabguard).
         paneldnd.guard_view(self.tab_view, "session")
 
-        tab_menu = Gio.Menu()
-        tab_menu.append(_("Rename…"), "win.rename-tab")
-        tab_menu.append(_("Set emoji…"), "win.set-tab-emoji")
-        tab_menu.append(_("Copy session ID"), "win.copy-tab-session-id")
-        tab_menu.append(_("Close"), "win.close-menu-tab")
-        self.tab_view.set_menu_model(tab_menu)
+        self._tab_menu = Gio.Menu()
+        self._sync_tab_menu()
+        self.tab_view.set_menu_model(self._tab_menu)
 
         self.tab_bar = Adw.TabBar(view=self.tab_view)
         self.tab_bar.set_autohide(False)
@@ -1158,6 +1156,22 @@ class MainWindow(Adw.ApplicationWindow):
                 menu.append(text, f"win.new-chat-provider::{provider.id}:{variant.key}")
         menu.append(_("New window"), "app.new-window")
 
+    def _sync_tab_menu(self) -> None:
+        """Fill the tabs' context menu, for the tab it opens on and the
+        service as the last hello lists it: at build, as it opens
+        (`_on_tab_setup_menu`) and on every hello (`apply_families`)."""
+        menu = self._tab_menu
+        menu.remove_all()
+        menu.append(_("Rename…"), "win.rename-tab")
+        menu.append(_("Set emoji…"), "win.set-tab-emoji")
+        # A session with no id yet, or a fork under its origin's, has no
+        # variables of its own to show.
+        page = self._menu_page
+        if apilink.has(protocol.CAP_ENV) and page is not None and self._session_id_of(page):
+            menu.append(_("Environment…"), "win.tab-environment")
+        menu.append(_("Copy session ID"), "win.copy-tab-session-id")
+        menu.append(_("Close"), "win.close-menu-tab")
+
     def apply_families(self) -> None:
         """A hello listed the service's families (the app's `_on_connected`):
         what this window built from the last one's follows, which is every
@@ -1167,6 +1181,7 @@ class MainWindow(Adw.ApplicationWindow):
         request's refusal says."""
         self.sync_legacy_banner()
         self._sync_new_menu()
+        self._sync_tab_menu()
         self.sidebar.apply_families()
         if self._preferences is not None:
             self._preferences.apply_families()
@@ -1737,6 +1752,7 @@ class MainWindow(Adw.ApplicationWindow):
             "add-project": lambda *_: self._choose_add_project_folder(),
             "clone-project": lambda *_: self._show_clone_dialog(),
             "copy-tab-session-id": lambda *_: self._copy_tab_session_id(),
+            "tab-environment": lambda *_: self._show_tab_environment(),
             "close-menu-tab": lambda *_: self._close_menu_tab(),
             "toggle-panel": lambda *_: self._toggle_panel(),
             # Ctrl+; — the tab row's rotate button, from the keyboard.
@@ -1825,6 +1841,7 @@ class MainWindow(Adw.ApplicationWindow):
             "reveal-transcript": self._on_reveal_transcript,
             "export-session": self._on_export_session,
             "session-details": self._on_session_details,
+            "session-environment": lambda _a, p: self._show_environment(p.get_string()),
             "stop-session": lambda _a, p: self._stop_session(p.get_string()),
             "stop-client-access": lambda _a, p: self._stop_client_access(p.get_string()),
             "archive-session": self._on_archive_session,
@@ -6682,6 +6699,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_tab_setup_menu(self, _view: Adw.TabView, page: Adw.TabPage | None) -> None:
         if page is not None:
             self._menu_page = page
+            self._sync_tab_menu()
 
     def _rename_tab(self) -> None:
         page = self._menu_page or self.tab_view.get_selected_page()
@@ -6743,6 +6761,19 @@ class MainWindow(Adw.ApplicationWindow):
             base = self._base_titles.get(page, page.get_title())
             self._base_titles[page] = base
             page.set_title(base if page.get_title() != base else f"{smile} {base}")
+
+    def _show_tab_environment(self) -> None:
+        page = self._menu_page or self.tab_view.get_selected_page()
+        session_id = self._session_id_of(page) if page is not None else None
+        if session_id:
+            self._show_environment(session_id)
+
+    def _show_environment(self, session_id: str) -> None:
+        """The dialog over *session_id*'s own variables (envdialog)."""
+        session = self.store.get_session(session_id)
+        if session is None or not apilink.has(protocol.CAP_ENV):
+            return
+        envdialog.EnvironmentDialog(session_id, self.store.display_name(session)).present(self)
 
     def _copy_tab_session_id(self) -> None:
         page = self._menu_page or self.tab_view.get_selected_page()

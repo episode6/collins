@@ -174,6 +174,7 @@ from .. import (
     providers,
     sandboxgrants,
     sandboxplan,
+    sessionenv,
     sessions,
     sshagent,
     trust,
@@ -214,6 +215,7 @@ from .session import CUT_TOO_LARGE_MSGID, PROMPT_BLOCK_MSGID
 # The refusal a client translates (§3.14) when it names a transcript the
 # service may not tail: `spawn`'s `jsonl_path`, `transcript.set`, `relocate`.
 NOT_A_TRANSCRIPT_MSGID = N_("Not a transcript Collins reads")
+NO_SUCH_SESSION_MSGID = N_("No such session")
 
 log = logging.getLogger(__name__)
 
@@ -745,7 +747,9 @@ class ServiceCore:
         tailed, and registered as a running session when its CLI owns the
         terminal."""
         provider = providers.get_provider("claude")
-        options = providers.options_from_record(pty.options)
+        row = dict(pty.options or {})
+        env_port = row.pop("env_port", 0)
+        options = providers.options_from_record(row or None)
         transcript = self._transcript_for(provider, pty.session, pty.cwd)
         record = hosting.SessionRecord(
             self,
@@ -757,6 +761,8 @@ class ServiceCore:
             progress=True,
             progress_env=self._get_setting("progress_termprop") in (None, True),
         )
+        if sessionenv.valid_port(env_port):
+            record.session.env_port = env_port
         record.grid = (pty.cols, pty.rows)
         record.pty_id = pty.id
         pty.handle = record.handle
@@ -1025,7 +1031,10 @@ class ServiceCore:
         # D39: the client sends the cwd it has and never looks; a cwd that
         # is no directory here starts the shell in this machine's home.
         cwd = spawn_cwd(cwd)
-        env = self._spawn_env(sandboxed=bool(message.get("sandbox")))
+        owner = self._owner_of(message.get("handle"))
+        env = self._spawn_env(
+            sandboxed=bool(message.get("sandbox")), extra=self._session_env(self.sessions.get(owner))
+        )
         cols = message.get("cols") or ptyserver.termscreen.DEFAULT_COLS
         rows = message.get("rows") or ptyserver.termscreen.DEFAULT_ROWS
         argv = [shell]
@@ -1058,7 +1067,7 @@ class ServiceCore:
                 progress=False,
                 history=message.get("history"),
                 ordinal=int(message.get("ordinal") or 0),
-                owner=self._owner_of(message.get("handle")),
+                owner=owner,
             )
         except ptyserver.SpawnError as exc:
             return _spawn_refusal(message, exc)
@@ -1356,15 +1365,47 @@ class ServiceCore:
                 log.info("session %s: launched without a client's network: %s", record.handle, status)
                 return None
             path = os.path.join(sandboxplan.reach_config_dir(self.app_id), f"{uuid.uuid4()}.json")
-            if record.pty_id is not None and not self._write_reach_config(path, record.pty_id):
+            if record.pty_id is not None and not self._write_reach_config(path, record):
                 return None
             return path
         except Exception:
             log.exception("session %s: no launch with a client's network", record.handle)
             return None
 
-    def _write_reach_config(self, path: str, pty_id: int) -> bool:
-        return reach.write_config(path, self._reach_probed(), self.reach_socket or "", pty_id)
+    def _write_reach_config(self, path: str, record: hosting.SessionRecord) -> bool:
+        return reach.write_config(
+            path,
+            self._reach_probed(),
+            self.reach_socket or "",
+            record.pty_id,
+            self._reach_launch_env(record),
+        )
+
+    def _reach_launch_env(self, record: hosting.SessionRecord) -> dict[str, str]:
+        """The variables *record*'s launch carries for a session that comes
+        up able to route: of each name `reach_session_env` sets, what a new
+        terminal of that session would start with, so a line of the session's
+        own wins and a `PATH` keeps the helper in front. Not in the pty's
+        environment: its shell is outside the namespace, and stays when the
+        session is restarted in it. Read at each launch. {} on any failure,
+        which is said without what was in the lists."""
+        try:
+            names = [name for name, _value in sessionenv.parse_lines(self._get_setting("reach_session_env"))]
+            if not names:
+                return {}
+            session = record.session
+            extra = self._session_env(record, ready=True)
+            env = self._spawn_env(sandboxed=session.sandboxed or bool(session.sandbox_box), extra=extra)
+            return {
+                name: env[name] for name in names if name in extra and name not in ptyserver.SPAWN_ENV_SET
+            }
+        except Exception as exc:  # nothing of this can stop a launch
+            log.warning(
+                "session %s: launched without the client network's variables (%s)",
+                record.handle,
+                type(exc).__name__,
+            )
+            return {}
 
     def reach_launch_settled(self, record: hosting.SessionRecord) -> None:
         """A launch asked to be able to route, or one after it, is about to
@@ -1383,7 +1424,7 @@ class ServiceCore:
         else:
             reason = reach.REASON_STARTING if self._reach_owed(record) else reach.REASON_OFF
         self._reach_tell("set_reason", pty.id, reason)
-        pty.options = providers.options_record(record.session.options)
+        pty.options = self._row_options(record.session)
         self.ptys._record_row(pty)
 
     @staticmethod
@@ -1431,7 +1472,7 @@ class ServiceCore:
             state.set_sandboxed(session_id, True, box=box)
         return providers.replace_options(options, sandbox_box=box)
 
-    def _spawn_env(self, sandboxed: bool = False) -> dict[str, str]:
+    def _spawn_env(self, sandboxed: bool = False, extra: dict[str, str] | None = None) -> dict[str, str]:
         """The environment a shell spawns with: the service's own, less the
         e2e probe's flag (D27: a child never sees it, so a check's agent
         shell cannot tell it runs under a probing service), with the
@@ -1444,19 +1485,105 @@ class ServiceCore:
         Every pty, a sandboxed one's included, finds `collins-client`
         (`mcptools.reach_environment`): whose session a program is, and
         whether it may run anything, is asked of the program when it calls
-        (`_reach_caller`, `ReachRelay.open_exec`), not guessed here."""
+        (`_reach_caller`, `ReachRelay.open_exec`), not guessed here.
+
+        *extra* is a session's own variables (`_session_env`), over all of
+        that but two directories: whatever `PATH` they say, `collins-client`
+        and the browser redirect's `xdg-open` stay in front of it. A box has
+        them by inheriting this environment, less what its plan strips and
+        under what its plan sets."""
+        extra = dict(extra or {})
         env = dict(self._environment())
         for name in SPAWN_ENV_STRIPPED:
             env.pop(name, None)
         if self._agent_socket is not None and not sandboxed:
             sshagent.apply(env, self._agent_socket())
+        if "PATH" in extra:
+            env["PATH"] = extra.pop("PATH")
         bin_dir = self.browser_bin
         if bin_dir and not sandboxed and self._get_setting("redirect_browser_opens") in (None, True):
             # A box has neither the scripts' directory nor, by default, the
             # tool (collins-sandboxed-sessions): its shells open browsers as
             # they always did.
             env = mcptools.browser_environment(env, bin_dir)
+        env.update(extra)
         return mcptools.reach_environment(env, self.reach_bin, self.reach_socket)
+
+    def _session_env(self, record: hosting.SessionRecord | None, ready: bool | None = None) -> dict[str, str]:
+        """The variables a session starts with, for its agent's pty and for
+        each of its terminals (`sessionenv.build`): the `session_env` setting,
+        with *ready* the `reach_session_env` one (None: as the session stands,
+        `_env_ready`), and its own. {} for a shell of no session. Read as a
+        pty is spawned and never again: a program keeps what it started with.
+        The agent's pty never has the second list, whose agent gets it from
+        its launcher (`_reach_launch_env`).
+
+        `{port}` is picked the first time a variable asks for it and kept
+        with the agent's pty (`_row_options`), so the session's terminals,
+        and a service that adopts them, say the same one.
+
+        Nothing of this can stop a pty: on any failure it starts with none of
+        them, never with some, which is said without what was in the lists."""
+        if record is None:
+            return {}
+        try:
+            return self._build_session_env(record, ready)
+        except Exception as exc:  # its text could hold a value
+            log.warning(
+                "session %s: started without its variables (%s)", record.handle, type(exc).__name__
+            )
+            return {}
+
+    def _build_session_env(self, record: hosting.SessionRecord, ready: bool | None) -> dict[str, str]:
+        session, own = record.session, []
+        session_id = self._env_session_id(record)
+        if session_id and self.state is not None:
+            own = self.state.session_env(session_id)
+        lists = (self._get_setting("session_env"), self._get_setting("reach_session_env"), own)
+        if ready is None:
+            ready = self._env_ready(record)
+        if not session.env_port and sessionenv.needs_port(*lists, ready=ready):
+            session.env_port = sessionenv.pick_port(
+                {other.session.env_port for other in self._records() if other is not record}
+            )
+            if not session.env_port:
+                log.warning("session %s: no free port for its variables; they are left out", record.handle)
+            elif (pty := record.pty()) is not None:  # else the spawn's own, which writes the row
+                pty.options = self._row_options(session)
+                self.ptys._record_row(pty)
+        return sessionenv.build(*lists, ready=ready, port=session.env_port, session=session_id)
+
+    @staticmethod
+    def _env_session_id(record: hosting.SessionRecord) -> str:
+        """The id of the conversation *record* runs, "" while nobody knows
+        it: the one it was launched with counts from the start."""
+        session = record.session
+        if session.fork:
+            return record.forked or ""  # it wears its origin's until then
+        return session.session_id or session.minted_id or ""
+
+    def _env_ready(self, record: hosting.SessionRecord) -> bool:
+        """Whether a terminal opened now is one of a session able to route:
+        *record*'s line has the launcher in it, and the service has not said
+        that its launch failed. A first spawn that waits for its worktree has
+        no line yet: it is what was asked and this machine can do."""
+        session = record.session
+        if session.launch_settled:
+            return self._reach_owed(record) and self.reach.reason(record.pty_id) != reach.REASON_FAILED
+        try:
+            return session.reach_asked and self.reach_status() == "available"
+        except Exception:  # nothing of client reach can stop a launch
+            log.exception("session %s: whether it is to be able to route could not be read", record.handle)
+            return False
+
+    @staticmethod
+    def _row_options(session) -> dict | None:
+        """The options an agent pty's row carries, for the service that
+        adopts it: the launch's, and the session's `{port}` once it has one."""
+        options = providers.options_record(session.options)
+        if session.env_port:
+            options = {**(options or {}), "env_port": session.env_port}
+        return options
 
     def spawn_agent_pty(self, record: hosting.SessionRecord, cwd: str) -> None:
         """The session's `spawn_shell`: the user's shell on a new pty in
@@ -1470,13 +1597,16 @@ class ServiceCore:
                 "agent",
                 [shell],
                 cwd,
-                self._spawn_env(sandboxed=session.sandboxed or bool(session.sandbox_box)),
+                self._spawn_env(
+                    sandboxed=session.sandboxed or bool(session.sandbox_box),
+                    extra=self._session_env(record, ready=False),
+                ),
                 cols,
                 rows,
                 session=session.session_id,
                 box=session.sandbox_box or None,
                 plan=session.sandbox_plan_path,
-                options=providers.options_record(session.options),
+                options=self._row_options(session),
                 progress=session.progress_env,
                 # Minted with the command, before there was a pty.
                 minted=session.minted_id if session.session_id is None else None,
@@ -1492,7 +1622,7 @@ class ServiceCore:
         if session.options is not None and session.options.reach_config:
             # Named as the launch was settled, before there was a pty to
             # name in it; the line is typed after this.
-            if not self._write_reach_config(session.options.reach_config, pty_id):
+            if not self._write_reach_config(session.options.reach_config, record):
                 session.reach_config_failed()
         pty = self.ptys.get(pty_id)
         pty.handle = record.handle
@@ -1609,11 +1739,28 @@ class ServiceCore:
         has no id until its transcript exists."""
         log.info("session %s: launched with id %s", record.handle, session_id or "of the CLI's own")
         pty = record.pty()
+        if pty is not None:
+            self._reach_config_minted(record)
         if pty is None or pty.session:
             return
         if (session_id or "") != pty.minted:
             pty.minted = session_id or ""
             self.ptys._record_row(pty)
+
+    def _reach_config_minted(self, record: hosting.SessionRecord) -> None:
+        """A launch typed again in its shell has a new id, minted after its
+        config was written: that is written again, for the variables that say
+        the id."""
+        options = record.session.options
+        if options is None or not options.reach_config:
+            return
+        try:
+            reach.release_config(options.reach_config)
+            if not self._write_reach_config(options.reach_config, record):
+                record.session.reach_config_failed()
+                self.reach_launch_settled(record)
+        except Exception:  # nothing of client reach can stop a launch
+            log.exception("session %s: its launch's config could not be written again", record.handle)
 
     def session_resolved(self, record: hosting.SessionRecord, session_id: str) -> None:
         """The resolver bound a session: its pty's row names it, its box is
@@ -2870,6 +3017,7 @@ class ServiceCore:
         state.set_session_draft(session_id, "")
         state.set_session_attachments(session_id, [])
         state.set_reach_session(session_id, None)
+        state.set_session_env(session_id, [])
         self.store.pr_store.set_records(session_id, [])
         if session_id in state.sandboxed_sessions:
             box = state.sandboxed_sessions[session_id]
@@ -4080,6 +4228,43 @@ class ServiceCore:
         """A `0x05` frame from a client's reach channel: a stream's bytes."""
         self._reach_tell("frame", client, stream, flags, data)
 
+    # -- a session's own variables (docs/api/sessions.md, Session environment)
+
+    def _env_session(self, message: protocol.Message) -> dict | None:
+        """The refusal of a request about a session nobody here knows, one
+        that is only launched included: the id a launch is given is another
+        when its line is typed again, and no trash ever names one that got no
+        transcript, so lines kept under it would be read by nobody and removed
+        by nothing."""
+        if self.state is not None and blobs_mod.known_session(self, message.get("session")):
+            return None
+        return protocol.refuse(message.id, protocol.ERROR_GONE, NO_SUCH_SESSION_MSGID)
+
+    def _req_env_get(self, message: protocol.Message, client: Client) -> dict:
+        if refusal := self._env_session(message):
+            return refusal
+        session_id = message.get("session")
+        port = next(
+            (
+                record.session.env_port
+                for record in self._records()
+                if record.session.env_port and self._env_session_id(record) == session_id
+            ),
+            0,
+        )
+        return protocol.reply(message.id, lines=self.state.session_env(session_id), port=port)
+
+    def _req_env_set(self, message: protocol.Message, client: Client) -> dict:
+        """Keep a session's own variables, bounded and held to the grammar
+        here whatever the client made of them. What was dropped goes back to
+        the client that sent it and nowhere else: it may be a secret."""
+        if refusal := self._env_session(message):
+            return refusal
+        lines, dropped = self.state.set_session_env(message.get("session"), message.get("lines"))
+        return protocol.reply(
+            message.id, lines=lines, dropped=[line[: protocol.ENV_DROPPED_MAX] for line in dropped]
+        )
+
     def _req_reach_restart(self, message: protocol.Message, client: Client) -> dict:
         """Exit a session's CLI and resume it in the same pty, able to
         route to a client's network or no longer, as `ready` says
@@ -4278,18 +4463,19 @@ class ServiceCore:
             if not plan:
                 return None
             argv = providers.sandboxed_shell_argv(plan, shell)
+        owner = self._pty_of_session(session)
         try:
             pty_id = self._spawn_pty(
                 "shell",
                 argv,
                 cwd,
-                self._spawn_env(sandboxed=sandboxed),
+                self._spawn_env(sandboxed=sandboxed, extra=self._session_env(self.sessions.get(owner))),
                 session=session.session_id,
                 box=box,
                 plan=plan,
                 progress=False,
                 history=session.session_id,
-                owner=self._pty_of_session(session),
+                owner=owner,
             )
         except _HeldError:
             raise

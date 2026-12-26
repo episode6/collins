@@ -190,7 +190,7 @@ def test_the_settings_table_is_the_services_settings():
     assert set(p.SERVICE_SETTINGS) | tools == set(state.SERVICE_SETTINGS)
     assert not set(p.SERVICE_SETTINGS) & tools
     assert set(p.SESSION_TOOLS) == set(mcptools.tool_names())
-    json_types = {bool: "boolean", int: "integer", str: "string"}
+    json_types = {bool: "boolean", int: "integer", str: "string", list: "list"}
     for name, setting in p.SERVICE_SETTINGS.items():
         assert setting.kind == json_types[type(state.DEFAULT_SETTINGS[name])], name
 

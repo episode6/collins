@@ -55,6 +55,7 @@ def test_capabilities_and_error_codes_are_closed():
         "internal",
         "reach",
         "reach-exec",
+        "env",
         "web",
     }
     assert len(p.CAPABILITIES) <= p.CAPS_MAX
@@ -124,6 +125,7 @@ FAMILIES = {
         "reach.offer", "reach", "reach.restart", "reach.open", "reach.result", "reach.credit",
         "reach.close",
     },
+    "env": {"env.get", "env.set"},
     "web": {"web.status", "web.pair", "web.revoke", "web.renew-cert"},
 }
 
@@ -179,6 +181,7 @@ STATE_KEY_HOMES = {
     "tools": {"session_attachments", "diff_notes", "pending_diffs"},
     "internal": {"process_baselines", "resume_on_start", "ptys", "pty_next_id", "inflight_copies"},
     "reach": {"reach_sessions"},
+    "env": {"session_envs"},
 }
 STATUS_FIELD_HOMES = {
     0: {"version", "protocol", "ptys", "busy", "clients", "started", "pid", "cli", "home"},
@@ -288,6 +291,8 @@ def test_the_clients_list_and_the_servers_agree():
         "reach.result": "reach",
         "reach.credit": "reach",
         "reach.close": "reach",
+        "env.get": "env",
+        "env.set": "env",
         "web.status": "web",
         "web.pair": "web",
         "web.revoke": "web",
@@ -512,6 +517,9 @@ PHASE_ONE_TYPES = [
     # PR-3.2: the path picker's two, unconfined (the same `files` cap, D60).
     "fs.dirs",
     "fs.newdir",
+    # A session's own variables (the `env` cap).
+    "env.get",
+    "env.set",
     # Client reach (the `reach` cap): the offer, the session's event, the
     # restart, and a stream's four events on the reach channel.
     "reach.offer",
@@ -1090,6 +1098,8 @@ SAMPLES = {
     ("reach.result", p.EVENT): {"stream": 3, "ok": False, "reason": "unreachable"},
     ("reach.credit", p.EVENT): {"stream": 3, "bytes": 65536},
     ("reach.close", p.EVENT): {"stream": 3, "reason": "exit", "code": 130},
+    ("env.get", p.REQUEST): {"session": ID},
+    ("env.set", p.REQUEST): {"session": ID, "lines": ["EDITOR=vi", "# a note"]},
     ("service.status", p.REQUEST): {},
     ("cli.check", p.REQUEST): {"path": "~/.local/bin/claude"},
     ("web.status", p.REQUEST): {},
@@ -1355,6 +1365,8 @@ REPLIES = {
         "reach": "available",
     },
     "reach.restart": {},
+    "env.get": {"lines": ["EDITOR=vi"], "port": 40001},
+    "env.set": {"lines": ["EDITOR=vi"], "dropped": ["HOME=/x"]},
     "cli.check": {"found": "", "detected": "/home/u/.local/bin/claude", "status": "versioned"},
     "web.status": {
         "enabled": True,

@@ -110,7 +110,7 @@ DEVICE = frozenset(
         "uistate:UiState.save:Path.exists",
         "uistate:UiState.save:shutil.copy2",  # a `ui-state.json` that would not parse, kept as `.corrupt`
         "uistate:write_json_atomic:Path.mkdir",
-        "uistate:write_json_atomic:Path.write_text",  # the temporary beside it
+        "uistate:write_json_atomic:os.open",  # the temporary beside it, 0600
         "uistate:write_json_atomic:Path.replace",  # into place
         # -- the Markdown export's destination: the file the chooser named. The
         # transcript is the service's (`store.transcript-export`, PR-2.8) ------------

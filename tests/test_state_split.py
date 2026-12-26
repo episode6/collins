@@ -37,6 +37,8 @@ SPEC_SERVICE_SETTINGS = {
     # Client reach: the default for new sessions, and the owner's off switch
     # for commands on clients.
     "reach_new_sessions", "reach_exec",
+    # The variables sessions start with.
+    "session_env", "reach_session_env",
     # The web interface (service/web.py).
     "web_enabled", "web_bind", "web_port", "web_allowed_sources", "web_names",
 }
@@ -55,12 +57,12 @@ SERVICE_RECORDS = {
     "session_drafts", "new_chat_drafts", "process_baselines", "session_forwards",
     "pending_detaches", "ptys", "pty_next_id", "notifications", "settings",
     "diff_notes", "pending_diffs", "resume_on_start", "inflight_copies", "reach_sessions",
-    "archived_running_notified",
+    "session_envs", "archived_running_notified",
 }
 # Not in a v0.1.4 file.
 NEW_SERVICE_RECORDS = {
     "service_id", "ptys", "pty_next_id", "diff_notes", "pending_diffs", "resume_on_start",
-    "inflight_copies", "reach_sessions", "archived_running_notified",
+    "inflight_copies", "reach_sessions", "session_envs", "archived_running_notified",
 }
 
 # Device settings added since v0.1.4 (not in its file): the quit dialog's
@@ -70,9 +72,11 @@ NEW_DEVICE_SETTINGS = {"quit_detach_migrated", "quit_notice_shown", "reach_route
 
 # Service settings added since v0.1.4: the command a notification with no
 # client attached runs (PR-3.4) and how long a finish waits for it, the shells'
-# browser redirect, client reach's two, and the web interface's five.
+# browser redirect, client reach's two, the variables sessions start with, and
+# the web interface's five.
 NEW_SERVICE_SETTINGS = {
     "notify_command", "notify_finish_delay", "redirect_browser_opens", "reach_new_sessions", "reach_exec",
+    "session_env", "reach_session_env",
     "web_enabled", "web_bind", "web_port", "web_allowed_sources", "web_names",
 }
 

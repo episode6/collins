@@ -1,8 +1,9 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 
 import json
+import os
 import time
 
 import pytest
@@ -1767,3 +1768,122 @@ def test_the_reach_settings_ship_off_for_the_network_and_on_for_commands(app_sta
     assert state.get_setting("reach_exec") is True
     assert {"reach_new_sessions", "reach_exec"} <= set(app_state.SERVICE_SETTINGS)
     assert not app_state.SHARED_KEYS["reach_sessions"].writable
+
+
+# -- a session's own variables --------------------------------------------------------
+
+
+def test_a_sessions_variables_are_kept_as_typed_and_forgotten(app_state):
+    state = app_state.AppState()
+    assert state.session_env("s1") == [] and state.session_env("") == []
+    kept, dropped = state.set_session_env("s1", ["A=1", "", "# why", "HOME=/x"])
+    assert (kept, dropped) == (["A=1", "# why"], ["HOME=/x"])
+    state.set_session_env("s2", ["B=2"])
+    state.set_session_env("", ["A=1"])  # no id: nothing
+    fresh = app_state.AppState()
+    assert fresh.session_envs == {"s1": ["A=1", "# why"], "s2": ["B=2"]}
+    fresh.session_env("s1").append("C=3")  # a copy
+    assert fresh.session_env("s1") == ["A=1", "# why"]
+    fresh.set_session_env("s1", [])
+    fresh.set_session_env("s2", ["HOME=/x"])  # nothing left of it
+    assert app_state.AppState().session_envs == {}
+
+
+def test_variables_that_did_not_change_write_nothing(app_state, monkeypatch):
+    state = app_state.AppState()
+    state.set_session_env("s1", ["A=1"])
+    saves = []
+    monkeypatch.setattr(state, "save", lambda: saves.append(1))
+    state.set_session_env("s1", ["A=1", "nope"])
+    state.set_session_env("gone", [])
+    assert saves == []
+
+
+def test_forwarding_a_session_carries_its_variables(app_state):
+    state = app_state.AppState()
+    state.set_session_env("old", ["A=1"])
+    state.set_session_env("theirs", ["A=2"])
+    state.forward_session("old", "new")
+    assert app_state.AppState().session_env("new") == ["A=1"]
+    state.forward_session("old", "theirs")  # the fork's own stand
+    assert state.session_env("theirs") == ["A=2"]
+
+
+def test_a_stored_line_too_long_for_the_wire_is_dropped_at_load(app_state):
+    """Else `env.get` has a reply it cannot send."""
+    import json
+
+    from collins.api import protocol
+
+    state = app_state.AppState()
+    state.save()
+    path = app_state._STATE_FILE
+    data = json.loads(path.read_text())
+    longest = "# " + "x" * (protocol.ENV_LINE_MAX - 2)
+    data["session_envs"] = {"s1": [longest + "x", longest, " " * protocol.ENV_LINE_MAX + "A=1", "B=2"]}
+    path.write_text(json.dumps(data))
+    assert app_state.AppState().session_env("s1") == [longest, "B=2"]
+
+
+def test_what_is_no_variable_is_dropped_on_load(app_state):
+    import json
+
+    state = app_state.AppState()
+    assert state.get_setting("session_env") == state.get_setting("reach_session_env") == []
+    assert {"session_env", "reach_session_env"} <= set(app_state.SERVICE_SETTINGS)
+    assert not app_state.SHARED_KEYS["session_envs"].writable
+    state.save()
+    path = app_state._STATE_FILE
+    data = json.loads(path.read_text())
+    data["session_envs"] = {"good": ["A=1", "HOME=/x", 3], "none": ["nope"], "text": "A=1", "": ["A=1"]}
+    data["settings"]["session_env"] = ["A=1", "COLLINS_X=1", None, "B=2"]
+    data["settings"]["reach_session_env"] = "A=1"
+    path.write_text(json.dumps(data))
+    fresh = app_state.AppState()
+    assert fresh.session_envs == {"good": ["A=1"]}
+    assert fresh.get_setting("session_env") == ["A=1", "B=2"]
+    assert fresh.get_setting("reach_session_env") == []
+    data["session_envs"] = ["A=1"]
+    path.write_text(json.dumps(data))
+    assert app_state.AppState().session_envs == {}
+
+
+def test_a_setting_of_variables_takes_only_a_list_that_all_parses(app_state):
+    allowed = app_state.setting_allowed
+    assert allowed("session_env", []) and allowed("reach_session_env", ["A=1", "# note", "P={port}"])
+    for bad in (["HOME=/x"], ["A=1", "A=2"], ["A=1", ""], "A=1", [None], None):
+        assert not allowed("session_env", bad), bad
+
+
+@pytest.mark.parametrize("before", [None, 0o664])
+def test_the_state_file_is_the_users_alone(app_state, before):
+    """A session's variables may hold a secret. Both files, whatever the
+    umask, and over one an older version left wider, its temporary too."""
+    ui_file = app_state._STATE_FILE.with_name("ui-state.json")
+    files = (app_state._STATE_FILE, ui_file)
+    for path in files if before else ():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for old in (path, path.with_name(path.name + ".tmp")):
+            old.write_text("{}")
+            old.chmod(before)
+    umask = os.umask(0o002)
+    try:
+        state = app_state.AppState()
+        state.set_session_env("s1", ["TOKEN=1"])
+        state.set_setting("window_width", 1234)
+    finally:
+        os.umask(umask)
+    assert "TOKEN=1" in files[0].read_text() and "1234" in ui_file.read_text()
+    assert [path.stat().st_mode & 0o777 for path in files] == [0o600, 0o600]
+    assert not files[0].with_name("state.json.tmp").exists()
+
+
+def test_the_state_file_is_made_the_users_alone(app_state, monkeypatch):
+    """Not made wide and narrowed after: it is never anybody else's to open."""
+    monkeypatch.setattr(os, "fchmod", lambda _fd, _mode: None)
+    umask = os.umask(0)
+    try:
+        app_state.AppState().set_session_env("s1", ["TOKEN=1"])
+    finally:
+        os.umask(umask)
+    assert app_state._STATE_FILE.stat().st_mode & 0o777 == 0o600

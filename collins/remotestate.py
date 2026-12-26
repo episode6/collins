@@ -107,10 +107,14 @@ class _SafeArgs(dict):
         return "{" + key + "}"
 
 
+def refusal_reason(refusal: RequestRefused) -> str:
+    """The service's msgid translated here (§3.14), its args filled in."""
+    return _(refusal.msgid or "").format_map(_SafeArgs(refusal.details or {})) if refusal.msgid else ""
+
+
 def refusal_text(refusal: RequestRefused) -> str:
-    """A refusal as the toast says it: the service's msgid translated here
-    (§3.14), its args filled in."""
-    reason = _(refusal.msgid or "").format_map(_SafeArgs(refusal.details or {}))
+    """A refused write as the toast says it."""
+    reason = refusal_reason(refusal)
     return _("Not saved: {reason}").format(reason=reason) if reason else _("Not saved")
 
 

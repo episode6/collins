@@ -384,14 +384,21 @@ def default_state_dir() -> Path:
     return base / "collins" / "pty"
 
 
+# What the server sets itself, whatever the caller's environment says: the
+# terminal's own, then the two a CLI reads before it announces its progress.
+TERMINAL_ENV = ("TERM", "COLORTERM", "VTE_VERSION")
+PROGRESS_ENV = ("ConEmuANSI", "TERM_PROGRAM")
+SPAWN_ENV_SET = TERMINAL_ENV + PROGRESS_ENV
+
+
 def spawn_environment(env: dict[str, str] | None, vte_version: int, progress: bool = True) -> dict[str, str]:
     """The child's environment: the caller's, plus what VTE sets and, with
     *progress*, what makes the CLI announce its progress
     (`session.agent_environment`; off when the experimental setting is)."""
     out = dict(os.environ if env is None else env)
-    out.update(TERM="xterm-256color", COLORTERM="truecolor", VTE_VERSION=str(vte_version))
+    out.update(zip(TERMINAL_ENV, ("xterm-256color", "truecolor", str(vte_version)), strict=True))
     if progress:
-        out.update(ConEmuANSI="ON", TERM_PROGRAM="kitty")
+        out.update(zip(PROGRESS_ENV, ("ON", "kitty"), strict=True))
     return out
 
 

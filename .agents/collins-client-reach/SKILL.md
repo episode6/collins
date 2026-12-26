@@ -179,7 +179,10 @@ numbers are copied and held equal by `tests/test_reachexec.py`.
   and `COLLINS_REACH_SOCKET`, boxes and shells of no session included. Who may
   use it is the socket's to say. `mcptools.reach_environment` also removes what
   an outer instance left (`COLLINS_REACH_BIN`), or a service started from a
-  session's shell would hand its sessions the other service's socket.
+  session's shell would hand its sessions the other service's socket. A `PATH`
+  of the session's own variables goes behind the directory
+  (`collins-terminal-tab`, A session's environment), which is also where
+  `reach_session_env`, the list for sessions launched able to route, is.
 - **A refusal reason needs a sentence** in `_REFUSALS`. A test holds the keys
   to `reach.REFUSALS` and the socket's own three, less the connection-only ones
   it lists. 255 is for what the helper could not do; everything else is the
@@ -230,6 +233,13 @@ the pty's shell
   `reach.restart` is refused for one (`Session.can_restart`) with nothing
   recorded: it would only be attached to again. The next service knows one by
   its pty row's `attached`, and tells it `off` as this one did.
+- **The config's `env`** is `reach_session_env` as `ServiceCore._reach_launch_env`
+  has it, read at each launch. `reachrun.start_session` hands it to the session's
+  `execve` and to nothing else: not pasta, the holder (`hold` drops it), the join
+  tried first or a plain start. One that does not fit (`env_fits`, a
+  value's bound in bytes) is a plain launch; one the kernel will not take
+  (`E2BIG`) is a launch in the namespace without it, and one line that says so.
+  No value is printed.
 - **The config** (`reach.write_config`) names the tools as the probe found them,
   the socket and the pty, so it is written once the pty has its id, with the
   path settled before; a config that is missing is one more plain launch. No box
