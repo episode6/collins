@@ -646,8 +646,8 @@ a move of what is lent and a move of the pty table;
 `reachstatus.put_away_ptys` decides, off the mirrors alone). So is a pty that has been out of the
 table, alive, for `REACH_LEFT_S` with no tab here (its CLI left a shell another
 client holds: `reachstatus.left_ptys`).
-Preferences' *Client
-network for new sessions* is insensitive with the service's own words under
+Preferences' *Start
+new sessions ready for client network* is insensitive with the service's own words under
 it while `service.status`'s `reach` (`reachstatus.service_reach`) is not
 "available". `scripts/check_reach_chip.py` holds all of it;
 `scripts/check_reach_exec.py` runs commands through it, and a check can open

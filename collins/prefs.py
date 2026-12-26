@@ -108,7 +108,7 @@ _CARD_SCHEMES = [
     (notifycenter.CARD_SCHEME_DARK, N_("Dark")),
 ]
 
-_REACH_NEW_SUBTITLE = N_("Launch sessions able to route to a client's network")
+_REACH_NEW_SUBTITLE = N_("Nothing is lent until you tick Network on a session")
 
 # Archiving or trashing a running session stops it either way; the setting is
 # whether a working one is asked about first. "exit" is the word an older
@@ -683,7 +683,7 @@ class PreferencesDialog(Adw.Dialog):
         # switch for commands), so they sit on the Service page, and only
         # for a service that has the family (D5).
         self._reach_new_row = Adw.SwitchRow(
-            title=_("Client network for new sessions"),
+            title=_("Start new sessions ready for client network"),
             subtitle=_(_REACH_NEW_SUBTITLE),
         )
         self._reach_new_row.set_active(bool(state.get_setting("reach_new_sessions")))
@@ -1010,8 +1010,8 @@ class PreferencesDialog(Adw.Dialog):
             self._on_change()
 
     def _sync_reach_new_row(self) -> None:
-        """*Client network for new sessions* takes a choice only on a service
-        that can make such a launch, and says in the service's own words why
+        """*Start new sessions ready for client network* takes a choice only
+        on a service that can make such a launch, and says in the service's own words why
         this one cannot (D17). The switch shows the stored value either way
         and is not set here: its handler would write it back."""
         word = reachstatus.service_reach()

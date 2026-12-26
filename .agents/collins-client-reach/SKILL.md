@@ -60,7 +60,7 @@ each way as counts).
 | Preferences' *Networks* (`reach_routes`) | read for each offer of a network, and while a session is lent one, at once on an edit and every 15 s. *Detect* fills the row and writes nothing: only the row's apply does, since a kept list is fixed and an empty one follows the device |
 | `reach_net` (`AppState.set_reach_net`) | this device's record of the sessions it lends its network to, `reachnet`'s alone |
 | `reach_sessions` | the service's, of which sessions launch able to route: another thing |
-| Preferences' *Client network for new sessions* | a switch where the probe says yes; else insensitive, with the service's words under it. It makes a session ready and lends nothing |
+| Preferences' *Start new sessions ready for client network* | a switch where the probe says yes; else insensitive, with the service's words under it. It makes a session ready and lends nothing |
 
 `ReachRelay.open_exec` never asks `ready`: commands need no namespace, no
 `passt`, no probe.
