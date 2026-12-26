@@ -52,6 +52,12 @@ The data (every key optional)::
     reach_probe  what the machine answers when asked whether it can launch a
                 session able to route (`reach.probe`): "available", or why not.
                 With no tools behind it: a launch asked for falls back
+    reach_join_plain  true: a shell asked for in its session's network is started
+                where it is and taken for one that joined, since a check has no
+                namespace to join (`ServiceCore._reach_join_argv`). The session
+                has to be one that could have been joined all the same: lent a
+                network, with a forwarder and a holder (`debug_reach_forwarder`,
+                `debug_reach_holder`). Each is recorded with its agent's pty
     refuse_subscribe  how many of the first `subscribe`s to refuse `unknown`: a
                 server whose first subscribe fails, which is the Reconnecting
                 banner and no failed startup (spec D6)
@@ -121,12 +127,13 @@ def _drop_caps(dropped: frozenset, legacy: bool = False) -> None:
     from collins.api import protocol, server
 
     if protocol.CAP_REACH in dropped:
-        # `reach-exec` names no family: it says something about `reach`, and a
-        # server without the family does not list it.
-        dropped = dropped | {protocol.CAP_REACH_EXEC}
+        # `reach-exec` and `reach-shell` name no family: they say something
+        # about `reach`, and a server without the family lists neither.
+        dropped = dropped | {protocol.CAP_REACH_EXEC, protocol.CAP_REACH_SHELL}
     if protocol.CAP_SHELLS in dropped:
         # Nor does `shells-kept`: it says how long a `shells` server keeps one.
-        dropped = dropped | {protocol.CAP_SHELLS_KEPT}
+        # And where there are no shells there is none in a session's network.
+        dropped = dropped | {protocol.CAP_SHELLS_KEPT, protocol.CAP_REACH_SHELL}
 
     if legacy:
         real_hello = server.ApiServer.hello
@@ -251,6 +258,14 @@ def apply() -> None:
             setattr(self, "_answer", reach.Probed(str(data["reach_probe"]))),
             self._landed.set(),
         )
+    if data.get("reach_join_plain"):
+        from collins.service import core
+
+        def join_argv(self, owner, command):
+            _record("reach_join_plain", [owner])
+            return list(command)
+
+        core.ServiceCore._reach_join_argv = join_argv
     if data.get("refuse_subscribe"):
         _refuse_subscribe(int(data["refuse_subscribe"]))
     if "gh_json" in data:

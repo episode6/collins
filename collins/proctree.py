@@ -93,6 +93,19 @@ def process_session(pid: int) -> tuple[int, int] | None:
         return None
 
 
+def process_start_time(pid: int) -> int | None:
+    """When the process *pid* started, in clock ticks since boot, or None when
+    it can't be read. With the pid it names one process: a number that is
+    another process's later has another start time. (`reachrun.start_time` is
+    the same read, by a script that imports nothing of Collins.)"""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            # The 22nd field, the third being the first after the name's `)`.
+            return int(fh.read().rpartition(b")")[2].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def _group_member(pid: int, pgrp: int) -> bool | None:
     """Whether *pid* is a process of the group *pgrp* that can still run code;
     None when it is not one of the group's, or is gone. Raises when it is there

@@ -1,12 +1,14 @@
+import io
 import os
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
-from collins import proctree
+from collins import proctree, reachrun
 
 pytestmark = pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="needs a Linux /proc")
 
@@ -459,6 +461,41 @@ def test_the_session_of_a_process_is_read_past_its_name(tmp_path):
         proc.stdin.close()
         proc.wait(10)
     assert proctree.process_session(proc.pid) is None and proctree.process_session(-1) is None
+
+
+def ticks():
+    """Now, as /proc counts it: clock ticks since boot."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK")
+
+
+def test_the_start_time_of_a_process_is_read_past_its_name(tmp_path):
+    """The launcher reads the same (`reachrun.start_time`), in a file that can
+    import nothing: the service names a holder by it and that one checks it."""
+    script = tmp_path / "a) S 1 1 (1"
+    script.write_text("#!/bin/sh\nread x\n")
+    script.chmod(0o755)
+    before = int(ticks())
+    proc = subprocess.Popen([str(script)], stdin=subprocess.PIPE)
+    after = ticks()
+    try:
+        deadline = time.monotonic() + 10
+        while not (Path(f"/proc/{proc.pid}/comm").read_text().startswith("a) S")):
+            assert time.monotonic() < deadline, "it never ran"
+            time.sleep(0.01)
+        start = proctree.process_start_time(proc.pid)
+        assert before <= start <= after
+        assert start == proctree.process_start_time(proc.pid) == reachrun.start_time(proc.pid)
+        assert proctree.process_start_time(os.getpid()) <= before
+    finally:
+        proc.stdin.close()
+        proc.wait(10)
+    assert proctree.process_start_time(proc.pid) is None is reachrun.start_time(proc.pid)
+
+
+def test_a_start_time_that_cannot_be_read_is_none(monkeypatch):
+    for text in (b"", b"12 (sh) S 1 2 3", b"12 (sh) " + b"x " * 40):
+        monkeypatch.setattr("builtins.open", lambda *_args, text=text, **_kw: io.BytesIO(text))
+        assert proctree.process_start_time(12) is None is reachrun.start_time(12)
 
 
 def test_the_supervisor_of_a_ready_session_is_walked_through(tmp_path):
