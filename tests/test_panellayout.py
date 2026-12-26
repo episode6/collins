@@ -240,6 +240,18 @@ def test_from_legacy_garbage():
     }
 
 
+def test_validate_reads_a_page_of_both_kinds_as_the_sandboxed_one():
+    """No shell is in the box and in the client's network at once: the service
+    refuses it, and a page built as both would ask for it for good."""
+    boxed = {**_shell(3), "sandboxed": True}
+    # A flag that is no literal true doesn't take the other's place.
+    network = {**_shell(4), "reach": True}
+    pages = [{**boxed, "reach": True}, {**network, "sandboxed": 1}]
+    tree = {"split": "h", "a": {"terminal": True}, "b": _strip(pages)}
+    clean = panellayout.validate({"tree": tree})["tree"]
+    assert clean["b"]["strip"]["pages"] == [boxed, network]
+
+
 def test_validate_keeps_a_sandboxed_shell_as_one():
     """A shell that ran inside the session's sandbox restores as that kind
     (its page dict says `sandboxed: true`); anything but a literal true

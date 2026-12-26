@@ -82,8 +82,9 @@ def _valid_page(page: object) -> dict | None:
         # anything but a literal true reads as the plain kind.
         if page.get("sandboxed") is True:
             clean["sandboxed"] = True
-        # And one in the session's client network, the same way.
-        if page.get("reach") is True:
+        # And one in the session's client network, the same way. Never both:
+        # the service starts no such shell, so the page would wait for good.
+        elif page.get("reach") is True:
             clean["reach"] = True
         return clean
     return dict(page)
