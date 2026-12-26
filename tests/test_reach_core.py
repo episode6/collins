@@ -2018,6 +2018,13 @@ def it_has_gone(served):
     served.holder.wait()
 
 
+def it_is_a_zombie(served):
+    """Over, and not reaped: pasta's to do, which may be stopped or hung."""
+    pid = served.holder.pid
+    served.holder.kill()
+    assert pump(5, lambda: began(pid) is None) and os.path.exists(f"/proc/{pid}/stat")
+
+
 def not_to_be_told(served):
     """The process that registered is not seen in the holder's place, neither
     then nor when a shell is asked for."""
@@ -2034,13 +2041,15 @@ REFUSED = {
     "with its forwarder gone": (
         lambda s: s.core._reach_forwarder(s.session, None), {}, NOT_READY, {"reason": "off"},
     ),
-    "with its holder gone": (it_has_gone, {}, NOT_READY, {"reason": "off"}),
-    "with its holder not to be told": (not_to_be_told, {}, NOT_READY, {"reason": "off"}),
+    # (`ready` still, as the event says: there is no reason to give.)
+    "with its holder gone": (it_has_gone, {}, NOT_READY, {}),
+    "with its holder a zombie": (it_is_a_zombie, {}, NOT_READY, {}),
+    "with its holder not to be told": (not_to_be_told, {}, NOT_READY, {}),
     "with no config": (
         lambda s: setattr(
             session_of(s, s.session), "options", replace(session_of(s, s.session).options, reach_config="")
         ),
-        {}, NOT_READY, {"reason": "off"},
+        {}, NOT_READY, {},
     ),
     "with nobody lending it one": (
         lambda s: offer(s.window, s.session, []), {}, reach.REACH_SHELL_NOT_LENT_MSGID, {},
@@ -2080,7 +2089,7 @@ def test_a_holder_that_could_not_be_told_is_asked_for_again(lent, monkeypatch, w
                 patched.setattr(core, "_reach_holder", lambda *_args: False)
             core._reach_forwarder(session, registered(holder))
             assert core._reach_holders == {} and core.reach.snapshot(session)["ready"]
-            assert refused_shell(lent) == (NOT_READY, {"reason": "off"}) and lent.forks == []
+            assert refused_shell(lent) == (NOT_READY, {}) and lent.forks == []
             assert core._reach_holders == {}
     reply = network_shell(lent)
     assert reply["reach"] == "joined" and core._reach_holders == {session: held}
@@ -2101,7 +2110,7 @@ def test_asking_again_goes_by_the_forwarder_that_is_there(lent, sleeper):
     assert core._reach_holders == {session: (lent.holder.pid, began(lent.holder.pid))}
     kept = dict(core._reach_holders)
     it_has_gone(lent)
-    assert refused_shell(lent) == (NOT_READY, {"reason": "off"}) and core._reach_holders == kept
+    assert refused_shell(lent) == (NOT_READY, {}) and core._reach_holders == kept
 
 
 def test_a_shell_asked_for_with_no_handle_at_all_is_refused(lent):
@@ -2272,6 +2281,15 @@ def test_a_look_that_cannot_read_the_holder_ends_nothing(lent, monkeypatch, fail
     it_has_gone(lent)
     assert pump(5, lambda: shell.reach_fact == "ended")
     assert ended(lent.window, shell.id) == ["joined", "ended"]
+
+
+def test_a_holder_that_only_waits_to_be_reaped_ends_the_shells(lent):
+    shell = lent.core.ptys.get(network_shell(lent)["pty"])
+    lent.core._reach_shells_look()
+    assert shell.reach_fact == "joined"
+    it_is_a_zombie(lent)
+    lent.core._reach_shells_look()
+    assert shell.reach_fact == "ended" and os.path.exists(f"/proc/{lent.holder.pid}/stat")
 
 
 def test_nothing_is_looked_at_with_no_shell_in_a_network(lent):

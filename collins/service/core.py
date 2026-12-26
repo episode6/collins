@@ -3465,8 +3465,10 @@ class ServiceCore:
             # registered (/proc unread, say) registers no second time.
             self._reach_remember_holder(owner, getattr(self.reach.forwarder(owner), "pid", None))
         if not ready or self._reach_holder_alive(owner) is None or not (options and options.reach_config):
-            reason = reach.REASON_OFF if ready else self.reach.reason(owner)
-            return refused(reach.REACH_SHELL_NOT_READY_MSGID, {"reason": reason})
+            # The session's own reason, and none beside an event that says it is
+            # `ready`: what is missing then is not the session's.
+            args = None if ready else {"reason": self.reach.reason(owner)}
+            return refused(reach.REACH_SHELL_NOT_READY_MSGID, args)
         if not self.reach.snapshot(owner)["routes"]:
             return refused(reach.REACH_SHELL_NOT_LENT_MSGID)
         return None
