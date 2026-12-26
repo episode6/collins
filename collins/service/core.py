@@ -3424,9 +3424,13 @@ class ServiceCore:
         """*pid* registered as *pty_id*'s forwarder: with its start time, the
         process a shell of the session joins the namespace of. Whether it is
         the holder is asked again after the start time was read, so the two are
-        one process's. Kept when its connection goes: the namespace is the
-        process's, which comes back to this service or to the next."""
-        start = proctree.process_start_time(pid) if pid is not None else None
+        one process's; of one that can't be told, nothing is known, its
+        predecessor included. Kept when its connection goes: the namespace is
+        the process's, which comes back to this service or to the next."""
+        if pid is None:
+            return  # the debug API's stand-in, which is no process
+        self._reach_holders.pop(pty_id, None)
+        start = proctree.process_start_time(pid)
         if start is not None and self._reach_holder(pty_id, pid):
             self._reach_holders[pty_id] = (pid, start)
 
