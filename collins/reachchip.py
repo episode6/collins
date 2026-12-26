@@ -141,7 +141,6 @@ class ReachChip(Gtk.MenuButton):
         self._restart.connect("clicked", self._on_restart)
         self._net_note = _caption("")
         self._shell = Gtk.Button(label=_("Open Network Terminal"), halign=Gtk.Align.START)
-        self._shell.add_css_class("flat")
         self._shell.connect("clicked", self._on_shell)
         self._open = _caption("")
         self._box = Gtk.CheckButton(label=_("Commands"))
