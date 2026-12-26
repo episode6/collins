@@ -693,6 +693,10 @@ downloads of each version, see the
   the launch, a refused one on a reconnect keeps the banner up and tries again
   instead of sitting on an empty sidebar, and the tab's two-second tick no longer
   waits on the service, so a slow answer can't freeze the window.
+- **Fixed: text could not be selected while the agent worked.** The highlight
+  of a drag (`Shift`+drag in the CLI's fullscreen mode) vanished at the
+  agent's next bit of output. Output now waits until the mouse button is
+  released.
 - **Fixed: the clone dialog checked the wrong machine's folders.** With the
   service on another machine, *Clone repository…* said "Something is already
   there" for a folder that existed only on the window's machine, and missed

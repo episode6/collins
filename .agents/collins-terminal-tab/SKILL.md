@@ -1324,6 +1324,14 @@ commands running *here* for a session it ends first:
   one before is dropped, the rest coalesced to the latest per 30 ms on a
   timer in `ClientTerminal`; presses, releases, wheel and drags go at once
   and flush what was pending ahead of them.
+- **Selecting text.** `selectionhold.SelectionHold` (GTK-free,
+  `tests/test_selectionhold.py`): any `feed()` makes VTE 0.84 drop a selection
+  that is still being dragged, even one of a title or of the same text (output
+  read from a child of VTE's own doesn't), so output waits from the primary
+  press to the release and is fed after it. A press VTE reports to the program
+  (mouse tracking on, no Shift) ends the hold at once: that drag is the
+  program's, which needs its repaints. A finished selection outlives output
+  that leaves its own text alone.
 - **Two clients on one pty** (§3.24, PR-3.5). The service decides who
   owns the size (the active client, below in the pty server); the client
   shows. `sizerole.SizeRole` (GTK-free, `tests/test_sizerole.py`) reads the
