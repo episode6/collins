@@ -3,8 +3,8 @@
 session has stopped.
 
 Archiving a running session exits its CLI first, which can take seconds. A
-`claude` stub that needs some three of them after its Ctrl+C holds that moment
-open: the row must stay in the list, greyed out and not sliding (a rebuild of
+`claude` stub that leaves after its Ctrl+C only once the check lets it holds that
+moment open: the row must stay in the list, greyed out and not sliding (a rebuild of
 the list included), a second archive must ask nothing, and only with the CLI
 gone does the row slide away and the archive land. So with a tab, whose archive
 asks first while the session works and which a Cancel leaves as it was, and so
@@ -36,6 +36,7 @@ os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
 
 TRUSTED = f"{E2E}/dev/alpha"
 SHIM = f"{E2E}/bin/claude"
+LEAVE = f"{E2E}/leave"  # what the stub waits for, asked to go
 EXITED = f"{E2E}/cli-exited"  # the stub's last act
 BUSY = f"{E2E}/busy"  # while it is there, the stub works
 STUBBORN = f"{E2E}/stubborn"  # and while this is, its exit keys do nothing
@@ -84,10 +85,11 @@ while True:
     chunk = os.read(0, 4096)
     if not chunk or (b"\x03" in chunk and not os.path.exists("@STUBBORN@")):
         break
-time.sleep(3)
+while not os.path.exists("@LEAVE@"):
+    time.sleep(0.02)
 open("@EXITED@", "w").close()
 """
-for name, path in (("@BUSY@", BUSY), ("@STUBBORN@", STUBBORN), ("@EXITED@", EXITED)):
+for name, path in (("@LEAVE@", LEAVE), ("@BUSY@", BUSY), ("@STUBBORN@", STUBBORN), ("@EXITED@", EXITED)):
     _SHIM = _SHIM.replace(name, path)
 with open(SHIM, "w", encoding="utf-8") as fh:
     fh.write(_SHIM)
@@ -163,6 +165,23 @@ def steps():
             yield 50
         return bool(predicate())
 
+    def budgets(ticks, seconds):
+        """How long a CLI asked to leave has before it is made to: the
+        service's looks (300 ms each) and the window's own seconds. The
+        former pair."""
+        was = window_mod.CLOSE_BUDGET_S
+        window_mod.CLOSE_BUDGET_S = seconds
+        return e2e_service.core_call(
+            "debug_patch", "collins.service.session", "EXIT_FORCE_TICKS", ticks
+        ), was
+
+    # The stub goes when it is let, never by force: the product gives one 3 s,
+    # and what is looked at meanwhile takes as long as this machine makes it.
+    product = budgets(400, 120)
+
+    def leave():
+        open(LEAVE, "w").close()
+
     def working(pty):
         """The session put to work: a first Return, since a fresh session's
         progress hint is no turn before one, then the hint."""
@@ -190,7 +209,7 @@ def steps():
     check("cancelled: the row stays, and answers clicks",
           win.sidebar._rows[sid].get_sensitive() and not win.state.is_archived(sid))
 
-    # Confirmed: the CLI takes its three seconds.
+    # Confirmed: the CLI takes its time.
     win.archive_session(sid)
     for _ in range(50):
         if dialog() is not None:
@@ -216,6 +235,7 @@ def steps():
     check("a rebuild meanwhile keeps the row greyed out",
           not row.has_css_class("archiving") and not row.get_sensitive())
 
+    leave()
     slid = None  # (the CLI had exited, the tab was gone) as the slide began
     for _ in range(1000):
         row = win.sidebar._rows.get(sid)
@@ -262,7 +282,7 @@ def steps():
 
     def run_with_no_tab():
         """The session resumed, and its tab put away; its pty."""
-        for left in (EXITED, BUSY):
+        for left in (LEAVE, EXITED, BUSY):
             if os.path.exists(left):
                 os.unlink(left)
         win.open_session(win.store.get_session(sid))
@@ -303,6 +323,7 @@ def steps():
     yield 100
     check("a second archive meanwhile starts nothing",
           dialog() is None and list(win._stopping_archives) == [sid], win._stopping_archives)
+    leave()
     gone = yield from slid_after_exit()
     check("tabless: the row slides once the session has gone", gone)
     yield from restored()
@@ -324,11 +345,13 @@ def steps():
     win.archive_session(sid)
     yield 500
     check("with Never Ask nothing is asked, and it stops", dialog() is None and stopping_row())
+    leave()
     gone = yield from slid_after_exit()
     check("...and the row slides once it has gone", gone)
     yield from restored()
 
     # One that will not stop: archived when the wait is over, and ended.
+    budgets(*product)
     open(STUBBORN, "w").close()
     held_for, window_mod.ARCHIVE_STOP_WAIT_S = window_mod.ARCHIVE_STOP_WAIT_S, 1
     pty = yield from run_with_no_tab()
@@ -340,6 +363,7 @@ def steps():
     check("...and the service ends it", not win.store.pty_running(pty))
     window_mod.ARCHIVE_STOP_WAIT_S = held_for
     os.unlink(STUBBORN)
+    budgets(400, 120)
     yield from restored()
 
     # A window that closes under a stop.
@@ -350,6 +374,7 @@ def steps():
     win._flush_landing_archives()
     check("a closing window lands a stop that waits",
           waited and win.state.is_archived(sid) and not win._stopping_archives and not win._landing_archives)
+    leave()
     yield from until(lambda: not win.store.pty_running(pty), 20)
     check("...and the session ends all the same", not win.store.pty_running(pty))
     yield from restored()
