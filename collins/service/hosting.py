@@ -290,6 +290,15 @@ class SessionRecord:
         # (the forced close) is awaited; cleared with that answer or the
         # service's own force (`close_budget`, `client_detached`).
         self.budget_spent = False
+        # Whether somebody stopped this session: a client's `close` of its
+        # pty, whatever the mode, or its being put away. Its panel shells go
+        # with the pty then (`PanelShells.agent_exited`), and only then: an
+        # agent that left by itself, a stopping service and the service's own
+        # `force_close` set nothing here. Taken back only by the client that
+        # calls its close off while the pty is still open (`close.end`), and
+        # never for a session that was put away (`put_away`).
+        self.stopped = False
+        self.put_away = False
         # Whether the CLI itself has ever been seen up, found by its name
         # and never by "something is in the foreground" (`ServiceCore.
         # cli_changed`), and when the shell was last known to be starting

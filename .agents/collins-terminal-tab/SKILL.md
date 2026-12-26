@@ -590,8 +590,9 @@ calls `TerminalTab.detach_pty()` (a `detach`, the client closed) instead of
 `release_pty()` (`detach_page` refuses a page mid-close, `_page_settling`,
 and closes a tab whose CLI has exited instead: by `cli_exited()`, since
 `has_running_command()` is False too until an attach's first facts land, and
-a close there ends the session); the panel shells still end (their history written by the
-service). On the service, a shell alone nobody shows is closed
+a close there ends the session); the panel shells still end, because the window
+closes them (their history written by the
+service; the service would keep them: `collins-panel-dock`, *What ends one*). On the service, a shell alone nobody shows is closed
 (`SessionRecord.close_if_orphan_shell`, from `client_detached` on the last
 `detach` / `client_gone` and from `cli_changed(False)`): the client's
 `cli_exited()` cannot tell a CLI that never came up (no `claude`, a bad
@@ -1505,7 +1506,7 @@ The `Session` is the service's (spec §3.19). The pieces:
   probe's verdict is a `sandbox` event `what: "probe"`, and
   `service.status` carries it with the grants' `live` reason); a session
   resolving settles its box there (`ServiceCore.session_resolved`) and
-  re-files its panel shells' history (`rekey_shells`, by the `handle` a
+  re-files its panel shells' history (`PanelShells.rekey`, by the `handle` a
   shell's `spawn` names); a resume or fork with no box is minted one
   there (`_box_for_launch`).
 - **`service/tracking.py`.** `ServiceActivity` (`start_activity`): the
