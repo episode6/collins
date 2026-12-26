@@ -278,9 +278,11 @@ now (`_nothing_left_in_the_stand_in`, for every test).
 Real ptys are fine in the unit suite: `tests/test_ptyserver.py` spawns
 `cat` and `sh -c` children on ptys the server owns and iterates the
 default GLib main context by hand (its `pump`), no display, no GTK. Put the
-pty in raw mode from the master side (`tty.setraw(master)`) rather than
-with `stty` in the child: the child's `stty` races the first write, and the
-line discipline's `^[` echo of an escape then lands in the output.
+pty in raw mode from the master side (`tty.setraw(master, termios.TCSANOW)`)
+rather than with `stty` in the child: the child's `stty` races the first write,
+and the line discipline's `^[` echo of an escape then lands in the output.
+`setraw`'s default, `TCSAFLUSH`, waits for the tty's write lock, which a child
+that has filled the pty holds until it is read: the thread that reads hangs.
 Three more that made tests fail under load (2026-12-01): never count the
 tty's **echo** as output (the kernel drops it whenever the master is
 written faster than it is read, so a 65 KiB line came back as 24 to 70

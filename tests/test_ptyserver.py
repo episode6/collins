@@ -121,8 +121,10 @@ def winsize(fd: int) -> tuple[int, int]:
 def raw(server, pty: int) -> int:
     """Put the pty in raw mode from the master side (the line discipline
     is shared), so cat echoes bytes and not the tty's ``^[`` rendering.
-    Race-free: cat never touches termios itself."""
-    tty.setraw(server.get(pty).master)
+    Race-free: cat never touches termios itself. Now, and not `setraw`'s own
+    TCSAFLUSH: that waits for the tty's write lock, which a child that has
+    filled the pty holds until somebody reads, and the reader is this thread."""
+    tty.setraw(server.get(pty).master, termios.TCSANOW)
     return pty
 
 
