@@ -28,9 +28,10 @@ A window on a real service, with a session of a stand-in `claude`:
   that attaches meanwhile, until the service says how that ended. Ticked it is an
   offer of the networks the popover named, a list applied in Preferences is
   offered at once, and the new-chat screen's tick asks for a session able to
-  route. Left on, it is lent again after a reconnect, for a session with no tab
-  as well while it runs on, and once a tab opens it when it was started again;
-  not after the row's stop, nor after an archive, an Undo and a resume. A box
+  route. Left on, it is lent again after a reconnect to a session that runs on,
+  one with no tab as well, and it stays on through a restart in the same
+  terminal; not after the row's stop, nor once the session has ended, here, at
+  another client or by an archive, and was started again. A box
   that is ticked can be unticked wherever it could not be ticked;
 - **another client's offer** shows as "Served by" with its name;
 - **Preferences**: *Client network for new sessions* takes no choice on a
@@ -408,11 +409,11 @@ def resumed(win, sid: str):
     return tab
 
 
-def put_away(win, elsewhere):
+def put_away(win):
     """Archived or trashed, a session is stopped, and what it was lent goes
     with it, a tab open on it or not. One a person opens from the shown archive
     runs while archived, and is lent something for as long as a row or a tab
-    still shows it (D33). *elsewhere* is another client's link."""
+    still shows it (D33)."""
     device = app._service_link.device
     commands = app.reach_client
 
@@ -521,32 +522,6 @@ def put_away(win, elsewhere):
     check("deleted, it is stopped and lent nothing", ended, commands.lent())
     yield from wait(lambda: sid not in left_on())
     check("…and its network forgotten", sid not in left_on(), left_on())
-
-    # By another client's hand: a window's delete is followed by the forget of
-    # what the service kept; one that sends none is heard all the same.
-    first = yield from started(win)
-    sid, pty = yield from lending(first)
-    yield from remembered(first)
-    shown = yield from started(win)
-    yield from wait(lambda: tabs_of(win) == [shown])
-    yield from wait(lambda: win.state.reach_session(sid) and win.state.reach_session(shown.session_id))
-    now = {"lent": lent(pty), "row": sid in win.sidebar._rows, "known": sid in win.store.known_sessions,
-           "marked": marked(win, sid), "launches": win.state.reach_session(sid)}  # fmt: skip
-    check("another is lent, with no tab", now["lent"] and now["marked"] and now["launches"] is True, now)
-    elsewhere.call({"t": "store.delete", "session": sid})
-    elsewhere.call({"t": "store.forget", "session": sid})
-    ended = yield from over(pty)
-    check("deleted by another client, it is stopped and lent nothing", ended, commands.lent())
-    yield from wait(lambda: sid not in left_on() and win.state.reach_session(sid) is None)
-    check("…and its network forgotten too", sid not in left_on() and win.state.reach_session(sid) is None, left_on())
-    sid, pty = yield from lending(shown)
-    yield from remembered(shown)
-    elsewhere.call({"t": "store.delete", "session": sid})
-    ended = yield from over(pty)
-    yield from wait(lambda: shown not in tabs_of(win))
-    check("deleted so under its tab, that goes too", ended and shown not in tabs_of(win), commands.lent())
-    yield from wait(lambda: sid not in left_on())
-    check("…its network with it, the service's record standing", sid not in left_on() and win.state.reach_session(sid) is True, left_on())
     win.state.set_setting("reach_routes", [])
 
 
@@ -825,6 +800,13 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     win.activate_action(action, target)
     check("the row's stop forgets it too", set(left_on()) == {away_sid} and not client.state(pty)["net"], left_on())
 
+    def allowed(tab):
+        """The person ticks *tab*'s box, once its session can use it."""
+        e2e_service.core_call("debug_reach_forwarder", tab.pty_id, True)
+        yield from wait(lambda: net_box(tab._reach_chip)[1])
+        tick_net(tab._reach_chip, True)
+        yield from wait(lambda: left_on() == {tab.session_id: filed(tab.pty_id)})
+
     # Ended and started again by another client: nothing here shows it.
     other = SocketLink(api_server.socket_path(os.environ["COLLINS_APP_ID"]), device=OTHER_DEVICE)
     other.connect()
@@ -838,13 +820,26 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     yield from wait(lambda: win.store.pty_for(away_sid) == new_pty)
     yield 500
     check("started again elsewhere, it is lent nothing by itself", offers[sent:] == [] and client.lent() == {}, (offers[sent:], client.lent()))
-    check("…and is not forgotten", left_on() == {away_sid: filed(away_pty)}, left_on())
+    check("…and forgotten, for that run is over", left_on() == {}, left_on())
     away = yield from opened(win, away_sid, new_pty)
-    check("opened here, it is lent the network", client.lent() == {new_pty: "net"} and away._reach_chip._net_box.get_active(), client.lent())
-    yield from wait(lambda: net_box(away._reach_chip) == (True, True, STARTING, False))
-    check("…which it is still starting to be able to use, launched by another", net_box(away._reach_chip) == (True, True, STARTING, False), net_box(away._reach_chip))
-    yield from wait(lambda: left_on() == {away_sid: filed(new_pty)})
-    check("…and written down where it runs now", left_on() == {away_sid: filed(new_pty)}, left_on())
+    away_chip, starting = away._reach_chip, (False, False, STARTING, False)
+    yield from wait(lambda: net_box(away_chip) == starting)
+    check("opened here, it is lent nothing either", client.lent() == {} and net_box(away_chip) == starting, (client.lent(), net_box(away_chip)))
+    yield from allowed(away)
+    check("…until it is ticked, and written down where it runs now", left_on() == {away_sid: filed(new_pty)}, left_on())
+
+    # Stopped at this window, and resumed.
+    page = page_of(win, away)
+    win._confirmed_closes.add(page)
+    win.tab_view.close_page(page)
+    yield from wait(lambda: new_pty not in win.store.agent_ptys() and away not in tabs_of(win))
+    check("stopped here, it is forgotten with its run", client.lent() == {} and left_on() == {}, (client.lent(), left_on()))
+    away = yield from resumed(win, away_sid)
+    yield 500
+    check("resumed, it is lent nothing", client.lent() == {} and left_on() == {}, (client.lent(), left_on()))
+    check("…its box unticked", not away._reach_chip._net_box.get_active())
+    new_pty = away.pty_id
+    yield from allowed(away)
     away_pty = new_pty
     back = yield from opened(win, sid, pty)
     yield from wait(lambda: tabs_of(win) == [back])
@@ -866,9 +861,9 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
 
     # It launches able to route, and its forwarder comes, goes and stays away.
     again_pty, again_chip = again.pty_id, again._reach_chip
-    starting = (False, False, STARTING, False)
     check("…and said to be starting", net_box(again_chip) == starting, net_box(again_chip))
-    e2e_service.core_call("debug_reach_forwarder", again_pty, True)
+    yield from allowed(again)
+    starting = (True, True, STARTING, False)  # as it reads ticked
     grace(1)
     e2e_service.core_call("debug_reach_forwarder", again_pty, False)
     yield from wait(lambda: net_box(again_chip)[3])
@@ -882,6 +877,9 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     check("restarted, no other is offered until the service says that this one failed", told == after, steps)
     grace(60)
     yield from wait(lambda: again.probe("restart_ticks") is None and again.takes_prompt())
+    stands = net_box(again_chip)[0] and client.lent() == {again_pty: "net"} and again.pty_id == again_pty
+    check("…and it is the same run: the box is ticked still", stands, (net_box(again_chip), client.lent()))
+    check("…and left on for it", left_on() == {away_sid: filed(again_pty)}, left_on())
 
     # One the service takes and says nothing more of, as of a CLI that never
     # leaves. The chip hears what a check makes up here, never the service.
@@ -913,13 +911,9 @@ def network_after(win, tab, away: tuple[str, int], sent: int):
     link.send, reachstatus.RESTART_WAIT_S = real_send, patience
 
     # Archived by another client's hand, with no tab here.
-    e2e_service.core_call("debug_reach_forwarder", again_pty, True)
-    yield from wait(lambda: net_box(again._reach_chip)[1])
-    tick_net(again._reach_chip, True)
-    yield from wait(lambda: left_on() == {away_sid: filed(again_pty)})
     back = yield from opened(win, sid, pty)
     yield from wait(lambda: tabs_of(win) == [back])
-    check("ticked again, it is left on", left_on() == {away_sid: filed(again_pty)} and tabs_of(win) == [back], left_on())
+    check("its tab gone, it is left on", left_on() == {away_sid: filed(again_pty)} and tabs_of(win) == [back], left_on())
     theirs.request({"t": "store.archive", "sessions": [away_sid], "archived": True})
     yield from wait(lambda: again_pty not in win.store.agent_ptys() and left_on() == {} == client.lent())
     check("archived by another client, it is forgotten here", left_on() == {} and client.lent() == {}, (left_on(), client.lent()))
@@ -1093,7 +1087,7 @@ def steps():
     check("…and its command ended", ended)
 
     # -- a session put away ----------------------------------------------------------------
-    yield from put_away(win, other)
+    yield from put_away(win)
     check("the project's archive ended its other session too", pty not in win.store.agent_ptys())
 
     # -- a session that ends in its tab -----------------------------------------------------

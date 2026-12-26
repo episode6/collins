@@ -2756,11 +2756,6 @@ class App(Adw.Application):
         self.reach_memory = NetMemory(
             self.reach_client, self.state, self.store, via=lambda: self.current_connection.via
         )
-        # A session trashed or deleted by another client: what is left of it here.
-        self.state.connect_changed(
-            lambda key, entry, _reverted: self.reach_memory.record_changed(key, entry)
-        )
-        self.store.connect("removed", lambda _store, session: self.reach_memory.forget_removed(session))
         # What is lent outlives the tab, so it is followed here and not by a
         # tab: each change (on whatever thread) lands on the rows, the status
         # icon and the chips; a session a lent one started is lent the same;
@@ -2805,8 +2800,7 @@ class App(Adw.Application):
             return
         # The history is in: a row that arrives from here on is news.
         self.notification_center.resynced()
-        self._refresh_service_status()
-        self.reach_memory.open()
+        self.reach_memory.open(whole=self._refresh_service_status())
 
     def _sync_lent(self) -> bool:
         """What this device lends some session moved, or the networks it would
@@ -2889,6 +2883,7 @@ class App(Adw.Application):
 
             def refused(refusal: RequestRefused) -> None:
                 if refusal.msgid.startswith(protocol.PTY_GONE_MSGID):
+                    self.reach_memory.over(pty)
                     self.reach_client.forget(pty)
 
             self._service_link.send({"t": "pty.info", "pty": pty}, lives, refused)
@@ -2941,17 +2936,21 @@ class App(Adw.Application):
             log.info("the service has no files capability: the editor cannot open files")
         remotefiles.install(link)
 
-    def _refresh_service_status(self) -> None:
+    def _refresh_service_status(self) -> bool:
         """The sandbox probe's verdict so far (the service's; a client never
         probes): what the sidebar, the new-chat screen and Preferences
         read (sandboxstatus). Asked at connect and again after a reconnect;
         the `sandbox what=probe` event keeps it between. And where the
         service's claude CLI is, which the welcome gate reads (remotecli), and
-        whether it can launch a session able to route (reachstatus)."""
+        whether it can launch a session able to route (reachstatus).
+
+        Returns whether its table of ptys is whole: not when it could not read
+        its keeper, whose ptys run on unlisted, nor when it did not answer."""
         try:
             status = self._service_link.call({"t": "service.status"})
+            whole = not status.get("keeper_unread")
         except RequestRefused:
-            status = {}
+            status, whole = {}, False
         # A reason from a server that does not list `sandbox` is nobody's to
         # read (D5): absent is "unknown", which hides every sandbox surface.
         sandboxstatus.set_probe_reason(status.get("sandbox") if apilink.has(protocol.CAP_SANDBOX) else None)
@@ -2963,6 +2962,7 @@ class App(Adw.Application):
         # service's paths are abbreviated with, never this device's.
         home = status.get("home")
         self._service_link.service_home = home if isinstance(home, str) else None
+        return whole
 
     # -- the connection's life (§3.20) ------------------------------------------
 
@@ -3063,10 +3063,9 @@ class App(Adw.Application):
         # announces once, with the history whole, so no standing desktop
         # notification comes down for a row the service still holds unread.
         self.notification_center.resynced()
-        self._refresh_service_status()
         # Before the tabs are back, which ask it what was left on; a session
         # with no tab is lent the network again by this alone.
-        self.reach_memory.open()
+        self.reach_memory.open(whole=self._refresh_service_status())
         if getattr(self, "_switched", False):
             # Another machine's service (§3.24): the usage panel's numbers
             # were the old login's; it asks the new service for its own.

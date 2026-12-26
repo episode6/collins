@@ -584,6 +584,25 @@ def test_a_fresh_spawn_is_an_unresolved_running_pty(world, tmp_path, monkeypatch
     assert _pump(8, lambda: remote.unresolved_ptys() == {})
 
 
+def test_the_table_of_ptys_is_whole_when_a_subscription_returns(world, tmp_path, monkeypatch):
+    """What this device remembers of a pty that is not in it is dropped then
+    (`reachnet.NetMemory.open`)."""
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    _sleeping_cli(tmp_path, monkeypatch)
+    store, remote, _state, ids, link = world
+    named, nameless = _spawn(link, tmp_path, store, session=ids["alpha1"]), _spawn(link, tmp_path, store)
+    remote.reset()
+    assert remote.agent_ptys() == {}
+    remote.subscribe()
+    assert {pty: row["session"] for pty, row in remote.agent_ptys().items()} == {
+        named: ids["alpha1"],
+        nameless: None,
+    }
+    for pty in (named, nameless):
+        link.call({"t": "close", "pty": pty, "mode": "kill"})
+    assert _pump(8, lambda: remote.agent_ptys() == {})
+
+
 def test_what_is_lent_follows_the_pty_table_to_its_row(world):
     """`set_lent` speaks of ptys and a row of sessions: the mark comes when
     the pty is known to be the session's, whichever is told first, and goes
@@ -710,14 +729,13 @@ def test_a_forgotten_event_is_announced(world):
     assert seen == [ids["alpha1"]]
 
 
-def test_a_removed_item_is_announced_and_is_no_forgotten_one(world):
+def test_a_removed_item_is_dropped_and_is_no_forgotten_one(world):
     """A transcript can be missing for one scan: nothing here closes on it."""
     _store, remote, _state, ids, link = world
     seen = []
-    remote.connect("removed", lambda _s, sid: seen.append((sid, sid in remote.known_sessions)))
-    remote.connect("forgotten", lambda _s, sid: seen.append("forgotten"))
+    remote.connect("forgotten", lambda _s, sid: seen.append(sid))
     link.dispatch({"t": "item", "session": ids["alpha1"], "removed": True})
-    assert seen == [(ids["alpha1"], False)]
+    assert ids["alpha1"] not in remote.known_sessions and seen == []
 
 
 def test_a_rows_resume_directory_is_the_services_answer(world):

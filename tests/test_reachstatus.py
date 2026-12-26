@@ -342,7 +342,7 @@ def test_only_the_boxs_own_handler_and_what_it_left_on_turn_the_network_on() -> 
         ("reachchip", "_on_net_toggled", "box.get_active()"),
         ("reachchip", "_on_toggled", ""),
         ("reachnet", "follow", "True"),
-        ("terminal", "_reach_start", "net or memory.stored(session)"),
+        ("terminal", "_reach_start", "net or memory.stored(session, pty)"),
     ]
 
 

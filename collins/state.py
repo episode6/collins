@@ -1243,7 +1243,7 @@ class AppState:
     def reach_net(self) -> dict[str, dict]:
         """Which sessions this device goes on lending its network to (client
         reach), this device's: session id → {"net": True, "pty": the agent pty
-        it was last on for, "via": the connection it was filed over, as
+        it is on for and good for alone, "via": the connection it was filed over, as
         [target, remote app id, discovery command], each "" for this
         computer's own service}. Commands are never in it (they are remembered
         nowhere). Not `reach_sessions`, which is the
