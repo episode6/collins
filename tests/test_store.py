@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import uuid
 
 import pytest
@@ -460,20 +461,433 @@ def test_a_scan_without_the_cli_keeps_the_rows_and_the_monitors(app_state, proje
 
     monkeypatch.setattr(chats_mod, "sweep_orphan_chat_dirs", lambda refs: None)
     monkeypatch.setattr(store_mod.SessionStore, "_request_titles", lambda self, sessions: None)
+    # The first landing makes the monitors, which asks for a scan: not on a
+    # thread of its own here, which would land in some other test's main loop.
+    monkeypatch.setattr(store_mod.SessionStore, "refresh", lambda self: None)
     store = store_mod.SessionStore(app_state.AppState())
     try:
         store._on_scanned(discover_sessions())
         rows = store.model.get_n_items()
-        watched = len(store._monitors)
+        watched = dict(store._monitors)
         assert rows and watched
 
         monkeypatch.setattr(providers_mod.ClaudeProvider, "available", lambda self: False)
         store._on_scanned(discover_sessions())
         assert store.model.get_n_items() == rows
-        assert len(store._monitors) == watched
+        assert store._monitors == watched  # the same objects
+        assert not any(monitor.is_cancelled() for monitor in watched.values())
     finally:
-        for monitor in store._monitors:
+        for monitor in store._monitors.values():
             monitor.cancel()
+
+
+class _Monitor:
+    """A folder's monitor. Cancelled, it delivers nothing, not even what
+    happened before: what a real one does."""
+
+    def __init__(self, path):
+        self.path = path
+        self.cancelled = False
+        self._handler = None
+
+    def connect(self, signal, handler):
+        assert signal == "changed"
+        self._handler = handler
+
+    def cancel(self):
+        self.cancelled = True
+
+    def emit(self):
+        if not self.cancelled:
+            self._handler(self, None, None, None)
+
+
+class _Scans:
+    """A store whose scans, landings and timers are held until the test runs
+    them, so that a write falls exactly where the test puts it."""
+
+    def __init__(self, root):
+        self.root = root
+        self.store = None
+        self.asked = []  # every folder a monitor was asked for, in order
+        self.monitors = []  # every monitor made
+        self.refused = set()  # folders no monitor can be had for
+        self.workers = []
+        self.landings = []
+        self.timers = []
+        self.started = 0  # scans started so far
+        self.watched_at_start = []  # per scan: the folders watched as it started
+
+    # -- what the store is given in place of the real ones
+
+    def watch(self, path):
+        self.asked.append(str(path))
+        if str(path) in self.refused:
+            return None
+        monitor = _Monitor(str(path))
+        self.monitors.append(monitor)
+        return monitor
+
+    def thread_started(self, target):
+        self.started += 1
+        self.watched_at_start.append({m.path for m in self.monitors if not m.cancelled})
+        self.workers.append(target)
+
+    # -- what a test does
+
+    @property
+    def pending(self):
+        under_way = bool(self.workers or self.landings)
+        assert self.store._scanning is under_way
+        return under_way
+
+    def look(self):
+        """Run the scan's worker: it reads the disk now."""
+        self.workers.pop(0)()
+
+    def land(self):
+        fn, args = self.landings.pop(0)
+        assert fn(*args) == store_mod.GLib.SOURCE_REMOVE
+
+    def due(self):
+        """Run the debounce, whose time is up. What it answered."""
+        assert len(self.timers) == 1
+        again = self.timers[0]()
+        if again == store_mod.GLib.SOURCE_REMOVE:
+            self.timers.pop(0)
+        return again
+
+    def scan(self):
+        self.look()
+        self.land()
+
+    def settle(self):
+        """The store as it stands a while after its start."""
+        self.store.start()
+        self.scan()
+        assert not self.pending and not self.timers
+
+    def folder(self, name="-home-user-alpha"):
+        return str(self.root / name)
+
+    def monitor(self, name="-home-user-alpha"):
+        """The live monitor of a folder of the projects directory."""
+        (live,) = [m for m in self.monitors if m.path == self.folder(name) and not m.cancelled]
+        return live
+
+    def root_monitor(self):
+        (live,) = [m for m in self.monitors if m.path == str(self.root) and not m.cancelled]
+        return live
+
+    def write(self, name="-home-user-alpha", cwd="/home/user/alpha"):
+        """One more transcript in a folder, made if it is not there. Its id."""
+        from conftest import make_transcript_lines
+
+        folder = self.root / name
+        folder.mkdir(exist_ok=True)
+        session_id = str(uuid.uuid4())
+        lines = make_transcript_lines(cwd, "Written meanwhile")
+        (folder / f"{session_id}.jsonl").write_text(
+            "\n".join(json.dumps(line) for line in lines), encoding="utf-8"
+        )
+        return session_id
+
+    def listed(self, session_id):
+        return self.store.get_item(session_id) is not None
+
+
+@pytest.fixture
+def scanned_store(app_state, projects_dir, monkeypatch):
+    """A store watched through fake monitors and scanned by hand, not started
+    (`_Scans`)."""
+    scans = _Scans(projects_dir[0])
+
+    class _KeptThread:
+        def __init__(self, target, daemon=None):
+            self._target = target
+
+        def start(self):
+            scans.thread_started(self._target)
+
+    def idle_add(fn, *args, priority=None):
+        assert priority == store_mod.GLib.PRIORITY_DEFAULT
+        scans.landings.append((fn, args))
+
+    def timeout_add(ms, fn):
+        assert ms == store_mod._DEBOUNCE_MS
+        scans.timers.append(fn)
+
+    monkeypatch.setattr(chats_mod, "sweep_orphan_chat_dirs", lambda refs: None)
+    monkeypatch.setattr(store_mod.SessionStore, "_request_titles", lambda self, sessions: None)
+    monkeypatch.setattr(store_mod.SessionStore, "_request_prompt_prs", lambda self, sessions: None)
+    monkeypatch.setattr(store_mod.SessionStore, "_watch", lambda self, path: scans.watch(path))
+    monkeypatch.setattr(store_mod.threading, "Thread", _KeptThread)
+    monkeypatch.setattr(store_mod.GLib, "idle_add", idle_add)
+    monkeypatch.setattr(store_mod.GLib, "timeout_add", timeout_add)
+    scans.store = store_mod.SessionStore(app_state.AppState())
+    return scans
+
+
+def test_a_transcript_written_after_the_scan_looked_is_listed(scanned_store):
+    """The landing used to replace every monitor, and the event of a file
+    written since the scan had looked went with the old one."""
+    scans = scanned_store
+    scans.settle()
+    monitor = scans.monitor()
+
+    scans.store.refresh()
+    scans.look()
+    written = scans.write()
+    scans.land()
+    assert not scans.listed(written)
+    assert not monitor.cancelled and scans.monitor() is monitor
+
+    monitor.emit()
+    assert scans.due() == store_mod.GLib.SOURCE_REMOVE
+    scans.scan()
+    assert scans.listed(written)
+    assert not scans.pending
+
+
+def test_monitors_of_watched_folders_survive_a_scan(scanned_store):
+    scans = scanned_store
+    scans.settle()
+    watched = dict(scans.store._monitors)
+    assert set(watched) == {
+        str(scans.root), scans.folder("-home-user-alpha"), scans.folder("-home-user-beta")
+    }
+
+    for _again in range(2):
+        scans.store.refresh()
+        scans.scan()
+    assert scans.store._monitors == watched  # the same objects
+    assert sorted(scans.asked) == sorted(watched)  # once each
+    assert not any(monitor.cancelled for monitor in scans.monitors)
+    assert not scans.pending
+
+
+def test_a_folder_that_is_gone_loses_its_monitor(scanned_store):
+    scans = scanned_store
+    scans.settle()
+    gone, stays, root = scans.monitor("-home-user-beta"), scans.monitor(), scans.root_monitor()
+
+    shutil.rmtree(gone.path)
+    scans.store.refresh()
+    scans.scan()
+    assert gone.cancelled and gone.path not in scans.store._monitors
+    assert scans.monitor() is stays and scans.root_monitor() is root
+    assert not scans.pending
+
+
+def test_start_watches_before_it_looks_and_scans_once(scanned_store):
+    scans = scanned_store
+    scans.store.start()
+    assert scans.pending
+    folders = {str(scans.root), scans.folder("-home-user-alpha"), scans.folder("-home-user-beta")}
+    assert scans.watched_at_start == [folders]
+
+    scans.scan()
+    assert scans.store.model.get_n_items() == 3
+    assert not scans.pending and scans.started == 1
+
+
+def test_a_new_folder_is_watched_and_scanned_once_more(scanned_store):
+    """A folder is watched from the landing after it was made: what was written
+    there between that scan's look and its monitor has no event."""
+    scans = scanned_store
+    scans.settle()
+
+    first = scans.write("-home-user-gamma", "/home/user/gamma")
+    scans.root_monitor().emit()
+    scans.due()
+    scans.look()
+    second = scans.write("-home-user-gamma", "/home/user/gamma")
+    scans.land()
+    assert scans.monitor("-home-user-gamma")
+    assert scans.listed(first) and not scans.listed(second)
+    assert scans.pending
+
+    scans.scan()
+    assert scans.listed(first) and scans.listed(second)
+    assert not scans.pending
+
+
+def test_a_refresh_asked_during_a_scan_runs_after_it(scanned_store):
+    scans = scanned_store
+    scans.settle()
+
+    scans.store.refresh()
+    scans.look()
+    written = scans.write()
+    for _asked in range(3):
+        scans.store.refresh()
+    before = scans.started
+    scans.land()
+    assert not scans.listed(written)
+    assert scans.pending and scans.started == before + 1
+
+    scans.scan()
+    assert scans.listed(written)
+    assert not scans.pending
+
+
+def test_a_debounce_due_during_a_scan_stays_queued(scanned_store):
+    scans = scanned_store
+    scans.settle()
+
+    scans.store.refresh()
+    scans.monitor().emit()
+    assert scans.due() == store_mod.GLib.SOURCE_CONTINUE
+    assert scans.store._refresh_queued
+    scans.monitor().emit()
+    assert len(scans.timers) == 1
+
+    scans.scan()
+    assert not scans.pending  # it waits for its time, not for the landing
+
+    assert scans.due() == store_mod.GLib.SOURCE_REMOVE
+    assert scans.pending and not scans.store._refresh_queued
+
+
+def test_constant_writes_cost_one_scan_per_debounce(scanned_store):
+    """No scan may start the next one: a session that writes all the time, in
+    a list whose scan outlasts the debounce, would keep a core busy."""
+    scans = scanned_store
+    scans.settle()
+    before = scans.started
+
+    came_due = 0
+    for _round in range(20):
+        scans.monitor().emit()  # before the scan
+        assert scans.due() == store_mod.GLib.SOURCE_REMOVE
+        came_due += 1
+        scans.monitor().emit()  # during it, before its look and after
+        assert scans.due() == store_mod.GLib.SOURCE_CONTINUE
+        scans.look()
+        scans.monitor().emit()
+        assert scans.due() == store_mod.GLib.SOURCE_CONTINUE
+        scans.land()
+        assert not scans.pending
+        scans.monitor().emit()  # after it
+    assert scans.started - before == came_due
+
+
+def test_a_scan_that_raises_leaves_the_store_working(scanned_store, monkeypatch, caplog):
+    """The gate used to stay shut: no scan until the service was restarted."""
+    scans = scanned_store
+    scans.settle()
+    rows = scans.store.model.get_n_items()
+    written = scans.write()
+
+    def broken():
+        raise OSError("the disk went away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store_mod, "discover_sessions", broken)
+        scans.store.refresh()
+        scans.look()
+        assert "the disk went away" in caplog.text
+        made = scans.write("-home-user-gamma", "/home/user/gamma")
+        scans.land()
+        assert scans.store.model.get_n_items() == rows
+        assert scans.monitor("-home-user-gamma")  # watched all the same
+        assert scans.pending  # for the new folder alone
+        scans.scan()
+        assert not scans.pending  # and no retry of its own
+
+    scans.store.refresh()
+    scans.scan()
+    assert scans.listed(written) and scans.listed(made)
+
+    monkeypatch.setattr(store_mod, "discover_sessions", broken)
+    scans.store.refresh()
+    scans.look()
+    scans.store.refresh()
+    scans.land()
+    assert scans.pending
+    scans.scan()
+    assert not scans.pending
+
+
+def test_a_landing_that_raises_still_runs_the_refresh_asked_for(scanned_store, monkeypatch):
+    scans = scanned_store
+    scans.settle()
+
+    def broken(_store, _sessions):
+        raise ValueError("a row that cannot be shown")
+
+    scans.store.refresh()
+    scans.look()
+    written = scans.write()
+    scans.store.refresh()
+    with monkeypatch.context() as patch:
+        patch.setattr(store_mod.SessionStore, "_land_sessions", broken)
+        with pytest.raises(ValueError):
+            scans.land()
+    assert scans.pending
+
+    scans.scan()
+    assert scans.listed(written)
+    assert not scans.pending
+
+
+def test_a_scan_that_cannot_start_leaves_the_gate_open(scanned_store, monkeypatch, caplog):
+    """Nothing would ever land, and a debounce would wait for it for good."""
+    scans = scanned_store
+    scans.settle()
+    written = scans.write()
+    scans.monitor().emit()
+
+    class _NoThread:
+        def __init__(self, target, daemon=None):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store_mod.threading, "Thread", _NoThread)
+        scans.store.refresh()
+        assert "can't start new thread" in caplog.text
+        assert not scans.pending and not scans.store._rescan
+        assert scans.due() == store_mod.GLib.SOURCE_REMOVE
+        assert not scans.pending and not scans.timers
+
+    scans.store.refresh()
+    scans.scan()
+    assert scans.listed(written)
+    assert not scans.pending
+
+
+def test_a_folder_that_cannot_be_watched_is_tried_again(scanned_store):
+    scans = scanned_store
+    beta = scans.folder("-home-user-beta")
+    scans.refused.add(beta)
+    scans.settle()  # it starts no scan of its own
+    assert beta not in scans.store._monitors
+    assert scans.asked.count(beta) == 2  # at the start, and at the landing
+
+    scans.store.refresh()
+    scans.scan()
+    assert scans.asked.count(beta) == 3 and not scans.pending
+
+    scans.refused.clear()
+    scans.store.refresh()
+    scans.scan()
+    assert scans.monitor("-home-user-beta") and scans.pending
+    scans.scan()
+    assert not scans.pending
+
+
+def test_a_monitor_that_is_refused_is_none(app_state, monkeypatch):
+    """Where GLib refuses a monitor, `_watch` answers None."""
+
+    class _Refusing:
+        def monitor_directory(self, _flags, _cancellable):
+            raise store_mod.GLib.Error("refused")
+
+    monkeypatch.setattr(store_mod.Gio.File, "new_for_path", lambda path: _Refusing())
+    assert store_mod.SessionStore(app_state.AppState())._watch("/nowhere") is None
 
 
 def test_manual_refresh_forces_a_rebuild_report(app_state, projects_dir, monkeypatch):

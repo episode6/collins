@@ -428,6 +428,10 @@ downloads of each version, see the
   PR chips and the editor's agent files stopped updating, and finishes
   were judged without it, for the rest of the run.
 
+- **A session written while the list was being read shows up.** A session
+  whose transcript was written during a scan could stay out of the sidebar
+  until something else changed in a project's folder. It is now listed by
+  itself, and a refresh asked during a scan is no longer dropped.
 - **A sidebar menu stays open when the list changes under it.** A
   right-click menu opened just after archiving a session closed by itself
   as the archive landed. It now closes early only when the session or
