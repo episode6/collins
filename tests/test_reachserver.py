@@ -58,7 +58,8 @@ def pump(until=None, seconds=5.0):
 
 
 class Relay:
-    """`open_exec` recorded, each end given the relay's four callbacks."""
+    """`open_exec` and `open_tcp` recorded, each end given the relay's four
+    callbacks."""
 
     def __init__(self):
         self.asked = []
@@ -67,7 +68,13 @@ class Relay:
         self.broken = False
 
     def open_exec(self, pty_id, argv, local):
-        self.asked.append((pty_id, argv))
+        self._open((pty_id, argv), local)
+
+    def open_tcp(self, pty_id, host, port, local):
+        self._open((pty_id, host, port), local)
+
+    def _open(self, asked, local):
+        self.asked.append(asked)
         self.end = local
         local.on_data = lambda data: self.heard.append(("data", data))
         local.on_eof = lambda: self.heard.append(("eof",))
@@ -138,8 +145,22 @@ class World:
         self.relay = Relay()
         self.owners = {os.getpid(): PTY}
         self.asked_for = []
-        self.server = reachserver.ReachServer(path, self.relay, self.find, peer=pinned)
+        # Who holds each agent pty's namespace: the peers here (this process)
+        # PTY's, and no other's.
+        self.holders = {PTY: os.getpid()}
+        self.forwarders = []  # as told: (pty, whether it has one)
+        self.forwarder = None
+        self.server = reachserver.ReachServer(
+            path, self.relay, self.find, self.holds, self.forwarder_is, peer=pinned
+        )
         self.peers = []
+
+    def holds(self, pty_id, pid):
+        return self.holders.get(pty_id) == pid
+
+    def forwarder_is(self, pty_id, forwarder):
+        self.forwarders.append((pty_id, forwarder is not None))
+        self.forwarder = forwarder
 
     def find(self, pid):
         self.asked_for.append(pid)
@@ -161,6 +182,15 @@ class World:
         peer = self.connect(**kwargs)
         peer.send(line if isinstance(line, bytes) else json.dumps(line).encode() + b"\n")
         return peer
+
+    def dialled(self, **kwargs):
+        """A `tcp` asked for and accepted: (the peer, its end)."""
+        before = len(self.relay.asked)
+        peer = self.ask({"v": 1, "op": "tcp", "pty": PTY, "host": "192.168.1.5", "port": 80}, **kwargs)
+        pump(lambda: len(self.relay.asked) > before)
+        self.relay.end.accept()
+        assert peer.read(len(OK)) == OK
+        return peer, self.relay.end
 
     def command(self, *argv, **kwargs):
         """An `exec` asked for and accepted: (the peer, its end)."""
@@ -201,8 +231,10 @@ def world(tmp_path):
         b'{"v":"1","op":"exec","argv":["true"]}\n',
         b'{"v":1,"argv":["true"]}\n',
         b'{"v":1,"op":["exec"],"argv":["true"]}\n',
-        b'{"v":1,"op":"forwarder","pty":7}\n',
-        b'{"v":1,"op":"tcp","pty":7,"host":"192.168.1.5","port":80}\n',
+        b'{"v":1,"op":"forwarder"}\n',
+        b'{"v":1,"op":"forwarder","pty":"7"}\n',
+        b'{"v":1,"op":"forwarder","pty":true}\n',
+        b'{"v":1,"op":"tcp","host":"192.168.1.5","port":80}\n',
         b'{"v":1,"op":"shell"}\n',
         b'{"v":1,"op":""}\n',
     ],
@@ -722,6 +754,294 @@ def test_a_peer_that_goes_during_the_flush_ends_it(world):
     assert world.relay.heard == []
 
 
+# ---- the forwarder of a ready session, and whose it may be ------------------------
+
+FORWARDER = {"v": 1, "op": "forwarder", "pty": PTY}
+TCP = {"v": 1, "op": "tcp", "pty": PTY, "host": "192.168.1.5", "port": 80}
+
+
+def routes_said(peer):
+    pump(lambda: peer.take() or b"\n" in peer.got)
+    line, _, rest = bytes(peer.got).partition(b"\n")
+    peer.got[:] = rest
+    return json.loads(line)
+
+
+def test_a_forwarder_is_registered_and_told_the_routes_at_every_change(world):
+    peer = world.ask(FORWARDER)
+    assert peer.read(len(OK)) == OK
+    assert world.forwarders == [(PTY, True)] and world.asked_for == []
+    world.forwarder.set_routes([])
+    world.forwarder.set_routes(["192.168.1.0/24", "10.0.0.0/8"])
+    assert routes_said(peer) == {"routes": []}
+    assert routes_said(peer) == {"routes": ["192.168.1.0/24", "10.0.0.0/8"]}
+    peer.send(b"whatever it says is not read as anything\n")
+    pump(seconds=0.02)
+    assert not peer.ended
+    peer.sock.close()
+    pump(lambda: len(world.forwarders) == 2)
+    assert world.forwarders == [(PTY, True), (PTY, False)]
+    assert world.relay.asked == []
+
+
+@pytest.mark.parametrize("line", [FORWARDER, TCP])
+def test_only_the_holder_of_the_ptys_namespace_is_served(world, line):
+    """Any other program that says it is one is refused, the session's own
+    too, and the forwarder there is stays the one."""
+    real = world.ask(FORWARDER)
+    assert real.read(len(OK)) == OK
+    world.holders[PTY] = os.getppid()
+    assert world.ask(line).rest() == ERROR
+    world.holders[PTY] = os.getpid()
+    assert world.ask({**line, "pty": PTY + 1}).rest() == ERROR
+    assert world.relay.asked == [] and world.forwarders == [(PTY, True)]
+    world.forwarder.set_routes(["10.0.0.0/8"])
+    assert routes_said(real) == {"routes": ["10.0.0.0/8"]}
+
+
+@pytest.mark.parametrize("line", [FORWARDER, TCP])
+def test_a_forwarder_nobody_can_vouch_for_is_refused(world, line, pin):
+    """As in the lookup of a command's caller: its pid may be another's by
+    the time its place is read, so the pidfd is asked after it."""
+    world.server._peer_of = lambda _connection: (os.getpid(), None)
+    assert world.ask(line).rest() == ERROR
+
+    def is_holder(_pty, _pid):
+        pin.exits()
+        return True
+
+    world.server._peer_of = lambda _connection: (os.getpid(), pin.fd)
+    world.server._is_holder = is_holder
+    assert world.ask(line).rest() == ERROR
+    assert world.relay.asked == [] and world.forwarders == []
+
+
+def test_the_newest_forwarder_of_a_pty_is_the_one(world):
+    first = world.ask(FORWARDER)
+    pump(lambda: world.forwarders)
+    second = world.ask(FORWARDER)
+    pump(lambda: len(world.forwarders) == 2)
+    assert first.rest() == OK  # closed: it would redirect by an old list
+    assert world.forwarders == [(PTY, True)] * 2  # and never "none any more"
+    world.forwarder.set_routes(["10.0.0.0/8"])
+    assert second.read(len(OK)) == OK and routes_said(second) == {"routes": ["10.0.0.0/8"]}
+    second.sock.close()
+    pump(lambda: len(world.forwarders) == 3)
+    assert world.forwarders[-1] == (PTY, False)
+
+
+def test_a_forwarder_that_reads_nothing_is_closed(world, monkeypatch):
+    monkeypatch.setattr(reachserver, "ROUTE_LINES_MAX", 3)
+    world.ask(FORWARDER, sndbuf=4096)
+    pump(lambda: world.forwarders)
+    pump(seconds=0.02)
+    for n in range(200):
+        if world.forwarder is None:
+            break
+        world.forwarder.set_routes([f"10.{n}.0.0/16"] * 32)
+        pump(seconds=0.002)
+    assert world.forwarders == [(PTY, True), (PTY, False)]
+
+
+def test_the_stop_ends_a_forwarder(world):
+    peer = world.ask(FORWARDER)
+    assert peer.read(len(OK)) == OK
+    world.server.stop()
+    assert peer.rest() == b"" and world.forwarders[-1] == (PTY, False)
+
+
+# ---- a connection's bytes ---------------------------------------------------------
+
+
+def test_a_connection_is_asked_of_the_relay_as_it_was_said(world):
+    peer = world.ask({**TCP, "host": "nonsense", "port": "80"})
+    pump(lambda: world.relay.asked)
+    # (What is no address is the relay's to refuse, `open_tcp`.)
+    assert world.relay.asked == [(PTY, "nonsense", "80")] and world.asked_for == []
+    world.relay.end.refuse("policy")
+    assert peer.rest() == refused("policy")
+    assert world.relay.heard == []
+
+
+def test_bytes_go_both_ways_as_they_are(world):
+    peer, end = world.dialled()
+    peer.send(b"GET / HTTP/1.1\r\n\r\n")
+    pump(lambda: world.relay.heard)
+    assert world.relay.heard == [("data", b"GET / HTTP/1.1\r\n\r\n")]
+    data = bytes(range(256)) * 700  # past a record's bound: there are no records here
+    end.write(data)
+    assert peer.read(len(data)) == data
+
+
+def test_what_came_with_the_request_waits_for_the_answer(world):
+    peer = world.ask(json.dumps(TCP).encode() + b"\nearly")
+    peer.sock.shutdown(socket.SHUT_WR)
+    pump(lambda: world.relay.asked)
+    pump(seconds=0.02)
+    assert world.relay.heard == []
+    world.relay.end.accept()
+    assert world.relay.heard == []  # not from inside the relay's own call
+    pump(lambda: len(world.relay.heard) == 2)
+    assert world.relay.heard == [("data", b"early"), ("eof",)]
+
+
+def test_each_direction_ends_by_itself(world):
+    peer, end = world.dialled()
+    peer.send(b"request")
+    peer.sock.shutdown(socket.SHUT_WR)
+    pump(lambda: world.relay.said("eof"))
+    assert world.relay.heard == [("data", b"request"), ("eof",)]
+    end.write(b"answer")
+    end.eof()
+    assert peer.rest() == b"answer"
+    end.close("eof")
+    assert not world.server._wires and world.relay.said("closed") == []
+
+
+def test_the_clients_end_is_the_write_sides_once_everything_is_written(world):
+    peer, end = world.dialled(sndbuf=4096)
+    data = bytes(range(250)) * 800
+    end.write(data)
+    end.eof()
+    assert end.queued > 0
+    pump(seconds=0.02)
+    assert not peer.ended
+    got = peer.rest()
+    assert got == data
+    assert world.relay.heard == [("drained",)]
+    # The program may go on sending, for as long as it likes, and then go.
+    peer.send(b"more")
+    pump(lambda: world.relay.said("data"))
+    peer.sock.close()
+    pump(lambda: world.relay.said("eof"))
+    pump(seconds=0.05)
+    assert world.relay.said("closed") == []  # both directions ended: nothing was cut
+    end.close("eof")
+
+
+def test_the_last_bytes_of_a_peer_that_went_are_read_when_the_window_opens(world):
+    """The client ended first and its window is full: what the program sent
+    before it closed is in the socket still, and is neither lost nor
+    waited on in a busy loop."""
+    peer, end = world.dialled()
+    end.eof()
+    assert peer.rest() == b""
+    end.pause()
+    pump(seconds=0.02)
+    peer.send(b"last words")
+    peer.sock.close()
+    pump(seconds=0.05)
+    assert world.relay.heard == [] and end._wire._watch == 0
+    end.resume()
+    pump(lambda: world.relay.said("eof"))
+    assert world.relay.heard == [("data", b"last words"), ("eof",)]
+    end.close("eof")
+
+
+def test_a_connection_dropped_by_its_program_is_closed_and_not_ended(world):
+    for paused in (False, True):
+        world.relay.heard.clear()
+        peer, end = world.dialled()
+        if paused:
+            end.pause()
+        peer.sock.close()  # both directions at once, the client's not over
+        pump(lambda: world.relay.said("closed"))
+        assert world.relay.heard == [("closed",)]
+        end.write(b"nobody")
+        end.close("reset")
+
+
+def test_a_paused_connection_is_not_read(world):
+    peer, end = world.dialled()
+    end.pause()
+    peer.send(b"one")
+    peer.sock.shutdown(socket.SHUT_WR)
+    pump(seconds=0.03)
+    assert world.relay.heard == []
+    end.resume()
+    pump(lambda: world.relay.said("eof"))
+    assert world.relay.heard == [("data", b"one"), ("eof",)]
+
+
+def test_a_pause_from_inside_the_data_holds_the_end_back(world):
+    peer, end = world.dialled()
+
+    def data(got):
+        world.relay.heard.append(("data", got))
+        end.pause()
+
+    end.on_data = data
+    peer.send(b"one")
+    peer.sock.shutdown(socket.SHUT_WR)
+    pump(lambda: world.relay.said("data"))
+    pump(seconds=0.03)
+    assert world.relay.heard == [("data", b"one")]
+    end.resume()
+    pump(lambda: world.relay.said("eof"))
+
+
+def tcp_held(world):
+    """A connection whose peer has read nothing of its 200 KB yet."""
+    peer, end = world.dialled(sndbuf=4096)
+    data = bytes(range(250)) * 800
+    for start in range(0, len(data), 50_000):
+        end.write(data[start : start + 50_000])
+    pump(seconds=0.05)
+    assert 0 < end.queued < len(data)
+    return peer, end, data
+
+
+def test_a_finished_connection_writes_every_byte_to_a_slow_reader(world):
+    peer, end, data = tcp_held(world)
+    end.close("eof")
+    pump(seconds=0.05)
+    assert world.server._wires
+    assert peer.rest() == data
+    assert world.relay.heard == []  # nothing is called back after a close
+
+
+@pytest.mark.parametrize("reason", sorted(reach.CLOSE_REASONS - reach.CLEAN_CLOSES))
+def test_a_connection_ended_for_any_other_reason_is_closed_at_once(world, reason):
+    peer, end, data = tcp_held(world)
+    end.close(reason)
+    assert end.queued == 0 and not world.server._wires
+    got = peer.rest()
+    assert len(got) < len(data) and got == data[: len(got)]
+    assert world.relay.heard == []
+
+
+def test_a_reader_that_stopped_is_dropped_at_the_write_deadline(world, monkeypatch):
+    monkeypatch.setattr(reachserver, "WRITE_S", 0.2)
+    _peer, end, _data = tcp_held(world)
+    end.close("eof")
+    assert world.server._wires
+    pump(lambda: not world.server._wires)
+
+
+def test_a_connections_queue_and_its_draining(world):
+    peer, end, data = tcp_held(world)
+    held = end.queued
+    peer.read(50_000)
+    pump(lambda: end.queued < held)
+    peer.read(len(data) - 50_000)
+    pump(lambda: world.relay.said("drained"))
+    assert end.queued == 0 and world.relay.heard == [("drained",)]
+
+
+def test_nothing_is_said_after_a_refusal(world):
+    peer = world.ask(TCP)
+    pump(lambda: world.relay.asked)
+    end = world.relay.end
+    end.refuse("unreachable")
+    peer.sock.close()
+    pump(seconds=0.03)
+    end.write(b"late")
+    end.eof()
+    end.close("eof")
+    end.accept()
+    assert world.relay.heard == []
+
+
 # ---- how many are held -------------------------------------------------------------
 
 
@@ -761,53 +1081,58 @@ def test_a_full_house_drops_its_longest_silent_connection(full):
 
 def test_a_closing_connection_goes_when_none_is_silent(full):
     (one, first), (two, second) = full.command("one"), full.command("two")
-    slow, closing, _data = held(full)
-    closing.close("exit", 0)
+    ending = [held(full) for _ in range(3)]
+    for _peer, closing, _data in ending:
+        closing.close("exit", 0)
     pump(seconds=0.02)
-    assert len(full.server._wires) == 3
+    assert len(full.server._wires) == 5
     full.command("three")  # taken, and served
-    assert len(full.server._wires) == 3
-    got = slow.rest()  # cut short: what had gone out, and no status
+    assert len(full.server._wires) == 5
+    got = ending[0][0].rest()  # the longest closing, cut short: no status
     assert len(got) < 200_000
+    whole = b"".join(payload for kind, payload in records(ending[1][0].rest()) if kind == 1)
+    assert whole == ending[1][2]
     assert full.relay.said("closed") == []  # the streams hear nothing of it
     first.write(b"still")
     second.write(b"here")
     assert one.read(10) == record(1, b"still") and two.read(9) == record(1, b"here")
 
 
-def test_a_full_house_of_streams_refuses_the_newcomer(full):
-    streams = [full.command(f"s{n}") for n in range(3)]
-    asked = len(full.relay.asked)
-    # The answer is there for one that has said nothing, and for one whose
-    # request was written before it was accepted, which is never read.
-    for early in (b"", json.dumps(ASK).encode() + b"\n"):
-        assert full.connect(early=early).rest() == refused("limit")
-    assert len(full.pins) == 3 and len(full.relay.asked) == asked and len(full.server._wires) == 3
-    # One that is asked for and not answered yet is a stream too, and each
-    # goes on carrying its records.
+def test_streams_take_no_room(full):
+    """As many as the bound and more, and a newcomer is served all the same:
+    how many a pty may have is the relay's to say."""
+    streams = [full.command(f"s{n}") for n in range(4)] + [full.dialled()]
+    streams.append(full.command("one more"))
+    assert len(full.server._wires) == 6
     for peer, end in streams:
-        end.write(b"out")
-        assert peer.read(8) == record(1, b"out")
         peer.send(record(0, b"in"))
-    pump(lambda: len(full.relay.said("data")) == 3)
+        end.write(b"out")
+    for n, (peer, _end) in enumerate(streams):
+        assert peer.read(3) == b"out" if n == 4 else peer.read(8) == record(1, b"out")
+    pump(lambda: len(full.relay.said("data")) == 6)
     assert full.relay.said("closed") == []
 
 
-def test_a_stream_not_answered_yet_is_never_dropped_for_room(full):
-    for n in range(3):
-        full.ask(ASK)
-        pump(lambda n=n: len(full.relay.asked) == n + 1)
-    assert full.connect().rest() == refused("limit")
-    assert full.relay.heard == [] and len(full.relay.asked) == 3
-
-
-def test_room_comes_back(full):
-    streams = [full.command(f"s{n}") for n in range(3)]
-    assert full.connect().rest() == refused("limit")
-    peer, end = streams[1]
-    end.close("exit", 0)
-    assert peer.rest() == record(4, b"\0")
-    full.command("again")
+def test_only_the_silent_are_dropped_for_room(full):
+    """Not a forwarder, not a stream, not one that is asked for and not
+    answered yet, however long each has been there."""
+    forwarder = full.ask(FORWARDER)
+    assert forwarder.read(len(OK)) == OK
+    stream, end = full.command("open")
+    full.ask(ASK)
+    pump(lambda: len(full.relay.asked) == 2)
+    silent = [full.connect() for _ in range(3)]
+    pump(seconds=0.02)
+    assert not any(peer.take() or peer.ended for peer in silent)  # room for as many as the bound
+    for peer in silent:
+        full.connect()
+        assert peer.rest() == b""  # each in its turn
+    assert len(full.server._wires) == 6
+    assert full.forwarders == [(PTY, True)] and full.relay.heard == []
+    full.forwarder.set_routes(["10.0.0.0/8"])
+    assert routes_said(forwarder) == {"routes": ["10.0.0.0/8"]}
+    end.write(b"still")
+    assert stream.read(10) == record(1, b"still")
 
 
 # ---- the log ------------------------------------------------------------------
@@ -863,7 +1188,9 @@ def test_the_socket_is_the_users_alone_and_goes_at_the_stop(world, tmp_path):
 
 def test_a_socket_another_service_answers_on_is_left_to_it(world, tmp_path):
     world.server.start()
-    other = reachserver.ReachServer(str(tmp_path / "reach.sock"), world.relay, world.find)
+    other = reachserver.ReachServer(
+        str(tmp_path / "reach.sock"), world.relay, world.find, world.holds, world.forwarder_is
+    )
     with pytest.raises(OSError):
         other.start()
     other.stop()

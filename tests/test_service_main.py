@@ -16,6 +16,7 @@ import pytest
 
 from collins.api import server as api_server
 from collins.service import main as service_main
+from collins.service import reach
 
 # -- the environment ---------------------------------------------------------------
 
@@ -423,6 +424,40 @@ def test_listen_respects_a_live_socket(runtime):
 
 
 # -- --check ----------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def machine_asked(monkeypatch):
+    """`--check`'s question to this machine about client reach, answered
+    here: asked for real it starts pasta."""
+    asked = []
+
+    def probe(env):
+        asked.append(env)
+        tools = {"pasta": "/usr/bin/pasta", "nft": "/usr/sbin/nft"}
+        return reach.Probed("available", tools, ("--config-net",))
+
+    monkeypatch.setattr(service_main.reach, "probe", probe)
+    return asked
+
+
+def test_check_says_whether_sessions_can_use_a_clients_network(runtime, monkeypatch, machine_asked):
+    monkeypatch.setattr(service_main, "capture_login_shell", lambda: service_main.LoginCapture())
+    monkeypatch.setattr(service_main.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+
+    def line():
+        out = io.StringIO()
+        assert service_main.check("com.example.Check", out=out) == 0  # never a requirement
+        return next(line for line in out.getvalue().splitlines() if line.startswith("reach:"))
+
+    monkeypatch.setattr(service_main.reachserver, "pins_callers", lambda: True)
+    assert line() == "reach:        available; pasta /usr/bin/pasta [--config-net]; nft /usr/sbin/nft"
+    assert machine_asked[0]["PATH"]
+    monkeypatch.setattr(service_main.reachserver, "pins_callers", lambda: False)
+    assert line().startswith("reach:        it needs Linux 6.5 or later; pasta /usr/bin/pasta")
+    monkeypatch.setattr(service_main.reachserver, "pins_callers", lambda: True)
+    monkeypatch.setattr(service_main.reach, "probe", lambda env: reach.Probed("pasta is not installed"))
+    assert line() == "reach:        pasta is not installed; pasta none; nft none"
 
 
 def test_check_reports_and_exits_one_on_a_missing_requirement(runtime, monkeypatch):

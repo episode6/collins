@@ -6,21 +6,28 @@ directory of its own, which a sandboxed session's box is given whole and
 read-only: the next service's socket then shows in a box that outlived this
 one) and turns a connection into the session's end of a
 client reach stream (`reach.LocalEnd`): the relay (`reach.ReachRelay`)
-joins it to a command the serving client runs. Gio for the listening
+joins it to a command the serving client runs, or to a connection it dials.
+Gio for the listening
 socket, GLib fd watches for the connections; everything runs on the main
 loop, nothing blocks it, and nothing here imports GTK.
 
 **The first line** of a connection is one JSON object of at most
 `FIRST_LINE_MAX` bytes, `{"v": 1, "op": …}`, and has `FIRST_LINE_S` to
-arrive. The one op served is `exec`, with an `argv`; every other op, and
-anything that is no such line, is answered `{"ok":false,"reason":"error"}`
-and closed.
+arrive. Three ops are served: `exec`, with an `argv`, which
+`collins-client` asks, and `forwarder` (a `pty`) and `tcp` (a `pty`, a `host`
+and a `port`), which the forwarder of a session launched able to route does
+(`collins/reachfwd.py`). Every other op, and anything that is no such line,
+is answered `{"ok":false,"reason":"error"}` and closed.
 
 **Who is asking** is the kernel's word (`mcpserver.peer_pid`), never the
 line's: the socket is open to every process of the user's and is bound
-into every sandboxed session's box. The injected *find_pty* says which
-agent pty the pid acts for, and a pid that is no live session's is answered
-`{"ok":false,"reason":"session"}`, the relay never asked. The pid is held to
+into every sandboxed session's box. For an `exec` the injected *find_pty*
+says which agent pty the pid acts for, and a pid that is no live session's
+is answered `{"ok":false,"reason":"session"}`, the relay never asked. A
+`forwarder` or `tcp` line names its pty, and is answered `error` unless the
+pid is the process that holds the namespace of that very pty's launch
+(*is_holder*), the one that has either to ask: no program of the session is
+served one. The pid is held to
 the process that connected by a pidfd taken at accept (`peer_of`): the
 caller chooses when its first line comes and may be gone by then, its pid
 another program's in another session's tree. So the pid is looked up first
@@ -30,16 +37,23 @@ is refused as no session's. A kernel that hands out no such pidfd (before
 Linux 6.5) cannot tell one caller from the next holder of its pid, so there
 the service serves no command and never starts this server (`pins_callers`).
 
-**How many**: a connection is held from its accept to its close, at most
-`CONNECTIONS_MAX` at once, since every sandboxed session can open them. A
-new one that finds the house full takes the place of the connection that
-has been silent (its first line not in) the longest, else of the one that
-has been closing the longest; when every one held is a stream, it is
-answered `{"ok":false,"reason":"limit"}` and closed. The oldest goes rather
-than the newest, so that a program opening connections and saying nothing
-keeps nobody out, and a stream is never dropped for room.
+**How many**: at most `CONNECTIONS_MAX` connections are held at once that are
+no session's yet or any more, since every sandboxed session can open them: the
+silent ones, whose first line is not in, and the closing ones. A new one that
+finds that many takes the place of the longest silent, else of the longest
+closing. The oldest goes rather than the newest, so that a program opening
+connections and saying nothing keeps nobody out. A stream, asked for or open,
+and a forwarder's connection are not counted and never dropped for room: the
+relay bounds a pty's streams, and a pty has one forwarder. So nobody is turned
+away here, and the most there can be is `CONNECTIONS_MAX`, and
+`protocol.REACH_STREAMS_MAX` and one for each live agent pty.
 
-**After the answer** `{"ok":true}` the connection carries records both
+**After the answer** `{"ok":true}` a `tcp` connection is the stream's bytes
+and nothing else: a write side shut on one end is the end of that direction
+alone, as it was on the program's own socket. A `forwarder`'s is told the
+pty's routes, a line `{"routes":["a.b.c.d/n",…]}` now and at every change,
+and says nothing itself; while it stands the pty is `ready`, and when it
+closes it is not. An `exec`'s carries records both
 ways: a type byte, the payload's length as a big-endian u32, the payload
 (at most `protocol.REACH_FRAME_MAX` bytes).
 
@@ -58,14 +72,15 @@ its writing side alone ends the connection too, but is noticed only while
 the connection is being read: stdin ends with record 3 and by nothing else.
 
 **How it ends** is `reach.LocalEnd.close`'s rule. After a clean end
-(`reach.CLEAN_CLOSES`) what is queued is written, then the exit record,
+(`reach.CLEAN_CLOSES`) what is queued is written, then a command's exit record,
 then the connection closes; a peer that takes nothing for `WRITE_S`
 meanwhile is dropped. After any other reason it closes at once, what is
 queued dropped and no exit record written, which is how the other end
 tells a command that was cut off from one that finished.
 
 Nothing of a stream is logged or kept: a line per connection says its op,
-the pty, a command's `argv[0]` and the verdict.
+the pty, a command's `argv[0]` (a connection's address is the relay's to
+log) and the verdict.
 """
 
 from __future__ import annotations
@@ -105,16 +120,20 @@ NO_STATUS = 255
 # reasons are `reach.REFUSALS`.)
 REFUSED_ERROR = "error"
 REFUSED_SESSION = "session"
-REFUSED_LIMIT = "limit"
 
-# How many connections are held at once, over all callers: whose one is, is
-# known only once its line is in.
+# How many silent and closing connections are held at once, over all callers:
+# whose a silent one is, is known only once its line is in.
 CONNECTIONS_MAX = 128
+# How many route lists wait for a forwarder that reads none of them.
+ROUTE_LINES_MAX = 64
 
 # Linux 6.5's option for a pidfd of the process that connected (Python's
 # `socket` has no name for it). The number is asm-generic's: x86, arm, riscv
 # and the rest. parisc and sparc have others, and nothing is built for them.
 SO_PEERPIDFD = 77
+
+# Why client network is not available on a kernel where `pins_callers` is False.
+OLD_KERNEL = "it needs Linux 6.5 or later"
 
 _READ = 64 * 1024
 _BROKEN = GLib.IOCondition.HUP | GLib.IOCondition.ERR | GLib.IOCondition.NVAL
@@ -122,6 +141,8 @@ _BROKEN = GLib.IOCondition.HUP | GLib.IOCondition.ERR | GLib.IOCondition.NVAL
 
 class Relay(Protocol):
     def open_exec(self, pty_id: int, argv: list[str], local: reach.LocalEnd) -> None: ...
+
+    def open_tcp(self, pty_id: int, host: str, port: int, local: reach.LocalEnd) -> None: ...
 
 
 def _line(record: dict) -> bytes:
@@ -202,7 +223,12 @@ class _Wire:
     The owner sets `on_read(bytes)` and `on_gone()` (the peer closed, or
     the socket broke: said once, and never after `finish` or `drop`), and
     `on_drained()` if it wants to hear `queued` fall back to zero. None of
-    the three is called from inside a method of the wire.
+    them is called from inside a method of the wire.
+
+    An owner that sets `on_eof()` as well keeps the two directions apart:
+    the peer shutting its write side alone is told by that, once and after
+    the last `on_read`, and `end_writing` shuts this one's. Once this side
+    has ended, a peer that closes whole has only ended too.
     """
 
     def __init__(self, sock: socket.socket, on_closed: Callable[[_Wire], None]) -> None:
@@ -212,6 +238,7 @@ class _Wire:
         self.on_read: Callable[[bytes], None] | None = None
         self.on_gone: Callable[[], None] | None = None
         self.on_drained: Callable[[], None] | None = None
+        self.on_eof: Callable[[], None] | None = None
         # [what is left to write, how much of it the owner counts]
         self._out: deque[list] = deque()
         self.queued = 0
@@ -221,6 +248,9 @@ class _Wire:
         self.silent = True
         self.finishing = False
         self._reading = False
+        self._read_out = False  # the peer's end was read (`on_eof`)
+        self._ending = False  # `end_writing` was asked for...
+        self._write_shut = False  # ...and done
         self._watch = 0
         self._watched: GLib.IOCondition | None = None
         self._deadline = 0
@@ -230,12 +260,25 @@ class _Wire:
         self._reading = on
         self._sync()
 
+    @property
+    def waiting(self) -> int:
+        """How many writes are queued."""
+        return len(self._out)
+
     def write(self, head: bytes, payload: bytes = b"") -> None:
         """Queue *head* and *payload*; only the payload counts in `queued`."""
-        if self.closed or self.finishing:
+        if self.closed or self.finishing or self._ending:
             return
         self._out.append([memoryview(head + payload), len(payload)])
         self.queued += len(payload)
+        self._sync()
+
+    def end_writing(self) -> None:
+        """Shut this side's writing once everything queued is written."""
+        if self.closed or self.finishing or self._ending:
+            return
+        self._ending = True
+        self._shut_when_written()
         self._sync()
 
     def finish(self) -> None:
@@ -245,7 +288,7 @@ class _Wire:
             return
         self.finishing = True
         self._reading = False
-        self.on_read = self.on_gone = self.on_drained = None
+        self._deafen()
         if not self._out:
             self.drop()
             return
@@ -257,7 +300,7 @@ class _Wire:
         if self.closed:
             return
         self.closed = True
-        self.on_read = self.on_gone = self.on_drained = None
+        self._deafen()
         self._disarm_deadline()
         if self._watch:
             GLib.source_remove(self._watch)
@@ -267,15 +310,26 @@ class _Wire:
         self._sock.close()
         self._on_closed(self)
 
+    def _deafen(self) -> None:
+        self.on_read = self.on_gone = self.on_drained = self.on_eof = None
+
     # -- the main loop's side
 
     def _sync(self) -> None:
         """Watch the socket for what is wanted of it now. A peer that went
-        away is always watched for (poll reports it unasked)."""
+        away is always watched for (poll reports it unasked), but for one
+        this side has nothing more to say to: whatever it did, what it sent
+        is still to be read, when it is wanted."""
         if self.closed:
             return
+        reading = self._reading and not self._read_out
+        if self._write_shut and not reading:
+            if self._watch:
+                GLib.source_remove(self._watch)
+                self._watch = 0
+            return
         wanted = _BROKEN
-        if self._reading:
+        if reading:
             wanted |= GLib.IOCondition.IN
         if self._out:
             wanted |= GLib.IOCondition.OUT
@@ -292,8 +346,8 @@ class _Wire:
             self._send()
         if not self.closed:
             # (Bytes the peer wrote before it closed are read first.)
-            if self._reading and condition & GLib.IOCondition.IN:
-                self._receive()
+            if self._reading and not self._read_out and condition & GLib.IOCondition.IN:
+                self._receive(bool(condition & _BROKEN))
             elif condition & _BROKEN:
                 self.lose()
         # What was called may have closed the wire or changed its watch,
@@ -325,18 +379,33 @@ class _Wire:
             elif moved:
                 self._arm_deadline()
             return
+        self._shut_when_written()
         self._sync()
         if held and not self.queued and self.on_drained is not None:
             self.on_drained()
 
-    def _receive(self) -> None:
+    def _shut_when_written(self) -> None:
+        if not self._ending or self._write_shut or self._out:
+            return
+        try:
+            self._sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            return  # the peer went away: the watch says so
+        self._write_shut = True
+
+    def _receive(self, broken: bool) -> None:
         try:
             data = self._sock.recv(_READ)
         except (BlockingIOError, InterruptedError):
             return
         except OSError:
-            data = b""
-        if not data:
+            self.lose()
+            return
+        if not data and self.on_eof is not None and (self._write_shut or not broken):
+            self._read_out = True
+            self._sync()
+            self.on_eof()
+        elif not data:
             self.lose()
         elif self.on_read is not None:
             self.on_read(data)
@@ -364,10 +433,10 @@ class _Wire:
         return GLib.SOURCE_REMOVE
 
 
-class ExecEnd:
-    """A command's `reach.LocalEnd` over the connection of the program that
-    asked for it. *held* is what came behind the first line, *said* is told
-    the verdict once, for the log."""
+class _StreamEnd:
+    """What a stream's `reach.LocalEnd` over a connection is whatever it
+    carries. *held* is what came behind the first line, *said* is told the
+    verdict once, for the log."""
 
     def __init__(self, wire: _Wire, held: bytes, said: Callable[[str], None]) -> None:
         self.on_data: Callable[[bytes], None] | None = None
@@ -380,7 +449,6 @@ class ExecEnd:
         self._open = False
         self._over = False
         self._paused = False
-        self._ended_stdin = False
         self._parse_source = 0
         wire.on_read = self._read
         wire.on_gone = self._gone
@@ -408,6 +476,70 @@ class ExecEnd:
         self._wire.write(_line({"ok": False, "reason": reason}))
         self._wire.finish()
 
+    def pause(self) -> None:
+        self._paused = True
+        self._wire.reading(False)
+
+    def resume(self) -> None:
+        self._paused = False
+        if self._open and not self._over:
+            self._take_up()
+
+    # -- what the connection says
+
+    def _take_up(self) -> None:
+        """Read, once the caller has returned: what is already here is
+        handed on from the main loop, never from inside `accept` or
+        `resume`, which the relay calls in the middle of its own work."""
+        if self._paused or self._parse_source:
+            return
+        self._parse_source = GLib.idle_add(self._go_on, priority=GLib.PRIORITY_DEFAULT)
+
+    def _go_on(self) -> bool:
+        self._parse_source = 0
+        self._parse()
+        if not self._over and not self._paused:
+            self._wire.reading(True)
+        return GLib.SOURCE_REMOVE
+
+    def _read(self, data: bytes) -> None:
+        self._in += data
+        self._parse()
+
+    def _parse(self) -> None:
+        """Hand on what is held, until the relay pauses."""
+        raise NotImplementedError
+
+    def _drained(self) -> None:
+        if self.on_drained is not None:
+            self.on_drained()
+
+    def _gone(self) -> None:
+        if self._over:
+            return
+        told = self.on_closed
+        self._end()
+        if told is not None:
+            told()
+
+    def _end(self) -> None:
+        """Over: nothing is called back from here on."""
+        self._over = True
+        self._in.clear()
+        self.on_data = self.on_eof = self.on_closed = self.on_drained = None
+        if self._parse_source:
+            GLib.source_remove(self._parse_source)
+            self._parse_source = 0
+
+
+class ExecEnd(_StreamEnd):
+    """A command's end, over the connection of the program that asked for
+    it: records both ways."""
+
+    def __init__(self, wire: _Wire, held: bytes, said: Callable[[str], None]) -> None:
+        super().__init__(wire, held, said)
+        self._ended_stdin = False
+
     def write(self, data: bytes, err: bool = False) -> None:
         if self._over:
             return
@@ -428,36 +560,6 @@ class ExecEnd:
         status = code if isinstance(code, int) and 0 <= code <= 255 else NO_STATUS
         self._wire.write(HEADER.pack(EXIT, 1), bytes([status]))
         self._wire.finish()
-
-    def pause(self) -> None:
-        self._paused = True
-        self._wire.reading(False)
-
-    def resume(self) -> None:
-        self._paused = False
-        if self._open and not self._over:
-            self._take_up()
-
-    # -- what the connection says
-
-    def _take_up(self) -> None:
-        """Read, once the caller has returned: records already here are
-        handed on from the main loop, never from inside `accept` or
-        `resume`, which the relay calls in the middle of its own work."""
-        if self._paused or self._parse_source:
-            return
-        self._parse_source = GLib.idle_add(self._go_on, priority=GLib.PRIORITY_DEFAULT)
-
-    def _go_on(self) -> bool:
-        self._parse_source = 0
-        self._parse()
-        if not self._over and not self._paused:
-            self._wire.reading(True)
-        return GLib.SOURCE_REMOVE
-
-    def _read(self, data: bytes) -> None:
-        self._in += data
-        self._parse()
 
     def _parse(self) -> None:
         """Hand on every whole record held, until the relay pauses."""
@@ -487,26 +589,77 @@ class ExecEnd:
         log.warning("reach socket: a record of type %d and %d bytes: the connection is closed", kind, length)
         self._wire.lose()
 
-    def _drained(self) -> None:
-        if self.on_drained is not None:
-            self.on_drained()
 
-    def _gone(self) -> None:
+class TcpEnd(_StreamEnd):
+    """The end of a connection a program in a session made, over the one its
+    forwarder opened for it: bytes, and an end for each direction."""
+
+    def __init__(self, wire: _Wire, held: bytes, said: Callable[[str], None]) -> None:
+        super().__init__(wire, held, said)
+        self._ended = False  # the program sends no more...
+        self._told = False  # ...and the relay knows
+        wire.on_eof = self._ended_reading
+
+    def write(self, data: bytes, err: bool = False) -> None:
+        if not self._over:
+            self._wire.write(b"", data)
+
+    def eof(self) -> None:
+        if not self._over:
+            self._wire.end_writing()
+
+    def close(self, reason: str, code: int | None = None) -> None:
         if self._over:
             return
-        told = self.on_closed
         self._end()
-        if told is not None:
-            told()
+        if reason in reach.CLEAN_CLOSES:
+            self._wire.finish()
+        else:
+            self._wire.drop()
 
-    def _end(self) -> None:
-        """Over: nothing is called back from here on."""
-        self._over = True
-        self._in.clear()
-        self.on_data = self.on_eof = self.on_closed = self.on_drained = None
-        if self._parse_source:
-            GLib.source_remove(self._parse_source)
-            self._parse_source = 0
+    def _ended_reading(self) -> None:
+        self._ended = True
+        self._parse()
+
+    def _parse(self) -> None:
+        if self._in and not self._over and not self._paused:
+            data = bytes(self._in)
+            self._in.clear()
+            if self.on_data is not None:
+                self.on_data(data)
+        if self._ended and not self._told and not self._over and not self._paused:
+            self._told = True
+            if self.on_eof is not None:
+                self.on_eof()
+
+
+class ForwarderEnd:
+    """The control connection of a ready session's forwarder, as the relay
+    has it (`ReachRelay.register_forwarder`)."""
+
+    def __init__(self, wire: _Wire, gone: Callable[[ForwarderEnd], None]) -> None:
+        self._wire = wire
+        wire.on_read = lambda _data: None  # it has nothing to say
+        wire.on_gone = lambda: gone(self)
+        wire.write(_line({"ok": True}))
+        wire.reading(True)
+
+    def set_routes(self, routes: list[str]) -> None:
+        """What to redirect from now on, the whole list."""
+        if self._wire.waiting >= ROUTE_LINES_MAX:
+            # It has stopped reading, so what it redirects is not known:
+            # closed, it redirects nothing, and one that lives comes back.
+            log.warning("reach socket: a forwarder that reads no routes: its connection is closed")
+            GLib.idle_add(self._lose, priority=GLib.PRIORITY_DEFAULT)
+            return
+        self._wire.write(_line({"routes": routes}))
+
+    def end(self) -> None:
+        self._wire.lose()
+
+    def _lose(self) -> bool:
+        self.end()
+        return GLib.SOURCE_REMOVE
 
 
 class _Greeting:
@@ -551,21 +704,28 @@ class _Greeting:
 
 class ReachServer:
     """Owns the listening socket and every connection to it. *relay* is
-    asked for the streams (`open_exec`); *find_pty(pid)* is the agent pty of
-    the session the process *pid* acts for, None when it is no live
-    session's. Both are called on the main loop. *peer* is `peer_of` (a
-    test's own answer)."""
+    asked for the streams (`open_exec`, `open_tcp`); *find_pty(pid)* is the
+    agent pty of the session the process *pid* acts for, None when it is no
+    live session's; *is_holder(pty, pid)* is whether *pid* is the holder of
+    the namespace the session on *pty* was launched in; *on_forwarder(pty, forwarder)* is told a
+    forwarder has come, and with None that the pty has none any more. All are
+    called on the main loop. *peer* is `peer_of` (a test's own answer)."""
 
     def __init__(
         self,
         socket_path: str,
         relay: Relay,
         find_pty: Callable[[int], int | None],
+        is_holder: Callable[[int, int], bool],
+        on_forwarder: Callable[[int, ForwarderEnd | None], None],
         peer: Callable[[Gio.SocketConnection], tuple[int | None, int | None]] = peer_of,
     ) -> None:
         self._path = socket_path
         self._relay = relay
         self._find_pty = find_pty
+        self._is_holder = is_holder
+        self._on_forwarder = on_forwarder
+        self._forwarders: dict[int, ForwarderEnd] = {}  # the newest of each pty
         self._peer_of = peer
         self._service: Gio.SocketService | None = None
         self._wires: dict[_Wire, None] = {}  # every one held, in accept order
@@ -606,9 +766,7 @@ class ReachServer:
         return True
 
     def _welcome(self, connection: Gio.SocketConnection) -> None:
-        if len(self._wires) >= CONNECTIONS_MAX and not self._make_room():
-            self._turn_away(connection)
-            return
+        self._make_room()
         peer = _Peer(*self._peer_of(connection))
         try:
             # Its own descriptor, so that when it closes is decided here alone.
@@ -627,31 +785,17 @@ class ReachServer:
         self._wires[wire] = None
         _Greeting(wire, lambda line, rest: self._heard(wire, peer, line, rest))
 
-    def _make_room(self) -> bool:
-        """Close the connection held longest of the silent ones, else of the
-        closing ones. False when every one held is a stream."""
-        found = next((wire for wire in self._wires if wire.silent), None)
-        if found is None:
-            found = next((wire for wire in self._wires if wire.finishing), None)
-        if found is None:
-            return False
-        log.info("reach socket: %d connections held: one dropped for a new one", len(self._wires))
-        found.lose()
-        return True
-
-    @staticmethod
-    def _turn_away(connection: Gio.SocketConnection) -> None:
-        """Answer that there is no room, if the peer takes it at once, and
-        close: nothing of the connection is held."""
-        log.info("reach socket: every connection held is a stream: %s", REFUSED_LIMIT)
-        sock = connection.get_socket()
-        try:
-            sock.set_blocking(False)
-            sock.send(_line({"ok": False, "reason": REFUSED_LIMIT}), None)
-        except GLib.Error:
-            pass
-        finally:
-            connection.close(None)
+    def _make_room(self) -> None:
+        """Room for a new connection: with `CONNECTIONS_MAX` held that are
+        silent or closing, the longest held of the silent ones is closed, else
+        of the closing ones. (Streams and forwarders are not counted.)"""
+        silent = [wire for wire in self._wires if wire.silent]
+        closing = [wire for wire in self._wires if wire.finishing and not wire.silent]
+        held = len(silent) + len(closing)
+        if held < CONNECTIONS_MAX:
+            return
+        log.info("reach socket: %d silent or closing connections held: one dropped for a new one", held)
+        (silent or closing)[0].lose()
 
     def _pty_of(self, peer: _Peer) -> int | None:
         """The agent pty *peer* acts for, asked once, when its first line is
@@ -661,6 +805,11 @@ class ReachServer:
             return None
         pty_id = self._find_pty(peer.pid)
         return pty_id if peer.alive() else None
+
+    def _holds(self, peer: _Peer, pty_id: int) -> bool:
+        """Whether *peer* is the holder of agent pty *pty_id*'s namespace, and
+        is alive after that was read, as in `_pty_of`."""
+        return peer.pinned and self._is_holder(pty_id, peer.pid) and peer.alive()
 
     def _heard(self, wire: _Wire, peer: _Peer, line: bytes | None, rest: bytes) -> None:
         wire.silent = False
@@ -675,24 +824,60 @@ class ReachServer:
     def _serve(self, wire: _Wire, peer: _Peer, line: bytes | None, rest: bytes) -> None:
         request = _request(line)
         op = request.get("op") if request is not None else None
-        argv = request.get("argv") if request is not None else None
-        if op != "exec" or not isinstance(argv, list) or not reach.argv_fits(argv):
-            log.info("reach socket: %s from pid %s: %s", _shown_op(op), peer.pid, REFUSED_ERROR)
-            self._refuse(wire, REFUSED_ERROR)
+        if op == "exec" and reach.argv_fits(request.get("argv")):
+            self._serve_exec(wire, peer, request["argv"], rest)
             return
+        if op in ("forwarder", "tcp") and _is_int(request.get("pty")):
+            if self._holds(peer, request["pty"]):
+                serve = self._serve_forwarder if op == "forwarder" else self._serve_tcp
+                serve(wire, peer, request, rest)
+                return
+        log.info("reach socket: %s from pid %s: %s", _shown_op(op), peer.pid, REFUSED_ERROR)
+        self._refuse(wire, REFUSED_ERROR)
+
+    def _serve_exec(self, wire: _Wire, peer: _Peer, argv: list[str], rest: bytes) -> None:
         what = reach.shown_arg(argv[0])
         pty_id = self._pty_of(peer)
         if pty_id is None:
             log.info("reach socket: exec %s from pid %s: no session's: %s", what, peer.pid, REFUSED_SESSION)
             self._refuse(wire, REFUSED_SESSION)
             return
+        end = ExecEnd(wire, rest, self._verdict(f"exec {what}", peer.pid, pty_id))
+        self._ask(wire, peer, self._relay.open_exec, pty_id, argv, end)
 
-        def said(verdict: str) -> None:
-            log.info("reach socket: exec %s from pid %s, pty %s: %s", what, peer.pid, pty_id, verdict)
+    def _serve_tcp(self, wire: _Wire, peer: _Peer, request: dict, rest: bytes) -> None:
+        """(An address that is none is the relay's to refuse.)"""
+        pty_id = request["pty"]
+        end = TcpEnd(wire, rest, self._verdict("tcp", peer.pid, pty_id))
+        self._ask(wire, peer, self._relay.open_tcp, pty_id, request.get("host"), request.get("port"), end)
 
-        end = ExecEnd(wire, rest, said)
+    def _serve_forwarder(self, wire: _Wire, peer: _Peer, request: dict, _rest: bytes) -> None:
+        pty_id = request["pty"]
+
+        def gone(end: ForwarderEnd) -> None:
+            if self._forwarders.get(pty_id) is not end:
+                return  # another has taken its place
+            del self._forwarders[pty_id]
+            log.info("reach socket: the forwarder of pty %s went away", pty_id)
+            self._on_forwarder(pty_id, None)
+
+        before = self._forwarders.get(pty_id)
+        end = self._forwarders[pty_id] = ForwarderEnd(wire, gone)
+        log.info("reach socket: forwarder from pid %s, pty %s: registered", peer.pid, pty_id)
+        self._on_forwarder(pty_id, end)
+        if before is not None:
+            before.end()  # nobody tells it of a change any more
+
+    @staticmethod
+    def _verdict(what: str, pid: int | None, pty_id: int) -> Callable[[str], None]:
+        return lambda verdict: log.info(
+            "reach socket: %s from pid %s, pty %s: %s", what, pid, pty_id, verdict
+        )
+
+    @staticmethod
+    def _ask(wire: _Wire, peer: _Peer, open_stream: Callable, *args) -> None:
         try:
-            self._relay.open_exec(pty_id, argv, end)
+            open_stream(*args)
         except Exception:  # noqa: BLE001 - whatever the relay kept of it hears its end is gone
             log.exception("reach socket: the relay failed on a request from pid %s", peer.pid)
             wire.lose()
@@ -717,6 +902,10 @@ def _request(line: bytes | None) -> dict | None:
     if isinstance(version, bool) or not isinstance(version, int) or version != VERSION:
         return None
     return request
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _shown_op(op: str | None) -> str:

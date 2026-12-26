@@ -1,4 +1,5 @@
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -238,6 +239,8 @@ def test_self_is_an_agent_process_when_its_program_is_named_after_the_cli():
         ["bwrap", "--args", "5", "--", "claude", "--resume", "x"],
         ["/usr/bin/python3", "/x/collins/sandboxrun.py", "/run/p.json", "--", "claude"],
         ["python3", "/tmp/e2e/bin/bwrap", "--args", "5", "--", "claude"],
+        ["/usr/bin/python3", "/x/collins/reachrun.py", "/run/c.json", "--", "/home/u/bin/claude", "-w"],
+        ["python3", "/x/reachrun.py", "/c", "--", "python3", "/x/sandboxrun.py", "/p", "--", "claude"],
         ["/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"],
     ],
 )
@@ -265,6 +268,12 @@ def test_argv_is_agent_reads_the_program(argv):
         ["python3", "-m", "claude"],
         ["/usr/bin/python3", "-m", "collins.mcp_shim", "--claude"],
         ["bwrap", "--args", "5", "--", "/bin/sh"],
+        ["/usr/bin/python3", "/x/collins/reachrun.py", "--holder", "/run/c.json"],
+        ["/usr/bin/python3", "/x/claude/collins/reachrun.py", "/run/c.json", "--", "/bin/sh"],
+        [
+            "/usr/bin/pasta", "--config-net", "--", "/bin/sh", "-c", 'exec "$0" "$@"',
+            "/usr/bin/python3", "/x/collins/reachrun.py", "--holder", "/run/c.json",
+        ],
         ["bwrap", "--ro-bind", "/home/u/.local/share/claude", "/x"],
     ],
 )
@@ -322,3 +331,145 @@ def test_inner_shell_pid_walks_through_the_sandbox_wrappers(tree):
     assert proctree.inner_shell_pid(2**31 - 1) is None
     assert proctree.inner_shell_pid(None) is None
     assert proctree.inner_shell_pid(0) is None
+
+
+# -- who may be the forwarder of a session that can use a client's network
+
+SHELL, SUPERVISOR, PASTA, HOLDER, SESSION = 100, 101, 102, 103, 104
+LAUNCHER, CONFIG = "/usr/lib/collins/reachrun.py", "/run/reach/c.json"
+
+
+class Launch:
+    """The processes of a launch able to route, as /proc would have them:
+    `{pid: (parent, argv, (session, terminal))}`, None for what can't be read."""
+
+    def __init__(self, **changes):
+        self.table = {
+            SHELL: (1, ["bash"], (SHELL, 34816)),
+            SUPERVISOR: (SHELL, ["python3", LAUNCHER, CONFIG, "--", "claude"], (SHELL, 34816)),
+            PASTA: (SUPERVISOR, None, (PASTA, 0)),
+            HOLDER: (PASTA, ["python3", LAUNCHER, "--holder", CONFIG], (PASTA, 0)),
+            SESSION: (SUPERVISOR, ["claude"], (SHELL, 34816)),
+        }
+
+    def set(self, pid, parent=None, argv=(), session=()):
+        was = self.table.get(pid, (None, None, None))
+        self.table[pid] = (
+            parent if parent is not None else was[0],
+            argv if argv != () else was[1],
+            session if session != () else was[2],
+        )
+        return self
+
+    def holder(self, pid=HOLDER, shell=SHELL, launcher=LAUNCHER, config=CONFIG):
+        def read(field):
+            return lambda pid: self.table.get(pid, (None, None, None))[field]
+
+        return proctree.is_reach_holder(
+            pid, shell, launcher, config, ppid_of=read(0), argv_of=read(1), session_of=read(2)
+        )
+
+
+def test_the_holder_of_a_launch_is_known_by_its_place():
+    launch = Launch()
+    assert launch.holder()
+    for other in (SHELL, SUPERVISOR, PASTA, SESSION, 999):
+        assert not launch.holder(other)
+    # Another pty's shell, one that has gone, and what none can be.
+    for shell in (1, 0, -1, None, SUPERVISOR, 77):
+        assert not launch.holder(shell=shell)
+    assert not launch.holder(launcher="/other/reachrun.py") and not launch.holder(config="")
+
+
+def test_no_program_of_the_session_is_the_holder():
+    """...at whatever depth, and whatever it makes itself: a session of its
+    own, with no terminal, is one step too far from the shell."""
+    launch = Launch().set(200, SESSION, ["sh"], (SHELL, 34816))
+    launch.set(201, SESSION, ["setsid"], (201, 0)).set(202, 201, ["python3", "mine"], (201, 0))
+    launch.set(203, 200, ["python3", LAUNCHER, CONFIG, "--", "x"], (203, 0))
+    launch.set(204, 203, ["x"], (204, 0)).set(205, 204, ["x"], (204, 0))
+    for pid in (200, 201, 202, 203, 204, 205):
+        assert not launch.holder(pid), pid
+
+
+def test_a_launch_that_fell_back_has_no_holder():
+    """The launcher has become the command, whose programs are at the
+    holder's depth: a `setsid` parent in a namespace of its own included. The
+    same for a CLI run again by hand."""
+    launch = Launch()
+    for argv in (["claude"], ["python3", "/usr/bin/claude", "--resume", "x"], ["python3", LAUNCHER]):
+        assert not launch.set(SUPERVISOR, argv=argv).holder()
+    # A launch of another session's, or this one's before its restart.
+    assert not launch.set(SUPERVISOR, argv=["python3", LAUNCHER, "/run/reach/d.json", "--", "x"]).holder()
+
+
+def test_the_holders_parent_has_a_session_of_its_own_and_no_terminal():
+    """What tells pasta from the session, the supervisor's other child."""
+    for session in ((PASTA, 34816), (SHELL, 0), (SHELL, 34816)):
+        assert not Launch().set(PASTA, session=session).holder()
+
+
+def test_what_cannot_be_read_is_no_holder():
+    assert not Launch().set(PASTA, session=None).holder()
+    assert not Launch().set(SUPERVISOR, argv=None).holder()
+    for pid in (HOLDER, PASTA, SUPERVISOR):
+        launch = Launch()
+        del launch.table[pid]
+        assert not launch.holder(), pid
+
+
+def test_the_session_of_a_process_is_read_past_its_name(tmp_path):
+    """The command's name stands before the fields, and may look like them."""
+    script = tmp_path / "a) S 1 1 (1"
+    script.write_text("#!/bin/sh\nread x\n")
+    script.chmod(0o755)
+    proc = subprocess.Popen([str(script)], stdin=subprocess.PIPE, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with open(f"/proc/{proc.pid}/comm") as fh:
+                if fh.read().startswith("a) S"):
+                    break
+            time.sleep(0.01)
+        else:
+            pytest.fail("it never ran")
+        assert proctree.process_session(proc.pid) == (proc.pid, 0)
+    finally:
+        proc.stdin.close()
+        proc.wait(10)
+    assert proctree.process_session(proc.pid) is None and proctree.process_session(-1) is None
+
+
+def test_the_supervisor_of_a_ready_session_is_walked_through(tmp_path):
+    """A session that can use a client's network keeps `reachrun.py` between
+    the pty's shell and the CLI, with pasta (and the forwarder below it)
+    beside the CLI: the CLI is the one found, and neither the supervisor nor
+    pasta's half is work of the agent's."""
+    launcher = tmp_path / "reachrun.py"
+    sleep = "import time; time.sleep(30)"
+    pasta = [
+        "/usr/bin/pasta", "-c", sleep, "--config-net", "--", "/bin/sh", "-c", "x",
+        "python3", str(launcher), "--holder", "/run/c.json",
+    ]  # fmt: skip
+    cli = ["claude", "-c", sleep]
+    launcher.write_text(
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen({pasta!r}, executable=sys.executable)\n"
+        f"subprocess.Popen({cli!r}, executable=sys.executable, cwd={str(tmp_path)!r})\n"
+        "time.sleep(30)\n"
+    )
+    argv = [sys.executable, str(launcher), "/run/c.json", "--", "claude"]
+    proc = subprocess.Popen(argv, cwd="/", start_new_session=True)
+    try:
+        deadline = time.monotonic() + 10
+        found = None
+        while time.monotonic() < deadline and found in (None, proc.pid):
+            found = proctree.agent_descendant_pid(proc.pid, "claude")
+            time.sleep(0.02)
+        assert proctree.process_argv(found)[0] == "claude"
+        assert proctree.agent_descendant_cwd(proc.pid, "claude") == str(tmp_path)
+        assert not proctree.has_live_descendant(proc.pid, "claude")
+        assert proc.pid in proctree.ancestor_pids(found)
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=5)

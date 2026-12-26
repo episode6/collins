@@ -151,6 +151,7 @@ import os
 import shlex
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -285,9 +286,11 @@ class Client(Protocol):
 # event to every client, and what a program prints is not ours to trust.
 BELL_FLOOR_S = 5.0
 
-# What a refused `reach.restart` says. Until the launch that makes a session
-# able to route exists, no session can be restarted into it or out of it.
-REACH_UNAVAILABLE = "not supported by this version of the service"
+# Why no session can be launched able to route to a client's network, where
+# it is the service's own doing and not the machine's (`reach.probe`): the
+# socket its forwarder would connect to is not served.
+REACH_NO_SOCKET = "the service has no socket for it"
+# What a refused `reach.restart` says.
 REACH_RESTART_UNAVAILABLE_MSGID = "Client network is not available on this service: {reason}"
 REACH_RESTART_REFUSED_MSGID = "This session cannot be restarted"
 # `web.pair` with no listener, what `web.renew-cert` and `web.revoke` are
@@ -428,6 +431,9 @@ class ServiceCore:
         # The socket a session's programs ask for a stream on (start_reach;
         # None until it is up, and for good when it can't be bound).
         self.reach_server: reachserver.ReachServer | None = None
+        self._reach_probe: reach.MachineProbe | None = None  # probe_reach
+        # The sessions launched able to route whose forwarder is not there.
+        self._reach_watch = reach.ReadyWatch(self._reach_failed, GLib.timeout_add, GLib.source_remove)
         # What every shell finds `collins-client` by (`_spawn_env`): the
         # directory it is in and the socket it asks on. None with no socket.
         self.reach_bin: str | None = None
@@ -704,6 +710,7 @@ class ServiceCore:
         pty.handle = record.handle
         self.sessions[pty.id] = record
         record.session.adopt(pty.cwd, box=pty.box or "", plan=pty.plan)
+        self._reach_adopted(record)
         # The constructor only aims the parser at the file; the tail (the
         # file monitor, the backstop poll and the first read) starts here,
         # as `spawn` starts it, or the footer's model and effort, the PR
@@ -1123,6 +1130,11 @@ class ServiceCore:
         prompt = message.get("prompt")
         if prompt:
             session.hold_new_chat_prompt(prompt)
+        try:
+            session.reach_asked = self._reach_wanted(message)
+        except Exception:
+            # Nothing of client reach can stop a launch (as below).
+            log.exception("reading how the session was to launch failed; it launches plainly")
         session.set_transcript_path(jsonl_path)
         # A chat's throwaway folder may have been swept or trashed since:
         # made again rather than the spawn falling back to $HOME (what the
@@ -1163,11 +1175,11 @@ class ServiceCore:
             if self.activity is not None:
                 self.activity.started(record, fresh=fresh)
             try:
-                self._reach_launched(message, record.pty_id)
+                self._reach_launched(message, record)
             except Exception:
                 # Nothing of client reach can stop a launch: the session
                 # is up, and its `reach` event says `off` until told.
-                log.exception("pty %d: reading how the session was to launch failed", record.pty_id)
+                log.exception("pty %d: recording how the session was launched failed", record.pty_id)
         except Exception:
             # The router answers `failed`; a pty already live under the
             # record would otherwise stay in `sessions` with no client ever
@@ -1199,25 +1211,73 @@ class ServiceCore:
             cwd=session.cwd or pty.cwd,
         )
 
-    def _reach_launched(self, message: protocol.Message, pty_id: int) -> None:
-        """Whether this agent spawn was to launch able to route to a
-        client's network, and what came of it: the request's `reach` when
-        it says, else what a resumed session was recorded with, else the
-        `reach_new_sessions` setting. This service has no such launch yet
-        (it arrives with the namespace launch and its probe), so a session
-        asked for one launches plainly and its `reach` event says
-        `ready: false, reason: "unavailable"`; one not asked says `off`."""
+    def _reach_wanted(self, message: protocol.Message) -> bool:
+        """Whether an agent spawn is to launch able to route to a client's
+        network: the request's `reach` when it says, else what a resumed
+        session was last launched with (a fork launches as the session it
+        forks did), else, for a new session, the `reach_new_sessions`
+        setting. A --continue is no new session, and which one it resumes
+        is not known yet: it launches plainly."""
         asked = message.get("reach")
-        if asked is None:
-            session_id = message.get("session")
-            if session_id and self.state is not None:
-                # (A fork launches as the session it forks did.)
-                asked = self.state.reach_session(session_id)
-            if asked is None:
-                asked = self._get_setting("reach_new_sessions") is True
-        if asked:
-            log.info("pty %d: asked to launch with a client's network; not available here", pty_id)
-            self._reach_tell("set_reason", pty_id, reach.REASON_UNAVAILABLE)
+        if asked is not None:
+            return bool(asked)
+        session_id = message.get("session")
+        if session_id:
+            return self.state is not None and self.state.reach_session(session_id) is True
+        if message.get("continue_recent"):
+            return False
+        return self._get_setting("reach_new_sessions") is True
+
+    def _reach_launched(self, message: protocol.Message, record: hosting.SessionRecord) -> None:
+        """An agent spawn has its pty: what it was launched with is recorded
+        for a session that has its id (a new one's is as the id resolves).
+        Nothing is written for a resume that only follows its record."""
+        session, session_id = record.session, message.get("session")
+        if session.reach_asked:
+            self.reach_launch_settled(record)
+        if self.state is None or not session_id or message.get("fork"):
+            return
+        if session.reach_asked or message.get("reach") is not None:
+            self.state.set_reach_session(session_id, session.reach_asked)
+
+    def reach_launch_config(self, record: hosting.SessionRecord) -> str | None:
+        """The config file of a launch able to route (`SessionHost.
+        reach_config`), or None when this service can't make such a launch:
+        whatever fails here, the session launches plainly. Before the spawn
+        there is no pty to name in it: `spawn_agent_pty` writes it then. A
+        config that can't be written is missing, which the launcher takes
+        as it takes any other that is no good: it starts the session
+        plainly."""
+        try:
+            status = self.reach_status()
+            if status != "available":
+                log.info("session %s: launched without a client's network: %s", record.handle, status)
+                return None
+            path = os.path.join(sandboxplan.reach_config_dir(self.app_id), f"{uuid.uuid4()}.json")
+            if record.pty_id is not None and not self._write_reach_config(path, record.pty_id):
+                return None
+            return path
+        except Exception:
+            log.exception("session %s: no launch with a client's network", record.handle)
+            return None
+
+    def _write_reach_config(self, path: str, pty_id: int) -> bool:
+        return reach.write_config(path, self._reach_probed(), self.reach_socket or "", pty_id)
+
+    def reach_launch_settled(self, record: hosting.SessionRecord) -> None:
+        """A launch asked to be able to route, or one after it, is about to
+        be typed (`SessionHost.reach_settled`): why it can't, when it can't,
+        is its `reach` event's reason, a wait for the forwarder of the
+        launch before is over, and the pty's row carries the options as they
+        are now, for the service that adopts it."""
+        pty = record.pty()
+        if pty is None:
+            return  # the spawn's own: `_spawn_agent` comes back to it
+        self._reach_watch.settle(pty.id)
+        reason = reach.REASON_UNAVAILABLE if record.session.reach_refused else reach.REASON_OFF
+        self._reach_tell("set_reason", pty.id, reason)
+        pty.options = providers.options_record(record.session.options)
+        self.ptys._record_row(pty)
 
     @staticmethod
     def _launch_options(message: protocol.Message):
@@ -1321,6 +1381,11 @@ class ServiceCore:
             record.spawn_error = ptyserver.SpawnError(0, str(exc), cwd)
             return
         record.pty_id = pty_id
+        if session.options is not None and session.options.reach_config:
+            # Named as the launch was settled, before there was a pty to
+            # name in it; the line is typed after this.
+            if not self._write_reach_config(session.options.reach_config, pty_id):
+                session.reach_config_failed()
         pty = self.ptys.get(pty_id)
         pty.handle = record.handle
         # Registered the moment the pty is live, so an exception later in
@@ -1458,6 +1523,8 @@ class ServiceCore:
                 self.state.set_sandboxed(session_id, True, box=box)
             elif host.settle_box(session_id, box, session.cwd, owed) and self.sandbox_grants is not None:
                 self.sandbox_grants.sync(box)
+        if session.reach_asked and self.state is not None:
+            self.state.set_reach_session(session_id, True)
         self.rekey_shells(record, session_id)
         self._refile_rows(record, session_id)
         if self.activity is not None:
@@ -1475,6 +1542,8 @@ class ServiceCore:
         """A sandboxed fork's resolver found the forked conversation: its
         pty runs that session from now on, as the pty table tells it."""
         record.forked = session_id
+        if record.session.reach_asked and self.state is not None:
+            self.state.set_reach_session(session_id, True)
         self._refile_rows(record, session_id)
         if record.pty_id is not None:
             self.publish_pty(record.pty_id)
@@ -2085,6 +2154,7 @@ class ServiceCore:
             # Its reach streams end (`pty`) while their clients are still
             # attached to be told, and everything kept for it goes.
             self._reach_tell("pty_exited", pty.id)
+            self._reach_watch.settle(pty.id)
             self._reach_sinks.pop(pty.id, None)
             self._debug_reach_routes.pop(pty.id, None)
             record = self.sessions.pop(pty.id, None)
@@ -2705,14 +2775,30 @@ class ServiceCore:
         """The socket a program of a session asks for a client's help on
         (`reachserver.ReachServer`, over `self.reach`). False when it can't
         be bound, or when this kernel can't pin a caller (`pins_callers`):
-        logged, and the service and every session run without it. With the
+        logged, and the service and every session run without it. The
+        forwarders of the sessions the keeper held have been trying since
+        the last service went, and have as long from here as any other to
+        be back. With the
         socket up, `collins-client` is written for the shells to find
         (`mcptools.write_reach_bin`, `_spawn_env`); only then."""
+        self._sweep_reach_configs()
+        for pty_id, record in list(self.sessions.items()):
+            if self._cli_running.get(pty_id):
+                self._reach_expected(record)
         if not reachserver.pins_callers():
-            log.warning("commands on clients need Linux 6.5 or later on this machine: none are served")
+            log.warning(
+                "commands on clients and their networks need Linux 6.5 or later on this machine: "
+                "none are served"
+            )
             return False
         path = mcptools.reach_socket_path(app_id)
-        server = reachserver.ReachServer(path, relay=self.reach, find_pty=self._reach_caller)
+        server = reachserver.ReachServer(
+            path,
+            relay=self.reach,
+            find_pty=self._reach_caller,
+            is_holder=self._reach_holder,
+            on_forwarder=self._reach_forwarder,
+        )
         try:
             server.start()
         except Exception:  # GLib.Error, OSError
@@ -2814,6 +2900,77 @@ class ServiceCore:
         status = self.web.status()
         status["detail"] = status["detail"][: protocol.ARG_TEXT_MAX]
         return protocol.reply(message.id, **status)
+
+    def _sweep_reach_configs(self) -> None:
+        """Remove the launch configs of sessions that are over. Not while a
+        keeper is unread: whose they are is not known then."""
+        if self.keeper_unread:
+            return
+        options = [record.session.options for record in self._records()]
+        swept = reach.sweep_configs(self.app_id, keep=[o.reach_config for o in options if o is not None])
+        if swept:
+            log.info("reach: removed the launch configs of %d session(s) that are over", swept)
+
+    def _reach_holder(self, pty_id: int, pid: int) -> bool:
+        """Whether *pid* holds the namespace that the session on agent pty
+        *pty_id* was launched in: the one process that may be its forwarder
+        and open its connections. By the process's place under this very
+        launch (`proctree.is_reach_holder`), which the options name, an
+        adopted session's by its row. No program of a session can stand
+        there, so none can say `ready` for it. False for a pty that is no live
+        one, or was launched without the launcher."""
+        pty = self._reach_pty(pty_id)
+        record = self.sessions.get(pty_id) if pty is not None else None
+        options = record.session.options if record is not None else None
+        if options is None or not options.reach or not options.reach_config:
+            return False
+        return proctree.is_reach_holder(
+            pid, pty.child_pid(), providers.reachrun_path(), options.reach_config
+        )
+
+    def _reach_forwarder(self, pty_id: int, forwarder) -> None:
+        """The forwarder of *pty_id* came (or, None, went): `ready` is
+        whether it is there. One that went from a session still running has
+        a while to come back (pasta may have died under it)."""
+        if self._reach_pty(pty_id) is None:
+            return
+        if forwarder is not None:
+            self._reach_watch.settle(pty_id)
+            self._reach_tell("set_reason", pty_id, reach.REASON_OFF)
+        self._reach_tell("register_forwarder", pty_id, forwarder)
+        if forwarder is None and self._cli_running.get(pty_id):
+            self._reach_expected(self.sessions.get(pty_id))
+
+    def _reach_expected(self, record: hosting.SessionRecord | None) -> None:
+        """*record*'s CLI is up: when its line had the network launcher in
+        it, its forwarder should be there within `reach.READY_GRACE_S`. (The
+        launcher that could not make the namespace started the session
+        plainly, and has nobody else to tell.)"""
+        if record is None or record.pty_id is None:
+            return
+        options = record.session.options
+        if options is not None and options.reach and not self.reach.has_forwarder(record.pty_id):
+            self._reach_watch.expect(record.pty_id)
+
+    def _reach_failed(self, pty_id: int) -> None:
+        """*pty_id* waited `reach.READY_GRACE_S` for its forwarder."""
+        if self._reach_pty(pty_id) is not None and self._cli_running.get(pty_id):
+            log.warning("pty %d: launched to use a client's network, and has no forwarder", pty_id)
+            self._reach_tell("set_reason", pty_id, reach.REASON_FAILED)
+
+    def _reach_adopted(self, record: hosting.SessionRecord) -> None:
+        """A session the keeper held was launched as its row says, and was
+        asked to as its record does; one this machine could not launch so
+        reads `unavailable` again."""
+        session = record.session
+        launched = session.options is not None and session.options.reach
+        recorded = self.state is not None and bool(session.session_id)
+        session.reach_asked = launched or (
+            recorded and self.state.reach_session(session.session_id) is True
+        )
+        if session.reach_asked and not launched:
+            session.reach_refused = True
+            self._reach_tell("set_reason", record.pty_id, reach.REASON_UNAVAILABLE)
 
     def _reach_of_session(self, session) -> dict:
         """The `reach` event of *session*'s agent pty, whole; {} when it
@@ -3394,14 +3551,25 @@ class ServiceCore:
         in the caps, and by the relay at each command."""
         return self._get_setting("reach_exec") is not False and reachserver.pins_callers()
 
+    def probe_reach(self) -> None:
+        """Ask the machine whether it can launch a session able to route to
+        a client's network (`reach.probe`), on a thread. Early in the
+        service's start, so that the answer is there when it is wanted."""
+        self._reach_probe = reach.MachineProbe(self._environment())
+
     def reach_status(self) -> str:
         """`service.status`'s `reach`: "available", or why a session cannot
-        be launched able to route to a client's network on this machine.
-        The launch and its probe are not in this service yet, so it is
-        never available: every session launches plainly, `reach.restart`
-        is refused, and the relay's only streams are commands
-        (`start_reach`) and the debug API's."""
-        return REACH_UNAVAILABLE
+        be launched able to route to a client's network here. Two things
+        have to hold: the machine can do it (`probe_reach`), and the socket
+        the session's forwarder connects to is served (`start_reach`), which
+        it is not on a kernel that can't say who is asking: the forwarder
+        and its connections are told from any other program by their pid."""
+        if self.reach_server is None:
+            return REACH_NO_SOCKET if reachserver.pins_callers() else reachserver.OLD_KERNEL
+        return self._reach_probed().verdict
+
+    def _reach_probed(self) -> reach.Probed:
+        return self._reach_probe.answer() if self._reach_probe else reach.Probed(reach.NOT_ASKED)
 
     def _reach_tell(self, edge: str, *args) -> None:
         """One of the relay's edges, told from a road that is the pty
@@ -3550,17 +3718,12 @@ class ServiceCore:
 
     def _req_reach_restart(self, message: protocol.Message, client: Client) -> dict:
         """Exit a session's CLI and resume it in the same pty, able to
-        route to a client's network or no longer, as `ready` says.
-
-        The restart itself is the namespace launch's (`Session.
-        restart_reach`, which arrives with it); until then this answers
-        only what can be answered without it. A pty that is gone is `gone`
-        (the router's KeyError). `ready: true` is `refused` because
-        `service.status`'s `reach` is not "available", which it never is
-        on this service. `ready: false` is `refused` too: no session here
-        launched able to route, and the restart that would resume one
-        plainly does not exist yet, so nothing is recorded and nothing is
-        restarted."""
+        route to a client's network or no longer, as `ready` says
+        (`Session.restart_reach`), and record that for its later resumes. A
+        pty that is gone is `gone` (the router's KeyError). `refused`:
+        `ready: true` where `service.status`'s `reach` is not "available",
+        and a session that can't be restarted (`Session.can_restart`; a
+        panel shell is no session). A refusal records nothing."""
         pty_id = message.get("pty")
         self.ptys.get(pty_id)
         status = self.reach_status()
@@ -3568,11 +3731,17 @@ class ServiceCore:
             return protocol.refuse(
                 message.id, protocol.ERROR_REFUSED, REACH_RESTART_UNAVAILABLE_MSGID, {"reason": status}
             )
-        return protocol.refuse(message.id, protocol.ERROR_REFUSED, REACH_RESTART_REFUSED_MSGID)
+        record = self.sessions.get(pty_id)
+        if record is None or not record.session.can_restart():
+            return protocol.refuse(message.id, protocol.ERROR_REFUSED, REACH_RESTART_REFUSED_MSGID)
+        session, ready = record.session, bool(message.get("ready"))
+        if session.session_id and self.state is not None:
+            self.state.set_reach_session(session.session_id, ready)
+        session.restart_reach(ready)
+        return protocol.reply(message.id)
 
     # -- the e2e probe's reach streams (debug only: `debug.sandbox`, target
-    # `core`). Until the forwarder and the helper exist nothing else opens a
-    # stream: a check stands in for the session's end with a `BufferEnd`.
+    # `core`): a check stands in for the session's end with a `BufferEnd`.
 
     def _debug_reach_end(self) -> tuple[int, reach.BufferEnd]:
         handle = max(self._debug_reach, default=0) + 1
@@ -4025,6 +4194,7 @@ class ServiceCore:
         ran_before = self._cli_running.get(pty_id, False)
         if running and record.agent_running():
             record.cli_ever_ran = True  # a shell alone from here on is the CLI's leaving, not a startup
+            self._reach_expected(record)
         elif (running or ran_before) and not record.cli_ever_ran:
             record.spawned_at = time.monotonic()
         if ran_before == running:
@@ -4035,6 +4205,9 @@ class ServiceCore:
         if running:
             self.publish_pty(pty_id)
             return
+        if self._reach_watch.settle(pty_id):
+            # Its launcher went with it: nobody is owed a forwarder.
+            self._reach_tell("set_reason", pty_id, reach.REASON_OFF)
         if self.activity is not None:
             # The agent is gone: `busy` must not outlive it under a standing
             # progress hint (§5 ruling 39).

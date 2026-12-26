@@ -854,6 +854,15 @@ class SessionRecord:
     def sandbox_changed(self) -> None:
         self._send_changed(self.sandbox_facts())
 
+    def reach_config(self) -> str | None:
+        return self.core.reach_launch_config(self)
+
+    def reach_settled(self) -> None:
+        try:
+            self.core.reach_launch_settled(self)
+        except Exception:  # the launch is typed whatever could be said of it
+            log.exception("session %s: how it launches could not be recorded", self.handle)
+
     def mark_stale_shells(self) -> None:
         pty = self.pty()
         if pty is None:

@@ -1,0 +1,454 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""The launcher of a session that can use a client's network
+(collins.reachrun): what it will run, that whatever goes wrong before the
+session starts it as a plain one, and how it waits for it. The tools are
+stand-ins; scripts/check_reach_launch.py makes the real namespace."""
+
+import ast
+import json
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+from collins import reachfwd, reachrun
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ALL = ["--config-net", "--quiet", "--no-map-gw", "--host-lo-to-ns-lo"]
+NOBLE = ["--config-net", "--quiet", "--no-map-gw"]
+
+
+def tool(path, body="exit 0\n"):
+    path.write_text("#!/bin/sh\n" + textwrap.dedent(body))
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.fixture(autouse=True)
+def this_processs_signals():
+    """A plain launch puts the signals back at their default before it execs,
+    and with a fake exec that is this process: with SIGPIPE at its default a
+    later test that writes to a closed socket would end the whole run."""
+    before = {signum: signal.getsignal(signum) for signum in reachrun._SIGNALS}
+    yield
+    for signum, handler in before.items():
+        signal.signal(signum, handler)
+
+
+@pytest.fixture
+def config(tmp_path):
+    """A config of tools that work: a pasta that starts what it is handed
+    as its one child, an nft that takes everything, and a join that runs
+    the command where it is."""
+    doc = {
+        "v": 1,
+        "pasta": tool(
+            tmp_path / "pasta",
+            f"""\
+            echo "$@" > {tmp_path}/pasta.args
+            while [ "$1" != -- ]; do shift; done
+            shift
+            exec 3<&0
+            "$@" <&3 3<&- &
+            exec 3<&- 0</dev/null
+            wait
+            """,
+        ),
+        "pasta_flags": list(ALL),
+        "nft": tool(tmp_path / "nft", "cat > /dev/null\n"),
+        "nsenter": tool(
+            tmp_path / "nsenter",
+            f"""\
+            echo "$@" >> {tmp_path}/nsenter.args
+            while [ "$1" != -- ]; do shift; done
+            shift
+            exec "$@"
+            """,
+        ),
+        "unshare": tool(tmp_path / "unshare", 'while [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n'),
+        "socket": str(tmp_path / "reach.sock"),
+        "pty": 12,
+        "uid": 1000,
+        "gid": 1001,
+    }
+    # (Descriptor 3, because a shell gives a job in the background /dev/null.)
+    path = tmp_path / "config.json"
+
+    class Config:
+        file = str(path)
+
+        def __init__(self):
+            self.doc = doc
+
+        def write(self, **changes):
+            path.write_text(json.dumps({**doc, **changes}))
+            return self.file
+
+    out = Config()
+    out.write()
+    return out
+
+
+# -- it is a script on its own
+
+
+@pytest.mark.parametrize("module", [reachrun, reachfwd])
+def test_stdlib_only(module):
+    """Both run by their path, in whatever Python the service has, with no
+    package around them. The one import that is no library's is the holder's
+    of the file beside it."""
+    with open(module.__file__, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "no relative imports"
+            imported.add(node.module.split(".")[0])
+    if module is reachrun:
+        assert "reachfwd" in imported
+        imported.remove("reachfwd")
+    assert imported <= set(sys.stdlib_module_names)
+
+
+# -- the config
+
+
+def test_a_good_config_is_read(config):
+    assert reachrun.read_config(config.file) == config.doc
+    assert reachrun.read_config(config.write(pasta_flags=NOBLE))["pasta_flags"] == NOBLE
+
+
+BAD = [
+    {"v": 2},
+    {"v": True},
+    {"v": None},
+    {"pasta": "pasta"},
+    {"pasta": "/does/not/exist"},
+    {"pasta": "/"},
+    {"pasta": "/etc/passwd"},
+    {"nft": None},
+    {"nsenter": 3},
+    {"unshare": "/bin/sh\0x"},
+    {"pasta_flags": "--config-net"},
+    {"pasta_flags": []},
+    {"pasta_flags": ["--quiet"]},
+    {"pasta_flags": ["--config-net", "--config-net"]},
+    {"pasta_flags": ["--config-net", "--debug"]},
+    {"pasta_flags": ["--config-net", 3]},
+    {"pasta_flags": None},
+    {"socket": "reach.sock"},
+    {"socket": None},
+    {"pty": 0},
+    {"pty": "12"},
+    {"pty": True},
+    {"uid": -1},
+    {"gid": None},
+]
+
+
+@pytest.mark.parametrize("change", BAD, ids=str)
+def test_a_bad_config_starts_the_session_plainly(config, change, capfd):
+    ran = []
+    config.write(**change)
+    with pytest.raises(reachrun.Unavailable):
+        reachrun.read_config(config.file)
+    argv = [config.file, "--", "claude", "--resume", "x"]
+    assert reachrun.main(argv, exec_fn=lambda *a: ran.append(a)) == 0
+    assert ran == [("claude", ["claude", "--resume", "x"])]
+    err = capfd.readouterr().err
+    assert err.startswith("collins: client network unavailable (")
+    assert err.endswith("); starting without it\n")
+    assert err.count("\n") == 1
+
+
+@pytest.mark.parametrize("text", [None, "", "{", "[1]", "3", "[" * 100000])
+def test_a_config_that_is_none(tmp_path, text):
+    path = tmp_path / "c.json"
+    if text is not None:
+        path.write_text(text)
+    ran = []
+    assert reachrun.main([str(path), "--", "claude"], exec_fn=lambda *a: ran.append(a)) == 0
+    assert ran == [("claude", ["claude"])]
+
+
+# -- what is run
+
+
+@pytest.mark.parametrize("flags", [ALL, NOBLE])
+def test_pasta_is_handed_the_configs_options(flags):
+    argv = reachrun.pasta_argv("/usr/bin/pasta", flags, ["--holder", "/run/c.json"])
+    assert argv == [
+        "/usr/bin/pasta", *flags, "--",
+        "/bin/sh", "-c", 'exec "$0" "$@"', sys.executable, os.path.abspath(reachrun.__file__),
+        "--holder", "/run/c.json",
+    ]  # fmt: skip
+
+
+def test_the_join():
+    assert reachrun.join_argv("/usr/bin/nsenter", "/usr/bin/unshare", 4242, 1000, 1001, ["claude", "-c"]) == [
+        "/usr/bin/nsenter", "-U", "-n", "--preserve-credentials", "-t", "4242", "--",
+        "/usr/bin/unshare", "-U", "--map-user=1000", "--map-group=1001", "--",
+        "claude", "-c",
+    ]  # fmt: skip
+
+
+def test_the_command_line():
+    assert reachrun.split_argv(["/c.json", "--", "claude", "--", "x"]) == ("/c.json", ["claude", "--", "x"])
+    for bad in ([], ["/c.json"], ["/c.json", "--"], ["/c.json", "claude", "x"], ["--holder", "--", "x"]):
+        assert reachrun.main(bad, exec_fn=None) == 2
+
+
+# -- a launch, with stand-ins for the tools
+
+
+def run(config, *command, **kwargs):
+    """The launcher as the shell runs it."""
+    return subprocess.run(
+        [sys.executable, reachrun.__file__, config.file, "--", *command],
+        capture_output=True, text=True, timeout=30, check=False, **kwargs,
+    )  # fmt: skip
+
+
+def strays(tmp_path):
+    """Processes of this test still there."""
+    found = []
+    for entry in os.listdir("/proc"):
+        if entry.isdigit() and int(entry) != os.getpid():
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                    if str(tmp_path).encode() in fh.read():
+                        found.append(entry)
+            except OSError:
+                pass
+    return found
+
+
+def test_a_launch_joins_the_holder_and_hands_the_status_on(config, tmp_path):
+    done = run(config, "sh", "-c", "echo in; echo err >&2; exit 7")
+    assert (done.returncode, done.stdout, done.stderr) == (7, "in\n", "err\n")
+    assert (tmp_path / "pasta.args").read_text().split()[:4] == ALL
+    test, session = (tmp_path / "nsenter.args").read_text().splitlines()
+    assert test.endswith("/bin/sh -c :") and session.endswith("exit 7")
+    assert test.split()[:5] == ["-U", "-n", "--preserve-credentials", "-t", session.split()[4]]
+    assert "--map-user=1000 --map-group=1001" in session
+    assert not os.path.exists(config.file + ".err") and not strays(tmp_path)
+
+
+def test_a_death_by_a_signal_is_128_and_it(config):
+    assert run(config, "sh", "-c", "kill -KILL $$").returncode == 137
+    assert run(config, "sh", "-c", "kill -TERM $$").returncode == 143
+
+
+def test_the_session_starts_with_the_signals_a_shell_gives_it(config):
+    """Python ignores SIGPIPE for itself and this process ignores the
+    terminal's signals: a session inherits neither, in the namespace or
+    without it."""
+    # (The Python that shows it ignores two for itself, the same in each.)
+    show = "print(next(l for l in open('/proc/self/status') if l.startswith('SigIgn')).split()[1])"
+    plain = subprocess.run(
+        [sys.executable, "-c", show], capture_output=True, text=True, check=True, restore_signals=True
+    )
+    assert run(config, sys.executable, "-c", show).stdout == plain.stdout
+    config.write(v=9)
+    assert run(config, sys.executable, "-c", show).stdout == plain.stdout
+
+
+FAILURES = {
+    "nft refuses": ({"nft": "echo 'Error: Operation not permitted' >&2\ncat >/dev/null\nexit 1\n"},
+                    "Error: Operation not permitted"),
+    "pasta refuses": ({"pasta": "echo 'a word' >&2\necho \"clone: Operation not permitted\" >&2\nexit 1\n"},
+                      "clone: Operation not permitted"),
+    "pasta says nothing": ({"pasta": "exit 0\n"}, "pasta made no namespace"),
+    "no status line": ({"pasta": "echo hello\nexec sleep 60\n"}, "pasta made no namespace"),
+    "two children": ({"pasta": "sleep 60 & a=$!\nsleep 60 & b=$!\n"
+                      "echo '{\"ready\":true}'\nread x\nkill $a $b\n"},
+                     "pasta has 2 children, not one"),
+    "the join is refused": ({"nsenter": "exit 1\n"}, "the namespace can't be joined"),
+    "control characters": ({"pasta": "printf 'bad \\033[31mword\\n' >&2\nexit 1\n"}, "bad  [31mword"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", FAILURES)
+def test_whatever_fails_the_session_starts_without_it(config, tmp_path, name):
+    changes, why = FAILURES[name]
+    config.write(**{key: tool(tmp_path / f"bad-{key}", body) for key, body in changes.items()})
+    done = run(config, "sh", "-c", "echo plain; exit 5")
+    assert (done.returncode, done.stdout) == (5, "plain\n")
+    assert done.stderr == f"collins: client network unavailable ({why}); starting without it\n"
+    assert not os.path.exists(config.file + ".err") and not strays(tmp_path)
+
+
+def test_a_holder_that_never_answers(config, tmp_path, monkeypatch, capfd):
+    monkeypatch.setattr(reachrun, "READY_S", 0.2)
+    monkeypatch.setattr(reachrun, "LEAVE_S", 0.2)
+    config.write(pasta=tool(tmp_path / "slow", "exec sleep 60\n"))
+    ran = []
+    assert reachrun.main([config.file, "--", "claude"], exec_fn=lambda *a: ran.append(a)) == 0
+    assert ran == [("claude", ["claude"])]
+    assert "pasta made no namespace" in capfd.readouterr().err
+    assert not strays(tmp_path)  # it took no notice of its pipe, and was killed
+
+
+@pytest.mark.parametrize("step", ["await_holder", "try_join"])
+def test_an_interrupt_before_the_session_is_up_ends_the_launch(config, tmp_path, monkeypatch, capfd, step):
+    """A Ctrl+C while the namespace is being made is the user's, not a step
+    that failed: no session is started without it, and nothing is left."""
+    start, spaces = reachrun.start_namespace, []
+
+    def started(*args):
+        spaces.append(start(*args))
+        return spaces[-1]
+
+    def interrupted(*_args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(reachrun, "start_namespace", started)
+    monkeypatch.setattr(reachrun, step, interrupted)
+    ran = []
+    assert reachrun.main([config.file, "--", "claude"], exec_fn=lambda *a: ran.append(a)) == 130
+    (space,) = spaces
+    assert space.gone and not os.path.exists(f"/proc/{space.pasta}")
+    assert ran == [] and capfd.readouterr().err == ""
+    assert not strays(tmp_path) and not os.path.exists(config.file + ".err")
+
+
+def test_a_command_that_is_not_there(config):
+    config.write(v=9)
+    done = run(config, "/does/not/exist")
+    assert done.returncode == 127 and "/does/not/exist: No such file or directory" in done.stderr
+
+
+def test_the_holder_answers_a_config_it_cannot_read(config, tmp_path):
+    config.write(pty=0)
+    done = subprocess.run(
+        [sys.executable, reachrun.__file__, "--holder", config.file],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0
+    assert json.loads(done.stdout) == {"ready": False, "why": "its configuration names no session"}
+
+
+# -- the line the holder says, and its pid
+
+
+def namespace(**fields):
+    return reachrun.Namespace(pasta=500, life=-1, status=-1, **fields)
+
+
+def holder(line, children):
+    return reachrun.await_holder(namespace(), read=lambda _fd, _s: line, children=lambda _pid: children)
+
+
+def test_the_holder_is_pastas_one_child():
+    assert holder(b'{"ready":true}\n', [77]) == 77
+
+
+@pytest.mark.parametrize(
+    ("line", "children", "why"),
+    [
+        (b"", [77], ""),
+        (b'{"ready":true}', [77], ""),  # cut off
+        (b'{"ready":1}\n', [77], ""),
+        (b'{"ready":false,"why":"no nft"}\n', [77], "no nft"),
+        (b'{"ready":false,"why":3}\n', [77], ""),
+        (b"[true]\n", [77], ""),
+        (b'{"ready":true}\n', [], "pasta has 0 children, not one"),
+        (b'{"ready":true}\n', [77, 78], "pasta has 2 children, not one"),
+    ],
+)
+def test_anything_else_is_no_holder(line, children, why):
+    with pytest.raises(reachrun.Unavailable) as raised:
+        holder(line, children)
+    assert str(raised.value) == why
+
+
+# -- the supervisor's wait
+
+SESSION, PASTA = 600, 500
+STOPPED = (signal.SIGTSTP << 8) | 0x7F
+
+
+def supervise(*results, life=-1, kill_fails=False):
+    """`supervise` over the results of waitpid: (exit status, signals sent)."""
+    left, sent = list(results), []
+
+    def waitpid(pid, options):
+        assert pid == -1 and options & os.WUNTRACED
+        result = left.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def kill(pid, signum):
+        sent.append((pid, signum))
+        if kill_fails and pid == SESSION:
+            raise ProcessLookupError
+
+    space = reachrun.Namespace(pasta=PASTA, life=life, status=-1)
+    code = reachrun.supervise(SESSION, space, waitpid=waitpid, kill=kill)
+    assert not left
+    return code, sent, space
+
+
+def test_the_sessions_status_is_handed_on():
+    assert supervise((SESSION, 0))[:2] == (0, [])
+    assert supervise((SESSION, 7 << 8))[:2] == (7, [])
+    assert supervise((SESSION, signal.SIGTERM))[:2] == (143, [])
+    assert supervise((SESSION, signal.SIGSEGV | 0x80))[:2] == (139, [])  # with a core
+
+
+def test_a_stop_is_this_ones_too_and_going_on_is_the_sessions():
+    code, sent, _space = supervise((SESSION, STOPPED), (SESSION, STOPPED), (SESSION, 3 << 8))
+    assert code == 3
+    assert sent == [(os.getpid(), signal.SIGSTOP), (SESSION, signal.SIGCONT)] * 2
+    assert supervise((SESSION, STOPPED), (SESSION, 0), kill_fails=True)[0] == 0
+
+
+def test_pasta_leaving_first_ends_nothing():
+    read, life = os.pipe()
+    code, sent, space = supervise((PASTA, signal.SIGKILL), (SESSION, 4 << 8), life=life)
+    assert (code, sent) == (4, []) and space.gone and space.life == -1
+    assert os.read(read, 1) == b""  # the holder's pipe is closed, so it leaves
+    os.close(read)
+
+
+def test_other_children_and_an_interrupted_wait():
+    assert supervise(InterruptedError(), (1234, 0), (PASTA, STOPPED), (SESSION, 0))[:2] == (0, [])
+    assert supervise(ChildProcessError())[0] == 1
+
+
+# -- the probe
+
+
+def probe(config, flags=ALL):
+    tools = [config.doc[name] for name in ("pasta", "nft", "nsenter", "unshare")]
+    return subprocess.run(
+        [sys.executable, reachrun.__file__, "--probe", *tools, "--", *flags],
+        capture_output=True, text=True, timeout=30, check=False,
+    )  # fmt: skip
+
+
+def test_the_probe_is_the_launch_with_nothing_in_it(config, tmp_path):
+    done = probe(config, NOBLE)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert (tmp_path / "pasta.args").read_text().split()[:4] == [*NOBLE, "--"]
+    assert (tmp_path / "nsenter.args").read_text().endswith("/bin/sh -c :\n")
+    assert not strays(tmp_path)
+
+
+def test_the_probe_says_why_not(config, tmp_path):
+    tool(tmp_path / "nft", "cat >/dev/null\necho 'nope' >&2\nexit 1\n")
+    assert (probe(config).returncode, probe(config).stderr) == (1, "nope\n")
+    tool(tmp_path / "nft", "cat >/dev/null\n")
+    tool(tmp_path / "pasta", "echo first >&2\necho 'clone: Operation not permitted' >&2\nexit 1\n")
+    assert probe(config).stderr == "clone: Operation not permitted\n"
+    config.doc["pasta"] = "/does/not/exist"
+    assert probe(config).returncode == 1
+    assert probe(config, ["--quiet"]).returncode == 2
+    assert not strays(tmp_path)

@@ -21,11 +21,11 @@ gets those checks skipped, or failed under `--collins-client`; one that
 lists no `reach-exec` has them skipped, and fails the run only where
 `--require-cap reach-exec` was given.
 
-Not checked, there being nothing to see from here: `tcp` streams and what
-`ready: true` means (they need a session launched able to route), a
-restart that goes through, the `parent` of a session that another one
-started (rule 10: the page leaves open how a program starts one), and the
-client's duty (rule 12), which is the kit's own here.
+Not checked, there being nothing to see from here: `tcp` streams, the
+`parent` of a session that another one started (rule 10: the page leaves
+open how a program starts one), and the client's duty (rule 12), which is
+the kit's own here. What a session launched able to route says is checked
+where the server is `available`, and not that it routes.
 """
 
 from __future__ import annotations
@@ -557,26 +557,75 @@ def check_restart_refusals(r: Reach, notes: list[str]) -> None:
     reply = r.a.call("reach.restart", pty=shapes.IMPOSSIBLE_PTY, ready=False)
     expect_refusal(reply, "gone", "`reach.restart` of a pty that does not exist")
     if r.a.call("service.status").get("reach") == "available":
-        notes.append("the server can launch such a session: `ready: true` is not asked")
+        notes.append("the server can launch such a session: `ready: true` is not refused")
         return
     reply = r.a.call("reach.restart", pty=r.pty, ready=True)
     expect_refusal(reply, "refused", "`reach.restart {ready: true}` of a server that is not `available`")
 
 
-def check_spawn_unavailable(r: Reach, notes: list[str]) -> None:
-    """A spawn that asks for what the server cannot do launches plainly and says so."""
-    if r.a.call("service.status").get("reach") == "available":
-        raise CheckSkipped("the server can launch a session able to route")
+def check_restart(r: Reach, notes: list[str]) -> None:
+    """Rule 11: the CLI exits and the same session comes back in its pty,
+    plainly, and able to route where the server can, and the server
+    remembers which."""
+    able = r.a.call("service.status").get("reach") == "available"
+    if not able:
+        notes.append("plainly alone: the server is not `available`")
+    for ready in (True, False) if able else (False,):
+        what = f"`reach.restart {{ready: {str(ready).lower()}}}`"
+        since, printed = len(r.a.events), r.a.output_len(r.pty)
+        reply = r.a.call("reach.restart", pty=r.pty, ready=ready)
+        if not reply.ok:
+            raise CheckFailed(f"{what}: {reply.describe()}")
+
+        def left(since: int = since) -> bool:
+            seen = r.a.session_events(r.pty, since)
+            return any(e.get("agent_running") is False or e.get("takes_prompt") is False for e in seen)
+
+        if not r.until(left, 20.0):
+            raise CheckFailed(f"{what}: the CLI did not leave its box within 20 s")
+        if not r.s.wait_fact("takes_prompt", True, 20.0):
+            raise CheckFailed(f"{what}: no box came back within 20 s")
+        r.expect(what, ready=ready, reason="" if ready else "off", session=r.s.id)
+        # The fake counts its own turns: the first of a new process.
+        reply = r.s.prompt("a turn, after the restart")
+        if not reply.ok:
+            raise CheckFailed(f"{what}: prompt: {reply.describe()}")
+        if r.s.wait_marker("fake-claude turn 1 done", 10.0, printed) < 0:
+            raise CheckFailed(f"{what}: the turn after it is not the first of a new CLI")
+        if r.s.facts().get("session") != r.s.id:
+            raise CheckFailed(f"{what}: session {r.s.facts().get('session')!r}, it was {r.s.id!r}")
+        if any(pty_ended(e, r.pty) for e in r.a.events[since:]):
+            raise CheckFailed(f"{what}: the pty ended")
+        if not r.s.wait_fact("takes_prompt", True, 10.0):
+            raise CheckFailed(f"{what}: the box did not come back after the turn")
+        kept = r.a.call("state.get", key="reach_sessions").get("value") or {}
+        if kept.get(r.s.id) is not ready:
+            raise CheckFailed(f"{what}: `reach_sessions` says {kept.get(r.s.id)!r} of the session")
+
+
+def check_spawn_asked(r: Reach, notes: list[str]) -> None:
+    """A spawn that asks to route comes up, able to where the server can and
+    plainly where it cannot, and the event says which."""
+    able = r.a.call("service.status").get("reach") == "available"
     since = len(r.a.events)
     s = spawn_session(r.run, r.a, notes, reach=True)
     try:
         event = r.a.wait_for(lambda e: e.type == "reach" and e.get("pty") == s.pty, EVENT_S, since)
         if event is None:
             raise CheckFailed("no `reach` event within 5 s of the attach")
-        if event.get("ready") is not False or event.get("reason") != "unavailable":
+        if not able and (event.get("ready") is not False or event.get("reason") != "unavailable"):
             raise CheckFailed(f"ready {event.get('ready')!r}, reason {event.get('reason')!r}")
         if not s.wait_fact("takes_prompt", True, 15.0):
             raise CheckFailed("the session did not come up")
+        if able:
+            notes.append("the server can: `ready: true`")
+
+            def told() -> bool:
+                seen = [e for e in r.a.events[since:] if e.type == "reach" and e.get("pty") == s.pty]
+                return seen[-1].get("ready") is True and seen[-1].get("reason") == ""
+
+            if not r.until(told, 15.0):
+                raise CheckFailed("a session launched able to route never said `ready: true`")
     finally:
         r.a.call("close", pty=s.pty, mode="kill")
 
@@ -1223,7 +1272,8 @@ OFFER_CHECKS = (
     ("the serving client", check_serving),
     ("a panel shell has no reach", check_shell_has_none),
     ("reach.restart's refusals", check_restart_refusals),
-    ("a spawn that asks for what the server cannot do", check_spawn_unavailable),
+    ("a restart that goes through", check_restart),
+    ("a spawn that asks to route", check_spawn_asked),
 )
 
 COMMAND_CHECKS = (

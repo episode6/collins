@@ -350,7 +350,11 @@ whole road, `collins-client` typed in a session's shells and run by the
 check's own window, a real box included, and the same with no tab on the
 session (`tabless`: a switch, *Stop Client Access*, a `start_session` child);
 its `Typed` marks a command's
-output and status in the shell's screen;
+output and status in the shell's screen; `check_reach_launch.py` is a session
+launched able to route, with real namespaces and a stub client that answers
+`reach.open` by hand (it skips with exit 77 and the probe's words where
+`check_reach_probe.py` does, as in CI's container, so run it by hand after a
+change; the stub `reach_probe` hands a service either verdict);
 the window's end,
 `reachclient`, is tested on a fake link with real processes and, `Live` in
 `tests/test_reach_client.py`, against a real service through them. A
@@ -892,8 +896,8 @@ finished per turn, the bind, switch, die, close), `level 2`, `families`,
 `client reach`.
 
 **The `client reach` group** (`kit/checks/reach.py`) holds rules 1 to 11 of
-the sessions page's *Client reach* as far as they need no namespace, with
-two clients on one fake session. `kit/reach.py`'s `ReachEnd` is a client's
+the sessions page's *Client reach* as far as a server without a namespace
+goes, with two clients on one fake session. `kit/reach.py`'s `ReachEnd` is a client's
 end: it offers, reads the opens, answers with bytes and a status of the
 check's choosing, notes every frame that breaks a rule, and runs nothing.
 What asks is `collins-client`, run inside the session by the fake (its probe
@@ -913,8 +917,10 @@ client's connections against each other or against another client's, so
 `ReachEnd.offer` waits for a request sent behind it on the primary. The
 `reach` event's counts move at most every 500 ms (rule 10): wait for the event
 that says a thing, never for the next one.
-Not held: `tcp` streams, `ready: true`, a restart that goes through (PR-R3
-adds its check), an event's `parent` (the page gives no way to ask for a
+A restart goes through both ways where `service.status`'s `reach` is
+"available" (`check_restart`; else only `ready: false`), so a dev box with
+`passt` holds `ready: true` and CI holds that a spawn which asks for it is
+launched plainly. Not held: `tcp` streams, an event's `parent` (the page gives no way to ask for a
 session that another one starts; `check_reach_exec.py` has it), and rule 12, which binds the client.
 
 **The data** (`conformance/data/`) and its gates: `queries.json` is the

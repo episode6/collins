@@ -245,6 +245,10 @@ class _Spawn:
             "worktree": bool(options.worktree),
             "sandbox": bool(options.sandbox),
         }
+        if self._parent is not None and self._parent.reach_asked:
+            # A session that was launched able to use a client's network
+            # hands that on; any other leaves it to the setting.
+            request["reach"] = True
         if options.sandbox_box:
             request["sandbox_box"] = options.sandbox_box
         if options.sandbox_plan:

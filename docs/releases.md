@@ -146,7 +146,22 @@ downloads of each version, see the
   two switches that govern them (*Client network for new sessions*, off,
   and *Commands on clients*, on). A window can dial the networks its own
   computer is on, listed under Preferences → *Client access* when its service
-  is on another machine, but nothing lends a session a network yet.
+  is on another machine, but no window lends a session a network yet.
+
+- **Sessions that can use a client's network.** With *Client network for new
+  sessions* on, a session is launched in a network namespace of its own, where
+  connections to the subnets a client lends go to that client and everything
+  else goes out as before; `reach.restart` in the service API restarts a
+  running session that way, or back. The service's machine needs `pasta` (the
+  `passt` package), `nft` and, as commands do, Linux 6.5;
+  `collins-service --check` and Preferences say what is missing, and a session
+  that can't be launched so is launched as usual. `sudo` and other setuid programs do not work in one. No
+  window lends a network yet, so there is little to turn it on for.
+
+- **A session's view survives its restart.** After the CLI was restarted in
+  its terminal (*Restart to apply*) or quit there, the service stopped
+  counting what the window had drawn, and the terminal froze after another
+  megabyte of output, until the session was opened again.
 
 - **Let a session run commands on your computer.** In a window connected to a
   service on another machine, the session's footer has a new *Client access*

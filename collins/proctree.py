@@ -7,7 +7,7 @@ CI, which has no GTK stack (see tests/conftest.py).
 from __future__ import annotations
 
 import os
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 
 # A session's process tree is a handful of levels deep at most; the cap only
 # stops a pathological tree (or a /proc that lies) from recursing forever.
@@ -77,6 +77,22 @@ def ancestor_pids(pid: int, limit: int = _MAX_ANCESTORS) -> set[int]:
     return seen
 
 
+def process_session(pid: int) -> tuple[int, int] | None:
+    """The session of *pid* and its controlling terminal's device number (0
+    for none), or None when they can't be read.
+
+    Only /proc/<pid>/stat has them, behind the command's name in parentheses:
+    the fields are read after the last `)`, which the name can't add to.
+    """
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            fields = fh.read().rpartition(b")")[2].split()
+        # state, ppid, pgrp, session, tty_nr
+        return int(fields[3]), int(fields[4])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def is_agent_process(pid: int, cli: str) -> bool:
     """Whether *pid* looks like the agent CLI rather than something it spawned.
 
@@ -139,15 +155,23 @@ def _names_the_cli(path: str, cli: str) -> bool:
     return name == cli or any(part in (cli, cli + "-code") for part in directories)
 
 
+# Collins' own launchers, each a script with the command it starts behind a
+# `--`: the sandbox's, and the one of a session that can use a client's
+# network, whose supervisor stays between the shell and the CLI.
+_LAUNCHERS = ("sandboxrun.py", "reachrun.py")
+
+
 def _is_sandbox_launch(argv: list[str]) -> bool:
-    """Whether *argv* is one of the processes a sandboxed launch puts in front
-    of the CLI, judged by its program: bubblewrap, or Collins' launcher as the
-    script an interpreter runs (`python3 …/sandboxrun.py <plan> -- …`; a
-    script standing in for bwrap, as the e2e checks' fake does, counts too)."""
+    """Whether *argv* is one of the processes a launch puts in front of the
+    CLI, judged by its program: bubblewrap, or one of Collins' launchers as
+    the script an interpreter runs (`python3 …/sandboxrun.py <plan> -- …`; a
+    script standing in for bwrap, as the e2e checks' fake does, counts too).
+    One may be behind the other. (The holder that `reachrun.py` starts has no
+    `--`, so it wraps nothing.)"""
     if os.path.basename(argv[0]) == "bwrap":
         return True
     script = _interpreted_script(argv) if _is_interpreter(argv[0]) else None
-    return script is not None and os.path.basename(script) in ("sandboxrun.py", "bwrap")
+    return script is not None and os.path.basename(script) in (*_LAUNCHERS, "bwrap")
 
 
 def argv_is_agent(argv: list[str], cli: str) -> bool:
@@ -155,8 +179,8 @@ def argv_is_agent(argv: list[str], cli: str) -> bool:
 
     The program decides: argv[0], or for an interpreter (`_INTERPRETERS`) the
     script it runs (`_interpreted_script`: none for `bash -c` and the like). A
-    sandbox wrapper (Collins' `sandboxrun.py` launcher and the two bwrap
-    processes, `_is_sandbox_launch`) is judged by the command it wraps,
+    wrapper (Collins' `sandboxrun.py` and `reachrun.py` launchers and the two
+    bwrap processes, `_is_sandbox_launch`) is judged by the command it wraps,
     what follows its `--`, so the descent walks through it to the CLI."""
     if not argv or not cli:
         return False
@@ -182,6 +206,38 @@ def process_argv(pid: int) -> list[str] | None:
     if not raw.rstrip(b"\0"):
         return None
     return [part.decode("utf-8", errors="replace") for part in raw.rstrip(b"\0").split(b"\0")]
+
+
+def is_reach_holder(
+    pid: int,
+    shell: int | None,
+    launcher: str,
+    config: str,
+    *,
+    ppid_of: Callable[[int], int | None] = process_ppid,
+    argv_of: Callable[[int], list[str] | None] = process_argv,
+    session_of: Callable[[int], tuple[int, int] | None] = process_session,
+) -> bool:
+    """Whether *pid* stands where a launch able to route to a client's network
+    puts its forwarder (`reachrun.py`'s drawing): the child of pasta, which is
+    the child of the supervisor that the line typed in *shell* started, by its
+    argv the *launcher* on this launch's *config*.
+
+    Exactly three steps, because what the session runs is under the same
+    supervisor: the session itself is its other child, so its programs are
+    four steps or more from the shell. pasta is told from it by the session of
+    its own and no terminal that it was given. A launcher that fell back to a
+    plain launch has become the command, and a CLI run again by hand never was
+    one, so neither has the argv. What can't be read is no holder.
+    """
+    if not shell or shell <= 1 or not launcher or not config:
+        return False
+    pasta = ppid_of(pid)
+    supervisor = ppid_of(pasta) if pasta else None
+    if not supervisor or ppid_of(supervisor) != shell:
+        return False
+    argv = argv_of(supervisor)
+    return argv is not None and argv[1:4] == [launcher, config, "--"] and session_of(pasta) == (pasta, 0)
 
 
 def process_cmdline(pid: int) -> str | None:
@@ -238,14 +294,14 @@ def agent_descendant_pid(pid: int, cli: str, depth: int = _MAX_DEPTH) -> int | N
 
 def _is_sandbox_wrapper(cmdline: str) -> bool:
     """Whether a command line is one of the processes a sandboxed launch
-    puts between the spawner and what runs inside: Collins' launcher
+    puts between the spawner and what runs inside: a launcher of Collins'
     (`python3 …/sandboxrun.py <plan> -- …`) and bubblewrap itself (two
     `bwrap` processes, the inner one the box's init)."""
     head = cmdline.split(" ", 1)[0]
     return (
         os.path.basename(head) == "bwrap"
         or "bwrap --args " in cmdline  # the launcher's exec, argv[0] however spelled
-        or "sandboxrun.py" in cmdline
+        or any(launcher in cmdline for launcher in _LAUNCHERS)
     )
 
 

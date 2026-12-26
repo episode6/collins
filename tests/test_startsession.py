@@ -124,11 +124,13 @@ class FakeCore:
     def __init__(self) -> None:
         self.state = FakeState()
         self.sessions: dict[int, SimpleNamespace] = {}
+        self.asked: list[dict] = []
         self.shown: list[int] = []
         self.told: list[tuple] = []  # whose child a new session is, and its showing, in order
 
     def ask(self, message):
         assert message["t"] == "spawn"
+        self.asked.append(message)
         pty = 100 + len(self.shown)
         self.sessions[pty] = SimpleNamespace(
             pty_id=pty, session=FakeSession(message["cwd"]), pty=lambda: SimpleNamespace(exit_status=3),
@@ -162,6 +164,7 @@ def rig(tmp_path, monkeypatch):
         current_permission_mode=lambda: None,
         current_model=lambda: "claude-opus-5-6",
         current_effort=lambda: "high",
+        reach_asked=False,
     )
 
     def call(prompt="do it", **args):
@@ -194,6 +197,16 @@ def test_whose_child_a_session_is_goes_out_before_a_window_is_asked_to_show_it(r
     rig.call()
     (pty,) = rig.core.shown
     assert rig.core.told == [("child", rig.parent, pty), ("show", pty)]
+
+
+def test_a_session_that_can_route_starts_one_that_can(rig):
+    """And any other says nothing of it, so that the setting decides."""
+    rig.call()
+    assert "reach" not in rig.core.asked[0]
+    rig.clock.advance(DEADLINE_MS)
+    rig.parent.reach_asked = True
+    rig.call()
+    assert rig.core.asked[-1]["reach"] is True
 
 
 def test_a_late_session_gets_its_prompt_once(rig):

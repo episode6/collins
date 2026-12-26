@@ -134,6 +134,11 @@ new path check in the tab is an `fs.stat` off the main loop
 left in the pathless walker, and `tests/test_client_is_pathless.py` pins
 that.
 
+A launch **able to route** to a client's network (client reach) types
+`python3 <…>/collins/reachrun.py <config> -- …` in front of everything, the
+sandbox's wrapper included; one that is not types what it always did, byte for
+byte (`collins-client-reach`).
+
 A **sandboxed** launch (`SessionOptions.sandbox`, all of it on the service) types
 `python3 <…>/collins/sandboxrun.py <plan> -- claude …` instead:
 `_launch_command` (from `_finish_spawn`, and again from the chip's
@@ -1489,7 +1494,9 @@ The `Session` is the service's (spec §3.19). The pieces:
   `ServiceCore.cli_changed` follows the `running_command` fact, publishing
   the pty's table row when the CLI comes up and a table `pty-exited` with
   status null when it leaves while the shell lives. A shell left after the
-  CLI exited is resumed over (the service closes that pty).
+  CLI exited is resumed over (the service closes that pty). That word is no
+  exit: `SocketClient.deliver` keeps the client's sink for it, or a CLI started
+  again there (a restart) runs into a window no ack opens.
 - **The spawn refusal.** An agent `spawn` for a session that already has a
   live agent pty whose CLI runs is refused `{"error": "refused", "msgid":
   "This session is already running in the Collins service", "args": {"pty":

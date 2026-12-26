@@ -23,8 +23,9 @@ A window on a real service, with a session of a stand-in `claude`:
 - **a tick on the new-chat screen** is the session's that Send starts, before
   its first prompt is typed, and goes with a lost connection;
 - **another client's offer** shows as "Served by" with its name;
-- **Preferences**: *Client network for new sessions* takes no choice, with the
-  service's reason under it, and keeps the value it has.
+- **Preferences**: *Client network for new sessions* takes no choice on a
+  service without pasta, with the service's reason under it, and keeps the value
+  it has; on one that says it can, it takes one.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_reach_chip.py
@@ -56,6 +57,7 @@ os.environ["XDG_CONFIG_HOME"] = f"{E2E}/config"
 os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
 os.environ["XDG_CACHE_HOME"] = f"{E2E}/cache"
 os.environ.pop("COLLINS_KEEPER", None)
+os.environ["COLLINS_PASTA"] = f"{E2E}/no-pasta"  # no session here is launched able to route
 
 PROJECT = f"{E2E}/dev/alpha"
 for path in (f"{E2E}/projects", f"{E2E}/chats", f"{E2E}/bin", f"{E2E}/config/collins", PROJECT):
@@ -672,7 +674,7 @@ def steps():
     dialog = PreferencesDialog(win.state, lambda: None)
     first, second = dialog._reach_new_row, dialog._reach_exec_row
     check("Client network for new sessions takes no choice", not first.get_sensitive())
-    check("…for the service's own reason", first.get_subtitle() == word != "available", (first.get_subtitle(), word))
+    check("…for the service's own reason", first.get_subtitle() == word == "pasta is not installed", (first.get_subtitle(), word))
     check("…and shows the value it has", first.get_active() is True)
     check("Commands on clients does", second.get_sensitive() and second.get_active() is True)
     reachstatus.set_service_reach(reachstatus.AVAILABLE)
@@ -733,7 +735,7 @@ def steps():
     check("…and so is a session with no tab", both and chip._box.get_active(), app.reach_client.lent())
     check("…both counted", tray_lines() == ["Client access: 2 sessions"], tray_lines())
     sent = len(offers)
-    yield from restarted(win, tab, STUBS)
+    yield from restarted(win, tab, {**STUBS, "reach_probe": reachstatus.AVAILABLE})
     check("still a window over ssh", not apilink.is_local() and chip.get_visible())
     yield from wait(lambda: offers[sent:] and event_says(chip, False))
     check("after the reconnect the box is unticked", not chip._box.get_active() and not lent(pty))
@@ -745,6 +747,14 @@ def steps():
     check("…with no row marked and no word on the status icon", rows == [False, False] and tray_lines() == [], rows)
     check("…running on all the same", away_pty in win.store.agent_ptys(), win.store.agent_ptys())
     check("…and the service serving nobody", event_says(chip, False, ""), chip._event)
+
+    # This service says it can launch a session able to route.
+    first = PreferencesDialog(win.state, lambda: None)._reach_new_row
+    can = first.get_sensitive() and first.get_active() is True and "pasta" not in first.get_subtitle()
+    check("Client network for new sessions takes a choice there", can, first.get_subtitle())
+    first.set_active(False)
+    yield from wait(lambda: AppState().get_setting("reach_new_sessions") is False)
+    check("…and keeps it", AppState().get_setting("reach_new_sessions") is False)
 
     # -- ticked again, over a reach channel that is slow to open and does not ------------------------
     chip.popup()

@@ -1080,8 +1080,9 @@ class AppState:
         # session id -> whether it launches able to route to a client's
         # network (client reach): sticky per session like the sandbox, so
         # a resume launches the way the session was started (or the way a
-        # `reach.restart` last left it). Absent = a new session's default,
-        # the reach_new_sessions setting. A forward carries it.
+        # `reach.restart` last left it). Absent = plainly, however the
+        # reach_new_sessions setting stands: that is for new sessions. A
+        # forward carries it.
         self.reach_sessions: dict[str, bool] = {}
         # box id -> the directories that box's session may also reach,
         # read-write, beyond its workspace. A grant is one session's: it is
@@ -1807,7 +1808,7 @@ class AppState:
     def reach_session(self, session_id: str) -> bool | None:
         """Whether *session_id* launches able to route to a client's
         network, as recorded for it: True or False, or None when nothing
-        was (the caller's default applies). Follows the forward chain, so
+        was (it launches plainly). Follows the forward chain, so
         a /bg fork answers as its origin did."""
         if not session_id:
             return None
