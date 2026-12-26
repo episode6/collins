@@ -24,6 +24,7 @@ from test_core import (  # noqa: F401  (fixtures)
     FakeBoxHost,
     away,
     fake_cli,
+    forking,
     pump,
     stage_cli,
 )
@@ -317,6 +318,19 @@ def test_putting_a_session_away_ends_its_shells(life, how, running):
     assert life.alive(kept)
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["its panel", "only filed under it"])
+def test_the_shells_of_a_running_session_put_away_go_after_its_agent(life, named):
+    """So that whoever shows them hears of the agent's exit first, as when a
+    session is stopped: by the agent's pty or by the session's id alone."""
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    fields = {"handle": life.handle(agent)} if named else {}
+    pty = life.shell(history=sid, **fields)
+    life.archive(sid)
+    assert life.core.ptys.get(pty).master >= 0  # nothing closed it yet
+    assert life.gone(agent) and life.gone(pty)
+
+
 def test_an_archived_sessions_restore_ends_nothing(life):
     sid = life.ids["alpha1"]
     pty = life.shell(history=sid)
@@ -374,6 +388,7 @@ def test_a_resume_finds_the_shells_its_last_agent_left(life):
 
 
 def test_a_fork_takes_nothing_of_its_origins(life):
+    """One of a CLI with no `--session-id`, which wears its origin's id."""
     sid = life.ids["alpha1"]
     pty = life.shell(history=sid)
     fork = life.run(sid, fork=True)
@@ -381,6 +396,24 @@ def test_a_fork_takes_nothing_of_its_origins(life):
     assert life.listed(pty=fork) == []
     life.client.request({"t": "close", "pty": fork, "mode": "kill"})
     assert life.gone(fork) and life.alive(pty)
+
+
+def test_a_fork_under_an_id_of_its_own_takes_nothing_either(life, forking):  # noqa: F811
+    """Its launch names the origin too (`Session.fork_of`), which may run
+    meanwhile: the origin's shell stays the origin's, through the fork's start,
+    its first prompt and its end."""
+    sid = life.write(life.tmp / "alpha")
+    origin = life.run(sid)
+    pty = life.shell(history=sid, handle=life.handle(origin))
+    fork = forking.fork(sid)
+    mine = life.shell(handle=life.handle(fork))
+    own = forking.prompt(fork)
+    assert own != sid
+    assert life.core.ptys.get(pty).owner == origin and life.core.ptys.get(mine).owner == fork
+    assert life.listed(session=sid) == life.listed(pty=origin) == [pty]
+    assert life.listed(session=own) == life.listed(pty=fork) == [mine]
+    life.client.request({"t": "close", "pty": fork, "mode": "kill"})
+    assert life.gone(fork) and life.gone(mine) and life.alive(pty, origin)
 
 
 def test_a_continue_that_binds_an_old_session_takes_its_shells(life):

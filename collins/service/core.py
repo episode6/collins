@@ -5187,10 +5187,8 @@ class ServiceCore:
             if not record.session.closing:
                 log.info("session %s: put away; ending it", record.handle)
                 self._end_record(record)
-        for pty_id in shells:
-            pty = self.ptys.ptys.get(pty_id)
-            if pty is not None and pty.owner not in waited_for:
-                self.shells.end(pty, "its session was put away")
+        for pty in self.shells.without(shells, waited_for):
+            self.shells.end(pty, "its session was put away")
         if not wanted:
             if done is not None:
                 done(set())

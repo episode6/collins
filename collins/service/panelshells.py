@@ -180,8 +180,10 @@ class PanelShells:
         """*record*'s pty runs the session *session_id*, which may have shells
         from before it did (its last agent left, and they ran on): they are
         its panels from here on, and what runs in them acts for it. A fork
-        that wears its origin's id takes nothing of the origin's."""
-        if record.session.fork:
+        takes nothing of its origin's, which may run beside it: not one
+        launched under an id of its own, whose launch names the origin
+        (`fork_of`), nor one that wears the origin's id (`fork`)."""
+        if record.session.fork or record.session.fork_of == session_id:
             return
         for pty in self.of_session({session_id}):
             pty.handle = record.handle
@@ -201,6 +203,20 @@ class PanelShells:
                 self.judge(shell)
             elif shell.owner == pty.id or not self._agent_lives(shell.owner):
                 self.end(shell, "its session was stopped")
+
+    def without(self, shells: Collection[int], leaving: Collection[int]) -> list[ptyserver.Pty]:
+        """Those of the ptys *shells* that no exit of the agent ptys *leaving*
+        will end (`agent_exited`): put away with their sessions, they are to
+        be ended by themselves."""
+        table = self.core.agent_pty_sessions(include_finished=True)
+        ids = {table.get(agent) for agent in leaving} - {None}
+        found = []
+        for pty in map(self.core.ptys.ptys.get, shells):
+            if pty is None or pty.owner in leaving:
+                continue
+            if pty.history not in ids or self._agent_lives(pty.owner):
+                found.append(pty)
+        return found
 
     def end(self, pty: ptyserver.Pty, why: str) -> None:
         """Close *pty*: its history is written as its child exits."""
