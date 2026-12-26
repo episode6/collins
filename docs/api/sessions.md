@@ -1307,7 +1307,7 @@ the session its [`handle`](#cwd-handle-pty) names. The two come together by
 themselves: when a session gets its id, the server files the shells that belong
 to it under that id, and when a session is resumed, the shells filed under its
 id belong to it from then on, so that a program in one of them acts for a
-session that runs.
+session that runs. A fork is a session of its own, and has none of its origin's.
 
 **What ends one.** Three things, and no other:
 
