@@ -201,10 +201,10 @@ read the client's end and goes on sending, whose writes fail; and that a session
 shell in the network of a session restarted into one: refused while nobody lends
 the session a network, then `joined` in every reply and entry that says so, a
 connection of its program asked of the session's client, the shell no other
-session's whatever its `spawn` or a `panel.key` names, and `ended`, at its prompt and for good,
-once the session has restarted. A server that is not `available` (its
-machine makes no network namespace, as in most containers) has these skipped,
-one by one, with the server's own reason.
+session's whatever its `spawn` or a `panel.key` names, and `ended`, at its
+prompt and for good, once the session has restarted. A server that is not
+`available` (its machine makes no network namespace, as in most containers) has
+these skipped, one by one, with the server's own reason.
 
 What it does not prove: how soon an offer is in force, for which the page gives
 no bound (the kit tries again for up to 5 s and says how often it had to); the
