@@ -262,6 +262,10 @@ def _start_no_real_cli(event, args):
         return
     program = os.fsdecode(program)
     if os.sep not in program:
+        # Not always the PATH the start itself uses: with none in `env` that is
+        # the system's default one, and an `env` of bytes is not read here. Only
+        # the file found can differ: a `claude` or `gh` that is not a staged one
+        # is refused by its name wherever it was looked for.
         program = shutil.which(program, path=(env or os.environ).get("PATH")) or program
     real = os.path.realpath(program)
     if os.path.basename(program) not in ("claude", "gh") and "/claude/versions/" not in real:
