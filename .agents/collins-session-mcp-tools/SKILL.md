@@ -332,7 +332,12 @@ half is `toolclient.ToolClient` (`app.tool_client`): it finds the tab by
 the Session's `handle` (an unresolved session is still found) and runs
 `<tool>(found, args, sandboxed)` with `found = (window, tab)` —
 `_ShowDiff`. `NOT_FROM_TAB_ERROR` from there is only a race now (the tab
-closed after the service chose the client), or a tool newer than the window;
+closed after the service chose the client: every switch of session is such a
+close), or a tool newer than the window. Nothing ran then, so the service
+answers the call headless after all (`_Call.fallback`, set by `_handler`'s own
+road for a tool with a `_headless_*` half; never `show_image`'s or
+`open_in_browser`'s, which have halves of the same name and are passed the
+refusal). It goes by that exact text, so nothing that did run may answer it;
 an `open_in_browser` that finds no main window at all (the app is quitting)
 answers `BROWSER_NEEDS_CLIENT`. **With no tab on any client**
 each tool does what §3.7 says (`_headless_<tool>`):
@@ -725,8 +730,21 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   the pty server's foreground read, `run_command` input frames to the
   service, and a shell opened for the call is spawned there (a sandboxed
   one on its box's plan).
-- With no tab on any client the shell it opens (one at most while the agent
-  runs, `_headless_shells`) is a panel shell of the session like any other: it
+- **With no tab on any client** both work on the session's shells as
+  `ServiceCore._tool_shells` lists them (`PanelShells.of_session`, by ordinal,
+  the order a returning tab opens their pages in): by the session's id and its
+  agent's pty, by the pty alone for a session with no id yet and for a fork that
+  wears its origin's. With none free another is opened, up to `TOOL_SHELLS_MAX`
+  (8) live ones, whoever opened them; an ended Network terminal counts and is
+  not picked, so the refusal then says how many are busy and how many have no
+  network. The attached half has no bound. The reply ends with
+  `mcptools.RAN_UNSEEN`. The numbers are positions in that list, not the tab's
+  title numbers.
+- **The shell typed into last is marked for the next client** (`Pty.front` by
+  `PanelShells.typed_unseen`, one of a session at most, in memory only):
+  `panel.list` says `front` on its entry until a client attaches to that shell
+  (`_req_attach`), and nothing else clears it.
+- A shell opened that way is a panel shell of the session like any other: it
   ends when those do (`collins-panel-dock`, *What ends one*), so not with an
   agent that left by itself, and a resumed session finds it. A sandboxed
   session's finds only the shells of the plan it runs on now.

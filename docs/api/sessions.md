@@ -148,6 +148,12 @@ feature's design, used as a source of facts only, by the author of the service's
 side of it, who had that code, the service's core and its launcher open. It says
 what a client asks for, what it is told and what the shell can reach; what
 follows from how Collins does it is in its one informative paragraph.
+The sentences on `unseen_command` (under the `item`, its checklist row and
+*Without `shells-kept`*) and on `front` (under *Panel shells*) were added later
+that day from the wire section of that feature's design, used as a source of
+facts only, by the author of the service's side of it, who had that code and the
+service's core open. They say what a client is told and when; the tool, its
+bound and the period of Collins' look are in the section's informative paragraph.
 -->
 
 # Session facts
@@ -766,6 +772,9 @@ bytes. `state` is `""` or `interrupted`, the latter when the transcript's
 last turn is one the person cut short (the appendix's
 [interruption](#b-the-records) entry). `busy` is the busy tracker's word
 for the row. `running` says a live agent pty of the server's runs this
+session. `unseen_command`, which the `shells` family adds on a server that lists
+`shells-kept`, says that a program runs in the foreground of one of the session's
+[panel shells](#panel-shells) while no client is attached to any pty of the
 session. `provider` is `claude`. `syncing` marks a row that a newer
 transcript is about to replace (a server with no such notion never sends
 it). `favorite`, a Level 2 field, is the person's star on the row, written
@@ -789,6 +798,15 @@ with `store.favorite`.
 - `running` is `true` while a live agent pty of the server's runs the
   session and its `running_command` is `true`, and `false` after the CLI
   exits, even while the shell lives on.
+- a server that lists `shells-kept` sets `unseen_command` `true` within 10 s of
+  the later of two moments: a program taking the foreground of a shell filed
+  under the session's id, and the last client detaching from the session's ptys
+  (its agent's and its shells'). It sets it `false` within 10 s of that program's
+  end, and at once when a client attaches to the agent's pty or to one of the
+  shells: the `item` comes with that `attach`'s reply, a moment before it or
+  after. No request writes it: it is the server's own word, and `store.flags` has
+  no such field. Any other server never sends it, and a client reads its absence
+  as `false`.
 - a row for an archived session is not in the snapshot and is not sent
   until a client asks for the archived rows (`store.page-archived`) or
   looks a session up (`store.lookup`), both Level 2; archiving a listed
@@ -1429,10 +1447,14 @@ that does not run as for one that does. Each entry has the shell's `pty`, its
 directory it was started in (`cwd`) and whether something runs in its foreground
 (`running_command`); a shell started in its session's network says there whether
 it is `joined` to it or that has `ended`
-([`reach`](#a-terminal-in-the-session-s-network)). They come lowest ordinal
-first, and at most as many as [`PANEL_SHELLS_MAX`](./messages#numbers) says. An
-id or a pty the server does not know is an empty list, and a pty that is alive
-and no agent's is `refused`. A client that opens a session asks for the list and
+([`reach`](#a-terminal-in-the-session-s-network)). `front`, present and `true`
+on at most one entry, marks the shell that a tool of the session last typed a
+command into while no client was attached to the session; it is gone once a
+client has attached to that shell. A client that opens the session brings that
+shell's page forward. A server with no such tool never sends it. The entries
+come lowest ordinal first, and at most as many as
+[`PANEL_SHELLS_MAX`](./messages#numbers) says. An id or a pty the server does
+not know is an empty list, and a pty that is alive and no agent's is `refused`. A client that opens a session asks for the list and
 attaches to what it finds: the redraw brings back each one's screen and
 scrollback.
 
@@ -1453,14 +1475,18 @@ when no client has been attached to it for a long time, and says here how long.
 
 **Without `shells-kept`** nothing is said about how long a shell runs, and it
 may be for good. On such a server a client closes its shells itself whenever it
-puts their session away or leaves it, and it does not ask for `panel.list`.
+puts their session away or leaves it, and it does not ask for `panel.list`. No
+`item` of such a server carries `unseen_command`.
 
 *In Collins (informative):* a shell no session can find is closed 24 hours after
 its last client left, counted anew from a restart of the service. One that is
 filed under the key of a chat that was never started counts as such a shell once
 its window is gone. A close is taken back with `close.end`, sent for a pty
 that is still open. A shell opened by the `run_in_terminal` tool, for a session
-that no client shows, is a panel shell of that session like any other.
+that no client shows, is a panel shell of that session like any other. It is
+that tool that `front` speaks of: it types into an idle shell of the session, or
+opens another while the session has fewer than 8. Whether a program runs in the
+shells of a session no client shows is looked at every 2 seconds.
 
 ## A checklist for a server
 
@@ -1476,7 +1502,7 @@ The required properties above, gathered for a test to tick off:
 | `agent_cwd`, `agent_running`, `running_command`, `pid` | by the platform's means; null or absent when unreadable; `running_command` false once the agent has exited; `agent_running` re-read at least every 2 s |
 | `session`, `transcript_path` | the file-name stem; bound within 10 s of the first record with a client attached; never another live pty's file |
 | `landed`, `reset` | one-shots, `true` only |
-| `item` | `path` in the first `item`; `status` and `unread` the client's; `running` follows a live pty's `running_command`; archived rows on request |
+| `item` | `path` in the first `item`; `status` and `unread` the client's; `running` follows a live pty's `running_command`; archived rows on request; with `shells-kept`, `unseen_command` true within 10 s of a program in a shell and of the last detach, false within 10 s of its end and at once on an attach |
 
 ## Appendix: Claude Code as observed
 

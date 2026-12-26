@@ -54,6 +54,17 @@ whom it acts for follows the session. The namespace it was started in does not,
 and is one session's for good, so a client can't file it under another session
 or name another's agent for it, neither later (`stays`) nor as it asks for it
 (`ServiceCore._req_spawn` reads no `history` of such a spawn).
+
+**What happens in a shell while no client shows its session** is told twice.
+`Pty.front` marks the shell `run_in_terminal` typed into last (`typed_unseen`),
+so that the client that opens the session next brings it forward: the entry's
+`front` in `panel.list`, gone with the first attach to that shell, and never
+saved. `unseen` is the ids of the sessions with a command running in a shell
+and no client on any of their ptys, each row's `unseen_command`. An attach and a
+detach move it at once (`judge` runs at each); that a command began or ended
+nobody reports, so it is looked at every `SHELL_BUSY_POLL_MS` for as long as
+there is a shell filed under a session, with no syscall for a session somebody
+shows.
 """
 
 from __future__ import annotations
@@ -65,6 +76,7 @@ from collections.abc import Collection, Iterable
 from gi.repository import GLib
 
 from .. import newchat, panelhistory
+from ..activity import PROCESS_POLL_MS
 from . import hosting, ptyserver
 
 log = logging.getLogger(__name__)
@@ -75,6 +87,9 @@ SHELL_ORPHAN_HOLD_S = hosting.ADOPTED_HOLD_S
 # The highest ordinal the next shell of a session is given while a lower one is
 # free: the highest a `panel.history` request can name.
 ORDINAL_MAX = 10_000
+# How often the shells of the sessions nobody shows are looked at for a command
+# (`PanelShells.unseen`): as often as the agents' processes are.
+SHELL_BUSY_POLL_MS = PROCESS_POLL_MS
 # How many ended shells' history files are remembered (`last_text`).
 ENDED_MAX = 256
 
@@ -90,6 +105,11 @@ class PanelShells:
         # Where the last shells to end wrote their history: pty id -> (key,
         # ordinal), oldest first.
         self._ended: OrderedDict[int, tuple[str, int]] = OrderedDict()
+        # The sessions with an unseen command, by the id their shells are filed
+        # under, and the next look's timer.
+        self.unseen: frozenset[str] = frozenset()
+        self._unseen_poll = 0
+        self._stopped = False
 
     # -- whose
 
@@ -202,6 +222,8 @@ class PanelShells:
         ):
             ordinal = self.ordinal_for(None, key, pty.owner, besides=pty)
         self.core.ptys.file_shell(pty, key or None, ordinal)
+        if pty.front:
+            self.typed_unseen(pty)  # one at most among the shells it joins
 
     def rekey(self, record: hosting.SessionRecord, session_id: str) -> None:
         """*record*'s session has its id: its shells are filed under it, each
@@ -242,6 +264,7 @@ class PanelShells:
                 self.judge(shell)
             elif shell.owner == pty.id or not self._agent_lives(shell.owner):
                 self.end(shell, "its session was stopped")
+        self.sync_unseen()
 
     def without(self, shells: Collection[int], leaving: Collection[int]) -> list[ptyserver.Pty]:
         """Those of the ptys *shells* that no exit of the agent ptys *leaving*
@@ -275,6 +298,7 @@ class PanelShells:
             while len(self._ended) > ENDED_MAX:
                 self._ended.popitem(last=False)
         self._release_box(pty)
+        self.sync_unseen()
 
     def last_text(self, pty_id: int) -> str:
         """A shell's text for its history file: its model's while it lives,
@@ -290,7 +314,8 @@ class PanelShells:
         """Whether *pty* is left to nobody, asked again wherever that can have
         moved (a detach, an attach, another key or owner, its agent's exit, an
         adoption): the hold starts when it is and none runs, and is called off
-        when it is not."""
+        when it is not. An agent's pty is nobody's shell, and is judged for
+        the second half alone: whether its session is shown (`sync_unseen`)."""
         if not self._left_to_nobody(pty):
             self._let_go(pty.id)
         elif pty.id not in self._holds:
@@ -299,6 +324,7 @@ class PanelShells:
                 pty.id, SHELL_ORPHAN_HOLD_S,
             )
             self._holds[pty.id] = GLib.timeout_add(int(SHELL_ORPHAN_HOLD_S * 1000), self._hold_over, pty)
+        self.sync_unseen()
 
     def judge_all(self) -> None:
         """`judge` for every shell in the table (after an adoption)."""
@@ -330,6 +356,59 @@ class PanelShells:
         if source:
             GLib.source_remove(source)
 
+    # -- while no client shows the session
+
+    def typed_unseen(self, pty: ptyserver.Pty) -> None:
+        """`run_in_terminal` typed into *pty* with no tab on any client: it is
+        the one shell of its session that the next client brings forward."""
+        for other in self.listed(pty.history or None, pty.owner):
+            other.front = False
+        pty.front = True
+
+    def _by_session(self) -> dict[str, list[ptyserver.Pty]]:
+        """The live shells filed under a session's id, by that id: not one of
+        a session with no id yet or of a new-chat screen, which have no row."""
+        found: dict[str, list[ptyserver.Pty]] = {}
+        for pty in self.core.ptys.ptys.values():
+            if pty.kind != "shell" or pty._finished or pty.master < 0 or not pty.history:
+                continue
+            if not newchat.is_draft_id(pty.history):
+                found.setdefault(pty.history, []).append(pty)
+        return found
+
+    def _unseen_now(self, shells: dict[str, list[ptyserver.Pty]]) -> frozenset[str]:
+        """The sessions of *shells* with a program in a shell's foreground and
+        no client attached to a shell of theirs, nor to an agent pty that runs
+        them. Only the shells of a session nobody shows are looked at."""
+        if not shells:
+            return frozenset()
+        table, ptys = self.core.agent_pty_sessions(include_finished=True), self.core.ptys.ptys
+        shown = {session_id for pty_id, session_id in table.items() if ptys[pty_id].attachments}
+        return frozenset(
+            session_id
+            for session_id, group in shells.items()
+            if session_id not in shown
+            and not any(pty.attachments for pty in group)
+            and any(pty.has_running_command() for pty in group)
+        )
+
+    def sync_unseen(self) -> None:
+        """Work `unseen` out again and tell the core what moved; the next look
+        is due in a moment while there is a shell to look at."""
+        if self._stopped:
+            return
+        shells = self._by_session()
+        if shells and not self._unseen_poll:
+            self._unseen_poll = GLib.timeout_add(SHELL_BUSY_POLL_MS, self._poll_unseen)
+        before, self.unseen = self.unseen, self._unseen_now(shells)
+        if before != self.unseen:
+            self.core.unseen_changed(before ^ self.unseen)
+
+    def _poll_unseen(self) -> bool:
+        self._unseen_poll = 0
+        self.sync_unseen()  # which arms the next one, while there is a shell
+        return GLib.SOURCE_REMOVE
+
     # -- the box of a sandboxed shell
 
     def _hold_box(self, pty: ptyserver.Pty) -> None:
@@ -357,7 +436,12 @@ class PanelShells:
             host.forget_box(box)
 
     def stop(self) -> None:
-        """The service stops: no hold ends a shell the keeper goes on with."""
+        """The service stops: no hold ends a shell the keeper goes on with, and
+        nobody is left to be told of one."""
+        self._stopped = True
+        if self._unseen_poll:
+            GLib.source_remove(self._unseen_poll)
+            self._unseen_poll = 0
         for pty_id in list(self._holds):
             self._let_go(pty_id)
 
@@ -378,5 +462,7 @@ def rows(ptys: Iterable[ptyserver.Pty]) -> list[dict]:
             entry["cwd"] = pty.cwd
         if pty.reach_fact is not None:
             entry["reach"] = pty.reach_fact
+        if pty.front:
+            entry["front"] = True
         out.append(entry)
     return out

@@ -1839,6 +1839,10 @@ ToolResult = tuple[bool, str] | DeferredResult
 # The identity error every tool shares: the caller's /proc ancestry reached
 # no open tab (a daemon-hosted bg job, a chat session, a tab since closed).
 NOT_FROM_TAB_ERROR = "This claude process wasn't launched from a Collins tab"
+# What run_in_terminal's reply ends with when no client shows the session.
+RAN_UNSEEN = (
+    " No Collins window shows this session right now; the terminal is in its panel when one opens it."
+)
 
 
 # -- the sandbox policy ------------------------------------------------------------

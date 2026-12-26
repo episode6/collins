@@ -149,7 +149,10 @@ agent runs), `shells` (a shell pty, `clear`,
 outlives a detach, its client's connection and an agent that leaves by itself,
 is typed into by another client, is the session's again after a resume, and
 ends with a session that a client closes, archives or trashes; `panel.list`'s
-order, entries and refusals; the ordinals the server settles), `composer` (a cut, a draft restored, a send), `env` (a session's
+order, entries and refusals; the ordinals the server settles; and, told to a
+client attached to nothing, `unseen_command` true while a command runs in a
+shell with nobody attached to the session, and false at an attach to the shell
+or to the agent, at the command's end and at the shell's), `composer` (a cut, a draft restored, a send), `env` (a session's
 variables round trip, what is dropped, a setting refused for one bad line, and
 what two terminals of the session find), `web`
 (`web.status`'s shape, and that its parts agree; `web.pair`'s refusal with

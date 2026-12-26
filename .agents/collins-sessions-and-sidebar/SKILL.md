@@ -589,6 +589,17 @@ device is a running `PlaceholderRow` "New session" keyed `pty:<id>`
 (`SessionSidebar._unshown_ptys`, `pty_shown` from the window), opened by
 attaching.
 
+**A command nobody sees.** `unseen_command` is an `item` field too: a program
+runs in the foreground of one of the session's panel shells and no client,
+anywhere, is attached to its agent's pty or to a shell of its. The service's
+word (`PanelShells.unseen`, a set of history ids; `ServiceCore.unseen_command`
+reads it through `_own_ids`, so a row says it for a later id it speaks for),
+sent by `refresh_running`. `PanelShells.sync_unseen` works it out at every
+`judge` (each attach, detach, re-key and owner move), at an exit, and every
+`SHELL_BUSY_POLL_MS` while a shell is filed under a session: nothing reports
+that a command began. A shell of a new-chat draft or of a session with no id
+counts for nothing, there being no row. `store.flags` has no such field.
+
 **Which sessions are working** is `activity.py`, GTK-free: `ActivityTracker`
 is marked by (in order of trust) the CLI's own OSC 9;4 progress termprop
 (`ProgressWatch`, coaxed out of the CLI by the env spoof in

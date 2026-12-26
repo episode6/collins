@@ -1501,6 +1501,11 @@ _TABLE: tuple[MessageType, ...] = (
                                 "rows": _req(_ROWS),
                                 "running_command": _req(_BOOL),
                                 "reach": _REACH_SHELL,
+                                # `true` on one entry at most, absent on the
+                                # others: a tool of the session typed into it
+                                # last with no client attached, and none has
+                                # attached to it since.
+                                "front": _BOOL,
                             },
                         ),
                     )
@@ -1975,6 +1980,11 @@ _TABLE: tuple[MessageType, ...] = (
                 # §3.21): the row of a session nobody here shows is a
                 # running row, and opening it attaches.
                 "running": _BOOL,
+                # A program runs in the foreground of one of the session's
+                # panel shells while no client is attached to any of its ptys.
+                # Sent where `shells-kept` is listed; the server's own word,
+                # so no field of `store.flags`.
+                "unseen_command": _BOOL,
                 "mtime": _NUM,
                 "created": _NUM,
                 "size": _i(0, SIZE_MAX),
@@ -3994,9 +4004,12 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "`spawn`: `kind: \"shell\"`, the fields `history`, `ordinal` and `handle`, and the reply's "
             "`ordinal`.",
             "`shells-kept` in `caps`: this server keeps a session's shells until the session is stopped or "
-            "put away, and serves `panel.list`. It names no family; a server that leaves it out may leave a "
-            "shell running for good when its client goes, so a client ends its shells itself there.",
+            "put away, serves `panel.list`, and says in an `item`'s `unseen_command` that a command runs in "
+            "a shell of a session no client shows. It names no family; a server that leaves it out may leave "
+            "a shell running for good when its client goes, so a client ends its shells itself there, and "
+            "never sends `unseen_command`.",
         ),
+        item_fields=("unseen_command",),
     ),
     CAP_COMPOSER: Conformance(
         "The composer",

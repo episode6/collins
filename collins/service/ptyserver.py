@@ -531,6 +531,10 @@ class Pty:
         # goes on with no network. Never undone.
         self.reach: dict[str, int] | None = None
         self.reach_ended = False
+        # A panel shell run_in_terminal typed into while no client showed its
+        # session, the last one of the session: the next client brings it
+        # forward (`PanelShells.typed_unseen`). In no row: a restart forgets it.
+        self.front = False
         # The keeper's (PR-3.6): the child is the keeper's, not ours, and
         # its exit is learnt through the keeper (`_reap_kept`); a suspended
         # pty is one a stopping service left to the keeper, its row and

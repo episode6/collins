@@ -273,10 +273,12 @@ Plain shells beside a session, and their history. How long a shell lives is in [
 
 **Message types:** `panel.key`, `panel.list`, `panel.history`, `clear`
 
+**`item` fields:** `unseen_command`
+
 **Also:**
 
 - `spawn`: `kind: "shell"`, the fields `history`, `ordinal` and `handle`, and the reply's `ordinal`.
-- `shells-kept` in `caps`: this server keeps a session's shells until the session is stopped or put away, and serves `panel.list`. It names no family; a server that leaves it out may leave a shell running for good when its client goes, so a client ends its shells itself there.
+- `shells-kept` in `caps`: this server keeps a session's shells until the session is stopped or put away, serves `panel.list`, and says in an `item`'s `unseen_command` that a command runs in a shell of a session no client shows. It names no family; a server that leaves it out may leave a shell running for good when its client goes, so a client ends its shells itself there, and never sends `unseen_command`.
 
 ### Family `composer`: The composer
 
@@ -697,6 +699,7 @@ At least one of `session`, `pty` must be present.
 | `shells[].rows` | integer, 1–1,000 | required |
 | `shells[].running_command` | boolean | required |
 | `shells[].reach` | string, one of `ended`, `joined` | optional |
+| `shells[].front` | boolean | optional |
 
 ### `panel.history`
 
@@ -1630,6 +1633,7 @@ Family: `core` · Level 1
 | `can_background` | boolean | optional |
 | `background` | string, at most 32 characters | optional |
 | `running` | boolean | optional |
+| `unseen_command` | boolean | optional |
 | `mtime` | finite number | optional |
 | `created` | finite number | optional |
 | `size` | integer, 0–2^53 − 1 | optional |

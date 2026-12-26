@@ -35,7 +35,7 @@ from test_core import (  # noqa: F401  (fixtures)
 from test_keeper import ENV, KeeperProcess, Sink, kill_child
 from test_sandboxgrants import BOX, _call, _plan, _settle, _World
 
-from collins import newchat, panelhistory, providers, sandboxplan
+from collins import mcptools, newchat, panelhistory, providers, sandboxplan
 from collins.api import protocol
 from collins.service import core as core_mod
 from collins.service import keeper, panelshells
@@ -320,10 +320,10 @@ def test_a_close_whose_budget_runs_out_ends_the_shells_too(life, monkeypatch):
     assert "mark-42" in saved(sid)
 
 
-@pytest.mark.parametrize("fails", ["feed", "activity", "background", "tools"])
+@pytest.mark.parametrize("fails", ["feed", "activity", "background"])
 def test_a_stopped_sessions_shells_end_whatever_else_its_exit_does(life, monkeypatch, fails):
-    """The exit tells the rows, the tracker, the background agents and the
-    tools of it: one of them failing leaves no shell behind, which nothing
+    """The exit tells the rows, the tracker and the background agents of it: one
+    of them failing leaves no shell behind, which nothing
     would ever end."""
     def broken(*_args):
         raise RuntimeError("no")
@@ -331,7 +331,7 @@ def test_a_stopped_sessions_shells_end_whatever_else_its_exit_does(life, monkeyp
     sid = life.ids["alpha1"]
     agent = life.run(sid)
     pty = life.shell(history=sid, handle=life.handle(agent))
-    name = {"activity": "ended", "background": "session_ended", "tools": "agent_exited"}.get(fails)
+    name = {"activity": "ended", "background": "session_ended"}.get(fails)
     with monkeypatch.context() as patched:
         if name is None:
             patched.setattr(life.core.feed, "refresh_running", broken)
@@ -1322,6 +1322,293 @@ def test_the_tools_shell_is_a_shell_of_its_session_like_any_other(life):
     assert shell.owner == second
     life.client.request({"t": "close", "pty": second, "mode": "kill"})
     assert life.gone(second) and life.gone(pty)
+
+
+def tool_shells(life, agent: int) -> list[int]:
+    return [pty.id for pty in life.core._tool_shells(life.core.sessions[agent].session)]
+
+
+def tool_shell(life, agent: int) -> int:
+    return life.core._spawn_tool_shell(life.core.sessions[agent].session, sandboxed=False)
+
+
+def test_the_terminal_tools_reach_the_sessions_shells_by_ordinal(life, network):
+    """Those filed under its id and those of its agent, one in its network in
+    its ordinal's place whether that is there or over, and no other session's."""
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    network.lend(agent)
+    last = life.shell(history=sid, ordinal=6, mark=False)
+    joined = network.shell(agent, ordinal=4, mark=False)
+    ended = network.shell(agent, ordinal=1, mark=False)
+    life.core.ptys.set_reach_ended(life.core.ptys.get(ended))
+    first = life.shell(handle=life.handle(agent), ordinal=0, mark=False)
+    life.shell(history=life.ids["alpha2"], mark=False)
+    assert tool_shells(life, agent) == [first, ended, joined, last]
+    # (Two plain ones and two in the network, one of each kind of end.)
+    assert [life.core.ptys.get(pty).reach_fact for pty in tool_shells(life, agent)] == [
+        None, "ended", "joined", None,
+    ]
+
+
+def test_a_session_with_no_id_yet_finds_its_shells_by_its_agent(life):
+    """And opens no other at every call."""
+    life.core.start_tools()
+    agent = life.run()
+    session = life.core.sessions[agent].session
+    assert session.session_id is None and tool_shells(life, agent) == []
+    first = life.core.tools._headless_run_in_terminal(session, {"command": "cat"})
+    assert first == (True, "Running in new Terminal 1." + mcptools.RAN_UNSEEN)
+    (pty,) = tool_shells(life, agent)
+    shell = life.core.ptys.get(pty)
+    assert (shell.history, shell.owner, shell.session) == (None, agent, None)
+    assert pump(5, shell.has_running_command)
+    os.killpg(shell.foreground_pgrp(), signal.SIGKILL)
+    assert pump(5, lambda: not shell.has_running_command())
+    assert life.core.tools._headless_run_in_terminal(session, {"command": "true"})[1].startswith(
+        "Running in Terminal 1."
+    )
+    assert tool_shells(life, agent) == [pty]
+    # Filed as the session gets its id, and found by either from then on.
+    sid = life.write(life.tmp / "alpha")
+    life.core.shells.rekey(life.core.sessions[agent], sid)
+    session.session_id = sid
+    assert shell.history == sid and tool_shells(life, agent) == [pty]
+
+
+def test_a_fork_that_wears_its_origins_id_reaches_its_own_shells_alone(life):
+    """With a CLI that has no `--session-id`: the id is another session's."""
+    sid = life.ids["alpha1"]
+    origin = life.run(sid)
+    kept = life.shell(history=sid, handle=life.handle(origin), mark=False)
+    fork = life.run(sid, body="exec sleep 301", fork=True)
+    session = life.core.sessions[fork].session
+    assert session.fork and session.session_id == sid
+    assert tool_shells(life, fork) == []
+    own = tool_shell(life, fork)
+    shell = life.core.ptys.get(own)
+    assert (shell.history, shell.owner, shell.ordinal) == (None, fork, 0)
+    assert "history" not in row_of(life, own) and "session" not in row_of(life, own)
+    assert tool_shells(life, fork) == [own] and tool_shells(life, origin) == [kept]
+
+
+# -- which shell a returning client brings forward ----------------------------------------------
+
+
+def fronts(life, **by) -> list[int]:
+    shells = life.client.request({"t": "panel.list", **by})["shells"]
+    assert all(entry["front"] is True for entry in shells if "front" in entry)
+    return [entry["pty"] for entry in shells if "front" in entry]
+
+
+def test_the_shell_typed_into_last_is_the_one_brought_forward(life):
+    life.core.start_tools()
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    session = life.core.sessions[agent].session
+    plain = life.shell(history=sid, attach=False, mark=False)
+    other = life.shell(history=life.ids["alpha2"], attach=False, mark=False)
+    life.core.shells.typed_unseen(life.core.ptys.get(other))
+    assert fronts(life, session=sid) == []
+
+    def run(**args):
+        ok, text = life.core.tools._headless_run_in_terminal(session, {"command": "true", **args})
+        assert ok, text
+
+    run()
+    assert fronts(life, session=sid) == fronts(life, pty=agent) == [plain]
+    opened = tool_shell(life, agent)
+    run(terminal=2)
+    assert fronts(life, session=sid) == [opened]  # one of a session at most, the last
+    assert fronts(life, session=life.ids["alpha2"]) == [other]
+    # Asking takes nothing away, nor does another shell's attach or the agent's.
+    for pty in (agent, plain):
+        life.client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert fronts(life, session=sid) == [opened]
+    # An attach that fails is no attach.
+    with pytest.raises(loopback.RequestRefused):
+        life.client.request({"t": "attach", "pty": 424242, "cols": 80, "rows": 24})
+    assert fronts(life, session=sid) == [opened]
+    life.client.request({"t": "attach", "pty": opened, "cols": 80, "rows": 24})
+    assert fronts(life, session=sid) == []
+    life.client.request({"t": "detach", "pty": opened})
+    assert fronts(life, session=sid) == []  # once
+    run(terminal=1)
+    assert fronts(life, session=sid) == [plain]
+
+
+def test_a_shell_that_joins_a_sessions_others_leaves_one_to_bring_forward(life):
+    """A `--continue` typed into before it had its id goes on with a session
+    that has such a shell of its own."""
+    sid = life.ids["alpha1"]
+    had = life.shell(history=sid, attach=False, mark=False)
+    life.core.shells.typed_unseen(life.core.ptys.get(had))
+    agent = life.run()
+    came = life.shell(handle=life.handle(agent), attach=False, mark=False)
+    life.core.shells.typed_unseen(life.core.ptys.get(came))
+    life.core.shells.rekey(life.core.sessions[agent], sid)
+    assert life.listed(session=sid) == [had, came] and fronts(life, session=sid) == [came]
+
+
+# -- a command nobody sees -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def quick_look(monkeypatch):
+    monkeypatch.setattr(panelshells, "SHELL_BUSY_POLL_MS", 50)
+
+
+def told(life, sid: str) -> list[bool]:
+    """What the subscriber was told of the row's `unseen_command`, in order."""
+    return [
+        event["unseen_command"]
+        for event in life.ends.events
+        if event["t"] == "item" and event["session"] == sid and "unseen_command" in event
+    ]
+
+
+def busy(life, pty: int, command: str) -> None:
+    life.core.ptys.write(pty, command.encode() + b"\r")
+    assert pump(5, life.core.ptys.get(pty).has_running_command)
+
+
+def end_command(life, pty: int) -> None:
+    os.killpg(life.core.ptys.get(pty).foreground_pgrp(), signal.SIGKILL)
+    assert pump(5, lambda: not life.core.ptys.get(pty).has_running_command())
+
+
+def test_the_look_is_as_often_as_the_agents():
+    assert panelshells.SHELL_BUSY_POLL_MS == 2000
+
+
+@pytest.mark.parametrize("shown_by", ["the shell", "the agent"])
+def test_a_command_in_a_session_nobody_shows_is_told_on_its_row(life, quick_look, shown_by):
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    pty = life.shell(history=sid, handle=life.handle(agent), attach=False, mark=False)
+    pump(0.3)
+    assert life.core.shells.unseen == frozenset() and told(life, sid) == [False]
+    busy(life, pty, "sleep 330")
+    assert pump(2, lambda: told(life, sid) == [False, True]) and life.core.shells.unseen == {sid}
+    # Shown and left again: at once, with no look between.
+    viewed = {"t": "attach", "pty": pty if shown_by == "the shell" else agent, "cols": 80, "rows": 24}
+    window, _ends = life.other()
+    window.request(viewed)
+    assert told(life, sid) == [False, True, False]
+    window.request({"t": "detach", "pty": viewed["pty"]})
+    assert told(life, sid) == [False, True, False, True]
+    window.request(viewed)
+    window.close()  # and by a client that goes
+    assert told(life, sid) == [False, True, False, True, False, True]
+    end_command(life, pty)
+    assert pump(2, lambda: told(life, sid)[-1] is False) and life.core.shells.unseen == frozenset()
+
+
+def test_a_shell_that_is_closed_takes_its_mark_with_it(life, quick_look):
+    """Of a session that does not run, too."""
+    sid = life.ids["alpha1"]
+    pty = life.shell(history=sid, attach=False, mark=False)
+    busy(life, pty, "sleep 331")
+    assert pump(2, lambda: told(life, sid)[-1] is True)
+    life.client.request({"t": "close", "pty": pty, "mode": "kill"})
+    assert life.gone(pty)
+    assert told(life, sid)[-1] is False
+    # The look ends with the last shell there is to look at.
+    assert pump(2, lambda: life.core.shells._unseen_poll == 0)
+    assert life.shell(history=sid, attach=False, mark=False) and life.core.shells._unseen_poll
+
+
+def test_a_shell_of_no_row_is_never_counted(life, quick_look):
+    """A new-chat screen's, and one of a session with no id yet: there is no
+    row to say it on, and nothing is looked at for them."""
+    agent = life.run()
+    draft = life.shell(history=newchat.new_draft_id(), attach=False, mark=False)
+    unkeyed = life.shell(handle=life.handle(agent), attach=False, mark=False)
+    for pty in (draft, unkeyed):
+        busy(life, pty, "sleep 332")
+    pump(0.3)
+    assert life.core.shells.unseen == frozenset() and life.core.shells._unseen_poll == 0
+    # Its session has its id: from there on it is.
+    sid = life.write(life.tmp / "alpha")
+    life.core.shells.rekey(life.core.sessions[agent], sid)
+    assert life.core.shells.unseen == {sid} and told(life, sid)[-1] is True
+
+
+def test_no_shell_of_a_session_somebody_shows_is_looked_at(life, quick_look, monkeypatch):
+    sid, hidden = life.ids["alpha1"], life.ids["alpha2"]
+    agent = life.run(sid)
+    life.client.request({"t": "attach", "pty": agent, "cols": 80, "rows": 24})
+    shown = life.shell(history=sid, attach=False, mark=False)
+    left = life.shell(history=hidden, attach=False, mark=False)
+    asked = []
+    for pty in (shown, left):
+        shell = life.core.ptys.get(pty)
+        monkeypatch.setattr(shell, "has_running_command", lambda pty=pty: bool(asked.append(pty)))
+    pump(0.3)
+    assert left in asked and shown not in asked
+
+
+@pytest.mark.parametrize("fact", ["joined", "ended"])
+def test_a_network_shell_is_brought_forward_and_told_of_as_any_other(life, network, quick_look, fact):
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    network.lend(agent)
+    pty = network.shell(agent, attach=False, mark=False)
+    if fact == "ended":
+        life.core.ptys.set_reach_ended(life.core.ptys.get(pty))
+    life.core.shells.typed_unseen(life.core.ptys.get(pty))
+    assert fronts(life, session=sid) == [pty] and network.facts(session=sid) == {pty: fact}
+    busy(life, pty, "sleep 333")
+    assert pump(2, lambda: life.core.shells.unseen == {sid})
+    life.client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert life.core.shells.unseen == frozenset() and fronts(life, session=sid) == []
+
+
+def test_a_row_says_it_for_a_later_id_it_speaks_for(life, quick_look):
+    """A session that went on under an id with no row of its own."""
+    sid, stub = life.ids["alpha1"], str(uuid.uuid4())
+    life.state.forward_session(sid, stub)
+    pty = life.shell(history=stub, attach=False, mark=False)
+    busy(life, pty, "sleep 334")
+    assert pump(2, lambda: life.core.shells.unseen == {stub})
+    assert life.core.unseen_command(sid) and life.core.unseen_command(stub)
+    assert not life.core.unseen_command(life.ids["alpha2"])
+    life.scan()
+    assert told(life, sid)[-1] is True
+
+
+def test_a_mark_that_cannot_be_told_fails_no_attach(life, quick_look, monkeypatch):
+    def broken(*_args):
+        raise RuntimeError("no")
+
+    sid = life.ids["alpha1"]
+    pty = life.shell(history=sid, attach=False, mark=False)
+    busy(life, pty, "sleep 335")
+    assert pump(2, lambda: life.core.shells.unseen == {sid})
+    monkeypatch.setattr(life.core.feed, "refresh_running", broken)
+    life.client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert life.core.shells.unseen == frozenset()
+
+
+def test_no_client_writes_the_mark(life, quick_look):
+    sid = life.ids["alpha1"]
+    before = told(life, sid)
+    with pytest.raises(ValueError, match="is required"):  # `invalid`, before it is sent
+        life.client.request({"t": "store.flags", "session": sid, "unseen_command": True})
+    life.client.request({"t": "store.flags", "session": sid, "status": "open", "unseen_command": True})
+    assert life.store.get_item(sid).status == "open"
+    life.scan()
+    assert told(life, sid) == before and not life.core.unseen_command(sid)
+
+
+def test_a_stopping_service_looks_no_more(life, quick_look):
+    sid = life.ids["alpha1"]
+    pty = life.shell(history=sid, attach=False, mark=False)
+    assert life.core.shells._unseen_poll
+    life.core.shells.stop()
+    assert life.core.shells._unseen_poll == 0
+    life.client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert life.core.shells._unseen_poll == 0
 
 
 def test_the_hello_lists_shells_kept_beside_shells():

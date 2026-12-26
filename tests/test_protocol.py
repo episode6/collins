@@ -220,6 +220,7 @@ ITEM_FIELD_HOMES = {
     },
     2: {"favorite"},
     "background": {"background", "backgrounding", "can_background", "forward"},
+    "shells": {"unseen_command"},
 }
 
 
@@ -821,6 +822,7 @@ SAMPLES = {
         "can_background": True,
         "background": "running",
         "running": True,
+        "unseen_command": True,
         "mtime": 1790000000.5,
         "created": 1790000000,
         "size": 123456,
@@ -1151,6 +1153,7 @@ REPLIES = {
                 "rows": 40,
                 "running_command": True,
                 "reach": "joined",
+                "front": True,
             }
         ]
     },
@@ -2228,6 +2231,22 @@ def test_a_shell_in_its_sessions_network_is_joined_or_ended_and_starts_joined():
         assert spec.choices == {"joined", "ended"} and not spec.required
     started = p.TYPES["spawn"].request.reply["reach"]
     assert started.choices == {"joined"} and not started.required
+
+
+def test_what_runs_unseen_is_the_servers_own_word_and_needs_no_new_cap():
+    """`unseen_command` and `front` ride on `shells-kept`; a client that writes
+    the first has it dropped, or is `invalid` when it writes nothing else."""
+    assert p.PROTOCOL == p.MIN_PROTOCOL == 1
+    front = p.TYPES["panel.list"].request.reply["shells"].item.fields["front"]
+    field = p.TYPES["item"].event.fields["unseen_command"]
+    assert not front.required and not field.required
+    assert "unseen_command" not in p.TYPES["store.flags"].request.fields
+    message = {"t": "store.flags", "id": 3, "session": "sid-1", "unseen_command": True}
+    alone = p.validate(dict(message), p.CLIENT)
+    assert isinstance(alone, p.Refusal) and alone.error == p.ERROR_INVALID
+    beside = p.validate({**message, "status": "open"}, p.CLIENT)
+    assert isinstance(beside, p.Message)
+    assert beside.get("status") == "open" and beside.get("unseen_command") is None
 
 
 def test_a_reach_open_names_a_literal_address_never_a_name():
