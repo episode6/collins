@@ -7,8 +7,8 @@
 Named by file, as `sandboxrun.py` is and for its reasons. It runs the
 command it was handed in a network namespace of the session's own, where
 TCP for the subnets a client lends is redirected to a forwarder
-(`reachfwd.py`) and everything else goes out as it does outside. Three
-roles, one file:
+(`reachfwd.py`) and everything else goes out as it does outside. The roles
+of a launch, one file:
 
     the pty's shell
     └─ reachrun.py <config> -- CMD…          the supervisor (the user, outside)
@@ -43,6 +43,17 @@ as it does after a plain one.
 
 is the same launch with nothing in it: exit 0 when this machine can do it,
 else 1 and the reason on stderr.
+
+    python3 reachrun.py --join <config.json> <holder's pid> <its start time> -- CMD…
+
+is a terminal of the session's, opened later beside it: it becomes CMD in the
+namespace of that launch, which it goes by its holder for. A process number
+alone could be another's by now, so what is joined are descriptors of the
+holder's namespaces, good only if the process they were opened from still has
+the start time it was named with. **It never runs CMD outside**: a person asked
+for that network by name, and a terminal without it would look the same. When
+it can't be joined it says so, waits for Enter so that the line stays on
+screen, and exits `JOIN_FAILED`.
 
 Standard library only, and nothing imported from the collins package but
 `reachfwd.py`, the file beside this one, by the holder.
@@ -82,6 +93,13 @@ _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENV_OURS = "COLLINS_"
 ENV_TOO_BIG = "collins: the client network's variables are more than the system takes; starting without them"
 _TOOLS = ("pasta", "nft", "nsenter", "unshare")
+JOIN_FAILED = 69  # EX_UNAVAILABLE: no shell was started
+JOIN_LINE = "collins: this session's client network could not be joined ({why}). No shell was started."
+JOIN_KEY = "Press Enter to close this terminal."
+JOIN_ENDED = "the session's network has ended"
+# Where a join hands the two namespaces on: a digit each, which is all that
+# dash's redirections take, and it is a `sh` that closes them.
+_USER_FD, _NET_FD = 3, 4
 # What the session starts with at its default, whatever this process (or the
 # Python under it) ignores.
 _SIGNALS = (
@@ -99,7 +117,8 @@ _SIGNALS = (
 
 _USAGE = (
     "usage: python3 reachrun.py <config.json> -- <command> [args…]\n"
-    "       python3 reachrun.py --probe <pasta> <nft> <nsenter> <unshare> -- <pasta options…>"
+    "       python3 reachrun.py --probe <pasta> <nft> <nsenter> <unshare> -- <pasta options…>\n"
+    "       python3 reachrun.py --join <config.json> <holder pid> <holder start> -- <command> [args…]"
 )
 
 
@@ -195,6 +214,17 @@ def join_argv(nsenter: str, unshare: str, holder: int, uid: int, gid: int, comma
     as *uid* and *gid* again."""
     return [
         nsenter, "-U", "-n", "--preserve-credentials", "-t", str(holder), "--",
+        unshare, "-U", f"--map-user={uid}", f"--map-group={gid}", "--",
+        *command,
+    ]  # fmt: skip
+
+
+def join_fd_argv(nsenter: str, unshare: str, uid: int, gid: int, command: list[str]) -> list[str]:
+    """`join_argv` over the two namespaces held open as `_USER_FD` and
+    `_NET_FD`: which process they were opened from no longer matters."""
+    return [
+        nsenter, f"--user=/proc/self/fd/{_USER_FD}", f"--net=/proc/self/fd/{_NET_FD}",
+        "--preserve-credentials", "--",
         unshare, "-U", f"--map-user={uid}", f"--map-group={gid}", "--",
         *command,
     ]  # fmt: skip
@@ -327,12 +357,14 @@ def await_holder(
     return found[0]
 
 
-def try_join(argv: list[str], run: Callable = subprocess.run) -> None:
+def try_join(argv: list[str], run: Callable = subprocess.run, pass_fds: tuple[int, ...] = ()) -> None:
     """Run *argv*, the join with nothing in it: refused here, the session is
     started without the namespace; refused later, there would be none."""
     quiet = subprocess.DEVNULL
     try:
-        done = run(argv, stdin=quiet, stdout=quiet, stderr=quiet, timeout=JOIN_S, check=False)
+        done = run(
+            argv, stdin=quiet, stdout=quiet, stderr=quiet, timeout=JOIN_S, check=False, pass_fds=pass_fds
+        )
     except (OSError, subprocess.SubprocessError):
         raise Unavailable("the namespace can't be joined") from None
     if done.returncode != 0:
@@ -531,6 +563,90 @@ def launch(config_path: str, command: list[str], exec_fn: Callable = os.execvp) 
     return code
 
 
+# -- a terminal of the session's ---------------------------------------------------------
+
+
+def start_time(pid: int) -> int | None:
+    """When the process *pid* started, in clock ticks since boot, or None: a
+    zombie's too, which has left its namespaces.
+    (`proctree.process_start_time`, which this file can't import.)"""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            fields = fh.read().rpartition(b")")[2].split()
+        return None if fields[0] in (b"Z", b"X") else int(fields[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def open_namespaces(pid: int, start: int, started: Callable[[int], int | None] = start_time) -> list[int]:
+    """Descriptors of the user and the network namespace of the holder *pid*,
+    which started at *start*. Opened first and the start time read after: the
+    process was still the holder then, so it was as they were opened, and
+    whatever becomes of its number later changes nothing about them."""
+    paths = [f"/proc/{pid}/ns/{name}" for name in ("user", "net")]
+    try:
+        namespaces = [os.open(path, os.O_RDONLY | os.O_CLOEXEC) for path in paths]
+    except OSError:
+        raise Unavailable(JOIN_ENDED) from None
+    if started(pid) != start:
+        raise Unavailable(JOIN_ENDED)
+    return namespaces
+
+
+def _place(namespaces: list[int]) -> None:
+    """*namespaces* as `_USER_FD` and `_NET_FD`, for the programs that follow,
+    and no other descriptor but the terminal's three."""
+    # (Duplicated past both first: either of them may itself be one of the two.)
+    while min(namespaces) <= _NET_FD:
+        namespaces = [os.dup(fd) for fd in namespaces]
+    for number, fd in zip((_USER_FD, _NET_FD), namespaces, strict=True):
+        os.dup2(fd, number)
+    os.closerange(_NET_FD + 1, _descriptors_max())
+
+
+def join(config_path: str, pid: int, start: int, command: list[str]) -> int:
+    """Become *command* in the namespace of the launch *config_path* was
+    written for, whose holder is *pid* since *start*, or start nothing. Returns
+    only for the latter: `JOIN_FAILED`, once the person has read why."""
+    try:
+        config = read_config(config_path)
+        _place(open_namespaces(pid, start))
+
+        def joined(what: list[str]) -> list[str]:
+            return join_fd_argv(config["nsenter"], config["unshare"], config["uid"], config["gid"], what)
+
+        try_join(joined(["/bin/sh", "-c", ":"]), pass_fds=(_USER_FD, _NET_FD))
+        # A shell in between closes the two, so that the command has none of
+        # it; each step becomes the next, so it is the terminal's own child.
+        close = f'exec "$@" {_USER_FD}<&- {_NET_FD}<&-'
+        argv = joined(["/bin/sh", "-c", close, "sh", *command])
+        _default_signals()
+        os.execv(argv[0], argv)
+    except KeyboardInterrupt:
+        pass  # the person's own end of it: nothing to tell them
+    except Exception as err:  # noqa: BLE001 - whatever it is, no shell is started
+        _say_not_joined(str(err) if isinstance(err, Unavailable) else f"{type(err).__name__}: {err}")
+    return JOIN_FAILED
+
+
+def _say_not_joined(why: str) -> None:
+    """Say on the terminal that there is no shell, and why, and stay until
+    Enter: a terminal whose program ends is closed, the line with it. Its end
+    (Ctrl+D, a hangup) and a Ctrl+C are the same answer."""
+    with contextlib.suppress(OSError, KeyboardInterrupt):
+        # (Python's own again: an exec that failed came after `_default_signals`.)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        os.closerange(3, _descriptors_max())  # a wait may be long, and keeps no namespace
+        os.write(2, f"{JOIN_LINE.format(why=_shown(why))}\n{JOIN_KEY}\n".encode(errors="replace"))
+        while (typed := os.read(0, 1024)) and b"\n" not in typed:
+            pass
+
+
+def _whole(text: str) -> int:
+    """*text* as a whole number above 0, or 0 for anything else."""
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 20 else 0
+
+
 # -- the holder and the probe ------------------------------------------------------------
 
 
@@ -611,6 +727,13 @@ def main(argv: list[str] | None = None, exec_fn: Callable = os.execvp) -> int:
         if why:
             print(_shown(why), file=sys.stderr)
         return 1 if why else 0
+    if argv[:1] == ["--join"]:
+        config, numbers, dashes, command = argv[1:2], argv[2:4], argv[4:5], argv[5:]
+        pid, start = (_whole(text) for text in numbers) if len(numbers) == 2 else (0, 0)
+        if not config or not pid or not start or dashes != ["--"] or not command:
+            print(_USAGE, file=sys.stderr)
+            return 2
+        return join(config[0], pid, start, command)
     try:
         config_path, command = split_argv(argv)
     except ValueError as err:

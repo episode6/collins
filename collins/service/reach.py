@@ -102,6 +102,12 @@ REASON_STARTING = "starting"
 REASON_UNAVAILABLE = "unavailable"
 REASON_FAILED = "failed"
 READY_REASONS = frozenset({REASON_OFF, REASON_STARTING, REASON_UNAVAILABLE, REASON_FAILED})
+# Why a panel shell asked for in its session's network was not started. It is
+# there or it is not started: a plain shell would look the same.
+REACH_SHELL_SESSION_MSGID = "A network terminal needs a session — the shell was not started"
+REACH_SHELL_NOT_READY_MSGID = "This session is not on a client's network — the shell was not started"
+REACH_SHELL_NOT_LENT_MSGID = "No window lends this session its network — the shell was not started"
+REACH_SHELL_SANDBOX_MSGID = "A sandboxed shell cannot join the client's network — the shell was not started"
 
 # How long a client has to answer `reach.open` before the relay gives up:
 # the client's own bound, and room for the answer to cross.
@@ -459,6 +465,10 @@ class ReachRelay:
     def has_forwarder(self, pty_id: int) -> bool:
         """Whether *pty_id* is `ready`."""
         return pty_id in self._forwarders
+
+    def forwarder(self, pty_id: int) -> object | None:
+        """The forwarder of *pty_id*, as it was registered."""
+        return self._forwarders.get(pty_id)
 
     def reason(self, pty_id: int | None) -> str:
         """What was last said of *pty_id* by `set_reason`."""

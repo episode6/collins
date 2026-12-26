@@ -93,6 +93,42 @@ def process_session(pid: int) -> tuple[int, int] | None:
         return None
 
 
+def _started(stat: bytes) -> int | None:
+    """The start time in the text of a /proc/<pid>/stat, None for a process
+    that is over and only waits to be reaped: it has left its namespaces, and
+    comes back to nothing. Raises for a text that is no such thing."""
+    # The state is the 3rd field, the first after the name's `)`; this the 22nd.
+    fields = stat.rpartition(b")")[2].split()
+    return None if fields[0] in (b"Z", b"X") else int(fields[19])
+
+
+def process_start_time(pid: int) -> int | None:
+    """When the process *pid* started, in clock ticks since boot, or None when
+    it is over or can't be read. With the pid it names one process: a number
+    that is another process's later has another start time.
+    (`reachrun.start_time` is the same read, by a script that imports nothing
+    of Collins.)"""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            return _started(fh.read())
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def process_gone(pid: int, start: int) -> bool:
+    """Whether the process *pid* that started at *start* (`process_start_time`)
+    is seen to be gone: nothing has its number, another process has, or it is a
+    zombie. False for whatever else keeps it from being read, which says
+    nothing about it."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            return _started(fh.read()) != start
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def _group_member(pid: int, pgrp: int) -> bool | None:
     """Whether *pid* is a process of the group *pgrp* that can still run code;
     None when it is not one of the group's, or is gone. Raises when it is there

@@ -184,6 +184,7 @@ from .. import (
     webcert,
 )
 from .. import uploads as uploads_mod
+from ..activity import PROCESS_POLL_MS
 from ..api import protocol
 from ..i18n import N_, english
 from ..shellinput import shell_command
@@ -340,6 +341,9 @@ REACH_NO_SOCKET = "the service has no socket for it"
 # What a refused `reach.restart` says.
 REACH_RESTART_UNAVAILABLE_MSGID = "Client network is not available on this service: {reason}"
 REACH_RESTART_REFUSED_MSGID = "This session cannot be restarted"
+# How long after a namespace began to end the shells in it are looked at once
+# more: its holder goes with pasta, a few milliseconds after its connection.
+REACH_SHELLS_AGAIN_MS = 500
 # `web.pair` with no listener, what `web.renew-cert` and `web.revoke` are
 # refused, and the title of the web interface's own rows in the notification
 # history (`_web_notify`).
@@ -483,6 +487,12 @@ class ServiceCore:
         self._reach_probe: reach.MachineProbe | None = None  # probe_reach
         # The sessions launched able to route whose forwarder is not there.
         self._reach_watch = reach.ReadyWatch(self._reach_failed, GLib.timeout_add, GLib.source_remove)
+        # The process that holds each such session's namespace, by agent pty:
+        # its pid and when it started, which together are no other process's.
+        # What a panel shell of the session joins (`_reach_holder_alive`).
+        self._reach_holders: dict[int, tuple[int, int]] = {}
+        # The looks for shells whose namespace is over (`_reach_shells_look`).
+        self._reach_shells_poll = self._reach_shells_again = 0
         # What every shell finds `collins-client` by (`_spawn_env`): the
         # directory it is in and the socket it asks on. None with no socket.
         self.reach_bin: str | None = None
@@ -691,6 +701,7 @@ class ServiceCore:
         # Every agent is back by now, so a shell whose own did not come is
         # told from one whose did.
         self.shells.judge_all()
+        self._reach_shells_watch()  # a namespace may have ended with no service here
         pruned = self.ptys.prune_models()
         if pruned:
             log.info("pruned %d model file(s) of ptys no longer in the table", pruned)
@@ -1045,8 +1056,14 @@ class ServiceCore:
         # is no directory here starts the shell in this machine's home.
         cwd = spawn_cwd(cwd)
         owner = self._owner_of(message.get("handle"))
+        joins = bool(message.get("reach"))
+        if joins and (refused := self._reach_shell_refused(message, owner)) is not None:
+            return refused
+        # (One in its session's network has a client's network by what it is,
+        # whatever the session's own stands at in this moment.)
         env = self._spawn_env(
-            sandboxed=bool(message.get("sandbox")), extra=self._session_env(self.sessions.get(owner))
+            sandboxed=bool(message.get("sandbox")),
+            extra=self._session_env(self.sessions.get(owner), ready=True if joins else None),
         )
         cols = message.get("cols") or ptyserver.termscreen.DEFAULT_COLS
         rows = message.get("rows") or ptyserver.termscreen.DEFAULT_ROWS
@@ -1064,9 +1081,17 @@ class ServiceCore:
                     "no sandbox plan for this session — the shell was not started",
                 )
             argv = providers.sandboxed_shell_argv(plan, shell)
+        joined = None
+        if joins:
+            argv = self._reach_join_argv(owner, argv)
+            pid, start = self._reach_holders[owner]
+            joined = {"pty": owner, "pid": pid, "start": start}
         # One that names its session and no key is filed under the session's
-        # id when it has one, as those it had before it got the id were.
-        history = message.get("history") or self.shells.key_for(owner)
+        # id when it has one, as those it had before it got the id were. One in
+        # its session's network is that session's whatever key the request
+        # names (`PanelShells.stays`): a window's may be a moment behind.
+        named = None if joins else message.get("history")
+        history = named or self.shells.key_for(owner)
         try:
             # A panel shell is the user's own: no progress declarations,
             # which the VTE path never gave one either.
@@ -1084,6 +1109,7 @@ class ServiceCore:
                 history=history,
                 ordinal=self.shells.ordinal_for(message.get("ordinal"), history, owner),
                 owner=owner,
+                reach=joined,
             )
         except ptyserver.SpawnError as exc:
             return _spawn_refusal(message, exc)
@@ -1096,9 +1122,11 @@ class ServiceCore:
         self.shells.opened(pty)
         if plan:
             self._enter_cwd_in_box(pty_id, plan, cwd)
-        return protocol.reply(
-            message.id, pty=pty_id, cols=pty.cols, rows=pty.rows, cwd=pty.cwd, ordinal=pty.ordinal
-        )
+        fields = {"pty": pty_id, "cols": pty.cols, "rows": pty.rows, "cwd": pty.cwd, "ordinal": pty.ordinal}
+        if joins:
+            self._reach_shells_watch()
+            fields["reach"] = ptyserver.REACH_JOINED
+        return protocol.reply(message.id, **fields)
 
     def held_msgid(self, cwd: object, transcript: object = None, worktree: bool = False) -> str:
         """Why nothing may start in *cwd* right now, as a msgid; "" when it
@@ -2401,6 +2429,7 @@ class ServiceCore:
         pty = self.ptys.get(message.get("pty"))
         return protocol.reply(
             message.id,
+            **({"reach": pty.reach_fact} if pty.reach_fact is not None else {}),
             kind=pty.kind,
             child_pid=pty.child_pid(),
             shell_pid=pty.shell_pid(),
@@ -2439,11 +2468,14 @@ class ServiceCore:
 
     def _req_panel_key(self, message: protocol.Message, client: Client) -> dict:
         """File a shell's history under a new key (the resolver bound its
-        tab to a session id), or under none (its page closed for good)."""
+        tab to a session id), or under none (its page closed for good). What
+        would take a shell that is in its session's network to another session
+        is left out, and the reply is the same (`PanelShells.stays`)."""
         pty = self.ptys.get(message.get("pty"))
         if pty.kind != "shell":
             return protocol.refuse(message.id, protocol.ERROR_REFUSED, "Only a shell has a panel history")
-        if message.get("handle"):
+        named, filed = self.shells.stays(pty, message.get("handle"), message.get("history"))
+        if named and message.get("handle"):
             # A shell opened before its session was spawned (the new-chat
             # screen's) learns the session it belongs to: `PanelShells.rekey`
             # re-files it when the session resolves, and the programs in it
@@ -2456,7 +2488,8 @@ class ServiceCore:
             # until it is named again is the refusing side.
             pty.handle = message.get("handle")
             self.ptys.set_owner(pty, self._owner_of(pty.handle))
-        self.shells.file(pty, message.get("history"))
+        if filed:
+            self.shells.file(pty, message.get("history"))
         self.shells.judge(pty)
         return protocol.reply(message.id)
 
@@ -2481,6 +2514,7 @@ class ServiceCore:
             self._reach_tell("pty_exited", pty.id)
             self._reach_watch.settle(pty.id)
             self._reach_sinks.pop(pty.id, None)
+            self._reach_holders.pop(pty.id, None)
             self._debug_reach_routes.pop(pty.id, None)
             record = self.sessions.pop(pty.id, None)
             # The subscribers' word that the agent's row left the table
@@ -2507,6 +2541,7 @@ class ServiceCore:
                 # Whatever failed before it: nothing else ever ends the shells
                 # of a session that was stopped.
                 self.shells.agent_exited(pty, ran, stopped=record is not None and record.stopped)
+                self._reach_shells_soon()  # its namespace goes with it
             return
         self.shells.exited(pty)
 
@@ -3360,15 +3395,20 @@ class ServiceCore:
 
     def _reach_forwarder(self, pty_id: int, forwarder) -> None:
         """The forwarder of *pty_id* came (or, None, went): `ready` is
-        whether it is there. One that went from a session still running has
+        whether it is there, and the process it is holds the namespace
+        (`_reach_remember_holder`). One that went from a session still running has
         a while to come back (pasta may have died under it), and the session
         is `starting` meanwhile; any other reads `off`, one whose agent was
         not seen yet until it is (`_reach_first_seen`). A reason is set while
         the forwarder is there, where nobody sees it, so that each of these is
         one event."""
+        if forwarder is None:
+            # Its namespace may have ended, and shells in it outlive its pty.
+            self._reach_shells_soon()
         if self._reach_pty(pty_id) is None:
             return
         if forwarder is not None:
+            self._reach_remember_holder(pty_id, getattr(forwarder, "pid", None))
             self._reach_watch.settle(pty_id)
             self._reach_tell("register_forwarder", pty_id, forwarder)
             self._reach_tell("set_reason", pty_id, reach.REASON_OFF)
@@ -3380,6 +3420,115 @@ class ServiceCore:
         self._reach_tell("register_forwarder", pty_id, None)
         if back:
             self._reach_expected(record)
+
+    # -- a panel shell in its session's network (client-network-terminals)
+
+    def _reach_remember_holder(self, pty_id: int, pid: int | None) -> None:
+        """*pid* registered as *pty_id*'s forwarder: with its start time, the
+        process a shell of the session joins the namespace of. Whether it is
+        the holder is asked again after the start time was read, so the two are
+        one process's; of one that can't be told, nothing is known, its
+        predecessor included, until a spawn asks again (`_reach_shell_refused`).
+        Kept when its connection goes: the namespace is the process's, which
+        comes back to this service or to the next."""
+        if pid is None:
+            return  # the debug API's stand-in, which is no process
+        self._reach_holders.pop(pty_id, None)
+        start = proctree.process_start_time(pid)
+        if start is not None and self._reach_holder(pty_id, pid):
+            self._reach_holders[pty_id] = (pid, start)
+
+    def _reach_holder_alive(self, pty_id: int) -> tuple[int, int] | None:
+        """The holder of *pty_id*'s namespace, its pid and start time, or None
+        when it is not known or has gone."""
+        held = self._reach_holders.get(pty_id)
+        if held is None or proctree.process_start_time(held[0]) != held[1]:
+            return None
+        return held
+
+    def _reach_shell_refused(self, message: protocol.Message, owner: int | None) -> dict | None:
+        """Why the shell *message* asks for in the network of the session on
+        *owner* is not started, as the reply; None when it can be. Before
+        anything of it is made. What moves after this is the launcher's, which
+        starts no shell either (`reachrun.join`)."""
+
+        def refused(msgid: str, args: dict | None = None) -> dict:
+            return protocol.refuse(message.id, protocol.ERROR_REFUSED, msgid, args)
+
+        if message.get("sandbox"):
+            return refused(reach.REACH_SHELL_SANDBOX_MSGID)
+        if owner is None:
+            return refused(reach.REACH_SHELL_SESSION_MSGID)
+        options, ready = self.sessions[owner].session.options, self.reach.has_forwarder(owner)
+        if ready and self._reach_holder_alive(owner) is None:
+            # A forwarder that is there and could not be verified as it
+            # registered (/proc unread, say) registers no second time.
+            self._reach_remember_holder(owner, getattr(self.reach.forwarder(owner), "pid", None))
+        if not ready or self._reach_holder_alive(owner) is None or not (options and options.reach_config):
+            # The session's own reason, and none beside an event that says it is
+            # `ready`: what is missing then is not the session's.
+            args = None if ready else {"reason": self.reach.reason(owner)}
+            return refused(reach.REACH_SHELL_NOT_READY_MSGID, args)
+        if not self.reach.snapshot(owner)["routes"]:
+            return refused(reach.REACH_SHELL_NOT_LENT_MSGID)
+        return None
+
+    def _reach_join_argv(self, owner: int, command: list[str]) -> list[str]:
+        """*command* in the namespace of the session on agent pty *owner*, for
+        one that `_reach_shell_refused` let through. The one place it is made:
+        an e2e check without namespaces stands in for it here."""
+        pid, start = self._reach_holders[owner]
+        config = self.sessions[owner].session.options.reach_config
+        return providers.reach_join_argv(config, pid, start, command)
+
+    def _reach_joined(self) -> list[ptyserver.Pty]:
+        """The live shells in a session's network, as far as is known."""
+        return [
+            pty for pty in self.ptys.ptys.values()
+            if pty.reach is not None and not pty.reach_ended and not pty._finished
+        ]  # fmt: skip
+
+    def _reach_shells_look(self) -> bool:
+        """Tell the shells whose namespace is over (`Pty.reach`): its holder's
+        process has gone. Not the forwarder's connection, which a service that
+        restarts loses for a moment, nor `ready`, which a session is not while
+        it starts again. Seen to have gone: `ended` is for good, so a read that
+        failed ends nothing. True while there is one to look at again."""
+        for pty in self._reach_joined():
+            if proctree.process_gone(pty.reach["pid"], pty.reach["start"]):
+                self.ptys.set_reach_ended(pty)
+        return bool(self._reach_joined())
+
+    def _reach_shells_watch(self) -> None:
+        """Look now, and every `PROCESS_POLL_MS` for as long as there is a
+        shell to look at: its session's agent may have gone, and the tracker's
+        own /proc poll with the last of them."""
+        if self._reach_shells_look() and not self._reach_shells_poll:
+            self._reach_shells_poll = GLib.timeout_add(
+                PROCESS_POLL_MS, self._on_reach_shells_poll, priority=GLib.PRIORITY_DEFAULT
+            )
+
+    def _on_reach_shells_poll(self) -> bool:
+        if self._reach_shells_look():
+            return GLib.SOURCE_CONTINUE
+        self._reach_shells_poll = 0
+        return GLib.SOURCE_REMOVE
+
+    def _reach_shells_soon(self) -> None:
+        """A namespace is likely ending: look now, and once more when a holder
+        that was still on its way out has gone."""
+        if self._reach_shells_again:
+            GLib.source_remove(self._reach_shells_again)
+            self._reach_shells_again = 0
+        if self._reach_shells_look():
+            self._reach_shells_again = GLib.timeout_add(
+                REACH_SHELLS_AGAIN_MS, self._on_reach_shells_again, priority=GLib.PRIORITY_DEFAULT
+            )
+
+    def _on_reach_shells_again(self) -> bool:
+        self._reach_shells_again = 0
+        self._reach_shells_look()
+        return GLib.SOURCE_REMOVE
 
     @staticmethod
     def _reach_owed(record: hosting.SessionRecord | None) -> bool:
@@ -4456,6 +4605,14 @@ class ServiceCore:
 
         self._reach_forwarder(pty_id, _Recorder())
 
+    def debug_reach_holder(self, pty_id: int, pid: int) -> None:
+        """Take the process *pid* for the holder of *pty_id*'s namespace, as
+        the forwarder that registers is: a shell may be opened in it."""
+        start = proctree.process_start_time(pid)
+        if self._reach_pty(pty_id) is None or start is None:
+            raise KeyError(pty_id)
+        self._reach_holders[pty_id] = (pid, start)
+
     def debug_reach_routes(self, pty_id: int) -> list[list[str]]:
         """Every route list the recording forwarder was pushed, in order."""
         return [list(routes) for routes in self._debug_reach_routes.get(pty_id, [])]
@@ -5320,6 +5477,11 @@ class ServiceCore:
                 server.stop()
             except Exception:
                 log.exception("stopping the client reach socket failed")
+        for source in (self._reach_shells_poll, self._reach_shells_again):
+            if source:
+                GLib.source_remove(source)
+        self._reach_shells_poll = self._reach_shells_again = 0
+        self._reach_holders.clear()
         self._reach_sinks.clear()
         self._debug_reach.clear()
         self._debug_reach_routes.clear()

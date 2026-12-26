@@ -141,6 +141,13 @@ a source of facts only, by the author of the service's side of it, who had that
 code, the service's core and its pty server open. It says what a client can rely
 on, and none of how the service does it; what is Collins' own choice is in its
 one informative paragraph.
+The subsection "A terminal in the session's network" (under client reach) and
+the sentences that point to it, under `handle`, *Session environment* and *Panel
+shells*, were added the same day from the design and the wire section of that
+feature's design, used as a source of facts only, by the author of the service's
+side of it, who had that code, the service's core and its launcher open. It says
+what a client asks for, what it is told and what the shell can reach; what
+follows from how Collins does it is in its one informative paragraph.
 -->
 
 # Session facts
@@ -728,8 +735,10 @@ belongs to, and for a shell that belongs to nobody it does not (in Collins
 today: a web page the program opens goes to the browser of that session's
 client, while `redirect_browser_opens` is on, and a command it asks for on
 the client, [below](#client-reach), is asked of that session's). So a client names its shells
-again whenever their session's handle changes. How long a shell lives, and what
-finds it again, is [below](#panel-shells) too.
+again whenever their session's handle changes. A shell that was started
+[in its session's network](#a-terminal-in-the-session-s-network) is the exception:
+it stays that session's, whatever handle a `panel.key` names. How long a shell
+lives, and what finds it again, is [below](#panel-shells) too.
 
 ## The `item`
 
@@ -873,7 +882,8 @@ here (`REACH_WINDOW` and the rest). The words MUST and MAY are meant.
 
 Reach is a session's: the pty it speaks of is the agent's own. A panel
 shell has none; a server sends no `reach` event for one and ignores an
-offer that names one.
+offer that names one. What a shell can have is a place in its session's
+network, [below](#a-terminal-in-the-session-s-network).
 
 ### The reach channel
 
@@ -1163,6 +1173,76 @@ that takes back, a connection to an address no longer offered is never asked
 of the client, and for a short time it may be reset instead of leaving from
 the server's own network.
 
+### A terminal in the session's network
+
+A [panel shell](#panel-shells) runs on the server's own network, whatever is
+lent to its session. A server that lists `reach-shell` in its `caps` can start
+one in the session's network instead, where a program in it reaches what the
+session's own programs reach. The name goes with `reach` and names no family.
+
+**Asking for one.** A `spawn` of kind `shell` says `reach: true` and names its
+session by `handle`. (For an agent the same field means a launch able to
+route.) The server answers in one of two ways:
+
+- it starts the shell in the session's network, and the reply says `reach:
+  "joined"`;
+- it starts nothing, and refuses the request `refused`. No pty is made, and the
+  ordinal the request asked for stays free.
+
+It MUST refuse when the `handle` names no session it runs, or the request has
+none; when the session cannot route at that moment, which is when its `reach`
+event does not say `ready: true`; and when no client serves the session its
+network, which is when that event's `routes` are empty. It MAY refuse for a
+reason of its own, a request that asks for the session's sandbox as well among
+them. **It MUST NOT start an ordinary shell in its place.** Where the network
+turns out to be gone only once the terminal is there, no shell is started in it
+either: the terminal says why. A client that wants an ordinary shell after a
+refusal asks for one.
+
+A server that does not list `reach-shell` ignores the field, and the shell it
+starts is an ordinary one: a client looks for the name before it asks.
+
+**What it can reach.** What its session can, at each moment, and it is lent
+nothing itself. A connection it makes to an address in the `routes` in force is
+opened on the client that serves the session, under every rule above, with the
+session's agent pty as the `reach.open`'s `pty`. An offer taken back is taken
+back from the shell as well, which stays where it is and has the network again
+once one is lent.
+
+**`joined` and `ended`.** `reach` on the shell's pty says where it stands:
+`joined` while the network it was started in lives, and `ended` from the moment
+that is over. The attach's reply, every `pty` event of it, `pty.info` and its
+entry in `panel.list` carry it, and none of them does for an ordinary shell. The
+network is one launch's: it is over when the session's agent leaves, however it
+leaves, and when the agent restarts in its pty (`reach.restart` included),
+though the session can route again a moment later. A shell that is `ended` runs
+on, with no network at all, and **never says `joined` again**: a client that
+wants the session's network opens another. A server sends a `pty` event when it
+finds the network over, within a few seconds of its end, and none that takes it
+back. A restart of the server that keeps its ptys ends no network.
+
+**It is a shell of its session** in everything [Panel shells](#panel-shells)
+says: what ends it, its ordinal and its scrollback, how it is listed, and that
+it belongs to the session's agent again after a resume, so that a program in it
+acts for a session that runs. The resumed agent has another network, and the
+shell stays `ended`. In one thing it is held to more: **it stays its session's**.
+It is filed under that session's own id, once there is one, whatever `history`
+its `spawn` names. A `panel.key` that would file it under another session's id,
+or name another session's `handle` for it, or one the server does not know, is
+answered as any is and moves nothing of that; its own session's id and handle are
+taken, and so is a `history` of null.
+
+*In Collins (informative):* the session and its shells are in a network
+namespace of the session's own. A program in there cannot gain privileges, so
+`sudo` and anything else that is setuid do not work, and neither does mounting
+a FUSE filesystem. `ssh` refuses the files of `/etc/ssh/ssh_config.d`, whose
+owner it cannot see from there: `ssh -F` with the person's own file, or with
+`/dev/null`, leaves them out. An `ended` shell has no network, the server's own
+and the internet included. When the network is found gone after the terminal was
+made, the terminal shows a line that says so, waits for Enter and exits with 69;
+one that goes in the last moment of the join ends the terminal at once, with
+another status and whatever the joining program printed.
+
 **What an implementation contends with** (informative). The two ends meet
 a slow reader differently. Toward the client a server stops reading the
 session's socket when the window is spent, and resumes on credit; toward
@@ -1259,7 +1339,9 @@ directory in front of what a line says.
   list, one the other way leaves it behind, and a launch asked to be able to
   route that came up plain does not have it.
 - A terminal has `reach_session_env` when, as it is spawned, the session was
-  launched to be able to route and its `reach` event does not say `failed`.
+  launched to be able to route and its `reach` event does not say `failed`; one
+  started [in the session's network](#a-terminal-in-the-session-s-network) has it
+  always.
 
 A shell that belongs to no session gets none of these variables.
 
@@ -1310,6 +1392,10 @@ then and no `history` is filed under that id at once, and when a session is
 resumed, the shells filed under its
 id belong to it from then on, so that a program in one of them acts for a
 session that runs. A fork is a session of its own, and has none of its origin's.
+A client can move a shell to another session, with one exception: a shell
+[in its session's network](#a-terminal-in-the-session-s-network) is never filed
+under another session's id, nor made to belong to another session, by its `spawn`
+or by a `panel.key`.
 
 **What ends one.** Three things, and no other:
 
@@ -1341,11 +1427,14 @@ both, or neither, is `invalid`. The list is the same either way, for a session
 that does not run as for one that does. Each entry has the shell's `pty`, its
 `ordinal`, whether it runs in the session's sandbox (`sandboxed`), its grid, the
 directory it was started in (`cwd`) and whether something runs in its foreground
-(`running_command`). They come lowest ordinal first, and at most as many as
-[`PANEL_SHELLS_MAX`](./messages#numbers) says. An id or a pty the server does
-not know is an empty list, and a pty that is alive and no agent's is `refused`.
-A client that opens a session asks for the list and attaches to what it finds:
-the redraw brings back each one's screen and scrollback.
+(`running_command`); a shell started in its session's network says there whether
+it is `joined` to it or that has `ended`
+([`reach`](#a-terminal-in-the-session-s-network)). They come lowest ordinal
+first, and at most as many as [`PANEL_SHELLS_MAX`](./messages#numbers) says. An
+id or a pty the server does not know is an empty list, and a pty that is alive
+and no agent's is `refused`. A client that opens a session asks for the list and
+attaches to what it finds: the redraw brings back each one's screen and
+scrollback.
 
 **Ordinals.** An ordinal tells the shells of one session apart. It names a
 shell's scrollback file, and it is how a client finds the shell that one of its

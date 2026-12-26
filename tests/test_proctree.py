@@ -1,12 +1,15 @@
+import errno
+import io
 import os
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
-from collins import proctree
+from collins import proctree, reachrun
 
 pytestmark = pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="needs a Linux /proc")
 
@@ -459,6 +462,112 @@ def test_the_session_of_a_process_is_read_past_its_name(tmp_path):
         proc.stdin.close()
         proc.wait(10)
     assert proctree.process_session(proc.pid) is None and proctree.process_session(-1) is None
+
+
+def ticks():
+    """Now, as /proc counts it: clock ticks since boot."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK")
+
+
+def test_the_start_time_of_a_process_is_read_past_its_name(tmp_path):
+    """The launcher reads the same (`reachrun.start_time`), in a file that can
+    import nothing: the service names a holder by it and that one checks it."""
+    script = tmp_path / "a) S 1 1 (1"
+    script.write_text("#!/bin/sh\nread x\n")
+    script.chmod(0o755)
+    before = int(ticks())
+    proc = subprocess.Popen([str(script)], stdin=subprocess.PIPE)
+    after = ticks()
+    try:
+        deadline = time.monotonic() + 10
+        while not (Path(f"/proc/{proc.pid}/comm").read_text().startswith("a) S")):
+            assert time.monotonic() < deadline, "it never ran"
+            time.sleep(0.01)
+        start = proctree.process_start_time(proc.pid)
+        assert before <= start <= after
+        assert start == proctree.process_start_time(proc.pid) == reachrun.start_time(proc.pid)
+        assert proctree.process_start_time(os.getpid()) <= before
+    finally:
+        proc.stdin.close()
+        proc.wait(10)
+    assert proctree.process_start_time(proc.pid) is None is reachrun.start_time(proc.pid)
+
+
+def test_a_start_time_that_cannot_be_read_is_none(monkeypatch):
+    for text in (b"", b"12 (sh) S 1 2 3", b"12 (sh) " + b"x " * 40):
+        monkeypatch.setattr("builtins.open", lambda *_args, text=text, **_kw: io.BytesIO(text))
+        assert proctree.process_start_time(12) is None is reachrun.start_time(12)
+
+
+def test_a_process_is_gone_when_its_number_is_nobodys_or_anothers():
+    proc = subprocess.Popen(["sleep", "30"])
+    try:
+        start = proctree.process_start_time(proc.pid)
+        assert proctree.process_gone(proc.pid, start) is False
+        assert proctree.process_gone(proc.pid, start + 1) is True
+    finally:
+        proc.kill()
+        proc.wait(10)
+    assert proctree.process_gone(proc.pid, start) is True
+
+
+@pytest.mark.parametrize(
+    "failure, gone",
+    [
+        (FileNotFoundError(errno.ENOENT, "no such process"), True),
+        (ProcessLookupError(errno.ESRCH, "it went as it was read"), True),
+        (PermissionError(errno.EACCES, "hidden"), False),
+        (OSError(errno.EMFILE, "no descriptor left"), False),
+        (b"", False),
+        (b"12 (sh) S 1 2 3", False),
+        (b"12 (sh) " + b"x " * 40, False),
+    ],
+)
+def test_a_process_that_cannot_be_read_is_not_gone(monkeypatch, failure, gone):
+    """Nor known to be there: the other question is answered None all along."""
+
+    def opened(*_args, **_kw):
+        if isinstance(failure, OSError):
+            raise failure
+        return io.BytesIO(failure)
+
+    monkeypatch.setattr("builtins.open", opened)
+    assert proctree.process_gone(12, 345) is gone
+    assert proctree.process_start_time(12) is None
+
+
+STAT = b"12 (%b) %b 1 12 12 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 345 0 0"
+
+
+@pytest.mark.parametrize(
+    "name, state, start",
+    [(b"sh", b"S", 345), (b"a) Z 1 (b", b"R", 345), (b"sh", b"Z", None), (b"a) S 1 (b", b"Z", None),
+     (b"sh", b"X", None)],
+)  # fmt: skip
+def test_a_zombie_is_over(monkeypatch, name, state, start):
+    """It keeps its number and its start time until it is reaped, and nothing
+    else: no namespace, for one."""
+    monkeypatch.setattr("builtins.open", lambda *_args, **_kw: io.BytesIO(STAT % (name, state)))
+    assert proctree.process_start_time(12) == start == reachrun.start_time(12)
+    assert proctree.process_gone(12, 345) is (start is None)
+    assert proctree.process_gone(12, 346) is True
+
+
+def test_a_real_zombie_is_over_before_it_is_reaped():
+    proc = subprocess.Popen(["sleep", "30"])
+    start = proctree.process_start_time(proc.pid)
+    try:
+        assert start and not proctree.process_gone(proc.pid, start)
+        proc.kill()
+        deadline = time.monotonic() + 10
+        while not proctree.process_gone(proc.pid, start):
+            assert time.monotonic() < deadline, "never over"
+            time.sleep(0.01)
+        assert Path(f"/proc/{proc.pid}/stat").exists()
+        assert proctree.process_start_time(proc.pid) is None is reachrun.start_time(proc.pid)
+    finally:
+        proc.kill()
+        proc.wait(10)
 
 
 def test_the_supervisor_of_a_ready_session_is_walked_through(tmp_path):

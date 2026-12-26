@@ -8,7 +8,8 @@ description: >-
   (service/reachserver.py, reach.sock), collins-client and the environment it
   is found through (reachexec.py, reach-bin, COLLINS_REACH_SOCKET), the launch
   in a network namespace and its forwarder (reachrun.py, reachfwd.py, pasta,
-  nftables, the probe, reach.restart), the window's end that starts and ends the commands and dials the connections
+  nftables, the probe, reach.restart), a panel shell in that namespace (reach-shell, reachrun.py --join,
+  Pty.reach, joined and ended), the window's end that starts and ends the commands and dials the connections
   (reachclient.py), which networks it lends (reachroutes.py) and to which sessions again after a
   reconnect (reachnet.py), the guard
   process for a window that dies (reachguard.py), the footer's Client access
@@ -54,6 +55,8 @@ each way as counts).
 | Surface | What it is |
 | --- | --- |
 | hello's caps | `reach` always; `reach-exec` while `reach_exec` is on **and** the kernel can pin a caller |
+| `reach-shell` in the caps | always, with `reach`: this service knows a shell's `reach`. An older one drops the field and starts a plain shell, so nobody asks without the cap |
+| a shell's `reach` | `joined`, or `ended` for good, in the `spawn` and `attach` replies, `pty.info`, `panel.list` and the shell's `pty` event; absent, an ordinary shell. The session's `ready` is another thing |
 | `service.status`'s `reach` | the probe's verdict, or why the socket is not served (`ServiceCore.reach_status`). It speaks of the network alone: never read from it whether commands are served |
 | the `reach` event | `ready` with the forwarder there; else `reason` `off`, `starting`, `unavailable` or `failed` |
 | `reach.restart` | restarts, either way; the chip's *Restart to enable* asks for `ready: true` |
@@ -337,6 +340,64 @@ has to again:
 - **An `adb` server already running on the machine is used by the session's
   `adb`**, and it dials from outside the namespace: nothing is routed.
 - A ready launch costs about 46 ms and 47 MB resident (13 MB proportional).
+- **`ssh` in the namespace** refuses a system-wide file of its config
+  ("Bad owner or permissions on /etc/ssh/ssh_config.d/…"): root's files are
+  nobody's there. `ssh -F /dev/null` works.
+
+## A terminal in the namespace (`reachrun.py --join`)
+
+```
+the pty:  reachrun.py --join <config> <holder pid> <start> -- SHELL
+            → nsenter … → unshare … → sh (closes the two) → SHELL     each execs the next
+```
+
+A panel shell of a session `ready` for the network, asked for with `spawn`'s
+`reach` (`~/specs/collins/client-network-terminals.md`; the page's *A terminal
+in the session's network*). What must stay true (its §3.1):
+
+- **In the namespace or not started.** A person asked for that network by name,
+  and a plain shell would look the same. `ServiceCore._reach_shell_refused` says
+  no before anything is made (a sandboxed one, no session, not `ready`, nobody
+  lending); from the fork on it is the launcher's. **`join` has no fallback**,
+  the one role here with none: whatever goes wrong prints `JOIN_LINE` with the
+  reason, waits for Enter and exits 69. A line that only appears for the blink
+  before the page closes tells nobody anything.
+- **Descriptors, not the pid.** `open_namespaces` opens the holder's user and
+  network namespace, **then** reads its start time: still the holder's, so it was
+  as they were opened, and what becomes of the number later changes nothing.
+  Reading it first would prove nothing. `try_join` runs the same join with
+  nothing in it, since after the exec there is nobody left to say why it failed.
+- **The holder is remembered as its forwarder registers** (`_reach_holders`: pid
+  and start time by agent pty), verified after the start time was read. Its
+  connection going forgets nothing, since the namespace is the process's; one
+  that cannot be verified drops its predecessor, which may be a launch on its way
+  out. It registers no second time, so a spawn that finds the session `ready` and
+  no living holder asks once more who its forwarder is. `_reach_holder_alive` is
+  the question, at each spawn.
+- **Two facts of a shell, never one from the other.** `Pty.reach` is the launch
+  whose namespace it is in: written at the spawn, never moved. `Pty.owner` is
+  whom its programs act for, and follows the session to its next agent
+  (`take_over`), so `collins-client` in an `ended` one is the resumed session's.
+  It is filed under its own session's id (`key_for`), the `history` of its
+  `spawn` unread: a window can be a moment behind on that id. `PanelShells.stays`
+  leaves out the part of a later `panel.key` that would file it under another
+  session, or name another's agent; the reply is the same.
+- **`ended` is the holder's process gone** (`_reach_shells_look`), not `ready`
+  false: a restarting service loses every forwarder for a moment. **Seen** gone:
+  `ended` is never taken back, so a read that fails for another reason (no
+  descriptor left) ends nothing (`proctree.process_gone`), where a spawn in the
+  same doubt is refused (`process_start_time`). A zombie is gone: it has left its
+  namespaces, and only pasta, which may hang, reaps it. Looked for as a
+  forwarder or an agent pty goes, once more 500 ms later (the holder goes with
+  pasta, a little after its connection), and every `PROCESS_POLL_MS` while there
+  is one to look at. That is a timer of the core's: the tracker's own poll stops
+  with the last agent, which such a shell outlives. An adopted one is looked at
+  before any client connects; a row whose `reach` can't be read is `ended`.
+- **Its environment** has the session's variables as a `ready` session's shell
+  does, `reach_session_env` included (`_session_env(…, ready=True)`), and never
+  the namespace's two descriptors.
+- **An ordinary shell is untouched**: its argv, its environment and its replies
+  are byte for byte what they were (`tests/test_reach_core.py` holds it).
 
 ## The window's end (`reachclient.py`)
 
@@ -641,6 +702,8 @@ The footer's **Client access** chip decides nothing.
 | the probe, a tool missing or refusing | `tests/test_reach_probe.py` |
 | the launch and its restart: the line, the record, the soft failures | `tests/test_session.py`, `tests/test_reach_core.py` |
 | **the launch for real**: a namespace, routes, a connection carried, a box, a restart, nothing left behind | `scripts/check_reach_launch.py` (exit 77, a skip with the probe's reason, where the probe says no: CI's container, always) |
+| a shell in the namespace, on stand-ins: the join and each way it fails / who is refused, the holder, `ended`, the wire | `tests/test_reachrun.py` / `tests/test_reach_core.py`, `tests/test_shell_life.py`, `tests/test_ptyserver.py` |
+| **the same for real**: the namespace it is in, a connection asked of the client, `collins-client` in it, a restart and a kill under it, a service restart, nothing left behind | `scripts/check_reach_shell.py` (77 likewise) |
 | the window's end: a fake link, real processes and sockets; `Live`, a real service | `tests/test_reach_client.py` (`Lan` maps the lent subnet to 127.0.0.1, which no offer may name) |
 | which networks are lent, on canned `ip` output | `tests/test_reach_routes.py` |
 | the guard against real deaths | `tests/test_reach_guard.py`, driving `tests/reach_window.py` |
@@ -656,8 +719,9 @@ The footer's **Client access** chip decides nothing.
   the `client_access` part comes and goes with it. The stub can only turn it
   on; for the other answer hand the service a `COLLINS_E2E_STUBS` module.
 - **Nothing in CI makes a namespace** (O1: no job for it). Run
-  `check_reach_launch.py` and `check_reach_probe.py` on a machine with `passt`
-  after any change to the launcher, the forwarder or the join, and the kit's
+  `check_reach_launch.py`, `check_reach_shell.py` and `check_reach_probe.py` on a
+  machine with `passt` after any change to the launcher, the forwarder or either
+  join, and the kit's
   group, whose connection checks skip in CI with the same words. A check that
   needs one verdict or the other sets `COLLINS_PASTA` to a path that does not
   exist, or the stub `reach_probe`. A session reads `ready` with no namespace
@@ -666,7 +730,11 @@ The footer's **Client access** chip decides nothing.
   `READY_GRACE_S` where the session was launched able to route, `off` where it was
   not. `check_reach_chip.py`'s `grace` moves that bound on the service, long to
   hold a session at `starting` on a slow machine, short to see how it ends; it is
-  read as the wait begins.
+  read as the wait begins. A shell can be `joined` with no namespace too: the stub
+  `reach_join_plain` (`ServiceCore._reach_join_argv`, the one seam) starts it where
+  it is, for a session lent a network with a forwarder (`debug_reach_forwarder`)
+  and a holder (`debug_reach_holder`, any process of the check's, whose end is
+  `ended`).
 - **A check whose window reconnects becomes local again**, and then has no chip
   and sends no offers: the reconnect proves itself. Replace `link.prove_local`
   (`check_reach_chip.py`), or call `e2e_service.drop_local` again after it

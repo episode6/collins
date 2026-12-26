@@ -47,6 +47,13 @@ file cleared.
 A sandboxed shell holds its box as an agent does (`_hold_box`): the box of a
 session that never got an id is removed once nobody needs it, and a shell that
 runs on in it does.
+
+**A shell in its session's network** (client reach, `Pty.reach`) is a shell of
+its session in all of the above, taken over by the session's next agent too:
+whom it acts for follows the session. The namespace it was started in does not,
+and is one session's for good, so a client can't file it under another session
+or name another's agent for it, neither later (`stays`) nor as it asks for it
+(`ServiceCore._req_spawn` reads no `history` of such a spawn).
 """
 
 from __future__ import annotations
@@ -162,6 +169,23 @@ class PanelShells:
         if following <= ORDINAL_MAX:
             return following
         return next(n for n in range(len(taken) + 1) if n not in taken)
+
+    def stays(self, pty: ptyserver.Pty, handle: str | None, history: str | None) -> tuple[bool, bool]:
+        """Which of a `panel.key`'s two parts may be applied to *pty*: whose it
+        is (*handle*), and the key it is filed under (*history*). Both, for an
+        ordinary shell. One in its session's network stays in that session: a
+        *handle* names its owner or another agent pty that runs the session,
+        and the only keys are the session's id and none (its page closed for
+        good)."""
+        if pty.reach is None:
+            return True, True
+        agent = self.core._owner_of(handle)
+        named = agent is not None and (
+            agent == pty.owner
+            or bool(pty.history) and self.core.agent_pty_sessions().get(agent) == pty.history
+        )
+        filed = not history or history in (pty.history, self.key_for(pty.owner))
+        return named, filed
 
     def opened(self, pty: ptyserver.Pty) -> None:
         """A shell was spawned: it holds its box, and until a client attaches
@@ -352,5 +376,7 @@ def rows(ptys: Iterable[ptyserver.Pty]) -> list[dict]:
         }
         if pty.cwd:
             entry["cwd"] = pty.cwd
+        if pty.reach_fact is not None:
+            entry["reach"] = pty.reach_fact
         out.append(entry)
     return out

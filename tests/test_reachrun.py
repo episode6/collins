@@ -6,6 +6,7 @@ session starts it as a plain one, and how it waits for it. The tools are
 stand-ins; scripts/check_reach_launch.py makes the real namespace."""
 
 import ast
+import contextlib
 import errno
 import functools
 import json
@@ -15,6 +16,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 import types
 
 import pytest
@@ -578,3 +580,254 @@ def test_the_probe_says_why_not(config, tmp_path):
     assert probe(config).returncode == 1
     assert probe(config, ["--quiet"]).returncode == 2
     assert not strays(tmp_path)
+
+
+# -- a terminal of the session's: the join
+
+
+@pytest.fixture
+def launch_holder():
+    """A process in the place of a launch's holder: (its pid, its start time)."""
+    child = subprocess.Popen(["sleep", "60"])
+    yield child.pid, reachrun.start_time(child.pid)
+    child.kill()
+    child.wait()
+
+
+def join_line(config, holder, *command):
+    pid, start = holder
+    return [sys.executable, reachrun.__file__, "--join", config.file, str(pid), str(start), "--", *command]
+
+
+def join(config, holder, *command, typed="\n", **kwargs):
+    """The join as a panel shell's pty starts it."""
+    return subprocess.run(
+        join_line(config, holder, *command),
+        input=typed, capture_output=True, text=True, timeout=30, check=False, **kwargs,
+    )  # fmt: skip
+
+
+def not_joined(why):
+    return f"{reachrun.JOIN_LINE.format(why=why)}\n{reachrun.JOIN_KEY}\n"
+
+
+def test_the_join_by_descriptors():
+    assert reachrun.join_fd_argv("/usr/bin/nsenter", "/usr/bin/unshare", 1000, 1001, ["bash", "-l"]) == [
+        "/usr/bin/nsenter", "--user=/proc/self/fd/3", "--net=/proc/self/fd/4", "--preserve-credentials", "--",
+        "/usr/bin/unshare", "-U", "--map-user=1000", "--map-group=1001", "--",
+        "bash", "-l",
+    ]  # fmt: skip
+
+
+def test_a_shell_joins_the_holders_namespaces(config, tmp_path, launch_holder):
+    """Tried with nothing in it and then made: each time over the holder's own
+    two namespaces, held open as 3 and 4, which the shell has neither of. The
+    process is the same from the launcher to the shell, so it is the pty's."""
+    body = open(config.doc["nsenter"]).read().removeprefix("#!/bin/sh\n")
+    tool(tmp_path / "nsenter", f"readlink /proc/self/fd/3 /proc/self/fd/4 >> {tmp_path}/fds\n" + body)
+    child = subprocess.Popen(
+        join_line(config, launch_holder, "sh", "-c", "echo $$; ls /proc/$$/fd; exit 7"),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    out, err = child.communicate(timeout=30)
+    assert (child.returncode, err) == (7, "")
+    assert out.split() == [str(child.pid), "0", "1", "2"]
+    joined = "--user=/proc/self/fd/3 --net=/proc/self/fd/4 --preserve-credentials -- " + config.doc["unshare"]
+    user = " -U --map-user=1000 --map-group=1001 -- /bin/sh -c "
+    close = 'exec "$@" 3<&- 4<&- sh sh -c echo $$; ls /proc/$$/fd; exit 7'
+    ran = (tmp_path / "nsenter.args").read_text().splitlines()
+    assert ran == [joined + user + ":", joined + user + close]
+    names = [os.readlink(f"/proc/{launch_holder[0]}/ns/{name}") for name in ("user", "net")]
+    assert (tmp_path / "fds").read_text().split() == names * 2
+
+
+def test_a_joined_shell_has_none_of_the_configs_variables(config, launch_holder):
+    """Its pty was given the session's, and the config is the agent's."""
+    config.write(env={"NET_ONE": "s3cret", "PATH": "/mine:/usr/bin:/bin"})
+    environ = {**os.environ, "NET_TWO": "the pty's"}
+    done = join(config, launch_holder, "sh", "-c", 'echo "$NET_ONE|$NET_TWO"', env=environ)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "|the pty's\n", "")
+
+
+def test_a_joined_shell_starts_with_the_signals_a_shell_gives_it(config, launch_holder):
+    show = "print(next(l for l in open('/proc/self/status') if l.startswith('SigIgn')).split()[1])"
+    plain = subprocess.run([sys.executable, "-c", show], capture_output=True, text=True, check=True)
+    assert join(config, launch_holder, sys.executable, "-c", show).stdout == plain.stdout
+
+
+REFUSED_JOIN = "exit 1\n"
+# The first join works, the next finds no program: what an exec that fails is.
+VANISHES = 'rm "$0"\n'
+
+NO_JOIN = {
+    "another process has the number": ({}, lambda pid, start: (pid, start + 1), reachrun.JOIN_ENDED),
+    "the holder has gone": ({}, lambda pid, start: (2**22 + 7, start), reachrun.JOIN_ENDED),
+    "no config": ({"v": 2}, None, "its configuration is not one this launcher knows"),
+    "no nsenter": ({"nsenter": "/does/not/exist"}, None, "nsenter can't be run"),
+    "bad variables": ({"env": 3}, None, "its configuration's variables can't be read"),
+    "the join is refused": ({"nsenter": REFUSED_JOIN}, None, "the namespace can't be joined"),
+    "the join can't be run": ({"nsenter": VANISHES}, None, None),
+}
+
+
+def test_the_holder_is_asked_after_its_namespaces_are_open(launch_holder):
+    """The order is what tells a number that changed hands in between: asked
+    before, the process named would be the holder and the one opened another's."""
+    pid, start = launch_holder
+
+    def open_here():
+        """How many descriptors this process has of each of *pid*'s two."""
+        ours = []
+        for fd in os.listdir("/proc/self/fd"):
+            with contextlib.suppress(FileNotFoundError):  # the listing's own
+                ours.append(os.readlink(f"/proc/self/fd/{fd}"))
+        return [ours.count(os.readlink(f"/proc/{pid}/ns/{name}")) for name in ("user", "net")]
+
+    before, asked = open_here(), []
+
+    def started(which):
+        asked.append((which, open_here()))
+        return start
+
+    namespaces = reachrun.open_namespaces(pid, start, started=started)
+    try:
+        assert asked == [(pid, [count + 1 for count in before])]
+        assert [os.fstat(fd).st_ino for fd in namespaces] == [
+            os.stat(f"/proc/{pid}/ns/{name}").st_ino for name in ("user", "net")
+        ]
+    finally:
+        for fd in namespaces:
+            os.close(fd)
+
+
+def test_a_holder_that_only_waits_to_be_reaped_is_no_holder(config, tmp_path, launch_holder, monkeypatch):
+    """Its namespaces do not open; and were they open, its start time is none."""
+    pid, start = launch_holder
+    os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + 10
+    while reachrun.start_time(pid) is not None:
+        assert time.monotonic() < deadline, "never over"
+        time.sleep(0.01)
+    assert os.path.exists(f"/proc/{pid}/stat")
+    ran = tmp_path / "ran"
+    done = join(config, launch_holder, "touch", str(ran))
+    assert (done.returncode, done.stderr) == (reachrun.JOIN_FAILED, not_joined(reachrun.JOIN_ENDED))
+    assert not ran.exists()
+    with monkeypatch.context() as patched, pytest.raises(reachrun.Unavailable, match=reachrun.JOIN_ENDED):
+        patched.setattr(os, "open", lambda *_args: -1)
+        reachrun.open_namespaces(pid, start)
+
+
+@pytest.mark.parametrize("name", NO_JOIN)
+def test_what_cannot_be_joined_starts_no_shell(config, tmp_path, launch_holder, name):
+    """And says so, and waits: a terminal whose program ends is closed, with
+    what it said."""
+    changes, holder, why = NO_JOIN[name]
+    if changes.get("nsenter") in (REFUSED_JOIN, VANISHES):
+        changes = {"nsenter": tool(tmp_path / "odd", changes["nsenter"])}
+    config.write(**changes)
+    named = holder(*launch_holder) if holder else launch_holder
+    ran = tmp_path / "ran"
+    done = join(config, named, "touch", str(ran))
+    assert done.returncode == reachrun.JOIN_FAILED == 69 and done.stdout == ""
+    if why is None:
+        assert "(FileNotFoundError: " in done.stderr and done.stderr.endswith(f"\n{reachrun.JOIN_KEY}\n")
+    else:
+        assert done.stderr == not_joined(why)
+    assert not ran.exists() and not strays(tmp_path)
+
+
+def test_a_join_that_fails_only_when_it_is_made_starts_no_shell(config, tmp_path, launch_holder):
+    """`nsenter` is the terminal's program by then, and its status the
+    terminal's: nothing falls back to anything."""
+    tool(tmp_path / "nsenter", f"[ -e {tmp_path}/tried ] && exit 3\ntouch {tmp_path}/tried\n")
+    ran = tmp_path / "ran"
+    done = join(config, launch_holder, "touch", str(ran))
+    assert (done.returncode, done.stdout, done.stderr) == (3, "", "") and not ran.exists()
+
+
+def waiting(config, holder, *command):
+    """A join that failed, as it waits: the process."""
+    child = subprocess.Popen(
+        join_line(config, holder, *command),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )  # fmt: skip
+    said = b""
+    while not said.endswith(reachrun.JOIN_KEY.encode() + b"\n"):
+        chunk = child.stderr.readline()
+        assert chunk, said
+        said += chunk
+    return child
+
+
+@pytest.mark.parametrize("ends", ["enter", "eof", "interrupt"])
+def test_the_line_stays_until_the_person_has_read_it(config, tmp_path, launch_holder, ends):
+    config.write(v=2)
+    child = waiting(config, launch_holder, "touch", str(tmp_path / "ran"))
+    try:
+        # It keeps nothing of a namespace open for as long as that takes.
+        assert sorted(os.listdir(f"/proc/{child.pid}/fd")) == ["0", "1", "2"]
+        child.stdin.write(b"ls")
+        child.stdin.flush()
+        with pytest.raises(subprocess.TimeoutExpired):
+            child.wait(0.3)
+        if ends == "enter":
+            child.stdin.write(b" -l\n")
+            child.stdin.flush()
+        elif ends == "eof":
+            child.stdin.close()
+        else:
+            child.send_signal(signal.SIGINT)
+        assert child.wait(10) == reachrun.JOIN_FAILED
+        assert not (tmp_path / "ran").exists() and child.stdout.read() == b""
+    finally:
+        child.kill()
+        child.communicate()
+
+
+def test_an_interrupt_while_it_joins_starts_no_shell(config, tmp_path, launch_holder):
+    config.write(nsenter=tool(tmp_path / "slow", f"touch {tmp_path}/trying\nwhile :; do sleep 0.05; done\n"))
+    child = subprocess.Popen(
+        join_line(config, launch_holder, "touch", str(tmp_path / "ran")),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )  # fmt: skip
+    while not (tmp_path / "trying").exists():
+        assert child.poll() is None
+        time.sleep(0.01)
+    child.send_signal(signal.SIGINT)
+    out, err = child.communicate(timeout=30)
+    assert (child.returncode, out, err) == (reachrun.JOIN_FAILED, b"", b"")
+    assert not (tmp_path / "ran").exists() and not strays(tmp_path)
+
+
+BAD_JOINS = [
+    [], ["c"], ["c", "1"], ["c", "1", "2"], ["c", "1", "2", "--"], ["c", "1", "2", "sh"],
+    ["c", "1", "--", "sh"], ["c", "0", "2", "--", "sh"], ["c", "1", "0", "--", "sh"],
+    ["c", "-1", "2", "--", "sh"], ["c", "x", "2", "--", "sh"], ["c", "1", "2.0", "--", "sh"],
+    ["c", " 1", "2", "--", "sh"],
+    ["c", "\u0661", "2", "--", "sh"], ["c", "1", "9" * 5000, "--", "sh"], ["c", "1", "2", "3", "--", "sh"],
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("argv", BAD_JOINS, ids=str)
+def test_anything_else_is_no_join_and_runs_nothing(argv, capfd):
+    ran = []
+    assert reachrun.main(["--join", *argv], exec_fn=lambda *a: ran.append(a)) == 2
+    assert ran == [] and capfd.readouterr().err == reachrun._USAGE + "\n"
+
+
+def test_a_join_never_runs_its_command_plainly(config, monkeypatch, launch_holder):
+    """Whatever goes wrong, and wherever: that road is another role's."""
+    ran, said = [], []
+    monkeypatch.setattr(reachrun, "run_plainly", lambda *args: ran.append(args))
+    monkeypatch.setattr(reachrun, "_say_not_joined", said.append)
+    monkeypatch.setattr(os, "execv", lambda *args: ran.append(args))
+    steps = ("read_config", "open_namespaces", "_place", "try_join")
+    for failing in steps:
+        with monkeypatch.context() as patched:
+            for step in steps[1:]:
+                patched.setattr(reachrun, step, lambda *_args, **_kw: None)
+            patched.setattr(reachrun, failing, lambda *_args, **_kw: 1 / 0)
+            argv = ["--join", config.file, *map(str, launch_holder), "--", "sh"]
+            assert reachrun.main(argv, exec_fn=lambda *a: ran.append(a)) == reachrun.JOIN_FAILED
+    assert ran == [] and said == ["ZeroDivisionError: division by zero"] * len(steps)
