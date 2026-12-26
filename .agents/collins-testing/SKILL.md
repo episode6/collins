@@ -524,7 +524,9 @@ exited, and `check_archive_stops.py` everything else a session put away does
 is a file of the check's (a touch in the scratch home's `~/.claude/jobs` wakes the
 service's look at it); `check_detach_reopen.py` covers detach, the running row, reopen on attach,
 *Stop Sessions* (`service.status.ptys` empty) and `open_tabs` surviving a
-relaunch. A check that needs the service's own files finds them where
+relaunch. `check_panel_survives.py` has the panel's shells across all of it (a
+command left running in one is a subshell or a `sleep`: a bare loop's shell is
+in front between two commands, which reads as nothing running). A check that needs the service's own files finds them where
 `api.server` says: `api.sock`, `service.lock` and `local-proof` under
 `$XDG_RUNTIME_DIR/collins/<app id>/` (the helper's scratch runtime dir).
 

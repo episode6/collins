@@ -1103,9 +1103,9 @@ class MainWindow(Adw.ApplicationWindow):
 
         *detach* (the status icon's Quit): skip the running-sessions question
         and detach every session, as the dialog's plain Quit would. Unsaved
-        editor buffers are still asked about, and so is a command running in
-        a terminal panel (the quit ends it). The flag is set only when this
-        request can start a flow: one already asking keeps its own answer,
+        editor buffers are still asked about, and so is a command in a
+        terminal panel that the quit would end (`_panel_ends`). The flag is set
+        only when this request can start a flow: one already asking keeps its own answer,
         and a flag left over would turn every later close into a detach."""
         if detach and not self._quit_asking and not self._quitting:
             self._quit_detach = True
