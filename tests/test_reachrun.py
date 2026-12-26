@@ -700,6 +700,24 @@ def test_the_holder_is_asked_after_its_namespaces_are_open(launch_holder):
             os.close(fd)
 
 
+def test_a_holder_that_only_waits_to_be_reaped_is_no_holder(config, tmp_path, launch_holder, monkeypatch):
+    """Its namespaces do not open; and were they open, its start time is none."""
+    pid, start = launch_holder
+    os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + 10
+    while reachrun.start_time(pid) is not None:
+        assert time.monotonic() < deadline, "never over"
+        time.sleep(0.01)
+    assert os.path.exists(f"/proc/{pid}/stat")
+    ran = tmp_path / "ran"
+    done = join(config, launch_holder, "touch", str(ran))
+    assert (done.returncode, done.stderr) == (reachrun.JOIN_FAILED, not_joined(reachrun.JOIN_ENDED))
+    assert not ran.exists()
+    with monkeypatch.context() as patched, pytest.raises(reachrun.Unavailable, match=reachrun.JOIN_ENDED):
+        patched.setattr(os, "open", lambda *_args: -1)
+        reachrun.open_namespaces(pid, start)
+
+
 @pytest.mark.parametrize("name", NO_JOIN)
 def test_what_cannot_be_joined_starts_no_shell(config, tmp_path, launch_holder, name):
     """And says so, and waits: a terminal whose program ends is closed, with

@@ -567,12 +567,13 @@ def launch(config_path: str, command: list[str], exec_fn: Callable = os.execvp) 
 
 
 def start_time(pid: int) -> int | None:
-    """When the process *pid* started, in clock ticks since boot, or None.
+    """When the process *pid* started, in clock ticks since boot, or None: a
+    zombie's too, which has left its namespaces.
     (`proctree.process_start_time`, which this file can't import.)"""
     try:
         with open(f"/proc/{pid}/stat", "rb") as fh:
-            stat = fh.read()
-        return int(stat.rpartition(b")")[2].split()[19])
+            fields = fh.read().rpartition(b")")[2].split()
+        return None if fields[0] in (b"Z", b"X") else int(fields[19])
     except (OSError, ValueError, IndexError):
         return None
 

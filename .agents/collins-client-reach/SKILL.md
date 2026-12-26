@@ -386,7 +386,8 @@ in the session's network*). What must stay true (its §3.1):
   false: a restarting service loses every forwarder for a moment. **Seen** gone:
   `ended` is never taken back, so a read that fails for another reason (no
   descriptor left) ends nothing (`proctree.process_gone`), where a spawn in the
-  same doubt is refused (`process_start_time`). Looked for as a
+  same doubt is refused (`process_start_time`). A zombie is gone: it has left its
+  namespaces, and only pasta, which may hang, reaps it. Looked for as a
   forwarder or an agent pty goes, once more 500 ms later (the holder goes with
   pasta, a little after its connection), and every `PROCESS_POLL_MS` while there
   is one to look at. That is a timer of the core's: the tracker's own poll stops
