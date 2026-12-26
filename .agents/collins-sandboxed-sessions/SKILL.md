@@ -479,7 +479,10 @@ it; a sandboxed panel shell holds the box too, and the last one out forgets it:
 box's static mounts alone: what was live there is unmounted as the agent's
 shell exits, under it, as a *Restart to apply* does, and nothing is delivered
 to a box no session runs in. Its row keeps naming the plan, whose file is
-gone; nothing reads a shell's plan file again. `tab.sandboxed`
+gone; nothing reads a shell's plan file again. After a resume it is a page of
+the new tab and still a shell of the old box: a directory allowed again reaches
+the new box alone, so such a shell is closed and reopened to have it
+(`docs/guide/features.md` says so). `tab.sandboxed`
 is the
 launch record (as launched, not as the settings now say). A sandboxed *fork*
 is a new session whose command forks (`collins-terminal-tab`): its box, minted

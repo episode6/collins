@@ -237,13 +237,15 @@ Enter opens, Esc closes.
   anything. A new session nobody used, an *Empty Session* with nothing
   typed into it, ends when you switch away rather than staying behind as
   a *New session* row. What you typed in the composer is in it again when you return,
-  docked or floating. The terminal panel's shells end, their scrollback
-  kept, as on any detach.
+  docked or floating. The terminal panel's shells run on with the session,
+  a command in one included: a build, a server or a `top` is still there,
+  and still running, when you come back.
 - **A tab stays open when switching would cost you something**, and a
-  toast says why, once: its **editor has unsaved changes**; a **command is
-  running in its terminal panel**; or it **has text you have not sent**: a comment or a reply on a pull request's page,
-  a note on a diff, or a prompt in the composer of a session with no ID
-  yet. Nothing is asked. The tab goes the next time you switch
+  toast says why, once: its **editor has unsaved changes**; it **has text
+  you have not sent**: a comment or a reply on a pull request's page, a note
+  on a diff, or a prompt in the composer of a session with no ID yet; or its
+  agent has exited and a **command is running in its terminal panel**, which
+  would end with the tab. Nothing is asked. The tab goes the next time you switch
   away after that is done. A new session whose first prompt has not reached
   the agent yet stays as well, until it has, and then goes by itself.
 - **A prompt that was never sent is not lost with its tab.** When a tab
@@ -252,10 +254,8 @@ Enter opens, Esc closes.
   started, the text becomes a **Draft** row in the sidebar, and a toast says
   so. When the service restarts before a new session's first prompt was
   typed, the prompt is back in that tab's composer.
-- **What a switch does not keep**: a half-typed line at a terminal panel's
-  shell prompt, a job left in the background of one (`cmd &`), a title
-  given to a session with no ID yet, and the mention of an
-  image that is still uploading.
+- **What a switch does not keep**: a title given to a session with no ID
+  yet, and the mention of an image that is still uploading.
 - A **tab bar** under the header, for the tabs that stayed, is there for
   anyone who wants it — the header's pages button toggles it, off by
   default, since the sidebar and the window title are how Collins expects
@@ -487,8 +487,8 @@ Enter opens, Esc closes.
   terminal as it stands (scrollback, a turn mid-stream and all) instead of
   resuming it a second time. A brand-new session that has not named itself
   yet shows as a running **New session** row under its project. Unsaved
-  editor buffers still get their *Save Changes?* first; the terminal
-  panel's shells end with the tab, their scrollback kept as on a close.
+  editor buffers still get their *Save Changes?* first; the
+  [terminal panel's shells](#terminal-panel) run on with the session.
   A tab whose agent has exited simply
   closes: a shell alone is no running session, and its row is not a
   running row. The dialog's *Exit Session* asks the agent to exit.
@@ -503,11 +503,11 @@ Enter opens, Esc closes.
   Window)**; the first time, it also says the status icon goes with the
   window while the sessions keep running, and without a status icon it
   says how a hidden window comes back. When sessions have
-  [access to this computer](#client-access) it says that quitting ends it. The count is of agents: a tab busy
-  only in its terminal panel is not a session that keeps running, and
-  since the panel shells end with their tabs on *Quit* and *Stop Sessions
-  and Quit* alike, the dialog says so when a command is running in one
-  (only *Keep Running* keeps it). Closing one of several windows
+  [access to this computer](#client-access) it says that quitting ends it. The count is of agents. A command
+  running in a terminal panel keeps running with its session, and *Stop
+  Sessions and Quit* ends it, which the dialog says when there is one. One
+  in the panel of a session whose agent has exited ends with the quit, and
+  the dialog says that. Closing one of several windows
   says that window closes; its sessions run on. A tab already closing finishes its close; a tab whose agent
   has exited, and a New Thread whose first prompt was never sent, end
   with the window (nothing of theirs is left to keep running). The New
@@ -655,6 +655,17 @@ auto-launched — below or beside the agent terminal, with **tabs of its own**:
   button (or `Esc`) that drops it back where it came from. While it's up it
   owns the keyboard, so nothing you type lands in the agent's terminal by
   mistake.
+- **A shell belongs to its session, not to the tab.** Switch to another
+  session, detach, quit Collins or lose its window, and the panel's shells
+  keep running in the service; the session's next tab shows them where they
+  were, mid-command if they were. A shell another window opened for the
+  session, or the agent's terminal tool did, is a tab there too. Shells end
+  when you close them, when you stop the session (*Exit Session*, the row's
+  stop button, *Stop Sessions and Quit*) and when you archive, trash or
+  delete it. If the agent exits by itself with its tab open, they end with
+  the tab; with no tab, they run on, and are there when you resume the
+  session. Closing a session's tab for good asks first when a command is
+  running in its panel; stopping it from a row that has no tab does not.
 - Scrollback **persists across restarts, per panel tab** — reopen a session
   and the panel picks up where it left off. Each session remembers its
   panel's open state, position, and size; the strip that **pages** dock
@@ -1258,7 +1269,8 @@ watched — and reached — without the window:
   question: every session detaches and keeps running in the service,
   whatever *When quitting with running sessions* says. It still asks about
   unsaved editor changes, and still shows the quit dialog when a command
-  runs in a terminal panel, which quitting would end.
+  runs in the terminal panel of a session whose agent has exited, which
+  quitting would end.
 - The icon **wears an unread badge**: it counts unread notifications — the
   same number as the bell in the header bar. Every session that finished a
   run nobody has looked at yet is one (the sidebar's green pulse, counted),
@@ -1682,6 +1694,12 @@ flipped the switch is refused if it calls it anyway.
   reach. A shell keeps the box it was opened in, so one left over from
   before a *Restart to apply* stays on screen for you — with a line saying
   so — and leaves the agent's reach, which is the point of the restart.
+  When the agent exits by itself and no tab shows the session, a sandboxed
+  shell runs on in its box **without the directories you had allowed while
+  the session ran**: they are unmounted as the agent goes, and a command
+  working in one fails with I/O errors. After you resume the session it is a
+  shell of the old box. Allowing a directory again reaches the new box and
+  not that shell: close it and open another.
   Ctrl+J keeps opening your own shell. The
   CLI's user-level MCP servers and Remote Control run inside the box too,
   and its own *sandbox* setting turns itself off there (the two don't
