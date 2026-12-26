@@ -23,15 +23,21 @@ from collins.service import keeper, termscreen
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COUNTER = "i=0; while :; do i=$((i+1)); echo $i; done"
+# The handler only notes the signal and the loop says it: a handler that prints
+# while the loop is inside its own print is refused ("reentrant call inside").
 TICKER = (
     "import signal, os, sys, time\n"
-    "def size(*a):\n"
+    "resized = []\n"
+    "def size(word):\n"
     "    s = os.get_terminal_size(0)\n"
-    "    print('WINCH' if a else 'START', s.lines, s.columns, flush=True)\n"
-    "signal.signal(signal.SIGWINCH, size)\n"
-    "size()\n"
+    "    print(word, s.lines, s.columns, flush=True)\n"
+    "signal.signal(signal.SIGWINCH, lambda *a: resized.append(1))\n"
+    "size('START')\n"
     "n = 0\n"
     "while True:\n"
+    "    if resized:\n"
+    "        resized.clear()\n"
+    "        size('WINCH')\n"
     "    n += 1\n"
     "    print('tick', n, flush=True)\n"
     "    time.sleep(0.02)\n"
