@@ -453,17 +453,67 @@ def test_a_clean_end_is_an_end(bench):
     assert app.recv(100) == b"all of it" and ended(app) == "end" and not bench.forwarder.pairs
 
 
-def test_dropped_after_the_service_had_said_its_end(bench):
+@pytest.mark.parametrize("read_first", [False, True])
+def test_a_cut_after_the_devices_end_resets_a_program_still_open(bench, read_first):
+    """The device had ended its direction and the program was still sending: the
+    cut takes nothing of the answer it was already sent, read by then or not, and
+    its next write fails."""
     bench.control("192.168.1.0/24")
     app, end = bench.joined()
+    end.sendall(b"all of it")
     end.shutdown(socket.SHUT_WR)
     bench.spin()
-    assert ended(app) == "end" and bench.forwarder.pairs
+    if read_first:
+        assert app.recv(100) == b"all of it" and ended(app) == "end"
+    (pair,) = bench.forwarder.pairs
+    assert pair.down.shut and not pair.up.shut
     end.close()
     bench.spin()
     bench.clock.now += reachfwd.RETRY_S
     bench.spin()
     assert not bench.forwarder.pairs
+    if not read_first:
+        assert app.recv(100) == b"all of it" and ended(app) == "end"
+    with pytest.raises((ConnectionResetError, BrokenPipeError)):
+        app.send(b"more")
+
+
+def test_a_cut_abandons_what_the_program_was_not_yet_sent(bench):
+    """...but what still waits in the forwarder's socket goes with the cut, and
+    the device's end with it: the program reads a reset, never an end."""
+    bench.control("192.168.1.0/24")
+    app = socket.socket()
+    bench.open.append(app)
+    app.settimeout(5)
+    app.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    app.connect(bench.address)
+    bench.spin()
+    end = bench.accept()
+    end.recv(4096)
+    end.sendall(b'{"ok":true}\n')
+    bench.spin()
+    (pair,) = bench.forwarder.pairs
+    pair.app.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+    size = 100_000
+    end.settimeout(0)
+    sent = 0
+    while sent < size:
+        try:
+            sent += end.send(bytes(size - sent))
+        except BlockingIOError:
+            bench.spin(1)
+    end.shutdown(socket.SHUT_WR)
+    bench.until(lambda: pair.down.shut)
+    assert not pair.down.held  # all of it is the kernel's to deliver
+    end.close()
+    bench.clock.now += reachfwd.RETRY_S
+    bench.spin()
+    assert not bench.forwarder.pairs
+    got = 0
+    with pytest.raises(ConnectionResetError):
+        while data := app.recv(65536):
+            got += len(data)
+    assert 0 < got < size
 
 
 def test_the_forwarder_going_resets_what_is_open(bench):

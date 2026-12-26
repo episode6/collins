@@ -1024,7 +1024,8 @@ serving client, below).
    that has already ended its own direction and is only reading, a server
    SHOULD do the same and MAY end the connection instead: such a program
    cannot tell a cut from the end unless what it reads says how long it is.
-   (Informative: Collins ends the connection in that last case.)
+   (Informative: when a stream is cut, Collins ends the connection in that
+   last case.)
 
 9. **When the server ends streams itself.** A client's streams on a pty
    end when a new offer from it leaves their kind out, or for a

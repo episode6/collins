@@ -466,9 +466,12 @@ class Forwarder:
                     self._drop(pair, reset=True)
                     return
         if pair.down.shut and (pair.up.shut or _hung_up(pair.service)):
-            # Both directions are done, or the service has closed its end
-            # whole: it takes no more of what the program sends.
-            self._drop(pair)
+            # Both directions are done, or the service has closed its end whole
+            # while the program could still send: cut off, after the device's
+            # end. (An `eof` close needs the program's end, which the service
+            # gets only once `up.shut` is set.) What the program was already
+            # sent it still reads; its next write fails.
+            self._drop(pair, reset=not pair.up.shut)
             return
         app = service = 0
         if pair.answer is None:
