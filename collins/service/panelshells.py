@@ -141,22 +141,22 @@ class PanelShells:
 
     def ordinal_for(
         self,
-        asked: int,
+        asked: int | None,
         key: str | None,
         owner: int | None,
         besides: ptyserver.Pty | None = None,
     ) -> int:
         """The ordinal of a shell filed under *key* that is a panel of the
-        agent pty *owner*: *asked*, unless it is 0 (which also says that none
-        was asked for) or a live shell's of that session, which gets the next
-        one above them all. With neither key nor owner there is no session to
-        be told apart in, and *asked* stands. One being closed is no live
-        shell: a tab put away and opened again right after asks for the
-        ordinals of the shells it has just closed, and gets them."""
+        agent pty *owner*: *asked*, 0 included, unless a live shell of that
+        session has it. That one, and one for which none was *asked* (None),
+        gets the next above them all. With neither key nor owner there is no
+        session to be told apart in, and *asked* stands. One being closed is
+        no live shell: a tab put away and opened again right after asks for
+        the ordinals of the shells it has just closed, and gets them."""
         if not key and owner is None:
-            return asked
+            return asked or 0
         taken = {pty.ordinal for pty in self.listed(key or None, owner) if pty is not besides}
-        if asked and asked not in taken:
+        if asked is not None and asked not in taken:
             return asked
         following = max(taken, default=-1) + 1
         if following <= ORDINAL_MAX:
@@ -176,7 +176,7 @@ class PanelShells:
         if key and key != pty.history and any(
             other.ordinal == ordinal for other in self.listed(key, pty.owner) if other is not pty
         ):
-            ordinal = self.ordinal_for(0, key, pty.owner, besides=pty)
+            ordinal = self.ordinal_for(None, key, pty.owner, besides=pty)
         self.core.ptys.file_shell(pty, key or None, ordinal)
 
     def rekey(self, record: hosting.SessionRecord, session_id: str) -> None:

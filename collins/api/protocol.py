@@ -1416,9 +1416,9 @@ _TABLE: tuple[MessageType, ...] = (
                 "rows": _ROWS,
                 # A shell's panel history: the key its file is under (the
                 # session's id) and its ordinal, which tells the shells of
-                # one session apart. The server settles the ordinal: 0, or
-                # one that a live shell of the session has, gets the next
-                # free one (the reply's `ordinal`).
+                # one session apart. The server settles the ordinal: none
+                # asked for, or one that a live shell of the session has,
+                # gets the next free one (the reply's `ordinal`).
                 "history": _ID,
                 "ordinal": _i(0, 65535),
             },

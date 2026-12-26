@@ -1082,7 +1082,7 @@ class ServiceCore:
                 plan=plan,
                 progress=False,
                 history=history,
-                ordinal=self.shells.ordinal_for(int(message.get("ordinal") or 0), history, owner),
+                ordinal=self.shells.ordinal_for(message.get("ordinal"), history, owner),
                 owner=owner,
             )
         except ptyserver.SpawnError as exc:
@@ -4555,7 +4555,7 @@ class ServiceCore:
                 plan=plan,
                 progress=False,
                 history=session.session_id,
-                ordinal=self.shells.ordinal_for(0, session.session_id, owner),
+                ordinal=self.shells.ordinal_for(None, session.session_id, owner),
                 owner=owner,
             )
         except _HeldError:

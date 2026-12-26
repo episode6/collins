@@ -277,10 +277,12 @@ the glue, as the tab's.
   still checks `plan_lookup()` first, so "no plan" is the same message and
   the same retry on the next show.
 - **The ordinal is the service's to settle** (`PanelShells.ordinal_for`): the
-  `ordinal` a `spawn` asks for stands unless it is 0 or a live shell of the
-  session has it, and then the shell gets the next one above them all (one
-  being closed counts for nothing: a tab put away and reopened right after asks
-  for the ordinals of the shells it has just closed). The reply's `ordinal`
+  `ordinal` a `spawn` asks for stands, 0 included (a restore spawns its pages
+  in layout order, so the shell of ordinal 0 may come after the one of 2),
+  unless a live shell of the session has it. That one, and a spawn with no
+  `ordinal` field, gets the next one above them all (one being closed counts
+  for nothing: a tab put away and reopened right after asks for the ordinals of
+  the shells it has just closed). The reply's `ordinal`
   says which; one filed under another key later (`panel.key`, the session's id
   bound) moves the same way where its own is taken. With neither a `history` nor
   a `handle` that names a session there is nothing to clash with.

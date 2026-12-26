@@ -756,8 +756,9 @@ def check_shell_list(run: Run, client: apiclient.Client, notes: list[str]) -> No
     key = f"kit-shells-{os.getpid()}"  # a session of nobody's: it does not run, and has shells all the same
     opened: list[int] = []
 
-    def shell(**fields) -> int:
-        reply = open_shell(run, client, **fields)
+    def shell(asked: int | None) -> int:
+        fields = {} if asked is None else {"ordinal": asked}
+        reply = open_shell(run, client, history=key, **fields)
         opened.append(reply["pty"])
         if not isinstance(reply.get("ordinal"), int):
             raise CheckFailed(f"the reply of a shell's spawn says no `ordinal`: {reply.describe()}")
@@ -768,17 +769,18 @@ def check_shell_list(run: Run, client: apiclient.Client, notes: list[str]) -> No
             if shells_listed(client, **by):
                 raise CheckFailed(f"panel.list {by}, which the server cannot know, has shells")
         for asked, expected, why in (
-            (0, 0, "the session's first"),
-            (4, 4, "a free one"),
-            (2, 2, "a free one below another"),
+            (4, 4, "the session's first, a free one"),
+            (0, 0, "a free 0 below a live shell"),
+            (2, 2, "a free one between others"),
             (4, 5, "one that a live shell has"),
-            (0, 6, "0, with shells there"),
+            (0, 6, "a 0 that a live shell has"),
+            (None, 7, "none"),
         ):
-            said = shell(history=key, ordinal=asked)
+            said = shell(asked)
             if said != expected:
                 raise CheckFailed(f"a shell that asked for ordinal {asked} ({why}) got {said}")
         entries = shells_listed(client, session=key)
-        if [entry["ordinal"] for entry in entries] != [0, 2, 4, 5, 6]:
+        if [entry["ordinal"] for entry in entries] != [0, 2, 4, 5, 6, 7]:
             raise CheckFailed(f"panel.list is not lowest ordinal first: {entries!r}")
         by_pty = {entry["pty"]: entry for entry in entries}
         if set(by_pty) != set(opened):
@@ -788,9 +790,12 @@ def check_shell_list(run: Run, client: apiclient.Client, notes: list[str]) -> No
         if got != {"cols": COLS, "rows": ROWS, "sandboxed": False, "running_command": False}:
             raise CheckFailed(f"the entry of a plain shell at its prompt: {entry!r}")
         client.send_input(opened[0], b"sleep 60\r")
-        if not client.wait_until(
-            lambda: [e["running_command"] for e in shells_listed(client, session=key)][0] is True, 5.0
-        ):
+
+        def running() -> bool:
+            entries = {entry["pty"]: entry for entry in shells_listed(client, session=key)}
+            return entries[opened[0]]["running_command"] is True
+
+        if not client.wait_until(running, 5.0):
             raise CheckFailed("running_command is not true while a command runs in the shell")
         reply = client.call("panel.list", pty=opened[0])
         if reply.ok or reply.error != "refused":

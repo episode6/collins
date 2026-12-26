@@ -994,13 +994,32 @@ def test_the_service_settles_a_shells_ordinal(life):
     assert opened(history=sid, ordinal=4) == 4
     assert opened(history=sid, ordinal=2) == 2  # free: as asked
     assert opened(history=sid, ordinal=4) == 5  # a live shell's
-    assert opened(history=sid) == 6  # 0 asks for the next one
+    assert opened(history=sid) == 6  # none asked for: the next one
     assert opened(handle=life.handle(agent)) == 7  # the same session's, by its agent
     assert opened(history=sid, ordinal=panelshells.ORDINAL_MAX) == panelshells.ORDINAL_MAX
     # Past what a `panel.history` could name: the lowest that is free.
     assert opened(history=sid) == 1
     assert opened(history=life.ids["alpha2"]) == 0  # another session's own
     assert opened(ordinal=4) == 4 and opened(ordinal=4) == 4  # of no session: as asked
+    assert opened() == 0
+
+
+def test_an_ordinal_0_that_is_asked_for_is_like_any_other(life):
+    """A window reopening a tab spawns its shells in the order its layout has
+    them, each asking for the ordinal its history file has: 0 may come last."""
+    sid = life.ids["alpha1"]
+    second = life.shell(history=sid, ordinal=2, mark=False)
+    first = life.shell(history=sid, ordinal=0)
+    assert [reply["ordinal"] for reply in life.shells] == [2, 0]
+    rows = life.state.get_ptys(life.core.app_id)
+    assert (rows[second]["ordinal"], rows[first].get("ordinal", 0)) == (2, 0)
+    assert life.core.ptys.get(first).ordinal == 0
+    life.shell(history=sid, ordinal=0, mark=False)  # a live shell's
+    assert life.shells[-1]["ordinal"] == 3
+    # Its own file and no other's is written as it goes.
+    life.client.request({"t": "close", "pty": first, "mode": "kill"})
+    assert life.gone(first)
+    assert "mark-42" in saved(sid, 0) and saved(sid, 2) == "" and saved(sid, 3) == ""
 
 
 def test_a_shell_being_closed_leaves_its_ordinal_to_the_next(life):

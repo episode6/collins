@@ -1350,11 +1350,12 @@ the redraw brings back each one's screen and scrollback.
 **Ordinals.** An ordinal tells the shells of one session apart. It names a
 shell's scrollback file, and it is how a client finds the shell that one of its
 own pages showed before. The server settles it: a `spawn` that names a `history`
-or a `handle` gets the `ordinal` it asked for, unless it asked for 0 or for one
-that a live shell of the session has. Then it gets the lowest number above all
-of that session's shells, 0 when there are none. The reply's `ordinal` says
-which it is. A shell that is filed under another id later, where its ordinal is
-taken, gets a new one in the same way, and `panel.list` says so.
+or a `handle` gets the `ordinal` it asked for, 0 included, unless a live shell
+of the session has that one. A `spawn` that names no `ordinal`, or one that is
+taken, gets the lowest number above all of that session's shells, 0 when there
+are none. The reply's `ordinal` says which it is. A shell that is filed under
+another id later, where its ordinal is taken, gets a new one in the same way,
+and `panel.list` says so.
 
 **A shell that no session can find** is the one exception to the rule on what
 ends one. Filed under no key, and belonging to no session that runs, it would
