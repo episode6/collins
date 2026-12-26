@@ -136,15 +136,17 @@ def test_session_instructions_carry_one_part_per_offered_tool():
     assert both.index("mcp__collins__start_session") < both.index("mcp__collins__attach_pr")
 
 
-def test_session_instructions_say_how_a_command_runs_on_the_users_machine():
-    """PR-R5b's text (client-reach D18): commands alone, and nothing about
-    reaching addresses directly, which no user can switch on yet."""
+def test_session_instructions_say_what_the_user_can_lend():
+    """Both halves of client reach, each by the box that turns it on, and what
+    the network does not carry (client-reach D18)."""
     text = mcptools.session_instructions(lambda name: name == "client_access")
     assert text.startswith(mcptools.INSTRUCTIONS_PREAMBLE)
     assert "`collins-client COMMAND [ARG...]`" in text and "with no shell" in text
-    assert "ticked Commands on this session's Client access chip" in text
+    assert "Client access chip" in text and "With Commands ticked" in text
+    assert "With Network ticked" in text and "reachable directly from this session" in text
+    assert "TCP" in text and "IPv4 address" in text and "names are still looked up from here" in text
+    assert "Both are off unless the user turned them on" in text
     assert "mcp__collins__client_access" in text and mcptools.tool_schema("client_access")
-    assert "directly" not in text and "network on" not in text.lower()
     others = mcptools.session_instructions(lambda name: name != "client_access")
     assert "collins-client" not in others and "client_access" not in others
 

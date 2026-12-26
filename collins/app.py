@@ -75,6 +75,7 @@ from .prefs import apply_color_scheme
 from .prowed import OwedPrPages
 from .prstore import record_urls
 from .reachclient import ReachClient
+from .reachnet import NetMemory
 from .remotenotify import RemoteNotifications
 from .remoteprs import RemotePrStore
 from .remotestate import RemoteState
@@ -1946,7 +1947,9 @@ class App(Adw.Application):
             window.announce_finished_unshown(session_id)
 
     def _on_running_changed(self, _store, _session_id: str) -> None:
-        # A lent pty may have just got the session id that says it was put away.
+        # A lent pty may have just got the session id that says it was put away,
+        # or the one the network was left on for.
+        self.reach_memory.follow()
         self.withdraw_put_away()
         self.refresh_status_icon()
 
@@ -1965,6 +1968,7 @@ class App(Adw.Application):
             if any(window.has_placeholder(key) for window in windows):
                 continue
             self.notification_center.set_green(key, False)
+        self.reach_memory.follow()
         self.withdraw_put_away()
         self.refresh_status_icon()
 
@@ -2032,6 +2036,8 @@ class App(Adw.Application):
         longer in the list is exactly the dead end the flag was."""
         if not session_id:
             return
+        # Nor is it lent the network when an Undo brings it back.
+        self.reach_memory.forget_session(session_id)
         self.notification_center.mark_session_read(session_id)
         for window in self.get_windows():
             if isinstance(window, MainWindow):
@@ -2394,6 +2400,7 @@ class App(Adw.Application):
         self.current_connection = connections.LOCAL
         self._switched = False  # a switch_connection awaiting its connect
         self.reach_client: ReachClient | None = None  # built with the mirrors (_start_service_client)
+        self.reach_memory: NetMemory | None = None  # with it
         # The lent ptys that left the pty table and live: when each did (monotonic).
         self._lent_left: dict[int, float] = {}
         # A forward a crashed client of this device left behind (its pid
@@ -2671,6 +2678,8 @@ class App(Adw.Application):
         # nothing it was offered is offered to the next.
         if self.reach_client is not None:
             self.reach_client.link_lost()
+        if self.reach_memory is not None:
+            self.reach_memory.close()
         for window in self.get_windows():
             if isinstance(window, MainWindow):
                 window.detach_all_tabs()
@@ -2743,6 +2752,15 @@ class App(Adw.Application):
         # The PR hub too is mirrored (remoteprs): the service keeps it, gh runs
         # there, and the same subscribe fills the copy.
         self.store = RemoteStore(link, self.state, pr_store=RemotePrStore(link))
+        # Which sessions it lends its network to again after a reconnect.
+        self.reach_memory = NetMemory(
+            self.reach_client, self.state, self.store, via=lambda: self.current_connection.via
+        )
+        # A session trashed or deleted by another client: what is left of it here.
+        self.state.connect_changed(
+            lambda key, entry, _reverted: self.reach_memory.record_changed(key, entry)
+        )
+        self.store.connect("removed", lambda _store, session: self.reach_memory.forget_removed(session))
         # What is lent outlives the tab, so it is followed here and not by a
         # tab: each change (on whatever thread) lands on the rows, the status
         # icon and the chips; a session a lent one started is lent the same;
@@ -2788,9 +2806,12 @@ class App(Adw.Application):
         # The history is in: a row that arrives from here on is news.
         self.notification_center.resynced()
         self._refresh_service_status()
+        self.reach_memory.open()
 
     def _sync_lent(self) -> bool:
-        """What this device lends some session moved (client reach)."""
+        """What this device lends some session moved, or the networks it would
+        lend (client reach)."""
+        self.reach_memory.follow()
         self.store.set_lent(self.reach_client.lent())
         for window in self.get_windows():
             if isinstance(window, MainWindow):
@@ -2839,9 +2860,11 @@ class App(Adw.Application):
         return {pty: table.get(pty, {}).get("session") for pty in lent}
 
     def take_back_access(self, ptys: list[int]) -> None:
-        """Lend *ptys* nothing any more; a command one of them runs here ends."""
+        """Lend *ptys* nothing any more; a command one of them runs here ends,
+        and none is lent the network again after a reconnect."""
         table = self.store.agent_ptys() if ptys else {}
         for pty in ptys:
+            self.reach_memory.forget_pty(pty)
             self.reach_client.set_session(pty, table.get(pty, {}).get("session"), net=False, exec_=False)
 
     def _on_lent_pty_exited(self, event: dict) -> None:
@@ -2854,6 +2877,7 @@ class App(Adw.Application):
         (`withdraw_put_away`)."""
         pty = event["pty"]
         if event.get("status") is not None:
+            self.reach_memory.over(pty)
             self.reach_client.forget(pty)
         elif self.reach_client.has(pty):
             left = time.monotonic()
@@ -2980,6 +3004,8 @@ class App(Adw.Application):
             # The link's own `on_down` ended the commands already; this
             # empties what a tab said between that and this landing.
             self.reach_client.link_lost()
+        if self.reach_memory is not None:
+            self.reach_memory.close()
         for window in self.get_windows():
             if isinstance(window, MainWindow):
                 window.reach_link_lost()
@@ -3038,6 +3064,9 @@ class App(Adw.Application):
         # notification comes down for a row the service still holds unread.
         self.notification_center.resynced()
         self._refresh_service_status()
+        # Before the tabs are back, which ask it what was left on; a session
+        # with no tab is lent the network again by this alone.
+        self.reach_memory.open()
         if getattr(self, "_switched", False):
             # Another machine's service (§3.24): the usage panel's numbers
             # were the old login's; it asks the new service for its own.

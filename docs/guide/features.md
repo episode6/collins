@@ -1886,20 +1886,21 @@ along.
 ## Client access
 
 When the window shows a service on [another machine](./remote), a session
-runs there and knows nothing of the computer in front of you: its network,
-the phone on its USB port, its tools. The **Client access** chip in the
-session's footer, a small laptop, lends it one thing: **Commands**. Tick the
-box in its popover and the session can run commands on your computer; the
-chip then reads *Client access* in the warning colour.
+runs there and knows nothing of the computer in front of you: the devices on its
+network, the phone on its USB port, its tools. The **Client access** chip in the
+session's footer, a small laptop, lends it one or both of two things:
 
-On the new-chat screen the box can be ticked before there is a session: the one
-*Send* starts has the access from its first prompt on. A draft you come back to
-starts with it off.
+- **Network**: the session's connections to the networks your computer is on
+  go through your computer. Any program in the session reaches a device there
+  by its address, with nothing to configure. The chip then reads *Client
+  network* in the accent colour.
+- **Commands**: the session can run commands on your computer. The chip then
+  reads *Client access* in the warning colour.
 
-Ticking it grants the session your user account on this device: any command,
-with no question before each one, for as long as the box is ticked. The
-popover lists the last ten commands run here, each with its exit status, and
-says which device serves the session when that is another one of yours.
+Both are off until you tick them, and take effect at once. On the new-chat
+screen they can be ticked before there is a session: the one *Send* starts has
+the access from its first prompt on. A draft you come back to starts with both
+off.
 
 **It belongs to the session, not to its tab.** Switch to another session or
 detach, and the access stays, with whatever it is running. The session's row in
@@ -1919,15 +1920,87 @@ while a tab shows it or the list does. When the agent has exited and another
 window holds on to its shell, the access ends after half a minute, unless a tab
 here shows that shell.
 
-It is never remembered past the connection. It is off after the window has lost
-the service and come back, when you connect to another service, and after a
-quit, which says so in its dialog.
+**Network is remembered** per session, on this device. After the window has lost
+the service and come back, or after a quit, a session that is still running has
+it again by itself; one that ended and was started again has it back when you
+open it here. Unticking it, *Stop Client Access*, archiving the session and
+trashing it forget it. It is remembered for the connection it was ticked on: over
+another [connection](/guide/remote), to the same service too, you tick it once
+more. (A copy of a service that answers at the same address with the same SSH
+host key is the same service, as far as SSH can tell.)
+**Commands is never remembered** past the connection: it
+is off after a reconnect, when you connect to another service, and after a quit,
+which says so in its dialog.
+
+The chip is not shown in a window on the service's own machine, where a
+session has all of this already.
+
+### Network
+
+```bash
+curl http://192.168.1.20/          # a board on your desk
+adb connect 192.168.1.31:5555      # a phone on your Wi-Fi
+ssh pi@192.168.1.40
+```
+
+The box names the networks it lends: the private ones your computer is on by
+Ethernet or Wi-Fi, or your own list under
+[Preferences → Client access](#preferences). An edit to that list applies at once
+to the sessions that have Network, and a computer that changes networks stops
+lending the old one and lends the new one within seconds.
+
+**What it carries is TCP over IPv4.** Name lookups, everything else on UDP,
+`ping` and IPv6 still leave from the service's machine, where the same private
+range may be a different network. So reach a device by its address, not by a name
+only your network knows. A device that announces itself by mDNS is found with
+Commands: run the discovery tool on your computer
+(`collins-client avahi-browse -rt _http._tcp`) and connect from the session to
+the address it prints.
+
+**A session is launched able to use it, or not.** Ticked on the new-chat screen,
+the session is. In one that was launched plainly the box can't be ticked, and
+*Restart to enable* exits the agent and resumes the conversation in the same tab.
+While a session you have just started is on its way, the box says so.
+*Client network for new sessions* in [Preferences](#preferences) launches every
+new session so; it lends nothing by itself. A box that is ticked can always be
+unticked, also where it could not be ticked: in a session that was not launched
+able to use the network, or while your computer is on no network.
+
+The service's machine needs `pasta` (the `passt` package) and `nft` (the
+`nftables` package), Linux 6.5 or later, and a system that lets your user make a
+network namespace. The box says what is missing, as `collins-service --check`
+does. Ubuntu 24.04 with its own `passt` can't do it as shipped: it restricts user
+namespaces, and that package has no AppArmor profile for `pasta`. A `passt` whose
+package has one works, as 26.04's does.
+
+A session launched this way differs from a plain one in a few ways:
+
+- `sudo` and other setuid programs don't work in it, so nothing in it can make a
+  FUSE mount either.
+- A device that doesn't answer shows as a connection that opened and was reset.
+- A program left running after the session ends has no network at all.
+- The session's network is open to the other processes of your user on the
+  service's machine.
+
+**Lending a network also lends what your computer serves on it.** Your computer
+has an address there too, so a session can reach what listens on that address: a
+dev server on all interfaces, `sshd`, a database, a container's published port.
+A firewall on your computer that filters only what comes in from the network does
+not stop it. What listens on `localhost` alone stays out of reach.
+
+### Commands
+
+Ticking it grants the session your user account on this device: any command,
+with no question before each one, for as long as the box is ticked. The
+popover lists the last ten commands run here, each with its exit status, and
+says when another one of your devices serves the session.
 
 The session uses it through `collins-client`, a program on the `PATH` of
 every session and its terminals:
 
 ```bash
 collins-client uname -n    # your computer's name
+collins-client adb devices # the phones it sees
 collins-client sh -c 'cd ~/dev/alpha && make'
 rsync -e 'collins-client --ssh' ./out/ client:Downloads/out/
 ```
@@ -1954,17 +2027,16 @@ long enough to do it. What a command started and left running in the
 background after it finished, or moved out of its own process group, is not
 ended, as with `ssh`.
 
-**Reaching a device on your network** works the same way: run the tool on
-your computer and let the session read its output. `collins-client curl
-http://192.168.1.20/` asks a board on your desk, `collins-client adb devices`
-lists the phones your computer sees, and a discovery tool is run on the client
-the same way, which is what finds a device that announces itself by mDNS.
+**When Network can't be used**, because the service's machine can't do it or for
+what it doesn't carry, a command reaches a device all the same: run the tool on
+your computer and let the session read its output, as in `collins-client curl
+http://192.168.1.20/`. The *Networks* list is no bound on that: a session with
+Commands reaches whatever your computer can.
 
-The chip is not shown in a window on the service's own machine, where a
-session has all of this already. Commands need Linux 6.5 or later on the
-service's machine (every release Collins is packaged for has it); on an older
-kernel the chip is not shown. Whoever runs the service can switch commands off
-for every client with *Commands on clients* in [Preferences](#preferences).
+Commands need Linux 6.5 or later on the service's machine (every release Collins
+is packaged for has it); on an older kernel the popover has no Commands box.
+Whoever runs the service can switch commands off for every client with *Commands
+on clients* in [Preferences](#preferences).
 
 ## Web interface
 
@@ -2271,7 +2343,7 @@ CLI's own progress announcements) with a **Poll for background sessions**
 fallback (off), the service's two switches for
 [client reach](/api/sessions#client-reach) on the *Service* page —
 **Client network for new sessions** (off: whether a new session is launched
-able to route to the network of a client that offers one; on a service
+able to use the network of a client that [lends it](#client-access); on a service
 that cannot make such a launch the switch is unavailable, with the reason
 under it) and **Commands on clients** (on: whether a client may offer its
 machine to a session for commands; off, the service asks no client to run
@@ -2293,8 +2365,8 @@ group, in a window connected to a service on another machine — its
 commas; empty, the row follows the device: the private networks it is on by
 Ethernet or Wi-Fi, never a VPN's or a container's. **Detect** fills the row in
 with those of the moment, and they are kept when you apply it, as a typed list
-is: a kept list is fixed, wherever the device goes.
-Nothing uses them yet: no session can be lent a network — and the **Footer
+is: a kept list is fixed, wherever the device goes. It bounds
+[Network](#client-access) and not Commands — and the **Footer
 apps** list — reachable from
 the sidebar menu or `Ctrl+,`.
 

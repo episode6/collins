@@ -82,10 +82,144 @@ UNSERVED = {"exec": False, "device": ""}
         ({"exec": True, "device": "desk"}, False, SETTLE_S / 2, (NOBODY, "")),
         # A word that is no yes is a no.
         ({"exec": 1, "device": "laptop"}, False, None, (NOBODY, "")),
+        # One name for both kinds, and it is who serves the network.
+        ({"exec": True, "net": True, "device": "laptop"}, False, 60.0, (OTHER, "")),
+        ({"exec": True, "net": True, "device": "laptop"}, True, 60.0, (NOBODY, "")),
+        ({"exec": True, "net": True, "device": "desk"}, False, SETTLE_S / 2, (NOBODY, "")),
     ],
 )
 def test_who_serves(event, lends, since, said) -> None:
     assert serving(event, lends, "desk", since) == said
+
+
+@pytest.mark.parametrize(
+    ("event", "lends", "since", "said"),
+    [
+        (None, True, 60.0, (NOBODY, "")),
+        ({"net": True, "device": "desk"}, True, 60.0, (NOBODY, "")),
+        ({"net": True, "exec": True, "device": "laptop"}, True, 60.0, (OTHER, "laptop")),
+        ({"net": True, "device": "laptop"}, False, None, (OTHER, "laptop")),
+        # The commands' server says nothing of the network.
+        ({"net": False, "exec": True, "device": "laptop"}, True, 60.0, (WAITING, "")),
+        ({"net": False, "exec": True, "device": "laptop"}, False, 60.0, (NOBODY, "")),
+        ({"net": False}, True, SETTLE_S / 2, (NOBODY, "")),
+    ],
+)
+def test_who_serves_the_network(event, lends, since, said) -> None:
+    assert serving(event, lends, "desk", since, "net") == said
+
+
+YES, NO = {"ready": True}, {"ready": False, "reason": "off"}
+FOUND = ["192.168.1.0/24", "10.0.0.0/8"]
+ROUTED = "Route this session's connections to 192.168.1.0/24, 10.0.0.0/8 through this device"
+NONE_FOUND = "No networks found. Set them in Preferences."
+CANNOT = "no {pasta}"
+CANNOT_SAID = "The service's machine cannot do this: no {pasta}"
+
+
+@pytest.mark.parametrize(
+    ("word", "networks", "event", "box"),
+    [
+        (reachstatus.AVAILABLE, FOUND, YES, (True, ROUTED, False)),
+        # Nothing to lend, or nobody has looked yet.
+        (reachstatus.AVAILABLE, [], YES, (False, NONE_FOUND, False)),
+        (reachstatus.AVAILABLE, None, YES, (False, "", False)),
+        # The session was not launched able to route, for whatever reason: a
+        # restart does it.
+        (reachstatus.AVAILABLE, FOUND, NO, (False, ROUTED, True)),
+        (reachstatus.AVAILABLE, FOUND, {"ready": False, "reason": "unavailable"}, (False, ROUTED, True)),
+        (reachstatus.AVAILABLE, [], NO, (False, NONE_FOUND, True)),
+        # The service has not said yet.
+        (reachstatus.AVAILABLE, FOUND, None, (False, ROUTED, False)),
+        (reachstatus.AVAILABLE, FOUND, {}, (False, ROUTED, False)),
+        (None, FOUND, None, (False, "", False)),
+        (None, FOUND, NO, (False, "", False)),
+        # Its machine cannot: no restart would help.
+        (CANNOT, FOUND, NO, (False, CANNOT_SAID, False)),
+        (CANNOT, FOUND, None, (False, CANNOT_SAID, False)),
+        # Which is about a session to come, and none that routes already.
+        (CANNOT, FOUND, YES, (True, ROUTED, False)),
+        (CANNOT, [], YES, (False, NONE_FOUND, False)),
+        (None, FOUND, YES, (True, ROUTED, False)),
+    ],
+)
+def test_the_network_box(word, networks, event, box) -> None:
+    assert reachstatus.network_box(word, networks, event) == box
+
+
+STARTING = "This session is still starting"
+
+
+@pytest.mark.parametrize("on", [False, True])
+@pytest.mark.parametrize(
+    ("word", "event", "starting"),
+    [
+        (reachstatus.AVAILABLE, None, True),
+        (reachstatus.AVAILABLE, {}, True),
+        (reachstatus.AVAILABLE, NO, True),
+        (reachstatus.AVAILABLE, {"ready": False}, True),
+        # Each of these is the service's word on it, and stands at once.
+        (reachstatus.AVAILABLE, YES, False),
+        (reachstatus.AVAILABLE, {"ready": True, "reason": ""}, False),
+        (reachstatus.AVAILABLE, {"ready": False, "reason": "failed"}, False),
+        (reachstatus.AVAILABLE, {"ready": False, "reason": "unavailable"}, False),
+        (CANNOT, None, False),
+        (CANNOT, NO, False),
+        (None, None, False),
+    ],
+)
+def test_the_network_box_of_a_session_that_is_coming_up(word, event, starting, on) -> None:
+    look = reachstatus.network_box(word, FOUND, event, on=on, coming=True)
+    if starting:
+        assert look == (on, STARTING, False)
+    else:
+        assert look == reachstatus.network_box(word, FOUND, event, on=on)
+    # The screen before there is one says what a tick would do.
+    upcoming = reachstatus.network_box(word, FOUND, event, upcoming=True, on=on)
+    assert reachstatus.network_box(word, FOUND, event, upcoming=True, on=on, coming=True) == upcoming
+
+
+@pytest.mark.parametrize("event", [YES, NO, None, {}])
+@pytest.mark.parametrize("networks", [None, [], FOUND])
+@pytest.mark.parametrize("word", [None, CANNOT, reachstatus.AVAILABLE])
+def test_a_ticked_box_can_always_be_unticked(word, networks, event) -> None:
+    """What stands under it is the case's own, but for a session a restart
+    would help, where what was ticked is not in effect."""
+    ticked = reachstatus.network_box(word, networks, event, on=True)
+    unticked = reachstatus.network_box(word, networks, event)
+    assert ticked.sensitive
+    assert ticked.restart is unticked.restart is (event == NO and word == reachstatus.AVAILABLE)
+    if ticked.restart:
+        assert ticked.caption == "Not in effect until this session is restarted"
+    else:
+        assert ticked.caption == unticked.caption
+
+
+@pytest.mark.parametrize(
+    ("word", "networks", "movable"),
+    [(reachstatus.AVAILABLE, FOUND, True), (reachstatus.AVAILABLE, [], False), (CANNOT, FOUND, False)],
+)
+@pytest.mark.parametrize("on", [False, True])
+def test_the_network_box_of_a_session_to_come(word, networks, movable, on) -> None:
+    """A tick there grants nothing yet, so there is none to take back."""
+    for event in (None, YES):  # the machine's word stands whatever else was heard
+        look = reachstatus.network_box(word, networks, event, upcoming=True, on=on)
+        assert (look.sensitive, look.restart) == (movable, False)
+
+
+@pytest.mark.parametrize(
+    ("event", "said"),
+    [
+        (None, ""),
+        ({}, ""),
+        ({"streams": 2, "commands": 2}, ""),
+        ({"streams": 3, "commands": 2}, "1 connection open"),
+        ({"streams": 7}, "7 connections open"),
+        ({"streams": "many", "commands": 1}, ""),
+    ],
+)
+def test_the_connections_open(event, said) -> None:
+    assert reachstatus.connections_open(event) == said
 
 
 def test_a_devices_name_is_shown_as_one_line_of_text() -> None:
@@ -158,8 +292,32 @@ def test_only_the_boxs_own_handler_turns_commands_on() -> None:
         calls += _set_session_calls(ast.parse(path.read_text(encoding="utf-8")), path.stem)
     assert sorted(calls) == [
         ("app", "take_back_access", "False"),
+        # The two that are about the network, and say nothing of commands.
+        ("reachchip", "_on_net_toggled", "client.set_session(pty, self._session(), net=box.get_active())"),
         ("reachchip", "_on_toggled", "box.get_active()"),
+        ("reachnet", "follow", "self._client.set_session(pty, session, net=True)"),
         ("terminal", "_reach_start", "exec_"),
+    ]
+
+
+def test_only_the_boxs_own_handler_and_what_it_left_on_turn_the_network_on() -> None:
+    """As above for the network, which is remembered: what `NetMemory` holds is
+    the one other word there is, and only the box's handler and a grant that
+    stands put anything in it (tests/test_reachnet.py)."""
+    nets = []
+    for path in sorted(Path(reachstatus.__file__).parent.rglob("*.py")):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(function, ast.FunctionDef):
+                for call in ast.walk(function):
+                    if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "set_session":
+                        given = {word.arg: ast.unparse(word.value) for word in call.keywords}
+                        nets.append((path.stem, function.name, given.get("net", "")))
+    assert sorted(nets) == [
+        ("app", "take_back_access", "False"),
+        ("reachchip", "_on_net_toggled", "box.get_active()"),
+        ("reachchip", "_on_toggled", ""),
+        ("reachnet", "follow", "True"),
+        ("terminal", "_reach_start", "net or memory.stored(session)"),
     ]
 
 
@@ -169,6 +327,12 @@ def test_what_a_rows_mark_says() -> None:
     assert reachstatus.lent_sentences({**off, "exec": True}) == "This session can run commands on this device"
     net = {**off, "net": True, "routes": ["192.168.1.0/24", "10.0.0.0/8"]}
     reach = "This session can reach 192.168.1.0/24, 10.0.0.0/8 through this device"
+    # Its first offer is still to go out, or this device is on no network now.
+    unnamed = "This session can reach this device's networks"
+    assert reachstatus.lent_sentences({**net, "routes": []}) == unnamed
+    plain = "Network is on for this session, which was not launched able to use it"
+    assert reachstatus.lent_sentences(net, usable=False) == plain
+    assert reachstatus.lent_sentences({**off, "exec": True}, usable=False).endswith("commands on this device")
     assert reachstatus.lent_sentences(net) == reach
     both = reachstatus.lent_sentences({**net, "exec": True})
     assert both.split("\n") == [reach, "This session can run commands on this device"]
@@ -265,7 +429,7 @@ def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
     package = Path(reachstatus.__file__).parent
     terminal = ast.parse((package / "terminal.py").read_text(encoding="utf-8"))
     start = next(n for n in ast.walk(terminal) if isinstance(n, ast.FunctionDef) and n.name == "_reach_start")
-    assert [ast.unparse(default) for default in start.args.defaults] == ["False"]
+    assert [ast.unparse(default) for default in start.args.defaults] == ["False", "False"]
     handed = [
         (function.name, [ast.unparse(arg) for arg in (*call.args, *(k.value for k in call.keywords))])
         for function in ast.walk(terminal)
@@ -275,7 +439,7 @@ def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
     ]
     assert sorted(handed) == [
         ("_service_attach", []),
-        ("_service_spawn", ["ahead"]),
+        ("_service_spawn", ["ahead.net", "ahead.exec"]),
         ("reattach", []),
     ]
     assert [
@@ -290,11 +454,29 @@ def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
                 continue
             for node in ast.walk(function):
                 stored = isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
-                if stored and node.attr == "_ahead":
-                    sets.append((path.stem, function.name))
+                if stored and node.attr in ("_ahead", "_ahead_net"):
+                    sets.append((path.stem, function.name, node.attr))
     assert sorted(sets) == [
-        ("reachchip", "__init__"),
-        ("reachchip", "_on_toggled"),
-        ("reachchip", "forget"),
-        ("reachchip", "take_ahead"),
+        ("reachchip", "__init__", "_ahead"),
+        ("reachchip", "__init__", "_ahead_net"),
+        ("reachchip", "_on_net_toggled", "_ahead_net"),
+        ("reachchip", "_on_toggled", "_ahead"),
+        ("reachchip", "forget", "_ahead"),
+        ("reachchip", "forget", "_ahead_net"),
+        ("reachchip", "take_ahead", "_ahead"),
+        ("reachchip", "take_ahead", "_ahead_net"),
     ]
+
+
+def test_only_a_launch_this_window_asked_for_is_waited_for() -> None:
+    """An attach to a session that runs says nothing of how it came up."""
+    package = Path(reachstatus.__file__).parent
+    callers = []
+    for path in sorted(package.rglob("*.py")):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            for call in ast.walk(function):
+                if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "expect_ready":
+                    callers.append((path.stem, function.name))
+    assert callers == [("reachchip", "_on_restart"), ("terminal", "_service_spawn")]

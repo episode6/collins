@@ -1242,8 +1242,11 @@ class AppState:
     @property
     def reach_net(self) -> dict[str, dict]:
         """Which sessions this device goes on lending its network to (client
-        reach), this device's: session id → {"net": True}. Commands are never
-        in it (they are remembered nowhere). Not `reach_sessions`, which is the
+        reach), this device's: session id → {"net": True, "pty": the agent pty
+        it was last on for, "via": the connection it was filed over, as
+        [target, remote app id, discovery command], each "" for this
+        computer's own service}. Commands are never in it (they are remembered
+        nowhere). Not `reach_sessions`, which is the
         service's, of whether a session launches able to use a network."""
         return self.ui.service(self.service_id)["reach_net"]
 
@@ -2082,8 +2085,6 @@ class AppState:
             self.panel_layouts[new_id] = copy.deepcopy(self.panel_layouts[old_id])
         if old_id in self.editor_states and new_id not in self.editor_states:
             self.editor_states[new_id] = dict(self.editor_states[old_id])
-        if old_id in self.reach_net and new_id not in self.reach_net:
-            self.reach_net[new_id] = dict(self.reach_net[old_id])
         if old_id in self.session_prs and new_id not in self.session_prs:
             # The same conversation under a new id: the PRs it opened are the
             # fork's too, and the fork's transcript doesn't repeat them.
@@ -2376,13 +2377,26 @@ class AppState:
 
     # -- the sessions this device lends its network to ---------------------
 
-    def set_reach_net(self, session_id: str, net: bool) -> None:
-        """Remember that this device lends *session_id* its network, or forget
-        it: off is no entry, never a stored false."""
-        if not session_id or net is (self.reach_net.get(session_id, {}).get("net") is True):
+    def set_reach_net(
+        self, session_id: str, net: bool, pty: int | None = None, via: list[str] | None = None
+    ) -> None:
+        """Remember that this device lends *session_id* its network, on agent
+        pty *pty* over the connection *via*, or forget it: off is no entry,
+        never a stored false. What else an entry says is kept."""
+        if not session_id:
             return
+        held = self.reach_net.get(session_id)
         if net:
-            self.reach_net[session_id] = {"net": True}
+            entry = {**(held or {}), "net": True}
+            for name, value in (("pty", pty), ("via", via)):
+                entry.pop(name, None)
+                if value is not None:
+                    entry[name] = value
+            if entry == held:
+                return
+            self.reach_net[session_id] = entry
+        elif held is None:
+            return
         else:
             del self.reach_net[session_id]
         self._save_ui()

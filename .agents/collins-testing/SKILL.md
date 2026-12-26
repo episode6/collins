@@ -701,6 +701,17 @@ A stub `claude` that the tab spawns and types into must:
    `sleep infinity` descendant keeps the process poll marking the session
    busy for as long as the tab is open.
 
+6. Draw what it is sent, and an empty box after the `\r`, when the check waits
+   for a first prompt to be in (`tab.prompt_owed()`). The service says so with
+   the facts it sends once the screen has settled, so a stub that swallows the
+   keys leaves the prompt owed for good (`check_reach_chip.py`: three waits of
+   15 s, each run out).
+
+**A wait that runs out must not be silent.** One whose condition never comes
+true costs its whole budget in every run and hides that what it guards is not
+held; the check still passes until it meets CI's 120 s. The `wait` of
+`check_reach_chip.py` fails the check by its line.
+
 Driving a close: a shim whose `agents` subcommand prints `[]` and otherwise
 `exec sleep 300` reads busy and dies on Ctrl+C. To exercise busy==0 paths on
 a tab running a real CLI, kill the foreground process group

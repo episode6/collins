@@ -446,11 +446,7 @@ it spawns. The e2e checks reach past the protocol only through it
 is the design, `docs/api/sessions.md`'s *Client reach* section the
 contract, `collins-client-reach` the skill). A client can lend a session
 its machine (a command run there) or its network (TCP connections to
-subnets it names, dialled from the client). It ships in two halves:
-**Commands is whole**, from the program in the session to the chip in the
-footer; of the network everything exists but the switch: a session can be
-launched able to route and a window can dial, and nothing in a window lends a
-network yet. Both go over **streams** the
+subnets it names, dialled from the client). Both go over **streams** the
 service opens to the client on a third WebSocket, the **reach channel** (`channel: "reach"` on the sync
 channel's rules; it carries `reach.open`, `reach.result`, `reach.credit`,
 `reach.close` and the `TAG_REACH` (`0x05`) frames and nothing else, and
@@ -522,7 +518,7 @@ progress, and cut short by any of the others. The link going (`SocketLink.on_dow
 called by every `close` on the closing thread), a switch of connection and
 the quit (`shutdown`, in `App.do_shutdown`, which waits for the kills) end
 every command and empty every record, so nothing is switched on across a
-disconnect; nothing else ends a record but the pty's own end and the person (an archive
+disconnect by the client itself; nothing else ends a record but the pty's own end and the person (an archive
 or a trash of the session included, below):
 **what is lent outlives the tab**. `on_change` tells the app of every move
 (on whatever thread), and a `parent` event makes the child's record a copy of
@@ -577,18 +573,42 @@ outer instance's away): who may use it is the socket's to say, not the
 environment's. The `client_access` tool reads the relay's word for the
 caller's session.
 **The surface** is the footer's Client access chip (`reachchip.ReachChip`,
-its words in the GTK-free `reachstatus`), whose popover holds the Commands
-box; it shows for a client that is not local, on a hello that lists `reach`
-**and** `reach-exec` (`TerminalTab._sync_reach_chip`; the cap, never the
-`reach_exec` setting: a kernel can lack it with the setting on). The box is
+its words in the GTK-free `reachstatus`), whose popover holds a Network box
+and a Commands box; it shows for a client that is not local, on a hello that
+lists `reach` (`TerminalTab._sync_reach_chip`), the Commands half with
+`reach-exec` alone (the cap, never the
+`reach_exec` setting: a kernel can lack it with the setting on). A box is
 `ReachClient.state`'s word and nothing else's, read again after every
-toggle; who serves is the last `reach` event's. The tab calls
-`set_session(…, exec_=False)` after an attach whose pty has no record yet
-(`_reach_start`: a spawn, a running pty, a reconnect; the one exception
-is a spawn from the new-chat screen whose box the person had ticked,
-`ReachChip.take_ahead`, held in the tab's memory and good once) and `forget` when
+toggle; who serves is the last `reach` event's, under each box
+(`reachstatus.serving`: the event has one `device` for both kinds). Whether the
+Network box can be ticked, its caption and *Restart to enable*
+(`reach.restart`) are `reachstatus.network_box`'s, off the event's `ready`, then
+`service.status`'s `reach`, then this device's networks; **a ticked box can
+always be unticked**. A session this window has just launched able to route, or
+restarted so, reads as a plain one until its forwarder is there, so for
+`READY_WAIT_S` it is said to be starting, with no restart offered
+(`ReachChip.expect_ready`; never for an attach to one that runs). The
+tab says what it knows after an attach whose pty has
+no record yet (`_reach_start`: a spawn, a running pty, a reconnect), which is
+`exec_=False`, and the network if the person left it on; the one exception
+is a spawn from the new-chat screen whose boxes the person had ticked
+(`ReachChip.take_ahead`, held in the tab's memory and good once; with Network
+the `spawn` carries `reach: true`). It says `forget` when
 its close ends the pty or the pty exits (`_reach_forget`), never at a detach:
-**only the box's own `toggled`, by the person, ever turns commands on**. With
+**only a box's own `toggled`, by the person, ever turns something on**, and
+Commands is remembered nowhere. **Network is remembered per session on this
+device**, and `reachnet.NetMemory` (GTK-free, `app.reach_memory`) is the one
+reader and writer of `reach_net`: it files a session that is lent the network
+once its id is known, an inherited grant like a ticked one; forgets it in the
+person's own call (the untick, *Stop Client Access*) before anything else, at
+an archive and at a trash, another client's included (`record_changed`,
+`forget_removed`); and after every subscription lends it again
+(`follow`), with no tab only on the pty the entry names, and never for a
+session `reach_sessions` does not have down as launching able to route. An entry
+counts only over the connection it was filed on (its `via`): over any other it
+is not read and not removed by reading, since the block goes by an id the
+service gives itself. It is
+shut between two connections, whose pty numbers and table are not each other's. With
 no tab the sidebar row says it: `App._sync_lent` puts `ReachClient.lent()` on
 the rows (`RemoteStore.set_lent`, through the pty table, to
 `SessionItem.lent`), whose mark and *Stop Client Access*
@@ -883,7 +903,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | --- | --- |
 | The service's half: names, favorites, archived, project order, PR records, attachments, drafts, notifications (each row's text as `msgid` and `args`, plus its English `body` for an older build; a row written before msgids reads its body as its msgid), the service id, and the settings in `state.SERVICE_SETTINGS` | `~/.config/collins/state.json` (`AppState`, synchronous atomic writes) |
 | The marks on each session's diff (`diff_notes`: session id → notes and highlights, `diffnotes.mark_record` each; kept for the git page's life, so only a crash leaves any) and the show_diffs asked for while their session had no tab on any client (`pending_diffs`: session id → the tool's arguments) | `state.json` (the service's alone: `service/diffs.py`, `service/tools.py`) |
-| This device's half: the settings in `state.DEVICE_SETTINGS` (appearance, geometry, keybindings, sounds, tray, Caffeine, composer, editor and git-page looks), and per service: panel layouts, editor states, the last active session, the open tabs (`open_tabs`: session ids and `pty:<id>`, reopened at launch and after a reconnect), the sessions this device lends its network to (`reach_net`: session id → `{"net": true}`, never a word of commands; nothing writes or reads it yet) | `~/.config/collins/ui-state.json` (`uistate.UiState`, written through `AppState`; `state.json.pre-split` is the one-time backup the first start after the split leaves) |
+| This device's half: the settings in `state.DEVICE_SETTINGS` (appearance, geometry, keybindings, sounds, tray, Caffeine, composer, editor and git-page looks), and per service: panel layouts, editor states, the last active session, the open tabs (`open_tabs`: session ids and `pty:<id>`, reopened at launch and after a reconnect), the sessions this device lends its network to (`reach_net`: session id → `{"net": true, "pty": <the agent pty it was last on for>, "via": [<target>, <remote app id>, <discovery command>]}`, the connection it was filed over (three empty strings for this computer), never a word of commands; `reachnet.NetMemory` alone writes and reads it) | `~/.config/collins/ui-state.json` (`uistate.UiState`, written through `AppState`; `state.json.pre-split` is the one-time backup the first start after the split leaves) |
 | Headless-run scratch cwd | `~/.config/collins/title-scratch/<uuid>` |
 | Panel shell scrollback (the tab's saves, and the service's own write when a shell exits) | `~/.local/state/collins/panel_history/<session>[.<ordinal>].txt` |
 | Chats virtual project | `~/.local/share/collins/chats/` |
@@ -1061,7 +1081,7 @@ spec's `%changelog`.
 | Session discovery, the store and its mirror, sidebar, state.json and its mirror, titles, worktrees, background agents, busy detection, adding and cloning projects | `sessions` `providers` `store` `remotestore` `archiverules` `models` `state` `remotestate` `sidebar` `titles` `bgstatus` `bgblock` `service/bgagents` `activity` `trust` `chats` `projecticons` `remoteicons` `uploads` `clonerepo` `clonedialog` | `collins-sessions-and-sidebar` |
 | The session tab: VTE, spawn/resume/attach, close flows, prompt-line reading, links (the click resolved on the service, the transcript's tail read there, the root's names), the "is this a git checkout" question, footer, transcript resolver | `terminal` `window` `shellinput` `linkpatterns` `transcriptlinks` `service/transcripttail` `checkouts` `transcript` `vtehtml` `proctree` `taborder` | `collins-terminal-tab` |
 | Service (the split): `collins-service`'s process (lock, login-shell capture, stop sequence, `--check`); the keeper (every pty child's parent, the masters handed over its socket, the adoption and the repaint at the next start); the pty stream filter, query responder and mode tracker; the screen model of record with its goldens, parity check and redraw; the pty server (spawn, the read loop and write queue, attach by redraw, the active client's size, sinks and their flow control, exit, the saved model, the `ptys` table); the request router; a session on the service (`Session`, its hosted record and pushed facts, the busy and finish tracker, background agents); the socket (server, client with its sync channel, the connection manager and its reconnect); the client's mirror of a session, the childless VTE and its ports; the API's message table, validation, framing, binary header, protocol version; the debug API | `service/main` `service/keeper` `service/core` `service/termstream` `service/termscreen` `service/ptyserver` `service/storefeed` `service/jobs` `service/diffs` `service/gitfeed` `service/files` `service/session` `service/hosting` `service/ports` `service/tracking` `service/finish` `service/bgagents` `api/protocol` `api/server` `api/client` `apilink` `versionmismatch` `connection` `clientsession` `ptyclient` `jobclient` `remotediffs` `remotegit` `blobcache` `remotestore` `remotestate` `sandboxstatus` `bgblock` | `collins-terminal-tab` (the stream, the screen model, the pty server, Session, the client side, detach and reopen), `collins-panel-dock` (panel shells on the pty server, the history the service writes), `collins-session-mcp-tools` (the protocol), `collins-sessions-and-sidebar` (the store and state over the API, the mirrors, running rows, background agents), `collins-sandboxed-sessions` (the sandbox host on the service), `collins-testing` (the per-check service, the debug API) |
-| Client reach: a session running commands on the machine of the window that shows it, or launched able to use its network (which no window lends yet): the relay (offers, the serving client, streams and their windows, the `reach` event), the socket a session's programs ask on and who is answered, `collins-client` and its environment, the window's end (what a session is lent, the commands it runs here, the connections it has dialled here and their ends), which networks this device lends, the guard for a window that dies, the launch in a namespace with its forwarder and the probe, the footer's Client access chip | `service/reach` `service/reachserver` `reachrun` `reachfwd` `reachexec` `reachclient` `reachroutes` `reachguard` `reachchip` `reachstatus` | `collins-client-reach` |
+| Client reach: a session running commands on the machine of the window that shows it, or using its network: the relay (offers, the serving client, streams and their windows, the `reach` event), the socket a session's programs ask on and who is answered, `collins-client` and its environment, the window's end (what a session is lent, the commands it runs here, the connections it has dialled here and their ends), which networks this device lends, and to which sessions again after a reconnect, the guard for a window that dies, the launch in a namespace with its forwarder and the probe, the footer's Client access chip | `service/reach` `service/reachserver` `reachrun` `reachfwd` `reachexec` `reachclient` `reachroutes` `reachnet` `reachguard` `reachchip` `reachstatus` | `collins-client-reach` |
 | The web interface: the HTTPS listener in the service for a phone's browser on a private network, its settings and life, the certificate it makes, who may connect and who counts as the machine itself, the bounds on bodies and connections, the pages, pairing (codes, devices, cookies, CSRF, `Origin`), `web.pair` and `--web-pair`, revoking, the renewal, the QR code, `web.status` and its words, its rows in Preferences, the projects and sessions a phone lists, what it starts, and the drafts it shares with the windows | `service/web` `service/weblists` `service/weblaunch` `service/webdrafts` `webauth` `webcert` `webpages` `webstatus` `websettings` `qrrender` `qrcodegen` | `collins-web-interface` |
 | Sandboxed sessions: the bubblewrap mount plan, the host launcher, the sticky flag and per-project override, the new-chat checkbox, trust mirroring, the /bg and attach refusals, the probe and the Preferences group, the footer chip with its grants and restart, live grants (a directory allowed while a session runs, mounted into the running box), the sandboxed panel shell, the session tools a sandboxed session is offered and the policy for the ones that reach the host, a worktree launch narrowed to its worktree | `sandboxplan` `sandboxrun` `sandboxgrants` `sandboxchip` `sandboxstatus` `service/sandbox` | `collins-sandboxed-sessions` |
 | Panel docking: strips, splits, DnD, layout persistence, sizes | `docktree` `dockzones` `paneldock` `panelstrip` `paneldnd` `tabguard` `panellayout` `panelhistory` `panedsizer` `panelsizing` `panelkeys` | `collins-panel-dock` |

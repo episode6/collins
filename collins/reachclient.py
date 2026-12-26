@@ -15,7 +15,8 @@ the streams the service then opens on the reach channel. **This is the
 trust boundary**: a remote service asks, and only what the person ticked at
 this window, for that pty, checked again at each `reach.open`, lets a
 command start or an address be dialled. Nothing is written to disk, and
-nothing is switched on across a disconnect.
+nothing is switched on across a disconnect: that a session is lent the network
+again after one is `reachnet`'s to remember, and to ask for here.
 
 **What is lent outlives the tab.** A record is a pty's, not a tab's: it
 stands while no tab shows the session, until the person takes it back, the
@@ -28,9 +29,7 @@ own from then on: whatever is taken back from the parent later, the child keeps
 until it is taken back from the child.
 
 Two kinds of stream are served: a command (`exec`), and a connection (`tcp`)
-to an address inside the subnets the pty's last offer named. **Nothing in the
-window turns a session's network on yet**, so none of the second is asked for
-outside the tests.
+to an address inside the subnets the pty's last offer named.
 
 **Threads.** One daemon thread, the reactor, reads and writes every
 command's pipes and every connection's socket, starts the commands and the

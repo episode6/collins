@@ -2,20 +2,20 @@
 name: collins-client-reach
 description: >-
   How client reach works in Collins: a session on a remote service running
-  commands on the machine of the window that shows it (the Commands half), and
-  launched able to use that machine's network (built, but for the window's
-  switch). Covers the relay on
+  commands on the machine of the window that shows it (the Commands box), or
+  using that machine's network (the Network box). Covers the relay on
   the service (service/reach.py), the reach socket a session's programs ask on
   (service/reachserver.py, reach.sock), collins-client and the environment it
   is found through (reachexec.py, reach-bin, COLLINS_REACH_SOCKET), the launch
   in a network namespace and its forwarder (reachrun.py, reachfwd.py, pasta,
   nftables, the probe, reach.restart), the window's end that starts and ends the commands and dials the connections
-  (reachclient.py), which networks it lends (reachroutes.py), the guard
+  (reachclient.py), which networks it lends (reachroutes.py) and to which sessions again after a
+  reconnect (reachnet.py), the guard
   process for a window that dies (reachguard.py), the footer's Client access
   chip (reachchip.py, reachstatus.py), the reach channel, offers, streams,
   windows and credit. Use when changing any of those modules, adding a
   view.attach or view.detach to the tab, a refusal reason or a way for a
-  stream to end, building PR-R4b on top, or debugging
+  stream to end, or debugging
   "collins-client: not in a Collins session", "the Collins window has not
   allowed commands", "pasta is not installed", a session that reads
   "unavailable" or "failed", a chip that is missing or a command that outlived
@@ -26,9 +26,7 @@ description: >-
 
 A session runs where the service is. **Client reach** lets the client that
 shows it lend it something of its own machine: commands run there, or its
-network (built on the service and in the window, but nothing there switches it
-on yet). The
-design and its rulings are
+network. The design and its rulings are
 `~/specs/collins/client-reach.md`; the contract is `docs/api/sessions.md`,
 *Client reach*, whose rules 1 to 12 the spec calls R1 to R12. The page is MIT
 and is what another client or server is written from, so a change of behaviour
@@ -51,21 +49,18 @@ the service keeps **no bytes** of a stream (its log has a command's `argv[0]`
 and nothing after it, and at the stream's end the time it took and the bytes
 each way as counts).
 
-## What exists, and what does not (the interval)
+## What says what
 
-Commands are whole. Of the network, everything but the person's switch:
-
-| Surface | Now | Changes in |
-| --- | --- | --- |
-| hello's caps | `reach` always; `reach-exec` while `reach_exec` is on **and** the kernel can pin a caller | never |
-| `service.status`'s `reach` | the probe's verdict, or why the socket is not served (`ServiceCore.reach_status`). It speaks of the network alone: never read from it whether commands are served | never |
-| the `reach` event | `ready` with the forwarder there; else `reason` `off`, `unavailable` or `failed` | never |
-| `reach.restart` | restarts, either way; nothing in a window asks for it | PR-R4b |
-| a `tcp` stream | the forwarder asks for one; the window dials it, for a pty whose network is on, which only a test can say (`set_session(net=True)`) | PR-R4b |
-| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none yet; and while a session is lent one, at once on an edit and every 15 s. *Detect* fills the row and writes nothing: only the row's apply does, since a kept list is fixed and an empty one follows the device | PR-R4b |
-| `reach_net` (`AppState.set_reach_net`) | a record in `ui-state.json` nobody writes or reads; its entries keep keys this version does not know | PR-R4b |
-| the chip | the Commands box alone | PR-R4b |
-| Preferences' *Client network for new sessions* | a switch where the probe says yes; else insensitive, with the service's words under it | never |
+| Surface | What it is |
+| --- | --- |
+| hello's caps | `reach` always; `reach-exec` while `reach_exec` is on **and** the kernel can pin a caller |
+| `service.status`'s `reach` | the probe's verdict, or why the socket is not served (`ServiceCore.reach_status`). It speaks of the network alone: never read from it whether commands are served |
+| the `reach` event | `ready` with the forwarder there; else `reason` `off`, `unavailable` or `failed` |
+| `reach.restart` | restarts, either way; the chip's *Restart to enable* asks for `ready: true` |
+| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, and while a session is lent one, at once on an edit and every 15 s. *Detect* fills the row and writes nothing: only the row's apply does, since a kept list is fixed and an empty one follows the device |
+| `reach_net` (`AppState.set_reach_net`) | this device's record of the sessions it lends its network to, `reachnet`'s alone |
+| `reach_sessions` | the service's, of which sessions launch able to route: another thing |
+| Preferences' *Client network for new sessions* | a switch where the probe says yes; else insensitive, with the service's words under it. It makes a session ready and lends nothing |
 
 `ReachRelay.open_exec` never asks `ready`: commands need no namespace, no
 `passt`, no probe.
@@ -106,10 +101,10 @@ GTK-free, no Gio, no GLib: every effect is injected, so
   drops by itself never passes `_req_detach`: `PtyServer(on_detach=)` tells the
   relay that the client is not attached any more. `exec_switched` ends every live command when `reach_exec` goes off.
 - **The event names one device for two kinds.** `snapshot`'s `device` is the
-  network's server when somebody serves the network, else the commands'. With
-  two clients serving, "Served by" beside the Commands box would name the
-  wrong machine. No client offers a network today; PR-R4b has to settle it
-  before it draws both boxes (`client_access`'s `device` is the same field).
+  network's server when somebody serves the network, else the commands'. So
+  with the network served nobody can say who runs the commands, and the note
+  under the Commands box then names no device (`reachstatus.serving`).
+  `client_access`'s `device` is the same field.
 
 ## The reach socket (`service/reachserver.py`)
 
@@ -438,18 +433,80 @@ wrapper that logs an exception, and has nothing to do with it.)
 
 The footer's **Client access** chip decides nothing.
 
-- **Only the box's own `toggled`, moved by the person, ever turns commands
-  on.** `sync()` draws with that handler blocked, from
-  `ReachClient.state(pty)["exec"]`; a tick made as the link dies reads off
-  again. No setting, no default, no restore passes `exec_=True`.
+- **Only a box's own `toggled`, moved by the person, ever turns something
+  on.** `sync()` draws with the handlers blocked, from
+  `ReachClient.state(pty)`; a tick made as the link dies reads off
+  again. No setting, no default, no restore passes `exec_=True`; `net=True` is
+  passed by the box, by what it left on (`reachnet`), and by a tick held for
+  Send. `tests/test_reachstatus.py` lists every call.
+- **The Network box** is `reachstatus.network_box` and nothing the chip adds. In
+  a session `ready: true` ranks first (it routes, whatever the service says of
+  others), then `service.status`'s word (the reason, no button), then
+  `ready: false` (*Restart to enable*), then this device's networks. All of
+  that is about switching it **on**: a ticked box is always sensitive, or it
+  would show access nobody could take back here. The restart lends nothing; the
+  box is ticked by hand once it can be.
+- **A session on its way reads like one launched plainly** (`ready: false`,
+  reason `off`) from the spawn, and through a `reach.restart`, until its
+  forwarder registers. The window knows what it asked, so the tab, after a spawn
+  that said `reach: true` or resumed a session `reach_session` has down as able,
+  and the chip, after a restart that was not refused, call `expect_ready`: for
+  `reachstatus.READY_WAIT_S` the box says the session is still starting and
+  offers no restart. `ready: true`, `failed` and `unavailable` are read at once,
+  and an attach to a running session never calls it. A plain new session under
+  `reach_new_sessions` doesn't either: its box offers the restart meanwhile.
+- **The networks it names** are `state`'s `routes` with the network on, and
+  `networks()` before that and until the first offer is out (`offered_at`). It
+  has them read (`read_networks`) as the popover opens and as a new-chat screen
+  is built. It never runs `ip`.
 - **A tick on the new-chat screen waits for its pty.** With no pty and
-  `is_new_chat`, the box sets `ReachChip._ahead`; the spawn's `_reach_start`
-  spends it (`take_ahead`, once, only while the chip shows), so the offer goes
-  out before the service types the prompt. It is in memory alone: `forget`
-  (the link lost, a refused spawn) drops it, and a draft never carries it.
+  `is_new_chat`, a box sets `ReachChip._ahead` or `_ahead_net`; the spawn's
+  `_reach_start` spends them (`take_ahead`, once, only while the chip shows and
+  the box could be moved), so the offer goes
+  out before the service types the prompt. With Network the `spawn` says
+  `reach: true`; without, it says nothing, and the service's setting decides.
+  They are in memory alone: `forget`
+  (the link lost, a refused spawn) drops them, and a draft never carries one.
+- **What is left on is `reachnet.NetMemory`'s**, the one reader and writer of
+  `reach_net` (a test holds both). It **files** a session that is lent the
+  network once the table has its id, with its pty: a tick, a new chat's tick and
+  a child's inheritance alike. It **forgets** in the person's own call and
+  before the offer (`forget_pty`), or a link that died right after an untick
+  would find the entry; and at the store's `archived` and in
+  `_forget_on_device` (`forget_session`: the chain, both ways). **Another
+  client's trash or delete** reaches neither (`forgotten` is the sweep's alone):
+  it is heard by the session's `reach_sessions` record going, which a window's
+  `store.forget` causes (`record_changed`, on that entry's own change), and by
+  its `item` going (`RemoteStore`'s `removed`: `forget_removed`, that id alone).
+  Never use `forgotten` for it, which closes tabs and drops layouts. An ending pty
+  never files its session again (`_settled`). It is **shut** from the loss of a
+  link, or a switch, to the end of the next `subscribe`: the table and the
+  service's id are the old connection's until then.
+- **An entry counts only over the connection it was filed on**: its `via` is
+  `Connection.via` (target, remote app id, discovery command). The block is chosen by
+  the `service_id` the peer sends and `follow` lends with nobody asked, so a
+  machine that gives another's id, session and pty would be lent this network.
+  Over another connection an entry, or one with no `via`, is not read, **nor
+  removed as it is read**: what that machine says of its sessions must not
+  delete what was left on for the first. A tick there files over it. The
+  person's act and the service's news of a session (`forget_*`,
+  `record_changed`) remove any.
+- **`removed` is no word on a session that is being lent to**: `forget_removed`
+  leaves the entry while a pty the table says runs the session has the network
+  here. A trashed one had its pty ended first. And **a forward copies no entry**
+  (`forward_session`): a later id is filed by being lent on its own pty.
+- **Lent again by itself only on the entry's pty** (`follow`): an archive ends
+  the pty and numbers are not reused, so a session archived, restored and
+  resumed while this device was away is lent nothing until a tab here opens it.
+  `stored`, the tab's road, reads the entry whatever pty it names. Either way an
+  entry counts only while `reach_session` is True, and is removed as it is read
+  otherwise. So a server that does not publish `reach_sessions` has Network
+  forgotten at every connect: off until a person says so again
+  (`docs/api/sessions.md` says it of the key). Never ask `stored` of a session
+  just filed: the service's record can land later.
 - **Every `view.attach` of the tab needs `_reach_start` after it.** With no
-  record for the pty it says `exec_=False` (a running pty, a reconnect, a spawn
-  but for the tick above); with one it only draws it, since what is lent outlives
+  record for the pty it says `exec_=False` and what was left on (a running pty, a reconnect, a spawn
+  but for the ticks above); with one it only draws it, since what is lent outlives
   the tab. `_reach_forget` is for the pty's end (its exit, `release_pty`), **never
   for a detach**. (A panel shell's view has neither: a session is an agent pty.)
 - **It must show with no tab** (rule 12). `App._sync_lent` lands every
@@ -476,8 +533,8 @@ The footer's **Client access** chip decides nothing.
   row (the ruling on PR 739's review). A new road that hides a row or closes a tab without
   ending the session has to end in one of these.
 - **Visible** (`_sync_reach_chip`) for a client that is not local, on a hello
-  with `reach` **and** `reach-exec`: without the second the popover would hold
-  no switch.
+  with `reach`. Without `reach-exec` its popover has no Commands box, note or
+  log.
 - **Who serves is the event's word, what is lent is `state`'s.** The event lags
   the box, so `reachstatus.serving` says nothing against it until `SETTLE_S`
   after the offer **went out** (`offered_at`), not after the tick: the offer can
@@ -508,6 +565,7 @@ The footer's **Client access** chip decides nothing.
 | the window's end: a fake link, real processes and sockets; `Live`, a real service | `tests/test_reach_client.py` (`Lan` maps the lent subnet to 127.0.0.1, which no offer may name) |
 | which networks are lent, on canned `ip` output | `tests/test_reach_routes.py` |
 | the guard against real deaths | `tests/test_reach_guard.py`, driving `tests/reach_window.py` |
+| what is left on: filed, forgotten, lent again | `tests/test_reachnet.py` |
 | the chip's words / the chip | `tests/test_reachstatus.py` / `scripts/check_reach_chip.py` |
 | the whole road, a real box included | `scripts/check_reach_exec.py` |
 | the published rules, from outside | the kit's `client reach` group (`collins-testing`) |
@@ -522,7 +580,8 @@ The footer's **Client access** chip decides nothing.
   `check_reach_launch.py` and `check_reach_probe.py` on a machine with `passt`
   after any change to the launcher, the forwarder or the join. A check that
   needs one verdict or the other sets `COLLINS_PASTA` to a path that does not
-  exist, or the stub `reach_probe`.
+  exist, or the stub `reach_probe`. A session reads `ready` with no namespace
+  through `debug_reach_forwarder`, which does not outlive the service.
 - **A check whose window reconnects becomes local again**, and then has no chip
   and sends no offers: the reconnect proves itself. Replace `link.prove_local`
   (`check_reach_chip.py`), or call `e2e_service.drop_local` again after it

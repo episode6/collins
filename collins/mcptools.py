@@ -1032,14 +1032,16 @@ INSTRUCTION_PARTS: tuple[tuple[str, str], ...] = (
     ),
     (
         "client_access",
-        "When the user has ticked Commands on this session's Client access "
-        "chip in Collins, `collins-client COMMAND [ARG...]` runs a command "
-        "on the user's own machine (whether or not a tab shows this session), as the "
-        "user, with no shell. That is also the way to a device on that "
-        "machine's network: run the tool there (`collins-client curl "
-        "http://192.168.1.50/`, `collins-client adb devices`). It is off "
-        "unless the user turned it on; this server's `client_access` tool "
-        "(`mcp__collins__client_access`) says whether it is.",
+        "The user can lend this session two things of their own machine, on "
+        "its Client access chip in Collins. With Network ticked, addresses on "
+        "that machine's networks are reachable directly from this session, by "
+        "TCP and by IPv4 address (names are still looked up from here). With "
+        "Commands ticked, `collins-client COMMAND [ARG...]` runs a command on "
+        "that machine, as the user, with no shell (`collins-client adb "
+        "devices`): the way to what Network leaves out, such as finding a "
+        "device by name. Both are off unless the user turned them on; this "
+        "server's `client_access` tool (`mcp__collins__client_access`) says "
+        "which are, and which networks.",
     ),
 )
 

@@ -323,16 +323,17 @@ def steps():
     # -- this computer lent to the session --
     e2e_service.drop_local(app._service_link)
     win.apply_families()
-    yield from go(A)
-    tab = tab_of(win, A)
-    check("a session lent nothing", app.reach_client.lent() == {})
-    app.reach_client.set_session(pty_a, A, exec_=True)  # the Commands box
-    TOASTS.clear()
-    yield from go(B)
-    check("a tab whose session is lent this computer goes too",
-          shown(win) == [B] and TOASTS == [] and runs(pty_a), (shown(win), TOASTS))
-    check("...and the session keeps it", app.reach_client.lent() == {pty_a: "exec"}, app.reach_client.lent())
-    app.reach_client.set_session(pty_a, A, exec_=False)
+    win.state.set_setting("reach_routes", ["192.168.77.0/24"])  # and not this machine's own
+    for kind, how in (("exec", {"exec_": True}), ("net", {"net": True})):  # each of the chip's boxes
+        yield from go(A)
+        check("a session lent nothing", app.reach_client.lent() == {})
+        app.reach_client.set_session(pty_a, A, **how)
+        TOASTS.clear()
+        yield from go(B)
+        check(f"a tab whose session is lent this computer ({kind}) goes too",
+              shown(win) == [B] and TOASTS == [] and runs(pty_a), (shown(win), TOASTS))
+        check("...and the session keeps it", app.reach_client.lent() == {pty_a: kind}, app.reach_client.lent())
+        app.reach_client.set_session(pty_a, A, net=False, exec_=False)
     apilink.current().call({"t": "debug.local", "local": True})
     app._service_link.local = True
 

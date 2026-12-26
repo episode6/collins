@@ -284,3 +284,12 @@ def test_display_name_says_the_local_words_for_this_computer():
 def test_menu_label_doubles_underscores_for_gtk_mnemonics():
     assert connections.menu_label("build_box") == "build__box"
     assert connections.menu_label("plain") == "plain"
+
+
+def test_via_is_what_is_connected_to_and_how():
+    """Not the row it is kept in: a row repointed is another connection, one
+    renamed or added again is not."""
+    assert connections.LOCAL.via == ["", "", ""]
+    row = connections.new_ssh("box", "me@box:2222", "com.example.App", "collins-service --print-socket")
+    assert row.via == ["me@box:2222", "com.example.App", "collins-service --print-socket"]
+    assert connections.new_ssh("again", "me@box:2222").via == ["me@box:2222", "", ""]
