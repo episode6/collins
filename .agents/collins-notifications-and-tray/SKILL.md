@@ -398,7 +398,8 @@ The tray menu's Quit is `App.quit_all_windows(detach=True)` →
 dialog and detaches every session whatever `quit_with_running_sessions`
 says (the sessions run on in the service). It still asks Save Changes? for
 unsaved editor buffers, and still shows the running-sessions dialog when a
-terminal panel runs a command (`_panel_busy`), which the quit would end.
+command runs in a terminal panel whose shells the quit would end
+(`_panel_ends`: a session whose CLI has exited, a service that keeps none).
 `app.quit` (the app menu, Ctrl+Q) and the window's close follow the setting.
 
 **A stuck dock badge** has two sources: ours, and Ubuntu Dock's own counter

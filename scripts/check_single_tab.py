@@ -10,11 +10,11 @@ A real App on a real `collins-service`, with two sessions of a stand-in
   row; opening A again attaches the same pty, and B goes the same way;
 - a new-chat screen is the window's one tab too, and leaves a draft behind
   when a session is opened over it;
-- a tab with a command in its terminal panel or an unsaved editor buffer
-  stays, says so once, and goes at the next switch after that is over
-  (check_single_tab_text.py has the tabs that hold text a person has not
-  sent); one whose session is lent this computer goes like any other, and the
-  session keeps it;
+- a tab with an unsaved editor buffer stays, says so once, and goes at the
+  next switch after that is over (check_single_tab_text.py has the tabs that
+  hold text a person has not sent); one with a command in its terminal panel
+  goes, the command running on (check_panel_survives.py has the rest of it),
+  and so does one whose session is lent this computer, which keeps it;
 - a reopen brings one tab back, and none over a tab that is there;
 - a session started for another one opens no tab beside it;
 - the open tab and the selected one are on disk right after a switch;
@@ -214,6 +214,14 @@ def runs(pty: int | None) -> bool:
         return False  # gone there, and the word of it still on its way here
 
 
+def runs_in_shell(pty: int) -> bool:
+    """Whether a command runs on panel shell *pty*, asked of the service."""
+    try:
+        return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
+    except apilink.RequestRefused:
+        return False
+
+
 def on_disk() -> AppState:
     """What a relaunch would read now."""
     return AppState()
@@ -285,19 +293,14 @@ def steps():
     yield from until(lambda: shell._view.pty is not None)
     shell.run_command("sleep 1000")
     yield from until(tab.panel_has_running_command)
-    yield from go(B, until_alone=False)
-    yield from until(lambda: TOASTS)
-    check("a tab with a command in its panel stays beside B", sorted(shown(win)) == [A, B], shown(win))
-    busy_said = "“Session A” stays open: a command is running in its terminal panel"
-    check("...and says so", TOASTS == [busy_said], TOASTS)
-    win._make_room()
-    check("...once", TOASTS == [busy_said], TOASTS)
-    yield 400
-    check("with two tabs the record says which is selected",
-          (sorted(on_disk().get_open_tabs()), on_disk().get_setting("last_active_session")) == ([A, B], B),
-          (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")))
+    left = shell.pty_id
+    yield from go(B)
+    check("a tab with a command in its panel goes too, with nothing said", shown(win) == [B] and TOASTS == [],
+          (shown(win), TOASTS))
+    check("...its command running on", runs_in_shell(left), left)
     yield from go(A)
-    check("selecting the kept tab puts B away", shown(win) == [A] and tab_of(win, A) is tab, shown(win))
+    tab = tab_of(win, A)
+    shell = tab.panel_shells()[0]
     shell._write(b"\x03")
     yield from until(lambda: not tab.panel_has_running_command())
 
@@ -312,8 +315,16 @@ def steps():
     yield from go(B, until_alone=False)
     yield from until(lambda: TOASTS)
     check("a tab with an unsaved file stays beside B", sorted(shown(win)) == [A, B], shown(win))
-    check("...and says so", TOASTS == ["“Session A” stays open: its editor has unsaved changes"], TOASTS)
+    unsaved_said = "“Session A” stays open: its editor has unsaved changes"
+    check("...and says so", TOASTS == [unsaved_said], TOASTS)
+    win._make_room()
+    check("...once", TOASTS == [unsaved_said], TOASTS)
+    yield 400
+    check("with two tabs the record says which is selected",
+          (sorted(on_disk().get_open_tabs()), on_disk().get_setting("last_active_session")) == ([A, B], B),
+          (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")))
     yield from go(A)
+    check("selecting the kept tab puts B away", shown(win) == [A] and tab_of(win, A) is tab, shown(win))
     tab.editor_save()
     yield from until(lambda: tab.editor_dirty_count() == 0)
     TOASTS.clear()
@@ -557,10 +568,12 @@ def steps():
     yield from until(lambda: other.tab_view.get_n_pages() == 0)
     other.close()  # one window left, whose tabs the record is about
     yield from go(A)
-    shell = tab_of(win, A).open_panel_shell()
-    yield from until(lambda: shell._view.pty is not None)
-    shell.run_command("sleep 1000")
-    yield from until(tab_of(win, A).panel_has_running_command)
+    tab_of(win, A).open_in_editor(NOTES)
+    yield from until(lambda: tab_of(win, A)._editor.open_paths() == [NOTES])
+    opened = next(iter(tab_of(win, A)._editor._open.values()))
+    yield from until(opened.view.get_editable)
+    opened.buffer.insert(opened.buffer.get_end_iter(), "typed\n")
+    yield from until(lambda: tab_of(win, A).editor_dirty_count() == 1)
     win.open_session(store.get_session(A), fork=True)
     fork = win.tab_view.get_selected_page().get_child()
     pty = fork.pty_id
@@ -576,6 +589,8 @@ def steps():
     check("a fork in front beside a kept tab is recorded as the active one",
           (sorted(on_disk().get_open_tabs()), on_disk().get_setting("last_active_session")) == ([A, entry], entry),
           (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")))
+    tab_of(win, A).editor_save()  # or the detach asks about the file
+    yield from until(lambda: tab_of(win, A).editor_dirty_count() == 0)
     win.detach_page(win.tab_view.get_page(fork))
     win.detach_page(win._page_for(A))
     yield from until(lambda: win.tab_view.get_n_pages() == 0)

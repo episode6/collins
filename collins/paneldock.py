@@ -435,6 +435,11 @@ class PanelDock(Adw.Bin):
         self._next_hist += 1
         return ordinal
 
+    def note_ordinal(self, ordinal: int) -> None:
+        """A shell of the session has *ordinal* (the service settles them, and
+        knows shells no page here shows): the next new one proposes a higher."""
+        self._next_hist = max(self._next_hist, ordinal + 1)
+
     # -- the panel terminal (Ctrl+J) ----------------------------------------
 
     def show_panel_terminal(
@@ -1122,6 +1127,25 @@ class PanelDock(Adw.Bin):
                 return strip.new_shell(select=False, sandboxed=sandboxed)
         return None
 
+    def open_running_shell(self, entry: dict) -> None:
+        """A page for a shell that runs already and that no page here shows
+        (*entry* is `panel.list`'s), without the keyboard and without being
+        fronted over what is there: beside the last shell page, else where a
+        first panel terminal would open."""
+        strip = next(
+            (found for shell in reversed(self.shell_pages()) if (found := self._strip_of(shell))), None
+        )
+        if strip is None:
+            with self.focus_held():  # a new home strip splits the terminal
+                strip = self._panel_target()
+        strip.new_shell(
+            select=False,
+            sandboxed=bool(entry["sandboxed"]),
+            focus=False,
+            hist=entry["ordinal"],
+            attach=entry["pty"],
+        )
+
     def capture_shell_texts(self) -> dict[int, str]:
         """Every shell page's scrollback under its persistent history
         ordinal — the explicit keep-set panelhistory.save_all prunes stale
@@ -1206,27 +1230,34 @@ class PanelDock(Adw.Bin):
             }
         }
 
-    def restore_layout(self, tree: dict, shell_texts: dict[int, str]) -> None:
+    def restore_layout(
+        self, tree: dict, shell_texts: dict[int, str], live: list[dict] | None = None
+    ) -> None:
         """Rebuild a saved split tree into this still-fresh dock (session
         restore, before the user could have split anything themselves).
         *tree* must be validated and pruned (see panellayout) — every page
         in it is a kind this dock can conjure: shells spawn with their saved
         scrollback from *shell_texts*, other kinds come back through the
         injected page factory. Hidden strips rebuild hidden, their shells
-        running."""
+        running. *live* are the session's shells that run already
+        (`panel.list`'s entries): the page saved under the ordinal of one
+        attaches it, whatever kind the page was saved as, and takes it off the
+        list."""
         if len(self._tree) > 1:
             return  # not fresh: the layout lost the race to a user action
         with self.focus_held():
             self._content.set_child(None)  # free the terminal for reparenting
             self._restoring = True
             try:
-                root = self._restore_node(tree, shell_texts)
+                root = self._restore_node(tree, shell_texts, [] if live is None else live)
             finally:
                 self._restoring = False
             root.parent = None
             self._tree.root = root
             self._content.set_child(self._widget_of(root))
         self._next_hist = max((shell.hist for shell in self.shell_pages()), default=-1) + 1
+        for entry in live or ():
+            self.note_ordinal(entry["ordinal"])
         rec = self._home_rec()
         if rec is not None:
             for mode, size in self._home_sizes.items():
@@ -1239,7 +1270,9 @@ class PanelDock(Adw.Bin):
             if strip.page_count == 0:
                 GLib.idle_add(self._collapse_strip, strip)
 
-    def _restore_node(self, spec: dict, shell_texts: dict[int, str]) -> Leaf | Split:
+    def _restore_node(
+        self, spec: dict, shell_texts: dict[int, str], live: list[dict]
+    ) -> Leaf | Split:
         """Realize one saved node: leaves become the terminal or a freshly
         populated strip, splits their paned — built bottom-up so
         `_realize_split` finds both children's widgets in place."""
@@ -1250,12 +1283,18 @@ class PanelDock(Adw.Bin):
             strip = self._new_strip()
             for page in state["pages"]:
                 if page["kind"] == "shell":
-                    shell = strip.new_shell(
+                    running = next((e for e in live if e["ordinal"] == page["hist"]), None)
+                    if running is not None:
+                        live.remove(running)
+                    # The ordinal goes in before the spawn, which asks the
+                    # service for it.
+                    strip.new_shell(
                         restore_text=shell_texts.get(page["hist"]),
                         select=False,
-                        sandboxed=bool(page.get("sandboxed")),
+                        sandboxed=bool((running or page).get("sandboxed")),
+                        hist=page["hist"],
+                        attach=running["pty"] if running is not None else None,
                     )
-                    shell.hist = page["hist"]
                 else:
                     # Non-shell kinds come back through the injected factory
                     # (see set_page_factory); state it won't trust is dropped,
@@ -1274,8 +1313,8 @@ class PanelDock(Adw.Bin):
             return Leaf(strip)
         split = Split(
             spec["split"],
-            self._restore_node(spec["a"], shell_texts),
-            self._restore_node(spec["b"], shell_texts),
+            self._restore_node(spec["a"], shell_texts, live),
+            self._restore_node(spec["b"], shell_texts, live),
         )
         rec = self._realize_split(split, spec["managed"])
         if spec["size"]:
