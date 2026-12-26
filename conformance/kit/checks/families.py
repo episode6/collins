@@ -634,11 +634,15 @@ def check_shells_kept(run: Run, client: apiclient.Client, notes: list[str]) -> N
     its again; a client closes the agent, and the shell goes after it."""
     need_kept_shells(run)
     s = a_running_session(run, client, notes)
-    agents, shell = [s.pty], None
+    agents, shell, named = [s.pty], None, None
     try:
         first = run.client("conformance-shells")
         shell = open_shell(run, first, handle=s.handle, history=s.id)["pty"]
         shell_answers(first, shell, "kit-first", "just opened")
+        # One that names its session and no `history`: the session has its id,
+        # so it is filed under it, and found by it when the agent has left.
+        named = open_shell(run, client, handle=s.handle)["pty"]
+        expect_listed(client, named, "opened with a handle alone", session=s.id)
         expect_listed(client, shell, "just opened", session=s.id)
         expect_listed(client, shell, "just opened", pty=s.pty)
         reply = first.call("detach", pty=shell)
@@ -684,6 +688,7 @@ def check_shells_kept(run: Run, client: apiclient.Client, notes: list[str]) -> N
             client.call("detach", pty=s.pty)
             client.wait_for(lambda e: pty_ended(e, s.pty), 3.0, since)
         expect_listed(client, shell, "with nobody on the pty the agent left", session=s.id)
+        expect_listed(client, named, "opened with a handle alone, after the agent left", session=s.id)
         shell_answers(client, shell, "kit-third", "after the agent left by itself")
 
         again = spawn_session(run, client, notes, session=s.id)
@@ -703,9 +708,9 @@ def check_shells_kept(run: Run, client: apiclient.Client, notes: list[str]) -> N
             raise CheckFailed("the shell ended before the agent's pty had exited")
         if shells_listed(client, session=s.id):
             raise CheckFailed("panel.list still has a shell of the session that was closed")
-        shell = None
+        shell = named = None
     finally:
-        for pty in (*agents, shell):
+        for pty in (*agents, shell, named):
             if pty is not None:
                 client.call("close", pty=pty, mode="kill")
 

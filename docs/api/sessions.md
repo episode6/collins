@@ -1305,7 +1305,9 @@ session's id or belongs to the session that runs on an agent's pty. It is filed
 under the `history` its `spawn` or the last `panel.key` gave, and it belongs to
 the session its [`handle`](#cwd-handle-pty) names. The two come together by
 themselves: when a session gets its id, the server files the shells that belong
-to it under that id, and when a session is resumed, the shells filed under its
+to it under that id, a shell whose `spawn` names a session that has its id by
+then and no `history` is filed under that id at once, and when a session is
+resumed, the shells filed under its
 id belong to it from then on, so that a program in one of them acts for a
 session that runs. A fork is a session of its own, and has none of its origin's.
 
@@ -1314,7 +1316,9 @@ session that runs. A fork is a session of its own, and has none of its origin's.
 1. The shell's own program exits, or a client closes its pty.
 2. Its session is **stopped**: a client closes the agent's pty with `close`, in
    any mode, and whether the agent then leaves by itself or is ended because it
-   did not. The shells end once the agent's pty has exited, not before.
+   did not. The shells end once the agent's pty has exited, not before. A close
+   that its client takes back while the agent still runs, where a server has a
+   request for that, stopped nothing.
 3. Its session is **put away**: `store.archive`, `store.archive-project`,
    `store.trash` or `store.delete` names it, or its project. That ends its
    shells whether or not the session runs. A trash and a delete answer once they
@@ -1364,7 +1368,8 @@ puts their session away or leaves it, and it does not ask for `panel.list`.
 *In Collins (informative):* a shell no session can find is closed 24 hours after
 its last client left, counted anew from a restart of the service. One that is
 filed under the key of a chat that was never started counts as such a shell once
-its window is gone. A shell opened by the `run_in_terminal` tool, for a session
+its window is gone. A close is taken back with `close.end`, sent for a pty
+that is still open. A shell opened by the `run_in_terminal` tool, for a session
 that no client shows, is a panel shell of that session like any other.
 
 ## A checklist for a server

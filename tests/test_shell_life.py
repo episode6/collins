@@ -183,6 +183,86 @@ def test_a_close_the_service_asks_for_itself_is_nobody_stopping_the_session(life
     assert life.alive(pty)
 
 
+def test_a_shell_that_names_only_its_session_is_filed_under_its_id(life, short_hold):
+    """A client that spawns with a `handle` and no `history`, in a session that
+    has its id by then: `rekey` came before it, so the spawn files it. Found by
+    its agent's pty alone it would be nobody's once that agent left by itself,
+    and closed after the hold."""
+    sid = life.ids["alpha1"]
+    first = life.run(sid)
+    filed = life.shell(history=sid, handle=life.handle(first))
+    pty = life.shell(handle=life.handle(first), attach=False, mark=False)
+    shell = life.core.ptys.get(pty)
+    assert shell.history == sid and shell.ordinal == 1  # told apart from the other
+    assert life.shells[-1]["ordinal"] == 1
+    row = life.state.get_ptys(life.core.app_id)[pty]
+    assert row["history"] == sid and row["ordinal"] == 1
+    assert life.listed(session=sid) == life.listed(pty=first) == [filed, pty]
+    os.kill(life.core.ptys.get(first).child_pid(), signal.SIGKILL)
+    assert life.gone(first)
+    assert life.core.shells._holds == {}
+    assert life.alive(pty, seconds=1.0)  # past the hold
+    assert life.listed(session=sid) == [filed, pty]
+    second = life.run(sid, body="exec sleep 301")
+    assert shell.owner == second
+
+
+def test_a_shell_of_a_session_with_no_id_yet_is_filed_under_nothing(life):
+    agent = life.run()
+    pty = life.shell(handle=life.handle(agent))
+    assert life.core.ptys.get(pty).history is None
+    assert life.listed(pty=agent) == [pty]
+
+
+def test_a_close_called_off_stops_nothing(life, monkeypatch):
+    """A client asks for a close and then calls it off (`close.end` on a pty
+    still open: a handoff that did not take, say): the session runs on, and
+    its agent leaving by itself later ends no shell. A second close counts
+    again."""
+    sid = life.ids["alpha1"]
+    agent = life.run(sid, body=IGNORES_KEYS)
+    pty = life.shell(history=sid, handle=life.handle(agent))
+    record = life.core.sessions[agent]
+    life.client.request({"t": "close", "pty": agent, "mode": "background", "text": "\x03\x03"})
+    assert record.stopped is True and record.session.closing
+    life.client.request({"t": "close.end", "pty": agent})
+    assert record.stopped is False and not record.session.closing
+    os.kill(life.core.ptys.get(agent).child_pid(), signal.SIGKILL)
+    assert life.gone(agent) and life.alive(pty)
+    again = life.run(sid, body="exec sleep 301")
+    life.client.request({"t": "close", "pty": again, "mode": "exit", "text": "\x03\x03"})
+    life.client.request({"t": "close.end", "pty": again})
+    life.client.request({"t": "close", "pty": again, "mode": "kill"})
+    assert life.gone(again) and life.gone(pty)
+
+
+def test_the_close_poll_ended_after_the_kill_takes_nothing_back(life):
+    """A closing page sends both, on two channels: whichever lands first, a pty
+    that is hung up was stopped."""
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    pty = life.shell(history=sid, handle=life.handle(agent))
+    record = life.core.sessions[agent]
+    life.client.request({"t": "close", "pty": agent, "mode": "kill"})
+    assert agent in life.core.ptys.ptys and life.core.ptys.get(agent).master < 0  # not reaped yet
+    life.client.request({"t": "close.end", "pty": agent})
+    assert record.stopped is True
+    assert life.gone(agent) and life.gone(pty)
+
+
+def test_no_close_called_off_keeps_the_shells_of_a_session_put_away(life):
+    sid = life.ids["alpha1"]
+    agent = life.run(sid, body=IGNORES_KEYS)
+    pty = life.shell(history=sid, handle=life.handle(agent))
+    record = life.core.sessions[agent]
+    life.archive(sid)
+    assert agent in life.core.ptys.ptys and record.put_away
+    life.client.request({"t": "close.end", "pty": agent})
+    assert record.stopped is True
+    life.client.request({"t": "close", "pty": agent, "mode": "kill"})
+    assert life.gone(agent) and life.gone(pty)
+
+
 # -- a session that is stopped (L2) ------------------------------------------------
 
 

@@ -339,8 +339,9 @@ the glue, as the tab's.
   shell belongs to its session (`PanelShells.of_session`: filed under its id, or
   a panel of its agent pty), and three things end it: its own child or a close
   of it, its session being **stopped** (a client's `close` of the agent pty in
-  any mode marks `SessionRecord.stopped`, never cleared, and `_on_pty_exit` ends
-  the shells after that pty) and its session being put away
+  any mode marks `SessionRecord.stopped`, taken back only by a `close.end` on a
+  pty still open, the close called off, and never for a session put away
+  (`put_away`), and `_on_pty_exit` ends the shells after that pty) and its session being put away
   (`ServiceCore.end_sessions(…, sessions=)`, whether or not it runs; a trash and
   a delete wait for them). **Not an agent that left by itself**: `force_close`
   marks nothing, because the orphan sweep of a shell alone goes through it too,

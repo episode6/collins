@@ -1064,7 +1064,9 @@ class ServiceCore:
                     "no sandbox plan for this session — the shell was not started",
                 )
             argv = providers.sandboxed_shell_argv(plan, shell)
-        history = message.get("history")
+        # One that names its session and no key is filed under the session's
+        # id when it has one, as those it had before it got the id were.
+        history = message.get("history") or self.shells.key_for(owner)
         try:
             # A panel shell is the user's own: no progress declarations,
             # which the VTE path never gave one either.
@@ -1969,9 +1971,17 @@ class ServiceCore:
         return protocol.reply(message.id)
 
     def _req_close_end(self, message: protocol.Message, client: Client) -> dict:
+        """The close poll stops. On a pty still open that is the close called
+        off: the session runs on, nobody stopped it, and an exit of its own
+        later ends none of its panel shells (`SessionRecord.stopped`). A pty
+        already hung up is on its way out, whichever of the two requests of a
+        closing page came first; a session put away stays so."""
         record = self.sessions.get(message.get("pty"))
         if record is not None:
             record.session.end_close()
+            pty = record.pty()
+            if pty is not None and pty.master >= 0 and not record.put_away:
+                record.stopped = False
         return protocol.reply(message.id)
 
     def _req_resolver_arm(self, message: protocol.Message, client: Client) -> dict:
@@ -5182,7 +5192,7 @@ class ServiceCore:
             if record is None:
                 self.force_close(pty_id)
                 continue
-            record.stopped = True
+            record.stopped = record.put_away = True
             waited_for.add(pty_id)
             if not record.session.closing:
                 log.info("session %s: put away; ending it", record.handle)

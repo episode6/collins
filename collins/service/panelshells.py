@@ -15,7 +15,10 @@ that. What ends one:
 - its session being **stopped** (L2): a client's `close` of the session's agent
   pty marks the `SessionRecord` (`stopped`), and `agent_exited` ends the shells
   once that pty has gone, so that whoever still shows them hears of the agent's
-  exit first;
+  exit first. The mark is the close's: a client that calls its close off
+  (`close.end` on a pty still open) takes it back, and the service's own
+  `force_close` sets none, being also how it ends the bare shell an agent
+  left by itself;
 - its session being **put away** (L3): `ServiceCore.end_sessions`, with an
   agent pty or without one.
 
@@ -123,6 +126,18 @@ class PanelShells:
         return self._agent_lives(pty.owner)
 
     # -- opened, filed, taken over
+
+    def key_for(self, owner: int | None) -> str | None:
+        """What a shell spawned with no key of its own is filed under: the id
+        of the session on the agent pty *owner*, once it has one. `rekey` files
+        the shells a session has as it gets its id, and this one came after;
+        found by its agent's pty alone, it would be nobody's the day that
+        agent left by itself (L4). None for a session with no id yet, and for
+        a fork that wears its origin's: that id is another session's."""
+        record = self.core.sessions.get(owner) if owner is not None else None
+        if record is None or record.pty() is None or record.session.fork:
+            return None
+        return record.session.session_id or None
 
     def ordinal_for(
         self,

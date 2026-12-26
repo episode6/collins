@@ -213,14 +213,17 @@ session's its history is filed under (`Pty.history`) and, until there is one,
 the agent pty's it is a panel of (`Pty.owner`). It ends with its own child or a
 client's close of it, with its session being **stopped** (a *client's* `close` of
 the agent pty marks the `SessionRecord` `stopped`, and the shells go once that pty
-has) and with its session being put away (`end_sessions`, for one that does not
+has; the service's own `force_close` marks nothing, being also how it ends the
+bare shell an agent left, and a `close.end` on a pty still open, the close
+called off, takes the mark back) and with its session being put away (`end_sessions`, for one that does not
 run too), and with nothing else: a detach, a client going, **an agent that left
 by itself**, a restart in the same pty and a service restarted under its keeper
 end none, and the next resume takes them over. The one exception is a shell no
 session could ever find (no key or a draft's, and no live owner), closed
 `SHELL_ORPHAN_HOLD_S` after its last client left; never one the keeper held with
 no row, which may be an agent. The service settles the ordinals (no two live
-shells of a session share one; `spawn`'s reply says it) and `panel.list` names a
+shells of a session share one; `spawn`'s reply says it), files a shell spawned
+with a `handle` and no key under its session's id when it has one (`key_for`) and `panel.list` names a
 session's shells, both behind the cap `shells-kept`. **A fork is a new session whose command forks**: launched under an id
 of its own (`claude --resume O --fork-session --session-id F`; `Session.fork_of`
 names O, for the launch alone), it touches nothing of O's. Only a CLI without
