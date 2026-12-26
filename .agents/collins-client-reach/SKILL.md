@@ -370,16 +370,23 @@ in the session's network*). What must stay true (its §3.1):
 - **The holder is remembered as its forwarder registers** (`_reach_holders`: pid
   and start time by agent pty), verified after the start time was read. Its
   connection going forgets nothing, since the namespace is the process's; one
-  that cannot be verified drops its predecessor. `_reach_holder_alive` is the
-  question, at each spawn.
+  that cannot be verified drops its predecessor, which may be a launch on its way
+  out. It registers no second time, so a spawn that finds the session `ready` and
+  no living holder asks once more who its forwarder is. `_reach_holder_alive` is
+  the question, at each spawn.
 - **Two facts of a shell, never one from the other.** `Pty.reach` is the launch
   whose namespace it is in: written at the spawn, never moved. `Pty.owner` is
   whom its programs act for, and follows the session to its next agent
   (`take_over`), so `collins-client` in an `ended` one is the resumed session's.
-  `PanelShells.stays` leaves out the part of a `panel.key` that would file it
-  under another session, or name another's agent; the reply is the same.
+  It is filed under its own session's id (`key_for`), the `history` of its
+  `spawn` unread: a window can be a moment behind on that id. `PanelShells.stays`
+  leaves out the part of a later `panel.key` that would file it under another
+  session, or name another's agent; the reply is the same.
 - **`ended` is the holder's process gone** (`_reach_shells_look`), not `ready`
-  false: a restarting service loses every forwarder for a moment. Looked for as a
+  false: a restarting service loses every forwarder for a moment. **Seen** gone:
+  `ended` is never taken back, so a read that fails for another reason (no
+  descriptor left) ends nothing (`proctree.process_gone`), where a spawn in the
+  same doubt is refused (`process_start_time`). Looked for as a
   forwarder or an agent pty goes, once more 500 ms later (the holder goes with
   pasta, a little after its connection), and every `PROCESS_POLL_MS` while there
   is one to look at. That is a timer of the core's: the tracker's own poll stops

@@ -1,3 +1,4 @@
+import errno
 import io
 import os
 import signal
@@ -496,6 +497,43 @@ def test_a_start_time_that_cannot_be_read_is_none(monkeypatch):
     for text in (b"", b"12 (sh) S 1 2 3", b"12 (sh) " + b"x " * 40):
         monkeypatch.setattr("builtins.open", lambda *_args, text=text, **_kw: io.BytesIO(text))
         assert proctree.process_start_time(12) is None is reachrun.start_time(12)
+
+
+def test_a_process_is_gone_when_its_number_is_nobodys_or_anothers():
+    proc = subprocess.Popen(["sleep", "30"])
+    try:
+        start = proctree.process_start_time(proc.pid)
+        assert proctree.process_gone(proc.pid, start) is False
+        assert proctree.process_gone(proc.pid, start + 1) is True
+    finally:
+        proc.kill()
+        proc.wait(10)
+    assert proctree.process_gone(proc.pid, start) is True
+
+
+@pytest.mark.parametrize(
+    "failure, gone",
+    [
+        (FileNotFoundError(errno.ENOENT, "no such process"), True),
+        (ProcessLookupError(errno.ESRCH, "it went as it was read"), True),
+        (PermissionError(errno.EACCES, "hidden"), False),
+        (OSError(errno.EMFILE, "no descriptor left"), False),
+        (b"", False),
+        (b"12 (sh) S 1 2 3", False),
+        (b"12 (sh) " + b"x " * 40, False),
+    ],
+)
+def test_a_process_that_cannot_be_read_is_not_gone(monkeypatch, failure, gone):
+    """Nor known to be there: the other question is answered None all along."""
+
+    def opened(*_args, **_kw):
+        if isinstance(failure, OSError):
+            raise failure
+        return io.BytesIO(failure)
+
+    monkeypatch.setattr("builtins.open", opened)
+    assert proctree.process_gone(12, 345) is gone
+    assert proctree.process_start_time(12) is None
 
 
 def test_the_supervisor_of_a_ready_session_is_walked_through(tmp_path):

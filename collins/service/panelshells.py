@@ -52,7 +52,8 @@ runs on in it does.
 its session in all of the above, taken over by the session's next agent too:
 whom it acts for follows the session. The namespace it was started in does not,
 and is one session's for good, so a client can't file it under another session
-or name another's agent for it (`stays`).
+or name another's agent for it, neither later (`stays`) nor as it asks for it
+(`ServiceCore._req_spawn` reads no `history` of such a spawn).
 """
 
 from __future__ import annotations

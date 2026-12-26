@@ -466,6 +466,10 @@ class ReachRelay:
         """Whether *pty_id* is `ready`."""
         return pty_id in self._forwarders
 
+    def forwarder(self, pty_id: int) -> object | None:
+        """The forwarder of *pty_id*, as it was registered."""
+        return self._forwarders.get(pty_id)
+
     def reason(self, pty_id: int | None) -> str:
         """What was last said of *pty_id* by `set_reason`."""
         return self._reasons.get(pty_id, REASON_OFF)

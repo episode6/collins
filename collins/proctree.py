@@ -106,6 +106,19 @@ def process_start_time(pid: int) -> int | None:
         return None
 
 
+def process_gone(pid: int, start: int) -> bool:
+    """Whether the process *pid* that started at *start* (`process_start_time`)
+    is seen to be gone: nothing has its number, or another process has. False
+    for whatever else keeps it from being read, which says nothing about it."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            return int(fh.read().rpartition(b")")[2].split()[19]) != start
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def _group_member(pid: int, pgrp: int) -> bool | None:
     """Whether *pid* is a process of the group *pgrp* that can still run code;
     None when it is not one of the group's, or is gone. Raises when it is there

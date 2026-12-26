@@ -1087,8 +1087,11 @@ class ServiceCore:
             pid, start = self._reach_holders[owner]
             joined = {"pty": owner, "pid": pid, "start": start}
         # One that names its session and no key is filed under the session's
-        # id when it has one, as those it had before it got the id were.
-        history = message.get("history") or self.shells.key_for(owner)
+        # id when it has one, as those it had before it got the id were. One in
+        # its session's network is that session's whatever key the request
+        # names (`PanelShells.stays`): a window's may be a moment behind.
+        named = None if joins else message.get("history")
+        history = named or self.shells.key_for(owner)
         try:
             # A panel shell is the user's own: no progress declarations,
             # which the VTE path never gave one either.
@@ -3425,8 +3428,9 @@ class ServiceCore:
         process a shell of the session joins the namespace of. Whether it is
         the holder is asked again after the start time was read, so the two are
         one process's; of one that can't be told, nothing is known, its
-        predecessor included. Kept when its connection goes: the namespace is
-        the process's, which comes back to this service or to the next."""
+        predecessor included, until a spawn asks again (`_reach_shell_refused`).
+        Kept when its connection goes: the namespace is the process's, which
+        comes back to this service or to the next."""
         if pid is None:
             return  # the debug API's stand-in, which is no process
         self._reach_holders.pop(pty_id, None)
@@ -3456,6 +3460,10 @@ class ServiceCore:
         if owner is None:
             return refused(reach.REACH_SHELL_SESSION_MSGID)
         options, ready = self.sessions[owner].session.options, self.reach.has_forwarder(owner)
+        if ready and self._reach_holder_alive(owner) is None:
+            # A forwarder that is there and could not be verified as it
+            # registered (/proc unread, say) registers no second time.
+            self._reach_remember_holder(owner, getattr(self.reach.forwarder(owner), "pid", None))
         if not ready or self._reach_holder_alive(owner) is None or not (options and options.reach_config):
             reason = reach.REASON_OFF if ready else self.reach.reason(owner)
             return refused(reach.REACH_SHELL_NOT_READY_MSGID, {"reason": reason})
@@ -3482,9 +3490,10 @@ class ServiceCore:
         """Tell the shells whose namespace is over (`Pty.reach`): its holder's
         process has gone. Not the forwarder's connection, which a service that
         restarts loses for a moment, nor `ready`, which a session is not while
-        it starts again. True while there is one to look at again."""
+        it starts again. Seen to have gone: `ended` is for good, so a read that
+        failed ends nothing. True while there is one to look at again."""
         for pty in self._reach_joined():
-            if proctree.process_start_time(pty.reach["pid"]) != pty.reach["start"]:
+            if proctree.process_gone(pty.reach["pid"], pty.reach["start"]):
                 self.ptys.set_reach_ended(pty)
         return bool(self._reach_joined())
 

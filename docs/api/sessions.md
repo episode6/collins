@@ -1226,10 +1226,11 @@ says: what ends it, its ordinal and its scrollback, how it is listed, and that
 it belongs to the session's agent again after a resume, so that a program in it
 acts for a session that runs. The resumed agent has another network, and the
 shell stays `ended`. In one thing it is held to more: **it stays its session's**.
-A `panel.key` that would file it under another session's id, or name another
-session's `handle` for it, or one the server does not know, is answered as any
-is and moves nothing of that; its own session's id and handle are taken, and so
-is a `history` of null.
+It is filed under that session's own id, once there is one, whatever `history`
+its `spawn` names. A `panel.key` that would file it under another session's id,
+or name another session's `handle` for it, or one the server does not know, is
+answered as any is and moves nothing of that; its own session's id and handle are
+taken, and so is a `history` of null.
 
 *In Collins (informative):* the session and its shells are in a network
 namespace of the session's own. A program in there cannot gain privileges, so
@@ -1391,8 +1392,8 @@ id belong to it from then on, so that a program in one of them acts for a
 session that runs. A fork is a session of its own, and has none of its origin's.
 A client can move a shell to another session, with one exception: a shell
 [in its session's network](#a-terminal-in-the-session-s-network) is never filed
-under another session's id, nor made to belong to another session, by a
-`panel.key`.
+under another session's id, nor made to belong to another session, by its `spawn`
+or by a `panel.key`.
 
 **What ends one.** Three things, and no other:
 

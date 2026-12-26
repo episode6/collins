@@ -770,11 +770,14 @@ def check_shell_in_network(r: Reach, notes: list[str]) -> None:
         return reply["pty"]
 
     other = spawn_session(r.run, r.a, notes)
+    elsewhere = f"kit-elsewhere-{os.getpid()}"
     session_probe = r.probe
     try:
         end.offer(r.pty, net=True, routes=NET_A)
         r.expect("a network offered", net=True, routes=NET_A)
-        joined, plain = shell(reach=True), shell()
+        joined, plain = shell(reach=True, history=elsewhere), shell()
+        if r.run.claims(r.p.CAP_SHELLS_KEPT) and joined in _entries(r, session=elsewhere):
+            raise CheckFailed("the shell is filed under the other id its spawn's `history` named")
         _listed_as(r, {joined: "joined", plain: None}, "with one shell in the network and one that is not")
         info = {pty: r.a.call("pty.info", pty=pty).get("reach") for pty in shells}
         if info != {joined: "joined", plain: None}:
@@ -804,7 +807,6 @@ def check_shell_in_network(r: Reach, notes: list[str]) -> None:
             raise CheckFailed("the shell did not come back to its prompt")
 
         # It stays its session's.
-        elsewhere = f"kit-elsewhere-{os.getpid()}"
         for fields in ({"history": elsewhere, "handle": other.handle}, {"history": elsewhere}):
             reply = r.a.call("panel.key", pty=joined, **fields)
             if not reply.ok:

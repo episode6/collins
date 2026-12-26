@@ -8,6 +8,8 @@ session's programs ask on (`start_reach`), with a real caller. The relay's
 own logic is `tests/test_reach_relay.py`'s, the socket's
 `tests/test_reachserver.py`'s."""
 
+import errno
+import io
 import json
 import os
 import shutil
@@ -2011,14 +2013,17 @@ def test_an_ordinary_shell_is_what_it_was(lent):
 NOT_READY = reach.REACH_SHELL_NOT_READY_MSGID
 
 
-def another_process_has_its_number(served):
-    pid, start = served.core._reach_holders[served.session]
-    served.core._reach_holders[served.session] = (pid, start - 1)
-
-
 def it_has_gone(served):
     served.holder.kill()
     served.holder.wait()
+
+
+def not_to_be_told(served):
+    """The process that registered is not seen in the holder's place, neither
+    then nor when a shell is asked for."""
+    served.core._reach_holder = lambda *_args: False
+    served.core._reach_forwarder(served.session, registered(served.holder))
+    assert served.core._reach_holders == {} and served.core.reach.has_forwarder(served.session)
 
 
 REFUSED = {
@@ -2030,10 +2035,7 @@ REFUSED = {
         lambda s: s.core._reach_forwarder(s.session, None), {}, NOT_READY, {"reason": "off"},
     ),
     "with its holder gone": (it_has_gone, {}, NOT_READY, {"reason": "off"}),
-    "with its holder's number another's": (another_process_has_its_number, {}, NOT_READY, {"reason": "off"}),
-    "with its holder not known": (
-        lambda s: s.core._reach_holders.clear(), {}, NOT_READY, {"reason": "off"},
-    ),
+    "with its holder not to be told": (not_to_be_told, {}, NOT_READY, {"reason": "off"}),
     "with no config": (
         lambda s: setattr(
             session_of(s, s.session), "options", replace(session_of(s, s.session).options, reach_config="")
@@ -2060,6 +2062,46 @@ def test_a_shell_that_cannot_be_in_the_network_is_refused(lent, why):
     assert lent.forks == []
     assert (lent.core.ptys.rows(), lent.core.ptys._next_id) == (rows, following)
     assert lent.core._reach_shells_poll == 0
+
+
+@pytest.mark.parametrize("why", ["not in its place", "not read", "its number another's"])
+def test_a_holder_that_could_not_be_told_is_asked_for_again(lent, monkeypatch, why):
+    """The forwarder is there and registers no second time, so the next shell
+    asks who it is: once the look works, the shell joins and it is known."""
+    core, session, holder = lent.core, lent.session, lent.holder
+    held = (holder.pid, began(holder.pid))
+    if why == "its number another's":
+        core._reach_holders[session] = (holder.pid, held[1] - 1)
+    else:
+        with monkeypatch.context() as patched:
+            if why == "not read":
+                patched.setattr(core_mod.proctree, "process_start_time", lambda _pid: None)
+            else:
+                patched.setattr(core, "_reach_holder", lambda *_args: False)
+            core._reach_forwarder(session, registered(holder))
+            assert core._reach_holders == {} and core.reach.snapshot(session)["ready"]
+            assert refused_shell(lent) == (NOT_READY, {"reason": "off"}) and lent.forks == []
+            assert core._reach_holders == {}
+    reply = network_shell(lent)
+    assert reply["reach"] == "joined" and core._reach_holders == {session: held}
+    assert core.ptys.get(reply["pty"]).reach == {"pty": session, "pid": held[0], "start": held[1]}
+
+
+def test_asking_again_goes_by_the_forwarder_that_is_there(lent, sleeper):
+    """The one before it is not found again, nor is the debug API's stand-in,
+    which is no process, asked: a holder named beside it stays."""
+    core, session, late = lent.core, lent.session, sleeper()
+    core._reach_forwarder(session, registered(late))
+    core._reach_holders[session] = (lent.holder.pid, began(lent.holder.pid) - 1)
+    network_shell(lent)
+    assert core._reach_holders == {session: (late.pid, began(late.pid))}
+    core.debug_reach_forwarder(session)
+    core.debug_reach_holder(session, lent.holder.pid)
+    network_shell(lent)
+    assert core._reach_holders == {session: (lent.holder.pid, began(lent.holder.pid))}
+    kept = dict(core._reach_holders)
+    it_has_gone(lent)
+    assert refused_shell(lent) == (NOT_READY, {"reason": "off"}) and core._reach_holders == kept
 
 
 def test_a_shell_asked_for_with_no_handle_at_all_is_refused(lent):
@@ -2199,6 +2241,37 @@ def test_a_shells_network_is_over_when_its_holder_is_gone(lent, sleeper, monkeyp
     assert lent.window.request({"t": "attach", "pty": untold, "cols": 80, "rows": 24})["reach"] == "ended"
     if told_by == "poll":
         assert pump(5, lambda: core._reach_shells_poll == 0)  # with none left to look at
+
+
+@pytest.mark.parametrize("failure", [OSError(errno.EMFILE, "no descriptor left"), None])
+def test_a_look_that_cannot_read_the_holder_ends_nothing(lent, monkeypatch, failure):
+    """`ended` is never taken back, so it takes a holder seen to be gone: a
+    shell whose holder could not be read is `joined` still, and looked at
+    again."""
+    monkeypatch.setattr(core_mod, "PROCESS_POLL_MS", 60)
+    core, stat = lent.core, f"/proc/{lent.holder.pid}/stat"
+    shell = core.ptys.get(network_shell(lent)["pty"])
+    lent.window.request({"t": "attach", "pty": shell.id, "cols": 80, "rows": 24})
+    row, looked = dict(core.ptys.rows()[shell.id]), []
+
+    def opened(path, *args, _open=open, **kwargs):
+        if path != stat:
+            return _open(path, *args, **kwargs)
+        looked.append(path)
+        if failure is not None:
+            raise failure
+        return io.BytesIO(b"what no kernel writes")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("builtins.open", opened)
+        core._reach_shells_soon()
+        assert pump(5, lambda: len(looked) > 3)  # now, and by the timer
+        assert core._reach_holder_alive(lent.session) is None  # in doubt, none is started
+    assert shell.reach_fact == "joined" and core._reach_shells_poll
+    assert core.ptys.rows()[shell.id] == row and ended(lent.window, shell.id) == ["joined"]
+    it_has_gone(lent)
+    assert pump(5, lambda: shell.reach_fact == "ended")
+    assert ended(lent.window, shell.id) == ["joined", "ended"]
 
 
 def test_nothing_is_looked_at_with_no_shell_in_a_network(lent):

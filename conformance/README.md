@@ -201,7 +201,7 @@ read the client's end and goes on sending, whose writes fail; and that a session
 shell in the network of a session restarted into one: refused while nobody lends
 the session a network, then `joined` in every reply and entry that says so, a
 connection of its program asked of the session's client, the shell no other
-session's whatever a `panel.key` names, and `ended`, at its prompt and for good,
+session's whatever its `spawn` or a `panel.key` names, and `ended`, at its prompt and for good,
 once the session has restarted. A server that is not `available` (its
 machine makes no network namespace, as in most containers) has these skipped,
 one by one, with the server's own reason.

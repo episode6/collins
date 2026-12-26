@@ -391,8 +391,9 @@ the glue, as the tab's.
   `collins-client-reach`, "A terminal in the namespace") is a shell of its
   session in all of this: found, taken over, kept and ended as the others are.
   Its namespace is `Pty.reach`, one launch's for good, and its `owner` follows
-  the session like any shell's; `panel.key` cannot take it to another session
-  (`PanelShells.stays`: the reply says nothing of it). Nothing tells a shell by
+  the session like any shell's; neither the `history` of its `spawn` nor a
+  `panel.key` takes it to another session (`PanelShells.stays`: the reply says
+  nothing of it). Nothing tells a shell by
   its owner which network it is in: that is `Pty.reach_fact`, `joined` or
   `ended`, there in `panel.list` and the attach reply.
 - **A sandboxed shell holds its box** (`PanelShells._hold_box`, beside the

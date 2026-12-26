@@ -1134,6 +1134,29 @@ def test_a_network_shell_is_filed_as_any_other(life, network):
     assert said == {5: 5, 2: 6, None: 7, 0: 0}
 
 
+def test_a_network_shell_is_its_own_sessions_whatever_key_it_asks_for(life, network):
+    """The session's whose network it is in, which another's id in the request
+    takes it from in nothing: not in a list, nor at that one's resume, nor as
+    that one is put away. An ordinary shell goes where it asks, as it did."""
+    alpha, beta = life.ids["alpha1"], life.ids["beta1"]
+    agent = life.run(alpha)
+    network.lend(agent)
+    pty = network.shell(agent, history=beta, mark=False)
+    plain = life.shell(handle=life.handle(agent), history=beta, mark=False)
+    shell, ordinary = life.core.ptys.get(pty), life.core.ptys.get(plain)
+    assert (shell.history, shell.owner) == (alpha, agent) and row_of(life, pty)["history"] == alpha
+    assert (ordinary.history, ordinary.owner) == (beta, agent)
+    assert network.facts(session=alpha) == {pty: "joined", plain: None}  # (both its agent's)
+    assert network.facts(session=beta) == {plain: None}
+    other = life.run(beta, body="exec sleep 301", cwd="beta")
+    assert (shell.owner, shell.handle) == (agent, life.handle(agent))
+    assert (ordinary.owner, ordinary.handle) == (other, life.handle(other))
+    assert network.facts(session=beta) == network.facts(pty=other) == {plain: None}
+    life.archive(beta)
+    assert life.gone(other) and life.gone(plain) and life.alive(pty, agent)
+    assert network.facts(session=alpha) == {pty: "joined"}
+
+
 def test_a_network_shell_outlives_its_tab_its_client_and_its_agent(life, network):
     """And its network ends with the launch it was opened beside, which the
     list says of it and nothing of the ordinary one."""
@@ -1268,9 +1291,10 @@ def test_a_tab_that_comes_back_names_its_network_shell_as_any_other(life, networ
 def test_a_network_shell_opened_before_its_session_has_an_id_follows_it(life, network):
     agent = life.run()
     network.lend(agent)
-    pty = network.shell(agent, mark=False)
+    pty = network.shell(agent, history=life.ids["beta1"], mark=False)
     shell = life.core.ptys.get(pty)
     assert shell.history is None and network.facts(pty=agent) == {pty: "joined"}
+    assert network.facts(session=life.ids["beta1"]) == {}
     network.key(pty, history=life.ids["beta1"])
     assert shell.history is None
     sid = life.write(life.tmp / "alpha")
