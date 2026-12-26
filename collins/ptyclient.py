@@ -337,7 +337,8 @@ class ClientTerminal:
             if event.get_button() == Gdk.BUTTON_PRIMARY and not self.guard.up:
                 self.hold.press()
         elif self.hold.held and (
-            (kind == Gdk.EventType.BUTTON_RELEASE and event.get_button() == Gdk.BUTTON_PRIMARY)
+            kind == Gdk.EventType.GRAB_BROKEN
+            or (kind == Gdk.EventType.BUTTON_RELEASE and event.get_button() == Gdk.BUTTON_PRIMARY)
             # A release that never came here.
             or (
                 kind == Gdk.EventType.MOTION_NOTIFY
@@ -345,13 +346,24 @@ class ClientTerminal:
             )
         ):
             # After VTE has had the release and finished its selection.
-            GLib.idle_add(self._end_hold, priority=GLib.PRIORITY_DEFAULT)
+            self._end_hold_soon()
         return Gdk.EVENT_PROPAGATE
 
-    def _end_hold(self) -> bool:
+    def _end_hold_soon(self) -> None:
+        """`_end_hold` once this event is over, unless another drag has begun
+        by then: its own release feeds what is kept."""
+        press = self.hold.presses
+
+        def end() -> bool:
+            if self.hold.presses == press:
+                self._end_hold()
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(end, priority=GLib.PRIORITY_DEFAULT)
+
+    def _end_hold(self) -> None:
         for data, flags in self.hold.drain():
             self._feed(data, flags)
-        return GLib.SOURCE_REMOVE
 
     def on_event(self, event: dict) -> None:
         if event.get("pty") != self.pty:
@@ -476,7 +488,7 @@ class ClientTerminal:
             return
         if self.hold.commit(data):
             # Not from inside VTE's own handler.
-            GLib.idle_add(self._end_hold, priority=GLib.PRIORITY_DEFAULT)
+            self._end_hold_soon()
         was_up = self.guard.up
         if not self.guard.on_commit(data):
             self.dropped_commits += 1
@@ -515,6 +527,10 @@ class ClientTerminal:
         self._motion.flush()
 
     def _on_focus_changed(self, terminal, _pspec) -> None:
+        if self.hold.held and not terminal.has_focus():
+            # A dialog or another window came over the drag: its release may
+            # never be heard here.
+            self._end_hold_soon()
         if self.pty is None or self._exited:
             return
         try:

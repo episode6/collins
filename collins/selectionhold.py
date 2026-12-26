@@ -35,11 +35,13 @@ class SelectionHold:
 
     def __init__(self) -> None:
         self.held = False
+        self.presses = 0  # which drag this is: a drain put off for one must not end the next
         self._frames: list[tuple[bytes, int]] = []
         self._size = 0
 
     def press(self) -> None:
         self.held = True
+        self.presses += 1
 
     def commit(self, data: bytes) -> bool:
         """VTE committed *data*. True when that ends the hold: the press was

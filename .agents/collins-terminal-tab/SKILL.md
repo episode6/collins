@@ -1328,7 +1328,8 @@ commands running *here* for a session it ends first:
   `tests/test_selectionhold.py`): any `feed()` makes VTE 0.84 drop a selection
   that is still being dragged, even one of a title or of the same text (output
   read from a child of VTE's own doesn't), so output waits from the primary
-  press to the release and is fed after it. A press VTE reports to the program
+  press to the release and is fed after it (or once the grab is broken or the
+  terminal loses the focus, since the release may then never come). A press VTE reports to the program
   (mouse tracking on, no Shift) ends the hold at once: that drag is the
   program's, which needs its repaints. A finished selection outlives output
   that leaves its own text alone.

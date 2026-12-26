@@ -35,6 +35,26 @@ def test_a_press_reported_to_the_program_is_no_selection():
         assert not hold.take(b"a", 0)
 
 
+def test_output_kept_before_the_report_is_given_back():
+    hold = SelectionHold()
+    hold.press()
+    assert hold.take(b"a", 0)
+    assert hold.commit(b"\x1b[<0;13;8M")
+    assert hold.drain() == [(b"a", 0)]
+
+
+def test_each_press_is_a_drag_of_its_own():
+    hold = SelectionHold()
+    hold.press()
+    first = hold.presses
+    hold.take(b"a", 0)
+    hold.release()
+    hold.press()
+    assert hold.presses != first
+    assert hold.take(b"b", 0)
+    assert hold.drain() == [(b"a", 0), (b"b", 0)]
+
+
 def test_typing_and_focus_reports_leave_the_hold_alone():
     hold = SelectionHold()
     hold.press()
