@@ -658,6 +658,7 @@ class Keeper:
                 number = message.get("signal")
                 if not isinstance(number, int) or not 1 <= number < 65:
                     return {"ok": False, "error": "invalid"}, []
+                self.reap_exited()  # what has exited by now is gone, though a zombie takes a signal
                 if not entry.alive():
                     return {"ok": False, "error": "gone"}, []
                 try:

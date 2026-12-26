@@ -479,6 +479,18 @@ def test_a_list_collects_before_it_answers(table):
     assert listed["alive"] is False and listed["status"] == 0
 
 
+def test_a_signal_collects_before_it_answers(table):
+    """A signal to a zombie is a success to the kernel: nothing had it."""
+    gone, runs = table.zombie(), table.run(["sleep", "30"])
+    term = {"t": "signal", "signal": signal.SIGTERM}
+    table.collects(gone.pid)
+    assert table.keeper._handle({**term, "id": gone.id}, [], [])[0] == {"ok": False, "error": "gone"}
+    assert table.keeper._reap(gone, 0) == {"ok": True, "status": 0, "alive": False}
+    table.collects(runs.pid)
+    assert table.keeper._handle({**term, "id": runs.id}, [], [])[0] == {"ok": True}
+    assert os.WTERMSIG(table.waitpid(runs.pid, 0)[1]) == signal.SIGTERM
+
+
 def test_a_child_the_keeper_cannot_wait_for_is_judged_by_proc(table):
     gone, runs = table.zombie(), table.run(["sleep", "30"])
     table.waitpid(gone.pid, 0)
