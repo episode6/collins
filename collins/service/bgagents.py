@@ -180,6 +180,9 @@ class BackgroundAgents:
         self.replay()
         self.sync_rows()
         self.refresh_affordances()
+        # The sessions adopted from the last service came before this was
+        # there to hear of them.
+        self.sync_busy_poll()
 
     def stop(self) -> None:
         """Leave no timer, no listener and no landing behind: the safety

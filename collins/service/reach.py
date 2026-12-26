@@ -106,8 +106,8 @@ DIAL_GRACE_S = 2
 # `streams` and `commands` changes of the `reach` event, one per this long
 # per pty.
 COUNTS_HOLD_MS = 500
-# What an offer's routes must not overlap: this network, the loopback (a
-# session never reaches "this device itself"), multicast and above.
+# What an offer's routes must not overlap: this network, the loopback (what
+# listens on a client's alone is never lent), multicast and above.
 _FORBIDDEN = tuple(ipaddress.IPv4Network(net) for net in ("0.0.0.0/8", "127.0.0.0/8", "224.0.0.0/3"))
 _ROUTE_RE = re.compile(r"(?:(?:0|[1-9][0-9]{0,2})\.){3}(?:0|[1-9][0-9]{0,2})/(?:0|[1-9][0-9]?)")
 _HOST_RE = re.compile(r"(?:(?:0|[1-9][0-9]{0,2})\.){3}(?:0|[1-9][0-9]{0,2})")

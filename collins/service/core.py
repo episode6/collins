@@ -709,7 +709,7 @@ class ServiceCore:
         record.pty_id = pty.id
         pty.handle = record.handle
         self.sessions[pty.id] = record
-        record.session.adopt(pty.cwd, box=pty.box or "", plan=pty.plan)
+        record.session.adopt(pty.cwd, box=pty.box or "", plan=pty.plan, attached=pty.attached)
         self._reach_adopted(record)
         # The constructor only aims the parser at the file; the tail (the
         # file monitor, the backstop poll and the first read) starts here,
@@ -1392,6 +1392,8 @@ class ServiceCore:
         # the spawn (the session's own set-up) leaves no pty without its
         # record: the exit still reaches the session's clean-up.
         self.sessions[pty_id] = record
+        # Settled with the launch, before there was a pty to say it of.
+        self.ptys.set_attached(pty, session.attached_background)
 
     def _on_pty_output(self, pty: ptyserver.Pty) -> None:
         record = self.sessions.get(pty.id)
@@ -2924,9 +2926,7 @@ class ServiceCore:
         options = record.session.options if record is not None else None
         if options is None or not options.reach or not options.reach_config:
             return False
-        return proctree.is_reach_holder(
-            pid, pty.child_pid(), providers.reachrun_path(), options.reach_config
-        )
+        return proctree.is_reach_holder(pid, pty.child_pid(), options.reach_config)
 
     def _reach_forwarder(self, pty_id: int, forwarder) -> None:
         """The forwarder of *pty_id* came (or, None, went): `ready` is
@@ -2961,14 +2961,16 @@ class ServiceCore:
     def _reach_adopted(self, record: hosting.SessionRecord) -> None:
         """A session the keeper held was launched as its row says, and was
         asked to as its record does; one this machine could not launch so
-        reads `unavailable` again."""
+        reads `unavailable` again. One attached to a background agent was
+        never launched so, whatever the machine can: it reads `off`, as it
+        did."""
         session = record.session
         launched = session.options is not None and session.options.reach
         recorded = self.state is not None and bool(session.session_id)
         session.reach_asked = launched or (
             recorded and self.state.reach_session(session.session_id) is True
         )
-        if session.reach_asked and not launched:
+        if session.reach_asked and not launched and not session.attached_background:
             session.reach_refused = True
             self._reach_tell("set_reason", record.pty_id, reach.REASON_UNAVAILABLE)
 

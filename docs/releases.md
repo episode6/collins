@@ -176,8 +176,9 @@ downloads of each version, see the
   session's sidebar row then has a mark, with *Stop Client Access* in its menu,
   and the status icon's menu says how many sessions have access. Archiving or
   trashing a session that no tab shows ends its access. A session
-  passes what it has on to the ones it starts with `start_session`, until you
-  stop its access.
+  passes what it has on to the ones it starts with `start_session`; each is
+  stopped by itself, and *Stop Client Access* says how many others still have
+  access.
   [Client access](/guide/features#client-access) has the details. *Client
   network for new sessions* is unavailable, with the reason under it, on a
   service that cannot launch such a session.
@@ -372,6 +373,10 @@ downloads of each version, see the
   same spot in a tab you move, split, rotate or maximize; Tab starts from
   there. When the last tab of a row closes or its terminal exits, it goes back
   to the agent.
+
+- **A session attached to a background agent still shows it at work after a
+  service restart.** The restarted service took it for a plain session and
+  stopped asking the CLI whether the agent was busy.
 
 - **A shell left open keeps its work through a service restart.** A tab
   whose agent had exited, with only its shell left, could lose that shell

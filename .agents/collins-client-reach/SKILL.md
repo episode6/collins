@@ -62,7 +62,7 @@ Commands are whole. Of the network, everything but the person's switch:
 | the `reach` event | `ready` with the forwarder there; else `reason` `off`, `unavailable` or `failed` | never |
 | `reach.restart` | restarts, either way; nothing in a window asks for it | PR-R4b |
 | a `tcp` stream | the forwarder asks for one; the window dials it, for a pty whose network is on, which only a test can say (`set_session(net=True)`) | PR-R4b |
-| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none yet; and while a session is lent one, at once on an edit and every 15 s | PR-R4b |
+| Preferences' *Networks* (`reach_routes`) | read for each offer of a network, of which there are none yet; and while a session is lent one, at once on an edit and every 15 s. *Detect* fills the row and writes nothing: only the row's apply does, since a kept list is fixed and an empty one follows the device | PR-R4b |
 | `reach_net` (`AppState.set_reach_net`) | a record in `ui-state.json` nobody writes or reads; its entries keep keys this version does not know | PR-R4b |
 | the chip | the Commands box alone | PR-R4b |
 | Preferences' *Client network for new sessions* | a switch where the probe says yes; else insensitive, with the service's words under it | never |
@@ -138,8 +138,9 @@ payload). `ExecEnd` is the `LocalEnd` over it.
   `proctree.is_reach_holder`). Three steps from the pty's shell, no more and no
   fewer: child of pasta (a session leader with no terminal, which tells it from
   the supervisor's other child, the session), child of this launch's supervisor
-  (its argv names `reachrun.py` and the `reach_config` in the session's
-  options), child of the shell. What can't be read is no holder. So no program
+  (its argv names the `reach_config` in the session's options, and `reachrun.py`
+  by the file's name alone, since an upgrade may have moved the file under a
+  session that runs on), child of the shell. What can't be read is no holder. So no program
   of a session, boxed or not, is its forwarder, puts it out, or opens a
   connection past its check of the destination; and a launch that fell back, a
   CLI typed again by hand and a plain session have none. Anything between those
@@ -232,7 +233,8 @@ the pty's shell
   passes its parent's `reach_asked` on. A resume of a session the CLI's daemon
   runs (`claude attach`) is never launched so: the daemon has its own network.
   `reach.restart` is refused for one (`Session.can_restart`) with nothing
-  recorded: it would only be attached to again.
+  recorded: it would only be attached to again. The next service knows one by
+  its pty row's `attached`, and tells it `off` as this one did.
 - **The config** (`reach.write_config`) names the tools as the probe found them,
   the socket and the pty, so it is written once the pty has its id, with the
   path settled before; a config that is missing is one more plain launch. No box
@@ -284,15 +286,11 @@ its whole life. It is the trust boundary.
   whose access has just ended. A pty that has a record keeps it. This is the one
   record nobody ticked, and it is made here because the service must not be able
   to widen what a person lent.
-- **A child's kinds follow their lender's** (D31's second part), or an agent
-  could make a grant outlast the person's stop by starting sessions. A record
-  knows its `lender` and which kinds it `inherited`. Every change goes through
-  `_set`, which turns the kinds that are off now off in the lender's heirs too
-  (`_take_from_heirs`, transitive, under the same hold of `_lock` as the
-  lender's own change), each with its own hang-up, offer and `on_change`. A kind
-  named to `set_session` on the child, on or off, is the child's own from then
-  on; None leaves it inherited, so never pass a kind the person did not move.
-  `forget(lender)` is no taking back: the children keep what they have as theirs.
+- **A child's record is its own** from then on (D31, the user's ruling: "each
+  session has to be stopped separately"). Nothing its parent's record does later,
+  off, on or gone, reaches it, so a stop of the first session leaves lent the
+  ones it started. The window says how many still are (`_stop_client_access`'s
+  toast, D42), and each has its mark and its own stop.
 - **An exit with no tab.** `App._on_lent_pty_exited` hears the pty table. An exit
   with a status forgets. One with none is a CLI that left a living shell, or an
   exit nobody knows the status of: it asks `pty.info` and forgets on "no such
@@ -352,16 +350,12 @@ goes off).
   and `connect_ex` runs under `_commands_lock` unless it was cut. So a
   `set_session(net=False)` either is seen by the check or finds the entry, and
   when it has returned nothing leaves this device. Keep that order.
-- **This device is never dialled** (`_is_own`), though the subnet lent has its
-  address in it, and a list may name it: a session would reach what listens
-  here, past the firewall. Asked by a bind, at the dial, under the same lock as
-  `connect_ex`: a list read earlier is stale when the network moves, and the
-  connected socket's own name is no answer (a dial to a second address leaves
-  from the first). None is "cannot tell" and dials nothing. The tests' `lan`
-  answers it for them, since every listener of theirs is this machine.
+- **This device's own address on a lent network is dialled like any other, and
+  the loopback is not** (D35, the user's ruling): `127.0.0.0/8` and `0.0.0.0/8`
+  are in no offer, on either end, whatever the list says.
 - **Every end from outside goes through `_hang_up(pty, kinds)`**, which cuts the
   connections of `net` (`shutdown`, on the asking thread) as it hangs up the
-  commands of `exec`: the switch, the lender's cascade, `forget`, the link, the
+  commands of `exec`: the switch, `forget`, the link, the
   channel. **Only the reactor closes a socket** (`_drop`): a number closed on
   another thread could be another file's by the time the selector looks at it.
 - **A clean close by the service is not the end of the bytes** (R8). `reach.close`
@@ -382,10 +376,21 @@ goes off).
   network nothing is read and the reactor does not tick.
 - **One place reads them**, `_current_routes`, on the reactor alone: `ip` twice,
   1 s each at worst, no stream's bytes moving meanwhile. The answer stands for
-  `ROUTES_FRESH_S`, for a parent and its heirs; `routes_changed` and
-  `link_lost` drop it, a read under way included. A failed read is no network:
-  a stale one is what this exists for. `networks()` is the last answer and
-  `read_networks()` asks for one with nothing lent, both for a surface to show.
+  `ROUTES_FRESH_S`, for a parent and its children; `routes_changed` and
+  `link_lost` drop it, a read under way included. `networks()` is the last list
+  read and `read_networks()` asks for one with nothing lent, both for a surface
+  to show.
+- **A read that failed (None) is not a device on no network (`[]`)**, and what it
+  does depends on who asked. The look every `ROUTES_CHECK_S` leaves everything as
+  it is, since a slow `ip` is no Wi-Fi gone; the fourth such look in a row
+  (`ROUTES_UNREAD_MAX`) offers nothing to everybody, and the look right after an
+  edit (`_edited`) does at once. An offer the person asked for names what the
+  session has, so a tick of *Commands* cuts nothing; it is no look, so what it
+  keeps still goes at the fourth. That list is the record's, read in the hold of
+  the lock where a read's answer would be written, and `[]` while an edit waits
+  for its look: never a copy from before the read, or a failed read could lend
+  again what was switched off or taken off the list meanwhile. `[]` read is
+  offered at once, whoever asked.
 
 **`reachroutes.py`** keeps a route only if it is private, with no gateway, over
 a device that is up, reads `ether` and has no `info_kind` (every software device

@@ -470,17 +470,17 @@ an address is dialled (`_dial`, the one place that connects) only while the
 network is on for that pty and the address, parsed and never resolved, is
 inside the routes **last offered**, read at that moment (`_may_dial`) and once
 more with the socket already in the table, so nothing leaves after
-`set_session(net=False)` has returned, and never when it is an address of this
-device itself (`_is_own`, asked of the kernel by a bind, in the same step as the
-connect: refused `policy`; a kernel that cannot tell dials nothing, `error`).
-The routes are `reachroutes`'
+`set_session(net=False)` has returned. The routes are `reachroutes`'
 (GTK-free): the device setting `reach_routes`, else the private networks this
 device is on by Ethernet or Wi-Fi (`ip -json`, no VPN, bridge or gateway),
 read on the reactor, once a second at most (`_current_routes`), cleaned by the
 service's own rule: for each offer of the network and, while any session is
 lent one, at once when the person edits the list (`routes_changed`) and every
 `ROUTES_CHECK_S`, a session whose last offer named others being offered them
-anew with the switches as they are then (`_follow_networks`). Its reactor
+anew with the switches as they are then (`_follow_networks`; a look that could
+not read them, None and not `[]`, changes nothing until the fourth in a row, and
+an offer the person asked for then names what the session has, or none while
+an edit of the list waits for its look). Its reactor
 thread owns the pipes and the sockets, sends the offers and opens the channel
 (`SocketLink.open_reach`, which blocks; tried again after 2 s, then every
 10 s, while an offer needs it, and a channel that closes alone before it
@@ -503,10 +503,8 @@ or a trash of the session included, below):
 **what is lent outlives the tab**. `on_change` tells the app of every move
 (on whatever thread), and a `parent` event makes the child's record a copy of
 the parent's when that has something on (`child_started`), the one record
-nobody ticked. What it has from the parent stays the parent's to lose: a kind
-going off there goes off in every record that inherited it, down the chain,
-under the same hold of the lock (`_take_from_heirs`); a kind the person set on
-the child is its own, and all of them are once the parent has ended. The reach channel closing alone (`on_reach_closed`) ends the
+nobody ticked: its own from then on, so each session is stopped by itself, and
+*Stop Client Access* says how many others still have something. The reach channel closing alone (`on_reach_closed`) ends the
 streams and keeps the offers and the link. A window that dies without a
 quit has **the guard** (`reachguard.py`, standard library only, run by its
 path; one per app process from the first command on, and no command starts
@@ -884,7 +882,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | A sandboxed session's box: its `$HOME` (`home/`), the carrier its live grants mount in (`grants/`), its anchors | `~/.local/share/collins/sandbox/<box id>/` |
 | Per-launch sandbox plan | `$XDG_RUNTIME_DIR/collins/<app id>/sandbox/<uuid>.json` (mode 0600, unlinked when the tab's shell exits; with no runtime dir, `~/.local/state/collins/sandbox/<app id>/` — never the temp dir, which every box shares) |
 | Sandbox grants per session, keyed by box id; per-project defaults for new sessions; the session tools each sandboxed session is offered, by box id, over the defaults in the settings; the session → box map; the sandbox switches | `state.json` |
-| The pty table, by app id (a row per live pty: kind, session, cwd, pid, size, box, plan, options; an agent's `minted`, the id its CLI was launched with, until its session is bound; a shell's history key and ordinal, and its `owner`: the agent pty it is a panel of, which is who a program in it acts for) and the next pty id per app id: `state.json` is shared by every app id and each has a keeper of its own, so a service reads, adopts, drops and prunes only its own app id's rows (PR-3.6's ruling on the review of PR 629) | `state.json` (`ptys: {<app id>: {<pty id>: row}}`, `pty_next_id: {<app id>: n}`; `AppState.set_pty(app_id, …)` / `remove_pty` / `set_pty_next_id`, written by the service's `PtyServer`: an agent's pty and a panel shell's) |
+| The pty table, by app id (a row per live pty: kind, session, cwd, pid, size, box, plan, options; an agent's `minted`, the id its CLI was launched with, until its session is bound; a shell's history key and ordinal, and its `owner`: the agent pty it is a panel of, which is who a program in it acts for; an agent's `attached`, there only while the session is attached to a background agent) and the next pty id per app id: `state.json` is shared by every app id and each has a keeper of its own, so a service reads, adopts, drops and prunes only its own app id's rows (PR-3.6's ruling on the review of PR 629) | `state.json` (`ptys: {<app id>: {<pty id>: row}}`, `pty_next_id: {<app id>: n}`; `AppState.set_pty(app_id, …)` / `remove_pty` / `set_pty_next_id`, written by the service's `PtyServer`: an agent's pty and a panel shell's) |
 | A live pty's saved screen model (`termscreen.Screen.dump()` as JSON plus the mode tracker's `modes`, what a restarted service adopts the pty with and repaints from), by app id; removed with the pty's row, kept at a suspend, pruned at service start (a file right under `pty/`, the pre-3.6 layout, with them) | `~/.local/state/collins/pty/<app id>/<pty id>.model` |
 | Model catalog, update-check stamp | `~/.cache/collins/` |
 | Images the service fetched for `show_image` and PR bodies (`kind=remote`, a day; `service.blobs.RemoteBlobs`) | `~/.cache/collins/remote-images/<sha1 of the url><suffix>` (the service's machine) |

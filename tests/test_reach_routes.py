@@ -117,6 +117,10 @@ def test_the_persons_list_wins_and_an_unusable_one_offers_nothing(monkeypatch):
     assert reachroutes.current_routes(["10.8.0.0/16"]) == ["10.8.0.0/16"]
     assert reachroutes.current_routes(["x"]) == [] and asked == []
     assert reachroutes.current_routes([]) == found and asked == [1]
+    monkeypatch.setattr(reachroutes, "detect_routes", lambda: asked.append(2))  # it could not tell
+    assert reachroutes.current_routes([]) is None and asked == [1, 2]
+    assert reachroutes.current_routes(["10.8.0.0/16"]) == ["10.8.0.0/16"]
+    assert reachroutes.current_routes(["x"]) == [] and asked == [1, 2]
 
 
 # ---- the detection -----------------------------------------------------------------
@@ -148,7 +152,7 @@ def test_the_network_of_the_wifi_is_found():
         ([], route("10.1.2.3", "wlan0")),
         ([], route("127.0.0.0/8", "lo")),
         ([], {"dev": "wlan0"}),
-        ([], "10.1.0.0/16"),
+        ([], {"dst": 5, "dev": "wlan0"}),
     ],
 )
 def test_what_is_not_this_devices_own_network_is_dropped(links, dropped):
@@ -190,13 +194,22 @@ def test_with_only_a_default_route_there_is_nothing():
         b"\xff",
         b"",
         {"dst": "10.0.0.0/8"},
+        {},
+        "",
         3,
         None,
-        [None, 3, "x", [], {"ifname": ["wlan0"], "flags": 5, "link_type": "ether", "linkinfo": 7}],
+        [WIFI, WIFI_NET, "10.1.0.0/16"],
+        [{"ifname": ["wlan0"], "flags": 5, "link_type": "ether", "linkinfo": 7, "dev": ["wlan0"]}],
     ],
 )
 @pytest.mark.parametrize("which", ["link", "route"])
-def test_a_failure_or_garbage_is_no_network_and_no_exception(which, bad):
+def test_networks_that_could_not_be_read_are_not_none(which, bad):
+    """Whichever of the two runs it was, and with no exception."""
     ip = Ip(bad if which == "link" else [LO, WIFI], bad if which == "route" else [WIFI_NET])
-    assert reachroutes.detect_routes(run=ip) == []
+    assert reachroutes.detect_routes(run=ip) is None
     assert ip.ran[0] == ["ip", "-json", "-details", "link", "show"]
+
+
+def test_two_good_runs_with_nothing_in_them_are_no_network():
+    assert reachroutes.detect_routes(run=Ip([], [])) == []
+    assert reachroutes.detect_routes(run=Ip([LO], [WIFI_NET])) == []  # the Wi-Fi is off

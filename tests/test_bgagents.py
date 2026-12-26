@@ -290,6 +290,23 @@ def test_the_busy_ids_feed_the_tracker_while_a_session_is_attached(world):
     assert not timers.pending
 
 
+def test_a_session_adopted_attached_is_polled_for_from_the_start(world):
+    """The last service's sessions are there before the agents are."""
+    _store, _state, ids = world
+    provider = FakeProvider([])
+    for attached in (True, False):
+        record = FakeRecord(FakeSession(ids["alpha1"], provider, attached_background=attached))
+        activity = Activity()
+        bg, _poller, timers, _sleeps = make(
+            world, provider, record, activity=activity, busy=lambda: {ids["alpha1"]}
+        )
+        bg.start()
+        assert activity.readings == ([{ids["alpha1"]}] if attached else [])
+        assert (bg._busy_poll is not None) is attached
+        bg.stop()
+        assert not timers.pending
+
+
 # -- the gate and the setting -----------------------------------------------------------
 
 

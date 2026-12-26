@@ -1679,7 +1679,15 @@ The `Session` is the service's (spec §3.19). The pieces:
 - **The `ptys` table.** The server's `record(pty_id, row | None)` callable
   (`AppState.set_pty`) keeps a row per live pty in
   `state.json` (§3.8): kind, session (or `minted` until there is one),
-  cwd, pid, cols, rows, box, plan, options. A spawn, a bind and an exit are
+  cwd, pid, cols, rows, box, plan, options, a shell's `history` and `owner`,
+  and an agent's `attached` (written
+  only when true: its launch attached to a background agent;
+  `PtyServer.set_attached`, told by the spawn and by the host's
+  `attached_changed`). What an adopted session can't find out again has to be
+  here: `Session.adopt` settles no launch, and without the field it offered to
+  restart an attach and its busy poll never ran. The published `pty` events
+  are made by `ServiceCore.table_row` and carry neither `minted` nor any of
+  these. A spawn, a bind and an exit are
   written at once; size changes are
   coalesced to one write a second.
 - **Testing.** `tests/test_ptyserver.py` runs real children (`cat` put in

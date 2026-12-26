@@ -863,6 +863,11 @@ class SessionRecord:
         except Exception:  # the launch is typed whatever could be said of it
             log.exception("session %s: how it launches could not be recorded", self.handle)
 
+    def attached_changed(self, attached: bool) -> None:
+        pty = self.pty()
+        if pty is not None:  # else the spawn's own: `spawn_agent_pty` says it
+            self.core.ptys.set_attached(pty, attached)
+
     def mark_stale_shells(self) -> None:
         pty = self.pty()
         if pty is None:

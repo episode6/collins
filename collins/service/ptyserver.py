@@ -449,6 +449,11 @@ class Pty:
         # (`SessionTools.find_shell_owner`). A pty and not a session id,
         # which a fork shares with its origin; and no pty id is used twice.
         self.owner: int | None = None
+        # An agent's: whether it is attached to a background agent the CLI's
+        # daemon hosts, as its launch found (`Session.attached_background`),
+        # for the service that adopts it. The service's alone: no event of a
+        # pty says it.
+        self.attached = False
         # Whether anything but the typed launch and the terminals' own
         # reports was ever written here (`PtyServer.write`): with none, a
         # new session's CLI has no prompt (`Session._nothing_sent`).
@@ -608,6 +613,8 @@ class Pty:
                 out["ordinal"] = self.ordinal
         if self.kind == _SHELL and self.owner is not None:
             out["owner"] = self.owner
+        if self.attached:
+            out["attached"] = True
         return out
 
     @property
@@ -822,11 +829,11 @@ class PtyServer:
         """A pty the keeper held across a service restart, made this
         server's: *row* is the pty table's (`Pty.row`: kind, cwd, size,
         session or the id it was launched with, box, plan, options, a
-        shell's history and owner), *master* the descriptor the keeper
-        handed over (the server's now), *pid* the child, *grid* the pty's
-        size as the keeper read it off the master (``TIOCGWINSZ``, the
-        truth; the row's size is a second behind, S2 of the review of
-        PR 629). The saved model is loaded, else a fresh
+        shell's history and owner, an agent's `attached`), *master* the
+        descriptor the keeper handed over (the server's now), *pid* the
+        child, *grid* the pty's size as the keeper read it off the master
+        (``TIOCGWINSZ``, the truth; the row's size is a second behind, S2
+        of the review of PR 629). The saved model is loaded, else a fresh
         one at that grid; the read loop is installed; nothing is written to
         the child (`repaint` is the caller's, once every pty is adopted).
         With *alive* False the child is already gone: the pty is finished
@@ -858,6 +865,8 @@ class PtyServer:
             owner = row.get("owner")
             whole = isinstance(owner, int) and not isinstance(owner, bool) and owner > 0
             pty.owner = owner if whole else None
+        else:
+            pty.attached = row.get("attached") is True
         saved = read_model_file(pty.model_path())
         screen = None
         if saved is not None:
@@ -1210,6 +1219,13 @@ class PtyServer:
         written when that moved."""
         if pty.owner != owner:
             pty.owner = owner
+            self._record_row(pty)
+
+    def set_attached(self, pty: Pty, attached: bool) -> None:
+        """Whether the session on the agent pty *pty* is attached to a
+        background agent from now on, its row written when that moved."""
+        if pty.attached != attached:
+            pty.attached = attached
             self._record_row(pty)
 
     def _record_row_later(self, pty: Pty) -> None:

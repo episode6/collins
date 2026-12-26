@@ -23,11 +23,9 @@ pty exits (`forget`), or the link goes. `on_change` is how the window keeps
 that in sight with no chip to do it. One record is made with nobody ticking
 anything: a session that a lent session starts is lent the same
 (`child_started`), and that is decided here, off this device's own record of
-the parent; the service only says whose child it is. **It stays the parent's to
-lose**: what is taken back from a session is taken back from every session that
-has it from there, so an agent cannot make a grant outlast the person's stop by
-starting sessions. A switch the person moved on the child is the child's own,
-and so is everything it has once the parent has ended.
+the parent; the service only says whose child it is. It is a copy, the child's
+own from then on: whatever is taken back from the parent later, the child keeps
+until it is taken back from the child.
 
 Two kinds of stream are served: a command (`exec`), and a connection (`tcp`)
 to an address inside the subnets the pty's last offer named. **Nothing in the
@@ -148,15 +146,15 @@ ROUTES_FRESH_S = 1.0
 # How often they are looked at while a session is lent the network: a laptop
 # that changes its Wi-Fi stops lending the old one.
 ROUTES_CHECK_S = 15.0
+# How many of those looks in a row may fail to read them before that is taken as
+# being on no network: until then what was offered stands.
+ROUTES_UNREAD_MAX = 4
 # What a dial that failed is refused with; any other failure is an `error`.
 _DIAL_REASONS = {
     errno.ECONNREFUSED: "refused",
     errno.EHOSTUNREACH: "unreachable",
     errno.ENETUNREACH: "unreachable",
 }
-# An address no device has (TEST-NET-1): a kernel that binds it binds anything,
-# and cannot be asked which addresses are its own.
-_NOBODYS = "192.0.2.1"
 _KINDS = frozenset({"net", "exec"})
 _LOG_ARG_MAX = 200
 # How much of an argv its row of the log keeps, in characters: an open may
@@ -167,7 +165,7 @@ _ROW_ARGV_MAX = 2000
 class _Record:
     """What this device offers one pty's session, as the person last said."""
 
-    __slots__ = ("session_id", "net", "grant", "routes", "offered_at", "lender", "inherited")
+    __slots__ = ("session_id", "net", "grant", "routes", "offered_at")
 
     def __init__(self) -> None:
         self.session_id: str | None = None
@@ -182,10 +180,6 @@ class _Record:
         # When the offer that says all this went out (monotonic); None while
         # it waits for the reach channel to open, or to fail to.
         self.offered_at: float | None = None
-        # The pty whose session started this one, and what this one has from
-        # it still ("net", "exec"): on, and never set here by the person.
-        self.lender: int | None = None
-        self.inherited: set[str] = set()
 
     def switches(self) -> tuple[bool, bool]:
         """(its network, its commands): whether each is on."""
@@ -324,8 +318,9 @@ class _ConnectionStream(_Stream):
 class ReachClient:
     """See the module docstring. *link* is the app's `SocketLink`;
     *is_local()* and *has_family(cap)* are `apilink`'s, injected; *routes()*
-    is the subnets this device offers when a session's network is on, asked
-    for at each such offer, on the reactor: it may take its time."""
+    is the subnets this device offers when a session's network is on (None:
+    they could not be read), asked for at each such offer, on the reactor: it
+    may take its time."""
 
     def __init__(
         self,
@@ -333,7 +328,7 @@ class ReachClient:
         *,
         is_local: Callable[[], bool],
         has_family: Callable[[str], bool],
-        routes: Callable[[], list[str]] = lambda: [],
+        routes: Callable[[], list[str] | None] = lambda: [],
         log_size: int = 50,
     ) -> None:
         self._changed: Callable[[int | None], None] = lambda _pty: None
@@ -356,14 +351,19 @@ class ReachClient:
         # When the reach channel that is open was opened (monotonic).
         self._opened_at: float | None = None
         self._stopped = False
-        # This device's networks as last read (None before the first read), when
-        # that was (None: read them anew, whatever the time), and a count of the
-        # times that was said, for a read that was under way.
+        # This device's networks as last read (None before the first read that
+        # did not fail); when they were last asked for (None: read them anew,
+        # whatever the time) and whether that failed; and a count of the times
+        # they were said to be old, for a read that was under way.
         self._networks: list[str] | None = None
         self._networks_at: float | None = None
+        self._networks_unread = False
         self._networks_dropped = 0
-        # When they are next looked at; None while no session has the network.
+        # When they are next looked at (None while no session has the network),
+        # and whether that is for an edit of the person's list.
         self._check_at: float | None = None
+        self._edited = False
+        self._unread_looks = 0  # in a row (the reactor's)
         self._commands_lock = threading.Lock()
         self._commands: dict[int, _Command] = {}
         self._connections: set[_Connection] = set()  # dialled, or about to be, and not yet closed
@@ -387,7 +387,6 @@ class ReachClient:
         # The next try for a guard; None unless a command runs without one.
         self._guard_retry_at: float | None = None
         self._guard_retry_step = 0
-        self._told_unsure = False  # the log has it that this device cannot tell its own addresses
         link.on_reach_event = self.on_event
         link.on_reach_frame = self.on_frame
         link.on_reach_closed = self.reach_closed
@@ -406,8 +405,9 @@ class ReachClient:
 
     def networks(self) -> list[str] | None:
         """This device's networks as they were last read, for an offer or by
-        `read_networks`; None before the first time. For a surface to show:
-        what a session may reach is `state`'s `routes`."""
+        `read_networks`; None before the first time. One that failed leaves
+        them as they were. For a surface to show: what a session may reach is
+        `state`'s `routes`."""
         with self._lock:
             return None if self._networks is None else list(self._networks)
 
@@ -432,6 +432,7 @@ class ReachClient:
                 return
             self._drop_networks_locked()
             self._check_at = time.monotonic()
+            self._edited = True
         self._wake()
 
     def _tell(self, *ptys: int | None) -> None:
@@ -448,10 +449,8 @@ class ReachClient:
         network, *exec_* its machine; None leaves one as it was. The offer
         goes out behind this call, which never waits; the subnets it names are
         read then, and `state` has them from then on. Commands switched off
-        are hung up before it returns, and connections cut. What goes off here
-        goes off in every session that has it from this one, and what is said
-        here of a kind, on or off, makes that kind this session's own. Nothing
-        at all happens
+        are hung up before it returns, and connections cut. No other session is
+        touched, one that this session started included. Nothing at all happens
         for a client on the service's own machine or a service without the
         family; and with the link down both read off, whatever was asked, and
         no record is kept of it."""
@@ -478,9 +477,7 @@ class ReachClient:
         """`set_session`, the one place a record is made or moved. With
         *parent*, what is asked is what the parent's record has: read in the
         same step as the child's is made, so that nothing is lent from a
-        parent whose access has just ended. What it takes from a record goes
-        from those that inherited it in that same step too, so no child being
-        made slips between."""
+        parent whose access has just ended."""
         if not self._has_family(protocol.CAP_REACH) or self._is_local():
             return
         with self._lock:
@@ -498,12 +495,6 @@ class ReachClient:
                 record = self._records.setdefault(pty_id, _Record())
                 record.session_id = session_id
                 record.offered_at = None
-                asked = {"net": net, "exec": exec_}
-                if parent is not None:
-                    record.lender = parent
-                    record.inherited = {kind for kind, on in asked.items() if on}
-                else:
-                    record.inherited -= {kind for kind, on in asked.items() if on is not None}
                 if net is not None:
                     record.net = net is True
                 if exec_ is False:
@@ -513,42 +504,18 @@ class ReachClient:
                 if not record.net:
                     record.routes = []
                 after = record.switches()
+                offer = _offer_of(pty_id, record)
             else:
                 self._records.pop(pty_id, None)
                 self._logs.pop(pty_id, None)
                 after = (False, False)
-            off = {kind for kind, on in zip(("net", "exec"), after, strict=True) if not on}
-            heirs = self._take_from_heirs(pty_id, off)
-            offers = [_offer_of(pty, self._records[pty]) for pty in (pty_id, *heirs)] if connected else []
+                offer = None
             epoch = self._link_epoch
-        self._hang_up(pty_id, off)
-        for pty, lost in heirs.items():
-            self._hang_up(pty, lost)
-        for offer in offers:
-            self._queue(lambda offer=offer: self._offer(epoch, *offer))
+        self._hang_up(pty_id, {kind for kind, on in zip(("net", "exec"), after, strict=True) if not on})
+        if offer is not None:
+            self._queue(lambda: self._offer(epoch, *offer))
         if after != before or (held is not None and not connected):
             self._tell(pty_id)
-        self._tell(*heirs)
-
-    def _take_from_heirs(self, lender: int, kinds: set[str]) -> dict[int, set[str]]:
-        """*kinds* ("net", "exec") went off in *lender*'s record: turn them off
-        in every record that has them from it, and in those that have them from
-        one of these. Which ptys lost what. `_lock` is held."""
-        lost: dict[int, set[str]] = {}
-        taken = [(lender, kinds)]
-        for source, gone in taken:  # (it grows: a child's own children follow)
-            for pty, record in self._records.items():
-                if record.lender != source or not (mine := record.inherited & gone):
-                    continue
-                record.inherited -= mine
-                if "net" in mine:
-                    record.net, record.routes = False, []
-                if "exec" in mine:
-                    record.grant = None
-                record.offered_at = None
-                lost[pty] = mine
-                taken.append((pty, mine))
-        return lost
 
     def has(self, pty_id: int) -> bool:
         """Whether anything was said of *pty_id* on this connection, be it
@@ -590,16 +557,10 @@ class ReachClient:
     def forget(self, pty_id: int) -> None:
         """The pty is over (it exited, or its tab's close ends it): what it
         was offered is off, its log goes and its streams end. Sends nothing
-        (the service forgets an offer with its pty). Never for a detach.
-        Nobody took anything back, so the sessions that have something from
-        this one keep it, as their own."""
+        (the service forgets an offer with its pty). Never for a detach."""
         with self._lock:
             held = self._records.pop(pty_id, None)
             self._logs.pop(pty_id, None)
-            for record in self._records.values():
-                if record.lender == pty_id:
-                    record.lender = None
-                    record.inherited.clear()
         self._hang_up(pty_id)
         if held is not None:
             self._tell(pty_id)
@@ -1125,24 +1086,29 @@ class ReachClient:
 
     # ---- the reactor: offers and the channel ---------------------------------
 
-    def _current_routes(self) -> list[str]:
-        """This device's networks, as an offer may name them: those of the last
-        read for `ROUTES_FRESH_S`, then read again. The one place that reads
-        them, on the reactor, which may take `2 * reachroutes.DETECT_S`."""
+    def _current_routes(self) -> list[str] | None:
+        """This device's networks, as an offer may name them, or None when they
+        could not be read: what the last read said for `ROUTES_FRESH_S`, then
+        read again. The one place that reads them, on the reactor, which may
+        take `2 * reachroutes.DETECT_S`."""
         with self._lock:
             at, dropped = self._networks_at, self._networks_dropped
             if at is not None and time.monotonic() - at < ROUTES_FRESH_S:
-                return list(self._networks or ())
+                return None if self._networks_unread else list(self._networks or ())
+        routes = None
         try:
-            routes = [str(network) for network in reachroutes.parse_routes(self._routes())]
+            if (found := self._routes()) is not None:
+                routes = [str(network) for network in reachroutes.parse_routes(found)]
         except Exception:
             log.exception("reach client: this device's networks could not be read")
-            routes = []
         with self._lock:
-            self._networks = routes
+            self._networks_unread = routes is None
+            if routes is not None:
+                self._networks = routes
+                self._unread_looks = 0
             # One dropped while it was being made is old already.
             self._networks_at = time.monotonic() if dropped == self._networks_dropped else None
-        return list(routes)
+        return None if routes is None else list(routes)
 
     def _drop_networks_locked(self) -> None:
         """Whatever was read, or is being read, is not what the next one gets."""
@@ -1151,7 +1117,8 @@ class ReachClient:
 
     def _read_networks(self) -> None:
         before = self.networks()
-        if self._current_routes() != before:
+        self._current_routes()
+        if self.networks() != before:
             self._tell(None)
 
     def _next_check_locked(self) -> float | None:
@@ -1159,19 +1126,36 @@ class ReachClient:
         session is lent them."""
         if not any(record.net for record in self._records.values()):
             self._check_at = None
+            self._edited = False
         elif self._check_at is None:
             self._check_at = time.monotonic() + ROUTES_CHECK_S
         return self._check_at
 
     def _follow_networks(self) -> None:
         """Look at the networks when that is due, and offer them anew to each
-        session whose last offer named others."""
+        session whose last offer named others. A look that could not read them
+        leaves every session what it has, `ROUTES_UNREAD_MAX - 1` times in a
+        row: a slow `ip` is no network gone. Not so after an edit, when what was
+        offered may be what the person took off the list: that one names nothing
+        it could not read."""
         with self._lock:
             due = self._next_check_locked()
             if due is None or time.monotonic() < due:
                 return
             self._check_at = time.monotonic() + ROUTES_CHECK_S  # (first: an edit meanwhile is due again)
+            edited, self._edited = self._edited, False
         routes = self._current_routes()
+        if routes is None:
+            if not edited:
+                self._unread_looks += 1
+                if self._unread_looks < ROUTES_UNREAD_MAX:
+                    return
+                if self._unread_looks == ROUTES_UNREAD_MAX:
+                    log.warning(
+                        "reach client: this device's networks could not be read %s times: none is lent",
+                        ROUTES_UNREAD_MAX,
+                    )
+            routes = []
         with self._lock:
             epoch = self._link_epoch
             behind = [(pty, one) for pty, one in self._records.items() if one.net and one.routes != routes]
@@ -1193,9 +1177,14 @@ class ReachClient:
         offer for a pty forgotten since, or for a link that went, is not
         sent: the service has forgotten it by the same end.
 
-        An offer of the network reads what that is now, and from here on that
-        and nothing else can be dialled: a connection to an address it no
-        longer holds ends, as it does on the service when the offer is there.
+        An offer of the network reads what that is now (what it has, when that
+        fails), and from here on that and nothing else can be dialled: a
+        connection to an address it no longer holds ends, as it does on the
+        service when the offer is there. What it has is the record's own list
+        as it stands after the reading, which was read with its network on:
+        empty for a network just switched on, or off and on again. While an edit
+        of the person's list waits for its look a failed reading does name
+        nothing, since the edit may have taken off what it has.
 
         An offer nobody asked for (`_follow_networks`: *net* and *exec_* None,
         with the *routes* it read) says the switches as they are at the last
@@ -1217,7 +1206,10 @@ class ReachClient:
                 if not asked:
                     return
                 routes = []  # switched off since: the offer that says so is behind this one
+            elif routes is None and not self._edited:
+                routes = list(record.routes)  # (never a copy from before the read)
             elif net or not asked:
+                routes = routes or []
                 moved, record.routes = record.routes != routes, routes
         if net or not asked:
             networks = [ipaddress.IPv4Network(route) for route in routes]
@@ -1555,32 +1547,12 @@ class ReachClient:
             routes = list(record.routes)
         return _inside(host, [ipaddress.IPv4Network(route) for route in routes])
 
-    @staticmethod
-    def _is_own(host: str) -> bool | None:
-        """Whether *host* is an address of this device, on any interface, a
-        broadcast address of its networks included: what a socket can be bound
-        to. Asked of the kernel each time, since addresses move with the
-        network; nothing is sent. None when it cannot be told. (Not to be had
-        from the connected socket: one to a second address of this device
-        leaves from the first.)"""
-        for address in (_NOBODYS, host):
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                    probe.bind((address, 0))
-            except OSError as exc:
-                if exc.errno != errno.EADDRNOTAVAIL:
-                    return None
-            else:
-                return True if address == host else None
-        return False
-
     def _dial(self, epoch: int, stream_id: int, pty_id: int, host: str, port: int) -> None:
         """Dial *host*, which `_may_dial` gave: the one place this device
         connects anywhere for a session. The socket is in the table before that
         is asked for the last time, so a network switched off meanwhile was
         either read here or finds the socket there, and one it has cut is
-        not dialled. Nor is this device itself, whatever subnet its address is
-        in: what listens here is lent by nobody (D35)."""
+        not dialled."""
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         except OSError as exc:  # no descriptor left
@@ -1594,32 +1566,17 @@ class ReachClient:
         self._streams[stream_id] = stream
         allowed = self._may_dial(epoch, pty_id, host) == host
         failed: int | None = None
-        own: bool | None = False
         try:
             sock.setblocking(False)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with self._commands_lock:
                 if allowed and not connection.cut:
-                    own = self._is_own(host)
-                    if own is False:
-                        failed = sock.connect_ex((host, port))
+                    failed = sock.connect_ex((host, port))
         except Exception as exc:  # a port that is none
             log.warning("reach client: stream %s: not dialled: %s", stream_id, type(exc).__name__)
             self._not_dialled(stream, "error")
             return
-        if own is None:
-            if not self._told_unsure:
-                self._told_unsure = True
-                log.warning(
-                    "reach client: this device cannot tell which addresses are its own"
-                    " (net.ipv4.ip_nonlocal_bind?): it dials none for a session"
-                )
-            log.info("reach client: stream %s: pty %s: %s not dialled", stream_id, pty_id, host)
-            self._not_dialled(stream, "error")
-        elif own:
-            log.info("reach client: stream %s: pty %s: %s is this device's own", stream_id, pty_id, host)
-            self._not_dialled(stream, "policy")
-        elif failed is None:
+        if failed is None:
             self._end(stream)  # the service hears of that end from the offer that made it
         elif failed not in (0, errno.EINPROGRESS):
             self._not_dialled(stream, _DIAL_REASONS.get(failed, "error"))

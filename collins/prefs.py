@@ -1424,8 +1424,8 @@ class PreferencesDialog(Adw.Dialog):
         group = _SearchableGroup(
             title=_("Client access"),
             description=_(
-                "Subnets lent to a session with Network on. Empty: this device's Ethernet "
-                "and Wi-Fi networks. Does not limit Commands."
+                "Subnets lent to a session with Network on. Empty: follows this device's "
+                "Ethernet and Wi-Fi networks. A list is fixed. Does not limit Commands."
             ),
         )
         self._networks_row = Adw.EntryRow(title=_("Networks"), show_apply_button=True)
@@ -1450,16 +1450,12 @@ class PreferencesDialog(Adw.Dialog):
     def _on_networks_apply(self, row: Adw.EntryRow) -> None:
         """Keep what the box holds, once it is asked for and never as it is
         typed: half of a list is a list too, and says something else. One bad
-        entry keeps the stored list as it was."""
+        entry keeps the stored list as it was. The text stays as it was typed:
+        setting it here would offer it to be applied once more."""
         routes = reachroutes.split_routes(row.get_text())
         if routes is None:
             row.add_css_class("error")
-        else:
-            self._set_networks(routes)
-
-    def _set_networks(self, routes: list[str]) -> None:
-        self._networks_row.set_text(reachroutes.join_routes(routes))
-        if routes != self._state.get_setting("reach_routes"):
+        elif routes != self._state.get_setting("reach_routes"):
             self._state.set_setting("reach_routes", routes)
             # What is lent already follows at once, a connection included.
             reach = getattr(Gio.Application.get_default(), "reach_client", None)
@@ -1468,16 +1464,23 @@ class PreferencesDialog(Adw.Dialog):
             self._on_change()
 
     def _on_networks_detect(self, button: Gtk.Button) -> None:
-        """Fill the box with the networks this device is on now, and keep them.
-        With none found the box stays as it is, and the button says so."""
+        """Fill the box with the networks this device is on now. They are kept
+        by the box's own apply alone, as typed ones are: a list is fixed, while
+        an empty box follows the device. With none found, or when they could not
+        be read, the box stays as it is, and the button says which."""
         button.set_sensitive(False)
 
-        def landed(routes: list[str]) -> bool:
+        def landed(routes: list[str] | None) -> bool:
             button.set_sensitive(True)
-            if routes:
-                self._set_networks(routes)
+            if routes is None:
+                button.set_label(_("Read failed"))
             else:
-                button.set_label(_("None found"))
+                button.set_label(_("Detect") if routes else _("None found"))
+            if routes:
+                # In this order: the row shows its apply button for a change
+                # made while it is being edited, and for no other.
+                self._networks_row.grab_focus()
+                self._networks_row.set_text(reachroutes.join_routes(routes))
             return GLib.SOURCE_REMOVE
 
         def work() -> None:

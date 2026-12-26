@@ -513,7 +513,7 @@ def test_only_a_pty_launched_able_to_route_has_a_holder(able, places, monkeypatc
     plain, ready = able.agent(client), able.agent(client, reach=True)
     assert able.core._reach_holder(ready, 777) is True
     config = session_of(able, ready).options.reach_config
-    assert config and places == [(777, able.core.ptys.get(ready).pid, reachrun.__file__, config)]
+    assert config and places == [(777, able.core.ptys.get(ready).pid, config)]
     for pty in (plain, able.shell(client), 4242):
         assert able.core._reach_holder(pty, 777) is False
     # Asked for, and launched plainly: here, or for want of its config.
@@ -590,7 +590,7 @@ def test_an_adopted_session_has_as_long_for_its_forwarder(able, places, monkeypa
         assert list(fresh._reach_watch._waiting) == [ready]
         # Who may be a forwarder goes by the row.
         assert [fresh._reach_holder(pty, 777) for pty in (ready, unable, plain)] == [True, False, False]
-        assert places == [(777, held[ready][1], reachrun.__file__, path)]
+        assert places == [(777, held[ready][1], path)]
         assert os.path.exists(path)
         fresh._reach_forwarder(ready, types.SimpleNamespace(set_routes=lambda routes: None))
         assert fresh._reach_watch._waiting == {} and fresh.reach.snapshot(ready)["ready"]
@@ -603,6 +603,44 @@ def test_an_adopted_session_has_as_long_for_its_forwarder(able, places, monkeypa
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        pump(0.3)
+
+
+def test_an_adopted_attached_session_reads_off_as_it_did(able, monkeypatch, tmp_path):
+    """One that was to launch able to route, and attached instead: nothing is
+    wrong with this machine. A config its row still names (the service gone
+    between the two writes) goes."""
+    old, client = able.core, able.client("laptop")
+    sid = "5c0d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e11"
+    job = types.SimpleNamespace(session_id=sid, job_id="ab12")
+    monkeypatch.setattr(
+        core_mod.providers.ClaudeProvider, "background_agents", lambda self, include_finished=False: [job]
+    )
+    pty = able.agent(client, session=sid, reach=True)
+    assert session_of(able, pty).initial_command.endswith(" attach ab12")
+    said = client.ends.of("reach", pty)[-1]
+    assert (said["ready"], said["reason"]) == (False, "off")
+    row = json.loads(json.dumps(old.ptys.rows()))[str(pty)]
+    assert row["attached"] is True and row["options"]["reach"] is False
+    left = tmp_path / "left.json"
+    left.write_text("{}")
+    row["options"] |= {"reach": True, "reach_config": str(left)}
+    master, pid = os.dup(old.ptys.get(pty).master), old.ptys.get(pty).pid
+    old.ptys.suspend()
+    fresh = ServiceCore(state=old.state, state_dir=tmp_path / "pty-2", app_id=APP)
+    try:
+        session = fresh.adopt_session(fresh.ptys.adopt(pty, master, pid, row)).session
+        fresh._cli_running[pty] = True
+        assert session.reach_asked and not session.reach_refused and not session.can_restart()
+        assert fresh.reach.snapshot(pty)["reason"] == "off"
+        assert not left.exists() and fresh.ptys.rows()[pty]["options"]["reach"] is False
+        assert fresh._reach_holder(pty, 777) is False
+    finally:
+        fresh.shutdown()
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         pump(0.3)
 
 

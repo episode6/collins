@@ -1178,10 +1178,17 @@ class MainWindow(Adw.ApplicationWindow):
     def _stop_client_access(self, row_id: str) -> None:
         """A row's *Stop Client Access*: everything this device lends the
         session is taken back, whether or not a tab shows it, and a command
-        it runs here ends."""
+        it runs here ends. That session alone: one it started keeps what it
+        has, so a toast says how many others are lent something still."""
         app = self.get_application()
-        if hasattr(app, "take_back_access"):
-            app.take_back_access(self.store.lent_ptys(row_id))
+        if not hasattr(app, "take_back_access"):
+            return
+        app.take_back_access(self.store.lent_ptys(row_id))
+        # (Off the client's own records: the rows hear of the stop in a moment.)
+        if others := self.store.lent_sessions(app.reach_client.lent()):
+            self.show_toast(
+                _("Other sessions that still have access to this computer: {n}").format(n=others)
+            )
 
     def sync_legacy_banner(self) -> None:
         """Say so when the last hello is a pre-family Collins service's, which

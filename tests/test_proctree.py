@@ -361,12 +361,12 @@ class Launch:
         )
         return self
 
-    def holder(self, pid=HOLDER, shell=SHELL, launcher=LAUNCHER, config=CONFIG):
+    def holder(self, pid=HOLDER, shell=SHELL, config=CONFIG):
         def read(field):
             return lambda pid: self.table.get(pid, (None, None, None))[field]
 
         return proctree.is_reach_holder(
-            pid, shell, launcher, config, ppid_of=read(0), argv_of=read(1), session_of=read(2)
+            pid, shell, config, ppid_of=read(0), argv_of=read(1), session_of=read(2)
         )
 
 
@@ -378,7 +378,21 @@ def test_the_holder_of_a_launch_is_known_by_its_place():
     # Another pty's shell, one that has gone, and what none can be.
     for shell in (1, 0, -1, None, SUPERVISOR, 77):
         assert not launch.holder(shell=shell)
-    assert not launch.holder(launcher="/other/reachrun.py") and not launch.holder(config="")
+    assert not launch.holder(config="")
+
+
+def test_the_launcher_is_known_wherever_an_upgrade_moved_it():
+    """By its name, on this launch's config and nothing else's."""
+
+    def supervised(launcher, config=CONFIG, *rest):
+        argv = ["python3", launcher, config, *(rest or ("--", "claude"))]
+        return Launch().set(SUPERVISOR, argv=argv).holder()
+
+    assert supervised("/opt/venv/lib/python3.15/site-packages/collins/reachrun.py")
+    for other in ("/usr/lib/collins/sandboxrun.py", "/usr/lib/collins/myreachrun.py", "/x/reachrun.py/y", ""):
+        assert not supervised(other), other
+    assert not supervised("/opt/other/reachrun.py", "/run/reach/d.json")
+    assert not supervised(LAUNCHER, CONFIG, "claude")
 
 
 def test_no_program_of_the_session_is_the_holder():

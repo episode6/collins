@@ -1842,9 +1842,9 @@ may do, and **Stop Client Access** in the row's right-click menu takes it back
 from there. The status icon's menu says how many sessions have access, also
 with every window closed to the panel. A session that starts another one (the
 `start_session` tool) passes on what it has at that moment: the new session's
-row has the mark from the start. You can stop it there alone, and stopping the
-first session's access stops what it passed on, except where you ticked the
-box yourself.
+row has the mark from the start, and that is where you stop it. Stopping the
+first session leaves the ones it started with what they have; *Stop Client
+Access* then says how many other sessions still have access.
 
 Archiving a session, or its project, or trashing its transcript ends the access
 too, unless a tab still shows it or *Show archived sessions* still lists it.
@@ -2223,8 +2223,10 @@ git shows no stack and no pull request names one — a **Web interface**
 group ([Web interface](#web-interface)) — a **Client access**
 group, in a window connected to a service on another machine — its
 **Networks** row is the subnets this device may lend a session, separated by
-commas; empty, they are the private networks it is on by Ethernet or Wi-Fi,
-never a VPN's or a container's, and **Detect** fills the row in with those.
+commas; empty, the row follows the device: the private networks it is on by
+Ethernet or Wi-Fi, never a VPN's or a container's. **Detect** fills the row in
+with those of the moment, and they are kept when you apply it, as a typed list
+is: a kept list is fixed, wherever the device goes.
 Nothing uses them yet: no session can be lent a network — and the **Footer
 apps** list — reachable from
 the sidebar menu or `Ctrl+,`.

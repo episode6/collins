@@ -320,6 +320,7 @@ def test_what_is_lent_is_counted_by_conversation(world):
         _pty(link, pty, session, "/work/alpha")
     remote.set_lent({1: "exec", 2: "exec", 3: "net", 4: "exec", 5: "exec", 6: "exec"})
     assert remote.lent_sessions() == 5  # `one` once, and 6, which left the table
+    assert remote.lent_sessions([1, 2, 3]) == 2 and remote.lent_sessions([]) == 0
 
 
 def test_a_favorite_moves_the_row(world):
