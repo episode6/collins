@@ -1,4 +1,4 @@
-"""The suite starts no `claude` of the machine's (`conftest._start_no_real_cli`)."""
+"""The suite starts no `claude` and no `gh` of the machine's (`conftest._start_no_real_cli`)."""
 
 import os
 import shutil
@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from collins import prstatus
 from collins.service import keeper
 
 # Every way this process, or a child it forks, starts a program; each answers
@@ -60,6 +61,18 @@ def test_no_road_of_this_process_starts_it(machines_cli):
             start()
     with pytest.raises(FileNotFoundError):
         keeper.spawn_on_pty(["claude"], "/", dict(os.environ), 80, 24)
+    assert not started.exists()
+
+
+def test_nor_the_machines_gh(machines_cli):
+    """What a service core's check, a PR's status and an action are run with."""
+    cli, started = machines_cli
+    gh = cli.with_name("gh")
+    shutil.copy(cli, gh)
+    assert shutil.which("gh") == str(gh)
+    assert prstatus.gh_json(["api", "user"]) is None
+    with pytest.raises(FileNotFoundError):
+        subprocess.run(["gh", "auth", "token"])
     assert not started.exists()
 
 

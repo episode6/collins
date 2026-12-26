@@ -239,11 +239,12 @@ _STAGED: list[str] = []
 
 
 def _start_no_real_cli(event, args):
-    """No `claude` but one staged under pytest's temporary directory is started
-    by this process or by a child it forks. A `SessionStore` over sessions with
-    no name asks for their titles, on a thread, with the CLI it finds: on a dev
-    box that was the real one, on the user's login. CI has none, and a start
-    refused here fails as it does there: no such file.
+    """No `claude` and no `gh` but one staged under pytest's temporary directory
+    is started by this process or by a child it forks. A `SessionStore` over
+    sessions with no name asks for their titles, and a service core at each
+    subscribe whether `gh` is signed in, on a thread, with the program it finds:
+    on a dev box that was the real one, on the user's login. CI has neither, and
+    a start refused here fails as it does there: no such file.
 
     An audit hook and no fixture, since the thread can outlive its test: one
     holds from here to the end of the process, between two tests and after the
@@ -263,7 +264,7 @@ def _start_no_real_cli(event, args):
     if os.sep not in program:
         program = shutil.which(program, path=(env or os.environ).get("PATH")) or program
     real = os.path.realpath(program)
-    if os.path.basename(program) != "claude" and "/claude/versions/" not in real:
+    if os.path.basename(program) not in ("claude", "gh") and "/claude/versions/" not in real:
         return
     if not any(real.startswith(directory) for directory in _STAGED):
         raise FileNotFoundError(errno.ENOENT, "the unit suite starts no real CLI", program)

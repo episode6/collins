@@ -5625,6 +5625,13 @@ def prs(app_state, projects_dir, tmp_path, monkeypatch):
 
     monkeypatch.setenv("SHELL", "/bin/sh")
     monkeypatch.setattr(session_mod, "enrich", prstatus.known)  # what is known, and never gh
+    reads: list[threading.Thread] = []
+
+    def background(_scheduler, fn, *args):
+        reads.append(threading.Thread(target=fn, args=args, daemon=True))
+        reads[-1].start()
+
+    monkeypatch.setattr(session_mod.GLibScheduler, "background", background)
     monkeypatch.setattr(session_mod, "PROMPT_POLL_MS", 30)
     monkeypatch.setattr(session_mod, "TRANSCRIPT_DEBOUNCE_MS", 10)
     root, ids = projects_dir
@@ -5640,6 +5647,9 @@ def prs(app_state, projects_dir, tmp_path, monkeypatch):
     yield _PrRig(core, server, state, ids["alpha1"], path, tmp_path)
     server.shutdown()
     pump(0.3)
+    # A read still under way looks `enrich` up only when it has the PRs: past
+    # this fixture it is the real one, which has gh asked about them.
+    assert pump(10, lambda: not any(read.is_alive() for read in reads))
 
 
 def test_a_pr_a_session_with_no_tab_picks_up_is_saved_once(prs):

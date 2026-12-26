@@ -140,7 +140,7 @@ realistic JSONL entries. **No test runs a command of the real CLI**: `conftest`
 refuses any `providers.run_cli` whose program is not one staged under pytest's
 own directories, a `claude stop` above all. Nor is a real one started by any other
 road: `conftest._start_no_real_cli` is an audit hook, there from the import to
-the end of the process, that refuses a `claude` no test staged to `Popen`,
+the end of the process, that refuses a `claude` or a `gh` no test staged to `Popen`,
 `posix_spawn` and every `exec`, a forked pty child's included. It is no fixture
 because a `SessionStore` over sessions with no name asks for their titles on a
 thread that outlives its test: with the test's PATH put back, that thread found
