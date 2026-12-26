@@ -498,9 +498,10 @@ hand; it prints what it refuses.
 environment the check and its service share: 68 checks named neither and asked
 Anthropic for the usage of the dev box's own account. A check about a login names
 its own credentials before that import and is then given no fixture
-(`check_welcome.py`); one that builds an `App()` with neither harness nor service
-sets both itself (`check_remote_connecting.py`), and `tests/test_run_e2e.py` holds
-all of them to it.
+(`check_welcome.py`). The one check that builds an `App()` without the harness
+(`check_remote_connecting.py`) names neither: no service ever starts under it, and
+only a service asks Anthropic anything. `tests/test_run_e2e.py` holds all of them
+to it.
 
 **The harness owns the service, never the window.** `start_service` replaces
 `connection.spawn_service` in the check's process with a refusal. Without it
