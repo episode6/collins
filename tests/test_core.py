@@ -5895,8 +5895,11 @@ def away(app_state, projects_dir, tmp_path, monkeypatch):
         return session_id
 
     def run(session=None, cwd="alpha", body="exec sleep 300", up=True, **extra) -> int:
-        """An agent pty running the staged CLI (or, not *up*, a shell alone)."""
-        stage_cli(body if up else "exit 0")
+        """An agent pty running the staged CLI (or, not *up*, a shell alone,
+        its CLI known to have come and gone)."""
+        left = tmp_path / "cli-left"
+        left.unlink(missing_ok=True)
+        stage_cli(body if up else f": > {shlex.quote(str(left))}")
         fields = {"session": session, **extra} if session else extra
         pty = spawn_agent(client, tmp_path / cwd, **fields)["pty"]
         if up:
@@ -5904,8 +5907,7 @@ def away(app_state, projects_dir, tmp_path, monkeypatch):
             pump(0.2)  # the stub's own trap, where it sets one
             core.sessions[pty].refresh_process_facts()
         else:
-            assert pump(5, lambda: "$" in core.ptys.get(pty).screen.capture_contents())
-            pump(0.3)
+            assert pump(5, lambda: left.exists() and not core.ptys.get(pty).has_running_command())
         return pty
 
     def gone(pty, seconds=8) -> bool:
@@ -5957,7 +5959,12 @@ def test_an_archive_ends_the_session_by_its_exit_keys(away, monkeypatch):
     assert away.path(sid) is not None
 
 
-def test_a_shell_whose_cli_is_not_up_is_closed_by_an_archive(away):
+def test_a_shell_whose_cli_is_not_up_is_closed_by_an_archive(away, monkeypatch):
+    from collins.service import hosting
+
+    # The client is on its way for as long as the test runs: a shell whose CLI
+    # was seen up would else be ended as one nobody shows, in its own time.
+    monkeypatch.setattr(hosting, "ATTACH_WAIT_S", 600.0)
     sid = away.ids["alpha1"]
     pty = away.run(sid, up=False)
     assert not away.core.ptys.get(pty).has_running_command()
