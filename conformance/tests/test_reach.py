@@ -552,12 +552,14 @@ class CheckTests(unittest.TestCase):
 
         def asked(reply, *counts):
             left = list(counts)
+
+            def call(name, **_fields):
+                if name == "spawn":
+                    return reply
+                return apiclient.Reply(ok=True, fields={"ptys": left.pop(0) if left else None})
+
             r.a = mock.Mock()
-            r.a.call.side_effect = lambda name, **_fields: (
-                reply
-                if name == "spawn"
-                else apiclient.Reply(ok=True, fields={"ptys": left.pop(0)} if name == "service.status" else {})
-            )
+            r.a.call.side_effect = call
             checks._no_network_shell(r, "a shell", handle="h")
 
         refused = apiclient.Reply(ok=False, error="refused", msgid="no")

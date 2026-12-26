@@ -161,7 +161,8 @@ while True:
             draw()
             sys.stdout.write("\r\n")
             sys.stdout.flush()
-            done = subprocess.run(["sh", "-c", text], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            quiet = subprocess.DEVNULL
+            done = subprocess.run(["sh", "-c", text], stdin=quiet, capture_output=True, text=True)
             said = done.stdout + done.stderr + "[agent %d]" % done.returncode
             sys.stdout.write(said.replace("\n", "\r\n") + "\r\n")
             text = ""
