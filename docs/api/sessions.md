@@ -1239,7 +1239,9 @@ a FUSE filesystem. `ssh` refuses the files of `/etc/ssh/ssh_config.d`, whose
 owner it cannot see from there: `ssh -F` with the person's own file, or with
 `/dev/null`, leaves them out. An `ended` shell has no network, the server's own
 and the internet included. When the network is found gone after the terminal was
-made, the terminal shows a line that says so, waits for Enter and exits with 69.
+made, the terminal shows a line that says so, waits for Enter and exits with 69;
+one that goes in the last moment of the join ends the terminal at once, with
+another status and whatever the joining program printed.
 
 **What an implementation contends with** (informative). The two ends meet
 a slow reader differently. Toward the client a server stops reading the
