@@ -45,7 +45,10 @@ where a program of that name is on ``PATH``; ``X`` leaves. ``S <seq>
 <hex>`` starts a program, as a session's own tools are started, from a JSON
 object (`Child`), with pipes for its streams: its output comes back in
 reports, ``I <seq> <hex>`` writes to its input, ``C <seq>`` ends that,
-``U <seq>`` reads the output it was told to hold, ``K <seq>`` kills it. Every report is
+``U <seq>`` reads the output it was told to hold, ``K <seq>`` kills it.
+``N <seq> <hex>`` opens a TCP connection from a JSON object (`Dialled`), as a
+program of the session's would, and ``I``, ``C`` and ``K`` write to it, end
+its own direction and drop it. Every report is
 an ``OSC 777 ; <text> ST`` string, which a server forwards to its clients
 and no terminal draws, so a report never changes the screen the kit is
 about to compare.
@@ -82,6 +85,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import termios
@@ -1221,6 +1225,66 @@ class Child:
             self.process.kill()
 
 
+class Dialled:
+    """A TCP connection the probe opens for the kit, from the pty's process
+    tree and so with whatever network the session was launched with.
+
+    *spec*: ``host`` and ``port``. Reports, in `Child`'s form: ``p <seq> up``
+    once it is open, ``p <seq> out <hex>`` as bytes come, ``p <seq> eof`` when
+    the far end has ended its direction, and ``p <seq> end <errno>`` once it is
+    over: 0 after both directions ended, else what broke it, or what kept it
+    from opening."""
+
+    def __init__(self, seq: str, spec: dict) -> None:
+        self.seq = seq
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.ended = threading.Event()  # this end's direction
+        self.refused = 0  # why a write failed
+        threading.Thread(target=self.run, args=(str(spec["host"]), int(spec["port"])), daemon=True).start()
+
+    def say(self, text: str) -> None:
+        report(f"p {self.seq} {text}")
+
+    def run(self, host: str, port: int) -> None:
+        status = 0
+        try:
+            self.socket.connect((host, port))
+            self.say("up")
+            while data := self.socket.recv(Child.PIECE):
+                self.say(f"out {data.hex()}")
+            self.say("eof")
+            self.ended.wait()
+            status = self.refused
+        except OSError as error:
+            status = error.errno or errno.EIO
+        self.socket.close()
+        self.say(f"end {status}")
+
+    def type(self, data: bytes) -> None:
+        try:
+            self.socket.sendall(data)
+        except OSError as error:
+            # It is over. Nothing more is read once the far end has ended its
+            # direction, so there only a write can tell.
+            self.refused = error.errno or errno.EIO
+            self.ended.set()
+
+    def end_input(self) -> None:
+        try:
+            self.socket.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        self.ended.set()
+
+    def kill(self) -> None:
+        """Give it up, whatever it is doing: a connect no one answers too."""
+        self.ended.set()
+        try:
+            self.socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 def probe_loop() -> None:
     """Take commands until ``X``; see the module docstring."""
     saved = None
@@ -1232,7 +1296,7 @@ def probe_loop() -> None:
     report("READY")
     buffer = b""
     held = b""
-    children: dict[bytes, Child] = {}
+    children: dict[bytes, Child | Dialled] = {}
     try:
         while True:
             ready, _, _ = select.select([0], [], [], 60.0)
@@ -1285,6 +1349,10 @@ def probe_loop() -> None:
                     report(f"R {parts[1].decode()} {found.encode().hex()}")
                 elif command == b"S" and len(parts) >= 3:
                     children[parts[1]] = Child(
+                        parts[1].decode(), json.loads(bytes.fromhex(parts[2].decode()))
+                    )
+                elif command == b"N" and len(parts) >= 3:
+                    children[parts[1]] = Dialled(
                         parts[1].decode(), json.loads(bytes.fromhex(parts[2].decode()))
                     )
                 elif command == b"I" and len(parts) >= 3 and parts[1] in children:

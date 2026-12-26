@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-25. Full change history: git log for this file.
 # Build the two Debian packages (split-service spec §3.24, PR-3.7), the same
 # split as debian/control:
 #   dist/collins-service_<version>_all.deb  the headless half: the Python
@@ -159,7 +159,7 @@ Architecture: all
 Depends: python3 (>= 3.10), python3-gi, gir1.2-glib-2.0, gir1.2-soup-3.0
 Breaks: $PKG (<< 0.1.5~)
 Replaces: $PKG (<< 0.1.5~)
-Recommends: bubblewrap, bindfs, fuse3, openssl
+Recommends: bubblewrap, bindfs, fuse3, openssl, passt, nftables
 Installed-Size: $(du -sk "$SERVICE" --exclude=DEBIAN | cut -f1)
 Maintainer: episode6 <support@episode6.com>
 Homepage: https://github.com/episode6/collins

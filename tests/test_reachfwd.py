@@ -453,17 +453,80 @@ def test_a_clean_end_is_an_end(bench):
     assert app.recv(100) == b"all of it" and ended(app) == "end" and not bench.forwarder.pairs
 
 
-def test_dropped_after_the_service_had_said_its_end(bench):
+@pytest.mark.parametrize("read_first", [False, True])
+def test_a_cut_after_the_devices_end_resets_a_program_still_open(bench, read_first):
+    """The device had ended its direction and the program was still sending: the
+    cut takes nothing of the answer it was already sent, read by then or not, and
+    its next write fails."""
     bench.control("192.168.1.0/24")
     app, end = bench.joined()
+    end.sendall(b"all of it")
     end.shutdown(socket.SHUT_WR)
     bench.spin()
-    assert ended(app) == "end" and bench.forwarder.pairs
+    if read_first:
+        assert app.recv(100) == b"all of it" and ended(app) == "end"
+    (pair,) = bench.forwarder.pairs
+    assert pair.down.shut and not pair.up.shut
     end.close()
     bench.spin()
     bench.clock.now += reachfwd.RETRY_S
     bench.spin()
     assert not bench.forwarder.pairs
+    if not read_first:
+        assert app.recv(100) == b"all of it" and ended(app) == "end"
+    with pytest.raises((ConnectionResetError, BrokenPipeError)):
+        app.send(b"more")
+
+
+def test_a_cut_abandons_what_the_program_was_not_yet_sent(bench):
+    """...but what still waits in the forwarder's socket goes with the cut, and
+    the device's end with it: the program reads a reset, never an end."""
+    bench.control("192.168.1.0/24")
+    app = socket.socket()
+    bench.open.append(app)
+    app.settimeout(5)
+    app.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    app.connect(bench.address)
+    bench.spin()
+    end = bench.accept()
+    end.recv(4096)
+    end.sendall(b'{"ok":true}\n')
+    bench.spin()
+    (pair,) = bench.forwarder.pairs
+    pair.app.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+    size = 100_000
+    end.settimeout(0)
+    sent = 0
+    while sent < size:
+        try:
+            sent += end.send(bytes(size - sent))
+        except BlockingIOError:
+            bench.spin(1)
+    end.shutdown(socket.SHUT_WR)
+    bench.until(lambda: pair.down.shut)
+    assert not pair.down.held  # all of it is the kernel's to deliver
+    end.close()
+    bench.clock.now += reachfwd.RETRY_S
+    bench.spin()
+    assert not bench.forwarder.pairs
+    got = 0
+    with pytest.raises(ConnectionResetError):
+        while data := app.recv(65536):
+            got += len(data)
+    assert 0 < got < size
+
+
+def test_the_forwarder_going_resets_what_is_open(bench):
+    """The supervisor is gone, and with it the forwarder: whatever a program
+    still reads is cut, its own direction ended or not."""
+    bench.control("192.168.1.0/24")
+    going_on, _ = bench.joined()
+    only_reading, end = bench.joined()
+    only_reading.shutdown(socket.SHUT_WR)
+    bench.spin()
+    assert end.recv(100) == b"" and len(bench.forwarder.pairs) == 2
+    bench.forwarder.close()
+    assert ended(going_on) == "reset" and ended(only_reading) == "reset"
 
 
 def test_the_program_resetting(bench):
@@ -478,46 +541,62 @@ def test_the_program_resetting(bench):
 # -- it serves only what the redirect sent it
 
 
-def test_a_connection_to_the_listener_itself_is_closed_unread(bench):
+def _to_the_listener(bench):
     """Its original destination is the listener's own address: it came by
     another way than the redirect."""
     bench.control("0.0.0.0/0")
     bench.dst = bench.address
-    app = bench.program()
-    app_ended = ended(app)
-    assert app_ended in ("end", "reset") and not bench.forwarder.pairs
-    bench.service.settimeout(0.05)
-    with pytest.raises(TimeoutError):
-        bench.service.accept()  # the service was never asked
 
 
-def test_a_destination_outside_the_list_is_closed_unread(bench):
-    control = bench.control("192.168.1.0/24")
+def _outside_the_list(bench):
+    bench.control("192.168.1.0/24")
     bench.dst = ("192.168.2.1", 80)
-    assert ended(bench.program()) in ("end", "reset")
-    bench.dst = ("192.168.1.50", 80)
-    bench.say(control, [])
-    assert ended(bench.program()) in ("end", "reset")
-    bench.service.settimeout(0.05)
-    with pytest.raises(TimeoutError):
-        bench.service.accept()
 
 
-def test_a_destination_that_cannot_be_read(bench):
+def _one_too_many(bench):
+    bench.control("192.168.1.0/24")
+    for _ in range(reachfwd.CONNECTIONS_MAX):
+        bench.program()
+        bench.accept()
+
+
+def _of_no_known_destination(bench):
     bench.control("192.168.1.0/24")
 
     def broken(_conn):
         raise OSError(92, "Protocol not available")
 
     bench.forwarder.original_dst = broken
-    assert ended(bench.program()) in ("end", "reset") and not bench.forwarder.pairs
+
+
+@pytest.mark.parametrize(
+    "arrange", [_to_the_listener, _outside_the_list, _one_too_many, _of_no_known_destination]
+)
+def test_a_connection_it_will_not_serve_is_reset_not_ended(bench, arrange):
+    """The program has sent nothing, so an ordinary close would read as an
+    answer that is empty and whole. The service is never asked."""
+    arrange(bench)
+    pairs = len(bench.forwarder.pairs)
+    assert ended(bench.program()) == "reset" and len(bench.forwarder.pairs) == pairs
+    bench.service.settimeout(0.05)
+    with pytest.raises(TimeoutError):
+        bench.service.accept()
+
+
+def test_the_list_taken_back_is_nothing_served(bench):
+    control = bench.control("192.168.1.0/24")
+    bench.say(control, [])
+    assert ended(bench.program()) == "reset"
+    bench.service.settimeout(0.05)
+    with pytest.raises(TimeoutError):
+        bench.service.accept()
 
 
 def test_one_connection_too_many(bench):
     bench.control("192.168.1.0/24")
     apps = [bench.program() for _ in range(reachfwd.CONNECTIONS_MAX)]
     assert len(bench.forwarder.pairs) == reachfwd.CONNECTIONS_MAX
-    assert ended(bench.program()) in ("end", "reset")
+    assert ended(bench.program()) == "reset"
     apps[0].close()
     end = bench.accept()
     end.recv(4096)

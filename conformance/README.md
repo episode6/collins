@@ -162,7 +162,8 @@ hello, what it refuses and what it drops; the `reach` event, complete at the
 attach; an offer granting, replaced, withdrawn, unreadable, sent on another
 connection, standing through a detach and with no attach at all, forgotten
 with the primary; the subnets discarded; the serving client of each kind; a panel shell without reach;
-`reach.restart`'s refusals; a `spawn {reach: true}` the server cannot do.
+`reach.restart`'s refusals, and a restart that goes through; a `spawn {reach: true}`
+the server cannot do.
 
 Where it lists `reach-exec`, a command's stream too. A program inside the
 session runs `collins-client`, the way of asking the page describes for
@@ -178,11 +179,27 @@ Linux 6.5, or with commands switched off) gets these skipped, unless
 than a frame is skipped where the server's machine starts no program with that
 many bytes of arguments (a small `ulimit -s`): the server was never asked.
 
-What it does not prove: `tcp` streams and `ready: true`, which need a
-session launched able to route; a `reach.restart` that goes through; the
-`parent` of a session that another one started, which the page gives no way to
-ask for; and rule 12, the client's duty, which binds the kit here and which no server can
-be tested for.
+Where `service.status`'s `reach` is `available`, connections too, on a session
+launched able to route. A program of the session's connects to addresses set
+aside for documentation (RFC 5737) and the kit, which **dials nothing**,
+answers the ask. Held so: the way to `ready: true`, by a spawn and by a
+restart; that a connection is asked of the serving client alone, by its address
+and port and only inside that client's networks; the bytes each way, and a
+frame with flag `0x01` discarded; each side ending its own direction first; an
+offer with fewer networks ending the connections outside them and no other; the
+bound on all streams, commands among them; that a program whose connection was
+refused or cut reads a reset, and that one which had ended its own direction is
+not left waiting (it may read an end, and a note says which), nor one that had
+read the client's end and goes on sending, whose writes fail; and that a session restarted
+`ready: false` asks for no connection. A server that is not `available` (its
+machine makes no network namespace, as in most containers) has these skipped,
+one by one, with the server's own reason.
+
+What it does not prove: how soon an offer is in force, for which the page gives
+no bound (the kit tries again for up to 5 s and says how often it had to); the
+`parent` of a session that another one
+started, which the page gives no way to ask for; and rule 12, the client's duty,
+which binds the kit here and which no server can be tested for.
 
 ## The data
 

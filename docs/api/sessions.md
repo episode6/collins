@@ -61,7 +61,14 @@ asked of, what a close does to bytes still held), by the same author. Its
 second informative paragraph, on how a program asks for a command, was
 added on 2026-12-22 by the author of the program it names, who had that
 program and the service's side of it open; it says what can be seen of
-the program from a shell and nothing of how it asks.
+the program from a shell and nothing of how it asks. The paragraph on when an
+offer is in force was added on 2026-12-25 by the author of the conformance
+kit's checks of connections, who had the service's relay and the program that
+routes a session open by then, from those checks run against the service: it
+says what a program and a client can see. What the program sees of a close
+(under the rule on closing) was added the same day by the same author, with the
+same modules open, from those checks and from a program that had ended its own
+direction before its stream was cut.
 The sentences on a session nothing was sent to (the binding property's
 "once" clause and the end of the paragraph on what a reading contends
 with) were added on 2026-12-23 by the author of that change to the
@@ -1009,6 +1016,17 @@ serving client, below).
    `limit`, `window`, `timeout` and `error`. A close that arrives before
    the answer to `reach.open` counts as a refusal.
 
+   **What the program sees.** After a refusal of `reach.open`, and after a
+   close with any reason but `eof`, a server MUST reset the program's
+   connection, not end it, for as long as the program has not ended its own
+   direction, so that a transfer cut short does not read as a whole one. A
+   refused connection is reset after a connect that succeeded. For a program
+   that has already ended its own direction and is only reading, a server
+   SHOULD do the same and MAY end the connection instead: such a program
+   cannot tell a cut from the end unless what it reads says how long it is.
+   (Informative: when a stream is cut, Collins ends the connection in that
+   last case.)
+
 9. **When the server ends streams itself.** A client's streams on a pty
    end when a new offer from it leaves their kind out, or for a
    connection leaves its address outside the new `routes` (`offer`
@@ -1122,9 +1140,18 @@ why not, for a person to read. A client decides nothing else from it.
 
 Routing and offers are independent. A session launched able to route
 reaches only the server's own network until a client offers `net`, and
-goes back to that the moment the serving client is gone. A
+goes back to that once the serving client is gone. A
 session not launched so can still be served commands, which need no
 routing.
+
+**When an offer is in force** (informative). The `reach` event says what
+is offered, not that the session's routing has caught up with it. For a
+short time after an event that grants, a connection to an address just
+offered may still leave from the server's own network, as it did before the
+offer; a program that needs the client's network tries again. After an event
+that takes back, a connection to an address no longer offered is never asked
+of the client, and for a short time it may be reset instead of leaving from
+the server's own network.
 
 **What an implementation contends with** (informative). The two ends meet
 a slow reader differently. Toward the client a server stops reading the

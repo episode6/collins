@@ -680,7 +680,8 @@ the CLI and resumes it either way (`Session.restart_reach`, *Restart to
 apply*'s road), refused for one attached to an agent of the CLI's daemon.
 Whether the machine can is `reach.probe`, the same launch with nothing in it, run once at the start: `service.status`'s `reach` and
 `collins-service --check`'s `reach:` line. `scripts/check_reach_launch.py` holds
-it with real namespaces, and skips where the probe says no (CI's container).
+it with real namespaces, and skips where the probe says no (CI's container), as
+the kit's connection checks do.
 
 **The web interface** (the `web` family; `~/specs/collins/mobile-web.md` is
 the design, `collins-web-interface` the skill) is HTTPS pages for a phone's

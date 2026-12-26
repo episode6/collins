@@ -1969,8 +1969,8 @@ unticked, also where it could not be ticked: in a session that was not launched
 able to use the network, or while your computer is on no network.
 
 The service's machine needs `pasta` (the `passt` package) and `nft` (the
-`nftables` package), Linux 6.5 or later, and a system that lets your user make a
-network namespace. The box says what is missing, as `collins-service --check`
+`nftables` package), which Collins' packages recommend, Linux 6.5 or later, and a
+system that lets your user make a network namespace. The box says what is missing, as `collins-service --check`
 does. Ubuntu 24.04 with its own `passt` can't do it as shipped: it restricts user
 namespaces, and that package has no AppArmor profile for `pasta`. A `passt` whose
 package has one works, as 26.04's does.

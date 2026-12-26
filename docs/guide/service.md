@@ -495,6 +495,8 @@ it did not send and a redraw it was sent unasked.
 dependency of every package. The service imports no GTK: it runs on a box
 with no display, and its package, `collins-service`, depends on PyGObject,
 GLib and libsoup 3 alone (recommending `bubblewrap`, `bindfs` and `fuse3`
-for sandboxed sessions, and `openssl` for the
-[web interface](./features#web-interface)'s certificate). Install it without the window on a headless box
+for sandboxed sessions, `openssl` for the
+[web interface](./features#web-interface)'s certificate, and `passt` and
+`nftables` for sessions that can use [a client's network](./features#network)).
+Install it without the window on a headless box
 ([A service on another machine](./remote#install-the-service)).

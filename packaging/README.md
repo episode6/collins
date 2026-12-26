@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-22. Full change history: git log for this file.
+fork. Last modified: 2026-12-25. Full change history: git log for this file.
 -->
 # Packaging
 
@@ -32,7 +32,7 @@ declares no dependencies; it carries all four console scripts). Every system cha
 
 | Package | Holds | Depends |
 | --- | --- | --- |
-| `collins-service` | the whole Python package (one tree: the window's modules ride along as files the service never imports), `collins-service`, `collins-keeper`, `collins-client`, both user units in `/usr/lib/systemd/user/` | PyGObject, GLib's typelibs, libsoup 3; recommends `bubblewrap`, `bindfs`, `fuse3` |
+| `collins-service` | the whole Python package (one tree: the window's modules ride along as files the service never imports), `collins-service`, `collins-keeper`, `collins-client`, both user units in `/usr/lib/systemd/user/` | PyGObject, GLib's typelibs, libsoup 3; recommends `bubblewrap`, `bindfs`, `fuse3`, `openssl`, `passt`, `nftables` |
 | `collins` | the `collins` launcher, the desktop entry, the app and action icons, the metainfo | `collins-service` of the same build, the GTK stack, the markdown parser; recommends libspelling, GStreamer |
 
 `collins-service` installs on its own on a headless box (the guide's

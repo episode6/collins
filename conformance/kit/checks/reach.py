@@ -22,11 +22,17 @@ gets those checks skipped, or failed under `--collins-client`; one that
 lists no `reach-exec` has them skipped, and fails the run only where
 `--require-cap reach-exec` was given.
 
-Not checked, there being nothing to see from here: `tcp` streams, the
-`parent` of a session that another one started (rule 10: the page leaves
-open how a program starts one), and the client's duty (rule 12), which is
-the kit's own here. What a session launched able to route says is checked
-where the server is `available`, and not that it routes.
+Where the server is `available`, a session launched able to route has its
+connections held too: a program of the session's (the probe) connects to
+addresses for documentation, and the kit, which **dials nothing**, answers the
+ask. A server that cannot launch such a session has these skipped, with its own
+reason.
+
+Not checked, there being nothing to see from here: the `parent` of a session
+that another one started (rule 10: the page leaves open how a program starts
+one), how soon an offer is in force (the page gives no bound: the kit says how
+often it tried again), and the client's duty (rule 12), which is the kit's own
+here.
 """
 
 from __future__ import annotations
@@ -37,7 +43,7 @@ import time
 
 from .. import client as apiclient
 from .. import shapes, ws
-from ..probe import Probe, Program, pattern
+from ..probe import Connection, Probe, Program, pattern
 from ..reach import ReachEnd, Stream
 from ..reporter import CheckFailed, CheckSkipped
 from ..runner import COLS, ROWS, TERM, Run
@@ -50,6 +56,9 @@ EVENT_S = 5.0  # for a `reach` event that must come: the page gives no figure
 STILL_S = 1.0  # how long "nothing changes" is watched
 NET_A = ["192.0.2.0/24", "10.20.0.0/16"]
 NET_B = ["198.51.100.0/24"]
+# In the first network of each. Both are for documentation (RFC 5737), so a
+# connection that is nobody's to dial goes to no machine.
+HOST_A, HOST_B = "192.0.2.10", "198.51.100.10"
 COUNTS = ("streams", "commands")
 # Rule 10's closed list of why a session is not `ready`.
 REASONS = ("off", "starting", "unavailable", "failed")
@@ -58,20 +67,23 @@ REASONS = ("off", "starting", "unavailable", "failed")
 class Reach:
     """The session, its two clients and what the checks share."""
 
-    def __init__(self, run: Run) -> None:
+    def __init__(self, run: Run, device: str = "kit-reach") -> None:
         self.run = run
         self.p = run.p
         self.exec = run.claims(self.p.CAP_REACH_EXEC)
-        self.a = self._client("kit-reach-a")
-        self.b = self._client("kit-reach-b")
+        self.a = self._client(f"{device}-a")
+        self.b = self._client(f"{device}-b")
         # Types for the kit and attaches to nothing, so that typing never
         # moves the active role (terminal.md, The active client).
-        self.typist = run.client("kit-reach-typist")
+        self.typist = run.client(f"{device}-typist")
         self.ends = {self.a: ReachEnd(self.a), self.b: ReachEnd(self.b)}
         self.retired: list[ReachEnd] = []  # of clients that left: `check_faults` reads them too
         self.s: Session | None = None
         self.probe: Probe | None = None
         self.program = ""  # where `collins-client` is on the session's PATH
+        self.port = 20_000  # the last one a program connected to: each has its own
+        self.given_up = 0  # connections that were not asked for at once (`connect`)
+        self.connections: list[Stream] = []  # the `tcp` streams a program's connection asked for
 
     def _client(self, device: str) -> apiclient.Client:
         client = self.run.client(device)
@@ -173,7 +185,18 @@ class Reach:
         self.activate(self.a)
         self.expect("with no offer standing", net=False, exec=False, streams=0, commands=0)
 
-    # -- commands -----------------------------------------------------------------
+    # -- programs of the session --------------------------------------------------
+
+    def start_probe(self) -> None:
+        """The probe in the session's fake, read from here on: what an earlier
+        one said is not its."""
+        since = self.a.output_len(self.pty)
+        reply = self.s.prompt("probe")
+        if not reply.ok:
+            raise CheckFailed(f"prompt 'probe': {reply.describe()}")
+        self.probe = Probe(self.a, self.pty, self.typist)
+        self.probe.scanned = since
+        self.probe.ready()
 
     @contextlib.contextmanager
     def read_by(self, client: apiclient.Client):
@@ -221,6 +244,62 @@ class Reach:
                 f"{what}: `{PROGRAM}` exited {status} with {bytes(program.stderr)!r} on its standard error, "
                 "expected 255 and the reason"
             )
+
+    def dial(self, host: str) -> tuple[Connection, int]:
+        """A program of the session's connects to *host*, on a port of its own."""
+        self.port += 1
+        return self.probe.connect(host, self.port), self.port
+
+    def connect(self, host: str) -> tuple[Connection, Stream]:
+        """Connect to *host* and wait for the `reach.open` at `a`, which has
+        offered its network. The page gives no figure for how soon an offer
+        that the event has told of is in force for a new connection, so one
+        that was not asked for is given up and another made."""
+        end = self.ends[self.a]
+        deadline = time.monotonic() + EVENT_S
+        while True:
+            before = len(end.streams)
+            connection, port = self.dial(host)
+
+            def asked(before: int = before, port: int = port) -> Stream | None:
+                opened = end.streams[before:]
+                return next((s for s in opened if (s.kind, s.host, s.port) == ("tcp", host, port)), None)
+
+            if self.until(asked, 2.0):
+                break
+            how = connection.ended()
+            connection.kill()
+            self.given_up += 1
+            if time.monotonic() >= deadline:
+                opened = [s.opened.fields for s in end.streams[before:]]
+                raise CheckFailed(
+                    f"no `reach.open` for a connection to {host}:{port} within {EVENT_S:.0f} s of the offer "
+                    f"(opened: {opened}; the program's connection: {how})"
+                )
+        stream = asked()
+        self.connections.append(stream)
+        if stream.pty != self.pty:
+            raise CheckFailed(f"the `reach.open` names pty {stream.pty}, the program runs in {self.pty}")
+        return connection, stream
+
+    def goes_unasked(self, host: str, what: str) -> None:
+        """A connection to *host* is asked of no client."""
+        before = {end: len(end.streams) for end in self.ends.values()}
+        connection, _port = self.dial(host)
+        self.pump(STILL_S)
+        connection.kill()
+        for end, count in before.items():
+            if len(end.streams) != count:
+                raise CheckFailed(f"{what}: asked of {end.client.device}: {end.streams[count].opened.fields}")
+
+    def is_reset(self, connection: Connection, what: str) -> None:
+        """Rule 8: a connection whose stream was refused, or closed with any
+        reason but `eof`, is reset for a program that has not ended its own
+        direction."""
+        self.until(lambda: not connection.running(), EVENT_S)
+        if not connection.broken():
+            how = "an end of stream" if connection.eof else connection.ended()
+            raise CheckFailed(f"{what}: the program's connection saw {how}, expected a reset")
 
     def ends_with(self, stream: Stream, client: apiclient.Client, reason: str, what: str) -> None:
         if not self.until(lambda: stream.closed is not None, EVENT_S):
@@ -617,51 +696,96 @@ def check_restart_refusals(r: Reach, notes: list[str]) -> None:
     expect_refusal(reply, "refused", "`reach.restart {ready: true}` of a server that is not `available`")
 
 
-def check_restart(r: Reach, notes: list[str]) -> None:
-    """Rule 11: the CLI exits and the same session comes back in its pty,
-    plainly, and able to route where the server can, and the server
-    remembers which."""
-    able = r.a.call("service.status").get("reach") == "available"
-    if not able:
-        notes.append("plainly alone: the server is not `available`")
-    for ready in (True, False) if able else (False,):
-        what = f"`reach.restart {{ready: {str(ready).lower()}}}`"
-        since, printed = len(r.a.events), r.a.output_len(r.pty)
-        # How it stood, and what is said from here on.
-        stood = {client: (r.facts(client), len(client.events)) for client in (r.a, r.b)}
-        reply = r.a.call("reach.restart", pty=r.pty, ready=ready)
-        if not reply.ok:
-            raise CheckFailed(f"{what}: {reply.describe()}")
+def need_routing(client: apiclient.Client) -> None:
+    """Skip the check, with the server's own reason, where it can launch no
+    session able to route."""
+    said = client.call("service.status").get("reach")
+    if said != "available":
+        raise CheckSkipped(f"the server can launch no session able to route: {said}")
 
-        def left(since: int = since) -> bool:
-            seen = r.a.session_events(r.pty, since)
-            return any(e.get("agent_running") is False or e.get("takes_prompt") is False for e in seen)
 
-        if not r.until(left, 20.0):
-            raise CheckFailed(f"{what}: the CLI did not leave its box within 20 s")
-        if not r.s.wait_fact("takes_prompt", True, 20.0):
-            raise CheckFailed(f"{what}: no box came back within 20 s")
-        r.expect(what, ready=ready, reason="" if ready else "off", session=r.s.id)
-        if ready:
-            for client, (before, first) in stood.items():  # attached all along: told of every step
-                said = [e.fields for e in r.events(client, first)]
-                if fault := coming_back_fault([before, *said]):
-                    raise CheckFailed(f"{what}: {client.device}: {fault}")
-        # The fake counts its own turns: the first of a new process.
-        reply = r.s.prompt("a turn, after the restart")
-        if not reply.ok:
-            raise CheckFailed(f"{what}: prompt: {reply.describe()}")
-        if r.s.wait_marker("fake-claude turn 1 done", 10.0, printed) < 0:
-            raise CheckFailed(f"{what}: the turn after it is not the first of a new CLI")
-        if r.s.facts().get("session") != r.s.id:
-            raise CheckFailed(f"{what}: session {r.s.facts().get('session')!r}, it was {r.s.id!r}")
-        if any(pty_ended(e, r.pty) for e in r.a.events[since:]):
-            raise CheckFailed(f"{what}: the pty ended")
-        if not r.s.wait_fact("takes_prompt", True, 10.0):
-            raise CheckFailed(f"{what}: the box did not come back after the turn")
-        kept = r.a.call("state.get", key="reach_sessions").get("value") or {}
-        if kept.get(r.s.id) is not ready:
-            raise CheckFailed(f"{what}: `reach_sessions` says {kept.get(r.s.id)!r} of the session")
+def check_restart_routing(r: Reach, notes: list[str]) -> None:
+    """Rule 11, `ready: true`: the same session comes back in its pty able to
+    route, and its connections are the client's to dial."""
+    need_routing(r.a)
+    _restart(r, True)
+    _connects(r, True)
+
+
+def check_restart_plain(r: Reach, notes: list[str]) -> None:
+    """Rule 11, `ready: false`, which needs no namespace: it comes back
+    plainly, and a connection into a network on offer is nobody's to dial."""
+    _restart(r, False)
+    _connects(r, False)
+
+
+def _restart(r: Reach, ready: bool) -> None:
+    """Restart the session: the CLI exits, the same session comes back in its
+    pty as it was asked to, and the server remembers which."""
+    what = f"`reach.restart {{ready: {str(ready).lower()}}}`"
+    since, printed = len(r.a.events), r.a.output_len(r.pty)
+    # How it stood, and what is said from here on.
+    stood = {client: (r.facts(client), len(client.events)) for client in (r.a, r.b)}
+    reply = r.a.call("reach.restart", pty=r.pty, ready=ready)
+    if not reply.ok:
+        raise CheckFailed(f"{what}: {reply.describe()}")
+
+    def left() -> bool:
+        seen = r.a.session_events(r.pty, since)
+        return any(e.get("agent_running") is False or e.get("takes_prompt") is False for e in seen)
+
+    if not r.until(left, 20.0):
+        raise CheckFailed(f"{what}: the CLI did not leave its box within 20 s")
+    if not r.s.wait_fact("takes_prompt", True, 20.0):
+        raise CheckFailed(f"{what}: no box came back within 20 s")
+    r.expect(what, ready=ready, reason="" if ready else "off", session=r.s.id)
+    if ready:
+        for client, (before, first) in stood.items():  # attached all along: told of every step
+            said = [e.fields for e in r.events(client, first)]
+            if fault := coming_back_fault([before, *said]):
+                raise CheckFailed(f"{what}: {client.device}: {fault}")
+    # The fake counts its own turns: the first of a new process.
+    reply = r.s.prompt("a turn, after the restart")
+    if not reply.ok:
+        raise CheckFailed(f"{what}: prompt: {reply.describe()}")
+    if r.s.wait_marker("fake-claude turn 1 done", 10.0, printed) < 0:
+        raise CheckFailed(f"{what}: the turn after it is not the first of a new CLI")
+    if r.s.facts().get("session") != r.s.id:
+        raise CheckFailed(f"{what}: session {r.s.facts().get('session')!r}, it was {r.s.id!r}")
+    if any(pty_ended(e, r.pty) for e in r.a.events[since:]):
+        raise CheckFailed(f"{what}: the pty ended")
+    if not r.s.wait_fact("takes_prompt", True, 10.0):
+        raise CheckFailed(f"{what}: the box did not come back after the turn")
+    kept = r.a.call("state.get", key="reach_sessions").get("value") or {}
+    if kept.get(r.s.id) is not ready:
+        raise CheckFailed(f"{what}: `reach_sessions` says {kept.get(r.s.id)!r} of the session")
+
+
+def _connects(r: Reach, routed: bool) -> None:
+    """Whether a program of the restarted session has its connections dialled
+    by the client, with a network on offer."""
+    r.start_probe()
+    try:
+        r.reset()
+        end = r.ends[r.a]
+        end.offer(r.pty, net=True, routes=NET_A)
+        r.expect("a network offered", net=True, routes=NET_A)
+        if routed:
+            connection, stream = r.connect(HOST_A)
+            end.answer(stream, ok=False, reason="refused")
+            r.is_reset(connection, "a connection the client refused")
+            r.expect("a refused connection is no stream", streams=0)
+        else:
+            # (Not at once: where it does route, an offer is in force a moment
+            # after its event.)
+            r.pump(2 * STILL_S)
+            r.goes_unasked(HOST_A, "a connection of a session restarted `ready: false`")
+        end.offer(r.pty)
+    finally:
+        r.probe.leave()  # the checks after this one go on in the box
+    r.pump(0.5)
+    if not r.s.wait_fact("takes_prompt", True, 10.0):
+        raise CheckFailed("the box did not come back after the probe")
 
 
 def check_spawn_asked(r: Reach, notes: list[str]) -> None:
@@ -701,11 +825,7 @@ def check_spawn_asked(r: Reach, notes: list[str]) -> None:
 
 def start_probe(r: Reach, notes: list[str]) -> bool:
     """The probe in the session, and the program it asks with."""
-    reply = r.s.prompt("probe")
-    if not reply.ok:
-        raise CheckFailed(f"prompt 'probe': {reply.describe()}")
-    r.probe = Probe(r.a, r.pty, r.typist)
-    r.probe.ready()
+    r.start_probe()
     r.program = r.probe.which(PROGRAM)
     if not r.program:
         text = f"no `{PROGRAM}` on the session's PATH"
@@ -722,8 +842,9 @@ def check_nobody_serves(r: Reach, notes: list[str]) -> None:
     r.reset()
     r.ends[r.a].offer(r.pty, net=True, routes=NET_A)
     r.expect("a network and no commands", net=True, exec=False)
+    before = [len(end.streams) for end in r.ends.values()]
     r.refused(r.ask("kit-command"), "a command nobody offered to run")
-    if r.ends[r.a].streams or r.ends[r.b].streams:
+    if [len(end.streams) for end in r.ends.values()] != before:
         raise CheckFailed("a `reach.open` was sent to a client that offered no commands (rule 3)")
 
 
@@ -1331,9 +1452,255 @@ def check_faults(r: Reach, notes: list[str]) -> None:
         for pty, events in told.items():
             if fault := reason_fault(events):
                 raise CheckFailed(f"{client.device}, pty {pty}: {fault}")
-    if any(s.kind != "exec" for s in streams):
-        raise CheckFailed("a connection was asked of a client for a session that cannot route")
+    strays = [s for s in streams if s.kind != "exec" and not any(s is known for known in r.connections)]
+    if strays:
+        raise CheckFailed(f"a connection no program made was asked for: {strays[0].opened.fields}")
     notes.append(f"{len(streams)} streams of {len(ends)} clients")
+    if r.given_up:
+        notes.append(f"{r.given_up} connections went elsewhere right after the offer that covers them")
+
+
+# -- connections ----------------------------------------------------------------------
+
+
+def start_routing(r: Reach, notes: list[str]) -> bool:
+    """A session launched able to route, the probe in it, both clients attached."""
+    r.s = spawn_session(r.run, r.a, notes, reach=True)
+    r.attach(r.b)
+    if not r.s.wait_fact("takes_prompt", True, 15.0):
+        raise CheckFailed("the fake's box never came up")
+
+    def ready() -> bool:
+        return all(_matches(r.facts(c), {"ready": True, "reason": ""}) for c in (r.a, r.b))
+
+    if not r.until(ready, 15.0):
+        raise CheckFailed(f"it never said `ready: true`: {r.facts(r.a)}")
+    r.start_probe()
+    r.program = r.probe.which(PROGRAM)
+    return True
+
+
+def check_connection(r: Reach, notes: list[str]) -> None:
+    """One connection (rules 3, 5, 7 and 10): asked of the serving client, by
+    its address and port, for what lies inside that client's networks alone."""
+    r.reset()
+    end, other = r.ends[r.a], r.ends[r.b]
+    end.offer(r.pty, net=True, routes=NET_A + NET_B)
+    other.offer(r.pty, net=True, routes=["203.0.113.0/24"])
+    r.expect("the active client's networks", net=True, routes=NET_A + NET_B, device=r.a.device)
+    connection, stream = r.connect(HOST_A)
+    end.answer(stream)
+    r.expect("a connection is open", streams=1, commands=0)
+    connection.type(b"asked\x00\xff\r\n")
+    if not r.until(lambda: bytes(stream.received) == b"asked\x00\xff\r\n", EVENT_S):
+        raise CheckFailed(f"what the program wrote arrived as {bytes(stream.received)!r}")
+    end.write(stream, b"answered\n")
+    end.frame(stream, b"marked\n", err=True)
+    end.write(stream, b"to the end")
+    if not connection.wait_stdout(b"answered\nto the end"):
+        raise CheckFailed(
+            f"the program read {bytes(connection.stdout)!r}: sent were `answered`, a frame with flag 0x01, "
+            "which is discarded on a connection, and `to the end`"
+        )
+    r.goes_unasked("203.0.113.10", "an address in the other client's networks and not the serving one's")
+    end.close(stream, reason="reset")
+    r.is_reset(connection, "the client closed the stream `reset`")
+    r.expect("the client closed it", streams=0)
+    if other.streams:
+        raise CheckFailed("the other client was sent a `reach.open` (rule 3)")
+
+
+def _program_ends(r: Reach, connection: Connection, stream: Stream) -> None:
+    connection.type(b"the last of it")
+    connection.end_input()
+    if not r.until(lambda: stream.eof, EVENT_S):
+        raise CheckFailed("no frame with flag 0x02 after the program ended its direction")
+    if bytes(stream.received) != b"the last of it":
+        raise CheckFailed(f"the program's bytes came as {bytes(stream.received)!r}")
+
+
+def _client_ends(r: Reach, connection: Connection, stream: Stream) -> None:
+    r.ends[r.a].write(stream, b"and the last back")
+    r.ends[r.a].frame(stream, eof=True)
+    if not connection.wait_eof() or bytes(connection.stdout) != b"and the last back":
+        raise CheckFailed(
+            f"after the client's last frame the program had read {bytes(connection.stdout)!r} and "
+            f"its connection was {connection.ended()}"
+        )
+
+
+def check_half_closes(r: Reach, notes: list[str]) -> None:
+    """Rule 7: either side ends its own direction and the other goes on; with
+    both over the stream is (rule 8)."""
+    r.reset()
+    end = r.ends[r.a]
+    end.offer(r.pty, net=True, routes=NET_A)
+    r.expect("a network offered", net=True)
+    for one, other in ((_program_ends, _client_ends), (_client_ends, _program_ends)):
+        connection, stream = r.connect(HOST_A)
+        end.answer(stream)
+        one(r, connection, stream)
+        r.pump(STILL_S)
+        if stream.closed is not None or not connection.running():
+            raise CheckFailed(
+                f"one direction ended and the other went with it (closed: {stream.reason!r}, "
+                f"the program's connection: {connection.ended()})"
+            )
+        other(r, connection, stream)
+        if connection.wait() != 0:
+            raise CheckFailed(f"both directions ended, and the program saw {connection.ended()}")
+        if not r.until(lambda stream=stream: stream.closed is not None, EVENT_S):
+            notes.append("the server leaves the close to the client")
+            end.close(stream, reason="eof")
+        elif stream.reason != "eof":
+            raise CheckFailed(f"both directions ended, closed `{stream.reason}`, expected `eof`")
+        r.expect("once it is over", streams=0)
+
+
+def check_cut_while_reading(r: Reach, notes: list[str]) -> None:
+    """Rule 8, of a program that has ended its own direction and is only
+    reading: cut, it sees a reset (SHOULD) or an end (MAY), and is not left
+    waiting."""
+    r.reset()
+    end = r.ends[r.a]
+    seen = []
+    for cut in ("reset", "offer"):
+        end.offer(r.pty, net=True, routes=NET_A)
+        r.expect("a network offered", net=True)
+        connection, stream = r.connect(HOST_A)
+        end.answer(stream)
+        connection.end_input()
+        if not r.until(lambda stream=stream: stream.eof, EVENT_S):
+            raise CheckFailed("no frame with flag 0x02 after the program ended its direction")
+        end.write(stream, b"part of an answer")
+        if not connection.wait_stdout(b"part of an answer"):
+            raise CheckFailed(f"the program read {bytes(connection.stdout)!r}, sent was `part of an answer`")
+        if cut == "reset":
+            end.close(stream, reason="reset")
+        else:
+            end.offer(r.pty)
+            r.ends_with(stream, r.a, "offer", "the network taken back")
+        r.until(lambda connection=connection: not connection.running() or connection.eof, EVENT_S)
+        if not connection.broken() and not connection.eof:
+            raise CheckFailed(
+                f"cut (`{cut}`), a program that was only reading saw neither a reset nor an end within "
+                f"{EVENT_S:.0f} s: {connection.ended()}"
+            )
+        seen.append(f"`{cut}`: {'a reset' if connection.broken() else 'an end'}")
+    r.expect("both are over", streams=0)
+    notes.append("a program that was only reading saw, of a cut by " + ", by ".join(seen))
+
+
+def check_cut_while_writing(r: Reach, notes: list[str]) -> None:
+    """Rule 8, of a program that has read the client's last byte and end and is
+    still sending: the cut leaves it what it read, and its writes fail."""
+    r.reset()
+    end = r.ends[r.a]
+    for cut in ("reset", "offer"):
+        end.offer(r.pty, net=True, routes=NET_A)
+        r.expect("a network offered", net=True)
+        connection, stream = r.connect(HOST_A)
+        end.answer(stream)
+        end.write(stream, b"all of the answer")
+        end.frame(stream, eof=True)
+        if not connection.wait_eof() or bytes(connection.stdout) != b"all of the answer":
+            raise CheckFailed(
+                f"after the client's last frame the program had read {bytes(connection.stdout)!r} and "
+                f"its connection was {connection.ended()}"
+            )
+        if cut == "reset":
+            end.close(stream, reason="reset")
+        else:
+            end.offer(r.pty)
+            r.ends_with(stream, r.a, "offer", "the network taken back")
+        # A write may still be taken by the system before the reset is there.
+        deadline = time.monotonic() + EVENT_S
+        while connection.running() and time.monotonic() < deadline:
+            connection.type(b"more")
+            r.until(lambda connection=connection: not connection.running(), 0.2)
+        if not connection.broken():
+            raise CheckFailed(
+                f"cut (`{cut}`) after the client's end, a program that was still sending wrote for "
+                f"{EVENT_S:.0f} s: {connection.ended()}, expected its writes to fail"
+            )
+    r.expect("both are over", streams=0)
+
+
+def check_routes_narrowed(r: Reach, notes: list[str]) -> None:
+    """Rule 9: a new offer ends the connections its networks leave out,
+    `offer`, and no other."""
+    r.reset()
+    end = r.ends[r.a]
+    end.offer(r.pty, net=True, routes=NET_A + NET_B)
+    r.expect("two networks offered", net=True, routes=NET_A + NET_B)
+    opened = {host: r.connect(host) for host in (HOST_A, "192.0.2.200", HOST_B)}
+    for _connection, stream in opened.values():
+        end.answer(stream)
+    r.expect("three connections", streams=3)
+    steps = (
+        ("the same networks and one more", [*NET_A, *NET_B, "203.0.113.0/24"], None),
+        ("half of the first network", ["192.0.2.0/25", *NET_B], "192.0.2.200"),
+        ("the second network alone", NET_B, HOST_A),
+        ("no network", None, HOST_B),
+    )
+    for what, routes, leaves in steps:
+        end.offer(r.pty, net=routes is not None, routes=routes)
+        if leaves is not None:
+            connection, stream = opened.pop(leaves)
+            r.ends_with(stream, r.a, "offer", f"{what}: the connection to {leaves}")
+            r.is_reset(connection, f"{what}: the connection to {leaves}")
+        r.expect(what, net=routes is not None, routes=routes or [], streams=len(opened))
+        r.pump(STILL_S)
+        for host, (connection, stream) in opened.items():
+            said, heard = f"{what} ".encode(), bytes(connection.stdout)
+            sent = bytes(stream.received)
+            connection.type(said)
+            arrived = r.until(lambda s=stream, all=sent + said: bytes(s.received) == all, EVENT_S)
+            if stream.closed is None:
+                end.write(stream, said)
+            if stream.closed is not None or not arrived or not connection.wait_stdout(heard + said):
+                raise CheckFailed(
+                    f"{what}: the connection to {host}, inside what is still offered, did not go on "
+                    f"(closed: {stream.reason!r}, the program's connection: {connection.ended()})"
+                )
+        if leaves == HOST_A:
+            r.goes_unasked(HOST_A, "a connection into the network taken back")
+
+
+def check_all_streams(r: Reach, notes: list[str]) -> None:
+    """Rule 3: at most `REACH_STREAMS_MAX` streams on one pty, commands and
+    connections together. With a program to ask for them, one command fewer
+    than `REACH_EXEC_MAX` is among them, so that the bound on commands does
+    not speak for this one."""
+    r.reset()
+    end = r.ends[r.a]
+    mixed = r.exec and bool(r.program)
+    end.offer(r.pty, net=True, routes=NET_A, exec_=mixed)
+    r.expect("a network offered", net=True, exec=mixed)
+    commands = [r.command(f"command-{i}") for i in range(r.p.REACH_EXEC_MAX - 1 if mixed else 0)]
+    held = []
+    while len(commands) + len(held) < r.p.REACH_STREAMS_MAX:
+        connection, stream = r.connect(HOST_A)
+        end.answer(stream)
+        held.append((connection, stream))
+    r.expect("every stream open", streams=r.p.REACH_STREAMS_MAX, commands=len(commands))
+    notes.append(f"{len(held)} connections and {len(commands)} commands")
+    r.goes_unasked(HOST_A, "a connection past REACH_STREAMS_MAX")
+    if mixed:
+        before = len(end.streams)
+        r.refused(r.ask("one-more"), "a command past REACH_STREAMS_MAX")
+        if len(end.streams) != before:
+            raise CheckFailed(f"{r.p.REACH_STREAMS_MAX + 1} streams were open on one pty")
+    if ended := [s for _p, s in commands + held if s.closed is not None]:
+        raise CheckFailed(f"the refused ones ended a stream that was open (`{ended[0].reason}`)")
+    end.close(held.pop()[1], reason="reset")
+    r.expect("one is over", streams=r.p.REACH_STREAMS_MAX - 1)
+    _connection, stream = r.connect(HOST_A)
+    end.answer(stream)
+    end.offer(r.pty)
+    for program, _stream in commands:
+        program.wait()
+    r.expect("everything taken back", streams=0, commands=0)
 
 
 OFFER_CHECKS = (
@@ -1347,7 +1714,8 @@ OFFER_CHECKS = (
     ("the serving client", check_serving),
     ("a panel shell has no reach", check_shell_has_none),
     ("reach.restart's refusals", check_restart_refusals),
-    ("a restart that goes through", check_restart),
+    ("a restart into routing goes through", check_restart_routing),
+    ("a plain restart goes through", check_restart_plain),
     ("a spawn that asks to route", check_spawn_asked),
 )
 
@@ -1375,6 +1743,16 @@ COMMAND_CHECKS = (
 )
 
 
+CONNECTION_CHECKS = (
+    ("a connection: whom it is asked of, and the bytes each way", check_connection),
+    ("either side ends its own direction of a connection", check_half_closes),
+    ("a cut under a program that is only reading", check_cut_while_reading),
+    ("a cut under a program that is still sending, after the client's end", check_cut_while_writing),
+    ("the networks narrowed under open connections", check_routes_narrowed),
+    ("the bound on all streams", check_all_streams),
+)
+
+
 def run_reach(run: Run) -> None:
     r = run.reporter
     r.group("client reach")
@@ -1387,10 +1765,17 @@ def run_reach(run: Run) -> None:
     client = run.client("kit-reach-status")
     r.run("service.status says whether a session can be launched able to route", check_status, run, client)
     r.run("the reach channel: its hello, a request, what it drops", check_channel, run, client)
-    client.close()
     if not os.path.isfile(run.options.fake_claude):
         r.skip("the offers and the streams", "no fake claude")
         return
+    run_offers_and_commands(run)
+    run_connections(run, client)
+    client.close()
+
+
+def run_offers_and_commands(run: Run) -> None:
+    """On a session launched plainly."""
+    r = run.reporter
     reach = Reach(run)
     try:
         if not r.run("a session, and the event names it once it has an id", start_session, reach):
@@ -1407,7 +1792,33 @@ def run_reach(run: Run) -> None:
             r.run(name, check, reach)
         r.run("every stream kept the page's framing and windows", check_faults, reach)
     finally:
-        if reach.s is not None:
-            reach.a.call("close", pty=reach.pty, mode="kill")
-        for c in (reach.a, reach.b, reach.typist):
-            c.close()
+        close_session(reach)
+
+
+def run_connections(run: Run, client: apiclient.Client) -> None:
+    """On a session launched able to route, where the server can launch one."""
+    r = run.reporter
+    try:
+        need_routing(client)
+    except CheckSkipped as reason:
+        for name, _check in CONNECTION_CHECKS:
+            r.skip(name, str(reason))
+        return
+    reach = Reach(run, "kit-net")
+    try:
+        if not r.run("a session launched able to route", start_routing, reach):
+            for name, _check in CONNECTION_CHECKS:
+                r.skip(name, "no session able to route")
+            return
+        for name, check in CONNECTION_CHECKS:
+            r.run(name, check, reach)
+        r.run("every connection kept the page's framing and windows", check_faults, reach)
+    finally:
+        close_session(reach)
+
+
+def close_session(reach: Reach) -> None:
+    if reach.s is not None:
+        reach.a.call("close", pty=reach.pty, mode="kill")
+    for c in (reach.a, reach.b, reach.typist):
+        c.close()
