@@ -582,12 +582,12 @@ lists `reach` (`TerminalTab._sync_reach_chip`), the Commands half with
 toggle; who serves is the last `reach` event's, under each box
 (`reachstatus.serving`: the event has one `device` for both kinds). Whether the
 Network box can be ticked, its caption and *Restart to enable*
-(`reach.restart`) are `reachstatus.network_box`'s, off the event's `ready`, then
-`service.status`'s `reach`, then this device's networks; **a ticked box can
-always be unticked**. A session this window has just launched able to route, or
-restarted so, reads as a plain one until its forwarder is there, so for
-`READY_WAIT_S` it is said to be starting, with no restart offered
-(`ReachChip.expect_ready`; never for an attach to one that runs). The
+(`reach.restart`) are `reachstatus.network_box`'s, off the event's `ready` and
+its reason `starting`, then `service.status`'s `reach`, then this device's
+networks; **a ticked box can always be unticked**. A session on its way
+(`starting`, the service's word) is said to be so, with no restart offered, in
+every tab on it; the chip's one wait of its own hides the button after a click
+until the service says how that goes (`reachstatus.RESTART_WAIT_S` at most). The
 tab says what it knows after an attach whose pty has
 no record yet (`_reach_start`: a spawn, a running pty, a reconnect), which is
 `exec_=False`, and the network if the person left it on; the one exception
@@ -644,7 +644,9 @@ window gone) is reset, never ended, so that a transfer cut short does not read
 as whole. Everything else goes out natively, and with nobody serving
 nothing is redirected. **Any step that fails is a plain launch** (`reason`
 `unavailable` where the service knew, `failed` when the forwarder is not there
-10 s after the CLI is), a session not asked types byte for byte the line it
+10 s after the CLI is, and `starting` from the launch until it is there or that
+is said, as from the loss of one under a running CLI and from the start of a
+service that adopts one), a session not asked types byte for byte the line it
 always did (a test holds it), and the supervisor signals nothing at
 the end: what a session leaves behind stays. Which sessions: the `spawn`
 request's `reach`, else a resume's record (`reach_sessions`; none is plain),

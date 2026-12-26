@@ -129,6 +129,8 @@ CANNOT_SAID = "The service's machine cannot do this: no {pasta}"
         (reachstatus.AVAILABLE, FOUND, NO, (False, ROUTED, True)),
         (reachstatus.AVAILABLE, FOUND, {"ready": False, "reason": "unavailable"}, (False, ROUTED, True)),
         (reachstatus.AVAILABLE, [], NO, (False, NONE_FOUND, True)),
+        # Nor does a reason this window does not know hold one back.
+        (reachstatus.AVAILABLE, FOUND, {"ready": False, "reason": "tired"}, (False, ROUTED, True)),
         # The service has not said yet.
         (reachstatus.AVAILABLE, FOUND, None, (False, ROUTED, False)),
         (reachstatus.AVAILABLE, FOUND, {}, (False, ROUTED, False)),
@@ -147,39 +149,62 @@ def test_the_network_box(word, networks, event, box) -> None:
     assert reachstatus.network_box(word, networks, event) == box
 
 
-STARTING = "This session is still starting"
+STARTING = {"ready": False, "reason": "starting"}
 
 
 @pytest.mark.parametrize("on", [False, True])
+@pytest.mark.parametrize("networks", [None, [], FOUND])
+@pytest.mark.parametrize("word", [None, CANNOT, reachstatus.AVAILABLE])
+def test_the_network_box_of_a_session_that_is_coming_up(word, networks, on) -> None:
+    """The service launched it so, whatever it says of others or has not said
+    yet: no restart, and a tick that can be taken back."""
+    look = reachstatus.network_box(word, networks, STARTING, on=on)
+    assert look == (on, "This session is still starting", False)
+    # The screen before there is one says what a tick would do.
+    upcoming = reachstatus.network_box(word, networks, None, upcoming=True, on=on)
+    assert reachstatus.network_box(word, networks, STARTING, upcoming=True, on=on) == upcoming
+
+
 @pytest.mark.parametrize(
-    ("word", "event", "starting"),
+    ("event", "starting"),
     [
-        (reachstatus.AVAILABLE, None, True),
-        (reachstatus.AVAILABLE, {}, True),
-        (reachstatus.AVAILABLE, NO, True),
-        (reachstatus.AVAILABLE, {"ready": False}, True),
-        # Each of these is the service's word on it, and stands at once.
-        (reachstatus.AVAILABLE, YES, False),
-        (reachstatus.AVAILABLE, {"ready": True, "reason": ""}, False),
-        (reachstatus.AVAILABLE, {"ready": False, "reason": "failed"}, False),
-        (reachstatus.AVAILABLE, {"ready": False, "reason": "unavailable"}, False),
-        (CANNOT, None, False),
-        (CANNOT, NO, False),
-        (None, None, False),
+        (STARTING, True),
+        ({"reason": "starting"}, True),
+        (None, False),
+        ({}, False),
+        (NO, False),
+        ({"ready": False}, False),
+        (YES, False),
+        ({"ready": True, "reason": "starting"}, False),
+        ({"ready": False, "reason": "failed"}, False),
+        ({"ready": False, "reason": "unavailable"}, False),
     ],
 )
-def test_the_network_box_of_a_session_that_is_coming_up(word, event, starting, on) -> None:
-    look = reachstatus.network_box(word, FOUND, event, on=on, coming=True)
-    if starting:
-        assert look == (on, STARTING, False)
-    else:
-        assert look == reachstatus.network_box(word, FOUND, event, on=on)
-    # The screen before there is one says what a tick would do.
-    upcoming = reachstatus.network_box(word, FOUND, event, upcoming=True, on=on)
-    assert reachstatus.network_box(word, FOUND, event, upcoming=True, on=on, coming=True) == upcoming
+def test_only_the_service_says_that_a_session_is_starting(event, starting) -> None:
+    assert reachstatus.starting(event) is starting
 
 
-@pytest.mark.parametrize("event", [YES, NO, None, {}])
+def test_what_ends_the_wait_after_a_restart_is_no_word_on_the_old_agent() -> None:
+    failed = {"ready": False, "reason": "failed"}
+    for before in (failed, NO):
+        stood = reachstatus.standing(before)
+        for event in (YES, STARTING, {"ready": False, "reason": "unavailable"}):
+            assert reachstatus.restart_told(event, stood), event
+        for event in (NO, {}, {"ready": False}, {"commands": 1}):
+            assert not reachstatus.restart_told(event, stood), event
+    # The same again, some other field of it moved, is still the old launch.
+    assert not reachstatus.restart_told({**failed, "commands": 1}, reachstatus.standing(failed))
+    assert reachstatus.restart_told(failed, reachstatus.standing(NO))
+    assert reachstatus.restart_told(failed, reachstatus.standing(None))
+
+
+def test_the_wait_after_a_restart_outlasts_the_service_s() -> None:
+    from collins.service import session
+
+    assert reachstatus.RESTART_WAIT_S * 1000 > session.RESTART_POLL_MS * session.RESTART_GIVE_UP_TICKS
+
+
+@pytest.mark.parametrize("event", [YES, NO, None, {}, STARTING])
 @pytest.mark.parametrize("networks", [None, [], FOUND])
 @pytest.mark.parametrize("word", [None, CANNOT, reachstatus.AVAILABLE])
 def test_a_ticked_box_can_always_be_unticked(word, networks, event) -> None:
@@ -466,17 +491,3 @@ def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
         ("reachchip", "take_ahead", "_ahead"),
         ("reachchip", "take_ahead", "_ahead_net"),
     ]
-
-
-def test_only_a_launch_this_window_asked_for_is_waited_for() -> None:
-    """An attach to a session that runs says nothing of how it came up."""
-    package = Path(reachstatus.__file__).parent
-    callers = []
-    for path in sorted(package.rglob("*.py")):
-        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(function, ast.FunctionDef):
-                continue
-            for call in ast.walk(function):
-                if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "expect_ready":
-                    callers.append((path.stem, function.name))
-    assert callers == [("reachchip", "_on_restart"), ("terminal", "_service_spawn")]

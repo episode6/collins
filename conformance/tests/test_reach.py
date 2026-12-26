@@ -213,6 +213,70 @@ class CheckTests(unittest.TestCase):
         with self.assertRaisesRegex(CheckFailed, "offset 5"):
             checks.check_faults(r, [])
 
+    @staticmethod
+    def said(*reasons):
+        return [{"ready": reason == "", "reason": reason} for reason in reasons]
+
+    def test_a_reason_is_one_of_the_list_and_empty_beside_ready_alone(self):
+        listed = self.said("off", "starting", "", "failed", "unavailable")
+        self.assertIsNone(checks.reason_fault(listed))
+        # What an event leaves out is as it was.
+        self.assertIsNone(checks.reason_fault([*self.said("off"), {"streams": 1}]))
+        for wrong in (
+            [{"ready": False, "reason": ""}],
+            [{"ready": False, "reason": "waiting"}],
+            [{"ready": False}],
+            [{"ready": True, "reason": "starting"}],
+            [*self.said("starting"), {"ready": True}],
+        ):
+            self.assertIn("with the reason", checks.reason_fault(wrong) or "")
+
+    def test_a_session_is_starting_or_failed_and_nothing_else_until_it_is_ready(self):
+        for reasons in (
+            ("starting", ""),
+            ("off", "starting", ""),
+            ("",),
+            ("starting", "", "failed"),
+            ("starting", "failed", ""),
+            ("failed", "starting", ""),
+        ):
+            self.assertIsNone(checks.coming_up_fault(self.said(*reasons)), reasons)
+        for reasons, fault in (
+            (("off", ""), "never `starting`"),
+            (("failed", ""), "never `starting`"),
+            (("starting", "off", ""), "something else"),
+            (("starting", "unavailable", ""), "something else"),
+            (("starting", "off", "starting", ""), "something else"),
+            (("starting", "failed"), "never said `ready: true`"),
+            ((), "never said `ready: true`"),
+        ):
+            self.assertIn(fault, checks.coming_up_fault(self.said(*reasons)) or "", reasons)
+
+    def test_a_session_that_was_ready_is_starting_on_its_way_back(self):
+        for reasons in (
+            ("", "starting", "off", "starting", ""),
+            ("off", "starting", "off", "starting", ""),
+            ("off", "starting", ""),
+            ("", "starting", ""),
+            ("", "", "starting", "failed", ""),
+        ):
+            self.assertIsNone(checks.coming_back_fault(self.said(*reasons)), reasons)
+        # What an event leaves out is as it was.
+        partial = [*self.said(""), {"streams": 1}, *self.said("starting", "")]
+        self.assertIsNone(checks.coming_back_fault(partial))
+        for reasons in (("", "off", ""), ("off", ""), ("", ""), ("", "starting", "off", "")):
+            self.assertIn("never `starting`", checks.coming_back_fault(self.said(*reasons)) or "", reasons)
+
+    def test_every_client_s_events_are_read_for_their_reasons(self):
+        r = self.reach()
+        client = mock.Mock(events=[], device="kit")
+        r.ends[client] = reach.ReachEnd(client)
+        for pty, reason in ((1, "off"), (2, "tired")):
+            fields = {"pty": pty, "ready": False, "reason": reason}
+            client.events.append(types.SimpleNamespace(type="reach", fields=fields, get=fields.get))
+        with self.assertRaisesRegex(CheckFailed, "kit, pty 2: .*tired"):
+            checks.check_faults(r, [])
+
     def test_no_program_to_ask_with_is_a_skip_unless_it_was_promised(self):
         for promised, outcome in ((False, CheckSkipped), (True, CheckFailed)):
             r = self.reach(collins_client=promised)

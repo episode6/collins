@@ -307,7 +307,7 @@ def test_a_launch_able_to_route_reads_a_config_that_names_its_pty(able, reach_so
     assert line.startswith(f"{sys.executable} {reachrun.__file__} {path} -- ")
     # What a later service adopts it by.
     assert able.core.ptys.get(pty).options["reach_config"] == path
-    assert client.ends.of("reach", pty)[-1]["reason"] == "off"  # till its forwarder is there
+    assert client.ends.of("reach", pty)[-1]["reason"] == "starting"  # till its forwarder is there
     # Gone with the shell; and another session's is its own.
     other = session_of(able, able.agent(client, reach=True)).options.reach_config
     assert other != path
@@ -405,6 +405,134 @@ def running(able, pty, up=True):
     able.core.cli_changed(record, up)
 
 
+def stood(client, pty):
+    """How *pty* stood by each `reach` event *client* had of it: "ready", else
+    the reason."""
+    return ["ready" if event["ready"] else event["reason"] for event in client.ends.of("reach", pty)]
+
+
+def forwarder():
+    return types.SimpleNamespace(set_routes=lambda routes: None)
+
+
+def test_a_launch_able_to_route_is_starting_until_it_can(able):
+    """For whoever asks: the client that made it, one that attaches while it
+    comes up, one that offers with no tab. Each step is one event."""
+    client, second = able.client("laptop"), able.client("desk")
+    pty = able.agent(client, reach=True)
+    second.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    assert stood(client, pty) == stood(second, pty) == ["starting"]
+    # Its forwarder registers before the CLI starts, or before it is seen up.
+    able.core._reach_forwarder(pty, forwarder())
+    running(able, pty)
+    assert stood(client, pty) == stood(second, pty) == ["starting", "ready"]
+    # Lost under a session that runs: on its way back.
+    able.core._reach_forwarder(pty, None)
+    assert list(able.core._reach_watch._waiting) == [pty]
+    able.core._reach_forwarder(pty, forwarder())
+    assert stood(client, pty) == ["starting", "ready", "starting", "ready"]
+    # Lost as the CLI goes, which is seen a moment later: nothing comes back.
+    able.core._reach_forwarder(pty, None)
+    running(able, pty, up=False)
+    assert stood(client, pty)[4:] == ["starting", "off"]
+    assert able.core._reach_watch._waiting == {}
+
+
+@pytest.mark.parametrize("seen_first", [True, False])
+def test_a_forwarder_that_goes_after_its_cli_leaves_nothing_starting(able, seen_first):
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    if seen_first:
+        running(able, pty)
+    able.core._reach_forwarder(pty, forwarder())
+    if not seen_first:
+        running(able, pty)
+    running(able, pty, up=False)
+    able.core._reach_forwarder(pty, None)
+    assert stood(client, pty) == ["starting", "ready", "off"]
+    assert able.core._reach_watch._waiting == {}
+
+
+@pytest.mark.parametrize("end", ["ready", "failed"])
+def test_a_forwarder_lost_before_its_cli_was_seen_reads_off_until_it_is(able, end):
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    watch = able.core._reach_watch
+    able.core._reach_forwarder(pty, forwarder())
+    able.core._reach_forwarder(pty, None)
+    assert stood(client, pty) == ["starting", "ready", "off"]
+    assert watch._waiting == {}
+    # Its first sight: a wait like any other's from here.
+    running(able, pty)
+    assert stood(client, pty)[3:] == ["starting"]
+    assert list(watch._waiting) == [pty] and watch._waiting[pty] is not None
+    if end == "ready":
+        able.core._reach_forwarder(pty, forwarder())
+    else:
+        watch._over(pty)
+    assert stood(client, pty)[3:] == ["starting", end]
+
+
+def test_a_wait_from_before_its_cli_was_seen_begins_again(able):
+    """A startup file's program is in the foreground of a shell whose
+    forwarder comes and goes, and the wait begun by that is over."""
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    record, watch = able.core.sessions[pty], able.core._reach_watch
+    able.core._reach_forwarder(pty, forwarder())
+    record._sent["agent_running"] = False
+    able.core.cli_changed(record, True)
+    able.core._reach_forwarder(pty, None)
+    before = watch._waiting[pty]
+    assert stood(client, pty) == ["starting", "ready", "starting"] and before is not None
+    running(able, pty)
+    assert watch._waiting[pty] not in (None, before)  # pending: a whole one again
+    # And one that had fired.
+    record.cli_ever_ran = False
+    watch._over(pty)
+    assert stood(client, pty)[3:] == ["failed"] and watch._waiting[pty] is None
+    running(able, pty)
+    assert stood(client, pty)[3:] == ["failed", "starting"] and watch._waiting[pty] is not None
+    # Seen again, it is no first sight.
+    pending = watch._waiting[pty]
+    running(able, pty)
+    assert watch._waiting[pty] == pending
+    watch._over(pty)
+    running(able, pty)
+    assert stood(client, pty)[3:] == ["failed", "starting", "failed"]
+
+
+def test_a_session_ready_by_the_setting_alone_is_starting_too(able):
+    able.settings["reach_new_sessions"] = True
+    client = able.client("laptop")
+    assert stood(client, able.agent(client)) == ["starting"]
+    assert stood(client, able.agent(client, reach=False)) == ["off"]
+
+
+def test_a_starting_session_that_ends_leaves_nothing_of_it(able):
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    # Its CLI came up, was never able to route and left.
+    running(able, pty)
+    running(able, pty, up=False)
+    assert stood(client, pty) == ["starting", "off"]
+    other = able.agent(client, reach=True)
+    able.core.force_close(other)
+    assert pump(10, lambda: other not in able.core.sessions)
+    assert able.core.reach._reasons == {} and able.core._reach_watch._waiting == {}
+
+
+def test_a_plain_session_is_never_starting(able):
+    """Not as a forwarder said to be its own goes, either."""
+    client = able.client("laptop")
+    pty = able.agent(client)
+    running(able, pty)
+    able.core.debug_reach_forwarder(pty)
+    able.core.debug_reach_forwarder(pty, False)
+    assert stood(client, pty) == ["off", "ready", "off"]
+    assert able.core._reach_watch._waiting == {}
+
+
 def test_a_launch_whose_forwarder_never_comes_reads_failed(able, monkeypatch):
     monkeypatch.setattr(reach, "READY_GRACE_S", 0)
     client = able.client("laptop")
@@ -414,7 +542,7 @@ def test_a_launch_whose_forwarder_never_comes_reads_failed(able, monkeypatch):
         return client.ends.of("reach", which)[-1]["reason"]
 
     pump(0.2)
-    assert reason() == "off"  # its CLI isn't up yet: nothing counts
+    assert reason() == "starting"  # its CLI isn't up yet: nothing counts
     running(able, pty)
     running(able, plain)
     assert pump(5, lambda: reason() == "failed")
@@ -427,7 +555,7 @@ def test_a_launch_whose_forwarder_never_comes_reads_failed(able, monkeypatch):
     assert client.ends.of("reach", pty)[-1]["ready"] is True and reason() == ""
     # Lost while the CLI runs (pasta died under it), and never back.
     able.core._reach_forwarder(pty, None)
-    assert reason() == "off"
+    assert reason() == "starting"
     assert pump(5, lambda: reason() == "failed")
     # The CLI has gone: the shell is owed no forwarder.
     running(able, pty, up=False)
@@ -459,9 +587,11 @@ def test_a_restart_is_recorded_and_typed(able):
     pty = able.agent(client, session=sid)
     session = session_of(able, pty)
     assert "reachrun" not in session.initial_command
+    assert stood(client, pty) == ["off"]
     assert client.request({"t": "reach.restart", "pty": pty, "ready": True}) == {}
     assert able.core.state.reach_session(sid) is True
     assert pump(10, lambda: "reachrun" in session.initial_command)
+    assert stood(client, pty) == ["off", "starting"]
     config = session.options.reach_config
     with open(config) as fh:
         assert json.load(fh)["pty"] == pty
@@ -476,6 +606,27 @@ def test_a_restart_is_recorded_and_typed(able):
     assert pump(10, lambda: "reachrun" not in session.initial_command)
     assert not os.path.exists(config)
     assert able.core.ptys.get(pty).options["reach"] is False
+    assert stood(client, pty) == ["off", "starting", "off"]
+
+
+@pytest.mark.parametrize("end", ["ready", "failed"])
+def test_a_restart_is_starting_until_it_ends(able, monkeypatch, end):
+    """From a session that had failed: what the launch before could not do is
+    no word on this one."""
+    monkeypatch.setattr(reach, "READY_GRACE_S", 0)
+    client = able.client("laptop")
+    pty = able.agent(client, session="5c0d1a52-6c5e-4a0e-9b0a-0d2f3f6f0e11", reach=True)
+    running(able, pty)
+    assert pump(5, lambda: stood(client, pty)[-1] == "failed")
+    before = len(stood(client, pty))
+    assert client.request({"t": "reach.restart", "pty": pty, "ready": True}) == {}
+    assert pump(10, lambda: stood(client, pty)[-1] == "starting")
+    if end == "ready":
+        able.core._reach_forwarder(pty, forwarder())
+    running(able, pty)
+    assert pump(5, lambda: stood(client, pty)[-1] == end)
+    pump(0.1)
+    assert [word for word in stood(client, pty)[before:] if word != "off"] == ["starting", end]
 
 
 def test_what_cannot_be_restarted_is_refused_and_nothing_recorded(able):
@@ -588,12 +739,29 @@ def test_an_adopted_session_has_as_long_for_its_forwarder(able, places, monkeypa
         assert fresh._reach_watch._waiting == {}
         assert fresh.start_reach(APP) is True
         assert list(fresh._reach_watch._waiting) == [ready]
+        # The first a client hears of each, which none has attached to yet.
+        said = {pty: fresh.reach.snapshot(pty) for pty in (ready, unable, plain)}
+        assert [(event["ready"], event["reason"]) for event in said.values()] == [
+            (False, "starting"), (False, "unavailable"), (False, "off"),
+        ]  # fmt: skip
         # Who may be a forwarder goes by the row.
         assert [fresh._reach_holder(pty, 777) for pty in (ready, unable, plain)] == [True, False, False]
         assert places == [(777, held[ready][1], path)]
         assert os.path.exists(path)
         fresh._reach_forwarder(ready, types.SimpleNamespace(set_routes=lambda routes: None))
         assert fresh._reach_watch._waiting == {} and fresh.reach.snapshot(ready)["ready"]
+        fresh._reach_forwarder(ready, None)
+        assert fresh.reach.snapshot(ready)["reason"] == "starting"
+        fresh._reach_watch._over(ready)
+        assert fresh.reach.snapshot(ready)["reason"] == "failed"
+        # A shell alone, its agent gone before this service came: what such a
+        # one's forwarder does is no agent's coming.
+        record = fresh.sessions[ready]
+        fresh._reach_watch.settle(ready)
+        fresh._cli_running[ready] = record.cli_ever_ran = False
+        fresh._reach_forwarder(ready, types.SimpleNamespace(set_routes=lambda routes: None))
+        fresh._reach_forwarder(ready, None)
+        assert fresh.reach.snapshot(ready)["reason"] == "off" and fresh._reach_watch._waiting == {}
     finally:
         if fresh.reach_server is not None:
             fresh.reach_server.stop()

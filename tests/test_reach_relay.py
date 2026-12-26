@@ -263,7 +263,7 @@ def test_the_relays_words_are_the_contracts():
     assert reach.CLOSE_REASONS == {
         "eof", "reset", "exit", "offer", "detach", "gone", "pty", "limit", "window", "timeout", "error",
     }  # fmt: skip
-    assert reach.READY_REASONS == {"off", "unavailable", "failed"}
+    assert reach.READY_REASONS == {"off", "starting", "unavailable", "failed"}
     assert reach.COUNTS_HOLD_MS == 500
     assert all(len(word) <= p.SHORT_MAX for word in reach.REFUSALS | reach.CLOSE_REASONS)
 
@@ -1416,6 +1416,8 @@ def test_ready_follows_the_forwarder_and_the_reason_what_was_said(world):
     world.relay.register_forwarder(PTY, None)
     said = world.last_reach_event(client)
     assert (said["ready"], said["reason"]) == (False, "failed")
+    world.relay.set_reason(PTY, "starting")
+    assert world.last_reach_event(client)["reason"] == "starting"
     world.relay.set_reason(PTY, "anything else")
     assert world.last_reach_event(client)["reason"] == "off"
 

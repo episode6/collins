@@ -11,7 +11,9 @@ a client written here (`Stub`) that offers a subnet and answers each
 (192.0.2.0/24, RFC 5737), where nothing answers: bytes that come back came
 from the stub.
 
-- the session starts able to route, and says so; a program it runs connects
+- the session reads `starting` from its launch and then starts able to route, to
+  the client that made it and to one that attaches meanwhile; it reads so again
+  after each *Restart*, and as its forwarder dies under it; a program it runs connects
   to an address of the offered subnet and reads the stub's bytes, with its own
   uid, in a network namespace that is not the service's;
 - a program of it that says it is its forwarder, or opens a connection past it,
@@ -43,6 +45,7 @@ import atexit
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -264,6 +267,7 @@ class Stub:
     def __init__(self) -> None:
         self.opened: list[tuple] = []  # (kind, address or argv, pty)
         self.said: dict[int, dict] = {}  # pty: its last `reach` event
+        self.stood: dict[int, list[str]] = {}  # pty: "ready" or the reason, each time it moved
         self.streams: dict[int, dict] = {}
         self.link = SocketLink(api_server.socket_path(APP_ID), app_id=APP_ID, device="the stub")
         self.link.on_reach_event = self._event
@@ -278,6 +282,10 @@ class Stub:
     def _on_event(self, event: dict) -> None:
         if event.get("t") == "reach":
             self.said[event["pty"]] = event
+            stood = self.stood.setdefault(event["pty"], [])
+            now = "ready" if event["ready"] else event["reason"]
+            if stood[-1:] != [now]:
+                stood.append(now)
 
     def offer(self, pty: int, routes: list[str], commands: bool = False) -> None:
         self.link.send_event(
@@ -344,9 +352,11 @@ def at_the_box(stub: Stub, pty: int) -> bool:
     return screen(stub, pty).endswith("❯")
 
 
-def start(stub: Stub, cwd: str, **how) -> int:
+def start(stub: Stub, cwd: str, seen_by: Stub | None = None, **how) -> int:
     pty = stub.ptys.request({"t": "spawn", "kind": "agent", "cwd": cwd, "cols": 160, "rows": 40, **how})["pty"]
-    stub.ptys.request({"t": "attach", "pty": pty, "cols": 160, "rows": 40})
+    for each in (stub, seen_by):
+        if each is not None:
+            each.ptys.request({"t": "attach", "pty": pty, "cols": 160, "rows": 40})
     stub.ptys.send_input(pty, b"\x7f")  # used, or it is given no transcript
     wait(lambda: at_the_box(stub, pty))
     return pty
@@ -412,10 +422,16 @@ def main() -> None:
     check("the service says a session can be launched so", status.get("reach") == "available", status.get("reach"))
 
     # -- the launch ----------------------------------------------------------------------
-    pty = start(stub, READY, reach=True)
+    second = Stub()
+    pty = start(stub, READY, reach=True, seen_by=second)
     check("a session comes up behind the launcher", at_the_box(stub, pty), screen(stub, pty)[-400:])
     wait(lambda: word(stub, pty)[0])
     check("…able to route, with nothing lent to it", word(stub, pty) == (True, "", False, ()), stub.said.get(pty))
+    check("…and starting until it was", stub.stood[pty] == ["starting", "ready"], stub.stood[pty])
+    wait(lambda: word(second, pty)[0])
+    check("…to another client too, which attached meanwhile", second.stood[pty] == ["starting", "ready"], second.stood[pty])
+    second.link.close()
+    apilink.set_current(stub.link)
     said = run(stub, pty, "readlink /proc/self/ns/net; id -u")
     check("…in a network namespace of its own, as its user",
           said.endswith(f"{os.getuid()}[agent0]") and "net:[" in said and OURS not in said, said)
@@ -456,6 +472,8 @@ def main() -> None:
     stub.offer(pty, [SUBNET])
     wait(lambda: word(stub, pty) == ROUTED)
     check("the next service has it back, able to route", word(stub, pty) == ROUTED, (before, stub.said.get(pty)))
+    # Its forwarder tries every other second: it may be back before the attach.
+    check("…and starting until it was", stub.stood[pty] in (["starting", "ready"], ["ready"]), stub.stood[pty])
     said = run(stub, pty, CONNECT)
     check("…and the first connect works", said == READ, said)
 
@@ -497,9 +515,19 @@ def main() -> None:
     restart(stub, plain, True)
     said = run(stub, plain, CONNECT)
     check("restarted, it can", said == READ, said)
+    check("…having been starting from the restart until it could", stub.stood[plain] == ["off", "starting", "ready"], stub.stood[plain])
+    e2e_service.core_call("debug_patch", "collins.service.reach", "READY_GRACE_S", 2)
+    config = stub.link.call({"t": "debug.session.get", "pty": plain, "name": "options.reach_config"})["value"]
+    holders = [line for line in processes_of(config) if " --holder " in line and "/bin/sh" not in line]
+    check("its forwarder is one process", len(holders) == 1, processes_of(config))
+    os.kill(int(holders[0].partition(":")[0]), signal.SIGKILL)
+    wait(lambda: stub.stood[plain][-1] == "failed")
+    lost = stub.stood[plain][3:]
+    check("killed, it may come back, until it has not", lost == ["starting", "failed"], lost)
     restart(stub, plain, False)
     said = run(stub, plain, "readlink /proc/self/ns/net")
     check("…and restarted plainly it is as it was", said == f"{OURS}[agent0]", said)
+    check("…and says so", word(stub, plain)[:2] == (False, "off"), stub.stood[plain])
 
     # -- in a box ---------------------------------------------------------------------------------
     ptys = [pty, plain]

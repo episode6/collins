@@ -9,7 +9,8 @@
 Two clients of the kit's are attached to one fake session. They open the
 reach channel, make offers and read the `reach` event: the channel's rules,
 what an offer grants, replaces and withdraws, who serves, what a server
-that cannot route says. A rule's number in a failure is the page's.
+that cannot route says, and what one that can says of a session on its way.
+A rule's number in a failure is the page's.
 
 Where the server lists `reach-exec`, the streams too, on commands: the
 page leaves open how a program of a session asks for one, and says what
@@ -50,6 +51,8 @@ STILL_S = 1.0  # how long "nothing changes" is watched
 NET_A = ["192.0.2.0/24", "10.20.0.0/16"]
 NET_B = ["198.51.100.0/24"]
 COUNTS = ("streams", "commands")
+# Rule 10's closed list of why a session is not `ready`.
+REASONS = ("off", "starting", "unavailable", "failed")
 
 
 class Reach:
@@ -444,6 +447,57 @@ def _complete(event: apiclient.Event, what: str) -> None:
     missing = [n for n in ("ready", "reason", "net", "exec", "routes", *COUNTS) if n not in event.fields]
     if missing:
         raise CheckFailed(f"the event at {what} is not complete: no {', '.join(missing)}")
+    if fault := reason_fault([event.fields]):
+        raise CheckFailed(f"the event at {what}: {fault}")
+
+
+def _stands(events: list[dict]) -> list[tuple[object, object]]:
+    """`ready` and `reason` after each of a pty's events, the fields one
+    leaves out being as they were."""
+    facts: dict = {}
+    stands = []
+    for fields in events:
+        facts.update(fields)
+        stands.append((facts.get("ready"), facts.get("reason")))
+    return stands
+
+
+def reason_fault(events: list[dict]) -> str | None:
+    """Rule 10: the empty reason beside `ready: true` alone, else one of the list."""
+    for ready, reason in _stands(events):
+        if not (reason == "" if ready is True else reason in REASONS):
+            return f"ready {ready!r} with the reason {reason!r}"
+    return None
+
+
+def coming_up_fault(events: list[dict]) -> str | None:
+    """Rule 10: what a session launched able to route said on its way there.
+    It says `starting` before `ready: true`, and from then on nothing else but
+    `failed`, which a routing that comes late can still follow."""
+    stands = _stands(events)
+    if (True, "") not in stands:
+        return f"it never said `ready: true`: {stands}"
+    before = [reason for _ready, reason in stands[: stands.index((True, ""))]]
+    if before and "starting" not in before:
+        return f"it was {before[-1]!r} until it was ready, never `starting`"
+    if before and not set(before[before.index("starting") :]) <= {"starting", "failed"}:
+        return f"it was `starting` and then something else before it was ready: {before}"
+    return None
+
+
+def coming_back_fault(events: list[dict]) -> str | None:
+    """The same of a session that was launched again, from the last `off`: that
+    is its old agent leaving, and what comes before it is the old launch's.
+    With none, from the first event that is not ready, so that one that was
+    ready before is to be `starting` too."""
+    stands = _stands(events)
+    last_off = max((n for n, (_ready, reason) in enumerate(stands) if reason == "off"), default=0)
+    del stands[:last_off]
+    while stands and stands[0][0] is True:
+        stands.pop(0)
+    if not stands:
+        return "it was `ready: true` throughout, never `starting`"
+    return coming_up_fault([{"ready": ready, "reason": reason} for ready, reason in stands])
 
 
 def check_detached(r: Reach, notes: list[str]) -> None:
@@ -573,6 +627,8 @@ def check_restart(r: Reach, notes: list[str]) -> None:
     for ready in (True, False) if able else (False,):
         what = f"`reach.restart {{ready: {str(ready).lower()}}}`"
         since, printed = len(r.a.events), r.a.output_len(r.pty)
+        # How it stood, and what is said from here on.
+        stood = {client: (r.facts(client), len(client.events)) for client in (r.a, r.b)}
         reply = r.a.call("reach.restart", pty=r.pty, ready=ready)
         if not reply.ok:
             raise CheckFailed(f"{what}: {reply.describe()}")
@@ -586,6 +642,11 @@ def check_restart(r: Reach, notes: list[str]) -> None:
         if not r.s.wait_fact("takes_prompt", True, 20.0):
             raise CheckFailed(f"{what}: no box came back within 20 s")
         r.expect(what, ready=ready, reason="" if ready else "off", session=r.s.id)
+        if ready:
+            for client, (before, first) in stood.items():  # attached all along: told of every step
+                said = [e.fields for e in r.events(client, first)]
+                if fault := coming_back_fault([before, *said]):
+                    raise CheckFailed(f"{what}: {client.device}: {fault}")
         # The fake counts its own turns: the first of a new process.
         reply = r.s.prompt("a turn, after the restart")
         if not reply.ok:
@@ -626,6 +687,11 @@ def check_spawn_asked(r: Reach, notes: list[str]) -> None:
 
             if not r.until(told, 15.0):
                 raise CheckFailed("a session launched able to route never said `ready: true`")
+            seen = [e.fields for e in r.a.events[since:] if e.type == "reach" and e.get("pty") == s.pty]
+            if fault := coming_up_fault(seen):
+                raise CheckFailed(f"a session launched able to route: {fault}")
+            if seen[0].get("ready") is True:
+                notes.append("ready before the attach, so `starting` was not seen")
     finally:
         r.a.call("close", pty=s.pty, mode="kill")
 
@@ -1250,12 +1316,21 @@ def check_switched_off(r: Reach, notes: list[str]) -> None:
 
 
 def check_faults(r: Reach, notes: list[str]) -> None:
-    """What `ReachEnd` holds on every stream (rules 5, 6 and 8)."""
+    """What `ReachEnd` holds on every stream (rules 5, 6 and 8), and the
+    reason of every `reach` event (rule 10)."""
     ends = [*r.ends.values(), *r.retired]
     streams = [s for end in ends for s in end.streams]
     faults = [fault for end in ends for fault in end.faults]
     if faults:
         raise CheckFailed("; ".join(dict.fromkeys(faults)))
+    for client in r.ends:
+        told: dict[object, list[dict]] = {}
+        for event in client.events:
+            if event.type == "reach":
+                told.setdefault(event.get("pty"), []).append(event.fields)
+        for pty, events in told.items():
+            if fault := reason_fault(events):
+                raise CheckFailed(f"{client.device}, pty {pty}: {fault}")
     if any(s.kind != "exec" for s in streams):
         raise CheckFailed("a connection was asked of a client for a session that cannot route")
     notes.append(f"{len(streams)} streams of {len(ends)} clients")

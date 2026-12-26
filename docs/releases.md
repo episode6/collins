@@ -182,8 +182,9 @@ downloads of each version, see the
   trash the session. The networks are the ones your computer is on by Ethernet or
   Wi-Fi, or the list under Preferences → *Client access*; an edit there, or a
   move to another network, reaches the sessions within seconds. A session that
-  was not launched able to use it has *Restart to enable* under the box, and one
-  on a service that can't do it has the reason.
+  was not launched able to use it has *Restart to enable* under the box, one that
+  is on its way there says so, and one on a service that can't do it has the
+  reason.
   [Client access](/guide/features#client-access) says what it carries and what
   else it lends.
 

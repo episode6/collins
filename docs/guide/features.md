@@ -1960,7 +1960,8 @@ the address it prints.
 **A session is launched able to use it, or not.** Ticked on the new-chat screen,
 the session is. In one that was launched plainly the box can't be ticked, and
 *Restart to enable* exits the agent and resumes the conversation in the same tab.
-While a session you have just started is on its way, the box says so.
+While a session launched so is on its way, the box says so, in whichever window
+you look at it, and offers no restart.
 *Client network for new sessions* in [Preferences](#preferences) launches every
 new session so; it lends nothing by itself. A box that is ticked can always be
 unticked, also where it could not be ticked: in a session that was not launched
