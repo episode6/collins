@@ -326,8 +326,10 @@ def test_inner_shell_pid_walks_through_the_sandbox_wrappers(tree):
         ["python3", "/x/collins/sandboxrun.py", "/run/x/plan.json", "--", "/bin/sh"], ["/bin/sh", "-i"]
     )
     assert proctree.inner_shell_pid(proc2.pid) == proctree.process_children(proc2.pid)[0]
-    # A plain shell is its own answer; a dead pid and a bad one are None.
-    assert proctree.inner_shell_pid(os.getpid()) == os.getpid()
+    # A plain shell is its own answer; a dead pid and a bad one are None. (Not
+    # this process: a command line that names test_sandboxrun.py is a wrapper's.)
+    plain, _p, _c = tree(["/bin/sh", "-i"], ["/bin/sh", "-i"])
+    assert proctree.inner_shell_pid(plain.pid) == plain.pid
     assert proctree.inner_shell_pid(2**31 - 1) is None
     assert proctree.inner_shell_pid(None) is None
     assert proctree.inner_shell_pid(0) is None
