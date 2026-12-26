@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-11-01. Full change history: git log for this file.
+# fork. Last modified: 2026-12-24. Full change history: git log for this file.
 
 """Session model + Claude Code transcript parsing.
 
@@ -58,6 +58,17 @@ def worktree_project_root(cwd: str | None) -> str | None:
                 return str(root)
             break
     return None
+
+
+def worktree_dir(cwd: str | None) -> str | None:
+    """The Claude-managed worktree *cwd* is in, `<repo>/.claude/worktrees/<name>`,
+    or None (see `worktree_project_root`)."""
+    root = worktree_project_root(cwd)
+    if root is None:
+        return None
+    parts = Path(cwd).parts
+    depth = len(Path(root).parts) + 3
+    return str(Path(*parts[:depth])) if len(parts) >= depth else None
 
 
 def worktree_shares_project(cwd: str | None, project_dir: str | None) -> bool:
@@ -422,6 +433,34 @@ def last_worktree_state(path: Path) -> dict | None:
     except OSError:
         return None
     return state
+
+
+def worktree_at_end(path: Path) -> str | None:
+    """The worktree a resume of this transcript goes back into, as far as its
+    last stretch tells: "" for none (the session left it), None where that says
+    nothing of one. A bounded read, for where the whole file
+    (`last_worktree_state`) would take too long. The last `worktree-state`
+    record in it decides, else the last directory."""
+    blob = _read_tail(path)
+    for line in reversed(blob.splitlines()):
+        if '"worktree-state"' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(entry, dict) and entry.get("type") == "worktree-state":
+            state = entry.get("worktreeSession")
+            where = state.get("worktreePath") if isinstance(state, dict) else None
+            return where if isinstance(where, str) else ""
+    return worktree_dir(_tail_cwd(blob))
+
+
+def filed_under(path: Path, cwd: str) -> bool:
+    """Whether the CLI files the transcript at *path* as one of *cwd*: its
+    directory is named after that one, every character but letters and digits a
+    dash."""
+    return path.parent.name == re.sub(r"[^A-Za-z0-9]", "-", cwd)
 
 
 def _worktree_related(jsonl_path: Path, cwd: str) -> bool:

@@ -19,7 +19,8 @@ of the fake's reaches: the one attached to the session and never another
 that is only subscribed, nobody once it has detached, or for
 `open_in_browser` a subscribed client then. `jobs`: an
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
-`store.forward` answered. `shells`: a shell pty, `clear`, `panel.key`.
+`store.forward` answered, and the two jobs about an agent where none
+runs. `shells`: a shell pty, `clear`, `panel.key`.
 `composer`: the cut and the draft's restore on the fake's box. `web`:
 `web.status`'s shape, and that its parts agree, and `web.pair`. `internal`
 and `debug` are Collins' own and are not checked.
@@ -478,6 +479,38 @@ def check_usage(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     notes.append(f"defaults {reply.fields}")
 
 
+def check_agent_jobs(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """The two jobs about a background agent, on a session none runs: nothing
+    to stop, and a stop that finds nothing says so. The kit never has an agent
+    to stop, since the fake lists none."""
+    run.need("background")
+    run.need("jobs")
+    if not run.known_session:
+        raise CheckSkipped("no session of the kit's was bound")
+
+    def outcome(kind: str) -> dict:
+        since = len(client.events)
+        reply = client.call("job.start", kind=kind, args={"session": run.known_session})
+        if not reply.ok:
+            raise CheckFailed(f"job.start {kind}: {reply.describe()}")
+        job = reply.get("job")
+        event = client.wait_for(
+            lambda e: e.type == "job" and e.get("job") == job and e.get("state") != "running", 20.0, since
+        )
+        if event is None or event.get("state") != "done":
+            raise CheckFailed(f"{kind} of a session no agent runs: {event}, expected `done`")
+        return event.get("result") or {}
+
+    said = outcome("agent.check")
+    if said.get("job") is not None or said.get("can_stop") is not True or said.get("shared") is not False:
+        raise CheckFailed(f"agent.check of a session no agent runs: {said}")
+    if said.get("finished") not in (None, False):
+        raise CheckFailed(f"agent.check says `finished` of a worktree nobody shares: {said}")
+    said = outcome("agent.stop")
+    if said.get("worktree_removed") is not False:
+        raise CheckFailed(f"agent.stop of a session no agent runs: {said}")
+
+
 def check_background(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     run.need("background")
     reply = client.call("store.forward", session="kit-no-such-a", to="kit-no-such-b")
@@ -709,6 +742,7 @@ def run_families(run: Run) -> None:
         ("jobs", "job.start of an unknown kind is invalid", check_jobs),
         ("usage", "models.defaults", check_usage),
         ("background", "store.forward and close {mode: background} answered", check_background),
+        ("background", "agent.check and agent.stop of a session no agent runs", check_agent_jobs),
         ("shells", "a shell pty, clear, panel.key", check_shells),
         ("composer", "cut, draft.restore, send on the fake's box", check_composer),
         ("web", "web.status, and that its parts agree", check_web),

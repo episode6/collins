@@ -52,12 +52,27 @@ _POLL_INTERVAL_S = 20
 _DEBOUNCE_MS = 1000
 
 
+class ListUnreadable(Exception):
+    """The agent CLI's list could not be read (`fetch_background_ids`)."""
+
+
 def fetch_background_ids() -> set[str]:
     """Session ids currently running as background agents, across providers.
-    Shells out to the agent CLI — never call on the main thread."""
+    Shells out to the agent CLI — never call on the main thread.
+
+    Raises `ListUnreadable` when a list could not be read, or no CLI is there to
+    ask: an unread list is not one with no agent on it, and a row that stopped
+    saying "background" would be archived or trashed with nobody asked about
+    the agent. The poller keeps what it last knew."""
     ids: set[str] = set()
-    for provider in available_providers():
-        ids.update(agent.session_id for agent in provider.background_agents())
+    found = available_providers()
+    if not found:
+        raise ListUnreadable("no agent CLI is installed")
+    for provider in found:
+        agents = provider.read_background_agents(include_finished=False)
+        if agents is None:
+            raise ListUnreadable(f"the agent list of {provider.id} could not be read")
+        ids.update(agent.session_id for agent in agents)
     return ids
 
 
@@ -161,7 +176,9 @@ class BackgroundStatusPoller:
         self._monitors: list[Gio.FileMonitor] = []
         self._refresh_running = False
         self._refresh_pending = False
+        self._forgotten = 0  # how often `forget` was called: an older reading is stale
         self.read_once = False  # a reading has landed (an empty one counts, a failed one does not)
+        self._first_read: Callable[[], None] | None = None  # told once, when it has
         self._debounce_source: int | None = None
         self._poll_source: int | None = None
         self._stopped = False
@@ -170,6 +187,11 @@ class BackgroundStatusPoller:
         """Replace the listener a change in the ids runs (the service's
         `BackgroundAgents` takes over a poller built for it)."""
         self._on_change = on_change
+
+    def on_first_read(self, told: Callable[[], None]) -> None:
+        """Have *told* called, once, when the first reading lands: with one
+        that already has, never."""
+        self._first_read = told
 
     def start(self, watch_dirs: list[Path]) -> None:
         """Monitor the watch dirs as refresh triggers and do a first refresh.
@@ -193,6 +215,7 @@ class BackgroundStatusPoller:
         for monitor in self._monitors:
             monitor.cancel()
         self._monitors = []
+        self._first_read = None
         for source in (self._debounce_source, self._poll_source):
             if source is not None:
                 GLib.source_remove(source)
@@ -219,23 +242,39 @@ class BackgroundStatusPoller:
             self._refresh_pending = True
             return
         self._refresh_running = True
-        threading.Thread(target=self._work, daemon=True).start()
+        forgotten = self._forgotten
+        threading.Thread(target=lambda: self._work(forgotten), daemon=True).start()
 
-    def _work(self) -> None:
+    def forget(self, ids: set[str]) -> None:
+        """These agents are over (`agent.stop` read it off the list itself):
+        drop them now, and any reading that began before, which may still have
+        them."""
+        self._forgotten += 1
+        gone = self.background_ids & ids
+        if gone:
+            self.background_ids = self.background_ids - gone
+            self._on_change(gone)
+
+    def _work(self, forgotten: int) -> None:
         try:
             ids = set(self._fetch())
-        except Exception:
-            ids = None  # keep the last-known set on unexpected failures
+        except Exception as error:
+            log.info("bgstatus: the agent list was not read: %s", error)
+            ids = None  # keep the last-known set
         # It advances the handoff's state on the service (a pending /bg
         # confirmed by the list): PRIORITY_DEFAULT, never default-idle.
-        GLib.idle_add(self._apply, ids, priority=GLib.PRIORITY_DEFAULT)
+        GLib.idle_add(self._apply, ids, forgotten, priority=GLib.PRIORITY_DEFAULT)
 
-    def _apply(self, ids: set[str] | None) -> bool:
+    def _apply(self, ids: set[str] | None, forgotten: int | None = None) -> bool:
         self._refresh_running = False
         if self._stopped:
             return GLib.SOURCE_REMOVE
+        if forgotten is not None and forgotten != self._forgotten:
+            ids, self._refresh_pending = None, True  # read before the stop: ask again
+        told = None
         if ids is not None:
             self.read_once = True
+            told, self._first_read = self._first_read, None
             changed = ids ^ self.background_ids
             self.background_ids = ids
             if changed:
@@ -247,6 +286,8 @@ class BackgroundStatusPoller:
                 self._on_change(changed)
             else:
                 log.debug("bgstatus: refresh found no membership change")
+        if told is not None:
+            told()
         if self._refresh_pending:
             self._refresh_pending = False
             self.refresh()

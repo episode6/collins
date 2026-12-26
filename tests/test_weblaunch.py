@@ -79,6 +79,9 @@ class LaunchCore:
     def reach_child(self, *_args):
         pass
 
+    def held_msgid(self, _cwd):
+        return ""
+
     def show_pty(self, *_args):
         raise AssertionError("no session asked for this one")
 

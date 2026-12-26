@@ -148,6 +148,9 @@ class FakeCore:
     def cli_found(self):
         return True
 
+    def held_msgid(self, _cwd):
+        return ""
+
     def _get_setting(self, _key):
         return None
 

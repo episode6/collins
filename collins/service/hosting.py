@@ -39,6 +39,7 @@ from typing import Any
 
 from .. import attachrecords, proctree, prstatus
 from ..api import protocol
+from ..i18n import translate
 from ..providers import EnteredPrompt, options_record
 from . import ptyserver
 from .session import PROMPT_BLOCK_MSGID, Session
@@ -832,6 +833,10 @@ class SessionRecord:
 
     def cwd_polled(self, cwd: str | None) -> None:
         self._send_changed({"agent_cwd": cwd})
+
+    def held_off(self, cwd: str | None, transcript, worktree: bool) -> str:
+        why = self.core.held_msgid(cwd, transcript, worktree)
+        return translate(why) if why else ""
 
     def spawn_shell(self, cwd: str, env: list[str] | None) -> None:
         self.core.spawn_agent_pty(self, cwd)

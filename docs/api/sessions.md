@@ -101,7 +101,10 @@ The paragraph on what archiving, a trash and a delete do to a session that runs
 (under the rows' required properties) was added on 2026-12-24 by the author of
 that change to the service, who had its core and its pty server open: it states
 what a client can rely on and what a reply may name, and none of how the
-service does it.
+service does it. The paragraph after it, on the two jobs that stop a background
+agent, was added the same day by the author of those jobs, with them open; no
+Claude Code was run for it, and what its stop does to a worktree is not
+observed, only allowed for.
 -->
 
 # Session facts
@@ -741,7 +744,35 @@ with `store.favorite`.
   could not be ended keeps its file and is named in the reply (`errors`, or
   a delete's `error`). A server may refuse a transcript the same way when it
   cannot rule out that a running agent is writing it. An agent the CLI runs
-  in the background, on no pty of the server's, is not ended by any of these.
+  in the background, on no pty of the server's, is not ended by any of these:
+  an archive leaves it running, and a trash or a delete of a session the server
+  knows to run as one keeps its file and says so. It knows by its last reading of
+  the CLI's list: before a first one, or while the list cannot be read, the file
+  can go.
+- stopping such an agent is a job of its own (Level 3: the `background` and
+  `jobs` families), and a client starts it **only after the person at it has
+  said yes to that very agent**: the CLI may delete the worktree the agent
+  worked in, with whatever is not committed there. `job.start` with
+  `agent.check` and `args: {session}` answers what to ask with: `job` (the
+  CLI's id for the agent, null when none runs), `cwd`, `worktree` (null when it
+  works in none), `dirty` (uncommitted changes there; true when the server
+  could not look), `shared` (another session works there), `finished` (true when
+  all that shares it is an agent that has finished and is still listed) and
+  `can_stop`, with the reason in `error` when that is false. With `can_stop` true and `job` null
+  there is nothing to stop. `can_stop` says nothing of the others there: a client
+  reads `shared` as well before it offers the stop, which is refused while that
+  is true. `agent.stop {session}` looks at all of it again and
+  stops that one agent, then answers `worktree_removed`. It is `refused` while
+  another session works in the worktree (with that `path` in its `args`, and
+  `finished: true` for a finished agent alone) and `failed` when the server cannot
+  tell, when the CLI has no way to stop it, or when the agent is still listed
+  afterwards. `unsure: true` in a failure's `args` says that the CLI was asked and
+  that whether the agent stopped is not known (its command did not end in time, or
+  the list could not be read after it): a client does not say then that the agent
+  still runs. A server never stops one for any other reason or request. From
+  that last look until the stop is over a `spawn` in the worktree is `refused`,
+  since the directory may go, and so is one that asks for a `worktree` in the same
+  repository, since the CLI may hand it that one.
 - the optional fields (`project`, `cli_title`, `provider`, `state`,
   `syncing`) read as absent when a server never sends them.
 

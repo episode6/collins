@@ -224,6 +224,7 @@ def test_a_lost_link_settles_every_job_in_flight():
     assert [e.state for e in clone] == ["running", "failed"] and clone[-1].finished and not clone[-1].ok
     assert clone[-1].job == first and clone[-1].kind == "clone" and "lost" in clone[-1].text
     assert [(e.job, e.kind, e.state) for e in icon] == [(second, "icon", "failed")]
+    assert clone[-1].args == {"unsure": True}  # it may have cloned all the same
     assert jobs._watchers == {} and jobs._early == {}
     # Twice is quiet; a link with no jobs is quiet.
     jobclient.reset(link)
@@ -234,6 +235,22 @@ def test_a_lost_link_settles_every_job_in_flight():
     third = jobs.start("clone", {}, later.append)
     link.deliver({"t": "job", "job": third, "kind": "clone", "state": "done", "result": {"path": "/r"}})
     assert [e.state for e in later] == ["done"] and later[0].result == {"path": "/r"}
+
+
+@pytest.mark.parametrize(
+    "why, unsure",
+    [("the connection was closed", True), ("The service did not answer in time", True),
+     ("Not connected to the service", False), ("No such session", False)],
+)
+def test_a_start_whose_answer_was_lost_may_have_started(why, unsure):
+    link, seen = _HeldLink(), []
+
+    def call(_message):
+        raise protocol.RequestRefused(protocol.ERROR_GONE, why, {})
+
+    link.call = call
+    jobclient.jobs_for(link).start("agent.stop", {}, seen.append)
+    assert [(e.state, e.text, e.args.get("unsure", False)) for e in seen] == [("refused", why, unsure)]
 
 
 def test_translate_formats_only_with_args():

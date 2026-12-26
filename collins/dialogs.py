@@ -487,12 +487,14 @@ def progress_dialog(
     return dialog
 
 
-def info_dialog(parent: Gtk.Widget, heading: str, body: str) -> None:
+def info_dialog(
+    parent: Gtk.Widget, heading: str, body: str, close_label: str | None = None
+) -> None:
     """A one-button notice for outcomes that aren't failures (e.g. a repair
     that found nothing to change). Same shape as error_dialog — the split is
     purely so call sites say what they mean."""
     dialog = Adw.AlertDialog(heading=heading, body=body)
-    dialog.add_response("ok", _("OK"))
+    dialog.add_response("ok", close_label or _("OK"))
     _present(dialog, parent)
 
 

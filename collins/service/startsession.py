@@ -582,6 +582,10 @@ class SessionStarter:
             cwd = session.current_agent_cwd()
             if not cwd:
                 return False, "Couldn't work out a directory to start the session in."
+        if why := self.core.held_msgid(cwd):
+            # Said, though it would start in the repository: what was asked
+            # for is about to go.
+            return False, FAILED.format(reason=english(why))
         # Never inside an existing worktree: the resolver baselines and
         # follows relative to the launch directory.
         cwd = worktree_project_root(cwd) or cwd

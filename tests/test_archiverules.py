@@ -66,3 +66,136 @@ def test_the_names_and_how_many_more():
     assert archiverules.names_list(names[:2]) == "s0\ns1"
     assert archiverules.names_list(names[:10]).splitlines() == names[:10]
     assert archiverules.names_list(names).splitlines() == [*names[:10], "and 2 more"]
+
+
+# -- background agents ----------------------------------------------------------------
+
+TREE = "/src/app/.claude/worktrees/fix"
+ASK = (
+    "“Fix it” runs as a Claude background agent (/bg). Collins does not fully support "
+    "/bg agents: the CLI stops it, and may delete its worktree."
+)
+CLEAN = {
+    "job": "ab12", "cwd": TREE, "worktree": TREE, "dirty": False, "shared": False, "finished": False,
+    "can_stop": True,
+}
+
+
+def test_the_agent_off_the_services_check():
+    assert archiverules.agent_of(True, CLEAN) == archiverules.Agent(worktree=TREE)
+    assert archiverules.agent_of(True, {**CLEAN, "worktree": None}) == archiverules.Agent()
+    assert archiverules.agent_of(True, {**CLEAN, "job": None}) is None  # none runs any more
+    over = archiverules.agent_of(True, {**CLEAN, "shared": True, "finished": True})
+    assert over == archiverules.Agent(worktree=TREE, shared=True, finished=True)
+
+
+def test_an_agent_nobody_can_tell_about_cannot_be_stopped():
+    unread = {**CLEAN, "job": None, "can_stop": False, "error": "The list could not be read"}
+    agent = archiverules.agent_of(True, unread)
+    assert not agent.can_stop and archiverules.agent_stands(agent) == "The list could not be read"
+    failed = archiverules.agent_of(False, {}, "The connection to the service was lost")
+    assert archiverules.agent_stands(failed) == "The connection to the service was lost"
+    # An answer that leaves something out says yes to nothing.
+    for missing in ("dirty", "shared", "can_stop"):
+        short = {key: value for key, value in CLEAN.items() if key != missing}
+        agent = archiverules.agent_of(True, short)
+        assert agent.dirty if missing == "dirty" else archiverules.agent_stands(agent)
+    assert archiverules.agent_of(True, {}) is not None
+
+
+def test_what_is_asked_before_an_agent_is_stopped():
+    said = archiverules.agent_sentence
+    assert said("Fix it", archiverules.Agent()) == ASK
+    assert said("Fix it", archiverules.Agent(TREE)) == (
+        f"{ASK}\n\n{TREE} may be deleted. Its branch stays."
+    )
+    assert said("Fix it", archiverules.Agent(TREE, dirty=True)) == (
+        f"{ASK}\n\n{TREE} has uncommitted changes. They are lost if the CLI deletes the worktree."
+    )
+
+
+def test_what_is_asked_before_several_are():
+    said = archiverules.agents_sentence
+    clean, dirty = archiverules.Agent(TREE), archiverules.Agent(TREE, dirty=True)
+    two = (
+        "Background agents (/bg) among them: 2. Collins does not fully support /bg agents: "
+        "the CLI stops each, and may delete its worktree."
+    )
+    assert said([]) == ""
+    assert said([clean, archiverules.Agent()]) == two
+    assert said([clean, dirty]) == f"{two}\n\nWorktrees with uncommitted changes: 1."
+
+
+def test_why_an_agent_stays():
+    stands = archiverules.agent_stands
+    shared = f"Not stopped: another session is working in {TREE}."
+    assert stands(archiverules.Agent(TREE, dirty=True)) == ""
+    assert stands(archiverules.Agent(TREE, shared=True)) == shared
+    assert stands(archiverules.Agent(TREE, shared=True, can_stop=False, why="no")) == shared
+    finished = (
+        f"Not stopped: a finished background agent is still listed in {TREE}. Remove it in the "
+        "CLI's agent view, or archive the session and leave the agent running."
+    )
+    assert stands(archiverules.Agent(TREE, shared=True, finished=True)) == finished
+    assert stands(archiverules.Agent(TREE, shared=True, finished=True, can_stop=False)) == finished
+    assert stands(archiverules.Agent(can_stop=False)) == "Collins cannot stop this background agent."
+
+
+def test_only_an_archive_can_go_on_without_the_stop():
+    said_no = archiverules.Agent(can_stop=False, why="The CLI said no")
+    archiving = archiverules.cannot_stop_sentence(said_no, True)
+    assert archiving == (
+        "Collins cannot stop this background agent. Stop it with the CLI first, or archive "
+        "the session and leave the agent running.\n\nThe CLI said no"
+    )
+    assert archiverules.cannot_stop_sentence(archiverules.Agent(can_stop=False), False) == (
+        "Collins cannot stop this background agent. Stop it with the CLI first."
+    )
+
+
+def test_a_stop_nobody_knows_the_end_of_is_not_said_to_have_failed():
+    agent = archiverules.not_stopped(archiverules.Agent(TREE), False, {"unsure": True}, "No telling")
+    assert agent.unsure and archiverules.agent_stands(agent) == "No telling"
+    assert archiverules.cannot_stop_sentence(agent, True) == (
+        "No telling\n\nLook for it in the CLI's agent view, or archive the session anyway."
+    )
+    assert archiverules.cannot_stop_sentence(agent, False) == (
+        "No telling\n\nLook for it in the CLI's agent view."
+    )
+    known = archiverules.not_stopped(archiverules.Agent(TREE), False, {}, "It said no")
+    assert archiverules.not_stopped_heading([known]) == "Background agent not stopped"
+    assert archiverules.not_stopped_heading([]) == "Background agent not stopped"
+    assert archiverules.not_stopped_heading([known, agent]) == "Background agent may still be running"
+
+
+def test_only_the_look_at_the_worktree_says_that_another_session_works_there():
+    agent, path = archiverules.Agent(TREE), {"path": TREE}
+    shared = archiverules.agent_stands(archiverules.not_stopped(agent, True, path, "x"))
+    assert shared == f"Not stopped: another session is working in {TREE}."
+    over = archiverules.not_stopped(agent, True, {**path, "finished": True}, "x")
+    assert over.shared and over.finished and "finished background agent" in archiverules.agent_stands(over)
+    for refused, args in ((True, {}), (False, {}), (False, path), (True, {"unsure": True})):
+        other = archiverules.not_stopped(agent, refused, args, "Not connected to the service")
+        assert not other.shared and not other.can_stop
+        assert archiverules.agent_stands(other) == "Not connected to the service"
+
+
+def test_a_project_that_stays_says_what_was_stopped_and_what_was_not():
+    assert archiverules.project_stays("Bad: no", []) == "Bad: no\n\nThe project was not archived."
+    assert archiverules.project_stays("Bad: no\nWorse: no", ["One", "Two"]) == (
+        "Background agents that were stopped: 2.\nOne\nTwo\n\n"
+        "Bad: no\nWorse: no\n\nThe project was not archived."
+    )
+
+
+def test_a_worktree_the_cli_took():
+    assert archiverules.removed_title([TREE]) == "The CLI removed worktree fix; its branch stays"
+    assert archiverules.removed_title([TREE, "/b"]) == (
+        "The CLI removed 2 worktrees; their branches stay"
+    )
+
+
+def test_the_reasons_go_by_name():
+    assert archiverules.reasons({"a" * 36: "Fix it"}, {"a" * 36: "no", "b" * 36: "nor"}) == (
+        "Fix it: no\nbbbbbbbb: nor"
+    )

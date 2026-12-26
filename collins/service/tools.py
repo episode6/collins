@@ -902,7 +902,10 @@ class SessionTools:
                         f"{kind} {number} is busy running a command — wait for it, or "
                         "name an idle one with 'terminal'"
                     )
-                pty_id = self._spawn_shell(session, sandboxed) if self._spawn_shell is not None else None
+                try:
+                    pty_id = self._spawn_shell(session, sandboxed) if self._spawn_shell is not None else None
+                except OSError as exc:
+                    return False, f"Collins couldn't open a terminal in this session: {exc.strerror}"
                 if pty_id is None:
                     return False, "Collins couldn't open a terminal in this session"
                 self._headless_shells[session.session_id] = pty_id

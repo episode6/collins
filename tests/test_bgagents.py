@@ -10,9 +10,15 @@ one; and the gate (`can_background`) is the service's."""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+from types import SimpleNamespace
+
 import pytest
 
-from collins.providers import BackgroundAgent
+from collins.providers import BackgroundAgent, ClaudeProvider
+from collins.service import bgagents
 from collins.service.bgagents import NUDGE_DELAY_MS, PENDING, RUNNING, WATCH_ATTEMPTS, BackgroundAgents
 from collins.sessions import discover_sessions
 from collins.store import SessionStore
@@ -63,6 +69,9 @@ class FakePoller:
 
     def refresh(self):
         self.refreshes += 1
+
+    def forget(self, ids):
+        self.report(self.background_ids - ids)
 
     def report(self, ids):
         """What BackgroundStatusPoller._apply does with a fetch."""
@@ -476,3 +485,571 @@ def test_stop_cancels_a_pending_exit_nudge(world):
     timers2.fire(NUDGE_DELAY_MS)
     assert not bg2._nudges and record.session.nudged
     bg2.stop()
+
+
+# -- the stop: what is asked about, and the CLI's own command ------------------------------
+
+
+class StagedCLI(ClaudeProvider):
+    """The real provider over a `claude` staged on the disk: it lists what the
+    test wrote down and runs the test's own few lines of sh for a stop."""
+
+    def __init__(self, directory):
+        self.dir = directory
+        directory.mkdir()
+        cli = directory / "claude"
+        cli.write_text(
+            """#!/bin/sh
+cd "$(dirname "$0")" || exit 9
+echo "$*" >> argv
+case "$1" in
+  agents) [ -e unreadable ] && exit 1; cat agents.json;;
+  stop) . ./stop.sh;;
+esac
+"""
+        )
+        cli.chmod(0o755)
+        self.list([])
+        self.on_stop("echo '[]' > agents.json")
+
+    def cli_path(self):
+        return str(self.dir / "claude")
+
+    def list(self, entries):
+        (self.dir / "agents.json").write_text(json.dumps(entries))
+
+    def on_stop(self, body):
+        (self.dir / "stop.sh").write_text(body + "\n")
+
+    @property
+    def stops(self):
+        path = self.dir / "argv"
+        lines = path.read_text().splitlines() if path.exists() else []
+        return [line for line in lines if line != "agents --json"]
+
+
+def job(session_id, job_id, cwd, **more):
+    return {"sessionId": session_id, "id": job_id, "kind": "background", "cwd": str(cwd), **more}
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def stopping(world, tmp_path, monkeypatch):
+    """A row whose agent, `job1`, works in a clean worktree of a real
+    repository; another session of the store in the repository itself."""
+    store, state, ids = world
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    git(repo, *who, "commit", "-q", "--allow-empty", "-m", "x")
+    tree = repo / ".claude" / "worktrees" / "oasis"
+    git(repo, "worktree", "add", "-q", "-b", "worktree-oasis", str(tree))
+    cli = StagedCLI(tmp_path / "cli")
+    sid = ids["alpha1"]
+    cli.list([job(sid, "job1", tree)])
+    bg, poller, _timers, sleeps = make(world, cli)
+    asked = SimpleNamespace(shares=False, mine=set())
+    bg._shares = lambda session_id, path: asked.shares
+    bg._owns_pids = lambda pids: bool(pids & asked.mine)
+    poller.background_ids = {sid}
+    worker = SimpleNamespace(check=lambda: None)
+
+    def check(session_id=sid):
+        return bg.agent_check(worker, {"inputs": bg.stop_inputs(session_id)})
+
+    def stop(session_id=sid):
+        return bg.agent_stop(worker, {"inputs": bg.stop_inputs(session_id)})
+
+    return SimpleNamespace(
+        bg=bg, poller=poller, sleeps=sleeps, store=store, state=state, ids=ids, sid=sid, cli=cli,
+        repo=repo, tree=tree, asked=asked, check=check, stop=stop, worker=worker,
+    )
+
+
+def refused(stopping, msgid, error=bgagents.jobs.JobFailed):
+    """The stop says *msgid*, and no command was ever run for it."""
+    with pytest.raises(error) as told:
+        stopping.stop()
+    assert told.value.msgid == msgid
+    assert stopping.cli.stops == []
+    assert stopping.poller.background_ids == {stopping.sid}
+    return told.value
+
+
+def test_the_check_of_a_clean_worktree(stopping):
+    said = stopping.check()
+    assert said == {
+        "job": "job1", "cwd": str(stopping.tree), "worktree": str(stopping.tree),
+        "dirty": False, "shared": False, "finished": False, "can_stop": True,
+    }
+    # From a directory below it, the worktree is still the whole of it.
+    (stopping.tree / "src").mkdir()
+    stopping.cli.list([job(stopping.sid, "job1", stopping.tree / "src")])
+    assert stopping.check()["worktree"] == str(stopping.tree)
+    assert stopping.cli.stops == []
+
+
+def test_the_check_of_an_agent_in_no_worktree(stopping):
+    stopping.asked.shares = True  # beside others in the repository: nothing is lost
+    stopping.cli.list([job(stopping.sid, "job1", stopping.repo)])
+    (stopping.repo / "new.txt").write_text("x")
+    said = stopping.check()
+    assert said["worktree"] is None and said["can_stop"] is True
+    assert said["dirty"] is False and said["shared"] is False
+    # One whose worktree is gone already has none to lose either.
+    stopping.cli.list([job(stopping.sid, "job1", stopping.repo / ".claude" / "worktrees" / "gone")])
+    assert stopping.check()["worktree"] is None
+    assert stopping.stop() == {"worktree_removed": False}
+
+
+def test_uncommitted_changes_are_said(stopping):
+    (stopping.tree / "new.txt").write_text("x")
+    said = stopping.check()
+    assert said["dirty"] is True and said["can_stop"] is True
+
+
+@pytest.mark.parametrize("how", ["no .git", "git fails"])
+def test_a_worktree_nobody_can_read_is_dirty_and_never_stopped(stopping, monkeypatch, how):
+    if how == "no .git":
+        (stopping.tree / ".git").unlink()
+    else:
+        monkeypatch.setattr(bgagents.gitfiles, "status_porcelain", lambda *_a: None)
+    said = stopping.check()
+    assert said["dirty"] is True and said["can_stop"] is False
+    assert said["error"] == bgagents.WORKTREE_UNREAD_MSGID
+    refused(stopping, bgagents.WORKTREE_UNREAD_MSGID)
+
+
+def _another_agent(stopping, **more):
+    below = stopping.tree / "src"
+    stopping.cli.list([job(stopping.sid, "job1", stopping.tree), job("other", "job2", below, **more)])
+
+
+def _a_terminal(stopping, pid=0):
+    entry = {"sessionId": "elsewhere", "kind": "interactive", "cwd": str(stopping.tree), "pid": pid}
+    stopping.cli.list([job(stopping.sid, "job1", stopping.tree), entry])
+
+
+def _on_a_pty(stopping):
+    stopping.asked.shares = True
+
+
+def _on_its_way(stopping):
+    other = stopping.ids["beta1"]
+    stopping.state.set_pending_detach(other, provider="claude", cwd=str(stopping.tree), uuid="")
+    stopping.bg.mark_backgrounding(other)
+
+
+@pytest.mark.parametrize(
+    "share",
+    [_another_agent, _a_terminal, _on_a_pty, _on_its_way],
+    ids=["another agent", "a terminal of nobody's", "an agent pty", "a /bg on its way"],
+)
+def test_a_worktree_another_session_works_in_is_never_risked(stopping, share):
+    share(stopping)
+    said = stopping.check()
+    assert said["shared"] is True and said["finished"] is False and said["job"] == "job1"
+    told = refused(stopping, bgagents.SHARED_MSGID, bgagents.jobs.JobRefused)
+    assert told.details == {"path": str(stopping.tree)}
+    assert not stopping.bg.holding
+
+
+def test_a_finished_agent_still_listed_there_is_a_reason_of_its_own(stopping):
+    _another_agent(stopping, state="done")
+    said = stopping.check()
+    assert said["shared"] is True and said["finished"] is True
+    told = refused(stopping, bgagents.SHARED_FINISHED_MSGID, bgagents.jobs.JobRefused)
+    assert told.details == {"path": str(stopping.tree), "finished": True}
+    assert not stopping.bg.holding
+
+
+@pytest.mark.parametrize("live", ["an agent", "a terminal", "a pty", "a /bg on its way"])
+def test_beside_one_at_work_a_finished_agent_is_not_the_reason(stopping, live):
+    jobs = [job(stopping.sid, "job1", stopping.tree), job("over", "job2", stopping.tree, state="done")]
+    if live == "an agent":
+        jobs.append(job("third", "job3", stopping.tree))
+    elif live == "a terminal":
+        jobs.append({"sessionId": "elsewhere", "kind": "interactive", "cwd": str(stopping.tree), "pid": 0})
+    elif live == "a pty":
+        _on_a_pty(stopping)
+    else:
+        _on_its_way(stopping)
+    stopping.cli.list(jobs)
+    said = stopping.check()
+    assert said["shared"] is True and said["finished"] is False
+    told = refused(stopping, bgagents.SHARED_MSGID, bgagents.jobs.JobRefused)
+    assert "finished" not in told.details
+
+
+# The hold: nothing is started in the worktree while its agent is being stopped.
+
+
+@pytest.mark.parametrize("how", ["succeeds", "fails", "cannot tell", "times out", "raises"])
+def test_the_worktree_is_held_from_the_last_look_to_the_end_of_the_stop(stopping, monkeypatch, how):
+    bg, seen = stopping.bg, []
+    run, land = bgagents.providers.run_cli, bg._land
+
+    def landing(fn, *args):
+        land(fn, *args)
+        seen.append(bg.held(str(stopping.tree)))
+
+    def cli(argv, timeout):
+        if argv[1] == "stop":
+            seen.append(bg.held(str(stopping.tree)))
+        if how == "raises":
+            raise RuntimeError("no such luck")
+        return run(argv, timeout=timeout)
+
+    if how == "fails":
+        stopping.cli.on_stop("true")
+    elif how == "cannot tell":
+        stopping.cli.on_stop("touch unreadable")
+    elif how == "times out":
+        monkeypatch.setattr(bgagents, "STOP_TIMEOUT_S", 0.2)
+        stopping.cli.on_stop("exec sleep 5")
+    bg._sleep = lambda _s: seen.append(bg.held(str(stopping.tree)))
+    bg._land = landing
+    inputs = {"inputs": bg.stop_inputs(stopping.sid)}
+    found = bg._read_agent(inputs["inputs"])
+    monkeypatch.setattr(bg, "_read_agent", lambda _inputs: found)
+    monkeypatch.setattr(bgagents.providers, "run_cli", cli)
+    if how == "succeeds":
+        bg.agent_stop(stopping.worker, inputs)
+    else:
+        with pytest.raises(RuntimeError if how == "raises" else bgagents.jobs.JobFailed):
+            bg.agent_stop(stopping.worker, inputs)
+    # The look's own landing, the stop, whatever came between, the release.
+    assert len(seen) >= 3 and all(seen[:-1]) and seen[-1] is False
+    assert not bg.holding
+
+
+def test_what_is_held_is_the_worktree_and_what_is_in_it(stopping, tmp_path):
+    bg, tree = stopping.bg, str(stopping.tree)
+    assert not bg.held(tree)
+    bg._held[tree] = 1
+    (tmp_path / "link").symlink_to(stopping.tree)
+    assert bg.held(tree) and bg.held(f"{tree}/src") and bg.held(str(tmp_path / "link"))
+    assert not any(map(bg.held, (f"{tree}-two", str(stopping.repo), "/")))
+
+
+def test_a_repository_is_held_wherever_in_it_one_asks(stopping, tmp_path):
+    bg, repo = stopping.bg, stopping.repo
+
+    def git(where, *args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=where, check=True,
+            capture_output=True,
+        )
+
+    for place in (repo, tmp_path / "another"):
+        place.mkdir(exist_ok=True)
+        git(place, "init", "-q")
+        git(place, "commit", "-q", "--allow-empty", "-m", "one")
+    git(repo, "worktree", "add", "-q", str(tmp_path / "linked"))
+    inside = repo / "vendor" / "own"
+    inside.mkdir(parents=True)
+    git(inside, "init", "-q")
+    beside = repo / ".claude" / "worktrees" / "beside"
+    beside.mkdir(parents=True)
+    (repo / "src").mkdir()
+    (tmp_path / "link").symlink_to(repo / "src")
+    of_it = [repo, repo / "src", beside, tmp_path / "linked", tmp_path / "link", stopping.tree]
+    others = [tmp_path / "another", inside, tmp_path, tmp_path / "gone"]
+    assert not any(bg.held_repository(str(place)) for place in of_it)
+    bg._held[str(stopping.tree)] = 1
+    assert [bg.held_repository(str(place)) for place in of_it] == [True] * len(of_it)
+    assert [bg.held_repository(str(place)) for place in others] == [False] * len(others)
+
+
+def test_a_transcript_is_held_by_its_end_or_by_where_it_is_filed(stopping, tmp_path, monkeypatch):
+    from collins import sessions
+
+    bg, tree = stopping.bg, str(stopping.tree)
+    bg._held[tree] = 1
+
+    def transcript(*records, where=stopping.repo):
+        path = tmp_path / "projects" / "".join(c if c.isalnum() else "-" for c in str(where)) / "s.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+        return path
+
+    def state(where):
+        return {"type": "worktree-state", "worktreeSession": where and {"worktreePath": where}}
+
+    def at(cwd):
+        return {"type": "user", "cwd": cwd}
+
+    monkeypatch.setattr(sessions, "last_worktree_state", None)  # the whole file is never read
+    padding = [{"type": "x", "text": "y" * 1000}] * 70
+    assert bg.held_transcript(transcript(at(str(stopping.repo)), state(tree)))
+    assert bg.held_transcript(transcript(state(None), at(f"{tree}/src"))) is False
+    assert bg.held_transcript(transcript(state(tree), *padding, at(f"{tree}/src")))
+    assert bg.held_transcript(transcript(state(tree), *padding, at("/elsewhere"), where=tree))
+    # It left, or works in another one, or never saw one.
+    assert not bg.held_transcript(transcript(state(tree), state(None), where=tree))
+    assert not bg.held_transcript(transcript(state(f"{tree}-two"), where=tree))
+    assert not bg.held_transcript(transcript(at(str(stopping.repo))))
+    assert not bg.held_transcript(tmp_path / "gone.jsonl")
+
+
+def test_a_check_holds_nothing_and_neither_does_a_refusal(stopping):
+    held = []
+    land = stopping.bg._land
+    stopping.bg._land = lambda fn, *args: (land(fn, *args), held.append(stopping.bg.holding))
+    assert stopping.check()["can_stop"] is True
+    for shares in (True, None):
+        stopping.asked.shares = shares
+        with pytest.raises((bgagents.jobs.JobFailed, bgagents.jobs.JobRefused)):
+            stopping.stop()
+    assert held and not any(held)
+
+
+def test_an_agent_in_no_worktree_holds_nothing(stopping):
+    stopping.cli.list([job(stopping.sid, "job1", stopping.repo)])
+    stopping.cli.on_stop("true")
+    held = []
+    stopping.bg._sleep = lambda _s: held.append(stopping.bg.holding)
+    with pytest.raises(bgagents.jobs.JobFailed):
+        stopping.stop()
+    assert held == [False, False]
+
+
+def test_a_look_that_lands_too_late_holds_nothing(stopping, monkeypatch):
+    """The stop has gone on without it, and nobody would let go."""
+    monkeypatch.setattr(bgagents, "JUDGE_WAIT_S", 0.01)
+    late = []
+    stopping.bg._land = lambda fn, *args: late.append((fn, args))
+    refused(stopping, bgagents.OTHERS_UNKNOWN_MSGID)
+    for fn, args in late:
+        fn(*args)
+    assert late and not stopping.bg.holding
+
+
+def test_two_stops_in_one_worktree_are_two_holds(stopping):
+    bg, path = stopping.bg, str(stopping.tree)
+    bg._held[path] = 2
+    bg._release(path)
+    assert bg.held(path)
+    bg._release(path)
+    assert not bg.holding
+
+
+def test_a_service_stop_lets_go(stopping):
+    bg, path = stopping.bg, str(stopping.tree)
+    bg._held[path] = 1
+    bg.stop()
+    assert not bg.holding
+    bg._release(path)  # the stop that held it ends later
+    assert not bg.holding
+    refused(stopping, bgagents.OTHERS_UNKNOWN_MSGID)  # and none begins any more
+
+
+def test_a_worktree_shared_by_another_name_is_shared(stopping, tmp_path):
+    (tmp_path / "link").symlink_to(stopping.repo)
+    by_link = tmp_path / "link" / ".claude" / "worktrees" / "oasis"
+    stopping.cli.list([job(stopping.sid, "job1", by_link), job("other", "job2", stopping.tree)])
+    assert stopping.check()["shared"] is True
+
+
+def test_what_works_beside_the_worktree_does_not_share_it(stopping):
+    stopping.cli.list(
+        [
+            job(stopping.sid, "job1", stopping.tree),
+            job("other", "job2", stopping.repo),
+            job("third", "job3", str(stopping.tree) + "-two"),
+            {"sessionId": stopping.sid, "kind": "interactive", "cwd": str(stopping.tree), "pid": 7},
+        ]
+    )
+    assert stopping.check()["shared"] is False
+
+
+def test_a_terminal_of_ours_is_the_pty_tables_to_place(stopping):
+    """The list says where it started; the table knows which session it is, the
+    agent's own attached tab among them."""
+    _a_terminal(stopping, pid=os.getpid())
+    assert stopping.check()["shared"] is True
+    stopping.asked.mine = {os.getpid()}
+    assert stopping.check()["shared"] is False
+
+
+@pytest.mark.parametrize("why", ["unread keeper", "an agent with no directory", "a judge that fails"])
+def test_when_nobody_can_say_who_works_there_nothing_is_stopped(stopping, why):
+    if why == "unread keeper":
+        stopping.asked.shares = None
+    elif why == "an agent with no directory":
+        stopping.cli.list([job(stopping.sid, "job1", stopping.tree), job("other", "job2", "")])
+    else:
+        stopping.bg._shares = lambda *_a: 1 / 0
+    said = stopping.check()
+    assert said["shared"] is False and said["can_stop"] is False
+    assert said["error"] == bgagents.OTHERS_UNKNOWN_MSGID
+    refused(stopping, bgagents.OTHERS_UNKNOWN_MSGID)
+
+
+def test_a_main_loop_that_does_not_answer_is_nobody_to_say(stopping, monkeypatch):
+    monkeypatch.setattr(bgagents, "JUDGE_WAIT_S", 0.01)
+    stopping.bg._land = lambda fn, *args: None
+    assert stopping.check()["can_stop"] is False
+    refused(stopping, bgagents.OTHERS_UNKNOWN_MSGID)
+
+
+def test_who_works_there_is_asked_again_right_before_the_stop(stopping):
+    assert stopping.check()["can_stop"] is True
+    stopping.asked.shares = True  # somebody came while the dialog was up
+    refused(stopping, bgagents.SHARED_MSGID, bgagents.jobs.JobRefused)
+
+
+@pytest.mark.parametrize(
+    "stage, msgid",
+    [
+        (lambda s: (s.cli.dir / "unreadable").touch(), bgagents.LIST_UNREAD_MSGID),
+        (lambda s: s.cli.list([job(s.sid, "-rf", s.tree)]), bgagents.NO_STOP_MSGID),
+        (lambda s: s.cli.list([job(s.sid, None, s.tree)]), bgagents.NO_STOP_MSGID),
+        (lambda s: setattr(s.cli, "stop_background_argv", lambda _id: None), bgagents.NO_STOP_MSGID),
+        (lambda s: s.cli.list([job(s.sid, "job1", "")]), bgagents.NO_CWD_MSGID),
+        (lambda s: s.cli.list([job(s.sid, "job1", s.tree), job(s.sid, "job2", s.tree)]),
+         bgagents.SEVERAL_AGENTS_MSGID),
+    ],
+    ids=["unreadable list", "an id like a flag", "no id", "no stop", "no directory", "two agents"],
+)
+def test_an_agent_collins_cannot_be_sure_of_is_not_stopped(stopping, stage, msgid):
+    stage(stopping)
+    said = stopping.check()
+    assert said["can_stop"] is False and said["error"] == msgid
+    refused(stopping, msgid)
+
+
+def test_a_bg_still_on_its_way_is_not_stopped(stopping):
+    stopping.cli.list([])
+    stopping.bg.mark_backgrounding(stopping.sid)
+    assert stopping.check()["error"] == bgagents.STILL_PENDING_MSGID
+    refused(stopping, bgagents.STILL_PENDING_MSGID)
+
+
+@pytest.mark.parametrize("listed", [[], ["done"]], ids=["left the list", "finished"])
+def test_a_conversation_with_no_agent_any_more_has_nothing_to_stop(stopping, listed):
+    stopping.cli.list([job(stopping.sid, "job1", stopping.tree, state=state) for state in listed])
+    said = stopping.check()
+    assert said["job"] is None and said["can_stop"] is True and "error" not in said
+    assert stopping.stop() == {"worktree_removed": False}
+    assert stopping.cli.stops == []
+    assert stopping.poller.background_ids == set()  # the row does not wait for the next reading
+
+
+def test_only_the_rows_own_agent_is_stopped(stopping):
+    """A later id with a row of its own is that row's to stop; one with none is
+    this row's."""
+    later, forked = stopping.ids["alpha2"], "fork-0001"
+    stopping.state.forward_session(stopping.sid, later)
+    stopping.cli.list([job(later, "job9", stopping.tree)])
+    assert stopping.check()["job"] is None
+    assert stopping.stop() == {"worktree_removed": False} and stopping.cli.stops == []
+    first = stopping.ids["beta1"]
+    stopping.state.forward_session(first, forked)
+    stopping.cli.list([job(forked, "job3", stopping.repo)])
+    assert stopping.check(first)["job"] == "job3"
+    stopping.stop(first)
+    assert stopping.cli.stops == ["stop job3"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["echo '[]' > agents.json", "sed -i 's/\"cwd\"/\"state\": \"stopped\", \"cwd\"/' agents.json; exit 3"],
+    ids=["left the list", "listed as stopped"],
+)
+def test_the_stop_is_read_off_the_list(stopping, body):
+    stopping.cli.on_stop(body)
+    assert stopping.stop() == {"worktree_removed": False}
+    assert stopping.cli.stops == ["stop job1"]
+    assert stopping.poller.background_ids == set() and stopping.poller.refreshes == 1
+    assert item(stopping.store, stopping.sid).background == ""
+    assert stopping.sleeps == [] and stopping.tree.is_dir()
+
+
+def test_a_worktree_the_cli_took_is_said(stopping):
+    stopping.cli.on_stop(f"rm -r '{stopping.tree}'; echo '[]' > agents.json")
+    assert stopping.stop() == {"worktree_removed": True}
+
+
+def test_a_job_that_takes_a_moment_is_waited_for(stopping):
+    stopping.cli.on_stop("true")
+    stopping.bg._sleep = lambda s: (stopping.sleeps.append(s), stopping.cli.list([]))
+    assert stopping.stop() == {"worktree_removed": False}
+    assert stopping.sleeps == [bgagents.STOP_READ_INTERVAL_S]
+
+
+@pytest.mark.parametrize(
+    "body, msgid, details",
+    [
+        ("echo busy; echo \"error: unknown command 'stop'\" >&2; exit 1",
+         bgagents.NOT_STOPPED_WHY_MSGID, {"error": "error: unknown command 'stop'"}),
+        ("true", bgagents.NOT_STOPPED_MSGID, {}),
+        ("echo Stopped; touch unreadable", bgagents.UNSURE_STOPPED_WHY_MSGID,
+         {"error": "Stopped", "unsure": True}),
+        ("touch unreadable", bgagents.UNSURE_STOPPED_MSGID, {"unsure": True}),
+    ],
+    ids=["no such command", "still up", "an unreadable list, with a word", "an unreadable list"],
+)
+def test_an_agent_not_known_to_be_over_is_not_stopped(stopping, body, msgid, details):
+    stopping.cli.on_stop(body)
+    with pytest.raises(bgagents.jobs.JobFailed) as told:
+        stopping.stop()
+    assert (told.value.msgid, told.value.details) == (msgid, details)
+    assert stopping.cli.stops == ["stop job1"] and len(stopping.sleeps) == bgagents.STOP_READS - 1
+    assert stopping.poller.background_ids == {stopping.sid}
+
+
+@pytest.mark.parametrize("left", ["still listed", "unreadable"])
+def test_a_stop_that_hangs_is_not_known_to_have_failed(stopping, monkeypatch, left):
+    """Its command was ended; what it had asked of the daemon may come yet."""
+    monkeypatch.setattr(bgagents, "STOP_TIMEOUT_S", 0.3)
+    stopping.cli.on_stop(f"{'touch unreadable; ' if left == 'unreadable' else ''}exec sleep 5")
+    held = []
+    stopping.bg._sleep = lambda s: (stopping.sleeps.append(s), held.append(stopping.bg.holding))
+    with pytest.raises(bgagents.jobs.JobFailed) as told:
+        stopping.stop()
+    assert (told.value.msgid, told.value.details) == (bgagents.UNSURE_STOPPED_MSGID, {"unsure": True})
+    assert len(stopping.sleeps) == bgagents.STOP_READS - 1 and all(held)
+    assert stopping.poller.background_ids == {stopping.sid} and not stopping.bg.holding
+
+
+def test_a_stop_that_hangs_after_it_worked_is_one(stopping, monkeypatch):
+    monkeypatch.setattr(bgagents, "STOP_TIMEOUT_S", 0.3)
+    real = bgagents.providers.run_cli
+
+    def hangs(argv, timeout):
+        if argv[1] != "stop":
+            return real(argv, timeout=timeout)
+        stopping.cli.list([])
+        git(stopping.repo, "worktree", "remove", str(stopping.tree))
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(bgagents.providers, "run_cli", hangs)
+    assert stopping.stop() == {"worktree_removed": True}
+    assert stopping.poller.background_ids == set() and not stopping.bg.holding
+
+
+def test_a_command_that_never_ran_stopped_nothing(stopping, monkeypatch):
+    real = bgagents.providers.run_cli
+
+    def broken(argv, timeout):
+        if argv[1] == "stop":
+            raise OSError("no such file")
+        return real(argv, timeout=timeout)
+
+    monkeypatch.setattr(bgagents.providers, "run_cli", broken)
+    with pytest.raises(bgagents.jobs.JobFailed) as told:
+        stopping.stop()
+    assert (told.value.msgid, told.value.details) == (bgagents.NOT_STOPPED_MSGID, {})
+
+
+def test_a_session_nobody_knows_has_no_agent_to_ask_about(stopping):
+    for ask in (stopping.check, stopping.stop):
+        with pytest.raises(bgagents.jobs.JobRefused):
+            ask("not-a-session")
+    assert stopping.cli.stops == []

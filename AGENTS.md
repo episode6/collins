@@ -208,6 +208,17 @@ What a gesture ends is `session_ptys`: the ptys of the row's `own_chain` and no
 others; no sweep, restore, service start or automatic delete ends anything.
 A window asks (`collins/archiverules.py` words it) and holds the row until the
 pty is gone.
+**A background agent of the CLI's (`/bg`) is no pty, and none of those requests
+stops one**: only the `agent.stop` job does (`service/bgagents.py`), which a
+window starts for one session after a person answered its dialog, whatever the
+settings say (`agent.check` first; `MainWindow._stop_agents` is the only
+caller). The service reads the list again right before it, never stops one that
+shares its worktree or that it cannot tell about, starts nothing in that
+worktree, and no `-w` launch in its repository, until the stop is over
+(`ServiceCore.held_msgid`; every pty is forked through `_spawn_pty`, which asks,
+and a launch typed into a shell that is up asks first: `Session._held_off`),
+and refuses the trash of a
+session whose agent runs. The CLI's own commands go through `providers.run_cli`.
 
 **The wire.** `api/protocol.py` (stdlib-only) is the message table (types,
 direction, fields and bounds), `validate` / `validate_response`, JSON
@@ -970,7 +981,7 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
 
 ```bash
 python3 -m pytest tests/ -q                 # unit suite (GTK-free, ~seconds)
-ruff check collins/ tests/                  # CI pins ruff 0.16.4; rules E F W I UP B
+ruff check collins/ tests/ conformance/ scripts/run_conformance.py scripts/check_conformance_data.py  # CI pins ruff 0.16.4; rules E F W I UP B
 bash .agents/capture-screenshots/scripts/with-headless-display.sh \
     python3 scripts/run_e2e.py [--only NAME] [--shard N/5] # e2e checks behind a headless compositor
 python3 scripts/verify_versions.py          # every version copy agrees
