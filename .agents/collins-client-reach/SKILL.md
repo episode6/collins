@@ -37,7 +37,7 @@ window (reachclient)  <-- reach channel -->  ReachRelay  <-- reach.sock -->  col
 What must stay true (the spec's invariants, §3.1): **the client decides** (the
 service can switch nothing on; what the person ticked is read again at each
 `reach.open`), everything is **off by default**, every stream **ends** with
-its offer, its attach, its connections and its pty, a **local** client offers
+its offer, its connections and its pty (never with a tab), a **local** client offers
 nothing and shows nothing, nothing here can **stop a session launching**, and
 the service keeps **no bytes** of a stream (its log has a command's `argv[0]`
 and nothing after it, and at the stream's end the time it took and the bytes
@@ -67,15 +67,23 @@ GTK-free, no Gio, no GLib: every effect is injected, so
 `tests/test_reach_relay.py` runs it on fakes. It joins a client's end to a
 `LocalEnd` and holds all the service's policy.
 
-- **An offer** is per client and per agent pty. It is kept from before the
-  attach (it counts once the client has attached, ranked by when it was
-  *made*), read from the primary alone, and an offer the table refuses
+- **An offer** is per client and per agent pty. It needs no attach, before or
+  ever, and a detach leaves it and its streams alone; it is ranked by when it
+  was *made*. It is read from the primary alone, and an offer the table refuses
   **withdraws** (`offer_unread`): a withdrawal must not be lost to a field
   that did not fit. An offer sent on the sync channel withdraws the same way.
-- **Who serves** (`_serving`) is picked per kind among the attached clients
-  with an offer for the kind, a reach channel open now and, for `exec`, a
+- **Who serves** (`_serving`) is picked per kind among the clients, attached or
+  not, with an offer for the kind, a reach channel open now and, for `exec`, a
   hello that listed `reach-exec`: the active client if it is one, else the
   latest offer. A live stream never moves.
+- **The event** goes to `_audience`: the attached clients and every one with an
+  offer standing, which hears it whole on its first offer. A client that
+  withdraws unattached is out of the audience before the event of it.
+- **A child's `parent`** (`child_started`, from `SessionStarter` by
+  `ServiceCore.reach_child`) is on one event, sent **before** the window is told
+  to show the pty: a tab's `_reach_start` would otherwise have made the child's
+  record first. The relay copies no offer. Whatever else comes to make a
+  session on another's behalf says so the same way.
 - **`_end` is the one way a stream ends**: forgotten first, so a second end
   does nothing. `LocalEnd.close(reason)` writes on what it holds after
   `CLEAN_CLOSES` (`eof`, `exit`) and drops it after everything else.
@@ -86,8 +94,8 @@ GTK-free, no Gio, no GLib: every effect is injected, so
   `_tab_client`, who has a session's tab);
   attached and active are read off the pty table, not kept twice. The relay
   is told by `_reach_tell`, which logs and never raises. A sink the pty server
-  drops by itself never passes `_req_detach`: `PtyServer(on_detach=)` covers
-  it. `exec_switched` ends every live command when `reach_exec` goes off.
+  drops by itself never passes `_req_detach`: `PtyServer(on_detach=)` tells the
+  relay that the client is not attached any more. `exec_switched` ends every live command when `reach_exec` goes off.
 - **The event names one device for two kinds.** `snapshot`'s `device` is the
   network's server when somebody serves the network, else the commands'. With
   two clients serving, "Served by" beside the Commands box would name the
@@ -172,7 +180,33 @@ its whole life. It is the trust boundary.
   never waits. It does nothing for a `local` client or without the family, and
   **records both as off while the link is down**, whatever was asked. `state`
   reads it back, `commands` is the in-memory log (50 rows), `forget` is for a
-  tab done with its pty.
+  pty that is over, never for a detach.
+- **A record lives as long as the pty and the connection.** `has` says there is
+  one, "lent nothing" included, `lent` lists the ptys with something on, and
+  `on_change` is called with the pty at each move, **on the thread that made
+  it**: the app lands it on the main loop.
+- **`child_started`** gives a session that a lent one started the same record,
+  read and made under one hold of `_lock`, so nothing is copied from a parent
+  whose access has just ended. A pty that has a record keeps it. This is the one
+  record nobody ticked, and it is made here because the service must not be able
+  to widen what a person lent.
+- **A child's kinds follow their lender's** (D31's second part), or an agent
+  could make a grant outlast the person's stop by starting sessions. A record
+  knows its `lender` and which kinds it `inherited`. Every change goes through
+  `_set`, which turns the kinds that are off now off in the lender's heirs too
+  (`_take_from_heirs`, transitive, under the same hold of `_lock` as the
+  lender's own change), each with its own hang-up, offer and `on_change`. A kind
+  named to `set_session` on the child, on or off, is the child's own from then
+  on; None leaves it inherited, so never pass a kind the person did not move.
+  `forget(lender)` is no taking back: the children keep what they have as theirs.
+- **An exit with no tab.** `App._on_lent_pty_exited` hears the pty table. An exit
+  with a status forgets. One with none is a CLI that left a living shell, or an
+  exit nobody knows the status of: it asks `pty.info` and forgets on "no such
+  pty". One that lives has no row to mark, but a shell's startup file can make
+  the table say so of a child that is still starting, so the time is noted
+  (`_lent_left`) and it is taken back `REACH_LEFT_S` later (30 s, the longest the
+  service holds a pty whose CLI has not come up) if it is still out of the table
+  and no tab shows it.
 - **Threads.** The reactor owns the pipes, the offers, the channel's open
   (which blocks up to 10 s) and every start. An end asked for elsewhere sends
   its `SIGHUP` on the *caller's* thread before it returns, and each `SIGKILL`
@@ -260,13 +294,35 @@ The footer's **Client access** chip decides nothing.
   spends it (`take_ahead`, once, only while the chip shows), so the offer goes
   out before the service types the prompt. It is in memory alone: `forget`
   (the link lost, a refused spawn) drops it, and a draft never carries it.
-- **Every `view.attach` of the tab needs `_reach_start` after it** (it says
-  `exec_=False`: a running pty, a reconnect, a spawn but for the tick above), and **every
-  `view.detach` a `_reach_forget` before it**, the pty's exit too. A grant left
-  behind outlives its tab. (A panel shell's view has neither: a session is an
-  agent pty.) **So a switch keeps a lending tab open**
-  (`TerminalTab.reach_lent()`: `state(pty)["exec"]`, the grant and not a
-  running command; `MainWindow._make_room`).
+- **Every `view.attach` of the tab needs `_reach_start` after it.** With no
+  record for the pty it says `exec_=False` (a running pty, a reconnect, a spawn
+  but for the tick above); with one it only draws it, since what is lent outlives
+  the tab. `_reach_forget` is for the pty's end (its exit, `release_pty`), **never
+  for a detach**. (A panel shell's view has neither: a session is an agent pty.)
+- **It must show with no tab** (rule 12). `App._sync_lent` lands every
+  `on_change`: `RemoteStore.set_lent` puts the words on the rows through the pty
+  table (`lent_ptys` follows the forward chain, and `pty:<id>` is a session with
+  no id yet), and the sidebar's `LentMark`, *Stop Client Access* and the status
+  icon's line follow.
+- **What is lent needs a place that shows it** (D33). An archived session can
+  run on with no row and no tab. `App.withdraw_put_away` then takes back what it
+  is lent, as *Stop Client Access* does, wherever such a place can go: the
+  store's `archived` (which comes while the row still stands) and `refreshed`
+  (which is when it has gone), the end of `_on_close_page` for a tab that
+  detached, `_sync_lent` (something was lent) and `running-changed` (a pty got
+  its session). **Never on `page-detached`**: a tab dragged to another window is in
+  none for a moment. `reachstatus.put_away_ptys` decides, on the mirrors alone
+  (`RemoteStore.is_put_away`, never `get_session`, which asks the service). An
+  archive counts for the ids the conversation went on under, as `lent_ptys`
+  does. A session the mirror does not know may have a row on its way: it is put
+  away only by an archive of its own, or its project's (read off its pty's cwd)
+  while the archive is hidden, when no row comes. A pty with no id is never
+  taken back. A transcript trashed or deleted here takes it back outright
+  (`withdraw_forgotten`); by another client the mirror only hears `item
+  {removed}` and keeps the id (`_removed`, the exact one: the id that continued
+  it may only be late). A row folded away or filtered out by a search is still a
+  row (the ruling on PR 739's review). A new road that hides a row or closes a tab without
+  ending the session has to end in one of these.
 - **Visible** (`_sync_reach_chip`) for a client that is not local, on a hello
   with `reach` **and** `reach-exec`: without the second the popover would hold
   no switch.

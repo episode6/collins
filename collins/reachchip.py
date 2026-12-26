@@ -7,8 +7,9 @@ every agent tab whose client is on another machine than the service and whose
 service carries commands (`TerminalTab._sync_reach_chip`). Its popover holds
 one switch, **Commands**: while it is ticked the session may run commands on
 this device, as the person at it. It takes effect at once, with no dialog,
-and it is never remembered: a tab starts with it off, and so does every
-connection (client-reach spec D3).
+and outlives the tab: the session keeps it with no tab here, its sidebar row
+says so, and the next tab finds the box ticked. It is never remembered past
+the connection, which starts with it off for everybody (client-reach spec D3).
 
 On the new-chat screen there is no session to lend to yet, so a tick there is
 the person's word for the one Send starts: held here, in the tab's memory
@@ -127,9 +128,10 @@ class ReachChip(Gtk.MenuButton):
         self.sync()
 
     def forget(self) -> None:
-        """The pty is this tab's no more, or the connection is gone: nothing
-        is lent and nobody is known to serve. (`ReachClient` has dropped its
-        records already.)"""
+        """The pty is this tab's no more, or the connection is gone: nobody is
+        known to serve, and no tick waits. (What is lent is the record's to
+        say, which an exit and a lost connection have dropped already and a
+        detach keeps.)"""
         self._event = None
         self._ahead = False
         self.sync()

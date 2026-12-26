@@ -77,16 +77,16 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from gi.repository import Gio, GObject
 
-from . import apilink, chats
+from . import apilink, chats, uistate
 from .api import protocol
 from .api.protocol import RequestRefused
 from .models import SessionItem
-from .sessions import Session, worktree_project_root
+from .sessions import Session, project_name_for_cwd, worktree_project_root
 from .state import merge_project_order, move_in_order
 from .store import display_name_for
 
@@ -191,6 +191,9 @@ class RemoteStore(GObject.Object):
         self._fields: dict[str, dict] = {}  # session id -> its item fields, as last sent
         self._items: dict[str, SessionItem] = {}
         self._paged = False
+        # The sessions the service said are gone from its store (`item`'s
+        # `removed`): a transcript trashed or deleted, by this client or not.
+        self._removed: set[str] = set()
         self._missing: set[str] = set()  # lookups that found nothing, until the next rows
         self._summary = {"total": 0, "hidden": 0, "size": 0, "projects": (), "chats": 0}
         self._projects: frozenset[str] = frozenset()
@@ -204,6 +207,9 @@ class RemoteStore(GObject.Object):
         # (App.keep_open_tabs): kept while their sessions run here, dropped
         # when a table exit names one, cleared with the rest on a reset.
         self.kept_open_tabs: list[str] = []
+        # What this device lends each agent pty (client reach): pty id ->
+        # "exec" or "net" (`set_lent`).
+        self._lent: dict[int, str] = {}
         link.on("item", self._on_item)
         link.on("pty", self._on_pty)
         link.on("pty-exited", self._on_pty_exited)
@@ -229,6 +235,7 @@ class RemoteStore(GObject.Object):
         so the sidebar redraws once, not twice."""
         self.known_sessions.clear()
         self._fields.clear()
+        self._removed.clear()
         self._paged = False
         self._missing.clear()
         self.kept_open_tabs = []
@@ -237,6 +244,7 @@ class RemoteStore(GObject.Object):
         self._agent_ptys.clear()
         for session_id in gone:
             self._sync_running(session_id)
+        self._sync_lent()
 
     # -- events ---------------------------------------------------------------------
 
@@ -245,7 +253,9 @@ class RemoteStore(GObject.Object):
         if event.get("removed"):
             self.known_sessions.pop(session_id, None)
             self._fields.pop(session_id, None)
+            self._removed.add(session_id)
             return
+        self._removed.discard(session_id)
         changed = {k: v for k, v in event.items() if k not in ("t", "session", "removed")}
         fields = self._fields.setdefault(session_id, {})
         fields.update(changed)
@@ -331,6 +341,7 @@ class RemoteStore(GObject.Object):
         if order_changed:
             self.model.splice(0, self.model.get_n_items(), items)
         self.applied = True
+        self._sync_lent()
         self.emit("refreshed", order_changed)
 
     def _on_pty(self, event: dict) -> None:
@@ -346,6 +357,7 @@ class RemoteStore(GObject.Object):
         if old is not None and old.get("session") and old["session"] != session_id:
             self._sync_running(old["session"])
         self._sync_running(session_id or "")
+        self._sync_lent()
 
     def _on_pty_exited(self, event: dict) -> None:
         """An agent pty's child exited: its row leaves the table (the
@@ -365,6 +377,7 @@ class RemoteStore(GObject.Object):
                 if fields is not None:
                     fields["running"] = False
             self._sync_running(session_id)
+            self._sync_lent()
 
     def _sync_running(self, session_id: str) -> None:
         """Put a row's `running` in line with what the service said of it
@@ -513,6 +526,46 @@ class RemoteStore(GObject.Object):
             if not row.get("session")
         }
 
+    # -- what this device lends them (client reach) -----------------------------------
+
+    def set_lent(self, words: Mapping[int, str]) -> None:
+        """What this device lends each agent pty now, whole
+        (`ReachClient.lent`, set by the app): each row's `lent` follows, here
+        and as the pty table and the rows move."""
+        self._lent = dict(words)
+        self._sync_lent()
+
+    def _sync_lent(self) -> None:
+        for session_id, item in self._items.items():
+            word = self.lent_word(session_id)
+            if item.lent != word:
+                item.lent = word
+
+    def lent_ptys(self, row_id: str) -> list[int]:
+        """The agent ptys behind a row that this device lends something: a
+        session's, or one its forward chain continued under; ``pty:<id>``
+        (a session with no id yet) is that pty."""
+        if not self._lent:
+            return []
+        pty = uistate.open_tab_pty(row_id)
+        if pty is not None:
+            return [pty] if pty in self._lent else []
+        chain = {row_id, *self.state.forward_chain(row_id)}
+        return [
+            pty for pty in sorted(self._lent) if self._agent_ptys.get(pty, {}).get("session") in chain
+        ]
+
+    def lent_word(self, row_id: str) -> str:
+        """What a row's session is lent: "exec", "net" or ""."""
+        words = {self._lent[pty] for pty in self.lent_ptys(row_id)}
+        return "exec" if "exec" in words else "net" if words else ""
+
+    def lent_sessions(self) -> int:
+        """How many sessions this device lends something: ptys whose sessions
+        are one conversation, continued under another id, are one."""
+        sessions = {pty: self._agent_ptys.get(pty, {}).get("session") for pty in self._lent}
+        return len({self.state.resolve_forward(s) if s else pty for pty, s in sessions.items()})
+
     # -- lookups ----------------------------------------------------------------------
 
     def get_item(self, session_id: str) -> SessionItem | None:
@@ -581,6 +634,34 @@ class RemoteStore(GObject.Object):
             self.state.is_archived(session.session_id)
             or self.state.is_project_archived(session.project_name)
             or self.forward_state(session) == "moved"
+        )
+
+    def is_put_away(self, session_id: str) -> bool:
+        """Whether nothing brings the session a row in the list as it is: its
+        transcript went, or it, its project or a session it continued was
+        archived. By what this mirror holds: the service is never asked."""
+        if session_id in self._removed:
+            return True
+        # A row stands for the ids its conversation went on under (`lent_ptys`),
+        # so an archive of an earlier one puts this one away too. Not a
+        # removal: the row of the id that goes on may only be late.
+        earlier = (old for old in self.state.session_forwards if session_id in self.state.forward_chain(old))
+        return any(map(self._is_archived, {session_id, *earlier}))
+
+    def _is_archived(self, session_id: str) -> bool:
+        """The session's own archive, or its project's. The service names no
+        session of an archived project while the archive is hidden, so one
+        this mirror does not know is looked up in the pty table, by its cwd.
+        With the archive shown it is only late, and not put away."""
+        if self.state.is_archived(session_id):
+            return True
+        session = self.known_sessions.get(session_id)
+        if session is not None:
+            return self.state.is_project_archived(session.project_name)
+        return not self.show_archived and any(
+            row.get("session") == session_id
+            and self.state.is_project_archived(project_name_for_cwd(row.get("cwd") or ""))
+            for row in self._agent_ptys.values()
         )
 
     def row_out_of_sight(self, session_id: str) -> bool:

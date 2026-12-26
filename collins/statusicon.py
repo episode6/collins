@@ -971,13 +971,16 @@ class StatusIcon:
         nothing and skips the property re-fetch that would. So an omitted
         property keeps its old value: the row that turned into a separator
         kept the label "Quit" and drew it, in the separator's own grey, beside
-        the dividing line. Stating both properties every time overwrites the
+        the dividing line. Stating every property every time overwrites the
         stale one, and the id's new kind is announced instead of inferred.
+        `enabled` likewise: the line about client access is greyed out, and
+        the row that takes its id when it goes must not stay so.
         """
         separator = entry.separator
         return {
             "type": GLib.Variant("s", "separator" if separator else "standard"),
             "label": GLib.Variant("s", "" if separator else menu_label(entry)),
+            "enabled": GLib.Variant("b", entry.enabled),
         }
 
     def _root_layout(self, entries: list[traymodel.MenuEntry]) -> tuple:
@@ -1045,7 +1048,7 @@ class StatusIcon:
 
     def _activate(self, item_id: int) -> None:
         entry = self._entry(item_id)
-        if entry is None or entry.separator:
+        if entry is None or entry.separator or not entry.enabled:
             return
         if entry.action == traymodel.ACTION_SHOW:
             self._dispatch(self._on_show)

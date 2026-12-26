@@ -241,9 +241,7 @@ Enter opens, Esc closes.
   kept, as on any detach.
 - **A tab stays open when switching would cost you something**, and a
   toast says why, once: its **editor has unsaved changes**; a **command is
-  running in its terminal panel**; it **has access to this computer** (the
-  *Commands* box of [Client access](#client-access) is ticked); or it **has
-  text you have not sent**: a comment or a reply on a pull request's page,
+  running in its terminal panel**; or it **has text you have not sent**: a comment or a reply on a pull request's page,
   a note on a diff, or a prompt in the composer of a session with no ID
   yet or of a fork. Nothing is asked. The tab goes the next time you switch
   away after that is done. A new session whose first prompt has not reached
@@ -494,7 +492,8 @@ Enter opens, Esc closes.
   first, as quitting did before the service) and **Keep Running (Hide
   Window)**; the first time, it also says the status icon goes with the
   window while the sessions keep running, and without a status icon it
-  says how a hidden window comes back. The count is of agents: a tab busy
+  says how a hidden window comes back. When sessions have
+  [access to this computer](#client-access) it says that quitting ends it. The count is of agents: a tab busy
   only in its terminal panel is not a session that keeps running, and
   since the panel shells end with their tabs on *Quit* and *Stop Sessions
   and Quit* alike, the dialog says so when a command is running in one
@@ -1246,7 +1245,8 @@ watched — and reached — without the window:
   no name yet, such as a new thread whose prompt was never sent, is listed
   as *New session*; an archived session is left out even while it runs.
   The menu also brings a hidden window back (*Show Collins*),
-  opens a new window, or quits — and Quit from here
+  opens a new window, or quits, and while a session has
+  [access to this computer](#client-access) a line says how many do. Quit from here
   really quits, hidden windows and all, without the running-sessions
   question: every session detaches and keeps running in the service,
   whatever *When quitting with running sessions* says. It still asks about
@@ -1831,11 +1831,30 @@ On the new-chat screen the box can be ticked before there is a session: the one
 starts with it off.
 
 Ticking it grants the session your user account on this device: any command,
-with no question before each one, for as long as the box is ticked. It is
-never remembered. Every tab starts with it off, and it is off again after
-the window has lost the service and come back. The popover lists the last
-ten commands run here, each with its exit status, and says which device
-serves the session when that is another one of yours.
+with no question before each one, for as long as the box is ticked. The
+popover lists the last ten commands run here, each with its exit status, and
+says which device serves the session when that is another one of yours.
+
+**It belongs to the session, not to its tab.** Switch to another session or
+detach, and the access stays, with whatever it is running. The session's row in
+the sidebar then wears the same small laptop, its tooltip says what the session
+may do, and **Stop Client Access** in the row's right-click menu takes it back
+from there. The status icon's menu says how many sessions have access, also
+with every window closed to the panel. A session that starts another one (the
+`start_session` tool) passes on what it has at that moment: the new session's
+row has the mark from the start. You can stop it there alone, and stopping the
+first session's access stops what it passed on, except where you ticked the
+box yourself.
+
+Archiving a session, or its project, or trashing its transcript ends the access
+too, unless a tab still shows it or *Show archived sessions* still lists it.
+Undo brings the session back without it. When the agent has exited and another
+window holds on to its shell, the access ends after half a minute, unless a tab
+here shows that shell.
+
+It is never remembered past the connection. It is off after the window has lost
+the service and come back, when you connect to another service, and after a
+quit, which says so in its dialog.
 
 The session uses it through `collins-client`, a program on the `PATH` of
 every session and its terminals:
@@ -1861,9 +1880,9 @@ and exits with status 255. With the box unticked that is:
 collins-client: the Collins window has not allowed commands on its machine (tick Commands on the session's Client access chip)
 ```
 
-Unticking the box, detaching or closing the tab, and closing or quitting the
-window end what is running. A window that crashes or is killed ends them too: a
-small helper process, started with the first command, outlives the window just
+Unticking the box, *Stop Client Access*, the end of the session, a lost
+connection and quitting Collins end what is running. A window that crashes or
+is killed ends them too: a small helper process, started with the first command, outlives the window just
 long enough to do it. What a command started and left running in the
 background after it finished, or moved out of its own process group, is not
 ended, as with `ssh`.

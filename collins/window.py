@@ -54,6 +54,7 @@ from . import (
     panelhistory,
     pkgrepos,
     quitrules,
+    reachstatus,
     remotefiles,
     remoteicons,
     sandboxstatus,
@@ -607,6 +608,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar.live_cwd = self._session_live_cwd
         self.sidebar.has_tab = self._session_has_tab
         self.sidebar.pty_shown = self._pty_shown_on_device
+        self.sidebar.lent_tooltip = self._lent_tooltip
         # The sidebar can't see which instance it is in; the window can, and
         # only a debug one gets the developer items in the hamburger menu.
         if _debug_build(self):
@@ -929,6 +931,13 @@ class MainWindow(Adw.ApplicationWindow):
         except RequestRefused:
             return True
 
+    def shows_agent(self, pty: int, session_id: str | None) -> bool:
+        """Whether this window has a tab for agent pty *pty*, or for the
+        session it runs."""
+        return self._page_for_pty(pty) is not None or (
+            bool(session_id) and self.has_session_tab(session_id)
+        )
+
     def _pty_shown_on_device(self, pty: int) -> bool:
         """Whether some window of this app shows agent pty *pty*."""
         app = self.get_application()
@@ -1146,6 +1155,33 @@ class MainWindow(Adw.ApplicationWindow):
             tab = self.tab_view.get_nth_page(index).get_child()
             if isinstance(tab, TerminalTab):
                 tab.reach_link_lost()
+
+    def sync_lent(self) -> None:
+        """What this device lends some session moved (`ReachClient.on_change`,
+        the store's rows told already): the sidebar's rows for sessions with
+        no id yet, which have no item to hear it from, and the open tabs'
+        chips."""
+        self.sidebar.sync_lent()
+        for index in range(self.tab_view.get_n_pages()):
+            tab = self.tab_view.get_nth_page(index).get_child()
+            if isinstance(tab, TerminalTab):
+                tab.sync_reach()
+
+    def _lent_tooltip(self, row_id: str) -> str:
+        """What a sidebar row's mark says the session may do here."""
+        client = getattr(self.get_application(), "reach_client", None)
+        if client is None:
+            return ""
+        states = [client.state(pty) for pty in self.store.lent_ptys(row_id)]
+        return "\n".join(dict.fromkeys(filter(None, map(reachstatus.lent_sentences, states))))
+
+    def _stop_client_access(self, row_id: str) -> None:
+        """A row's *Stop Client Access*: everything this device lends the
+        session is taken back, whether or not a tab shows it, and a command
+        it runs here ends."""
+        app = self.get_application()
+        if hasattr(app, "take_back_access"):
+            app.take_back_access(self.store.lent_ptys(row_id))
 
     def sync_legacy_banner(self) -> None:
         """Say so when the last hello is a pre-family Collins service's, which
@@ -1593,6 +1629,7 @@ class MainWindow(Adw.ApplicationWindow):
             panel_busy=self._panel_busy(),
             tray_present=bool(getattr(app, "tray_host_present", False)),
             first_notice=first_notice,
+            lent=self.store.lent_sessions(),
         )
         if first_notice:
             # Once per device: the icon going is no sign the agents did.
@@ -1754,6 +1791,7 @@ class MainWindow(Adw.ApplicationWindow):
             "export-session": self._on_export_session,
             "session-details": self._on_session_details,
             "stop-session": lambda _a, p: self._stop_session(p.get_string()),
+            "stop-client-access": lambda _a, p: self._stop_client_access(p.get_string()),
             "archive-session": self._on_archive_session,
             # Archive, never restore: what a landed "Merge and archive" asks
             # for (see archive_session), which the sidebar's toggle can't be.
@@ -6075,7 +6113,6 @@ class MainWindow(Adw.ApplicationWindow):
             terminal = isinstance(tab, TerminalTab)
             editor_dirty = terminal and bool(tab.editor_dirty_count())
             panel_busy = terminal and tab.panel_has_running_command()
-            lending = terminal and tab.reach_lent()
             unsent = terminal and tab.unsent_text()
             fate = quitrules.switch_fate(
                 terminal=terminal,
@@ -6089,7 +6126,6 @@ class MainWindow(Adw.ApplicationWindow):
                 cli_exited=terminal and tab.cli_exited(),
                 editor_dirty=editor_dirty,
                 panel_busy=panel_busy,
-                lending=lending,
                 unsent=unsent,
                 untouched=terminal and tab.untouched(),
             )
@@ -6098,8 +6134,6 @@ class MainWindow(Adw.ApplicationWindow):
                     reason = _("“{title}” stays open: its editor has unsaved changes")
                 elif panel_busy:
                     reason = _("“{title}” stays open: a command is running in its terminal panel")
-                elif lending:
-                    reason = _("“{title}” stays open: it has access to this computer")
                 elif unsent:
                     reason = _("“{title}” stays open: it has text you have not sent")
                 else:
@@ -6321,6 +6355,11 @@ class MainWindow(Adw.ApplicationWindow):
             # while the list still names it (bgagents.session_ended).
             self._sync_status(session_id, detached=detaching)
         view.close_page_finish(page, True)
+        app = self.get_application()
+        if detaching and hasattr(app, "withdraw_put_away"):
+            # Its tab may have been the last place that showed an archived
+            # session, which runs on.
+            app.withdraw_put_away()
         self._refresh_header_buttons()
         if view.get_n_pages() == 0:
             self.content_stack.set_visible_child_name("empty")
@@ -7430,6 +7469,9 @@ class MainWindow(Adw.ApplicationWindow):
         panel and editor layout dropped, Undo no longer offering it. Also
         what the service's own forget (the archive sweep's `forgotten`)
         asks of every client."""
+        app = self.get_application()
+        if hasattr(app, "withdraw_forgotten"):
+            app.withdraw_forgotten(session_id)
         page = self._pages.get(session_id)
         if page is not None:
             self.tab_view.close_page(page)

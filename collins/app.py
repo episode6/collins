@@ -1808,7 +1808,7 @@ class App(Adw.Application):
         # A session running with no tab is in the icon's menu and counts: the
         # tabs' own edges (MainWindow._notify_tray) say nothing of it. Heard
         # too for one with no id yet, which has no row in the store.
-        self.store.connect("running-changed", lambda *_: self.refresh_status_icon())
+        self.store.connect("running-changed", self._on_running_changed)
         # An update row for a version this launch is running (or newer)
         # is news no longer: the user installed it. Dropped before anything
         # paints the history — and after the status icon's fields above,
@@ -1933,6 +1933,11 @@ class App(Adw.Application):
         if window is not None:
             window.announce_finished_unshown(session_id)
 
+    def _on_running_changed(self, _store, _session_id: str) -> None:
+        # A lent pty may have just got the session id that says it was put away.
+        self.withdraw_put_away()
+        self.refresh_status_icon()
+
     def _on_store_refreshed(self, _store, _order_changed: bool) -> None:
         """The list was rescanned: a session whose item went away without its
         flag being cleared first (a transcript deleted from under a tab, say)
@@ -1948,6 +1953,7 @@ class App(Adw.Application):
             if any(window.has_placeholder(key) for window in windows):
                 continue
             self.notification_center.set_green(key, False)
+        self.withdraw_put_away()
         self.refresh_status_icon()
 
     def _on_notifications_changed(self) -> None:
@@ -2014,6 +2020,7 @@ class App(Adw.Application):
             if isinstance(window, MainWindow):
                 window.notify_cards.dismiss_session(session_id)
         self.withdraw_notification(session_id)
+        self.withdraw_put_away(session_id)
 
     def _on_tray_host_changed(self, present: bool) -> None:
         self._tray_host_present = present
@@ -2227,6 +2234,7 @@ class App(Adw.Application):
             self.notification_center.unread_count(),
             name=self._tray_name(),
             hidden_windows=hidden_windows,
+            lent=self.store.lent_sessions(),
         )
 
     def refresh_status_icon(self) -> None:
@@ -2369,6 +2377,8 @@ class App(Adw.Application):
         self.current_connection = connections.LOCAL
         self._switched = False  # a switch_connection awaiting its connect
         self.reach_client: ReachClient | None = None  # built with the mirrors (_start_service_client)
+        # The lent ptys that left the pty table and live: when each did (monotonic).
+        self._lent_left: dict[int, float] = {}
         # A forward a crashed client of this device left behind (its pid
         # file names a client that no longer lives) is ended now; another
         # client's, still living, is left alone (§3.24, ruled 2026-10-29).
@@ -2710,6 +2720,15 @@ class App(Adw.Application):
         # The PR hub too is mirrored (remoteprs): the service keeps it, gh runs
         # there, and the same subscribe fills the copy.
         self.store = RemoteStore(link, self.state, pr_store=RemotePrStore(link))
+        # What is lent outlives the tab, so it is followed here and not by a
+        # tab: each change (on whatever thread) lands on the rows, the status
+        # icon and the chips; a session a lent one started is lent the same;
+        # and a pty that ends with no tab here takes its record with it.
+        self.reach_client.on_change(
+            lambda _pty: GLib.idle_add(self._sync_lent, priority=GLib.PRIORITY_DEFAULT)
+        )
+        link.on("reach", self.reach_client.child_started)
+        link.on("pty-exited", self._on_lent_pty_exited)
         # The PR pages owed to sessions with no tab, until they are opened.
         self.owed_pr_pages = OwedPrPages()
         self.store.pr_store.connect("pr-attached", self._note_owed_pr_page)
@@ -2746,6 +2765,97 @@ class App(Adw.Application):
         # The history is in: a row that arrives from here on is news.
         self.notification_center.resynced()
         self._refresh_service_status()
+
+    def _sync_lent(self) -> bool:
+        """What this device lends some session moved (client reach)."""
+        self.store.set_lent(self.reach_client.lent())
+        for window in self.get_windows():
+            if isinstance(window, MainWindow):
+                window.sync_lent()
+        self.withdraw_put_away()
+        self.refresh_status_icon()
+        return GLib.SOURCE_REMOVE
+
+    def withdraw_put_away(self, archived: str = "") -> None:
+        """Take back what this device lends a session that was put away and
+        that no tab and no sidebar row shows any more (D33): what is lent
+        needs a place here that says so and can stop it. And what it lends a
+        pty whose CLI left it `REACH_LEFT_S` ago, which no row stands for,
+        when no tab shows that. Run wherever such a place can go, or be found
+        missing: *archived*, the session an archive has just named; a refresh
+        of the list; a detached tab (`MainWindow._on_close_page`); something
+        newly lent; a pty that joined the table, or got its session."""
+        lent = self._lent_sessions()
+        self._lent_left = {
+            pty: left
+            for pty, left in self._lent_left.items()
+            if self.reach_client.has(pty) and not self.store.pty_running(pty)
+        }
+        if not lent:
+            return
+        windows = [window for window in self.get_windows() if isinstance(window, MainWindow)]
+        gone = self.state.forward_chain(archived) if archived else []
+
+        def shown(pty: int) -> bool:
+            return any(window.shows_agent(pty, lent[pty]) for window in windows)
+
+        self.take_back_access(
+            reachstatus.put_away_ptys(
+                lent,
+                put_away=lambda session: session in gone or self.store.is_put_away(session),
+                listed=lambda session: bool(self.store.rows_representing(session)),
+                shown=shown,
+            )
+            + reachstatus.left_ptys(lent, self._lent_left, time.monotonic(), shown)
+        )
+
+    def withdraw_forgotten(self, session_id: str) -> None:
+        """*session_id*'s transcript was trashed or deleted: what this device
+        lends the session goes with it, shown or not (D33)."""
+        self.take_back_access(
+            [pty for pty, session in self._lent_sessions().items() if session == session_id]
+        )
+
+    def _lent_sessions(self) -> dict[int, str | None]:
+        """The agent ptys this device lends something, and whose they are."""
+        lent = self.reach_client.lent() if self.reach_client is not None else {}
+        table = self.store.agent_ptys() if lent else {}
+        return {pty: table.get(pty, {}).get("session") for pty in lent}
+
+    def take_back_access(self, ptys: list[int]) -> None:
+        """Lend *ptys* nothing any more; a command one of them runs here ends."""
+        table = self.store.agent_ptys() if ptys else {}
+        for pty in ptys:
+            self.reach_client.set_session(pty, table.get(pty, {}).get("session"), net=False, exec_=False)
+
+    def _on_lent_pty_exited(self, event: dict) -> None:
+        """An agent pty is over, shown in a tab here or not: so is what it
+        was lent. A table row that leaves with no status may be only the CLI
+        gone from a shell that lives on (`ServiceCore.cli_changed`), or an
+        exit whose status nobody knows: the service is asked which. One that
+        lives has no row, unless it was a startup file's program that left and
+        the CLI comes up yet, so it is looked at again after `REACH_LEFT_S`
+        (`withdraw_put_away`)."""
+        pty = event["pty"]
+        if event.get("status") is not None:
+            self.reach_client.forget(pty)
+        elif self.reach_client.has(pty):
+            left = time.monotonic()
+
+            def lives(_info: dict) -> None:
+                if self.reach_client.has(pty) and not self.store.pty_running(pty):
+                    self._lent_left[pty] = left
+                    GLib.timeout_add(round(reachstatus.REACH_LEFT_S * 1000), self._on_left_due)
+
+            def refused(refusal: RequestRefused) -> None:
+                if refusal.msgid.startswith(protocol.PTY_GONE_MSGID):
+                    self.reach_client.forget(pty)
+
+            self._service_link.send({"t": "pty.info", "pty": pty}, lives, refused)
+
+    def _on_left_due(self) -> bool:
+        self.withdraw_put_away()
+        return GLib.SOURCE_REMOVE
 
     def _note_owed_pr_page(self, _hub, session_id: str, url: str) -> None:
         """A pull request joined a session: with a tab here the tab opens its

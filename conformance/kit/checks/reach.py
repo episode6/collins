@@ -23,8 +23,9 @@ lists no `reach-exec` has them skipped, and fails the run only where
 
 Not checked, there being nothing to see from here: `tcp` streams and what
 `ready: true` means (they need a session launched able to route), a
-restart that goes through, and the client's duty (rule 12), which is the
-kit's own here.
+restart that goes through, the `parent` of a session that another one
+started (rule 10: the page leaves open how a program starts one), and the
+client's duty (rule 12), which is the kit's own here.
 """
 
 from __future__ import annotations
@@ -344,9 +345,7 @@ def check_event(r: Reach, notes: list[str]) -> None:
     event = r.b.wait_for(lambda e: e.type == "reach" and e.get("pty") == r.pty, EVENT_S, since)
     if event is None:
         raise CheckFailed("no `reach` event within 5 s of the second client's attach")
-    missing = [n for n in ("ready", "reason", "net", "exec", "routes", *COUNTS) if n not in event.fields]
-    if missing:
-        raise CheckFailed(f"the event at the attach is not complete: no {', '.join(missing)}")
+    _complete(event, "the attach")
     expected = {"session": r.s.id, "ready": False, "reason": "off", "net": False, "exec": False,
                 "routes": [], "streams": 0, "commands": 0}  # fmt: skip
     if not _matches(event.fields, expected):
@@ -441,26 +440,56 @@ def check_channel_down(r: Reach, notes: list[str]) -> None:
     r.expect_still("the replaced channel's own end", net=True, exec=r.exec)
 
 
-def check_forgotten(r: Reach, notes: list[str]) -> None:
-    """Rule 1: forgotten at the detach and with the primary, not kept for the next attach."""
+def _complete(event: apiclient.Event, what: str) -> None:
+    missing = [n for n in ("ready", "reason", "net", "exec", "routes", *COUNTS) if n not in event.fields]
+    if missing:
+        raise CheckFailed(f"the event at {what} is not complete: no {', '.join(missing)}")
+
+
+def check_detached(r: Reach, notes: list[str]) -> None:
+    """Rules 1, 2 and 10: an offer stands through a detach and needs no
+    attach, its client serves, and is told by the event as long as it offers."""
     r.reset()
-    end = r.ends[r.a]
-    end.offer(r.pty, net=True, routes=NET_A, exec_=True)
-    r.expect("the offer", net=True, exec=r.exec)
-    reply = r.a.call("detach", pty=r.pty)
-    if not reply.ok:
-        raise CheckFailed(f"detach: {reply.describe()}")
-    r.expect("the serving client detached", (r.b,), net=False, exec=False)
-    since = len(r.a.events)
-    r.attach(r.a)
-    r.a.wait_for(lambda e: e.type == "reach" and e.get("pty") == r.pty, EVENT_S, since)
-    r.expect_still("attached again with no new offer", net=False, exec=False)
+    a, b = r.ends[r.a], r.ends[r.b]
+    a.offer(r.pty, net=True, routes=NET_A, exec_=True)
+    r.expect("the offer", net=True, exec=r.exec, device=r.a.device)
+
+    def attach_again() -> None:
+        r.attach(r.a)
+
+    with cleaned_up(notes, attach_again):
+        reply = r.a.call("detach", pty=r.pty)
+        if not reply.ok:
+            raise CheckFailed(f"detach: {reply.describe()}")
+        r.expect_still("the serving client detached", net=True, exec=r.exec, routes=NET_A, device=r.a.device)
+        a.offer(r.pty, net=True, routes=NET_B)
+        # Both clients are told: the one that offers though it is not attached.
+        r.expect("an offer from a client not attached", net=True, exec=False, routes=NET_B)
+        a.offer(r.pty)
+        r.expect("its withdrawal", (r.b,), net=False, exec=False, routes=[])
+        since = len(r.a.events)
+        b.offer(r.pty, net=True, routes=NET_A)
+        r.expect("the other client's offer", (r.b,), net=True, device=r.b.device)
+        r.pump(STILL_S)
+        if r.events(r.a, since):
+            raise CheckFailed("a client neither attached nor offering anything was sent a `reach` event")
+        b.offer(r.pty)
+        with r.guest("kit-reach-c") as never:
+            r.ends[never].open()
+            r.ends[never].offer(r.pty, net=True, routes=NET_B)
+            r.expect("a client that never attached", (r.b, never), net=True, device=never.device)
+            _complete(r.events(never)[0], "a first offer with no attach")
+
+
+def check_forgotten(r: Reach, notes: list[str]) -> None:
+    """Rule 1: forgotten with the client's primary."""
+    r.reset()
     with r.guest("kit-reach-c") as third:
         r.ends[third].open()
         r.attach(third)
         r.ends[third].offer(r.pty, net=True, routes=NET_B, exec_=True)
         r.expect("a third client's offer", net=True, exec=r.exec, device=third.device)
-    r.expect("its primary closed", net=False, exec=False, routes=[])
+    r.expect_still("its primary closed", net=False, exec=False, routes=[])
 
 
 def check_serving(r: Reach, notes: list[str]) -> None:
@@ -781,15 +810,14 @@ def check_no_answer(r: Reach, notes: list[str]) -> None:
 
 
 def check_server_ends(r: Reach, notes: list[str]) -> None:
-    """Rule 9: `offer` and `detach`, and with a connection's end `gone`,
-    which no event says."""
+    """Rule 9: `offer`, and with a connection's end `gone`, which no event
+    says."""
     end = r.ends[r.a]
     withdrawals = (
         ("an offer without commands", lambda: end.offer(r.pty, net=True, routes=NET_A), "offer"),
         ("an offer that cannot be read", lambda: end.send_offer({"pty": r.pty, "net": True}), "offer"),
-        ("the client's detach", lambda: r.a.call("detach", pty=r.pty), "detach"),
     )
-    # The other client reads the program's reports: this one detaches.
+    # The other client reads the program's reports: this one's channel closes.
     with r.read_by(r.b):
         for what, withdraw, reason in withdrawals:
             r.reset()
@@ -800,12 +828,8 @@ def check_server_ends(r: Reach, notes: list[str]) -> None:
             if stream.closed is not None:
                 raise CheckFailed(f"an offer that still says `exec` ended the command (`{stream.reason}`)")
             withdraw()
-            try:
-                r.ends_with(stream, r.a, reason, what)
-                r.refused(program, what)
-            finally:
-                if reason == "detach":
-                    r.attach(r.a)
+            r.ends_with(stream, r.a, reason, what)
+            r.refused(program, what)
         for what, drop in (
             ("the reach channel's end", r.a.close_reach),
             ("a second reach channel", end.open),
@@ -832,6 +856,35 @@ def check_server_ends(r: Reach, notes: list[str]) -> None:
                 raise CheckFailed(f"{len(stream.received)} of 1000 bytes reached the third client")
         r.refused(program, "the client's own end")
         r.expect("after the client's own end", (r.b,), exec=False, streams=0, commands=0)
+
+
+def check_detach_ends_none(r: Reach, notes: list[str]) -> None:
+    """Rule 9: a command goes on through its client's detach, to its own end,
+    and the client is asked for the next one all the same (rule 2)."""
+    r.reset()
+    end = r.ends[r.a]
+    end.offer(r.pty, exec_=True)
+
+    def attach_again() -> None:
+        r.attach(r.a)
+
+    # The other client reads the program's reports: this one detaches.
+    with r.read_by(r.b), cleaned_up(notes, attach_again):
+        program, stream = r.command()
+        reply = r.a.call("detach", pty=r.pty)
+        if not reply.ok:
+            raise CheckFailed(f"detach: {reply.describe()}")
+        r.pump(STILL_S)
+        if stream.closed is not None or not program.running():
+            raise CheckFailed(f"the client's detach ended its command (`{stream.reason}`)")
+        for ran in ((program, stream), r.command()):
+            end.write(ran[1], b"to the end\n")
+            end.close(ran[1], code=3)
+            if ran[0].wait() != 3 or bytes(ran[0].stdout) != b"to the end\n":
+                raise CheckFailed(
+                    f"served with no attach, a command that wrote a line and exited 3 came out as "
+                    f"{bytes(ran[0].stdout)!r} and {ran[0].status}"
+                )
 
 
 def check_streams_stay(r: Reach, notes: list[str]) -> None:
@@ -1165,7 +1218,8 @@ OFFER_CHECKS = (
     ("an offer that cannot be read withdraws the one before", check_unreadable),
     ("an offer on the sync or the reach channel", check_other_connections),
     ("a reach channel that closes, reopens and is replaced", check_channel_down),
-    ("an offer is forgotten with the attach and the primary", check_forgotten),
+    ("an offer stands with no attach", check_detached),
+    ("an offer is forgotten with the primary", check_forgotten),
     ("the serving client", check_serving),
     ("a panel shell has no reach", check_shell_has_none),
     ("reach.restart's refusals", check_restart_refusals),
@@ -1182,7 +1236,8 @@ COMMAND_CHECKS = (
     ("a frame past the window", check_overrun),
     ("a refusal, and a close before the answer", check_refusals),
     ("no answer", check_no_answer),
-    ("an offer withdrawn, a detach, a channel's end", check_server_ends),
+    ("an offer withdrawn, a channel's end", check_server_ends),
+    ("a detach ends no command", check_detach_ends_none),
     ("a stream stays with its client", check_streams_stay),
     ("what names an ended stream is dropped", check_ended_stream),
     ("the bound on commands", check_limits),

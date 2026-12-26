@@ -3628,6 +3628,7 @@ Family: `reach` · Level 3
 | `routes` | list of at most 32 items of: string, at most 18 characters | optional |
 | `streams` | integer, 0–2^31 − 1 | optional |
 | `commands` | integer, 0–2^31 − 1 | optional |
+| `parent` | integer, 1–2^32 − 1 | optional |
 
 ### `reach.restart`
 

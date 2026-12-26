@@ -17,6 +17,18 @@ this window, for that pty, checked again at each `reach.open`, lets a
 command start. Nothing is written to disk, and nothing is switched on
 across a disconnect.
 
+**What is lent outlives the tab.** A record is a pty's, not a tab's: it
+stands while no tab shows the session, until the person takes it back, the
+pty exits (`forget`), or the link goes. `on_change` is how the window keeps
+that in sight with no chip to do it. One record is made with nobody ticking
+anything: a session that a lent session starts is lent the same
+(`child_started`), and that is decided here, off this device's own record of
+the parent; the service only says whose child it is. **It stays the parent's to
+lose**: what is taken back from a session is taken back from every session that
+has it from there, so an agent cannot make a grant outlast the person's stop by
+starting sessions. A switch the person moved on the child is the child's own,
+and so is everything it has once the parent has ended.
+
 What is served today is commands (`exec`). A `tcp` open is checked like one
 and always refused: there are no routes yet, and no code here that dials.
 
@@ -25,7 +37,7 @@ command's pipes, starts the commands and the guard, sends the offers and
 opens the reach channel (which blocks: `SocketLink.open_reach`). The main
 loop and the link's I/O thread only record and queue. The exception is the
 end of a command asked for from outside the reactor (a switch turned off, a
-tab closed, the channel or the link down, the quit): its `SIGHUP` goes out
+session over, the channel or the link down, the quit): its `SIGHUP` goes out
 on the caller's own thread before the call returns, and the `SIGKILL` behind
 it has a timer of its own, so neither ever waits for a reactor that is
 inside a connect. Nor for one that waits for a new guard's answer, which
@@ -122,7 +134,7 @@ _ROW_ARGV_MAX = 2000
 class _Record:
     """What this device offers one pty's session, as the person last said."""
 
-    __slots__ = ("session_id", "net", "grant", "routes", "offered_at")
+    __slots__ = ("session_id", "net", "grant", "routes", "offered_at", "lender", "inherited")
 
     def __init__(self) -> None:
         self.session_id: str | None = None
@@ -135,6 +147,23 @@ class _Record:
         # When the offer that says all this went out (monotonic); None while
         # it waits for the reach channel to open, or to fail to.
         self.offered_at: float | None = None
+        # The pty whose session started this one, and what this one has from
+        # it still ("net", "exec"): on, and never set here by the person.
+        self.lender: int | None = None
+        self.inherited: set[str] = set()
+
+    def switches(self) -> tuple[bool, bool]:
+        """(its network, its commands): whether each is on."""
+        return self.net, self.grant is not None
+
+    def lends(self) -> str:
+        """What is on, by the stronger of the two: "exec", "net" or ""."""
+        return "exec" if self.grant is not None else "net" if self.net else ""
+
+
+def _offer_of(pty_id: int, record: _Record) -> tuple:
+    """`_offer`'s arguments, as *record* has it now."""
+    return pty_id, record, record.net, list(record.routes), record.grant is not None
 
 
 class _Command:
@@ -221,6 +250,7 @@ class ReachClient:
         routes: Callable[[], list[str]] = lambda: [],
         log_size: int = 50,
     ) -> None:
+        self._changed: Callable[[int], None] = lambda _pty: None
         self._link = link
         self._is_local = is_local
         self._has_family = has_family
@@ -266,41 +296,141 @@ class ReachClient:
 
     # ---- the window's side (the main loop) -----------------------------------
 
+    def on_change(self, callback: Callable[[int], None]) -> None:
+        """Call *callback* with a pty's id each time what it is lent moves
+        (its network, its commands) or its record goes: on whatever thread
+        did it, with no lock held, once per change. One callback, the app's,
+        which lands it on the main loop and reads `lent` there."""
+        self._changed = callback
+
+    def _tell(self, *ptys: int) -> None:
+        for pty in ptys:
+            try:
+                self._changed(pty)
+            except Exception:
+                log.exception("reach client: the word of a change was not taken")
+
     def set_session(
         self, pty_id: int, session_id: str | None, *, net: bool | None = None, exec_: bool | None = None
     ) -> None:
         """What this device offers *pty_id*'s session from now on: *net* its
         network, *exec_* its machine; None leaves one as it was. The offer
         goes out behind this call, which never waits. Commands switched off
-        are hung up before it returns. Nothing at all happens for a client on
-        the service's own machine or a service without the family; and with
-        the link down both read off, whatever was asked."""
+        are hung up before it returns. What goes off here goes off in every
+        session that has it from this one, and what is said here of a kind,
+        on or off, makes that kind this session's own. Nothing at all happens
+        for a client on the service's own machine or a service without the
+        family; and with the link down both read off, whatever was asked, and
+        no record is kept of it."""
+        self._set(pty_id, session_id, net, exec_)
+
+    def child_started(self, event: dict) -> None:
+        """A `reach` event off the service. One with a `parent` names a
+        session that the parent's session has just started, and it is lent
+        what the parent is: decided on this device's own record of the
+        parent, which must have something on, and never for a pty that has a
+        record already, whatever that one says. Any other event does nothing
+        here."""
+        if event.get("parent") is not None:
+            self._set(event["pty"], event.get("session"), None, None, parent=event["parent"])
+
+    def _set(
+        self,
+        pty_id: int,
+        session_id: str | None,
+        net: bool | None,
+        exec_: bool | None,
+        parent: int | None = None,
+    ) -> None:
+        """`set_session`, the one place a record is made or moved. With
+        *parent*, what is asked is what the parent's record has: read in the
+        same step as the child's is made, so that nothing is lent from a
+        parent whose access has just ended. What it takes from a record goes
+        from those that inherited it in that same step too, so no child being
+        made slips between."""
         if not self._has_family(protocol.CAP_REACH) or self._is_local():
             return
-        routes = self._current_routes() if net or (net is None and self.state(pty_id)["net"]) else []
+        source = pty_id if parent is None else parent
+        routes = self._current_routes() if net or (net is None and self.state(source)["net"]) else []
         with self._lock:
             if self._stopped:
                 return
-            record = self._records.setdefault(pty_id, _Record())
-            record.session_id = session_id
-            record.offered_at = None
+            held = self._records.get(pty_id)
             connected = self._link.connected
-            if net is not None:
-                record.net = net is True
-            if exec_ is False or not connected:
-                record.grant = None
-            elif exec_ is True and record.grant is None:
-                record.grant = object()
-            if not connected:
-                record.net = False
-            record.routes = routes if record.net else []
-            commands = record.grant is not None
-            offer = (pty_id, record, record.net, list(record.routes), commands)
+            if parent is not None:
+                lender = self._records.get(parent)
+                if held is not None or not connected or lender is None or not lender.lends():
+                    return
+                net, exec_ = lender.net, lender.grant is not None
+            before = held.switches() if held is not None else (False, False)
+            if connected:
+                record = self._records.setdefault(pty_id, _Record())
+                record.session_id = session_id
+                record.offered_at = None
+                asked = {"net": net, "exec": exec_}
+                if parent is not None:
+                    record.lender = parent
+                    record.inherited = {kind for kind, on in asked.items() if on}
+                else:
+                    record.inherited -= {kind for kind, on in asked.items() if on is not None}
+                if net is not None:
+                    record.net = net is True
+                if exec_ is False:
+                    record.grant = None
+                elif exec_ is True and record.grant is None:
+                    record.grant = object()
+                record.routes = routes if record.net else []
+                after = record.switches()
+            else:
+                self._records.pop(pty_id, None)
+                self._logs.pop(pty_id, None)
+                after = (False, False)
+            off = {kind for kind, on in zip(("net", "exec"), after, strict=True) if not on}
+            heirs = self._take_from_heirs(pty_id, off)
+            offers = [_offer_of(pty, self._records[pty]) for pty in (pty_id, *heirs)] if connected else []
             epoch = self._link_epoch
-        if not commands:
+        if not after[1]:
             self._hang_up(pty_id)
-        if connected:
-            self._queue(lambda: self._offer(epoch, *offer))
+        for pty, lost in heirs.items():
+            if "exec" in lost:
+                self._hang_up(pty)
+        for offer in offers:
+            self._queue(lambda offer=offer: self._offer(epoch, *offer))
+        if after != before or (held is not None and not connected):
+            self._tell(pty_id)
+        self._tell(*heirs)
+
+    def _take_from_heirs(self, lender: int, kinds: set[str]) -> dict[int, set[str]]:
+        """*kinds* ("net", "exec") went off in *lender*'s record: turn them off
+        in every record that has them from it, and in those that have them from
+        one of these. Which ptys lost what. `_lock` is held."""
+        lost: dict[int, set[str]] = {}
+        taken = [(lender, kinds)]
+        for source, gone in taken:  # (it grows: a child's own children follow)
+            for pty, record in self._records.items():
+                if record.lender != source or not (mine := record.inherited & gone):
+                    continue
+                record.inherited -= mine
+                if "net" in mine:
+                    record.net, record.routes = False, []
+                if "exec" in mine:
+                    record.grant = None
+                record.offered_at = None
+                lost[pty] = mine
+                taken.append((pty, mine))
+        return lost
+
+    def has(self, pty_id: int) -> bool:
+        """Whether anything was said of *pty_id* on this connection, be it
+        that it is lent nothing."""
+        with self._lock:
+            return pty_id in self._records
+
+    def lent(self) -> dict[int, str]:
+        """Every pty this device lends something now: "exec" when commands
+        are on, "net" for its network alone."""
+        with self._lock:
+            return {pty: record.lends() for pty, record in self._records.items() if record.lends()}
 
     def state(self, pty_id: int) -> dict:
         """What this device offers *pty_id*'s session now."""
@@ -326,13 +456,21 @@ class ReachClient:
             return [{**row, "argv": list(row["argv"])} for row in self._logs.get(pty_id, ())]
 
     def forget(self, pty_id: int) -> None:
-        """The pty's tab closed or detached: what it was offered is off, its
-        log goes and its commands end. Sends nothing (the detach is what
-        tells the service)."""
+        """The pty is over (it exited, or its tab's close ends it): what it
+        was offered is off, its log goes and its commands end. Sends nothing
+        (the service forgets an offer with its pty). Never for a detach.
+        Nobody took anything back, so the sessions that have something from
+        this one keep it, as their own."""
         with self._lock:
-            self._records.pop(pty_id, None)
+            held = self._records.pop(pty_id, None)
             self._logs.pop(pty_id, None)
+            for record in self._records.values():
+                if record.lender == pty_id:
+                    record.lender = None
+                    record.inherited.clear()
         self._hang_up(pty_id)
+        if held is not None:
+            self._tell(pty_id)
 
     def link_lost(self) -> None:
         """The connection to the service is over: every command ends, and
@@ -340,6 +478,7 @@ class ReachClient:
         the next connection. Any thread, any number of times; never blocks.
         The link's `on_down`, so it runs where the loss is found."""
         with self._lock:
+            held = list(self._records)
             self._records.clear()
             self._logs.clear()
             self._epoch += 1
@@ -348,6 +487,7 @@ class ReachClient:
             self._retry_step = 0
             self._opened_at = None
         self._hang_up(None)
+        self._tell(*held)
 
     def shutdown(self) -> None:
         """The app is quitting: `link_lost`, then stay until every command
@@ -830,7 +970,7 @@ class ReachClient:
         first. One that fails to open costs the offer nothing: the service
         keeps it, and serves nobody by it until the channel is there. An
         offer for a pty forgotten since, or for a link that went, is not
-        sent: the detach it would follow has taken it back already."""
+        sent: the service has forgotten it by the same end."""
         if not apilink.has(protocol.CAP_REACH) or not self._stands(pty_id, record):
             return
         if (net or exec_) and not self._open_channel():

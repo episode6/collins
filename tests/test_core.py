@@ -4829,7 +4829,15 @@ def test_start_session_asks_the_callers_client_for_a_background_tab(server, tmp_
     client = server.connect(ends.on_output, ends.on_event, device="laptop")
     rig = _starter_rig(server, client, tmp_path, monkeypatch)
     shown = []
-    monkeypatch.setattr(server.core, "_tool_client", lambda session: SimpleNamespace(deliver=shown.append))
+    def show(event):
+        # Who lends the parent something has heard whose child it is by now
+        # (client reach): the tab's attach would have settled it otherwise.
+        lent = [e for e in ends.events if e.get("t") == "reach" and e.get("parent")]
+        assert [(e["pty"], e["parent"]) for e in lent] == [(event["pty"], rig.parent_pty)]
+        shown.append(event)
+
+    client.send_event({"t": "reach.offer", "pty": rig.parent_pty, "net": False, "exec": True})
+    monkeypatch.setattr(server.core, "_tool_client", lambda session: SimpleNamespace(deliver=show))
     answer = rig.tools.dispatch(1, "start_session", {"prompt": "go", "cwd": str(rig.work)})
     record = _sibling(server, rig)
     assert shown == [

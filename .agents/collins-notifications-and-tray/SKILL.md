@@ -338,7 +338,9 @@ a StatusNotifierItem on D-Bus by hand (`org.kde.StatusNotifierItem` at
 glass: barber pole while `working > 0`, the drink while unread, empty
 otherwise — `<app id>-panel*.svg`, three drawings, **no animation**: SNI has
 no frame API and every `NewIcon` is a round trip), `tooltip_for`,
-`menu_entries` (jump to a session, show windows, quit), and
+`menu_entries` (jump to a session, show windows, quit; under the first row one
+insensitive line, `MenuEntry.enabled` False, says how many sessions have client
+access while any does), and
 `tokened_action` (spend the host's activation token via
 `Gtk.Window.set_startup_id` right before `present()` — `App._present` — or
 mutter shows a busy cursor for 15 s). Every action spends it, Quit
@@ -351,7 +353,7 @@ window hidden shows the front one and closes after its first frame
 `ubuntu-appindicators` host: property changes travel only as `New*` signals
 (`PropertiesChanged` is ignored); a `Passive` item defers refreshes; the
 DBusMenu client **merges** property dicts by id and resets nothing, so every
-row states its whole set (`type` and `label`) every time; click routing keys
+row states its whole set (`type`, `label` and `enabled`) every time; click routing keys
 on introspection finding `Activate` (left single = menu, double = Activate,
 middle = SecondaryActivate); the badge is composited into `IconPixmap`
 (digits centred on **ink**, half-pixel origin) because `IconName` resolves in

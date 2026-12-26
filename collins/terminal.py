@@ -2980,11 +2980,12 @@ class TerminalTab(Gtk.Box):
     def detach_pty(self) -> None:
         """Stop showing the pty and leave it running on the service: the
         session goes on with no tab here (*Detach*, a plain *Quit*, a window
-        destroyed; §3.21, D12). Idempotent; a tab already released or
-        detached sends nothing."""
+        destroyed; §3.21, D12), and with what this device lends it: the
+        sidebar row says so from here on. Idempotent; a tab already released
+        or detached sends nothing."""
         if self._client.closed:
             return
-        self._reach_forget()
+        self._reach_chip.forget()
         self._view.detach()
         self._client.close()
 
@@ -3700,35 +3701,31 @@ class TerminalTab(Gtk.Box):
 
     def _reach_start(self, exec_: bool = False) -> None:
         """This tab has just attached its pty, first or again after a
-        reconnect: it lends the session nothing until the person says so on
-        this connection (D3), and the service is told so. *exec_* is that
-        word given ahead, on the new-chat screen this pty was spawned from
-        (`ReachChip.take_ahead`), and nothing else's."""
+        reconnect. What the session is lent on this connection already (an
+        earlier tab's box, a parent's access) stands and is only drawn; with
+        nothing said of it yet it is lent nothing until the person says so
+        (D3: a lost link leaves nothing standing), and the service is told
+        so. *exec_* is that word given ahead, on the new-chat screen this pty
+        was spawned from (`ReachChip.take_ahead`), and nothing else's."""
         client, pty = _reach_client(), self.pty_id
-        if client is not None and pty is not None:
+        if client is not None and pty is not None and not client.has(pty):
             client.set_session(pty, self._reach_session(), exec_=exec_)
         self._reach_chip.sync()
 
     def _reach_forget(self) -> None:
-        """This tab is done with its pty (closed, detached, exited): what it
-        was lent goes with it, the commands it runs here end, and the chip
-        knows of nobody serving it."""
+        """This tab's pty is over (it exited, or the tab's close ends it):
+        what its session was lent goes, the commands it runs here end, and
+        the chip knows of nobody serving it. Never for a detach: what is lent
+        to a session outlives its tab (client reach)."""
         client, pty = _reach_client(), self._view.pty
         if client is not None and pty is not None:
             client.forget(pty)
         self._reach_chip.forget()
 
-    def reach_lent(self) -> bool:
-        """Whether this tab's session has access to this computer now: an
-        offer of this device's is on for its pty (the Commands box is
-        ticked), whether or not a command is running. A detach would end it
-        (`_reach_forget`), so a switch away keeps the tab
-        (`quitrules.switch_fate`)."""
-        client, pty = _reach_client(), self.pty_id
-        if client is None or pty is None:
-            return False
-        lent = client.state(pty)
-        return bool(lent["exec"] or lent["net"])
+    def sync_reach(self) -> None:
+        """What this session is lent moved outside its chip (the sidebar
+        row's *Stop Client Access*)."""
+        self._reach_chip.sync()
 
     def reach_link_lost(self) -> None:
         """The connection went, and what was lent over it."""

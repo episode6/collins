@@ -316,7 +316,8 @@ refused there with a notice; a folder still opens nothing.
 
 One thing is there only when the service is elsewhere: the footer's
 [Client access](./features#client-access) chip, which lets a session on the box
-run commands on your computer while you allow it.
+run commands on your computer while you allow it, whether or not a tab shows
+the session.
 
 The window also hides what the service at the other end doesn't serve. A box
 running `collins-service` serves everything; [A service that serves

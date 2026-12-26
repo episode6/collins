@@ -10,10 +10,11 @@ A real App on a real `collins-service`, with two sessions of a stand-in
   row; opening A again attaches the same pty, and B goes the same way;
 - a new-chat screen is the window's one tab too, and leaves a draft behind
   when a session is opened over it;
-- a tab with a command in its terminal panel, an unsaved editor buffer or this
-  computer lent to its session stays, says so once, and goes at the next
-  switch after that is over (check_single_tab_text.py has the tabs that hold
-  text a person has not sent);
+- a tab with a command in its terminal panel or an unsaved editor buffer
+  stays, says so once, and goes at the next switch after that is over
+  (check_single_tab_text.py has the tabs that hold text a person has not
+  sent); one whose session is lent this computer goes like any other, and the
+  session keeps it;
 - a reopen brings one tab back, and none over a tab that is there;
 - a session started for another one opens no tab beside it;
 - the open tab and the selected one are on disk right after a switch;
@@ -324,19 +325,14 @@ def steps():
     win.apply_families()
     yield from go(A)
     tab = tab_of(win, A)
-    check("a session lent nothing", not tab.reach_lent())
+    check("a session lent nothing", app.reach_client.lent() == {})
     app.reach_client.set_session(pty_a, A, exec_=True)  # the Commands box
-    check("...and lent this computer, with no command running",
-          tab.reach_lent() and app.reach_client.commands(pty_a) == [])
-    yield from go(B, until_alone=False)
-    yield from until(lambda: TOASTS)
-    check("a tab whose session is lent this computer stays beside B", sorted(shown(win)) == [A, B], shown(win))
-    check("...and says so", TOASTS == ["“Session A” stays open: it has access to this computer"], TOASTS)
-    yield from go(A)
-    app.reach_client.set_session(pty_a, A, exec_=False)
     TOASTS.clear()
     yield from go(B)
-    check("no longer lent, it goes", shown(win) == [B] and TOASTS == [] and runs(pty_a), shown(win))
+    check("a tab whose session is lent this computer goes too",
+          shown(win) == [B] and TOASTS == [] and runs(pty_a), (shown(win), TOASTS))
+    check("...and the session keeps it", app.reach_client.lent() == {pty_a: "exec"}, app.reach_client.lent())
+    app.reach_client.set_session(pty_a, A, exec_=False)
     apilink.current().call({"t": "debug.local", "local": True})
     app._service_link.local = True
 

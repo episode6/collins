@@ -14,10 +14,12 @@ A window on a real service, with a session of a stand-in `claude`:
   this device; unticked `exec: false`, and what was running here ends;
 - **the log**: a command the service opens is a row, `running` and then its
   exit status;
-- **nothing outlives the person's tick** (client-reach spec D3): a tab that
-  detaches or closes takes its grant with it, one opened on a running session
-  starts with none, and after a reconnect the box is unticked and the service
-  is told so;
+- **what is lent outlives the tab** (client-reach spec D29) and nothing else:
+  a session whose tab detached keeps its grant and its running command, its
+  sidebar row says so with a mark and offers *Stop Client Access*, and its next
+  tab finds the box ticked; a tab that closes takes the grant with it, and
+  after a reconnect no box is ticked, no row marked and the service is told so
+  (D3), for a session with a tab and for one without;
 - **a tick on the new-chat screen** is the session's that Send starts, before
   its first prompt is typed, and goes with a lost connection;
 - **another client's offer** shows as "Served by" with its name;
@@ -139,7 +141,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from collins import apilink, i18n, reachchip, reachclient, reachstatus, trust  # noqa: E402
 from collins.api import protocol  # noqa: E402
@@ -157,6 +159,7 @@ service = e2e_service.start_service(stubs=STUBS)
 app = App()
 
 OTHER_DEVICE = "the-laptop"
+STOP = "Stop Client Access"
 _naps = iter(range(1, 1000))
 offers: list[dict] = []  # every `reach.offer` this window sent, in order
 
@@ -248,6 +251,44 @@ def lent(pty: int) -> bool:
     return app.reach_client.state(pty)["exec"]
 
 
+def mark_of(win, sid: str):
+    """The client access mark on *sid*'s sidebar row."""
+    return win.sidebar._rows[sid]._lent_mark
+
+
+def marked(win, sid: str) -> bool:
+    """Whether *sid* has a row, which a new session gets a moment later, and
+    the row its mark."""
+    return sid in win.sidebar._rows and mark_of(win, sid).get_visible()
+
+
+def row_menu(win, sid: str) -> dict[str, tuple]:
+    """What a right-click on *sid*'s row offers: label -> (action, target)."""
+    caught = []
+    win.sidebar._popup_menu = lambda menu, *_a: caught.append(menu)
+    try:
+        win.sidebar.show_row_menu(win.sidebar._rows[sid], 0, 0)
+    finally:
+        del win.sidebar._popup_menu
+    found = {}
+
+    def walk(menu) -> None:
+        for i in range(menu.get_n_items()):
+            for link in (Gio.MENU_LINK_SECTION, Gio.MENU_LINK_SUBMENU):
+                if (inner := menu.get_item_link(i, link)) is not None:
+                    walk(inner)
+            words = [menu.get_item_attribute_value(i, name) for name in ("label", "action", "target")]
+            if words[0] is not None and words[1] is not None:
+                found[words[0].unpack()] = (words[1].unpack(), words[2])
+
+    walk(caught[0])
+    return found
+
+
+def tray_lines() -> list[str]:
+    return [entry.label for entry in app.tray_view().menu if "access" in entry.label]
+
+
 def started(win):
     """A session in the tab in front, at its box and with its id. What the
     window showed is put away, as a switch does."""
@@ -263,6 +304,126 @@ def opened(win, sid: str, pty: int):
     win.open_session(win.store.get_session(sid))
     yield from wait(lambda: win._page_for(sid) is not None and win._page_for(sid).get_child().pty_id == pty)
     return win._page_for(sid).get_child()
+
+
+def put_away(win):
+    """Archived or trashed, a session is lent something for as long as a row or
+    a tab still shows it (D33)."""
+    device = app._service_link.device
+    commands = app.reach_client
+
+    def lending(tab):
+        tick(tab._reach_chip, True)
+        yield from wait(lambda: event_says(tab._reach_chip, True, device))
+        yield from wait(lambda: marked(win, tab.session_id))
+        return tab.session_id, tab.pty_id
+
+    tab = yield from started(win)
+    sid, pty = yield from lending(tab)
+    asleep = nap()
+    e2e_service.core_call("debug_reach_open_exec", pty, asleep)
+    yield from wait(lambda: running(asleep))
+    other = yield from started(win)
+    yield from wait(lambda: tabs_of(win) == [other])
+    check("a session with no tab is lent, a command running", lent(pty) and running(asleep) and marked(win, sid))
+    win.archive_session(sid)
+    yield from wait(lambda: commands.lent() == {})
+    check("archived, it is lent nothing", commands.lent() == {}, commands.lent())
+    check("…with no row for it", sid not in win.store.row_ids())
+    yield from wait(lambda: last_offer(pty).get("exec") is False)
+    check("…the service told", last_offer(pty).get("exec") is False, last_offer(pty))
+    ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
+    check("…its command ended", ended)
+    yield from wait(lambda: tray_lines() == [])
+    check("…and the status icon's line gone", tray_lines() == [], tray_lines())
+    check("…the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
+    win._undo_archive_now()
+    yield from wait(lambda: sid in win.sidebar._rows)
+    yield 500
+    check("Undo brings its row back, and not the access", sid in win.sidebar._rows and not marked(win, sid))
+    check("…nor any record of it", commands.lent() == {} and STOP not in row_menu(win, sid), commands.lent())
+
+    # The archive shown: its row says it, until the archive is hidden again.
+    tab = yield from opened(win, sid, pty)
+    yield from lending(tab)
+    other = yield from started(win)
+    yield from wait(lambda: tabs_of(win) == [other])
+    win.store.set_show_archived(True)
+    win.archive_session(sid)
+    yield from wait(lambda: win.store.state.is_archived(sid) and win.store.row_out_of_sight(sid))
+    yield 500
+    check("archived with the archive shown, it keeps the access", lent(pty), commands.lent())
+    check("…its row the mark and the way to stop it", marked(win, sid) and STOP in row_menu(win, sid))
+    win.store.set_show_archived(False)
+    yield from wait(lambda: commands.lent() == {})
+    check("the archive hidden again takes it back", commands.lent() == {}, commands.lent())
+    win.store.set_archived(sid, False)
+    yield from wait(lambda: sid in win.sidebar._rows)
+
+    # A project archived under an open tab.
+    tab = yield from opened(win, sid, pty)
+    yield from lending(tab)
+    win.activate_action("win.archive-project", GLib.Variant("s", "alpha"))
+    yield from wait(lambda: sid not in win.store.row_ids())
+    yield 500
+    check("its project archived under its tab, the box stays ticked", lent(pty) and tab._reach_chip._box.get_active())
+    win.detach_page(page_of(win, tab))
+    yield from wait(lambda: commands.lent() == {})
+    check("…until the tab goes", commands.lent() == {} and tab not in tabs_of(win), commands.lent())
+    check("…with the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
+    win.store.set_project_archived("alpha", False)
+    yield from wait(lambda: sid in win.sidebar._rows)
+
+    # Leave Running, the archive's own detach.
+    tab = yield from opened(win, sid, pty)
+    yield from lending(tab)
+    win.state.set_setting("archive_running_session", "detach")
+    win.archive_session(sid)
+    yield from wait(lambda: commands.lent() == {})
+    check("archived and left running, it is lent nothing", commands.lent() == {}, commands.lent())
+    running_on = pty in win.store.agent_ptys() and tab not in tabs_of(win)
+    check("…its tab gone and the session running", running_on, win.store.agent_ptys())
+    win.state.set_setting("archive_running_session", "ask")
+    win.store.set_archived(sid, False)
+    yield from wait(lambda: sid in win.sidebar._rows)
+
+    # Its transcript gone. (Deleted: a trash would go to the user's own.)
+    tab = yield from opened(win, sid, pty)
+    yield from lending(tab)
+    other = yield from started(win)
+    yield from wait(lambda: tabs_of(win) == [other])
+    check("lent again, with no tab", lent(pty) and marked(win, sid))
+    win.activate_action("win.delete-session", GLib.Variant("s", sid))
+    yield from wait(lambda: win.get_visible_dialog() is not None)
+    dialog = win.get_visible_dialog()
+    dialog.emit("response", "confirm")
+    dialog.force_close()
+    yield from wait(lambda: commands.lent() == {})
+    check("its transcript gone, it is lent nothing", commands.lent() == {}, commands.lent())
+    check("…with the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
+
+    # Gone by another client's hand: asked on the link, so that nothing of this
+    # window's own delete runs, and it hears only that the session was removed.
+    def deleted_elsewhere(sid: str) -> None:
+        app._service_link.call({"t": "store.delete", "session": sid})
+
+    win.tab_view.set_selected_page(page_of(win, other))
+    sid, pty = yield from lending(other)
+    shown = yield from started(win)
+    yield from wait(lambda: tabs_of(win) == [shown])
+    check("another is lent, with no tab", lent(pty) and marked(win, sid))
+    deleted_elsewhere(sid)
+    yield from wait(lambda: commands.lent() == {})
+    check("deleted by another client, it is lent nothing", commands.lent() == {}, commands.lent())
+    sid, pty = yield from lending(shown)
+    deleted_elsewhere(sid)
+    yield from wait(lambda: sid not in win.store.row_ids())
+    yield 500
+    check("deleted so under its tab, the box stays ticked", lent(pty) and shown._reach_chip._box.get_active())
+    win.detach_page(page_of(win, shown))
+    yield from wait(lambda: commands.lent() == {})
+    check("…until the tab goes", commands.lent() == {} and shown not in tabs_of(win), commands.lent())
+    check("…with the session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
 
 
 def restarted(win, tab, stubs: dict):
@@ -373,32 +534,55 @@ def steps():
     check("another client's offer is said, by its name", f"Served by {OTHER_DEVICE}" in said(chip), said(chip))
     check("…and ticks nothing here", not chip._box.get_active() and not lent(pty) and not chip._label.get_visible())
     theirs.request({"t": "detach", "pty": pty})
+    yield 1000
+    check("…still, with its tab gone", f"Served by {OTHER_DEVICE}" in said(chip), said(chip))
+    other.send_event({"t": "reach.offer", "pty": pty, "net": False, "routes": [], "exec": False})
     yield from wait(lambda: not chip._note.get_visible())
-    check("…until it is gone", not chip._note.get_visible(), said(chip))
+    check("…until it is taken back", not chip._note.get_visible(), said(chip))
 
-    # -- a tab that goes takes its grant with it --------------------------------------------
+    # -- what is lent outlives the tab ------------------------------------------------------
     chip.popdown()
+    sid = tab.session_id
+    check("a session lent nothing has no mark on its row", not marked(win, sid))
+    check("…nor a word in its menu", STOP not in row_menu(win, sid), row_menu(win, sid))
+    check("…nor in the status icon's", tray_lines() == [], tray_lines())
     tick(chip, True)
     yield from wait(lambda: event_says(chip, True, device))
     asleep = nap()
     e2e_service.core_call("debug_reach_open_exec", pty, asleep)
     yield from wait(lambda: running(asleep))
     check("a command is running for a tab about to detach", running(asleep) and lent(pty))
-    sid = tab.session_id
+    sent = len(offers)
     win.detach_page(page_of(win, tab))
     yield from wait(lambda: tab not in tabs_of(win))
     check("the tab detached, its session running on", pty in win.store.agent_ptys(), win.store.agent_ptys())
-    check("what it was lent went with it", not lent(pty) and app.reach_client.commands(pty) == [])
-    check("…its record too", pty not in app.reach_client._records, app.reach_client._records)
-    ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
-    check("…and its command ended", ended)
+    yield int(reachclient.REACH_KILL_S * 1000) + 500
+    check("what it was lent stands", lent(pty) and offers[sent:] == [], offers[sent:])
+    check("…and its command runs on", running(asleep))
+    mark = mark_of(win, sid)
+    check("its row has the mark", mark.get_visible() and mark.get_icon_name() == reachchip.ICON)
+    check("…in the chip's colour", mark.has_css_class("warning") and not mark.has_css_class("accent"))
+    tip = win.sidebar.lent_tooltip(sid)
+    check("…saying what the chip says", tip == "This session can run commands on this device", tip)
+    check("…and the status icon's menu counts it", tray_lines() == ["Client access: 1 session"], tray_lines())
 
     tab = yield from opened(win, sid, pty)
     chip = tab._reach_chip
     check("opened again, it is the same pty", tab.pty_id == pty, (tab.pty_id, pty))
+    check("…its box ticked still", chip.get_visible() and chip._box.get_active() and lent(pty))
+    check("…with nothing said to the service", offers[sent:] == [], offers[sent:])
+    action, target = row_menu(win, sid).get(STOP, ("", None))
+    check("its row's menu offers to stop it", action == "win.stop-client-access", row_menu(win, sid))
+    win.activate_action(action, target)
+    check("which takes it all back at once", not lent(pty))
     yield from wait(lambda: last_offer(pty) == off)
-    check("…lent nothing", chip.get_visible() and not chip._box.get_active() and not lent(pty))
-    check("…and the service told so", last_offer(pty) == off, last_offer(pty))
+    check("…tells the service", last_offer(pty) == off, last_offer(pty))
+    ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
+    check("…ends the command", ended)
+    yield from wait(lambda: not chip._box.get_active() and not marked(win, sid))
+    check("…unticks the open tab's box", not chip._box.get_active() and not chip._label.get_visible())
+    check("…and clears the row", not marked(win, sid) and STOP not in row_menu(win, sid))
+    check("…and the status icon's menu", tray_lines() == [], tray_lines())
 
     closing = yield from started(win)
     check("the first session was put away for it", tabs_of(win) == [closing], tabs_of(win))
@@ -420,6 +604,9 @@ def steps():
     check("a closed tab leaves nothing lent", not lent(doomed) and doomed not in app.reach_client._records)
     ended = yield from wait(lambda: not running(asleep), reachclient.REACH_KILL_S + 2)
     check("…and its command ended", ended)
+
+    # -- a session put away ----------------------------------------------------------------
+    yield from put_away(win)
 
     # -- a session that ends in its tab -----------------------------------------------------
     ending = yield from started(win)
@@ -502,6 +689,15 @@ def steps():
     tick(chip, True)
     yield from wait(lambda: event_says(chip, True, device))
     check("ticked before the service goes", lent(pty) and event_says(chip, True, device), chip._event)
+    away = yield from started(win)
+    away_sid, away_pty = away.session_id, away.pty_id
+    tick(away._reach_chip, True)
+    tab = yield from opened(win, sid, pty)
+    chip = tab._reach_chip
+    yield from wait(lambda: marked(win, away_sid) and away not in tabs_of(win))
+    both = app.reach_client.lent() == {pty: "exec", away_pty: "exec"} and tabs_of(win) == [tab]
+    check("…and so is a session with no tab", both and chip._box.get_active(), app.reach_client.lent())
+    check("…both counted", tray_lines() == ["Client access: 2 sessions"], tray_lines())
     sent = len(offers)
     yield from restarted(win, tab, STUBS)
     check("still a window over ssh", not apilink.is_local() and chip.get_visible())
@@ -509,6 +705,11 @@ def steps():
     check("after the reconnect the box is unticked", not chip._box.get_active() and not lent(pty))
     check("…and can be ticked", chip._box.get_sensitive())
     check("…the one offer sent saying no exec", offers[sent:] == [off], offers[sent:])
+    check("the one with no tab is lent nothing either", app.reach_client.lent() == {}, app.reach_client.lent())
+    yield from wait(lambda: not marked(win, away_sid))
+    rows = [marked(win, one) for one in (sid, away_sid)]
+    check("…with no row marked and no word on the status icon", rows == [False, False] and tray_lines() == [], rows)
+    check("…running on all the same", away_pty in win.store.agent_ptys(), win.store.agent_ptys())
     check("…and the service serving nobody", event_says(chip, False, ""), chip._event)
 
     # -- ticked again, over a reach channel that is slow to open and does not ------------------------

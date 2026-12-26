@@ -244,6 +244,84 @@ def test_archiving_puts_the_row_away(world):
     assert remote.get_item(ids["alpha2"]) is not None
 
 
+def test_what_is_put_away_is_read_off_the_mirror_alone(world):
+    """An archive of its own, known or not, and its project's for a session
+    the mirror holds; the service is never asked."""
+    _store, remote, state, ids, link = world
+    asked = []
+    real, link.call = link.call, lambda message: asked.append(message["t"])
+    here = remote.known_sessions[ids["alpha1"]].project_name
+    assert not remote.is_put_away(ids["alpha1"]) and not remote.is_put_away("not-known")
+    assert ids["beta1"] not in remote.known_sessions and remote.is_put_away(ids["beta1"])
+    state.archived_projects.add(here)
+    assert remote.is_put_away(ids["alpha1"]) and remote.is_put_away(ids["alpha2"])
+    assert not remote.is_put_away("not-known")
+    link.call = real
+    assert asked == []
+
+
+def _pty(link, pty, session, cwd):
+    event = {"t": "pty", "pty": pty, "kind": "agent", "table": True, "session": session, "cwd": cwd}
+    link.dispatch(event)
+
+
+def test_an_unknown_session_is_put_away_with_its_ptys_project(world):
+    """The service names no session of an archived project while the archive is
+    hidden: the pty table's cwd says which project one is of."""
+    _store, remote, state, ids, link = world
+    alpha = remote.known_sessions[ids["alpha1"]]
+    state.archived_projects.add(alpha.project_name)
+    _pty(link, 1, "in-it", alpha.cwd)
+    _pty(link, 2, "in-a-worktree", f"{alpha.cwd}/.claude/worktrees/warm-fox")
+    _pty(link, 3, "elsewhere", "/work/visible")
+    assert remote.is_put_away("in-it") and remote.is_put_away("in-a-worktree")
+    assert not remote.is_put_away("elsewhere") and not remote.is_put_away("with-no-pty")
+    remote.show_archived = True  # it is only late now
+    assert not remote.is_put_away("in-it") and not remote.is_put_away("in-a-worktree")
+    # A session the mirror knows is of its own project, wherever its pty is.
+    remote.show_archived = False
+    state.archived_projects.clear()
+    state.archived_projects.add("visible")
+    _pty(link, 4, ids["alpha1"], "/work/visible")
+    assert not remote.is_put_away(ids["alpha1"]) and remote.is_put_away("elsewhere")
+
+
+def test_a_removed_session_is_put_away_until_it_is_named_again(world):
+    """Whoever trashed it: another client's trash says only this."""
+    _store, remote, state, ids, link = world
+    gone = ids["alpha1"]
+    state.session_forwards[gone] = "went-on"
+    link.dispatch({"t": "item", "session": gone, "removed": True})
+    assert remote.is_put_away(gone)
+    assert not remote.is_put_away("went-on")  # its row may only be late
+    link.dispatch({"t": "item", "session": gone, "display_name": "Back"})
+    assert not remote.is_put_away(gone)
+    link.dispatch({"t": "item", "session": gone, "removed": True})
+    remote.reset()
+    assert not remote.is_put_away(gone)
+
+
+def test_an_archive_puts_away_the_ids_its_conversation_went_on_under(world):
+    _store, remote, state, ids, _link = world
+    state.session_forwards.update({"first": ids["beta1"], ids["beta1"]: "later", "later": "latest"})
+    assert remote.is_put_away("later") and remote.is_put_away("latest")
+    assert not remote.is_put_away("first")  # it came before the archived one
+    state.session_forwards[ids["alpha1"]] = "of-alpha"
+    assert not remote.is_put_away("of-alpha")
+    state.archived_projects.add(remote.known_sessions[ids["alpha1"]].project_name)
+    assert remote.is_put_away("of-alpha")
+
+
+def test_what_is_lent_is_counted_by_conversation(world):
+    _store, remote, state, _ids, link = world
+    assert remote.lent_sessions() == 0
+    state.session_forwards["one"] = "one-later"
+    for pty, session in ((1, "one"), (2, "one-later"), (3, "two"), (4, None), (5, None)):
+        _pty(link, pty, session, "/work/alpha")
+    remote.set_lent({1: "exec", 2: "exec", 3: "net", 4: "exec", 5: "exec", 6: "exec"})
+    assert remote.lent_sessions() == 5  # `one` once, and 6, which left the table
+
+
 def test_a_favorite_moves_the_row(world):
     store, remote, _state, ids, _link = world
     remote.toggle_favorite(ids["alpha2"])
@@ -462,6 +540,43 @@ def test_a_fresh_spawn_is_an_unresolved_running_pty(world, tmp_path, monkeypatch
     assert remote.unresolved_ptys() == {pty: str(tmp_path)}
     link.call({"t": "close", "pty": pty, "mode": "kill"})
     assert _pump(8, lambda: remote.unresolved_ptys() == {})
+
+
+def test_what_is_lent_follows_the_pty_table_to_its_row(world):
+    """`set_lent` speaks of ptys and a row of sessions: the mark comes when
+    the pty is known to be the session's, whichever is told first, and goes
+    with either."""
+    _store, remote, state, ids, link = world
+    item, other = remote.get_item(ids["alpha1"]), remote.get_item(ids["alpha2"])
+    table = {"t": "pty", "pty": 41, "kind": "agent", "cwd": "/w", "table": True}
+    remote.set_lent({41: "exec", 42: "net"})
+    assert item.lent == other.lent == ""
+    link.dispatch(table)  # a session with no id yet: its running row is `pty:41`
+    assert remote.lent_word("pty:41") == "exec" and remote.lent_ptys("pty:41") == [41]
+    assert remote.lent_word("pty:43") == "" and item.lent == ""
+    link.dispatch({**table, "session": ids["alpha1"]})
+    assert (item.lent, other.lent) == ("exec", "")
+    assert remote.lent_ptys(ids["alpha1"]) == [41]
+    link.dispatch({**table, "pty": 42, "session": ids["alpha2"]})
+    assert other.lent == "net"
+    remote.set_lent({41: "net"})
+    assert (item.lent, other.lent) == ("net", "")
+    remote.set_lent({41: "exec"})
+    link.dispatch({"t": "pty-exited", "pty": 41, "status": 0, "table": True})
+    assert item.lent == "" and remote.lent_ptys(ids["alpha1"]) == []
+    link.dispatch({**table, "session": ids["alpha1"]})
+    assert item.lent == "exec"
+    remote.reset()  # the link went, and the table with it
+    assert item.lent == ""
+
+
+def test_what_a_continued_session_is_lent_shows_on_the_row_that_stands_for_it(world):
+    _store, remote, state, ids, link = world
+    new = ids["alpha2"]
+    state.forward_chain = lambda sid: [sid, new] if sid == ids["alpha1"] else [sid]
+    link.dispatch({"t": "pty", "pty": 41, "kind": "agent", "cwd": "/w", "table": True, "session": new})
+    remote.set_lent({41: "exec"})
+    assert remote.lent_ptys(ids["alpha1"]) == [41] and remote.get_item(ids["alpha1"]).lent == "exec"
 
 
 def test_the_running_field_alone_marks_the_row(world):

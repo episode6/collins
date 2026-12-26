@@ -211,6 +211,22 @@ def test_view_menu_carries_the_hidden_first_row():
     assert tray_view([session("a")]).menu[0].label == "Show Collins"
 
 
+def test_the_menu_says_how_many_sessions_have_access_and_does_nothing_for_it():
+    assert not any("access" in label for label in labels(tray_view([session("a")]).menu))
+    view = tray_view([session("a")], lent=2, hidden_windows=True)
+    assert labels(view.menu)[:3] == ["Show Collins (Hidden)", "Client access: 2 sessions", "----"]
+    line = view.menu[1]
+    assert (line.enabled, line.action, line.target, line.id) == (False, "", "", 2)
+    assert all(entry.enabled for entry in view.menu if entry is not line)
+    assert labels(tray_view([], lent=1).menu)[1] == "Client access: 1 session"
+
+
+def test_access_keeps_the_item_on_show_with_no_session_in_the_list():
+    # An archived session that still runs is in no list, and can be lent to.
+    assert tray_view([], lent=1).status == STATUS_ACTIVE
+    assert tray_view([]).status == STATUS_PASSIVE
+
+
 # -- the tooltip --------------------------------------------------------------
 
 

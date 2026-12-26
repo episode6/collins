@@ -76,6 +76,9 @@ class LaunchCore:
         )
         return {"ok": True, "pty": pty}
 
+    def reach_child(self, *_args):
+        pass
+
     def show_pty(self, *_args):
         raise AssertionError("no session asked for this one")
 
@@ -357,7 +360,7 @@ def test_one_queue_with_the_sessions_agents_start(rig):
     parent = SimpleNamespace(
         provider=ClaudeProvider(), sandboxed=False,
         current_agent_cwd=lambda: str(rig.work), current_permission_mode=lambda: None,
-        current_model=lambda: "", current_effort=lambda: "",
+        current_model=lambda: "", current_effort=lambda: "", reach_asked=False,
     )  # fmt: skip
     rig.core.show_pty = lambda *_args: None
     answer = rig.core.starter.start(parent, {"prompt": "an agent's"})
@@ -542,7 +545,7 @@ def test_an_agents_start_without_its_box_goes_on(rig):
     parent = SimpleNamespace(
         provider=ClaudeProvider(), sandboxed=False,
         current_agent_cwd=lambda: str(rig.work), current_permission_mode=lambda: None,
-        current_model=lambda: "", current_effort=lambda: "",
+        current_model=lambda: "", current_effort=lambda: "", reach_asked=False,
     )  # fmt: skip
     rig.core.show_pty = lambda *_args: None
     rig.core.starter.start(parent, {"prompt": "an agent's"})

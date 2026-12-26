@@ -157,9 +157,107 @@ def test_only_the_boxs_own_handler_turns_commands_on() -> None:
     for path in sorted(Path(reachstatus.__file__).parent.rglob("*.py")):
         calls += _set_session_calls(ast.parse(path.read_text(encoding="utf-8")), path.stem)
     assert sorted(calls) == [
+        ("app", "take_back_access", "False"),
         ("reachchip", "_on_toggled", "box.get_active()"),
         ("terminal", "_reach_start", "exec_"),
     ]
+
+
+def test_what_a_rows_mark_says() -> None:
+    off = {"net": False, "exec": False, "routes": []}
+    assert reachstatus.lent_sentences(off) == ""
+    assert reachstatus.lent_sentences({**off, "exec": True}) == "This session can run commands on this device"
+    net = {**off, "net": True, "routes": ["192.168.1.0/24", "10.0.0.0/8"]}
+    reach = "This session can reach 192.168.1.0/24, 10.0.0.0/8 through this device"
+    assert reachstatus.lent_sentences(net) == reach
+    both = reachstatus.lent_sentences({**net, "exec": True})
+    assert both.split("\n") == [reach, "This session can run commands on this device"]
+
+
+@pytest.mark.parametrize(
+    "archived, projects, rows, tabs, taken",
+    [
+        ({"a"}, (), (), (), [1]),  # no row and no tab
+        ({"a"}, (), {"a"}, (), []),  # the archive is shown
+        ({"a"}, (), (), {1}, []),  # a tab shows it
+        ((), (), (), (), []),  # not archived: a row still to arrive
+        ((), {"alpha"}, {"b"}, (), [1]),  # its project was; b's row is listed
+        ((), {"alpha"}, (), (), [1, 2]),
+        ({"a", "b", "new"}, {"alpha"}, (), (), [1, 2]),  # never a pty with no id
+    ],
+)
+def test_what_is_put_away_with_no_place_left_is_taken_back(archived, projects, rows, tabs, taken) -> None:
+    lent = {1: "a", 2: "b", 3: "unknown", 4: None}
+    project = {"a": "alpha", "b": "alpha"}  # what the mirror knows
+    assert taken == reachstatus.put_away_ptys(
+        lent,
+        put_away=lambda session: session in archived or project.get(session) in projects,
+        listed=lambda session: session in rows,
+        shown=lambda pty: pty in tabs,
+    )
+
+
+@pytest.mark.parametrize(
+    "left, tabs, taken",
+    [
+        ({1: 71.0}, (), []),  # out of the table for 29 s
+        ({1: 70.0}, (), [1]),
+        ({1: 70.0, 2: 10.0}, {1}, [2]),  # a tab shows the first
+        ({}, (), []),  # back in the table
+        ({3: 0.0}, (), []),  # lent nothing
+    ],
+)
+def test_a_pty_out_of_the_table_that_nothing_shows_is_taken_back(left, tabs, taken) -> None:
+    assert reachstatus.REACH_LEFT_S == 30.0
+    assert taken == reachstatus.left_ptys([1, 2], left, now=100.0, shown=lambda pty: pty in tabs)
+
+
+def test_what_is_lent_is_looked_at_wherever_its_last_place_can_go() -> None:
+    """An archive, a refresh of the list, a tab that detaches, a change of what
+    is lent, a pty's row in the table moving, and one out of it for too long;
+    a transcript that went takes it back outright (D33)."""
+    package = Path(reachstatus.__file__).parent
+    callers = {"withdraw_put_away": [], "withdraw_forgotten": []}
+    for module in ("app", "window"):
+        for function in ast.walk(ast.parse((package / f"{module}.py").read_text(encoding="utf-8"))):
+            if isinstance(function, ast.FunctionDef):
+                for call in ast.walk(function):
+                    if isinstance(call, ast.Call) and getattr(call.func, "attr", "") in callers:
+                        callers[call.func.attr].append((module, function.name))
+    assert callers == {
+        "withdraw_put_away": [
+            ("app", "_on_running_changed"),
+            ("app", "_on_store_refreshed"),
+            ("app", "_on_session_archived"),
+            ("app", "_sync_lent"),
+            ("app", "_on_left_due"),
+            ("window", "_on_close_page"),
+        ],
+        "withdraw_forgotten": [("window", "_forget_on_device")],
+    }
+
+
+def test_only_the_end_of_a_pty_ends_what_it_is_lent() -> None:
+    """A tab forgets what it lent at its pty's exit and at the close that ends
+    it, never at a detach (D29); and a child's inheritance, the one record
+    nobody ticked, is asked for by the app's `reach` listener alone."""
+    package = Path(reachstatus.__file__).parent
+    terminal = ast.parse((package / "terminal.py").read_text(encoding="utf-8"))
+    forgets = [
+        function.name
+        for function in ast.walk(terminal)
+        if isinstance(function, ast.FunctionDef)
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == "self._reach_forget"
+    ]
+    assert sorted(forgets) == ["_on_pty_exited", "release_pty"]
+    named = {
+        path.stem: count
+        for path in sorted(package.rglob("*.py"))
+        if (count := path.read_text(encoding="utf-8").count(".child_started"))
+    }
+    assert named == {"app": 1}
+    assert 'link.on("reach", self.reach_client.child_started)' in (package / "app.py").read_text("utf-8")
 
 
 def test_a_tick_ahead_is_the_persons_and_only_a_spawn_spends_it() -> None:
