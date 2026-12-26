@@ -1392,6 +1392,16 @@ def test_a_fork_that_wears_its_origins_id_reaches_its_own_shells_alone(life):
     assert tool_shells(life, fork) == [own] and tool_shells(life, origin) == [kept]
 
 
+def test_no_shell_is_opened_for_a_session_that_has_ended(life):
+    """A call on its way to a tab that closed, and the session stopped with it."""
+    agent = life.run(life.ids["alpha1"])
+    session = life.core.sessions[agent].session
+    life.client.request({"t": "close", "pty": agent, "mode": "kill"})
+    assert life.gone(agent)
+    assert life.core._spawn_tool_shell(session, sandboxed=False) is None
+    assert life.core.ptys.ptys == {}
+
+
 # -- which shell a returning client brings forward ----------------------------------------------
 
 

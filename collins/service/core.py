@@ -4717,6 +4717,8 @@ class ServiceCore:
                 return None
             argv = providers.sandboxed_shell_argv(plan, shell)
         owner = self._pty_of_session(session)
+        if owner is None:
+            return None  # it ended while its call was on the way: a shell of nobody's
         key = self.shells.key_for(owner)
         try:
             pty_id = self._spawn_pty(
