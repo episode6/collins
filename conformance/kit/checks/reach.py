@@ -30,8 +30,9 @@ reason.
 
 Not checked, there being nothing to see from here: the `parent` of a session
 that another one started (rule 10: the page leaves open how a program starts
-one), what a program sees of a connection that was refused or cut (the page
-does not say), and the client's duty (rule 12), which is the kit's own here.
+one), how soon an offer is in force (the page gives no bound: the kit says how
+often it tried again), and the client's duty (rule 12), which is the kit's own
+here.
 """
 
 from __future__ import annotations
@@ -290,6 +291,15 @@ class Reach:
         for end, count in before.items():
             if len(end.streams) != count:
                 raise CheckFailed(f"{what}: asked of {end.client.device}: {end.streams[count].opened.fields}")
+
+    def is_reset(self, connection: Connection, what: str) -> None:
+        """Rule 8: a connection whose stream was refused, or closed with any
+        reason but `eof`, is reset for a program that has not ended its own
+        direction."""
+        self.until(lambda: not connection.running(), EVENT_S)
+        if not connection.broken():
+            how = "an end of stream" if connection.eof else connection.ended()
+            raise CheckFailed(f"{what}: the program's connection saw {how}, expected a reset")
 
     def ends_with(self, stream: Stream, client: apiclient.Client, reason: str, what: str) -> None:
         if not self.until(lambda: stream.closed is not None, EVENT_S):
@@ -761,8 +771,9 @@ def _connects(r: Reach, routed: bool) -> None:
         end.offer(r.pty, net=True, routes=NET_A)
         r.expect("a network offered", net=True, routes=NET_A)
         if routed:
-            _connection, stream = r.connect(HOST_A)
+            connection, stream = r.connect(HOST_A)
             end.answer(stream, ok=False, reason="refused")
+            r.is_reset(connection, "a connection the client refused")
             r.expect("a refused connection is no stream", streams=0)
         else:
             # (Not at once: where it does route, an offer is in force a moment
@@ -1493,6 +1504,7 @@ def check_connection(r: Reach, notes: list[str]) -> None:
         )
     r.goes_unasked("203.0.113.10", "an address in the other client's networks and not the serving one's")
     end.close(stream, reason="reset")
+    r.is_reset(connection, "the client closed the stream `reset`")
     r.expect("the client closed it", streams=0)
     if other.streams:
         raise CheckFailed("the other client was sent a `reach.open` (rule 3)")
@@ -1545,6 +1557,40 @@ def check_half_closes(r: Reach, notes: list[str]) -> None:
         r.expect("once it is over", streams=0)
 
 
+def check_cut_while_reading(r: Reach, notes: list[str]) -> None:
+    """Rule 8, of a program that has ended its own direction and is only
+    reading: cut, it sees a reset (SHOULD) or an end (MAY), and is not left
+    waiting."""
+    r.reset()
+    end = r.ends[r.a]
+    seen = []
+    for cut in ("reset", "offer"):
+        end.offer(r.pty, net=True, routes=NET_A)
+        r.expect("a network offered", net=True)
+        connection, stream = r.connect(HOST_A)
+        end.answer(stream)
+        connection.end_input()
+        if not r.until(lambda stream=stream: stream.eof, EVENT_S):
+            raise CheckFailed("no frame with flag 0x02 after the program ended its direction")
+        end.write(stream, b"part of an answer")
+        if not connection.wait_stdout(b"part of an answer"):
+            raise CheckFailed(f"the program read {bytes(connection.stdout)!r}, sent was `part of an answer`")
+        if cut == "reset":
+            end.close(stream, reason="reset")
+        else:
+            end.offer(r.pty)
+            r.ends_with(stream, r.a, "offer", "the network taken back")
+        r.until(lambda connection=connection: not connection.running() or connection.eof, EVENT_S)
+        if not connection.broken() and not connection.eof:
+            raise CheckFailed(
+                f"cut (`{cut}`), a program that was only reading saw neither a reset nor an end within "
+                f"{EVENT_S:.0f} s: {connection.ended()}"
+            )
+        seen.append(f"`{cut}`: {'a reset' if connection.broken() else 'an end'}")
+    r.expect("both are over", streams=0)
+    notes.append("a program that was only reading saw, of a cut by " + ", by ".join(seen))
+
+
 def check_routes_narrowed(r: Reach, notes: list[str]) -> None:
     """Rule 9: a new offer ends the connections its networks leave out,
     `offer`, and no other."""
@@ -1556,7 +1602,6 @@ def check_routes_narrowed(r: Reach, notes: list[str]) -> None:
     for _connection, stream in opened.values():
         end.answer(stream)
     r.expect("three connections", streams=3)
-    cut = []
     steps = (
         ("the same networks and one more", [*NET_A, *NET_B, "203.0.113.0/24"], None),
         ("half of the first network", ["192.0.2.0/25", *NET_B], "192.0.2.200"),
@@ -1568,8 +1613,7 @@ def check_routes_narrowed(r: Reach, notes: list[str]) -> None:
         if leaves is not None:
             connection, stream = opened.pop(leaves)
             r.ends_with(stream, r.a, "offer", f"{what}: the connection to {leaves}")
-            r.until(lambda connection=connection: not connection.running(), EVENT_S)
-            cut.append(connection.ended())
+            r.is_reset(connection, f"{what}: the connection to {leaves}")
         r.expect(what, net=routes is not None, routes=routes or [], streams=len(opened))
         r.pump(STILL_S)
         for host, (connection, stream) in opened.items():
@@ -1586,7 +1630,6 @@ def check_routes_narrowed(r: Reach, notes: list[str]) -> None:
                 )
         if leaves == HOST_A:
             r.goes_unasked(HOST_A, "a connection into the network taken back")
-    notes.append("a program whose network was taken back saw: " + ", ".join(cut))
 
 
 def check_all_streams(r: Reach, notes: list[str]) -> None:
@@ -1668,6 +1711,7 @@ COMMAND_CHECKS = (
 CONNECTION_CHECKS = (
     ("a connection: whom it is asked of, and the bytes each way", check_connection),
     ("either side ends its own direction of a connection", check_half_closes),
+    ("a cut under a program that is only reading", check_cut_while_reading),
     ("the networks narrowed under open connections", check_routes_narrowed),
     ("the bound on all streams", check_all_streams),
 )

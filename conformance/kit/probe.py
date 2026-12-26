@@ -287,6 +287,11 @@ class Connection(Program):
     def wait_eof(self, timeout: float = 10.0) -> bool:
         return self.probe.client.wait_until(lambda: not self.running() or self.eof, timeout) and self.eof
 
+    def broken(self) -> bool:
+        """Whether it ended in a reset, which no program takes for the end of
+        what it was reading."""
+        return self.status in (errno.ECONNRESET, errno.EPIPE)
+
     def ended(self) -> str:
         """How it ended, for a person to read."""
         if self.running():

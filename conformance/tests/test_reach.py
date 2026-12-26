@@ -256,6 +256,7 @@ class ConnectionTests(unittest.TestCase):
         peer.shutdown(socket.SHUT_WR)
         self.until(lambda: self.connection.status is not None)
         self.assertEqual((self.connection.eof, self.connection.ended()), (True, "a clean end"))
+        self.assertFalse(self.connection.broken())
 
     def test_the_far_end_first(self):
         peer = self.accept()
@@ -273,6 +274,7 @@ class ConnectionTests(unittest.TestCase):
         peer.close()
         self.until(lambda: self.connection.status is not None)
         self.assertEqual((self.connection.eof, self.connection.ended()), (False, "ECONNRESET"))
+        self.assertTrue(self.connection.broken())
 
     def test_one_that_never_opened_says_why(self):
         port = self.listener.getsockname()[1]
@@ -280,6 +282,7 @@ class ConnectionTests(unittest.TestCase):
         self.dial(port)
         self.until(lambda: self.connection.status is not None)
         self.assertEqual((self.connection.up, self.connection.ended()), (False, "ECONNREFUSED"))
+        self.assertFalse(self.connection.broken())
 
     def test_one_given_up_ends(self):
         self.accept()
@@ -401,6 +404,54 @@ class CheckTests(unittest.TestCase):
             client.events.append(types.SimpleNamespace(type="reach", fields=fields, get=fields.get))
         with self.assertRaisesRegex(CheckFailed, "kit, pty 2: .*tired"):
             checks.check_faults(r, [])
+
+    def test_only_a_reset_is_a_cut_connection(self):
+        r = self.reach()
+        r.until = lambda condition, _timeout: condition()
+
+        def connection(status, eof=False):
+            made = probe.Connection(mock.Mock(take=lambda _prefix: []), "1")
+            made.status, made.eof = status, eof
+            return made
+
+        for status in (errno.ECONNRESET, errno.EPIPE):
+            r.is_reset(connection(status), "cut")
+        # The end of a stream whose program goes on sending is one all the same.
+        for made, saw in (
+            (connection(None, eof=True), "an end of stream"),
+            (connection(0, eof=True), "an end of stream"),
+            (connection(None), "still open"),
+            (connection(errno.ETIMEDOUT), "ETIMEDOUT"),
+        ):
+            with self.assertRaisesRegex(CheckFailed, f"refused.*{saw}.*expected a reset"):
+                r.is_reset(made, "refused")
+
+    def test_a_program_that_only_reads_may_see_an_end_or_a_reset_and_not_nothing(self):
+        def cut(*reports):
+            """The check, on a server whose program reports *reports* of each cut."""
+            r = self.reach()
+            r.a, r.s, notes = mock.Mock(), mock.Mock(pty=2), []
+            r.ends[r.a] = mock.Mock()
+            r.until = lambda condition, _timeout: condition()
+            r.reset = r.expect = r.ends_with = lambda *_args, **_fields: None
+
+            def connect(_host):
+                said = [f"p 1 {report}" for report in reports]
+                take = mock.Mock(side_effect=lambda _prefix: [said.pop(0)] if said else [])
+                connection = probe.Connection(mock.Mock(take=take), "1")
+                connection.wait_stdout = lambda _wanted: True
+                return connection, mock.Mock(eof=True)
+
+            r.connect = connect
+            checks.check_cut_while_reading(r, notes)
+            return " ".join(notes)
+
+        self.assertEqual(cut("eof", "end 0").count("an end"), 2)
+        self.assertEqual(cut(f"end {errno.ECONNRESET}").count("a reset"), 2)
+        with self.assertRaisesRegex(CheckFailed, "neither a reset nor an end.*still open"):
+            cut()
+        with self.assertRaisesRegex(CheckFailed, "neither a reset nor an end.*ETIMEDOUT"):
+            cut(f"end {errno.ETIMEDOUT}")
 
     def test_a_connection_no_program_made_fails(self):
         r = self.reach()

@@ -187,13 +187,16 @@ restart; that a connection is asked of the serving client alone, by its address
 and port and only inside that client's networks; the bytes each way, and a
 frame with flag `0x01` discarded; each side ending its own direction first; an
 offer with fewer networks ending the connections outside them and no other; the
-bound on all streams, commands among them; and that a session restarted
+bound on all streams, commands among them; that a program whose connection was
+refused or cut reads a reset, and that one which had ended its own direction is
+not left waiting (it may read an end, and a note says which); and that a session restarted
 `ready: false` asks for no connection. A server that is not `available` (its
 machine makes no network namespace, as in most containers) has these skipped,
 one by one, with the server's own reason.
 
-What it does not prove: what a program sees of a connection that was refused or
-cut, which the page leaves open; the `parent` of a session that another one
+What it does not prove: how soon an offer is in force, for which the page gives
+no bound (the kit tries again for up to 5 s and says how often it had to); the
+`parent` of a session that another one
 started, which the page gives no way to ask for; and rule 12, the client's duty,
 which binds the kit here and which no server can be tested for.
 

@@ -952,8 +952,11 @@ one went out natively, an event being no word that the forwarder has the routes
 yet. A connection no check made fails `check_faults`. A restart is two checks,
 `ready: true` (skipped likewise) and `ready: false`, each of which has a program
 connect afterwards; and CI holds that a spawn which asks for `ready: true` is
-launched plainly. Not held: what a program sees of a refused or a cut connection
-(the page leaves it open: a note), an event's `parent` (the page gives no way to ask for a
+launched plainly. A connection that is refused or cut has to read as a reset
+(`Reach.is_reset`) while the program has not ended its own direction, so a check
+that asks for one must not half-close first; of one that has, the page allows an
+end too, and `check_cut_while_reading` notes which (Collins: an end). Not held: how soon an offer is in force (a note with the
+count), an event's `parent` (the page gives no way to ask for a
 session that another one starts; `check_reach_exec.py` has it), and rule 12, which binds the client.
 
 **The data** (`conformance/data/`) and its gates: `queries.json` is the
