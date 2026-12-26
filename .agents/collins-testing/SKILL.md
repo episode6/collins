@@ -490,6 +490,16 @@ must follow the next. The `upgrade` run takes it for real: `stop_service` and
 `scripts/stub_server.py` is a whole Level 0 server, for looking at the window by
 hand; it prints what it refuses.
 
+**No check uses the login of whoever runs it.** Importing `e2e_service` points
+`COLLINS_USAGE_FIXTURE` at `scripts/e2e_usage.json` and
+`COLLINS_CLAUDE_CREDENTIALS` at no file (`leave_the_login_alone`), in the
+environment the check and its service share: 68 checks named neither and asked
+Anthropic for the usage of the dev box's own account. A check about a login names
+its own credentials before that import and is then given no fixture
+(`check_welcome.py`); one that builds an `App()` with neither harness nor service
+sets both itself (`check_remote_connecting.py`), and `tests/test_run_e2e.py` holds
+all of them to it.
+
 **The harness owns the service, never the window.** `start_service` replaces
 `connection.spawn_service` in the check's process with a refusal. Without it
 the window's connection manager, which looks again a second after its link
@@ -564,6 +574,18 @@ different cores, and hold the race open in the check for the proof.
 (`on_disk()` in `check_tabless_prs.py`) and assert first that it has what the
 window has not, or the case proves nothing. In the unit suite,
 `test_remote_prs.py`'s `Wire.hold` / `release()` is the same.
+
+**A stand-in leaves when the check lets it.** One that takes 3 s to go, where the
+product makes a CLI go after 3 s, is a race with the product
+(`check_archive_running.py`). It waits for a file the check writes, and the
+product's own budget is widened meanwhile (`debug_patch`), except where being
+forced is the subject.
+
+**Every answer that a text is made of.** The clone dialog's note waits for the
+list, for the service's gh and for the destination, each asked apart, and a
+`Gtk.SearchEntry` says what was typed a second time after its own delay, which may
+have the widget ask again. Wait for all of them, and look again after the wait
+(`await_destination` in `check_clone_repo.py`).
 
 **The first layout is not the layout.** A `GtkSource.View` gets its height a
 beat after its first allocation, so for a moment every hunk of a diff is its
