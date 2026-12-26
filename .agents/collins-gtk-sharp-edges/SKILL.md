@@ -72,7 +72,7 @@ Feature-specific traps live in the feature skills; these are the general ones.
 - A popover's CSS ancestors are those of the button it hangs off, so
   `.tab-footer button` and its `:hover` (`background: none`) reach every button
   in a footer chip's popover: exempt the popover by a class of its own
-  (`pr-menu`, `reach-popover`), and render the button hovered
+  (`pr-menu`, `chip-popover`), and render the button hovered
   (`set_state_flags(PRELIGHT)`), since at rest it looks right.
 - A synchronous `grab_focus()` inside a popover/menu action is undone when
   the popover closes and restores focus; defer with `GLib.idle_add`.

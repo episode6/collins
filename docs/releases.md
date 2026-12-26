@@ -224,6 +224,10 @@ downloads of each version, see the
   that can't be launched so is launched as usual. `sudo` and other setuid
   programs do not work in one.
 
+- **The buttons in the Sandboxed chip's popover** keep their color under the
+  pointer. *Restart to apply* lost it, and in the light style its white text with
+  it.
+
 - **A session's view survives its restart.** After the CLI was restarted in
   its terminal (*Restart to apply*) or quit there, the service stopped
   counting what the window had drawn, and the terminal froze after another

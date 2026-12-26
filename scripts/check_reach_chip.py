@@ -952,7 +952,7 @@ def steps():
     kinds = (Gtk.CheckButton, Gtk.Switch, Gtk.Button)
     switches = [w for w in children(chip._content) if isinstance(w, kinds) and w.get_mapped()]
     boxes = [chip._net_box, chip._shell, chip._box]
-    check("its popover is out of the footer's rules for buttons", chip.get_popover().has_css_class("reach-popover"))
+    check("its popover is out of the footer's rules for buttons", chip.get_popover().has_css_class("chip-popover"))
     check("its popover holds the Network box, with its button, and the Commands box", switches == boxes, switches)
     named = [w.get_label() for w in switches]
     check("…so named", named == ["Network", "Open Network Terminal", "Commands"], named)

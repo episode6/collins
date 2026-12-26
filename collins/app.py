@@ -1007,24 +1007,34 @@ popover.pr-menu button.pr-menu-row {
 popover.pr-menu button.pr-menu-row:hover {
   background-color: alpha(currentColor, 0.1);
 }
-/* ...and inside the Client access popover, whose buttons are ordinary ones:
-   the padding, height and fills libadwaita gives a button with a label, which
-   the two footer rules above take away. */
-popover.reach-popover button {
+/* ...and inside the popovers of the Client access and Sandboxed chips, whose
+   buttons look as the theme has them: libadwaita's padding and height for one
+   with a label, and its fills, which the two footer rules above take away. One
+   with an icon alone keeps the footer's size, or the rows it is in would grow. */
+popover.chip-popover button.text-button {
   padding: 5px 17px;
   min-height: 24px;
 }
-popover.reach-popover button:hover {
+popover.chip-popover button:hover {
   background-color: alpha(currentColor, 0.15);
 }
-popover.reach-popover button:active {
+popover.chip-popover button:active {
   background-color: alpha(currentColor, 0.3);
 }
-popover.reach-popover button.suggested-action:hover {
+popover.chip-popover button.flat:hover {
+  background-color: alpha(currentColor, 0.07);
+}
+popover.chip-popover button.flat:active {
+  background-color: alpha(currentColor, 0.16);
+}
+popover.chip-popover button.flat:checked:hover {
+  background-color: alpha(currentColor, 0.35);
+}
+popover.chip-popover button.suggested-action:hover {
   background-color: @accent_bg_color;
   background-image: image(alpha(currentColor, 0.1));
 }
-popover.reach-popover button.suggested-action:active {
+popover.chip-popover button.suggested-action:active {
   background-color: @accent_bg_color;
   background-image: image(rgba(0, 0, 6, 0.2));
 }

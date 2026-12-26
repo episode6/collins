@@ -172,7 +172,7 @@ class ReachChip(Gtk.MenuButton):
         ):
             self._content.append(widget)
         popover = Gtk.Popover()
-        popover.add_css_class("reach-popover")
+        popover.add_css_class("chip-popover")
         popover.set_child(self._content)
         popover.connect("show", self._on_show)
         # Not for as long as it is "visible": a tab that goes with its popover
