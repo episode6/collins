@@ -727,9 +727,10 @@ shown by every window, and what a page is comes off the reply of each attach
 refused or with nowhere to join, the page waits with its history and tries again
 as that moves or it is shown; a shell a service started without `joined` is
 closed unseen. `ended` is a banner with *Open New*. Ctrl+J never binds to one,
-another tab's dock bounces it (`tabguard`), and a saved one whose shell is gone is
-dropped on the service's own machine and left out, its record standing, on a
-service without `reach-shell`. `scripts/check_reach_shell_panel.py` holds it.
+another tab's dock bounces it (`tabguard`), `run_in_terminal` never picks an ended
+one by itself (`mcptools.shell_kind` names it), and a saved one whose shell is gone
+is dropped on the service's own machine, once `panel.list` has answered, and left
+out, its record standing, on a service without `reach-shell`. `scripts/check_reach_shell_panel.py` holds it.
 
 **The web interface** (the `web` family; `~/specs/collins/mobile-web.md` is
 the design, `collins-web-interface` the skill) is HTTPS pages for a phone's

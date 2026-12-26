@@ -15,7 +15,8 @@ stub starts the shell where it is. What the window does is held here:
   of note; never Ctrl+J's terminal; its layout record says `reach`; a page of it
   dragged into another tab's panel goes back, with a toast;
 - **its network's end**: the banner, "(ended)", *Open New*, which closes the old
-  one unless a command runs in it;
+  one unless a command runs in it; the terminal tools say what it is, and
+  `run_in_terminal` goes there only when it is named;
 - **no plain shell in its place**: a refusal, and a service that starts an
   ordinary shell instead, leave no shell; the page waits, or says so;
 - **away and back**: the same shell in the same page, whatever became of the
@@ -550,6 +551,32 @@ def steps():
     check("its network over, it says so", f"{title} (ended)" in titles(tab) and banner(net) == (OVER, "Open New"),
           (titles(tab), banner(net)))
     check("...and runs on", alive(net.pty_id))
+    # What the agent's terminal tools make of it.
+    tools, here = app.tool_client, (win, tab)
+    order = [shell.number for shell in tab.panel_shells()]
+    check("(the ended one is the first the tools see)", order == [net.number, plain.number], order)
+    got = tools.run_in_terminal(here, {"command": "echo PI''CKED"})
+    yield from until(lambda: "PICKED" in on_screen(plain) and not plain.has_running_command())
+    check("run_in_terminal passes over it for an ordinary one",
+          got == (True, f"Running in Terminal {plain.number}.") and "PICKED" not in on_screen(net), got)
+    ok, text = tools.read_terminal(here, {})
+    check("read_terminal names both kinds", ok and f"── Ended network terminal {net.number} (idle) ──" in text
+          and f"── Terminal {plain.number} (idle) ──" in text, text)
+    plain.run_command(f"sleep 86470.{os.getpid()}")
+    yield from until(plain.has_running_command)
+    got = tools.run_in_terminal(here, {"command": "true"})
+    extra = next((s for s in tab.panel_shells() if s not in (net, plain)), None)
+    check("...and with no other idle, it opens one", extra is not None and not extra.network
+          and got == (True, f"Running in new Terminal {extra.number}."), (got, titles(tab)))
+    yield from up(extra)
+    got = tools.run_in_terminal(here, {"command": "echo NA''MED", "terminal": net.number})
+    yield from until(lambda: "NAMED" in on_screen(net) and not net.has_running_command())
+    check("...named by its number, it is typed into", "NAMED" in on_screen(net)
+          and got == (True, f"Running in Ended network terminal {net.number}."), got)
+    plain._write(b"\x03")
+    yield from until(lambda: not plain.has_running_command() and not extra.has_running_command())
+    tab._dock.close_page(extra)
+    yield from until(lambda: len(listed(A)) == 2)
     ready(tab, False)
     yield from until(lambda: banner(net) == (OVER, None))
     check("...with no Open New while none can be opened", banner(net) == (OVER, None), banner(net))

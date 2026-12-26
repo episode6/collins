@@ -1411,6 +1411,8 @@ the session, the terminal tools use a shell of the service's own, and
 - **`run_in_terminal(command, terminal?)`** — type a command into an idle
   panel shell and run it, visibly, where you can watch it, interact with
   it, and keep the shell afterwards — a dev server, a REPL, a long build.
+  Both say which are [Network terminals](#a-terminal-on-your-network); one
+  whose network has ended is used only when the agent names it by its number.
 - **`open_in_browser(url)`** — open an `http(s)` page in your default
   browser, on the machine the window runs on (which, for a window
   connected over ssh, is not the session's: the reply tells the agent so,

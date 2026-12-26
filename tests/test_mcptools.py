@@ -1134,6 +1134,24 @@ def test_terminal_reply_names_a_sandboxed_shell_the_way_its_tab_does():
     assert len(json.dumps(reply).encode()) <= mcptools.MAX_LINE
 
 
+def test_the_terminal_tools_name_a_shell_by_its_kind():
+    assert mcptools.shell_kind(False) == "Terminal"
+    assert mcptools.shell_kind(True) == "Sandboxed shell"
+    assert mcptools.shell_kind(False, True) == "Network terminal"
+    assert mcptools.shell_kind(False, True, True) == "Ended network terminal"
+    joined = mcptools.shell_kind(False, network=True)
+    ended = mcptools.shell_kind(False, network=True, ended=True)
+    reply = mcptools.terminal_reply([(1, False, "$ adb", joined), (2, True, "$ make", ended)], lines=200)
+    assert "── Network terminal 1 (idle) ──\n$ adb" in reply
+    assert "── Ended network terminal 2 (command running) ──\n$ make" in reply
+
+
+def test_both_terminal_tools_say_what_a_network_terminal_is():
+    said = "an Ended network terminal has no network at all, and is only used when named by its number."
+    told = [tool["name"] for tool in mcptools.TOOLS if said in tool["description"]]
+    assert told == ["read_terminal", "run_in_terminal"]
+
+
 def test_terminal_reply_tails_to_the_asked_lines():
     dump = "\n".join(f"line {i}" for i in range(100))
     reply = mcptools.terminal_reply([(1, False, dump)], lines=3)

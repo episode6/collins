@@ -733,12 +733,14 @@ def test_the_diff_tools_without_a_store_say_no_client(world):
 
 
 class FakePty:
-    def __init__(self, pty_id, history, text="", busy=False, box=None, plan=None):
+    def __init__(self, pty_id, history, text="", busy=False, box=None, plan=None, reach=None):
         self.id = pty_id
         self.kind = "shell"
         self.history = history
         self.box = box
         self.plan = plan
+        self.reach = {"pty": 1, "pid": 4242, "start": 7} if reach else None  # "joined" | "ended" | None
+        self.reach_ended = reach == "ended"
         self.busy = busy
         self.screen = type("S", (), {"capture_contents": lambda _self: text})()
         self.written = []
@@ -787,6 +789,38 @@ def test_run_in_terminal_opens_a_shell_on_the_service_when_none_is_idle(world):
     )
 
 
+def test_run_in_terminal_picks_no_shell_whose_network_is_over(world):
+    """It has no network at all, so a command would fail there for no reason the
+    agent can see. Named by its number it is typed into, and called what it is."""
+    ended, plain = FakePty(3, "sid-1", reach="ended"), FakePty(5, "sid-1")
+    world["tools"].ptys = shells = FakePtys([ended, plain])
+    spawned = []
+
+    def spawn(session, sandboxed):
+        spawned.append(9)
+        shells.ptys[9] = FakePty(9, session.session_id)
+        return 9
+
+    world["tools"]._spawn_shell = spawn
+
+    def run(**args):
+        return world["tools"].dispatch(4242, "run_in_terminal", {"command": "ls", **args})
+
+    assert run() == (True, "Running in Terminal 2.")
+    assert ended.written == [] and plain.written
+    assert run(terminal=1) == (True, "Running in Ended network terminal 1.")
+    assert ended.written
+    ended.busy = True
+    assert run(terminal=1)[1].startswith("Ended network terminal 1 is busy running a command")
+    ended.busy, plain.busy, ended.written = False, True, []
+    assert run() == (True, "Running in new Terminal 3.")
+    assert spawned == [9] and ended.written == []
+    # One whose network is there is the agent's own network: as good as any.
+    world["tools"].ptys = FakePtys([FakePty(3, "sid-1", reach="joined"), FakePty(5, "sid-1")])
+    assert run() == (True, "Running in Network terminal 1.")
+    assert run(terminal=7) == (False, "No terminal numbered 7 — open: 1, 2")
+
+
 def test_a_sandboxed_session_reads_only_its_boxs_shells(world):
     world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
     world["holder"]["host"] = FakeHost(overrides={"box-1": {"read_terminal": True}})
@@ -799,13 +833,14 @@ def test_a_sandboxed_session_reads_only_its_boxs_shells(world):
 
 def test_a_shell_in_the_sessions_network_is_read_as_any_other_and_not_from_a_box(world):
     """A box's own shells alone: one in the client's network is outside it."""
-    joined = FakePty(4, "sid-1", "adb$ devices")
-    joined.reach, joined.reach_ended = {"pty": 1, "pid": 4242, "start": 7}, False
-    ended = FakePty(6, "sid-1", "left$")
-    ended.reach, ended.reach_ended = {}, True
+    joined = FakePty(4, "sid-1", "adb$ devices", reach="joined")
+    ended = FakePty(6, "sid-1", "left$", reach="ended")
     world["tools"].ptys = FakePtys([FakePty(3, "sid-1", "one$ make"), joined, ended])
     ok, text = world["tools"].dispatch(4242, "read_terminal", {})
     assert ok and [word in text for word in ("one$ make", "adb$ devices", "left$")] == [True] * 3
+    heads = [line for line in text.splitlines() if line.startswith("── ")]
+    assert heads == ["── Terminal 1 (idle) ──", "── Network terminal 2 (idle) ──",
+                     "── Ended network terminal 3 (idle) ──"]
     world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
     world["holder"]["host"] = FakeHost(overrides={"box-1": {"read_terminal": True}})
     got = world["tools"].dispatch(4242, "read_terminal", {})
