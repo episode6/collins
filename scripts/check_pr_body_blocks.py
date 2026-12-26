@@ -277,13 +277,20 @@ def step_loaded() -> bool:
 def step_drawn() -> bool:
     """On once the fence has its height. A text view's first layout has none of
     its text (8 px, the margins); the text is measured a frame later, whenever
-    that comes. Past the bound the height is read as it is."""
+    that comes. Past the bound the height is read as it is, and that is said:
+    a failure after that line is of a fence never measured, not of a wrong height."""
     view = find(fold(state["page"])._full, lambda w: isinstance(w, GtkSource.View))
     state["draw_waits"] = state.get("draw_waits", 0) + 1
-    if view is not None and state["draw_waits"] <= 200:
+    if view is not None:
         line = view.get_iter_location(view.get_buffer().get_start_iter())
         if not 0 < line.height <= view.get_height():
-            return later(step_drawn, 50)
+            if state["draw_waits"] < 200:
+                return later(step_drawn, 50)
+            print(
+                f"note the fence was not measured in {state['draw_waits']} looks: its line is "
+                f"{line.height} px, its view {view.get_height()} px, and the height is read as it is",
+                flush=True,
+            )
     return step_expanded()
 
 
