@@ -28,6 +28,11 @@ addresses for documentation, and the kit, which **dials nothing**, answers the
 ask. A server that cannot launch such a session has these skipped, with its own
 reason.
 
+Where the server lists `reach-shell`, a panel shell in its session's network:
+refused where it cannot be, on any server, and where the server is `available`
+started, connected from, held to its session and ended with the launch it was
+opened beside. A server that does not list it has these skipped.
+
 Not checked, there being nothing to see from here: the `parent` of a session
 that another one started (rule 10: the page leaves open how a program starts
 one), how soon an offer is in force (the page gives no bound: the kit says how
@@ -679,6 +684,170 @@ def check_shell_has_none(r: Reach, notes: list[str]) -> None:
         r.a.call("close", pty=pty, mode="kill")
 
 
+def _need_network_shells(r: Reach) -> None:
+    r.run.need("shells")
+    if not r.run.claims(r.p.CAP_REACH_SHELL):
+        raise CheckSkipped("the server lists no `reach-shell`: none of its shells is in a session's network")
+
+
+def _spawn_shell(r: Reach, **fields) -> apiclient.Reply:
+    return r.a.call("spawn", kind="shell", cwd=r.run.cwd, cols=COLS, rows=ROWS, **fields)
+
+
+def _no_network_shell(r: Reach, what: str, **fields) -> None:
+    """A shell asked for in its session's network is refused, with no pty."""
+    before = r.a.call("service.status").get("ptys")
+    reply = _spawn_shell(r, reach=True, **fields)
+    if reply.ok:
+        r.a.call("close", pty=reply["pty"], mode="kill")
+        raise CheckFailed(f"{what}: a shell was started (its reply's `reach`: {reply.get('reach')!r})")
+    expect_refusal(reply, "refused", what)
+    after = r.a.call("service.status").get("ptys")
+    if after != before:
+        raise CheckFailed(f"{what}: refused, and `service.status` counts {after} ptys, {before} before it")
+
+
+def check_shell_refused(r: Reach, notes: list[str]) -> None:
+    """A session that cannot route has no network to start a shell in, and
+    neither has a shell that names no session. Refused, never an ordinary one."""
+    _need_network_shells(r)
+    r.reset()
+    r.ends[r.a].offer(r.pty, net=True, routes=NET_A)
+    r.expect("a network offered to a session that cannot route", net=True, ready=False)
+    _no_network_shell(r, "a shell in the network of a session that is not `ready`", handle=r.s.handle)
+    _no_network_shell(r, "a shell in a session's network, with no handle")
+    _no_network_shell(r, "a shell in a session's network, with a handle nobody has", handle="kit-no-such")
+
+
+def _shell_says(client: apiclient.Client, shell: int, since: int = 0) -> list[object]:
+    """The `reach` of the shell's `pty` events since the *since*th event, as it moved."""
+    said: list[object] = []
+    for event in client.events[since:]:
+        if event.type == "pty" and event.get("pty") == shell and said[-1:] != [event.get("reach")]:
+            said.append(event.get("reach"))
+    return said
+
+
+def _entries(r: Reach, **by) -> dict[int, dict]:
+    reply = r.a.call("panel.list", **by)
+    if not reply.ok:
+        raise CheckFailed(f"panel.list {by}: {reply.describe()}")
+    return {entry["pty"]: entry for entry in reply["shells"]}
+
+
+def _listed_as(r: Reach, expected: dict[int, str | None], when: str) -> None:
+    """What `panel.list` says of the session's shells, by its pty and by its id."""
+    if not r.run.claims(r.p.CAP_SHELLS_KEPT):
+        return
+    for by in ({"pty": r.pty}, {"session": r.s.id}):
+        entries = _entries(r, **by)
+        said = {pty: entries[pty].get("reach") if pty in entries else "no entry" for pty in expected}
+        if said != expected:
+            raise CheckFailed(f"{when}: panel.list {by} says `reach` {said}, expected {expected}")
+
+
+def check_shell_in_network(r: Reach, notes: list[str]) -> None:
+    """A shell in the session's network (sessions.md, A terminal in the
+    session's network), from its spawn to the end of that network with the
+    session's restart, which it outlives."""
+    _need_network_shells(r)
+    need_routing(r.a)
+    r.reset()
+    r.expect("the session as the restart left it", ready=True)
+    _no_network_shell(r, "a shell in the network of a session nobody lends one", handle=r.s.handle)
+    end, shells = r.ends[r.a], []
+
+    def shell(**fields) -> int:
+        reply = _spawn_shell(r, handle=r.s.handle, **fields)
+        if not reply.ok:
+            raise CheckFailed(f"spawn {{kind: shell}} with {sorted(fields)}: {reply.describe()}")
+        shells.append(reply["pty"])
+        for what, said in (("spawn", reply), ("attach", r.a.attach(reply["pty"], COLS, ROWS))):
+            if said.get("reach") != ("joined" if fields else None):
+                raise CheckFailed(f"the {what}'s reply says `reach` {said.get('reach')!r}, asked {fields}")
+        if not r.a.wait_quiet(reply["pty"], 0.5, 20.0):
+            raise CheckFailed("the shell did not draw its prompt and go quiet within 20 s")
+        return reply["pty"]
+
+    other = spawn_session(r.run, r.a, notes)
+    session_probe = r.probe
+    try:
+        end.offer(r.pty, net=True, routes=NET_A)
+        r.expect("a network offered", net=True, routes=NET_A)
+        joined, plain = shell(reach=True), shell()
+        _listed_as(r, {joined: "joined", plain: None}, "with one shell in the network and one that is not")
+        info = {pty: r.a.call("pty.info", pty=pty).get("reach") for pty in shells}
+        if info != {joined: "joined", plain: None}:
+            raise CheckFailed(f"pty.info says `reach` {info}")
+        since = len(r.b.events)
+        reply = r.b.attach(joined, COLS, ROWS)
+        if reply.get("reach") != "joined":
+            raise CheckFailed(f"another client's attach: `reach` {reply.get('reach')!r} in the reply")
+
+        # A program of it is the session's: asked of the session's client, for the session's pty.
+        fake = shell_quote(r.run.options.fake_claude)
+        r.a.send_input(joined, f"python3 {fake} --probe\r".encode())
+        r.probe = Probe(r.a, joined)
+        r.probe.ready()
+        connection, stream = r.connect(HOST_A)
+        end.answer(stream)
+        end.write(stream, b"lent\n")
+        if not connection.wait_stdout(b"lent\n"):
+            raise CheckFailed(f"the shell's program read {bytes(connection.stdout)!r}, sent was `lent`")
+        end.close(stream, reason="reset")
+        r.is_reset(connection, "the client closed the shell's connection `reset`")
+        end.offer(r.pty)
+        r.expect("the network taken back", net=False)
+        r.goes_unasked(HOST_A, "a connection of the shell's, the network taken back from its session")
+        r.probe.leave()
+        if not r.a.wait_quiet(joined, 0.5, 10.0):
+            raise CheckFailed("the shell did not come back to its prompt")
+
+        # It stays its session's.
+        elsewhere = f"kit-elsewhere-{os.getpid()}"
+        for fields in ({"history": elsewhere, "handle": other.handle}, {"history": elsewhere}):
+            reply = r.a.call("panel.key", pty=joined, **fields)
+            if not reply.ok:
+                raise CheckFailed(f"a panel.key that names another session: {reply.describe()}")
+        if r.run.claims(r.p.CAP_SHELLS_KEPT):
+            for by in ({"pty": other.pty}, {"session": elsewhere}):
+                if joined in _entries(r, **by):
+                    raise CheckFailed(f"a panel.key moved the shell to another session: {by} lists it")
+        _listed_as(r, {joined: "joined", plain: None}, "after a panel.key that names another session")
+        said = _shell_says(r.b, joined, since)
+        if said not in ([], ["joined"]):
+            raise CheckFailed(f"the shell's `pty` events say `reach` {said} while its network lives")
+
+        # The launch is over, and its network with it. The session has another.
+        _restart(r, True)
+        for client in (r.a, r.b):
+            if not r.until(lambda c=client: _shell_says(c, joined)[-1:] == ["ended"], EVENT_S):
+                said = _shell_says(client, joined)
+                raise CheckFailed(f"the session restarted, and {client.device} heard no `ended`: {said}")
+        end.offer(r.pty, net=True, routes=NET_A)
+        r.expect("the session can route again, and is lent a network", ready=True, net=True, routes=NET_A)
+        r.pump(STILL_S)
+        for client in (r.a, r.b):
+            said = _shell_says(client, joined)
+            if said[-1:] != ["ended"]:
+                raise CheckFailed(f"the shell's `reach` went {said}: nothing follows `ended`")
+        start = r.a.output_len(joined)
+        r.a.send_input(joined, b"echo kit-$((40+2))-ran\r")
+        if r.a.wait_output(joined, b"kit-42-ran", 10.0, start) < 0:
+            raise CheckFailed("the shell whose network ended does not run what is typed into it")
+        again = shell(reach=True)
+        _listed_as(r, {joined: "ended", plain: None, again: "joined"}, "after the restart")
+        r.b.call("detach", pty=joined)
+        reply = r.b.attach(joined, COLS, ROWS)
+        if reply.get("reach") != "ended":
+            raise CheckFailed(f"an attach after its end: `reach` {reply.get('reach')!r} in the reply")
+    finally:
+        r.probe = session_probe
+        end.offer(r.pty)
+        for pty in (*shells, other.pty):
+            r.a.call("close", pty=pty, mode="kill")
+
+
 def check_restart_refusals(r: Reach, notes: list[str]) -> None:
     """Rule 11's refusals, on a session with no id yet and on one with."""
     s = spawn_session(r.run, r.a, notes)
@@ -738,12 +907,18 @@ def _restart(r: Reach, ready: bool) -> None:
         raise CheckFailed(f"{what}: the CLI did not leave its box within 20 s")
     if not r.s.wait_fact("takes_prompt", True, 20.0):
         raise CheckFailed(f"{what}: no box came back within 20 s")
-    r.expect(what, ready=ready, reason="" if ready else "off", session=r.s.id)
+
+    def faults() -> dict[str, str]:
+        """What is wrong with what each was told, attached all along: every step."""
+        told = {c: [before, *(e.fields for e in r.events(c, first))] for c, (before, first) in stood.items()}
+        return {c.device: fault for c, events in told.items() if (fault := coming_back_fault(events))}
+
     if ready:
-        for client, (before, first) in stood.items():  # attached all along: told of every step
-            said = [e.fields for e in r.events(client, first)]
-            if fault := coming_back_fault([before, *said]):
-                raise CheckFailed(f"{what}: {client.device}: {fault}")
+        # (One that was `ready` before says so still, till it says `starting`.)
+        r.until(lambda: not faults(), EVENT_S)
+    r.expect(what, ready=ready, reason="" if ready else "off", session=r.s.id)
+    if ready and (wrong := faults()):
+        raise CheckFailed(f"{what}: {wrong}")
     # The fake counts its own turns: the first of a new process.
     reply = r.s.prompt("a turn, after the restart")
     if not reply.ok:
@@ -1713,8 +1888,10 @@ OFFER_CHECKS = (
     ("an offer is forgotten with the primary", check_forgotten),
     ("the serving client", check_serving),
     ("a panel shell has no reach", check_shell_has_none),
+    ("a shell in its session's network, refused where there is none", check_shell_refused),
     ("reach.restart's refusals", check_restart_refusals),
     ("a restart into routing goes through", check_restart_routing),
+    ("a shell in its session's network, until the session restarts", check_shell_in_network),
     ("a plain restart goes through", check_restart_plain),
     ("a spawn that asks to route", check_spawn_asked),
 )

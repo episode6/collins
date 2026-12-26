@@ -535,6 +535,51 @@ class CheckTests(unittest.TestCase):
         client.call.return_value = apiclient.Reply(ok=True, fields={"reach": "available"})
         self.assertIsNone(checks.need_routing(client))
 
+    def test_a_server_without_reach_shell_is_asked_for_none(self):
+        r = self.reach()
+        r.run.need, r.p = mock.Mock(), P
+        r.a = mock.Mock()
+        r.run.claims = lambda cap: cap != "reach-shell"
+        for check in (checks.check_shell_refused, checks.check_shell_in_network):
+            with self.assertRaisesRegex(CheckSkipped, "no `reach-shell`"):
+                check(r, [])
+        r.a.call.assert_not_called()
+
+    def test_an_ordinary_shell_in_place_of_a_refusal_fails_and_is_closed(self):
+        """And so does a refusal that left a pty behind, or is another's."""
+        r = self.reach()
+        r.run.cwd = "/tmp"
+
+        def asked(reply, *counts):
+            left = list(counts)
+            r.a = mock.Mock()
+            r.a.call.side_effect = lambda name, **_fields: (
+                reply
+                if name == "spawn"
+                else apiclient.Reply(ok=True, fields={"ptys": left.pop(0)} if name == "service.status" else {})
+            )
+            checks._no_network_shell(r, "a shell", handle="h")
+
+        refused = apiclient.Reply(ok=False, error="refused", msgid="no")
+        asked(refused, 3, 3)
+        with self.assertRaisesRegex(CheckFailed, "counts 4 ptys, 3 before"):
+            asked(refused, 3, 4)
+        with self.assertRaises(CheckFailed):
+            asked(apiclient.Reply(ok=False, error="failed", msgid="no"), 3, 3)
+        with self.assertRaisesRegex(CheckFailed, "a shell was started"):
+            asked(apiclient.Reply(ok=True, fields={"pty": 9}), 3)
+        r.a.call.assert_called_with("close", pty=9, mode="kill")
+
+    def test_what_a_shell_s_events_say_of_its_network(self):
+        said = ((4, "joined"), (4, "joined"), (5, None), (4, "ended"), (4, "joined"))
+        events = [types.SimpleNamespace(type="reach", get={}.get)]
+        for pty, where in said:
+            events.append(types.SimpleNamespace(type="pty", get={"pty": pty, "reach": where}.get))
+        client = types.SimpleNamespace(events=events)
+        self.assertEqual(checks._shell_says(client, 4), ["joined", "ended", "joined"])
+        self.assertEqual(checks._shell_says(client, 4, since=4), ["ended", "joined"])
+        self.assertEqual(checks._shell_says(client, 5), [None])
+
     def test_no_program_to_ask_with_is_a_skip_unless_it_was_promised(self):
         for promised, outcome in ((False, CheckSkipped), (True, CheckFailed)):
             r = self.reach(collins_client=promised)
