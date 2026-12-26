@@ -1007,6 +1007,27 @@ popover.pr-menu button.pr-menu-row {
 popover.pr-menu button.pr-menu-row:hover {
   background-color: alpha(currentColor, 0.1);
 }
+/* ...and inside the Client access popover, whose buttons are ordinary ones:
+   the padding, height and fills libadwaita gives a button with a label, which
+   the two footer rules above take away. */
+popover.reach-popover button {
+  padding: 5px 17px;
+  min-height: 24px;
+}
+popover.reach-popover button:hover {
+  background-color: alpha(currentColor, 0.15);
+}
+popover.reach-popover button:active {
+  background-color: alpha(currentColor, 0.3);
+}
+popover.reach-popover button.suggested-action:hover {
+  background-color: @accent_bg_color;
+  background-image: image(alpha(currentColor, 0.1));
+}
+popover.reach-popover button.suggested-action:active {
+  background-color: @accent_bg_color;
+  background-image: image(rgba(0, 0, 6, 0.2));
+}
 /* The actions submenu's header when there is no list to lead back to (a
    footer chip's own menu): a plain caption naming the PR, padded like the
    rows under it so the column of titles still lines up. */
