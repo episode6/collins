@@ -275,6 +275,14 @@ def shell_offer(local: bool, caps: Container[str], event: Mapping | None, net: b
     )
 
 
+def drops_gone_page(local: bool, listed: bool) -> bool:
+    """Whether a saved Network terminal none of the session's shells answers to
+    is dropped for good. *local*: the client is on the service's machine, and
+    can never start another. *listed*: the service has said which shells there
+    are; a list it refused or never answered says nothing of one that runs."""
+    return local and listed
+
+
 # -- who serves one session ----------------------------------------------------
 
 # What `serving` answers.

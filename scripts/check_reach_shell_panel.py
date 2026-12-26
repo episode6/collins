@@ -24,7 +24,8 @@ stub starts the shell where it is. What the window does is held here:
   whose number an ordinary shell has is an ordinary terminal;
 - **a saved one whose shell is gone** waits with its history, and starts under
   its number once it can; a service without `reach-shell` leaves it out until
-  one has it, a window on the service's own machine drops it;
+  one has it, a window on the service's own machine drops it, once it has been
+  told which shells there are;
 - a launcher that fails says why in the page, which Enter closes.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
@@ -856,6 +857,23 @@ def steps():
     link.call({"t": "debug.local", "local": True})
     link.local = True
     win.apply_families()
+    # A list the service would not give says nothing of the one that runs.
+    asked, call_through = [], link.call
+
+    def unlisted(message, *args, **kwargs):
+        if message.get("t") == "panel.list":
+            asked.append(message)
+            raise protocol.RequestRefused("failed", "no list today")
+        return call_through(message, *args, **kwargs)
+
+    link.call = unlisted
+    tab = yield from go(A)
+    link.call = call_through
+    check("a window there that could not read the list has both, waiting", len(asked) == 1
+          and [(s.network, s.pty_id) for s in tab.panel_shells()] == [(True, None)] * 2, (asked, titles(tab)))
+    yield from go(B)
+    check("...and drops neither from the layout", sorted(p["hist"] for p in pages(win, A)) == sorted([ordinal, gone_hist])
+          and listed(A) == [(pty, ordinal)], (pages(win, A), listed(A)))
     tab = yield from go(A)
     net = tab.panel_shells()[0] if tab.panel_shells() else None
     check("a window there shows the one that runs, and drops the other",

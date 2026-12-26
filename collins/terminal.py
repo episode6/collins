@@ -45,6 +45,7 @@ from . import (  # noqa: E402
     ptyclient,
     quitrules,
     reachchip,
+    reachstatus,
     remotediffs,
     remotefiles,
     remoteprs,
@@ -2184,6 +2185,7 @@ class TerminalTab(Gtk.Box):
         # The session's shells that ran before this tab opened (`panel.list`)
         # and that no page shows yet, and the timer that opens pages for them.
         self._live_shells: list[dict] = []
+        self._shells_listed = False  # the service answered the last ask for them
         # `ReachChip.network_standing` when the Network terminals last heard.
         self._network_standing: tuple = ()
         self._found_source = 0
@@ -6734,6 +6736,7 @@ class TerminalTab(Gtk.Box):
         window died before it saved) get a page each a beat later. A fork and
         a new chat have none to find."""
         self._take_found_shells()
+        self._shells_listed = False
         if self.fork or self.is_new_chat or not apilink.has(protocol.CAP_SHELLS_KEPT):
             return
         if not apilink.has(protocol.CAP_SHELLS):
@@ -6750,6 +6753,7 @@ class TerminalTab(Gtk.Box):
         except (RequestRefused, ValueError) as exc:
             _log.info("the panel shells of %s could not be listed: %s", self.session_id, exc)
             return
+        self._shells_listed = True
         shown = {shell.pty_id: shell for shell in self._dock.shell_pages()}
         for entry in entries:
             page = shown.get(entry["pty"])
@@ -6826,8 +6830,10 @@ class TerminalTab(Gtk.Box):
         self._layout_restored = True
         # A Network terminal whose shell is gone comes back where this window
         # could open one, now or later. One on the service's own machine never
-        # can, so there the page is dropped for good.
-        keep = self._not_a_gone_network_page if apilink.is_local() else None
+        # can, so there the page is dropped for good, once the service has said
+        # which shells there are.
+        drops = reachstatus.drops_gone_page(apilink.is_local(), self._shells_listed)
+        keep = self._not_a_gone_network_page if drops else None
         known = panellayout.prune(layout, _PAGE_KINDS, keep)
         layout = self._restorable(known)
         # What a family's absence pruned is still the session's: it comes back

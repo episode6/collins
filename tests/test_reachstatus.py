@@ -516,6 +516,19 @@ def test_when_a_network_terminal_can_be_opened(local, caps, event, net, offered)
     assert reachstatus.shell_offer(local, caps, event, net) is offered
 
 
+@pytest.mark.parametrize(
+    "local, listed, dropped",
+    [
+        (True, True, True),
+        (True, False, False),  # the list failed: one that runs would go with those that are gone
+        (False, True, False),  # it waits: this window can start another
+        (False, False, False),
+    ],
+)
+def test_when_a_gone_network_terminal_s_page_is_dropped(local, listed, dropped) -> None:
+    assert reachstatus.drops_gone_page(local, listed) is dropped
+
+
 def test_the_refusals_of_a_network_terminal_are_the_service_s() -> None:
     """Kept here for the catalogue alone: the page shows what the service says."""
     from collins.service import reach

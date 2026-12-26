@@ -267,10 +267,13 @@ so, and Ctrl+J never binds to one. What differs from the sandboxed one:
   says so, `history_source` is the text it was restored with, and `retry_reach`
   starts one when the tab hears of a network (`_sync_network_shells`) or the page
   is mapped. Only a page on screen tries; never call it for a hidden one. The
-  terminal tools pass over it (`mcptools.tool_shells`).
+  terminal tools pass over it (`mcptools.tool_shells`), and never pick one whose
+  network is over by themselves (`collins-session-mcp-tools`).
 - **A restore can leave one out**: `panellayout.prune(…, keep=)` drops a saved
   page whose shell is gone (`_not_a_gone_network_page`), from the record itself in
-  a local window, from the view alone where the service lists no `reach-shell`.
+  a local window once `panel.list` has answered (`_shells_listed`,
+  `reachstatus.drops_gone_page`: a list that failed reads as an empty one), from
+  the view alone where the service lists no `reach-shell`.
 - `tabguard` bounces every page out of another tab's dock; of this one the person
   is told (`stays_with_its_session`).
 
