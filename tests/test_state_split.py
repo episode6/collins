@@ -63,8 +63,9 @@ NEW_SERVICE_RECORDS = {
 }
 
 # Device settings added since v0.1.4 (not in its file): the quit dialog's
-# one-time notice and the ask -> detach move's marker (PR-1.12c).
-NEW_DEVICE_SETTINGS = {"quit_detach_migrated", "quit_notice_shown"}
+# one-time notice and the ask -> detach move's marker (PR-1.12c), and the
+# networks this device lends a session (client reach).
+NEW_DEVICE_SETTINGS = {"quit_detach_migrated", "quit_notice_shown", "reach_routes"}
 
 # Service settings added since v0.1.4: the command a notification with no
 # client attached runs (PR-3.4) and how long a finish waits for it, the shells'
@@ -156,7 +157,7 @@ def test_the_device_settings_are_everything_else():
         "pr_inline_images", "open_pr_panel_on_attach", "dock_attachments_when_room",
         "confirm_merges", "git_layout", "git_line_numbers", "git_wrap_lines",
         "git_word_diff", "git_hide_whitespace", "editor_window_width",
-        "editor_window_height", "editor_window_maximized",
+        "editor_window_height", "editor_window_maximized", "reach_routes",
     }
 
 
@@ -185,6 +186,7 @@ def test_the_prefslayout_sides_agree_with_the_split():
         "composer": "device",
         "terminal": "device",
         "footer_apps": "device",
+        "client_access": "device",
         "pull_requests": "mixed",
         "git": "mixed",
         "web": "service",
@@ -564,11 +566,40 @@ def test_a_forward_carries_the_device_records_too(app_state):
     state = app_state.AppState()
     state.set_panel_layout("old", {"mode": "bottom"})
     state.set_editor_state("old", {"open": True, "files": []})
+    state.set_reach_net("old", True)
     state.forward_session("old", "new")
     fresh = app_state.AppState()
     assert fresh.get_panel_layout("new") == {"mode": "bottom"}
     assert fresh.get_editor_state("new") == {"open": True, "files": []}
     assert fresh.resolve_forward("old") == "new"
+    assert fresh.reach_net == {"old": {"net": True}, "new": {"net": True}}
+
+
+def test_a_lent_network_is_this_devices_record_and_off_is_no_entry(app_state):
+    state = app_state.AppState()
+    assert state.reach_net == {}
+    state.set_setting("welcome_seen", True)  # a state.json to look at: lending writes none
+    state.set_reach_net("sid", True)
+    state.set_reach_net("", True)
+    service, ui = _files(app_state)
+    assert ui["services"][state.service_id]["reach_net"] == {"sid": {"net": True}}
+    assert "reach_net" not in service
+    assert app_state.AppState().reach_net == {"sid": {"net": True}}
+    state.set_reach_net("sid", False)
+    state.set_reach_net("never", False)
+    assert state.reach_net == {} == app_state.AppState().reach_net
+
+
+def test_a_lent_networks_entry_keeps_what_else_it_says(app_state):
+    """A later version's words about who lent it survive this one."""
+    sid = app_state.AppState().service_id
+    kept = {"net": True, "from": "a-parents-session"}
+    _write_ui(app_state, {"services": {sid: {"reach_net": {"child": kept, "bad": True, "worse": "x"}}}})
+    state = app_state.AppState()
+    assert state.reach_net == {"child": kept}
+    state.set_reach_net("child", True)  # says nothing new
+    state.set_setting("sidebar_width", 500)
+    assert app_state.AppState().reach_net == {"child": kept}
 
 
 # -- what ui-state.json may hold ------------------------------------------

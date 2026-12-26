@@ -22,6 +22,7 @@ Shape:
      "client_id": "<uuid hex>",    # minted once, this device's name on the wire
      "services": {"<service id>": {"panel_layout": {}, "editor_states": {},
                                    "open_tabs": [], "last_active_session": "",
+                                   "reach_net": {},
                                    "expanded_groups": [...]}}}
 
 `connections` and `last_connection` are written with their defaults and
@@ -46,6 +47,9 @@ spec left room:
   `get_setting` keeps answering it) but is stored in the per-service
   block: a session id names a session *of a service*, and the spec's
   shape puts it there.
+- `reach_net` is the sessions this device lends its network to (client reach,
+  `~/specs/collins/client-reach.md` §3.4.2): session id → an entry whose
+  `net` is true. An entry's other keys are kept as they are read.
 
 `UiState` is the one writer of its file, with the same atomic write
 `AppState` uses (`write_json_atomic`, which lives here so `state.py` can
@@ -81,6 +85,7 @@ _BLOCK_DEFAULTS: dict[str, object] = {
     "editor_states": {},
     "open_tabs": [],
     "last_active_session": "",
+    "reach_net": {},
 }
 
 
@@ -180,6 +185,7 @@ def _block(raw: object) -> dict:
     block: dict = {
         "panel_layout": _record_map(data.get("panel_layout")),
         "editor_states": _record_map(data.get("editor_states")),
+        "reach_net": _record_map(data.get("reach_net")),
     }
     block["open_tabs"] = clean_open_tabs(data.get("open_tabs"))
     last = data.get("last_active_session")

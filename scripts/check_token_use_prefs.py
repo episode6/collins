@@ -148,6 +148,7 @@ HEADINGS = {
     "composer": "Composer",
     "terminal": "Terminal",
     "footer_apps": "Footer apps",
+    "client_access": "Client access",
     "pull_requests": "Pull requests",
     "git": "Git",
     "web": "Web interface",

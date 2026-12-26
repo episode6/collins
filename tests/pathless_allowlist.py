@@ -43,7 +43,7 @@ site in a GTK module or a client helper fails the suite until it is
 filed here, and so does an entry nothing matches any more (a site that
 moved comes off the list in the same PR). Filing is a deliberate,
 reviewed edit, not a way round the rule: each group is pinned by its
-exact size (`DEVICE` 78 and per module, `LOCAL_EXTRAS` 26), so a site
+exact size (`DEVICE` 97 and per module, `LOCAL_EXTRAS` 26), so a site
 cannot be added
 to any of them without that test changing in the same diff, where a
 reviewer sees it. And a match that is **no read at all** — the walker's
@@ -200,6 +200,9 @@ DEVICE = frozenset(
         # Its one file is a listed leader's stat in this device's /proc.
         "reachclient:ReachClient._start_guard:subprocess.Popen",
         "reachguard:start_time:open",
+        # Which networks this device is on, read off its own `ip` (the same
+        # spec, §3.4.1): what it may lend a session when the person typed none.
+        "reachroutes:detect_routes:subprocess.run",
         # -- which programs this device has, for the local extras' offers: Ghostty
         # on its PATH (the offer and the launch are LOCAL_EXTRAS' below), the
         # desktop's terminal preference (`xdg-terminals.list`, the alternatives

@@ -51,7 +51,7 @@ def test_the_two_pages_cover_the_groups_and_share_the_mixed_ones():
     }
     assert prefslayout.page_groups("device") == (
         "general", "sessions", "notifications", "composer", "terminal", "footer_apps",
-        "pull_requests", "git", "caffeine", "editor",
+        "client_access", "pull_requests", "git", "caffeine", "editor",
     )
     assert prefslayout.page_groups("service") == (
         "cli", "general", "token_use", "mcp_tools", "sessions", "sandbox", "notifications",

@@ -368,6 +368,7 @@ while True:
         ],
         protocol.CAP_REACH: [
             ("the footer's Client access chip", lambda c: c["reach_chip"]),
+            ("Preferences' Client access group", lambda c: "client_access" in c["prefs"]),
             ("Preferences' client network switch", lambda c: c["dialog"]._reach_new_row.get_parent() is not None),
             ("Preferences' commands on clients switch", lambda c: c["dialog"]._reach_exec_row.get_parent() is not None),
         ],

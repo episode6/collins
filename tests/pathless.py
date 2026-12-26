@@ -146,6 +146,7 @@ CLIENT_HELPERS = (
     "projecticons",
     "reachclient",
     "reachguard",
+    "reachroutes",
     "remotegit",
     "remoteicons",
     "remoteimages",

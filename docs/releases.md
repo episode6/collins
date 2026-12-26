@@ -144,7 +144,9 @@ downloads of each version, see the
   WebSocket of their own; [Client reach](/api/sessions#client-reach) is the
   contract. The service relays such streams and its Preferences have the
   two switches that govern them (*Client network for new sessions*, off,
-  and *Commands on clients*, on).
+  and *Commands on clients*, on). A window can dial the networks its own
+  computer is on, listed under Preferences → *Client access* when its service
+  is on another machine, but nothing lends a session a network yet.
 
 - **Let a session run commands on your computer.** In a window connected to a
   service on another machine, the session's footer has a new *Client access*

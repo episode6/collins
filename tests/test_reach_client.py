@@ -1,7 +1,8 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
-"""`reachclient.ReachClient` on a fake link and real processes (client-reach
-spec §3.4.3): what may start a command, what comes and goes on its stream,
-and every way it ends ("A command's life and its ends").
+"""`reachclient.ReachClient` on a fake link, real processes and real sockets
+(client-reach spec §3.4.3): what may start a command and what may be dialled,
+what comes and goes on a stream, and every way one ends ("A command's life and
+its ends").
 
 A `sleep` a test starts lasts a number of seconds no other test uses
 (`world.nap()`), so a test finds its own in `/proc` and the fixture ends
@@ -12,14 +13,18 @@ Every command here has the real guard beside it (`reachguard`; what that does
 when a window dies is tests/test_reach_guard.py's), or a `FakeGuard`, which
 records what it is told; the fixture's `shutdown` ends either."""
 
+import errno
 import itertools
 import os
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 from gi.repository import GLib
@@ -131,7 +136,7 @@ class FakeLink:
         return self.reach_open
 
     def send_reach_frame(self, stream, flags, offset, data):
-        assert 0 < len(data) <= FRAME
+        assert len(data) <= FRAME and (data or flags == EOF)
         if self.reach_open:
             self.sent.append(("frame", stream, flags, offset, data))
         return self.reach_open
@@ -264,6 +269,8 @@ def world(monkeypatch):
     monkeypatch.setattr(reachclient, "GUARD_START_S", WAIT_S)
     monkeypatch.setattr(reachclient, "GUARD_EXIT_S", WAIT_S)
     monkeypatch.setattr(reachclient, "GUARD_RETRY_S", (600.0,))
+    # Every offer of the network reads the networks, unless a test says so.
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 0.0)
     made = World(monkeypatch)
     yield made
     made.stop()
@@ -618,6 +625,7 @@ def child_event(pty=8, parent=PTY, **fields):
 def test_a_child_is_lent_what_its_parent_is(world, net, exec_):
     world.build(routes=lambda: ["10.0.0.0/8"])
     world.client.set_session(PTY, "s", net=net, exec_=exec_)
+    world.settle()
     heard = changes(world)
     world.client.child_started(child_event())
     world.settle()
@@ -625,7 +633,8 @@ def test_a_child_is_lent_what_its_parent_is(world, net, exec_):
         "t": "reach.offer", "pty": 8, "net": net, "routes": ["10.0.0.0/8"] if net else [], "exec": exec_,
     }  # fmt: skip
     assert world.client.state(8) == world.client.state(PTY)
-    assert heard == [(8, "exec" if exec_ else "net")]
+    lent = (8, "exec" if exec_ else "net")
+    assert heard == ([lent, lent] if net else [lent])  # and once more with the routes of its offer
 
 
 def test_what_a_parent_loses_its_child_loses(world):
@@ -795,17 +804,6 @@ def test_a_command_nobody_allowed_is_refused(world):
     world.open("sleep", nap, stream=2, pty=99)  # a pty this window never heard of
     assert world.link.result(2) == (False, "disabled")
     assert running(nap) == [] and world.client.commands(PTY) == []
-
-
-def test_every_tcp_open_is_refused(world):
-    world.allow()  # commands are on, which says nothing of the network
-    open_ = {"t": "reach.open", "pty": PTY, "kind": "tcp", "host": "192.168.1.5", "port": 22}
-    world.link.on_reach_event({**open_, "stream": 1})
-    assert world.link.result(1) == (False, "disabled")
-    world.client.set_session(PTY, "s", net=True)
-    world.settle()
-    world.link.on_reach_event({**open_, "stream": 2})
-    assert world.link.result(2) == (False, "policy")
 
 
 def test_a_program_that_does_not_exist_is_an_error(world, caplog):
@@ -1698,6 +1696,1011 @@ def test_a_command_asked_for_behind_the_quit_starts_no_guard(world, guards):
     assert guards == [] and world.pids == []
 
 
+# ---- a connection ------------------------------------------------------------------
+
+LAN = "192.168.77.0/24"
+HOST = "192.168.77.5"
+
+
+class Lan:
+    """The network the tests lend. No offer may name the loopback, so what
+    is dialled at an address of `LAN` is connected to 127.0.0.1, on a real
+    socket; `dialled` has every address asked for, wherever it is."""
+
+    def __init__(self, monkeypatch):
+        lan = self
+        self.dialled = []
+        self.fails = None  # what the next connects answer instead of being made
+        self.before_recv = lambda: None
+        self.narrow = False  # the kernel holds next to nothing for the next ones
+
+        class Dialler(socket.socket):
+            def connect_ex(self, address):
+                lan.dialled.append(address)
+                if lan.narrow:
+                    self.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+                return super().connect_ex(("127.0.0.1", address[1])) if lan.fails is None else lan.fails
+
+            def recv(self, size):
+                lan.before_recv()
+                return super().recv(size)
+
+        own = types.SimpleNamespace(**vars(socket))
+        own.socket = Dialler
+        monkeypatch.setattr(reachclient, "socket", own)
+        # Every device of the tests is this machine: which address is its own
+        # is the test's word. (`really_own` is the real answer.)
+        self.own = False
+        self.really_own = ReachClient._is_own
+        self.asked_own = []
+        monkeypatch.setattr(
+            ReachClient, "_is_own", staticmethod(lambda host: (self.asked_own.append(host), self.own)[1])
+        )
+        self.made = []
+
+    def listen(self, backlog=8):
+        """A listening socket of the device at `HOST`."""
+        server = socket.create_server(("127.0.0.1", 0), backlog=backlog)
+        server.settimeout(WAIT_S)
+        self.made.append(server)
+        return server
+
+    def accept(self, server):
+        peer, _ = server.accept()
+        peer.settimeout(WAIT_S)
+        self.made.append(peer)
+        return peer
+
+    def hole(self):
+        """The port of a device that answers nothing: its queue is full, and
+        what else comes is dropped."""
+        server = self.listen(backlog=0)
+        for _ in range(3):
+            filler = socket.socket()
+            filler.setblocking(False)
+            filler.connect_ex(server.getsockname())
+            self.made.append(filler)
+        return server.getsockname()[1]
+
+
+@pytest.fixture
+def lan(monkeypatch):
+    made = Lan(monkeypatch)
+    yield made
+    for sock in made.made:
+        sock.close()
+
+
+@pytest.fixture
+def net(world, lan):
+    """`world`, whose client lends `PTY` the network `LAN`."""
+    world.routes = [LAN]
+    world.build(routes=lambda: world.routes)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    return world
+
+
+def ask(world, port, host=HOST, stream=1, pty=PTY):
+    event = {"t": "reach.open", "stream": stream, "pty": pty, "kind": "tcp", "host": host, "port": port}
+    world.link.on_reach_event(event)
+
+
+def connect(world, lan, stream=1, pty=PTY, host=HOST):
+    """An open connection: the device's end of it."""
+    server = lan.listen()
+    ask(world, server.getsockname()[1], host=host, stream=stream, pty=pty)
+    peer = lan.accept(server)
+    assert world.link.result(stream) == (True, "")
+    return peer
+
+
+def everything(peer):
+    """What *peer* gets until the connection ends."""
+    got = b""
+    while data := peer.recv(65536):
+        got += data
+    return got
+
+
+def cut_off(peer):
+    """Whether the connection ended for the device at the far end."""
+    try:
+        while peer.recv(65536):
+            pass
+    except ConnectionResetError:
+        pass
+    except TimeoutError:
+        return False
+    return True
+
+
+def test_no_address_is_dialled_with_the_network_off(world, lan):
+    world.build(routes=lambda: [LAN])
+    world.allow()  # commands are on, which says nothing of the network
+    ask(world, 22)
+    assert world.link.result() == (False, "disabled")
+    ask(world, 22, stream=2, pty=99)  # a pty nothing was said of
+    assert world.link.result(2) == (False, "disabled")
+    assert lan.dialled == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["192.168.78.5", "127.0.0.1", "0.0.0.0", "8.8.8.8", "192.168.77.5.", "192.168.077.5", " 192.168.77.5",
+     "192.168.77", "3232255237", "::ffff:192.168.77.5", "router.lan", "", None, 3232255237, ["192.168.77.5"]],
+)  # fmt: skip
+def test_no_address_outside_the_offer_is_dialled(net, lan, host):
+    ask(net, 22, host=host)
+    assert net.link.result() == (False, "policy")
+    assert lan.dialled == []
+
+
+def test_with_no_network_to_lend_nothing_is_dialled(world, lan):
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    ask(world, 22)
+    assert world.link.result() == (False, "policy")
+
+    def fails():
+        raise OSError("no ip")
+
+    world.build(routes=fails)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    ask(world, 22, stream=2)
+    assert world.link.result(2) == (False, "policy")
+    assert lan.dialled == []
+
+
+def test_the_routes_are_read_for_each_offer_and_an_open_goes_by_the_last(net, lan):
+    net.routes = ["10.0.0.0/8"]
+    assert net.client.state(PTY)["routes"] == [LAN]  # what was offered stands until the next offer
+    connect(net, lan)
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    assert net.link.primary[-1]["routes"] == ["10.0.0.0/8"] == net.client.state(PTY)["routes"]
+    ask(net, 22, stream=2)
+    assert net.link.result(2) == (False, "policy")
+    assert len(lan.dialled) == 1
+
+
+def test_an_offer_that_no_longer_holds_an_address_ends_what_is_dialled_there(net, lan):
+    peer = connect(net, lan)
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    assert net.client._connections  # the same networks: it stays
+    net.routes = ["10.0.0.0/8"]
+    net.client.set_session(PTY, "s", net=True)
+    assert cut_off(peer)
+    net.settle()
+    assert not net.client._connections and net.link.events("reach.close") == []
+
+
+# -- the networks are followed
+
+
+@pytest.mark.parametrize("by", ["an edit", "the check"])
+def test_a_lent_network_is_offered_anew_when_it_moves(net, lan, monkeypatch, by):
+    outside, inside = connect(net, lan), connect(net, lan, stream=2, host="192.168.77.130")
+    net.allow()
+    nap = net.nap()
+    pid = net.start("sleep", nap, stream=3)
+    sent = len(net.link.primary)
+    net.routes = ["192.168.77.128/25"]
+    if by == "an edit":
+        net.client.routes_changed()
+    else:
+        monkeypatch.setattr(reachclient, "ROUTES_CHECK_S", 0.05)
+        net.client._check_at = None  # (the one already set was 15 s away)
+        net.settle()
+    assert cut_off(outside)
+    assert wait_for(lambda: len(net.link.primary) > sent)
+    assert net.link.primary[sent:] == [
+        {"t": "reach.offer", "pty": PTY, "net": True, "routes": ["192.168.77.128/25"], "exec": True}
+    ]
+    ask(net, 22, stream=4)
+    assert net.link.result(4) == (False, "policy")
+    net.feed(b"still", stream=2, flags=EOF)
+    assert everything(inside) == b"still"
+    assert process_state(pid) not in (None, "Z") and net.link.events("reach.close") == []
+
+
+def test_networks_that_did_not_move_are_offered_once(net, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_CHECK_S", 0.02)
+    reads = Reads(LAN)
+    net.client._routes = reads
+    net.client._check_at = None
+    net.settle()
+    assert wait_for(lambda: len(reads.threads) >= 4)
+    assert len(net.link.primary) == 1
+    assert threading.current_thread() not in reads.threads and len(set(reads.threads)) == 1
+
+
+@pytest.mark.parametrize("lends", ["nothing", "commands", "the network, before"])
+def test_nothing_is_read_while_no_session_has_the_network(world, monkeypatch, lends):
+    monkeypatch.setattr(reachclient, "ROUTES_CHECK_S", 0.02)
+    reads = Reads(LAN)
+    world.build(routes=reads)
+    if lends == "commands":
+        world.allow()
+    elif lends == "the network, before":
+        world.client.set_session(PTY, "s", net=True)
+        world.settle()
+        world.client.set_session(PTY, "s", net=False)
+    world.settle()
+    reads.threads.clear()
+    world.client.routes_changed()
+    world.settle()
+    time.sleep(0.1)
+    assert reads.threads == []
+    assert world.client._patience() is None
+
+
+def test_nothing_is_read_after_the_link_has_gone(net, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_CHECK_S", 0.02)
+    reads = Reads(LAN)
+    net.client._routes = reads
+    net.client._check_at = None
+    net.settle()
+    assert wait_for(lambda: reads.threads)
+    net.client.link_lost()
+    net.settle()
+    reads.threads.clear()
+    time.sleep(0.1)
+    assert reads.threads == [] and net.client._patience() is None
+
+
+@pytest.mark.parametrize("facts", [{"local": True}, {"family": False}])
+def test_an_edit_is_nothing_to_a_client_that_lends_nothing(world, facts):
+    world.build(**facts)
+    world.client.routes_changed()
+    assert world.client._thread is None and world.client._check_at is None
+
+
+def test_a_child_is_offered_anew_as_its_parent_is(net):
+    net.client.child_started(child_event())
+    net.settle()
+    sent = len(net.link.primary)
+    net.routes = ["10.0.0.0/8"]
+    net.client.routes_changed()
+    net.settle()
+    assert [(m["pty"], m["net"], m["routes"]) for m in net.link.primary[sent:]] == [
+        (PTY, True, ["10.0.0.0/8"]), (8, True, ["10.0.0.0/8"]),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("gone", [[], ["fails"]])
+def test_a_network_that_went_and_came_back(net, lan, gone):
+    reads = Reads(*gone)
+    net.client._routes = reads
+    peer = connect(net, lan)
+    net.client.routes_changed()
+    assert cut_off(peer)
+    net.settle()
+    assert net.link.primary[-1]["net"] is True and net.link.primary[-1]["routes"] == []
+    ask(net, 22, stream=2)
+    assert net.link.result(2) == (False, "policy")
+    reads.routes = [LAN]
+    net.client.routes_changed()
+    net.settle()
+    assert net.link.primary[-1]["routes"] == [LAN]
+    connect(net, lan, stream=3)
+
+
+def test_an_edit_is_read_however_fresh_the_last_read_is(net, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    net.routes = ["10.0.0.0/8"]
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    assert net.client.state(PTY)["routes"] == [LAN]
+    net.client.routes_changed()
+    net.settle()
+    assert net.client.state(PTY)["routes"] == ["10.0.0.0/8"]
+
+
+def test_an_edit_during_a_read_is_read_too(net, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    gave = iter([[LAN], ["10.0.0.0/8"]])
+
+    def routes():
+        found = next(gave)
+        if found == [LAN]:
+            net.client.routes_changed()  # the list was written behind this read's back
+        return found
+
+    net.client._routes = routes
+    net.client.routes_changed()
+    net.settle()
+    assert net.link.primary[-1]["routes"] == ["10.0.0.0/8"] == net.client.state(PTY)["routes"]
+
+
+@pytest.mark.parametrize("where", ["the read", "the open"])
+@pytest.mark.parametrize("off", ["exec_", "net"])
+def test_the_checks_offer_never_says_a_switch_that_went_off(net, where, off):
+    """The person's word comes on another thread while the check reads, or
+    waits for the channel: from then on no offer says it is on."""
+    net.allow()
+    after = []
+
+    def switch_off():
+        after.append(len(net.link.primary))
+        switch = threading.Thread(target=net.client.set_session, args=(PTY, "s"), kwargs={off: False})
+        switch.start()
+        switch.join(WAIT_S)
+
+    def routes():
+        if where == "the read" and not after:
+            switch_off()
+        return ["10.0.0.0/8"]
+
+    real_open = net.link.open_reach
+
+    def open_reach():
+        if where == "the open" and not after:
+            switch_off()
+        return real_open()
+
+    net.client._routes = routes
+    net.link.open_reach = open_reach
+    net.client.routes_changed()
+    net.settle()
+    net.settle()
+    said = net.link.primary[after[0] :]
+    assert said and all(offer["exec" if off == "exec_" else "net"] is False for offer in said), said
+
+
+def test_an_offer_names_only_what_one_may(world, lan):
+    many = [f"10.{n}.0.0/16" for n in range(protocol.REACH_ROUTES_MAX + 8)]
+    world.build(routes=lambda: ["127.0.0.0/8", "0.0.0.0/0", "x", None, "10.0.0.1/8", *many])
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()  # (`FakeLink.send_event` holds each to `protocol.validate`)
+    assert world.link.primary[-1]["routes"] == many[: protocol.REACH_ROUTES_MAX]
+    ask(world, 22, host="127.0.0.1")
+    assert world.link.result() == (False, "policy") and lan.dialled == []
+
+
+def test_the_routes_are_read_off_the_callers_thread(world):
+    threads = []
+    world.build(routes=lambda: threads.append(threading.current_thread()) or [LAN])
+    world.client.set_session(PTY, "s", exec_=True)
+    world.settle()
+    assert threads == []  # an offer without the network asks for none
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(threads) == 1 and threads[0] is not threading.current_thread()
+
+
+class Reads:
+    """The `routes` callable of a client: what it gives, and who asked."""
+
+    def __init__(self, *routes):
+        self.routes = list(routes)
+        self.threads = []
+
+    def __call__(self):
+        self.threads.append(threading.current_thread())
+        if self.routes == ["fails"]:
+            raise OSError("no ip")
+        return self.routes
+
+
+def test_a_parent_and_its_heirs_cost_one_read(world, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    reads = Reads(LAN)
+    world.build(routes=reads)
+    world.client.set_session(PTY, "s", net=True)
+    for pty in (8, 9, 10):
+        world.client.child_started(child_event(pty=pty))
+    world.client.set_session(PTY, "s", exec_=True)  # a Commands tick right behind a Network one
+    world.settle()
+    assert len(reads.threads) == 1 and len(world.link.primary) == 5
+    assert all(offer["routes"] == [LAN] for offer in world.link.primary)
+
+
+def test_the_networks_are_read_again_after_a_moment_and_after_the_link(world, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 0.2)
+    reads = Reads(LAN)
+    world.build(routes=reads)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    time.sleep(0.25)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(reads.threads) == 2
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(reads.threads) == 2
+    world.client.link_lost()
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(reads.threads) == 3
+
+
+def test_a_read_the_link_went_under_is_not_the_next_ones_answer(world, monkeypatch):
+    monkeypatch.setattr(reachclient, "ROUTES_FRESH_S", 600.0)
+    asked = []
+
+    def routes():
+        asked.append(1)
+        if len(asked) == 1:
+            world.client.link_lost()
+        return [LAN]
+
+    world.build(routes=routes)
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert world.link.primary == []  # its record had gone
+    world.client.set_session(PTY, "s", net=True)
+    world.settle()
+    assert len(asked) == 2 and world.link.primary[-1]["routes"] == [LAN]
+
+
+def test_a_move_of_what_an_offer_names_is_told(net):
+    heard = []
+    net.client.on_change(lambda pty: heard.append((pty, net.client.state(PTY)["routes"])))
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    assert heard == []  # the same as before
+    net.routes = ["10.0.0.0/8"]
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    assert heard == [(PTY, ["10.0.0.0/8"])]  # and the record had them by then
+
+
+def test_the_networks_can_be_read_with_nothing_lent(world):
+    reads = Reads(LAN)
+    world.build(routes=reads)
+    heard = []
+    world.client.on_change(heard.append)
+    assert world.client.networks() is None
+    world.client.read_networks()
+    world.settle()
+    assert world.client.networks() == [LAN] and heard == [None]
+    world.client.read_networks()
+    world.settle()
+    assert heard == [None] and len(reads.threads) == 2  # read, and nothing moved
+    reads.routes = ["fails"]
+    world.client.read_networks()
+    world.settle()
+    assert world.client.networks() == [] and heard == [None, None]
+    assert threading.current_thread() not in reads.threads
+    assert world.link.primary == [] and world.link.opens == []
+
+
+@pytest.mark.parametrize("facts", [{"local": True}, {"family": False}])
+def test_no_networks_are_read_for_a_client_that_lends_nothing(world, facts):
+    reads = Reads(LAN)
+    world.build(routes=reads, **facts)
+    world.client.read_networks()
+    world.settle()
+    assert reads.threads == [] and world.client.networks() is None
+
+
+def test_bytes_go_both_ways_and_each_side_ends_its_own(net, lan):
+    peer = connect(net, lan)
+    assert lan.dialled == [(HOST, peer.getsockname()[1])]
+    net.feed(b"hello")
+    net.feed(b" there", flags=EOF)
+    assert everything(peer) == b"hello there"  # to its end: the half-close reached the device
+    peer.sendall(b"and back")  # which can go on talking
+    assert wait_for(lambda: net.link.output() == b"and back")
+    assert not net.link.output(flags=EOF) and len(net.link.frames()) == 1
+    peer.shutdown(socket.SHUT_WR)
+    assert wait_for(lambda: net.link.frames()[-1][2:] == (EOF, 8, b""))
+    net.settle()
+    assert net.link.events("reach.close") == []  # the service's to send, once it has passed both on
+    net.close(reason="eof")
+    net.settle()
+    assert not net.client._connections and not net.client._streams
+
+
+def test_a_device_that_ends_first_can_still_be_written_to(net, lan):
+    peer = connect(net, lan)
+    peer.shutdown(socket.SHUT_WR)
+    assert wait_for(lambda: net.link.frames() and net.link.frames()[-1][2] == EOF)
+    net.feed(b"late", flags=EOF)
+    assert everything(peer) == b"late"
+
+
+def test_a_connection_that_waits_on_the_service_does_not_spin(net, lan):
+    """Both ends have ended, so the socket reads ready for ever."""
+    peer = connect(net, lan)
+    peer.shutdown(socket.SHUT_WR)
+    net.feed(b"", flags=EOF)
+    assert everything(peer) == b""
+    peer.close()
+    assert wait_for(lambda: net.link.frames())
+    net.settle()
+    turns = []
+    turn = net.client._turn
+    net.client._turn = lambda fd: turns.append(1) or turn(fd)
+    net.settle()
+    time.sleep(0.1)
+    assert len(turns) < 5
+
+
+def test_a_connections_bytes_stay_under_the_window(net, lan):
+    peer = connect(net, lan)
+    data = os.urandom(WINDOW * 2 + 777)
+    sender = threading.Thread(target=peer.sendall, args=(data,), daemon=True)
+    sender.start()
+    assert wait_for(lambda: len(net.link.output()) == WINDOW)
+    net.settle()
+    assert len(net.link.output()) == WINDOW  # and not a byte more without credit
+    while len(net.link.output()) < len(data):
+        had = len(net.link.output())
+        net.credit(WINDOW // 4)
+        want = min(had + WINDOW // 4, len(data))
+        assert wait_for(lambda want=want: len(net.link.output()) >= want)
+    sender.join(WAIT_S)
+    frames = net.link.frames()
+    assert net.link.output() == data
+    assert [f[3] for f in frames] == list(itertools.accumulate((len(f[4]) for f in frames), initial=0))[:-1]
+
+
+def slow(net, lan):
+    """A connection whose device reads nothing, with a window's bytes given
+    to it and some of them held: (its end, the bytes)."""
+    server = lan.listen()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    lan.narrow = True
+    ask(net, server.getsockname()[1])
+    peer = lan.accept(server)
+    lan.narrow = False
+    assert net.link.result() == (True, "")
+    given = []
+
+    def held():
+        stream = net.client._streams.get(1)
+        return stream.held_bytes if stream is not None else 0
+
+    while held() < FRAME * 2:
+        net.settle()
+        credited = sum(m["bytes"] for m in net.link.events("reach.credit"))
+        if len(given) * FRAME - credited + FRAME <= WINDOW - FRAME:  # (room left for a test's own)
+            given.append(os.urandom(FRAME))
+            net.feed(given[-1])
+    return peer, b"".join(given)
+
+
+def test_what_a_device_does_not_read_is_not_credited(net, lan):
+    peer, data = slow(net, lan)
+    credited = sum(m["bytes"] for m in net.link.events("reach.credit"))
+    assert credited <= len(data) - FRAME * 2
+    net.feed(b"", flags=EOF)
+    assert everything(peer) == data
+    owed = len(data) - WINDOW // 4  # what is less than a quarter is not said
+    assert wait_for(lambda: sum(m["bytes"] for m in net.link.events("reach.credit")) > owed)
+
+
+def test_a_frame_over_the_window_ends_the_connection(net, lan):
+    peer, _data = slow(net, lan)
+    for _ in range(4):  # a window more, with most of the last still held
+        net.feed(bytes(FRAME))
+    assert net.closed() == ("window", None)
+    assert cut_off(peer)
+
+
+# -- the dial
+
+
+def test_a_port_nobody_listens_on_is_refused(net, lan):
+    server = lan.listen()
+    port = server.getsockname()[1]
+    server.close()
+    ask(net, port)
+    assert net.link.result() == (False, "refused")
+    net.settle()
+    assert not net.client._connections and net.link.events("reach.close") == []
+
+
+def test_a_device_that_does_not_answer_is_given_up(net, lan, monkeypatch):
+    assert reachclient.DIAL_S < protocol.REACH_DIAL_S  # the service hears it from here
+    monkeypatch.setattr(reachclient, "DIAL_S", 0.2)
+    began = time.monotonic()
+    ask(net, lan.hole())
+    assert net.link.result() == (False, "timeout")
+    assert time.monotonic() - began >= 0.2
+    net.settle()
+    assert not net.client._connections and not net.client._streams
+
+
+@pytest.mark.parametrize(
+    "number,reason",
+    [("ECONNREFUSED", "refused"), ("EHOSTUNREACH", "unreachable"), ("ENETUNREACH", "unreachable"),
+     ("EACCES", "error")],
+)  # fmt: skip
+def test_a_dial_that_fails_at_once_says_how(net, lan, number, reason):
+    lan.fails = getattr(errno, number)
+    ask(net, 22)
+    assert net.link.result() == (False, reason)
+    net.settle()
+    assert not net.client._connections
+
+
+def test_a_port_that_is_none_is_an_error_and_the_next_dial_works(net, lan):
+    ask(net, 70_000)
+    assert net.link.result() == (False, "error")
+    connect(net, lan, stream=2)
+
+
+def test_frames_before_the_connection_is_open_are_dropped(net, lan):
+    ask(net, lan.hole())
+    net.feed(b"early")
+    net.settle()
+    assert net.client._streams[1].held_bytes == 0
+
+
+# -- this device itself
+
+
+def test_which_addresses_are_this_devices():
+    assert ReachClient._is_own("127.0.0.1") is True
+    assert ReachClient._is_own("127.8.8.8") is True  # every one of them
+    assert ReachClient._is_own("198.51.100.1") is False  # TEST-NET-2: nobody's
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("198.51.100.1", 9))  # (sends nothing)
+        except OSError:
+            pytest.skip("this machine has no route to have an address on")
+        assert ReachClient._is_own(probe.getsockname()[0]) is True
+
+
+class Kernel:
+    """`reachclient`'s `socket` module with binds that end as told: an errno,
+    or None for one that succeeds. An address not told of is nobody's."""
+
+    def __init__(self, monkeypatch, binds):
+        self.binds = binds
+        self.no_socket = False
+        self.closed = 0
+        kernel = self
+
+        class Probe:
+            def __init__(self, *_kind):
+                if kernel.no_socket:
+                    raise OSError(errno.EMFILE, "none left")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                kernel.closed += 1
+
+            def bind(self, address):
+                said = kernel.binds.get(address[0], errno.EADDRNOTAVAIL)
+                if said is not None:
+                    raise OSError(said, "no")
+
+        made = types.SimpleNamespace(**vars(socket))
+        made.socket = Probe
+        monkeypatch.setattr(reachclient, "socket", made)
+
+
+def test_what_the_kernel_says_of_an_address(monkeypatch):
+    kernel = Kernel(monkeypatch, {"192.168.77.5": None, "192.168.77.6": errno.EACCES})
+    assert ReachClient._is_own("192.168.77.5") is True
+    assert ReachClient._is_own("192.168.77.6") is None
+    assert ReachClient._is_own("192.168.77.7") is False
+    assert kernel.closed == 6  # each probe, whatever it found
+    kernel.binds["192.0.2.1"] = errno.EPERM
+    assert ReachClient._is_own("192.168.77.7") is None
+    kernel.binds["192.0.2.1"] = None  # it binds anything (ip_nonlocal_bind)
+    assert [ReachClient._is_own(f"192.168.77.{n}") for n in (5, 6, 7)] == [None] * 3
+    kernel.no_socket = True
+    assert ReachClient._is_own("192.168.77.5") is None
+
+
+@pytest.mark.parametrize("route", [LAN, f"{HOST}/32"])
+def test_this_device_is_not_dialled_whatever_names_it(net, lan, route):
+    net.routes = [route]
+    net.client.set_session(PTY, "s", net=True)
+    net.settle()
+    server = lan.listen()
+    server.settimeout(0.1)
+    before = open_fds()
+    lan.own = True
+    ask(net, server.getsockname()[1])
+    assert net.link.result() == (False, "policy")
+    net.settle()
+    assert lan.asked_own == [HOST] and lan.dialled == []
+    with pytest.raises(TimeoutError):
+        server.accept()
+    assert not net.client._connections and not net.client._streams
+    assert opened_since(before) == {}
+    lan.own = False
+    connect(net, lan, stream=2)  # another device there is
+
+
+def test_the_real_answer_keeps_a_session_off_a_listener_here(net, lan, monkeypatch):
+    """With nothing patched but the offer, which could never say this."""
+    monkeypatch.setattr(ReachClient, "_is_own", staticmethod(lan.really_own))
+    server = lan.listen()
+    with net.client._lock:
+        net.client._records[PTY].routes = ["127.0.0.0/8"]
+    ask(net, server.getsockname()[1], host="127.0.0.1")
+    assert net.link.result() == (False, "policy") and lan.dialled == []
+
+
+def test_a_device_that_cannot_tell_dials_nothing_and_says_so_once(net, lan, caplog):
+    lan.own = None
+    with caplog.at_level("WARNING", logger="collins.reachclient"):
+        for stream in (1, 2):
+            ask(net, 22, stream=stream)
+            assert net.link.result(stream) == (False, "error")
+        net.settle()
+    assert lan.dialled == [] and not net.client._connections
+    assert caplog.text.count("cannot tell which addresses are its own") == 1
+
+
+def test_an_address_is_asked_of_and_dialled_under_one_lock(net, lan, monkeypatch):
+    """So no end from outside comes between the answer and the dial."""
+    held = []
+
+    def is_own(_host):
+        held.append(net.client._commands_lock.locked())
+        return False
+
+    monkeypatch.setattr(net.client, "_is_own", is_own)
+    connect(net, lan)
+    assert held == [True]
+
+
+def test_the_network_switched_off_as_an_address_is_dialled_dials_nothing(net, lan):
+    """The switch goes off between the check and the dial, on another
+    thread: the call has returned, so nothing may leave this device."""
+    may, port = net.client._may_dial, lan.listen().getsockname()[1]
+    asked = []
+
+    def off_right_after(*args):
+        found = may(*args)
+        asked.append(found)
+        if len(asked) == 2:  # the last word before the dial
+            thread = threading.Thread(target=net.client.set_session, args=(PTY, "s"), kwargs={"net": False})
+            thread.start()
+            thread.join(WAIT_S)
+        return found
+
+    net.client._may_dial = off_right_after
+    ask(net, port)
+    net.settle()
+    assert asked == [HOST, HOST] and lan.dialled == []
+    assert not net.client._connections and not net.client._streams
+    assert net.link.events("reach.result") == []  # the offer that switched it off says it
+
+
+# -- its ends
+
+
+def end_net(world, how):
+    if how == "off":
+        world.client.set_session(PTY, "s", net=False)
+    elif how == "parent":  # `PTY` has it from here
+        world.client.set_session(1, "lender", net=False)
+    else:
+        end_by(world, how)
+
+
+NET_ENDS = ["close", "off", "parent", "forget", "channel", "link_lost", "shutdown"]
+
+
+def lent(world, how):
+    """The network lent to `PTY`, by a parent's session when that is what ends it."""
+    if how == "parent":
+        world.client.forget(PTY)
+        world.client.set_session(1, "lender", net=True)
+        world.client.child_started(child_event(pty=PTY, parent=1))
+        world.settle()
+
+
+def finish(world, how):
+    if how == "shutdown":
+        world.client.shutdown()
+    else:
+        end_net(world, how)
+
+
+@pytest.mark.parametrize("how", NET_ENDS)
+def test_every_end_of_what_is_lent_ends_its_connections(net, lan, how):
+    lent(net, how)
+    peer = connect(net, lan)
+    if how in ("close", "shutdown"):
+        finish(net, how)
+        assert cut_off(peer)
+    else:
+        # The reactor is held up: the device hears of it all the same,
+        # before anything else runs here.
+        busy, held = threading.Event(), threading.Event()
+        net.client._queue(lambda: (busy.set(), held.wait(WAIT_S)))
+        assert busy.wait(WAIT_S)
+        finish(net, how)
+        assert cut_off(peer)
+        assert len(net.client._connections) == 1  # the reactor alone closes it
+        held.set()
+    assert wait_for(lambda: not net.client._connections and not net.client._streams)
+    assert net.link.events("reach.close") == []
+    assert net.link.frames() == []  # nor is it told as the device's own end
+
+
+@pytest.mark.parametrize("how", NET_ENDS)
+def test_every_end_gives_up_a_dial_under_way(net, lan, how):
+    lent(net, how)
+    ask(net, lan.hole())
+    net.settle()
+    (connection,) = net.client._connections
+    finish(net, how)
+    assert wait_for(lambda: connection.closed and not net.client._connections and not net.client._streams)
+    assert net.link.events("reach.result") == []
+
+
+def test_a_cut_between_the_look_and_the_read_is_not_told_as_the_devices_end(net, lan):
+    peer = connect(net, lan)
+
+    def off():
+        lan.before_recv = lambda: None
+        thread = threading.Thread(target=net.client.set_session, args=(PTY, "s"), kwargs={"net": False})
+        thread.start()
+        thread.join(WAIT_S)
+
+    lan.before_recv = off
+    peer.sendall(b"too late")
+    assert wait_for(lambda: not net.client._connections)
+    net.settle()
+    assert net.link.frames() == [] and net.link.events("reach.close") == []
+
+
+def test_commands_and_the_network_end_apart(net, lan):
+    net.allow()
+    peer = connect(net, lan)
+    pid = net.start("sleep", net.nap(), stream=2)
+    net.client.set_session(PTY, "s", exec_=False)
+    assert gone(pid)
+    net.feed(b"still here", flags=EOF)
+    assert everything(peer) == b"still here"
+    net.allow()
+    pid = net.start("sleep", net.nap(), stream=3)
+    net.client.set_session(PTY, "s", net=False)
+    assert cut_off(peer)
+    assert process_state(pid) is not None
+
+
+def test_a_network_off_leaves_another_sessions_connection(net, lan):
+    net.client.set_session(8, "s8", net=True)
+    net.settle()
+    peer, other = connect(net, lan), connect(net, lan, stream=2, pty=8)
+    net.client.set_session(PTY, "s", net=False)
+    assert cut_off(peer)
+    net.feed(b"on", stream=2, flags=EOF)
+    assert everything(other) == b"on"
+
+
+def test_a_connection_the_device_resets_is_said_to_be_reset(net, lan):
+    peer = connect(net, lan)
+    peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    peer.close()
+    assert net.closed() == ("reset", None)
+    net.settle()
+    assert not net.client._connections
+
+
+def test_a_failed_send_ends_the_connection(net, lan):
+    peer = connect(net, lan)
+    net.link.reach_open = False
+    peer.sendall(b"nobody hears this")
+    assert cut_off(peer)
+    assert wait_for(lambda: not net.client._connections)
+
+
+# -- the service's clean end with bytes still held (R8)
+
+
+def test_a_clean_end_writes_what_is_held_and_then_closes(net, lan):
+    peer, data = slow(net, lan)
+    peer.shutdown(socket.SHUT_WR)
+    assert wait_for(lambda: net.link.frames())
+    net.feed(b"the last", flags=EOF)
+    credits = len(net.link.events("reach.credit"))
+    net.close(reason="eof")
+    net.settle()
+    assert 1 not in net.client._streams and len(net.client._flushing) == 1
+    assert everything(peer) == data + b"the last"
+    assert wait_for(lambda: not net.client._connections and not net.client._flushing)
+    assert len(net.link.events("reach.credit")) == credits  # the number is the service's again
+    assert net.link.events("reach.close") == []
+
+
+def test_any_other_end_drops_what_is_held(net, lan):
+    peer, data = slow(net, lan)
+    net.close(reason="reset")
+    net.settle()
+    assert not net.client._connections and not net.client._flushing
+    try:
+        got = everything(peer)
+    except ConnectionResetError:
+        got = b""
+    assert len(got) <= len(data) - FRAME * 2
+
+
+def test_a_flush_nobody_reads_is_given_up(net, lan, monkeypatch):
+    monkeypatch.setattr(reachclient, "FLUSH_S", 0.2)
+    peer, data = slow(net, lan)
+    began = time.monotonic()
+    net.close(reason="eof")
+    assert wait_for(lambda: not net.client._connections)
+    assert time.monotonic() - began >= 0.2
+    assert not net.client._flushing and net.link.events("reach.close") == []
+
+
+def test_a_flush_is_given_its_time_again_whenever_some_is_taken(net, lan):
+    peer, _data = slow(net, lan)
+    net.close(reason="eof")
+    net.settle()
+    (stream,) = net.client._flushing
+    held, due = stream.held_bytes, stream.due
+    assert held and time.monotonic() < due <= time.monotonic() + reachclient.FLUSH_S
+    while stream.held_bytes == held:
+        assert peer.recv(4096)
+    assert wait_for(lambda: stream.due > due)
+
+
+@pytest.mark.parametrize("how", ["off", "forget", "channel", "link_lost", "shutdown"])
+def test_an_end_cuts_a_flush_short(net, lan, how):
+    """Nothing is lent any more, so nothing more is written, whatever the
+    service's end was; and the socket is closed once, by the reactor."""
+    peer, data = slow(net, lan)
+    net.close(reason="eof")
+    net.settle()
+    assert len(net.client._flushing) == 1
+    finish(net, how)
+    assert wait_for(lambda: not net.client._connections and not net.client._flushing)
+    try:
+        got = everything(peer)
+    except ConnectionResetError:
+        got = b""
+    assert len(got) < len(data)
+    assert net.link.events("reach.close") == []
+
+
+def test_a_number_used_again_during_a_flush_is_another_connection(net, lan):
+    first, data = slow(net, lan)
+    net.close(reason="eof")
+    net.settle()
+    net.link.sent.clear()
+    second = connect(net, lan)  # stream 1 again
+    net.feed(b"mine", flags=EOF)
+    assert everything(second) == b"mine"
+    assert everything(first) == data
+
+
+def test_connections_leave_no_descriptor_behind(net, lan):
+    net.settle()
+    server = lan.listen()
+    before = open_fds()
+    for stream in range(1, 6):
+        ask(net, server.getsockname()[1], stream=stream)
+        peer, _ = server.accept()
+        assert net.link.result(stream) == (True, "")
+        net.close(stream=stream, reason="eof" if stream % 2 else "reset")
+        peer.close()
+    assert wait_for(lambda: not net.client._connections)
+    net.settle()
+    assert opened_since(before) == {}
+
+
+def test_the_log_names_the_address_and_never_what_was_said(net, lan, caplog):
+    with caplog.at_level("DEBUG", logger="collins.reachclient"):
+        peer = connect(net, lan)
+        net.feed(b"a-secret", flags=EOF)
+        assert everything(peer) == b"a-secret"
+        net.close(reason="eof")
+        net.settle()
+    assert HOST in caplog.text and "a-secret" not in caplog.text
+
+
 # ---- the real link and a real service ----------------------------------------------
 
 
@@ -1833,3 +2836,39 @@ def test_a_real_command_ends_with_its_stream_its_switch_or_its_service(live, how
         live.service.stop()  # and the main loop never runs
     assert wait_for(lambda: running(nap) == [])
     assert live.reach.state(live.pty)["exec"] is (how == "session")
+
+
+@pytest.mark.parametrize("how", ["device", "off", "service"])
+def test_a_real_service_reaches_a_device_of_this_network(live, lan, how):
+    """The whole road of a connection, until the session's end of it: the
+    offer, the relay, the dial, the bytes past a window, and its ends."""
+    live.reach._routes = lambda: [LAN]
+    live.reach.set_session(live.pty, "s", net=True)
+    assert live.pump(lambda: live.said().get("net") is True), live.events
+    assert live.said()["routes"] == [LAN]
+    server = lan.listen()
+    port = server.getsockname()[1]
+    refused = Run(live, live.core("debug_reach_open_tcp", live.pty, "192.168.78.5", port))
+    assert refused.read()["state"] == "refused" and lan.dialled == []
+    run = Run(live, live.core("debug_reach_open_tcp", live.pty, HOST, port))
+    peer = lan.accept(server)
+    run.until(lambda end: end["state"] == "open")
+    if how != "device":
+        if how == "off":
+            live.reach.set_session(live.pty, "s", net=False)
+        else:
+            live.service.stop()  # and the main loop never runs
+        assert cut_off(peer)
+        assert wait_for(lambda: not live.reach._connections)
+        return
+    data = os.urandom(FRAME) * (WINDOW * 2 // FRAME)
+    for end in range(FRAME, len(data) + 1, FRAME):  # (a debug reply holds no whole window)
+        peer.sendall(data[end - FRAME : end])
+        run.until(lambda _end, end=end: len(run.out) == end)
+    peer.shutdown(socket.SHUT_WR)
+    assert live.core("debug_reach_write", run.handle, b"hello".hex())
+    assert live.core("debug_reach_eof", run.handle)
+    run.until(lambda end: end["state"] == "closed")
+    assert run.last["reason"] == "eof" and run.out == data
+    assert everything(peer) == b"hello"
+    assert wait_for(lambda: not live.reach._connections)

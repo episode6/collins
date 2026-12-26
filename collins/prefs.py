@@ -9,6 +9,7 @@ from __future__ import annotations
 import shlex
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 
 import gi
@@ -31,6 +32,7 @@ from . import (  # noqa: E402
     notifysound,
     prefslayout,
     prefssearch,
+    reachroutes,
     reachstatus,
     remotecli,
     remotenotify,
@@ -367,6 +369,7 @@ class PreferencesDialog(Adw.Dialog):
             "composer": self._build_composer_group,
             "terminal": self._build_terminal_group,
             "footer_apps": self._build_footer_apps_group,
+            "client_access": self._build_client_access_group,
             "pull_requests": self._build_pr_group,
             "git": self._build_git_group,
             "web": self._build_web_group,
@@ -1414,6 +1417,74 @@ class PreferencesDialog(Adw.Dialog):
         self._footer_apps_group.set_visible(apilink.is_local())
         return self._footer_apps_group
 
+    def _build_client_access_group(self, state: AppState) -> _SearchableGroup:
+        """What this device lends a session (client reach), so far its networks.
+        A window on the service's own machine lends nothing and shows none of
+        it."""
+        group = _SearchableGroup(
+            title=_("Client access"),
+            description=_(
+                "Subnets lent to a session with Network on. Empty: this device's Ethernet "
+                "and Wi-Fi networks. Does not limit Commands."
+            ),
+        )
+        self._networks_row = Adw.EntryRow(title=_("Networks"), show_apply_button=True)
+        self._networks_row.set_text(reachroutes.join_routes(state.get_setting("reach_routes")))
+        self._networks_detect = Gtk.Button(label=_("Detect"), valign=Gtk.Align.CENTER)
+        self._networks_detect.connect("clicked", self._on_networks_detect)
+        self._networks_row.add_suffix(self._networks_detect)
+        self._networks_row.connect("changed", self._on_networks_changed)
+        self._networks_row.connect("apply", self._on_networks_apply)
+        group.add(
+            _searchable(self._networks_row, _("Detect"), "reach", "lan", "subnet", "cidr", "route", "vpn"),
+            "reach_routes",
+        )
+        group.remote_only = True
+        group.set_visible(not apilink.is_local())
+        return group
+
+    def _on_networks_changed(self, row: Adw.EntryRow) -> None:
+        row.remove_css_class("error")
+        self._networks_detect.set_label(_("Detect"))
+
+    def _on_networks_apply(self, row: Adw.EntryRow) -> None:
+        """Keep what the box holds, once it is asked for and never as it is
+        typed: half of a list is a list too, and says something else. One bad
+        entry keeps the stored list as it was."""
+        routes = reachroutes.split_routes(row.get_text())
+        if routes is None:
+            row.add_css_class("error")
+        else:
+            self._set_networks(routes)
+
+    def _set_networks(self, routes: list[str]) -> None:
+        self._networks_row.set_text(reachroutes.join_routes(routes))
+        if routes != self._state.get_setting("reach_routes"):
+            self._state.set_setting("reach_routes", routes)
+            # What is lent already follows at once, a connection included.
+            reach = getattr(Gio.Application.get_default(), "reach_client", None)
+            if reach is not None:
+                reach.routes_changed()
+            self._on_change()
+
+    def _on_networks_detect(self, button: Gtk.Button) -> None:
+        """Fill the box with the networks this device is on now, and keep them.
+        With none found the box stays as it is, and the button says so."""
+        button.set_sensitive(False)
+
+        def landed(routes: list[str]) -> bool:
+            button.set_sensitive(True)
+            if routes:
+                self._set_networks(routes)
+            else:
+                button.set_label(_("None found"))
+            return GLib.SOURCE_REMOVE
+
+        def work() -> None:
+            GLib.idle_add(landed, reachroutes.detect_routes(), priority=GLib.PRIORITY_DEFAULT)
+
+        threading.Thread(target=work, name="collins-detect-routes", daemon=True).start()
+
     def _build_pr_group(self, state: AppState) -> _SplitGroup:
         pr_group = _SplitGroup(title=_("Pull requests"))
         pr_scale_row = Adw.SpinRow.new_with_range(50, 300, 5)
@@ -2115,8 +2186,10 @@ class PreferencesDialog(Adw.Dialog):
         for page in self._pages:
             count = 0
             for group in page.groups:
-                if getattr(group, "local_only", False) and not apilink.is_local():
-                    group.set_visible(False)  # a local extra's settings: never offered
+                if getattr(group, "remote_only" if apilink.is_local() else "local_only", False):
+                    # A local extra's settings away from the service's machine,
+                    # or what a window over ssh lends, on it: never offered.
+                    group.set_visible(False)
                     continue
                 if group.absent:
                     group.set_visible(False)  # its family is not served any more (D5)

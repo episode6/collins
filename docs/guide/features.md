@@ -2143,7 +2143,7 @@ is hidden rather than greyed out:
 | `shells` | The terminal panel, its toggle and Ctrl+J |
 | `composer` | Typing into the composer: keys go to the agent, Send and the model and effort menus type into an empty box only, and a closed draft is kept rather than put back |
 | `internal` | *Restart service* and the CLI path row |
-| `reach` | The footer's *Client access* chip, the *Client network for new sessions* and *Commands on clients* switches |
+| `reach` | The footer's *Client access* chip, the *Client network for new sessions* and *Commands on clients* switches, the *Client access* group |
 | `web` | The Preferences group *Web interface* |
 
 The one exception is a `collins-service` older than this window, which an
@@ -2220,7 +2220,12 @@ split / stacked), **Line numbers**, **Wrap long lines**, **Highlight
 changed words** and **Hide whitespace changes**, **Show untracked
 files**, **Commits per page**, and a **Default parent branch** to measure branches against when
 git shows no stack and no pull request names one — a **Web interface**
-group ([Web interface](#web-interface)) — and the **Footer
+group ([Web interface](#web-interface)) — a **Client access**
+group, in a window connected to a service on another machine — its
+**Networks** row is the subnets this device may lend a session, separated by
+commas; empty, they are the private networks it is on by Ethernet or Wi-Fi,
+never a VPN's or a container's, and **Detect** fills the row in with those.
+Nothing uses them yet: no session can be lent a network — and the **Footer
 apps** list — reachable from
 the sidebar menu or `Ctrl+,`.
 

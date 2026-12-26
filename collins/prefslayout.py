@@ -39,6 +39,7 @@ GROUPS: tuple[str, ...] = (
     "composer",
     "terminal",
     "footer_apps",
+    "client_access",
     "pull_requests",
     "git",
     "web",
@@ -56,6 +57,7 @@ GROUP_FAMILIES: dict[str, str] = {
     "sandbox": protocol.CAP_SANDBOX,
     "pull_requests": protocol.CAP_PRS,
     "git": protocol.CAP_GIT,
+    "client_access": protocol.CAP_REACH,
     "web": protocol.CAP_WEB,
 }
 
@@ -78,6 +80,7 @@ GROUP_SIDES: dict[str, str] = {
     "composer": "device",
     "terminal": "device",
     "footer_apps": "device",
+    "client_access": "device",
     "pull_requests": "mixed",
     "git": "mixed",
     "web": "service",
@@ -117,6 +120,7 @@ GROUP_SETTINGS: dict[str, tuple[str, ...]] = {
                  "attach_overlay_button"),
     "terminal": ("font", "scrollback", "terminal_theme", "terminal_max_width", "easy_copy_paste"),
     "footer_apps": ("footer_apps",),
+    "client_access": ("reach_routes",),
     "pull_requests": ("pr_font_scale", "pr_inline_images", "open_pr_panel_on_attach",
                       "confirm_merges", "refresh_prs_on_launch", "attach_prompt_prs",
                       "pr_title_sessions"),

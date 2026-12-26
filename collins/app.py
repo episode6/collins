@@ -40,6 +40,7 @@ from . import (
     prstatus,
     ptyclient,
     quitrules,
+    reachroutes,
     reachstatus,
     remotecli,
     remotediffs,
@@ -2715,7 +2716,13 @@ class App(Adw.Application):
         apilink.set_current(link)
         # What this device lends a session (client reach): one for the app's
         # life, as the link is, emptied whenever the link goes down.
-        self.reach_client = ReachClient(link, is_local=apilink.is_local, has_family=apilink.has)
+        self.reach_client = ReachClient(
+            link,
+            is_local=apilink.is_local,
+            has_family=apilink.has,
+            # Asked for at each offer of the network, on the client's own thread.
+            routes=lambda: reachroutes.current_routes(self.state.get_setting("reach_routes")),
+        )
         self.state = RemoteState(link, ui=self._ui, on_refused=self._show_refused_write)
         # The PR hub too is mirrored (remoteprs): the service keeps it, gh runs
         # there, and the same subscribe fills the copy.
