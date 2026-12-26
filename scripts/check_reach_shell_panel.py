@@ -745,7 +745,27 @@ def steps():
     check("a saved one whose number an ordinary shell has is an ordinary terminal",
           len(tab.panel_shells()) == 1 and shell.pty_id == ordinary["pty"] and not shell.network
           and shell.page_title().startswith("Terminal ") and shell.page_icon() is None, titles(tab))
-    tab._dock.close_page(shell)
+    # The attach has the last word, over what the page was built as.
+    yield from go(B)
+    joined = theirs.request({"t": "spawn", "kind": "shell", "cwd": REPO, "handle": handle, "reach": True, **size})
+    find = type(tab).find_live_shells
+
+    def told_wrong(tab):
+        find(tab)
+        for entry in tab._live_shells:
+            entry.update(reach=None if entry.get("reach") else "joined")
+
+    type(tab).find_live_shells = told_wrong
+    tab = yield from go(A)
+    type(tab).find_live_shells = find
+    yield from until(lambda: len(tab.panel_shells()) == 2 and all(s.pty_id for s in tab.panel_shells()))
+    kinds = {s.pty_id: (s.network, s.page_title().split()[0], "reach" in s.page_state()) for s in tab.panel_shells()}
+    check("built as the other kind, each is what the service says it is",
+          kinds == {ordinary["pty"]: (False, "Terminal", False), joined["pty"]: (True, "Network", True)}, kinds)
+    check("...and so are their tabs", sorted(titles(tab)) == sorted(s.page_title() for s in tab.panel_shells()),
+          titles(tab))
+    for shell in tab.panel_shells():
+        tab._dock.close_page(shell)
     yield from until(lambda: listed(A) == [])
 
     # -- saved, its shell gone --
