@@ -49,9 +49,8 @@ os.environ["XDG_STATE_HOME"] = f"{E2E}/state"
 # The scratch cache below is for the blob cache the pictures are staged in.
 # Mesa's shader cache lives under XDG_CACHE_HOME too, and must stay where
 # it was: with a cache that is empty on every run, the first frame of the
-# expanded description compiles its shaders (software GL under Xvfb) and
-# outlasts the 150 ms `later` before the fence's height is read, which is
-# then the text view's unvalidated 8 px.
+# expanded description compiles its shaders (software GL under Xvfb), which
+# takes a while each time.
 os.environ.setdefault(
     "MESA_SHADER_CACHE_DIR", os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
 )
@@ -272,7 +271,20 @@ def step_loaded() -> bool:
         texts(the_fold._preview),
     )
     the_fold.set_expanded(True)
-    return later(step_expanded)
+    return later(step_drawn)
+
+
+def step_drawn() -> bool:
+    """On once the fence has its height. A text view's first layout has none of
+    its text (8 px, the margins); the text is measured a frame later, whenever
+    that comes. Past the bound the height is read as it is."""
+    view = find(fold(state["page"])._full, lambda w: isinstance(w, GtkSource.View))
+    state["draw_waits"] = state.get("draw_waits", 0) + 1
+    if view is not None and state["draw_waits"] <= 200:
+        line = view.get_iter_location(view.get_buffer().get_start_iter())
+        if not 0 < line.height <= view.get_height():
+            return later(step_drawn, 50)
+    return step_expanded()
 
 
 def step_expanded() -> bool:
