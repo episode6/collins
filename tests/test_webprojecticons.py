@@ -80,6 +80,32 @@ def test_a_thread_that_cannot_start_is_tried_again():
     assert held.held("/a")
 
 
+def test_a_thread_that_never_lands_is_given_up_on():
+    """A folder on a mount that hangs: the others are read again, and what the
+    lost thread says, if it ever does, counts for nothing."""
+    files = {"/a": b"A", "/b": b"B"}
+    held, run, now, read = shelf(files)
+    held.look(["/a"])
+    lost = run.jobs.pop()
+    now[0] += webprojecticons.GIVE_UP_S - 1
+    held.look(["/b"])
+    assert not run.jobs
+    now[0] += 1
+    held.look(["/b"])
+    run.land()
+    assert held.held("/b") and held.held("/a") is None and read == ["/b"]
+    held.look(["/a"])
+    assert not run.jobs  # not at once
+    files["/a"] = b"old"
+    lost[1](lost[0]())
+    assert held.held("/a") is None
+    now[0] += webprojecticons.LOOK_S
+    files["/a"] = b"new"
+    held.look(["/a"])
+    run.land()
+    assert held.held("/a").data == b"new"
+
+
 def test_the_folders_remembered_are_bounded(monkeypatch):
     monkeypatch.setattr(webprojecticons, "ROOTS_MAX", 3)
     held, run, now, _read = shelf({f"/{n}": b"x" for n in range(10)})

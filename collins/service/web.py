@@ -146,7 +146,8 @@ ICON_HEADERS = {
 }
 # Asked for by its version, it is the browser's to keep: a list of projects is
 # otherwise a connection for each, every time, and twenty a second are answered.
-ICON_HEADERS_KEPT = {**ICON_HEADERS, "Cache-Control": "private, max-age=31536000, immutable"}
+# It is the one thing a phone keeps past its pairing, so for a week and no more.
+ICON_HEADERS_KEPT = {**ICON_HEADERS, "Cache-Control": "private, max-age=604800, immutable"}
 
 # What the person is told. The device's name goes last: the phone chose it, and
 # there it cannot pass for the address.
@@ -236,7 +237,7 @@ def _on_thread(work: Callable[[], object], landed: Callable[[Any], None]) -> Non
 
         GLib.idle_add(land, priority=GLib.PRIORITY_DEFAULT)
 
-    threading.Thread(target=run, name="collins-web-cert", daemon=True).start()
+    threading.Thread(target=run, name="collins-web-worker", daemon=True).start()
 
 
 def _debug_seconds(name: str, default: float, debug: bool) -> float:

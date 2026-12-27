@@ -26,7 +26,13 @@ from . import blobs
 log = logging.getLogger(__name__)
 
 LOOK_S = 30.0  # a folder is read again this long after it was
-ROOTS_MAX = 256  # the folders remembered, and the most read at once
+# The folders remembered, and the most read at once. With more projects than
+# this the oldest are forgotten at each landing and read again by the page that
+# lists them, which shows the picture of their kind meanwhile.
+ROOTS_MAX = 256
+# A thread that has not landed by then is given up on: a folder on a mount that
+# hangs (a stale NFS, a dead FUSE) would otherwise stop every icon for good.
+GIVE_UP_S = 60.0
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,8 @@ class Shelf:
         self._seen: dict[str, tuple[float, Icon | None]] = {}
         self._wanted: set[str] = set()
         self._reading: set[str] = set()  # on the thread now
+        self._began = 0.0  # when that thread started
+        self._batch = 0  # which thread's landing counts
 
     def held(self, root: str) -> Icon | None:
         """The icon of the project in *root* as last read; None for none, and
@@ -75,6 +83,13 @@ class Shelf:
             due = seen is None or now - seen[0] >= LOOK_S
             if root and due and root not in self._reading:
                 self._wanted.add(root)
+        if self._reading and now - self._began >= GIVE_UP_S:
+            log.warning("web interface: reading project icons took too long, and is given up on")
+            # Not read again at once: the folder that hangs would take the next thread too.
+            for root in self._reading:
+                self._seen.setdefault(root, (now, None))
+            self._wanted -= self._reading
+            self._reading = set()
         self._start()
 
     def _start(self) -> None:
@@ -83,6 +98,9 @@ class Shelf:
         batch = sorted(self._wanted)[:ROOTS_MAX]
         self._wanted.difference_update(batch)
         self._reading = set(batch)
+        self._began = self._clock()
+        self._batch += 1
+        mine = self._batch
 
         def work() -> dict[str, Icon | None]:
             found = {}
@@ -95,12 +113,14 @@ class Shelf:
             return found
 
         try:
-            self._run(work, self._landed)
+            self._run(work, lambda found: self._landed(mine, found))
         except Exception:
             self._reading = set()
             log.exception("web interface: the project icons are not read")
 
-    def _landed(self, found: dict[str, Icon | None]) -> None:
+    def _landed(self, batch: int, found: dict[str, Icon | None]) -> None:
+        if batch != self._batch or not self._reading:
+            return  # given up on, and whatever it read is old
         self._reading = set()
         now = self._clock()
         for root, icon in found.items():

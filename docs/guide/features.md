@@ -2346,8 +2346,9 @@ opening the page does not use it up: the button does.
   collins-service --web-unpair ID     # that one, or `all`
   ```
 
-  A revoked phone is refused at its next request, whatever page it has open. The
-  sessions it started run on. Switching the web interface off unpairs nobody: a
+  A revoked phone is refused at its next request, whatever page it has open. Its
+  browser keeps no page; it may keep the project icons it was shown for up to a
+  week. The sessions it started run on. Switching the web interface off unpairs nobody: a
   paired phone is let in again when it is back on.
 - **A revoke that could not be saved** (a full disk) still holds: the phone is out,
   Preferences and `--web-devices` say *A revoke is not saved yet*, and the service

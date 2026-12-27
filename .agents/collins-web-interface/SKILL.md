@@ -268,9 +268,13 @@ answers a 303 to `/` with the cookie.
   is shown, so a phone's first list has them. A group with none has a picture drawn
   in the page (`webpages.GROUP_ICONS`), which asks for nothing.
 - **An icon is `/p/<name>/icon?v=<hash of its bytes>`**, a paired phone's. Asked for
-  by the version held it is `immutable`, since every icon is a connection of its own
+  by the version held it is the browser's for a week (`immutable`), since every icon is a connection of its own
   and a source is answered twenty a second; by any other it is `no-store`. On the
-  list the pictures are `loading="lazy"` for the same reason.
+  list the pictures are `loading="lazy"` for the same reason. It is the one response
+  that is not `no-store`: a revoked phone's browser may keep a project's icon, by an
+  address with the project's name, until the week is over.
+- **A thread that does not land in `GIVE_UP_S` is given up on** (a folder on a mount
+  that hangs), and a late landing counts for nothing (`Shelf._batch`).
 - **It is a repository's file, served under `ICON_HEADERS`**, not the pages' policy:
   `sandbox`, nothing from any origin, and inline styles and an embedded PNG, which
   icons are drawn with and the pages' own policy would strip. As an `<img>` nothing
