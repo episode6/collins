@@ -34,6 +34,9 @@ PROBLEMS = {
     "nonlocal-bind": N_(
         "Letting in only addresses listed one by one: this system lets a program use any address"
     ),
+    "cert-address": N_(
+        "The certificate is not for the address the machine has now: renew it, and trust it on every phone"
+    ),
 }
 
 # The two that are the certificate's, with the listener up: a renewal failed.

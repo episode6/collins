@@ -49,7 +49,8 @@ downloads of each version, see the
   you type, as a draft that every window has too, and a window's drafts are on
   the phone.
   It has a certificate it makes for its own address, and is off by default,
-  only to the addresses you list, set up in Preferences → *Service* → *Web
+  only to the addresses you list (`*` for all, as for the address it listens
+  on), set up in Preferences → *Service* → *Web
   interface*. The same group says whether it listens and what is in the way,
   shows a QR code that pairs a phone, lists the paired ones with a *Revoke*
   each, and renews the certificate; on a box with no window,

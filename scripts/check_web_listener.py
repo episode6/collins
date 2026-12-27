@@ -899,6 +899,29 @@ def check_another_address(service: Service) -> None:
     check("and the old one's refuses", refused.startswith("certificate"), refused)
 
 
+def check_every_address(service: Service) -> None:
+    """On `*`, with everybody let in: each address answers by its own name, and
+    the machine itself is still nobody."""
+    port = free_port()
+    service.set(web_bind="*", web_port=port, web_allowed_sources="*")
+    status = service.wait(lambda s: s["listening"] and s["url"].endswith(f":{port}/"))
+    shown = status["url"]
+    check("on every address, one is shown", "0.0.0.0" not in shown and "[::]" not in shown, status)
+    refused = Phone(port).refused()
+    check("a star does not let the machine itself in", refused.startswith("closed"), refused)
+    service.set(web_allowed_sources=f"* {LOOPBACK}")
+    check("listed by itself it is let in", Phone(port).get("/cert")[0] == 200)
+    own = other_own_address()
+    if own is None:
+        print("skip  every address: this machine has no other of a private network")
+    else:
+        service.set(web_allowed_sources=f"* {own}")
+        check("and its other address answers, in the same certificate",
+              Phone(port, host=own, source=own).get("/cert")[0] == 200)  # fmt: skip
+    service.set(web_bind="127.0.0.2", web_allowed_sources=LOOPBACK)
+    service.wait(lambda s: s["listening"] and "127.0.0.2" in s["url"])
+
+
 def check_off(service: Service, descriptors: int) -> None:
     port = int(service.status()["url"].rstrip("/").rsplit(":", 1)[1])
     service.set(web_enabled=False)
@@ -969,6 +992,7 @@ def main() -> int:
     check_drip(phone)
     check_taken_port(service)
     check_another_address(service)
+    check_every_address(service)
     check_off(service, descriptors)
     check_log()
     check_unsaved(service)

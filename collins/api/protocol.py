@@ -897,7 +897,8 @@ _REACH_ARGV = Field(K_LIST, low=1, high=REACH_ARGV_MAX, item=_s(REACH_ARG_MAX))
 # The web interface (the `web` cap): the pages a server offers a phone's
 # browser. A problem a client does not know is shown as it is.
 WEB_PROBLEMS = frozenset(
-    {"bind", "port", "no-sources", "sources", "nonlocal-bind", "openssl", "cert", "listen"}
+    {"bind", "port", "no-sources", "sources", "nonlocal-bind", "openssl", "cert", "listen",
+     "cert-address"}
 )
 WEB_FINGERPRINT_MAX = 95  # 32 pairs of hex digits and their colons
 WEB_DEVICES_MAX = 20
@@ -3691,13 +3692,15 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     ),
     "web_enabled": ServiceSetting("boolean", "Serve the web interface."),
     "web_bind": ServiceSetting(
-        "string", "The one address it listens on: an IPv4 or IPv6 address of a private network.",
+        "string",
+        "The address it listens on: an IPv4 or IPv6 address of a private network, `*` for every address of "
+        "the server's machine, or `0.0.0.0` for every IPv4 one.",
     ),
     "web_port": ServiceSetting("integer", "Its TCP port, 1024 to 65535."),
     "web_allowed_sources": ServiceSetting(
         "string",
-        "The addresses and ranges that may connect to it, separated by spaces or commas. An address of the "
-        "server's own machine has to be listed by itself, not by a range.",
+        "The addresses and ranges that may connect to it, separated by spaces or commas; `*` is every "
+        "address. An address of the server's own machine has to be listed by itself, not by a range or `*`.",
     ),
     "web_names": ServiceSetting("string", "Further names its certificate is for, separated by spaces."),
     "attach_prompt_prs": ServiceSetting("boolean", "Attach pull requests a session's first prompt links to."),
@@ -4083,7 +4086,9 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
             "taken, or the address is not this machine's; the server tries again by itself).",
             "`web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the "
             "list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program "
-            "use any address, so no range lets anybody in and only addresses listed one by one do). "
+            "use any address, so no range lets anybody in and only addresses listed one by one do), or "
+            "`cert-address` (listening on every address, the certificate is not for the one in `url`, "
+            "which `detail` has: a `web.renew-cert` makes one that is). "
             "`openssl` or `cert` while it listens is a `web.renew-cert` that failed: the certificate it had "
             "is still the one it serves.",
             "`web.pair`: a phone gets no page but the pairing one, and the certificate's, until its browser "

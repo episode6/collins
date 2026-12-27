@@ -67,6 +67,12 @@ of `web.SETTINGS` changed; a failure there never fails the write.
   lands on nothing.
 - A changed allow list never touches the listener or its connections; another
   address or port closes it and every connection first.
+- **On `*` or `0.0.0.0`** `settings.bind` is `is_unspecified`: the certificate is for
+  all of `webauth.machine_addresses`, `Host` must be the address the connection came
+  in on (or a name), and the address shown is the default route's (`reached_at`). An
+  address that comes later makes no new certificate once a phone is paired, or a
+  laptop's phones would trust one per network: `problem` is `cert-address` until
+  *Renew certificate*. With nobody paired `_look_at_address` renews it, each minute.
 - A bind that fails (`listen`) is tried again every 60 s, a certificate that
   fails (`openssl`, `cert`) once a day or on the next settings change, which
   the `openssl` sentence tells the user to make.
@@ -355,8 +361,9 @@ notices. The records are the window's (`collins-composer-and-new-chat`).
 
 ## Rules that hold for every later PR
 
-- Never a plain-HTTP listener, a wildcard or public bind, or a certificate that
-  can sign another.
+- Never a plain-HTTP listener, or a certificate that can sign another. A bind on
+  every address (`*`, `0.0.0.0`) and a list of everybody (`*`) are the person's to
+  write (the user's ruling, 2026-12-27) and never a default.
 - Every response goes through `_respond` or `_refuse`, which put `HEADERS` on it.
   The policy forbids inline script and style: a page has neither, nor anything
   from another origin. A page works with scripting off.

@@ -431,6 +431,30 @@ def test_the_real_openssl_makes_a_leaf_for_one_address(tmp_path, monkeypatch):
     assert v6.ok and v6.sans == ("IP:fd00::1",), v6.detail
 
 
+def test_a_listener_on_every_address_has_one_certificate_for_them(fake, tmp_path, monkeypatch):
+    held = []
+
+    def ensure(*addresses, names=(), bind="::"):
+        held[:] = [ipaddress.ip_address(address) for address in addresses]
+        got = webcert.ensure(tmp_path / "web", bind, names, now=NOW)
+        assert got.ok, got.detail
+        return got
+
+    monkeypatch.setattr(webcert.webauth, "machine_addresses", lambda _bind: list(held))
+    ipv4 = ensure("192.168.1.20", "127.0.0.1", bind="0.0.0.0")
+    made = ensure("192.168.1.20", "10.0.0.7", "127.0.0.1")
+    assert ipv4.made and made.made  # IPv6 too is more than it was for
+    assert not ensure("192.168.1.20", "127.0.0.1", bind="0.0.0.0").made
+    assert made.sans == ("IP:192.168.1.20", "IP:10.0.0.7", "IP:127.0.0.1")
+    # Another network, one gone, none at all: the phones keep what they trust.
+    for addresses in (["10.9.9.9", "127.0.0.1"], ["10.0.0.7", "127.0.0.1"], ["127.0.0.1"]):
+        assert not ensure(*addresses).made, addresses
+    assert ensure("10.9.9.9", "127.0.0.1", names=["box"]).sans == ("IP:10.9.9.9", "IP:127.0.0.1", "DNS:box")
+    # To one address and back, each has its own.
+    assert webcert.ensure(tmp_path / "web", "10.9.9.9", [], now=NOW).sans == ("IP:10.9.9.9",)
+    assert ensure("10.9.9.9", "127.0.0.1").made
+
+
 def test_no_pure_module_of_the_web_interface_loads_gi():
     probe = (
         "import sys, collins.webauth, collins.webcert, collins.remotelink\n"
