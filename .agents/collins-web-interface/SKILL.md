@@ -231,6 +231,10 @@ answers a 303 to `/` with the cookie.
   of (`store.row_items`, `resolved_project_order`) under the sidebar's own three
   steps, Favorites, Chats, projects. When the sidebar's grouping changes, this
   changes with it, and `check_web_sidebar.py` says so.
+- **What runs comes first on a group's page** (`running`, on every page of the list;
+  `sessions` are the others, thirty to a page). The form is then behind a button
+  (`webpages.new_path`, `?new=1`); a `?draft=` and a form that came back show it
+  always. A row with a link leads to Claude, and *Details* to `/s/<id>`.
 - **What is out of sight is not there**: not listed, and its `/s/<id>` a 404, even
   while a window shows the archive.
 - **A project's name is looked up, never used**: a name in an address is compared

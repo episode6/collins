@@ -151,21 +151,23 @@ class Links:
         return LINK
 
 
-def test_thirty_to_a_page_and_the_links_of_that_page_alone(staged):
+def test_what_runs_is_on_every_page_and_thirty_of_the_rest(staged):
     staged.stage(*[(f"s{n}", "/w/alpha") for n in range(65)])
-    for name in ("s0", "s31", "s64"):
+    for name in ("s0", "s31"):
         staged.run(staged.ids[name])
+    staged.store.set_background(staged.ids["s64"], "running")
     links = Links()
     key = ("proj", "alpha")
     page = weblists.group(staged, key, "2", links)
     assert (page["page"], page["pages"], page["kind"], page["name"]) == (2, 3, "proj", "alpha")
-    assert [one["title"] for one in page["sessions"]] == [f"s{n}" for n in range(30, 60)]
-    assert links.asked == [staged.store.get_session(staged.ids["s31"]).jsonl_path]
-    assert [one["link"] for one in page["sessions"][:3]] == ["", LINK, ""]
+    runs = [(one["title"], one["link"]) for one in page["running"]]
+    assert runs == [("s0", LINK), ("s31", LINK), ("s64", "")]
+    assert [one["title"] for one in page["sessions"]] == [f"s{n}" for n in range(32, 62)]
+    assert links.asked == [staged.store.get_session(staged.ids[name]).jsonl_path for name in ("s0", "s31")]
     for asked, at in (("", 1), ("0", 1), ("-1", 1), ("x", 1), ("3", 3), ("4", 3), ("9" * 5000, 1), ("²", 1)):
         assert weblists.group(staged, key, asked, Links())["page"] == at, asked[:9]
     weblists.home(staged)
-    assert len(links.asked) == 1  # none for the projects
+    assert len(links.asked) == 2  # none for the projects
 
 
 def test_a_group_that_is_not_listed_is_none(staged, tmp_path):
@@ -239,6 +241,7 @@ def test_a_page_asks_the_pty_table_once(staged, tmp_path, monkeypatch):
     monkeypatch.setattr(staged, "_running", lambda: asked.append(1) or {staged.ids["a1"]})
     rows = {row["name"]: row["running"] for row in weblists.home(staged)}
     assert len(asked) == 1 and rows.pop("alpha") == 1 and not any(rows.values())
+    assert len(weblists.group(staged, ("proj", "alpha"), "", Links())["running"]) == 1 and len(asked) == 2
     monkeypatch.setattr(staged, "_running", lambda: 1 / 0)
     assert not any(row["running"] for row in weblists.home(staged))
 

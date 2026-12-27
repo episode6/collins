@@ -646,6 +646,12 @@ def test_a_running_session_has_its_link(lists):
     assert page.count(href) == 1 and one + "/resume" not in page
     assert page.count(f'action="/s/{two}/resume"') == 1
     assert href in lists.get(f"/s/{one}").text
+    # What runs, and a button for the form.
+    assert 'href="/p/alpha?new=1"' in page and 'id="new"' not in page
+    assert 'id="new"' in lists.get("/p/alpha?new=1").text
+    assert 'id="new"' in lists.get("/p/alpha?draft=draft-none").text  # which says that it is gone
+    refused = lists.post("/p/alpha/new")
+    assert refused.status == 422 and 'id="new"' in refused.text
     assert "claude.ai" not in lists.get(f"/s/{two}").text and "claude.ai" not in lists.get("/").text
 
 

@@ -522,7 +522,7 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
 
     check_draft(service, phone, get, send, until, here, work)
 
-    status, launch, _page, _form = send("/chats", "/chats/new", prompt="Just asking")
+    status, launch, _page, _form = send("/chats?new=1", "/chats/new", prompt="Just asking")
     check("a chat starts", status == 303 and until(lambda: link in get(launch)[1]), (status, get(launch)[1]))
     folders = [f"{E2E}/chats/{name}" for name in os.listdir(f"{E2E}/chats")]
     check("in a folder made for it", folders == [sent()[-1]["cwd"]], (folders, sent()[-1]))
@@ -533,7 +533,7 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
         # Bubblewrap works here, and refuses this check's own tree: /tmp is in
         # every box. (That a box is made is scripts/check_sandbox_launch.py's.)
         before, running = len(sent()), len(service.agents())
-        status, launch, _page, _form = send(here, f"{here}/new", prompt="In a box", sandboxed="1")
+        status, launch, _page, _form = send(f"{here}?new=1", f"{here}/new", prompt="In a box", sandboxed="1")
         page = get(launch)[1]
         check("one that gets no sandbox is not started", "so it was not started" in page, (status, page))
         drafts = service.link.call({"t": "state.get", "key": "new_chat_drafts"})["value"]
@@ -574,7 +574,7 @@ def check_draft(service: Service, phone: web_client.Phone, get, send, until, her
     """One is saved as the page's script does, opened, and started."""
     prompt = "Write <b>it</b> down\n\u201cfirst\u201d"
     SECRETS.append("Write <b>it</b> down")
-    _status, html = get(here)
+    _status, html = get(f"{here}?new=1")  # something runs there
     hidden = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', html))
     page = hidden["once"]
 

@@ -103,15 +103,19 @@ def adding(**kw):
     return {"csrf": "ab", "path": "", "trust": False, "notice": None, **kw}
 
 
-def a_group(*sessions, kind="proj", name="alpha", page=1, pages=1, form=None, drafts=(), kept=""):
+def a_group(
+    *sessions, kind="proj", name="alpha", page=1, pages=1, form=None, drafts=(), kept="", button=False
+):
+    """*button*: the page of a group where something runs, with no form."""
     return {
         "csrf": "ab",
         "kind": kind,
         "name": name,
         "page": page,
         "pages": pages,
-        "sessions": list(sessions),
-        "form": None if kind == "fav" else form or a_form(),
+        "running": [one for one in sessions if one["running"]],
+        "sessions": [one for one in sessions if not one["running"]],
+        "form": None if button or kind == "fav" else form or a_form(),
         "drafts": list(drafts),
         "kept": kept,
     }
@@ -245,14 +249,49 @@ def test_the_link_or_resume_or_nothing(render, model):
         return away, resumes, page.text
 
     away, resumes, text = shown(running=True, link=LINK, resumable=False)
-    assert away == [{"class": "row", "href": LINK, "target": "_blank", "rel": "noopener noreferrer"}]
-    assert resumes == [] and "Open in Claude" in text and "no Remote Control link" not in text
+    kind = "open" if model else "row"  # the whole row of a list
+    assert away == [{"class": kind, "href": LINK, "target": "_blank", "rel": "noopener noreferrer"}]
+    assert resumes == [] and "no Remote Control link" not in text
+    assert ("Details" if model else "Open in Claude") in text
     away, resumes, text = shown(running=True, resumable=False)
     assert away == [] and resumes == []
     assert ("no Remote Control link" in text) == (model is None)
     away, resumes, text = shown()
     assert away == [] and resumes == [f"/s/{ID}/resume"] and "no Remote Control link" not in text
     assert shown(resumable=False)[:2] == ([], [])
+
+
+@pytest.mark.parametrize(
+    "kind, name, new, label",
+    [("proj", "a b", "/p/a%20b?new=1", "New session"), ("chats", "", "/chats?new=1", "New chat")],
+)
+def test_what_runs_comes_first_with_a_button_for_the_form(kind, name, new, label):
+    runs = [session(running=True, link=LINK, resumable=False), session(running=True, resumable=False)]
+    rows = [{"id": DRAFT, "text": "Fix"}]
+
+    def shown(*sessions, **kw):
+        html = webpages.render_group(a_group(*sessions, kind=kind, name=name, drafts=rows, **kw), "en")
+        return html, Page(html)
+
+    html, page = shown(*runs, session(), button=True)
+    links = page.all("a", "href")
+    assert links == ["/", LINK, f"/s/{ID}", f"/s/{ID}", new, *links[5:7], f"/s/{ID}"]
+    assert DRAFT in links[5] and label in page.text and 'id="new"' not in html and "<script" not in html
+    assert re.findall("<h2>(.*?)</h2>", html) == ["Running", "Drafts", "Sessions"]
+    html, page = shown(*runs, session(), button=True, page=2, pages=3)
+    links = page.all("a", "href")
+    assert new in links and [one.partition("?")[2] for one in links[-2:]] == ["page=1", "page=3"]
+    assert re.findall("<h2>(.*?)</h2>", html) == ["Running", "Drafts", "Sessions"]
+    html, page = shown(*runs, button=True)  # nothing else is there
+    assert re.findall("<h2>(.*?)</h2>", html) == ["Running", "Drafts"] and "No sessions" not in page.text
+    html, page = shown(*runs)  # the form that was asked for
+    assert re.findall("<h2>(.*?)</h2>", html) == [label, "Drafts", "Running"]
+    assert new not in page.all("a", "href") and 'id="new"' in html
+
+
+def test_favorites_that_run_have_no_button():
+    html = webpages.render_group(a_group(session(running=True), session(), kind="fav", name=""), "en")
+    assert re.findall("<h2>(.*?)</h2>", html) == ["Running", "Sessions"] and "new=1" not in html
 
 
 def test_every_form_has_the_devices_field():

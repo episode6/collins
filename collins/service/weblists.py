@@ -69,12 +69,18 @@ def home(feed) -> list[dict]:
 
 
 def group(feed, key: tuple, page: str, links: LinkCache) -> dict | None:
-    """One group and the sessions on its page *page* (as the address has it;
-    the nearest there is, for one there is not) as `webpages.render_group`
-    takes them; None for a group that is not listed."""
-    sessions = dict(groups(feed)).get(key)
-    if sessions is None:
+    """One group as `webpages.render_group` takes it: every session of it that
+    runs, and of the others those on its page *page* (as the address has it; the
+    nearest there is, for one there is not). None for a group that is not
+    listed."""
+    found = dict(groups(feed)).get(key)
+    if found is None:
         return None
+    ptys = feed.running()
+    running, sessions = [], []
+    for one in found:
+        fields = feed.item_fields(one, ptys)
+        (running if _runs(fields) else sessions).append((one, fields))
     pages = max(1, -(-len(sessions) // PAGE))
     # Six digits: `int` takes its time over a very long one.
     at = min(max(1, int(page)), pages) if page.isdecimal() and len(page) <= 6 else 1
@@ -83,7 +89,8 @@ def group(feed, key: tuple, page: str, links: LinkCache) -> dict | None:
         "name": key[1],
         "page": at,
         "pages": pages,
-        "sessions": [_session(feed, one, links) for one in sessions[(at - 1) * PAGE : at * PAGE]],
+        "running": [_session(*row, links) for row in running],
+        "sessions": [_session(*row, links) for row in sessions[(at - 1) * PAGE : at * PAGE]],
     }
 
 
@@ -96,7 +103,7 @@ def session(feed, session_id: str, links: LinkCache) -> dict | None:
         return None
     item = feed.store.get_item(session_id)
     kind, name = item.group_key if item is not None else ("proj", found.project_name)
-    return {"group": {"kind": kind, "name": name}, "session": _session(feed, found, links)}
+    return {"group": {"kind": kind, "name": name}, "session": _session(found, feed.item_fields(found), links)}
 
 
 def _runs(fields: dict) -> bool:
@@ -105,8 +112,7 @@ def _runs(fields: dict) -> bool:
     return fields["running"] or bool(fields["background"])
 
 
-def _session(feed, session, links: LinkCache) -> dict:
-    fields = feed.item_fields(session)
+def _session(session, fields: dict, links: LinkCache) -> dict:
     runs = _runs(fields)
     return {
         "id": session.session_id,

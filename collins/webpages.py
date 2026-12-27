@@ -536,6 +536,11 @@ def draft_path(group: tuple[str, str], draft: str, kept: str = "") -> str:
     return f"{here}?draft={quote(draft, safe='', errors='surrogatepass')}{said}"
 
 
+def new_path(group: tuple[str, str]) -> str:
+    """The address of a group's page with its form, whatever runs there."""
+    return f"{group_path(*group)}?new=1"
+
+
 def _group_name(lang: str, group: dict) -> str:
     """The name of a group, escaped."""
     special = SPECIAL_GROUPS.get(group["kind"])
@@ -589,7 +594,7 @@ def _action(lang: str, session: dict, csrf: str) -> str:
     """What can be done with a session: its link, or Resume, or nothing."""
     if session["link"]:
         return (
-            f'<a class="row" href="{_h(session["link"])}" target="_blank" rel="noopener noreferrer">'
+            f'<a class="row" href="{_h(session["link"])}"{AWAY}>'
             f"{_t(lang, N_('Open in Claude'))}</a>"
         )
     if session["resumable"]:
@@ -597,16 +602,35 @@ def _action(lang: str, session: dict, csrf: str) -> str:
     return ""
 
 
-def _item(href: str, name: str, facts: str, action: str = "") -> str:
+# A page that is not ours, which opens beside it.
+AWAY = ' target="_blank" rel="noopener noreferrer"'
+
+
+def _item(href: str, name: str, facts: str, action: str = "", away: bool = False) -> str:
     """A row of a list; all of it is markup but *href*."""
+    opened = f'<a class="open" href="{_h(href)}"{AWAY if away else ""}>'
     return (
-        f'<li class="item"><a class="open" href="{_h(href)}"><span class="name">{name}</span>'
+        f'<li class="item">{opened}<span class="name">{name}</span>'
         f'<span class="facts">{facts}</span></a>{action}</li>'
     )
 
 
 def _list(items: list[str]) -> str:
     return '<ul class="list">\n' + "\n".join(items) + "\n</ul>"
+
+
+def _sessions(lang: str, sessions: list[dict], csrf: str) -> str:
+    """Rows of sessions. One with a link opens in Claude, and its own page is
+    behind a button; any other opens its own page."""
+    items = []
+    for session in sessions:
+        own, link = f"/s/{quote(session['id'], safe='')}", session["link"]
+        if link:
+            action = f'<a class="row quiet" href="{_h(own)}">{_t(lang, N_("Details"))}</a>'
+        else:
+            action = _action(lang, session, csrf)
+        items.append(_item(link or own, _h(session["title"]), _facts(lang, session), action, bool(link)))
+    return _list(items)
 
 
 # What is said of a word of `remotelink.on_at_startup`. Nothing for "unset": it
@@ -821,33 +845,29 @@ def _drafts(lang: str, group: tuple[str, str], drafts: list[dict]) -> list[str]:
 
 def render_group(model: dict, lang: str) -> str:
     """The sessions of a project, or of a group that is none. *model*: `csrf`,
-    the group's `kind` and `name`, its New session `form` (None where nothing
-    starts), its `drafts` (each an `id` and its `text`), what the address says of
-    the one in the form (`kept`: a word of `KEPT`, or "saved"), the `sessions` of
-    this `page` of `pages` (`render_session` says what one is)."""
+    the group's `kind` and `name`, its New session `form` (None for a button that
+    leads to it, and in Favorites, where nothing starts), its `drafts` (each an
+    `id` and its `text`), what the address says of the one in the form (`kept`: a
+    word of `KEPT`, or "saved"), the sessions that are `running`, and of the others
+    the `sessions` of this `page` of `pages` (`render_session` says what one is)."""
     here, csrf = group_path(model["kind"], model["name"]), model["csrf"]
+    group, form = (model["kind"], model["name"]), model["form"]
     parts = []
-    form = model["form"]
     if form is not None:
-        group = model["kind"], model["name"]
         parts.append(_new_session(lang, group, form, model["kept"], csrf))
         parts += _drafts(lang, group, model["drafts"])
+    if model["running"]:
+        parts.append(f"<h2>{_t(lang, N_('Running'))}</h2>")
+        parts.append(_sessions(lang, model["running"], csrf))
+    if form is None and model["kind"] != "fav":
+        label = N_("New chat") if model["kind"] == "chats" else N_("New session")
+        parts.append(f'<a class="row" href="{_h(new_path(group))}">{_t(lang, label)}</a>')
+        parts += _drafts(lang, group, model["drafts"])
+    if parts and (model["sessions"] or not model["running"]):
         parts.append(f"<h2>{_t(lang, N_('Sessions'))}</h2>")
     if model["sessions"]:
-        parts.append(
-            _list(
-                [
-                    _item(
-                        f"/s/{quote(session['id'], safe='')}",
-                        _h(session["title"]),
-                        _facts(lang, session),
-                        _action(lang, session, csrf),
-                    )
-                    for session in model["sessions"]
-                ]
-            )
-        )
-    else:
+        parts.append(_sessions(lang, model["sessions"], csrf))
+    elif not model["running"]:
         parts.append(f'<p class="dim">{_t(lang, N_("No sessions"))}</p>')
     page, pages = model["page"], model["pages"]
     if pages > 1:
