@@ -242,15 +242,16 @@ Feature-specific traps live in the feature skills; these are the general ones.
   Measured: twenty `GObject.Object`s in a cycle with their handler's owner,
   dropped on the main thread, were all finalized on a worker that only made
   lists; in the app, the diff view's `Gtk.GestureDrag`s on `collins-api`,
-  `git-checkout` and `filetree-list` (2 of 12 and 4 of 11 runs of
-  `check_single_tab.py`, up to 42 objects). GTK allows a widget's dispose
+  `git-checkout` and `filetree-list` (6 of 23 runs of
+  `check_single_tab.py`, up to 42 objects in one). GTK allows a widget's dispose
   on the main thread alone; no crash has been tied to this.
 - **Running the collector from the main loop was tried and taken out**
-  (`gcmain`, 2026-12-27): `gc.disable()` plus a timer that collects. With
-  full collections it stopped the window for a second (below). With one
-  increment a tick (`gc.collect(1)`, all Python 3.14 ever runs by itself),
-  at 1 s and at 100 ms, the total on the main thread fell (362 to 637 ms
-  against 640 to 1021 with a 600-hunk diff) and the worst pause rose there:
+  (PR 785, 2026-12-27; no trace of it is left in the code): `gc.disable()`
+  plus a timer that collects. With full collections it stopped the window
+  for a second (below). With one increment a tick (`gc.collect(1)`, all that
+  Python 3.14 ever runs by itself), every 1 s or every 100 ms, the main
+  thread spent less time on it in all (with a 600-hunk diff, 362 to 637 ms a
+  run against the interpreter's 640 to 1021) and its worst pause was longer:
   267 to 336 ms in three runs of four, against 94 to 144, always the same
   increment, after the last page was built. One collection takes all that
   was allocated since the one before, where the interpreter spreads it
