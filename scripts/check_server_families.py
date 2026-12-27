@@ -480,9 +480,11 @@ while True:
             # tells everybody as its probe ends, which on a slow machine is
             # after the subscribe and on most before the hello.
             heard: list = []
-            apilink.current().on("sandbox", heard.append)
+            link = apilink.current()
+            link.on("sandbox", heard.append)
             e2e_service.core_call("_on_probe", "")
             check("the service says that a sandbox can be built", wait_until(lambda: heard), heard)
+            link.off("sandbox", heard.append)
             check("the probe's word is unknown", sandboxstatus.probe_reason() is None, sandboxstatus.probe_reason())
             check("the project menu has no pin", "sidebar.project-sandbox" not in build_context(win, tab)["group"])
             check("no chip", tab._sandbox_chip.get_visible() is False)

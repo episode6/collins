@@ -502,6 +502,10 @@ downloads of each version, see the
   about a thousand pipes open under your user (many sessions, builds, a
   desktop), a sandboxed session or shell could hang on its command line before
   Claude Code started, and stay so. It starts now.
+- **A session you opened and never used stays gone after a crash.** A new
+  session or a fork that nobody had typed into was kept on the list of open
+  tabs when Claude Code took a moment to start, so a window that crashed or was
+  killed brought it back at the next launch. It is off the list now.
 - **Widgets are released on the window's main thread only.** Python's
   garbage collector could release a closed page's widgets on a background
   thread (the service connection's, a git run's), which GTK does not allow.
