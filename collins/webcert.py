@@ -146,7 +146,8 @@ def _constraints(bind: object, names: str | Iterable[str]) -> str:
     """The name constraints of the authority: what the certificate is for."""
     hosts = [ipaddress.ip_network(address) for address in _addresses(bind)]
     dns = webauth.valid_names(names) or [_NO_NAME]
-    fence = [*(f"IP:{host.network_address}/{host.netmask}" for host in hosts), *(f"DNS:{name}" for name in dns)]
+    fence = [f"IP:{host.network_address}/{host.netmask}" for host in hosts]
+    fence += [f"DNS:{name}" for name in dns]
     return ",".join(["critical", *(f"permitted;{one}" for one in fence)])
 
 
