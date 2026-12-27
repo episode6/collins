@@ -10,6 +10,7 @@ import ipaddress
 import json
 import logging
 import re
+import struct
 import types
 import uuid
 from pathlib import Path
@@ -508,7 +509,41 @@ def test_the_files(make):
     assert css.text == webpages.CSS and css.response.get_one("Content-Type").startswith("text/css")
 
 
-PUBLIC = ["/cert", "/collins.crt", "/collins.mobileconfig", "/static/app.css", "/pair"]
+@pytest.mark.parametrize("rel", ["icon", "apple-touch-icon"])
+def test_a_home_screen_gets_its_icon(make, rel):
+    front = make()
+    link = re.search(rf'<link rel="{rel}" [^>]*sizes="(\d+)x\1" href="([^"]+)">', ask(front, "/pair").text)
+    icon = ask(front, link[2])
+    assert icon.status == 200 and icon.response.get_one("Content-Type") == "image/png"
+    assert icon.body.startswith(b"\x89PNG\r\n\x1a\n")
+    assert struct.unpack(">II", icon.body[16:24]) == (int(link[1]),) * 2
+
+
+def test_an_installed_page_opens_in_its_own_window(make):
+    front = make()
+    link = re.search(r'<link rel="manifest" href="([^"]+)">', ask(front, "/pair").text)
+    msg = ask(front, link[1])
+    assert msg.response.get_one("Content-Type") == "application/manifest+json"
+    assert "manifest-src 'self'" in msg.response.get_one("Content-Security-Policy")
+    manifest = json.loads(msg.text)
+    assert (manifest["name"], manifest["start_url"], manifest["display"]) == ("Collins", "/", "standalone")
+    for icon in manifest["icons"]:
+        png = ask(front, icon["src"]).body
+        assert "{}x{}".format(*struct.unpack(">II", png[16:24])) == icon["sizes"]
+
+
+PUBLIC = [
+    "/cert",
+    "/collins.crt",
+    "/collins.mobileconfig",
+    "/static/app.css",
+    "/static/icon-192.png",
+    "/static/icon-512.png",
+    "/static/icon-maskable-512.png",
+    "/static/app.webmanifest",
+    "/static/apple-touch-icon.png",
+    "/pair",
+]
 
 
 @pytest.mark.parametrize("path", PUBLIC)
@@ -1160,7 +1195,7 @@ def test_pairing_lets_a_phone_in_and_tells(make, caplog):
     assert (row["id"], row["name"], row["source"]) == (device, "My {phone} <b>", PHONE)
     assert front.told == [f"A device was paired with the web interface from {PHONE}: My {{phone}} <b>"]
     home = ask(front, "/", Cookie=cookie)
-    assert home.status == 200 and "<h1>Projects</h1>" in home.text
+    assert home.status == 200 and "<h1>Collins Projects</h1>" in home.text
     assert f'name="csrf" value="{csrf(cookie)}"' in home.text and token not in home.text
     again = ask(front, "/pair", form={"code": code, "name": "x"})
     assert again.status == 403 and "used already" in again.text and len(front.told) == 1

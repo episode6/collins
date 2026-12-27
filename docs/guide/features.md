@@ -2384,6 +2384,14 @@ it on for every session. The projects page has a line when your settings, or the
 machine's managed ones, switch it off; it has none when nothing sets it, since Claude
 Code's own default then decides and Collins cannot see it.
 
+To keep it on the phone's home screen, choose *Add to Home screen* (or *Install*) in
+the browser's menu; on an iPhone, *Share* → *Add to Home Screen* (not tested on one).
+It is called *Collins*, has its icon, and opens on your projects in a window of its
+own, without the browser's bars. [Trust the certificate](#trust-the-certificate)
+first: Chrome installs no page it warns about, and adds a plain shortcut instead,
+which opens in a tab. If the app on an iPhone asks to be paired again (it may not share
+Safari's cookies), type the code there: the QR code opens Safari.
+
 ### Start a session from the phone
 
 A project's page has a **New session** form (behind a button while sessions run

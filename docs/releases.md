@@ -47,7 +47,8 @@ downloads of each version, see the
   sandbox and worktree choices of the window's own screen; an ended one is
   resumed, and a folder added as a project. What you write there is saved as
   you type, as a draft that every window has too, and a window's drafts are on
-  the phone.
+  the phone. Added to the phone's home screen, it has
+  Collins' name and icon and opens in a window of its own.
   It has a certificate it makes for its own address, which a phone trusts once
   (the projects page links to how), and is off by default,
   only to the addresses you list (`*` for all, as for the address it listens

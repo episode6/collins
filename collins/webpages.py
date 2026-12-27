@@ -18,6 +18,7 @@ GTK-free, and no `gi` at all.
 from __future__ import annotations
 
 import html
+import json
 import re
 from urllib.parse import quote
 
@@ -27,6 +28,31 @@ from .i18n import N_
 from .newchat import draft_label
 from .remotelink import RC_OFF, RC_OFF_MANAGED, RC_UNSET
 from .webauth import DEVICE_NAME_MAX
+
+ICON_PATH = "/static/icon-192.png"
+ICON_512_PATH = "/static/icon-512.png"
+MASKABLE_ICON_PATH = "/static/icon-maskable-512.png"
+TOUCH_ICON_PATH = "/static/apple-touch-icon.png"
+MANIFEST_PATH = "/static/app.webmanifest"
+
+# What makes a page on a home screen an app of its own, with no browser around it.
+# From whichever page it was added, it opens on the projects.
+MANIFEST = json.dumps(
+    {
+        "id": "/",
+        "name": "Collins",
+        "short_name": "Collins",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#262320",
+        "icons": [
+            {"src": ICON_PATH, "sizes": "192x192", "type": "image/png"},
+            {"src": ICON_512_PATH, "sizes": "512x512", "type": "image/png"},
+            {"src": MASKABLE_ICON_PATH, "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ],
+    }
+)
 
 CSS = """\
 :root {
@@ -386,14 +412,22 @@ def _page(lang: str, title: str, body: str) -> str:
     return _page_named(lang, _t(lang, title), body)
 
 
-def _page_named(lang: str, heading: str, body: str, back: str = "", head: str = "") -> str:
+def _page_named(
+    lang: str, heading: str, body: str, back: str = "", head: str = "", title: str = ""
+) -> str:
     """A whole page with a heading that is markup already, as *body* is, the
-    way back (`_back`) over it, and *head* for what else its head has."""
+    way back (`_back`) over it, *head* for what else its head has, and *title*
+    (markup) where that is not the heading's: a phone's home screen names its
+    shortcut by it, and takes the icons."""
     return (
         "<!DOCTYPE html>\n"
         f'<html lang="{_h(lang)}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{heading} · Collins</title>\n"
+        f"<title>{title or f'{heading} · Collins'}</title>\n"
+        '<meta name="apple-mobile-web-app-title" content="Collins">\n'
+        f'<link rel="manifest" href="{MANIFEST_PATH}">\n'
+        f'<link rel="icon" type="image/png" sizes="192x192" href="{ICON_PATH}">\n'
+        f'<link rel="apple-touch-icon" sizes="180x180" href="{TOUCH_ICON_PATH}">\n'
         f'<link rel="stylesheet" href="/static/app.css">\n{head}'
         f"</head>\n<body>\n<main>\n{back}<h1>{heading}</h1>\n{body}\n</main>\n</body>\n</html>\n"
     )
@@ -679,7 +713,7 @@ def render_home(model: dict, lang: str) -> str:
     # Who paired by the QR code never saw the pairing page's link to it.
     parts.append(f'<p class="dim"><a href="/cert">{_t(lang, N_("Trust this certificate"))}</a></p>')
     parts.append(_button(lang, "/logout", N_("Unpair this phone"), model["csrf"], quiet=True))
-    return _page(lang, N_("Projects"), "\n".join(parts))
+    return _page_named(lang, _t(lang, N_("Collins Projects")), "\n".join(parts), title="Collins")
 
 
 # The boxes of the New session form, by the name of each: what it says.

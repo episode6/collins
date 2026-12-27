@@ -79,7 +79,7 @@ import gi
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from .. import newchat, qrrender, remotelink, webauth, webcert, webpages  # noqa: E402
+from .. import newchat, qrrender, remotelink, webauth, webcert, webicons, webpages  # noqa: E402
 from ..api import protocol  # noqa: E402
 from ..i18n import N_  # noqa: E402
 from ..models import CHATS_GROUP, FAV_GROUP  # noqa: E402
@@ -126,6 +126,7 @@ PROBLEM_CERT_ADDRESS = "cert-address"
 HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; "
+        "manifest-src 'self'; "
         "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -305,6 +306,13 @@ class WebFront:
             "/collins.crt": {"GET": self._cert_file},
             "/collins.mobileconfig": {"GET": self._cert_profile},
             "/static/app.css": {"GET": self._css},
+            # Public, since a browser asks for a manifest without the cookie, and a
+            # home screen may ask for its icons so.
+            webpages.MANIFEST_PATH: {"GET": self._manifest},
+            webpages.ICON_512_PATH: {"GET": lambda msg, _asked: self._icon(msg, webicons.ICON_512)},
+            webpages.MASKABLE_ICON_PATH: {"GET": lambda msg, _asked: self._icon(msg, webicons.MASKABLE_512)},
+            webpages.ICON_PATH: {"GET": lambda msg, _asked: self._icon(msg, webicons.ICON_192)},
+            webpages.TOUCH_ICON_PATH: {"GET": lambda msg, _asked: self._icon(msg, webicons.TOUCH_ICON_180)},
         }
         self._paired: dict[str, dict[str, Callable]] = {
             "/": {"GET": self._home},
@@ -1217,6 +1225,12 @@ class WebFront:
 
     def _css(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         self._respond(msg, 200, "text/css; charset=utf-8", webpages.CSS)
+
+    def _manifest(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
+        self._respond(msg, 200, "application/manifest+json", webpages.MANIFEST)
+
+    def _icon(self, msg: Soup.ServerMessage, png: bytes) -> None:
+        self._respond(msg, 200, "image/png", png)
 
     def _script(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         self._respond(msg, 200, "text/javascript; charset=utf-8", webpages.NEW_SESSION_JS)
