@@ -263,20 +263,57 @@ Feature-specific traps live in the feature skills; these are the general ones.
   no git page 15 to 30 ms. Python 3.14 (thresholds `(2000, 10, 0)`) never
   runs one by itself. Don't add a `gc.collect()` to a path a person waits
   on.
-- **Which cycles the collector can free at all** (PyGObject 3.56, measured
-  with `weak_ref`): a widget whose own signal calls its own method, or a
-  gesture nobody else holds whose handler is its holder's method, is freed.
-  A wrapper with a handler **whose GObject something in C also holds** is
-  not, not even by `gc.collect()`: a `GestureDrag` after
-  `box.add_controller(drag)` with a handler on the object that holds the
-  box, or a child button `append`ed to the `Gtk.Box` subclass its `clicked`
-  calls. Any of three frees that last one, measured in isolation:
-  `run_dispose()` on the parent, removing the child, or disconnecting the
-  handler. Seen in the app too: of a detached tab's 341 event controllers,
-  339 outlived every collection, and a closed git page is never freed
-  (three `GitPage`s alive after three open-and-close rounds and full
-  collections, also once the tab was gone; eight pages of 600 hunks took
-  the window from 97,000 objects to 2.3 million). Not fixed.
+- **Which cycles nobody can free** (PyGObject 3.56, GTK 4; judged by
+  `GObject.weak_ref`). PyGObject shows the collector a wrapper's signal
+  closures only while its GObject's `ref_count` is 1, and a GObject that
+  something in C holds keeps its Python attributes and its closures alive from
+  where the collector cannot look. So a strong path **from anything a widget's C
+  side holds back to that widget** is a cycle for good, whatever collects:
+
+  | The handler or reference is strong | |
+  | --- | --- |
+  | a widget's own signal calls its own method | freed |
+  | a controller added to a widget, its handler the widget's method | leaks |
+  | a child's signal (at any depth) calls the parent's method, or a lambda that captures the parent | leaks |
+  | a child that stores its parent (`self._owner = owner`), no signal at all | leaks |
+  | a `Gio.SimpleAction` in a group inserted on the widget; a child's buffer or adjustment | leaks |
+  | `set_draw_func`, `add_tick_callback` (on the widget itself too), a list box's funcs, `Gtk.CallbackAction.new`, a `bind_property` transform, a pending `GLib.timeout_add` | leaks |
+  | a long-lived emitter (`Adw.StyleManager`) | leaks |
+  | plain widgets, no class of ours: a gesture on a label whose lambda captures the label, or is given it as a user argument | leaks |
+  | the same reading `gesture.get_widget()` | freed |
+  | a popover parented to a widget, its button's lambda capturing the widget | leaks |
+  | a plain helper whose method is a child's handler: holding that child / holding the parent | freed / leaks |
+
+  Each of them is freed when the path back is weak, and by its reference count
+  alone, in the close itself, when every handler is: that is `collins/weakly.py`,
+  and the rule in AGENTS.md. `check_widget_leak.py` (`weakly_live`) builds these
+  shapes through it in the running app.
+- **A wrapper is not the object.** A wrapper that nothing in Python holds is
+  dropped while its GObject lives; the next time Python sees the object it makes
+  another, equal (`==`, `hash`) and with the same attributes, and not the same
+  `id()`. So **a Python `weakref` to a widget that only its parent holds is dead
+  while the widget is on screen**, and a handler through `weakref.WeakMethod`
+  silently stops running; `obj.weak_ref()` follows the GObject. And a probe that
+  counts wrappers (`weakref.ref`, `gc.get_objects()`) says "freed" of what leaks:
+  with a closed git page's handlers cut, no wrapper of its 498 widgets was left
+  and 35 of the widgets were.
+- **`destroy` fires at the free**, from the widget's dispose, as its last
+  reference goes; never at `Gtk.Window.destroy()` for a child something still
+  holds (that emits `unmap` and `unrealize`). So a `destroy` hook on a widget that
+  leaks never runs, and on one that is freed it runs then, on whichever thread
+  dropped the last reference or ran the collector. Nothing that matters may
+  hang on it: it goes to the widget's explicit end (`page_closed`, the window's
+  close-page handler), and the hook is a backstop with nothing left to do.
+- **`run_dispose()` is no teardown.** On a shown `Gtk.Picture` it drops the
+  paintable twice (a use after free, and a segfault), it looped for ever on a
+  `GtkSource.View` with a popover parented to it, it leaves the controllers'
+  handlers, and it misses what is two levels down.
+- **What is freed so far**: nothing a person closes yet. A closed git page (100
+  hunks: 22,000 objects and 30 MB), the hunks a reload drops, a sidebar rebuild's
+  old rows, a closed panel page and a session tab put away all stay for good.
+  `PENDING` in `scripts/check_widget_leak.py` is the list; each PR of
+  `~/specs/collins/widget-leak.md` takes from it. The tab guard and the dock's
+  record of the last page in front hold nothing any more.
 - On Python 3.14 a young collection does not free young garbage in such a
   cycle at once (twenty collections freed none, two hundred all): a test
   of "the collector freed it" needs a full `gc.collect()`; a test of "the

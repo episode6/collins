@@ -57,7 +57,9 @@ levels); it keeps its own end slot on the tab.
   guard wiring. `tabguard` (GTK-free policy) bounces native Adwaita tab drops
   that land in a view of the wrong group (session bar / editor / dock) — DnD
   is process-global in libadwaita with no accept API, so it is undone on
-  `page-attached` rather than prevented.
+  `page-attached` rather than prevented. The guard outlives every tab, so it
+  holds no view, dock or page (`weakly.ref`); nor does the dock hold the last
+  page that was in front (`_recent`).
 - `panellayout`: (de)serialization of the `panel_layout` entry — `mode`
   (shells' home edge), `sizes`, and the split tree with `{"terminal": true}`
   / `{"strip": {open, home, selected, pages}}` / `{"split": "h"|"v", size,
