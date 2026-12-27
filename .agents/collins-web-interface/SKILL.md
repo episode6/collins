@@ -393,6 +393,10 @@ notices. The records are the window's (`collins-composer-and-new-chat`).
 - **What a home screen needs is public** (`webpages.MANIFEST`, `webicons`): a browser
   fetches a manifest without the cookie, and a 303 to `/pair` would be no manifest.
   Chrome installs a page as an app only over a certificate it trusts.
+- **The cookie is `SameSite=Lax`, never `Strict`**: Chrome on Android starts an
+  installed app from an opaque origin (`CustomTabActivityNavigationController`), so
+  a `Strict` cookie stays behind and a paired phone gets `/pair` at every launch.
+  Other sites' POSTs still go without it, and the CSRF field and `Origin` hold.
 - Everything that goes into a page is escaped by `_h`; a translated string by
   `_t`. A page is written in the browser's language (`language_for`), so its
   strings are `N_` and never `_`, which would be the service's own.

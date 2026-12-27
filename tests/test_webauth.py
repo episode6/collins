@@ -460,10 +460,10 @@ def test_a_malformed_cookie_is_nobody(book):
 def test_the_cookie_is_bound_to_this_host_and_out_of_reach_of_scripts():
     pair, *attributes = webauth.cookie_header("0" * 16, "t" * 43, 7443).split("; ")
     assert pair == f"__Host-collins_web_7443={'0' * 16}.{'t' * 43}"
-    assert set(attributes) == {"Secure", "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=31536000"}
+    assert set(attributes) == {"Secure", "HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=31536000"}
     pair, *attributes = webauth.cleared_cookie_header(7443).split("; ")
     assert pair == "__Host-collins_web_7443="
-    assert set(attributes) == {"Secure", "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=0"}
+    assert set(attributes) == {"Secure", "HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=0"}
 
 
 def test_another_ports_cookie_is_not_ours(book):
