@@ -473,16 +473,20 @@ def cookie_name(port: int) -> str:
 
 def cookie_header(device_id: str, token: str, port: int) -> str:
     """The `Set-Cookie` value that pairs a browser. The `__Host-` prefix makes
-    the browser itself insist on `Secure`, `Path=/` and no `Domain`."""
+    the browser itself insist on `Secure`, `Path=/` and no `Domain`. `Lax` and
+    not `Strict`: Chrome on Android launches an installed app as a navigation
+    from nowhere, which a `Strict` cookie is left out of, and the app would ask
+    to be paired at every launch. `Lax` goes with such a GET, and no GET changes
+    anything; it goes with no other site's POST."""
     return (
-        f"{cookie_name(port)}={device_id}.{token}; Secure; HttpOnly; SameSite=Strict; Path=/; "
+        f"{cookie_name(port)}={device_id}.{token}; Secure; HttpOnly; SameSite=Lax; Path=/; "
         f"Max-Age={_COOKIE_MAX_AGE_S}"
     )
 
 
 def cleared_cookie_header(port: int) -> str:
     """The `Set-Cookie` value that makes the browser drop the cookie."""
-    return f"{cookie_name(port)}=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+    return f"{cookie_name(port)}=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
 
 
 def parse_cookie(header: str | None, port: int) -> tuple[str, str] | None:
@@ -511,7 +515,7 @@ def _token_sha256(token: str) -> str:
 def csrf_for(token: str) -> str:
     """The hidden `csrf` field of every form a device is served: made of its
     own token, so the service keeps nothing for it. Not to be dropped because
-    the cookie is `SameSite=Strict`: to a browser a page from another port of
+    the cookie is `SameSite=Lax`: to a browser a page from another port of
     our address is the same site, and only this and `Origin` stop it."""
     return hmac.new(token.encode(), b"collins-web-csrf", hashlib.sha256).hexdigest()[:32]
 

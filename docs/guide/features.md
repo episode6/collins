@@ -2390,8 +2390,9 @@ it on for every session. The projects page has a line when your settings, or the
 machine's managed ones, switch it off; it has none when nothing sets it, since Claude
 Code's own default then decides and Collins cannot see it.
 
-To keep it on the phone's home screen, choose *Add to Home screen* (or *Install*) in
-the browser's menu; on an iPhone, *Share* → *Add to Home Screen* (not tested on one).
+To keep it on the phone's home screen, pair the phone, open your projects, and choose
+*Add to Home screen* (or *Install*) in the browser's menu; on an iPhone, *Share* →
+*Add to Home Screen* (not tested on one).
 It is called *Collins*, has its icon, and opens on your projects in a window of its
 own, without the browser's bars. [Trust the certificate](#trust-the-certificate)
 first: Chrome installs no page it warns about, and adds a plain shortcut instead,

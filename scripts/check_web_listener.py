@@ -354,7 +354,7 @@ def check_pairing(service: Service, phone: web_client.Phone) -> None:
     check("the code from its own page pairs", (status, headers.get("Location")) == (303, "/"), status)
     check("with a cookie for this host and port alone",
           cookie.startswith(f"__Host-collins_web_{phone.port}=")
-          and all(word in cookie for word in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"))
+          and all(word in cookie for word in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"))
           and "Domain" not in cookie, cookie.partition("=")[0])  # fmt: skip
     status, _headers, body = phone.get("/", page=page)
     check("which lets it in", status == 200 and b"<h1>Collins Projects</h1>" in body, status)
