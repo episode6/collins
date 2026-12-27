@@ -5,7 +5,8 @@ An archive landing rebuilds every row, so a menu parented on a row closed
 under the pointer whenever one was opened right after archiving a session.
 The menu is the sidebar's own now (SessionSidebar._popup_menu): it stays up,
 where it was and with the keyboard in it, unless what it is about left the
-list or a toggle in it was worded for a state that has changed.
+list or a toggle in it was worded for a state that has changed. A project
+dragged over the list meanwhile finds the new rows too.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \
         python3 scripts/check_row_menu_rebuild.py
@@ -69,7 +70,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
-from gi.repository import GLib  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from collins import checkouts, contextmenu, i18n  # noqa: E402
 from collins.app import App  # noqa: E402
@@ -226,6 +227,30 @@ def checks(win) -> None:
     menu = opened(lambda: asked[0](True))
     check("late answer: the menu opened on the new rows", menu.get_mapped())
     put_down(menu)
+
+    # A project dragged over the list, which is rebuilt under it.
+    found = sidebar.list.observe_controllers()
+    drop = next(c for c in (found.get_item(i) for i in range(found.get_n_items())) if isinstance(c, Gtk.DropTarget))
+    marked = lambda: [r for r in sidebar._header_rows.values() if r.has_css_class("drop-above")]  # noqa: E731
+    header = sidebar._header_rows[key]
+    y = header.compute_bounds(sidebar.list)[1].get_y() + 2.0
+    check("drag: the list takes it", drop.emit("motion", 5.0, y) == Gdk.DragAction.MOVE)
+    check("drag: the row under it is marked", marked() == [header], marked())
+    sidebar._rebuild_rows()
+    wait(200)
+    check("drag: a rebuild leaves no mark", sidebar._header_rows[key] is not header and not marked(), marked())
+    drop.emit("motion", 5.0, y)
+    check("drag: the new row is marked next", marked() == [sidebar._header_rows[key]], marked())
+    drop.emit("leave")
+    check("drag: leaving takes the mark away", not marked(), marked())
+    moved: list = []
+    win.store.move_project = lambda *args: moved.append(args)
+    try:
+        check("drag: a text that is no project is refused", drop.emit("drop", "nothing", 5.0, y) is False and not moved)
+        end = float(sidebar.list.get_height())
+        check("drag: a project is dropped", drop.emit("drop", "repo", 5.0, end) is True and moved == [("repo", None)], moved)
+    finally:
+        del win.store.move_project
 
 
 def run() -> bool:

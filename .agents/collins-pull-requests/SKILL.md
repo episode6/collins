@@ -130,9 +130,10 @@ it is now: what joined since stays, what was forgotten stays gone, what the
 fetch found by itself goes last. The sweep (`_prs_swept`) used to write back the
 list it had asked about: the newcomer was dropped, and with a tab open the next
 read brought it back as `pr-attached` a second time, page and all. A row's menu
-(`_pr_menu_refreshed`) did the same only from a row a rebuild had taken out: one
+(`sidebar._prs_fetched`) did the same only for a row a rebuild had taken out: one
 in the list drops its answer when the list moves (`_on_hub_session_changed`
-bumps `_pr_fetch`), and `do_unroot` disconnects that. `check_tabless_prs.py`
+begins another of its `_PrFetches`), and `do_unroot` disconnects that. Such a row
+is freed by then, and its fetch lands in the hub alone. `check_tabless_prs.py`
 holds both back until a PR is saved.
 
 **Every write from the window carries `base`**, the URLs of the mirror's list

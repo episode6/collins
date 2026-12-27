@@ -22,8 +22,10 @@ There are two readings, the collector off from before the closing gesture:
 
 What is still to be converted is in `PENDING`: run and printed, and its leak
 fails nothing. (What a scenario asserts of its behaviour, a moved page that
-works or a shell that runs on, always counts.) Each PR of the widget leak's
-stack takes its scenarios out.
+works or a shell that runs on, always counts.) **A pending scenario that is green
+fails the check**, "take it out of PENDING": green is all of what it would be
+held to outside, both readings and its own assertions, in every round. Anything
+short of that stays pending, and what it lacks is printed.
 
 `weakly_live` holds `collins/weakly.py` itself to a real PyGObject: the shapes
 that would leak are freed through it, and a handler runs though nothing in
@@ -52,7 +54,6 @@ ROUNDS = 3
 # Leaks known and not fixed yet. A scenario leaves this set in the PR that
 # converts what it closes, and never comes back.
 PENDING = {
-    "sidebar_rebuild",
     "git_close",
     "git_reload",
     "git_move",
@@ -66,7 +67,9 @@ PENDING = {
 # The classes that are gone by reference count alone, per scenario.
 _GIT = {"GitPage", "DiffView", "GitSidebar", "_HunkSection"}
 TOPS = {
-    "sidebar_rebuild": {"SessionRow"},
+    "sidebar_rebuild": {
+        "SessionRow", "GroupHeaderRow", "PlaceholderRow", "NewThreadRow", "LentMark", "ShellMark",
+    },
     "git_close": _GIT,
     "git_reload": {"_HunkSection"},
     "git_move": _GIT,
@@ -117,6 +120,13 @@ A = "11111111-aaaa-4aaa-8aaa-111111111111"
 B = "22222222-bbbb-4bbb-8bbb-222222222222"
 IDS = [A, B] + [f"33333333-cccc-4ccc-8ccc-{n:012d}" for n in range(SESSIONS - 2)]
 PR_URL = "https://github.com/octo/demo/pull/7"
+ONE_PR, TWO_PRS, BACK_AGAIN = IDS[3:6]  # what the sidebar's rows stand for: their PR marks, an Undo
+
+
+def pr_record(number: int) -> dict:
+    return {"number": number, "url": f"https://github.com/octo/demo/pull/{number}", "title": f"PR {number}",
+            "state": "OPEN"}
+
 
 for path in (PROJECT, REPO, *(f"{E2E}/{name}" for name in ("chats", "bin", "config/collins", "home", "data"))):
     os.makedirs(path, exist_ok=True)
@@ -124,7 +134,8 @@ with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
     fh.write("{}")
 with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
     json.dump({"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"},
-               "names": {A: "Session A", B: "Session B"}, "favorites": [IDS[2]]}, fh)
+               "names": {A: "Session A", B: "Session B"}, "favorites": [IDS[2]],
+               "session_prs": {ONE_PR: [pr_record(11)], TWO_PRS: [pr_record(12), pr_record(13)]}}, fh)
 for n, sid in enumerate(IDS):
     with open(f"{PROJECT}/{sid}.jsonl", "w", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": sid,
@@ -206,13 +217,14 @@ threading.Thread(target=watchdog, daemon=True).start()
 
 import gi  # noqa: E402
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 gi.require_version("GtkSource", "5")
-from gi.repository import Adw, Gio, GLib, GObject, Gtk, GtkSource  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, GtkSource  # noqa: E402
 
-from collins import apilink, i18n, paneldnd, prdetail, trust, weakly  # noqa: E402
+from collins import apilink, i18n, paneldnd, prdetail, prmenu, trust, weakly  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.prstatus import PullRequest  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -404,14 +416,56 @@ def track_git(tracked: Tracked, page) -> None:
 # gesture and yields DROPPED with no name of its own left on what it closed.
 
 
+def pr_menu_button(root, icon: str):
+    """The button of a PR menu whose mark is *icon*."""
+    todo = [root]
+    while todo:
+        widget = todo.pop(0)
+        if isinstance(widget, Gtk.Image) and widget.get_icon_name() == icon:
+            return widget.get_ancestor(Gtk.Button)
+        child = widget.get_first_child()
+        while child is not None:
+            todo.append(child)
+            child = child.get_next_sibling()
+    return None
+
+
 def sidebar_rebuild(win, tracked, _round):
-    row = win.sidebar.list.get_first_child()
+    """Every kind of row there is, two of them with a PR menu that was read:
+    the actions of a single PR, and a list's, by way of its rows and back."""
+    sidebar = win.sidebar
+    sidebar._arriving_sessions.add(BACK_AGAIN)
+    sidebar.add_placeholder("draft-leak", REPO, "")
+    yield 500
+    for sid in (ONE_PR, TWO_PRS):
+        row = sidebar._rows[sid]
+        fetches = row._pr_fetches.last
+        row._pr_btn.popup()
+        yield from until(row._pr_menu.get_mapped)
+        yield 300  # the fetch behind the menu lands in it
+        check_quietly(row._pr_fetches.last > fetches, "sidebar: opening a PR mark's menu fetches")
+        if sid == TWO_PRS:
+            for wants, icon in ((True, "open"), (False, "back"), (True, "open")):
+                menu = row._pr_menu.get_child()
+                button = (
+                    pr_menu_button(menu, "go-previous-symbolic") if icon == "back"
+                    else menu.get_child().get_child().get_first_child()
+                )
+                button.emit("clicked")
+                yield 50
+                check_quietly(prmenu.showing_actions(row._pr_menu) is wants, f"sidebar: a PR list's {icon}")
+        row._pr_btn.popdown()
+        yield from until(lambda: not row._pr_menu.get_mapped())
+        yield 200
+    row = menu = button = None
+    row = sidebar.list.get_first_child()
     while row is not None:
         tracked.track_tree(row)
         row = row.get_next_sibling()
     gc.disable()
-    win.sidebar._rebuild_rows()
+    sidebar._rebuild_rows()
     yield DROPPED
+    sidebar.remove_placeholder("draft-leak")
 
 
 def git_close(win, tracked, _round):
@@ -777,6 +831,23 @@ TIMEOUTS: list[int] = []
 TRACKED_TOO: list = []
 
 
+@contextlib.contextmanager
+def stderr_of():
+    """What is written to stderr meanwhile, by C too: a list, filled at the end."""
+    said, kept = [], os.dup(2)
+    sys.stderr.flush()
+    with tempfile.TemporaryFile() as heard:
+        os.dup2(heard.fileno(), 2)
+        try:
+            yield said
+        finally:
+            sys.stderr.flush()
+            os.dup2(kept, 2)
+            os.close(kept)
+            heard.seek(0)
+            said.append(heard.read().decode("utf-8", "replace"))
+
+
 def weakly_live() -> None:
     for name, shape in [(n, f) for n, f in globals().items() if n.startswith("shape_")]:
         tracked = Tracked()
@@ -842,6 +913,13 @@ def weakly_live() -> None:
     del owner
     answer = keys.emit("key-pressed", 65, 0, 0)
     check("weakly: a boolean signal has False for an answer then", answer is False, answer)
+    drop, owner = Gtk.DropTarget(actions=Gdk.DragAction.COPY), Owner()
+    weakly.connect(drop, "motion", owner.go, dead=Gdk.DragAction(0))
+    del owner
+    with stderr_of() as said:
+        answer = drop.emit("motion", 1.0, 1.0)
+    check("weakly: one that returns flags has the `dead=` it was connected with, and says nothing",
+          answer == Gdk.DragAction(0) and not said[0], (answer, said))
     window.destroy()
     weakly.dead_calls.clear()  # from here on the app's own
 
@@ -858,8 +936,30 @@ def readings(tracked: Tracked, by_count: list):
     yield 300
 
 
-def judge(name: str, rounds: list[tuple[Tracked, Counter]]) -> None:
-    """Each round's objects with what was left of them before any collection."""
+def pending(name: str, gate: list[bool], bar: list[bool], own: list[bool], needing: int) -> None:
+    """A scenario in PENDING, by what each of its rounds passes: everything is
+    gone after collections, its `TOPS` are by their count, what it asserts
+    itself. Green in all of it, it does not belong there."""
+    green = [all(told) for told in zip(gate, bar, own, strict=True)]
+    if all(green):
+        check(f"{name} is green: take it out of PENDING", False)
+        return
+    if any(green):
+        lacks = f"green in {sum(green)} of {len(green)} rounds"
+    elif all(gate) and not all(bar):
+        lacks = f"freed after collections; {needing} named objects still need the collector"
+    elif all(gate) and all(bar):
+        lacks = "freed, by reference count too; an assertion of its own fails"
+    elif all(bar):
+        lacks = "its named objects are freed by reference count; others are left after collections"
+    else:
+        lacks = "NOT freed"
+    print(f"pend  {name}: pending, {lacks}")
+
+
+def judge(name: str, rounds: list[tuple[Tracked, Counter]], own: list[bool]) -> None:
+    """Each round's objects with what was left of them before any collection,
+    and whether what the scenario asserts itself held in it."""
     last, left_by_count = rounds[-1]
     print(f"\n{name}, {len(rounds)} rounds, left of what each dropped (by count, after full collections): "
           + ", ".join(f"{left.total()} and {t.left().total()} of {len(t)}" for t, left in rounds))
@@ -870,15 +970,15 @@ def judge(name: str, rounds: list[tuple[Tracked, Counter]]) -> None:
               + ", ".join(f"{label} {n}" for label, n in left_by_count.most_common(10)))
     missing = TOPS[name] - set().union(*(tracked.labels for tracked, _ in rounds))
     check(f"{name}: what it is about was there", not missing, missing)
-    freed = all(len(tracked) and not tracked.left() and not tracked.off_main() for tracked, _ in rounds)
-    counted = not any(TOPS[name] & left.keys() for _tracked, left in rounds)
+    freed = [len(tracked) > 0 and not tracked.left() and not tracked.off_main() for tracked, _ in rounds]
+    counted = [not TOPS[name] & left.keys() for _tracked, left in rounds]
     if name in PENDING:
-        said = "is freed: TAKE IT OUT OF PENDING" if freed and counted else "is NOT freed"
-        print(f"pend  {name}: what it drops {said}")
+        pending(name, freed, counted, [ok and not missing for ok in own],
+                max(sum(left[top] for top in TOPS[name]) for _tracked, left in rounds))
         return
-    check(f"{name}: everything it drops is freed, on the main thread", freed,
+    check(f"{name}: everything it drops is freed, on the main thread", all(freed),
           [(t.left().most_common(5), t.off_main()) for t, _left in rounds])
-    check(f"{name}: {', '.join(sorted(TOPS[name]))} by reference count alone", counted,
+    check(f"{name}: {', '.join(sorted(TOPS[name]))} by reference count alone", all(counted),
           [{k: left[k] for k in TOPS[name] & left.keys()} for _t, left in rounds])
 
 
@@ -887,15 +987,18 @@ def steps():
     win = app.get_active_window()
     yield from until(lambda: all(app.store.get_session(sid) is not None for sid in IDS))
     if not ARGS.only or "weakly_live" in ARGS.only:
+        failed = FAILED
         weakly_live()
+        if "weakly_live" in PENDING:
+            pending("weakly_live", [True], [True], [FAILED == failed], 0)
     yield from go(win, A)
     for name, scenario in SCENARIOS.items():
         if ARGS.only and name not in ARGS.only:
             continue
         started = time.monotonic()
-        rounds = []
+        rounds, own = [], []
         for n in range(ROUNDS + 1):  # the first warms up
-            tracked, by_count = Tracked(), []
+            tracked, by_count, failed = Tracked(), [], FAILED
             for step in scenario(win, tracked, n):
                 if step is not DROPPED:
                     yield step
@@ -904,9 +1007,10 @@ def steps():
                 else:
                     gc.enable()
                     yield 100
+            own.append(FAILED == failed)
             if n:
                 rounds.append((tracked, by_count[0]))
-        judge(name, rounds)
+        judge(name, rounds, [ok and own[0] for ok in own[1:]])
         print(f"      {time.monotonic() - started:.1f} s", flush=True)
     print("\nhandlers called after their owner had gone (name, emitter in a window): "
           f"{dict(weakly.dead_calls) or 'none'}")

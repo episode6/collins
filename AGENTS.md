@@ -1074,7 +1074,9 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
   above it. Use `weakly.connect` / `connect_fn` for handlers,
   `weakly.callback` / `fn` for every callable handed down (`on_closed=`,
   `on_selection=`), and `weakly.ref` behind a property for a child that
-  needs its owner. A helper function that wires a plain widget reads the
+  needs its owner. A handler of a signal that returns something other than
+  nothing or a boolean passes `dead=`, a value of that type for when its owner
+  has gone (`dead=Gdk.DragAction(0)` for a drop target's `motion`). A helper function that wires a plain widget reads the
   widget off the signal (`gesture.get_widget()`), or uses `connect_fn` with
   the widget as owner. Never a Python `weakref` to a widget: its wrapper
   goes while the widget lives. Clean-up that matters runs at the widget's

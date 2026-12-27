@@ -287,7 +287,10 @@ Feature-specific traps live in the feature skills; these are the general ones.
   Each of them is freed when the path back is weak, and by its reference count
   alone, in the close itself, when every handler is: that is `collins/weakly.py`,
   and the rule in AGENTS.md. `check_widget_leak.py` (`weakly_live`) builds these
-  shapes through it in the running app.
+  shapes through it in the running app. A signal that returns neither nothing
+  nor a boolean needs `dead=` there: once the owner has gone the handler answers
+  that, and with a None PyGObject makes 0 of it and prints a TypeError (a
+  `Gtk.DropTarget`'s `enter` and `motion`: `dead=Gdk.DragAction(0)`).
 - **A wrapper is not the object.** A wrapper that nothing in Python holds is
   dropped while its GObject lives; the next time Python sees the object it makes
   another, equal (`==`, `hash`) and with the same attributes, and not the same
@@ -308,9 +311,9 @@ Feature-specific traps live in the feature skills; these are the general ones.
   paintable twice (a use after free, and a segfault), it looped for ever on a
   `GtkSource.View` with a popover parented to it, it leaves the controllers'
   handlers, and it misses what is two levels down.
-- **What is freed so far**: nothing a person closes yet. A closed git page (100
-  hunks: 22,000 objects and 30 MB), the hunks a reload drops, a sidebar rebuild's
-  old rows, a closed panel page and a session tab put away all stay for good.
+- **What is freed so far**: the rows a sidebar rebuild drops, there and then. A
+  closed git page (100 hunks: 22,000 objects and 30 MB), the hunks a reload
+  drops, a closed panel page and a session tab put away all stay for good.
   `PENDING` in `scripts/check_widget_leak.py` is the list; each PR of
   `~/specs/collins/widget-leak.md` takes from it. The tab guard and the dock's
   record of the last page in front hold nothing any more.

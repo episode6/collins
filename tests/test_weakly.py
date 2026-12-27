@@ -246,6 +246,55 @@ def test_it_disconnects_from_whoever_emitted():
     assert emitter.handlers == {}
 
 
+ANSWER = object()  # what `dead=` hands a signal that returns a value
+
+
+def connected(function: bool, emitter, owner, *args, **kwargs) -> int:
+    """`connect`, or `connect_fn` doing the same."""
+    if function:
+        return weakly.connect_fn(emitter, "x", owner, lambda self, *rest: self.hit(*rest), *args, **kwargs)
+    return weakly.connect(emitter, "x", owner.hit, *args, **kwargs)
+
+
+@pytest.mark.parametrize("function", [False, True])
+@pytest.mark.parametrize("how", [{}, {"drop": True}, {"after": True}])
+def test_a_dead_owners_handler_answers_dead_once(function, how):
+    emitter, owner = Fake(), Owner()
+    handler_id = connected(function, emitter, owner, dead=ANSWER, **how)
+    handler = emitter.handlers[handler_id][1]
+    owner.die()
+    assert emitter.emit("x", 1) is ANSWER
+    assert emitter.disconnected == [handler_id]
+    assert sum(weakly.dead_calls.values()) == 1
+    assert handler(emitter, 1) is ANSWER  # an emission still under way
+    assert emitter.disconnected == [handler_id]
+    assert emitter.emit("x", 1) is None  # nobody is connected
+    assert owner.calls == []
+
+
+@pytest.mark.parametrize("function", [False, True])
+def test_a_dead_owners_handler_answers_none_unless_told(function):
+    emitter, owner = Fake(), Owner()
+    handler = emitter.handlers[connected(function, emitter, owner)][1]
+    owner.die()
+    assert handler(emitter) is None
+
+
+@pytest.mark.parametrize("function", [False, True])
+def test_a_live_owner_answers_for_itself_and_never_sees_dead(function):
+    emitter, owner = Fake(), Owner()
+    connected(function, emitter, owner, "mine", dead=ANSWER)
+    assert emitter.emit("x", 1) == "hit"
+    assert owner.calls == [(emitter, 1, "mine")]
+    assert not weakly.dead_calls
+
+
+@pytest.mark.parametrize("function", [False, True])
+def test_a_keyword_that_is_not_weaklys_is_refused(function):
+    with pytest.raises(TypeError):
+        connected(function, Fake(), Owner(), when_dead=0)
+
+
 # -- dead_calls --------------------------------------------------------------
 
 
@@ -308,6 +357,15 @@ def test_an_argument_that_is_the_owner_or_its_method_is_refused(which):
         with pytest.raises(ValueError):
             connects(owner, *args)[which]()
     connects(owner, "fine", Owner(), Owner().hit)[which]()
+
+
+@pytest.mark.parametrize("which", range(4))
+def test_an_answer_for_the_dead_that_is_the_owner_or_its_method_is_refused(which):
+    owner = Owner()
+    for dead in (owner, owner.hit):
+        with pytest.raises(ValueError):
+            connects(owner, dead=dead)[which]()
+    connects(owner, dead=Owner())[which]()
 
 
 def test_a_function_that_captures_its_owner_is_refused():

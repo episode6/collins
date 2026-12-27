@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-26. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """Session sidebar: search, project accordion, favorites, selection mode.
 
@@ -22,6 +22,7 @@ import logging
 import shutil
 import threading
 from collections.abc import Callable
+from functools import partial
 
 import gi
 
@@ -48,6 +49,7 @@ from . import (
     remoteicons,
     remoteprs,
     sandboxstatus,
+    weakly,
 )
 from .api import protocol
 from .chats import is_chat_cwd
@@ -215,8 +217,8 @@ class GroupHeaderRow(Gtk.ListBoxRow):
 
         if sidebar is not None and group_key != FAV_GROUP:
             right_click = Gtk.GestureClick(button=3)
-            right_click.connect(
-                "pressed", lambda _g, _n, x, y: sidebar.show_group_menu(self, x, y)
+            weakly.connect_fn(
+                right_click, "pressed", self, lambda self, _g, _n, x, y: sidebar.show_group_menu(self, x, y)
             )
             self.add_controller(right_click)
 
@@ -224,8 +226,8 @@ class GroupHeaderRow(Gtk.ListBoxRow):
             # (favorites and the virtual Chats group stay pinned first).
             if group_key[0] == "proj":
                 drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
-                drag.connect("prepare", self._on_drag_prepare)
-                drag.connect("drag-begin", self._on_drag_begin)
+                weakly.connect(drag, "prepare", self._on_drag_prepare)
+                weakly.connect(drag, "drag-begin", self._on_drag_begin)
                 self.add_controller(drag)
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -242,7 +244,9 @@ class GroupHeaderRow(Gtk.ListBoxRow):
         else:
             self._fallback_icon_name = "folder-symbolic"
         self._icon_svg = (
-            remoteicons.icon_bytes(cwd, self._on_icon_bytes) if group_key[0] == "proj" else None
+            remoteicons.icon_bytes(cwd, weakly.callback(self._on_icon_bytes))
+            if group_key[0] == "proj"
+            else None
         )
         self._texture = svg_texture(self._icon_svg, icon_size)
         if self._texture is None:
@@ -258,21 +262,21 @@ class GroupHeaderRow(Gtk.ListBoxRow):
         # zone before the title when the rest of the row starts a session,
         # over the whole row when all of it folds (Favorites).
         hover = Gtk.EventControllerMotion()
-        hover.connect("enter", self._on_hover_enter)
-        hover.connect("motion", self._on_hover_motion)
-        hover.connect("leave", self._on_hover_leave)
+        weakly.connect(hover, "enter", self._on_hover_enter)
+        weakly.connect(hover, "motion", self._on_hover_motion)
+        weakly.connect(hover, "leave", self._on_hover_leave)
         self.add_controller(hover)
         if sidebar is not None:
             if self.starts_session:
                 fold = Gtk.GestureClick(button=1)
-                fold.connect("pressed", self._on_fold_pressed, sidebar)
+                weakly.connect(fold, "pressed", self._on_fold_pressed, sidebar)
                 self.add_controller(fold)
             # The keyboard's fold: Left and Right on the focused row, the
             # convention tree expanders follow — Enter is taken by the row
             # activation (start a session), and the fold zone can't take
             # focus of its own.
             keys = Gtk.EventControllerKey()
-            keys.connect("key-pressed", self._on_key_pressed, sidebar)
+            weakly.connect(keys, "key-pressed", self._on_key_pressed, sidebar)
             self.add_controller(keys)
 
         label = Gtk.Label(label=group_label.upper(), xalign=0.0, hexpand=True, valign=Gtk.Align.CENTER)
@@ -294,9 +298,7 @@ class GroupHeaderRow(Gtk.ListBoxRow):
             new_btn = Gtk.Button(icon_name="list-add-symbolic", valign=Gtk.Align.CENTER)
             new_btn.add_css_class("flat")
             new_btn.set_tooltip_text(_("New chat"))
-            new_btn.connect(
-                "clicked", lambda *_: self.activate_action("win.new-session-in-chats", None)
-            )
+            weakly.connect(new_btn, "clicked", self.start_session, drop=True)
             new_btn.set_visible(apilink.has(protocol.CAP_JOBS))  # a chat's folder is a job's (D5)
             box.append(new_btn)
         elif cwd:
@@ -305,10 +307,7 @@ class GroupHeaderRow(Gtk.ListBoxRow):
             new_btn.set_tooltip_text(
                 _("New session in {path}").format(path=_abbreviate_path(cwd))
             )
-            new_btn.connect(
-                "clicked",
-                lambda *_: self.activate_action("win.new-session-in", GLib.Variant("s", cwd)),
-            )
+            weakly.connect(new_btn, "clicked", self.start_session, drop=True)
             box.append(new_btn)
 
         self.set_child(box)
@@ -322,7 +321,7 @@ class GroupHeaderRow(Gtk.ListBoxRow):
             # One row, two tooltips: which one depends on where the pointer
             # is, so they go through query-tooltip rather than a fixed text.
             self.set_has_tooltip(True)
-            self.connect("query-tooltip", self._on_query_tooltip)
+            weakly.connect(self, "query-tooltip", self._on_query_tooltip)
 
     @property
     def starts_session(self) -> bool:
@@ -466,7 +465,7 @@ def _arrive_by_slide(row: Gtk.ListBoxRow, body: Gtk.Widget) -> None:
     row.set_child(revealer)
     row.add_css_class("arriving")
 
-    def on_arrived(rev: Gtk.Revealer, _pspec) -> None:
+    def on_arrived(row: Gtk.ListBoxRow, rev: Gtk.Revealer, _pspec) -> None:
         # The slide done, hand the row's height back to its own min-height —
         # a no-op in pixels, the body inside carrying the same height (see
         # row.session-child > revealer > box in app.py), so the row doesn't
@@ -474,7 +473,7 @@ def _arrive_by_slide(row: Gtk.ListBoxRow, body: Gtk.Widget) -> None:
         if rev.get_child_revealed():
             row.remove_css_class("arriving")
 
-    revealer.connect("notify::child-revealed", on_arrived)
+    weakly.connect_fn(revealer, "notify::child-revealed", row, on_arrived)
 
     def start() -> bool:
         revealer.set_reveal_child(True)
@@ -496,7 +495,8 @@ class LentMark(Gtk.Image):
         self.set_pixel_size(_LENT_ICON_PX)
         self.set_margin_start(4)
         self.set_has_tooltip(True)
-        self.connect("query-tooltip", self._on_query_tooltip, tooltip)
+        self._words = tooltip
+        weakly.connect(self, "query-tooltip", self._on_query_tooltip)
 
     def show_word(self, word: str) -> None:
         """*word* is `SessionItem.lent`: "exec", "net" or ""."""
@@ -507,9 +507,8 @@ class LentMark(Gtk.Image):
                 self.remove_css_class(css)
         self.set_visible(bool(word))
 
-    @staticmethod
-    def _on_query_tooltip(_image, _x, _y, _keyboard, tooltip: Gtk.Tooltip, words) -> bool:
-        text = words()
+    def _on_query_tooltip(self, _image, _x, _y, _keyboard, tooltip: Gtk.Tooltip) -> bool:
+        text = self._words()
         tooltip.set_text(text)
         return bool(text)
 
@@ -603,13 +602,18 @@ class PlaceholderRow(Gtk.ListBoxRow):
             self.set_tooltip_text(label)
         # A session running with no id yet can be lent something too, one a
         # lent session started above all: marked, and stoppable, here.
-        self.lent_mark = LentMark(lambda: sidebar.lent_tooltip(placeholder_id))
+        self.lent_mark = LentMark(
+            weakly.fn(sidebar, lambda sidebar: sidebar.lent_tooltip(placeholder_id), dead="")
+        )
         box.append(self.lent_mark)
         if running:
             self.lent_mark.show_word(sidebar.store.lent_word(placeholder_id))
             right_click = Gtk.GestureClick(button=3)
-            right_click.connect(
-                "pressed", lambda _g, _n, x, y: sidebar.show_running_pty_menu(self, x, y)
+            weakly.connect_fn(
+                right_click,
+                "pressed",
+                self,
+                lambda self, _g, _n, x, y: sidebar.show_running_pty_menu(self, x, y),
             )
             self.add_controller(right_click)
 
@@ -637,8 +641,11 @@ class PlaceholderRow(Gtk.ListBoxRow):
                 _("Discard draft and close tab") if live else _("Discard draft")
             )
         trailing.add_css_class("flat")
-        trailing.connect(
-            "clicked", lambda *_: sidebar.emit("close-placeholder", placeholder_id)
+        weakly.connect_fn(
+            trailing,
+            "clicked",
+            sidebar,
+            lambda sidebar, _b: sidebar.emit("close-placeholder", placeholder_id),
         )
         box.append(trailing)
 
@@ -719,10 +726,96 @@ class NewThreadRow(Gtk.ListBoxRow):
             self.activate_action("win.new-session-in", GLib.Variant("s", self.cwd))
 
 
+class _PrFetches:
+    """Which of a row's PR fetches counts: the last one begun. An object of its
+    own, since a fetch can outlive the row that asked for it."""
+
+    def __init__(self) -> None:
+        self.last = 0
+
+    def begin(self) -> int:
+        self.last += 1
+        return self.last
+
+
+def _fetch_prs(
+    hub,
+    session_id: str,
+    asked: list[PullRequest],
+    row_ref: Callable[[], SessionRow | None],
+    fetches: _PrFetches,
+) -> None:
+    """Fetch the titles and statuses of *asked* on a thread of its own, and
+    land them (`_prs_fetched`). The thread has the row's reference and never
+    the row: a rebuild may drop the row while `gh` runs, and what a worker is
+    the last to hold, GTK would finalize off the main thread."""
+    token = fetches.begin()
+
+    def work() -> None:
+        prs = remoteprs.resync(asked)
+        GLib.idle_add(
+            _prs_fetched,
+            hub,
+            session_id,
+            row_ref,
+            fetches,
+            token,
+            asked,
+            prs,
+            priority=GLib.PRIORITY_DEFAULT,
+        )
+
+    threading.Thread(target=work, name="pr-menu", daemon=True).start()
+
+
+def _prs_fetched(
+    hub,
+    session_id: str,
+    row_ref: Callable[[], SessionRow | None],
+    fetches: _PrFetches,
+    token: int,
+    asked: list[PullRequest],
+    prs: list[PullRequest],
+) -> bool:
+    """Land a fetch: into the hub, and on the row that asked. With that one gone
+    the hub is enough, which tells the row that took its place.
+
+    Saved whether or not anyone is still reading the menu it was fetched for: a
+    title learned here is worth keeping, and it is what the next opening (and
+    the footer, if the session is opened in a tab) starts from. A fetch overtaken
+    by a later one is dropped whole: that one has its own on the way.
+    """
+    if token != fetches.last:
+        return GLib.SOURCE_REMOVE
+    # Through the hub, so every other surface showing these PRs — the session's
+    # open tab, its docked PR pages — hears about the write. Laid over the list
+    # as it is now: a PR can have joined during the fetch.
+    hub.refresh(session_id, asked, prs)
+    if (row := row_ref()) is not None:
+        row._show_refreshed_prs(hub.prs(session_id))
+    return GLib.SOURCE_REMOVE
+
+
+def _refresh_after_action(
+    hub, item: SessionItem, row_ref: Callable[[], SessionRow | None], fetches: _PrFetches
+) -> None:
+    """`ActionHost.refresh` of a row's menu: what a merge changed is read again
+    whether or not its row is still there."""
+    row = row_ref()
+    if row is not None:
+        row._refresh_prs()
+    else:
+        _fetch_prs(hub, item.session_id, hub.prs(item.session_id), row_ref, fetches)
+
+
 class SessionRow(Gtk.ListBoxRow):
     """`arriving` plays the row in rather than having it appear — what a
     session restored by Undo gets, coming back from the archive it just left:
-    see _arrive_by_slide."""
+    see _arrive_by_slide.
+
+    A rebuild drops every row, and a dropped row is freed there and then: all
+    of its handlers, and what its PR menu calls, are `weakly`'s. Its
+    `_sidebar` is a plain reference, since the sidebar outlives its rows."""
 
     def __init__(
         self, item: SessionItem, sidebar: SessionSidebar, arriving: bool = False
@@ -749,7 +842,12 @@ class SessionRow(Gtk.ListBoxRow):
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
 
         self.check = Gtk.CheckButton(valign=Gtk.Align.CENTER, visible=False)
-        self.check.connect("toggled", lambda c: sidebar.on_row_check_toggled(self, c.get_active()))
+        weakly.connect_fn(
+            self.check,
+            "toggled",
+            self,
+            lambda self, check: self._sidebar.on_row_check_toggled(self, check.get_active()),
+        )
         top.append(self.check)
 
         # Leading the title: everything this session's pull requests amount to,
@@ -768,12 +866,12 @@ class SessionRow(Gtk.ListBoxRow):
         # Built rather than set, so the hint tracks a tab that opened or closed
         # since the mark was last rebuilt (see _on_pr_tooltip).
         pr_btn.set_has_tooltip(True)
-        pr_btn.connect("query-tooltip", self._on_pr_tooltip)
+        weakly.connect(pr_btn, "query-tooltip", self._on_pr_tooltip)
         # .pr-mark trades a button's even padding for the placement a mark in a
         # line of text wants: tucked in against the guide line, held off the
         # title (see app.py, which styles the button node inside this one).
         pr_btn.add_css_class("pr-mark")
-        pr_btn.set_create_popup_func(self._fill_pr_menu)
+        pr_btn.set_create_popup_func(weakly.callback(self._fill_pr_menu))
         self._pr_btn = pr_btn
         top.append(pr_btn)
 
@@ -800,7 +898,9 @@ class SessionRow(Gtk.ListBoxRow):
 
         self._shell_mark = ShellMark()
         top.append(self._shell_mark)
-        self._lent_mark = LentMark(lambda: sidebar.lent_tooltip(item.session_id))
+        self._lent_mark = LentMark(
+            weakly.fn(sidebar, lambda sidebar: sidebar.lent_tooltip(item.session_id), dead="")
+        )
         top.append(self._lent_mark)
 
         time_label = Gtk.Label(valign=Gtk.Align.CENTER)
@@ -817,10 +917,7 @@ class SessionRow(Gtk.ListBoxRow):
             icon_name="media-playback-stop-symbolic", valign=Gtk.Align.CENTER
         )
         stop_btn.add_css_class("flat")
-        stop_btn.connect(
-            "clicked",
-            lambda *_: self.activate_action("win.stop-session", GLib.Variant("s", item.session_id)),
-        )
+        weakly.connect(stop_btn, "clicked", self._on_stop_clicked)
         self._stop_btn = stop_btn
 
         # Archive, or Restore for a row listed by "Show archived sessions".
@@ -829,7 +926,7 @@ class SessionRow(Gtk.ListBoxRow):
         # switch on leaves the row in place, with no rebuild to redraw it.
         archive_btn = Gtk.Button(valign=Gtk.Align.CENTER)
         archive_btn.add_css_class("flat")
-        archive_btn.connect("clicked", self._on_archive_clicked)
+        weakly.connect(archive_btn, "clicked", self._on_archive_clicked)
         self._archive_btn = archive_btn
         self._sync_archive_btn()
         # An archive is on its way: the row takes no clicks (set_archive_held).
@@ -838,7 +935,7 @@ class SessionRow(Gtk.ListBoxRow):
         self._archive_collapse: int | None = None
 
         self._prs: list[PullRequest] = []
-        self._pr_fetch = 0  # generation: a slow fetch can't land on a later opening
+        self._pr_fetches = _PrFetches()  # a slow fetch can't land on a later opening
         # What a PR's actions need of the session behind them. From a row, the
         # session is only reachable through the window — which is also the only
         # thing holding the tab whose prompt they would go to.
@@ -849,26 +946,30 @@ class SessionRow(Gtk.ListBoxRow):
             # testing it here as well only ever subtracted — a row whose status
             # hadn't caught up dropped every prompt action from its menu while
             # the tab sat there ready for one.
-            prompt_block=lambda: sidebar.prompt_block(self.item.session_id),
-            has_changes=lambda: sidebar.has_changes(self.item.session_id),
-            send_prompt=lambda prompt: self.activate_action(
-                "win.send-prompt", GLib.Variant("(ss)", (self.item.session_id, prompt))
+            prompt_block=weakly.fn(
+                self, lambda self: self._sidebar.prompt_block(self.item.session_id), dead=""
             ),
-            refresh=self._refresh_prs,
+            has_changes=weakly.fn(
+                self, lambda self: self._sidebar.has_changes(self.item.session_id), dead=False
+            ),
+            send_prompt=weakly.callback(self._send_prompt),
+            # The one a menu can still ask for with the row gone: an action
+            # takes seconds, and a rebuild in them is ordinary.
+            refresh=partial(
+                _refresh_after_action, sidebar.store.pr_store, item, weakly.ref(self), self._pr_fetches
+            ),
             # The native page needs the session's tab; the window owns those,
             # and opens the session first when the row's tab isn't up.
-            view_pr=lambda pr: self.activate_action(
-                "win.view-pr",
-                GLib.Variant("(ssb)", (self.item.session_id, pr.url, False)),
-            ),
-            view_unresolved=lambda pr: self.activate_action(
-                "win.view-pr",
-                GLib.Variant("(ssb)", (self.item.session_id, pr.url, True)),
-            ),
+            view_pr=weakly.callback(self._view_pr, False),
+            view_unresolved=weakly.callback(self._view_pr, True),
             # Straight off the app's state, on the click: a row's menu is built
             # long before it is opened, and Preferences may have been visited
             # in between (see practions.confirmation).
-            confirm_merges=lambda: bool(sidebar.store.state.get_setting("confirm_merges")),
+            confirm_merges=weakly.fn(
+                self,
+                lambda self: bool(self._sidebar.store.state.get_setting("confirm_merges")),
+                dead=True,
+            ),
         )
         self.sync_prs()
         # The PR hub is what keeps the mark honest between sweeps: any fetch
@@ -877,8 +978,8 @@ class SessionRow(Gtk.ListBoxRow):
         # this session's saved list re-reads it. Disconnected in do_unroot
         # like the item handlers — the hub outlives every row.
         pr_hub = sidebar.store.pr_store
-        self._hub_status_handler = pr_hub.connect("status-changed", self._on_hub_status_changed)
-        self._hub_session_handler = pr_hub.connect("session-changed", self._on_hub_session_changed)
+        self._hub_status_handler = weakly.connect(pr_hub, "status-changed", self._on_hub_status_changed)
+        self._hub_session_handler = weakly.connect(pr_hub, "session-changed", self._on_hub_session_changed)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         actions.append(stop_btn)
@@ -898,8 +999,8 @@ class SessionRow(Gtk.ListBoxRow):
         top.append(self._action_stack)
 
         hover = Gtk.EventControllerMotion()
-        hover.connect("enter", self._on_hover_enter)
-        hover.connect("leave", self._on_hover_leave)
+        weakly.connect(hover, "enter", self._on_hover_enter)
+        weakly.connect(hover, "leave", self._on_hover_leave)
         self.add_controller(hover)
 
         # Ellipsised text is recoverable on hover: the row answers tooltip
@@ -909,7 +1010,7 @@ class SessionRow(Gtk.ListBoxRow):
         # width is a hover target; the action buttons' own tooltips still win
         # while the pointer is on them.
         self.set_has_tooltip(True)
-        self.connect("query-tooltip", self._on_query_tooltip)
+        weakly.connect(self, "query-tooltip", self._on_query_tooltip)
         box.append(top)
 
         path_label = Gtk.Label(xalign=0.0)
@@ -938,22 +1039,22 @@ class SessionRow(Gtk.ListBoxRow):
         # A session mid-/bg-handoff stays visible but disabled, so it can't
         # be opened into a stale state: either its legacy fork isn't scanned
         # yet ("syncing") or the detach isn't confirmed yet ("backgrounding").
-        self._syncing_handler = item.connect("notify::syncing", self._on_sensitive_changed)
-        self._backgrounding_handler = item.connect(
-            "notify::backgrounding", self._on_sensitive_changed
+        self._syncing_handler = weakly.connect(item, "notify::syncing", self._on_sensitive_changed)
+        self._backgrounding_handler = weakly.connect(
+            item, "notify::backgrounding", self._on_sensitive_changed
         )
         self._on_sensitive_changed(item, None)
         # Status highlight, busy pole and interrupted state need CSS-class
         # updates: plain signals, detached on unroot.
-        self._status_handler = item.connect("notify::status", self._on_status_changed)
-        self._state_handler = item.connect("notify::state", self._on_state_changed)
-        self._busy_handler = item.connect("notify::busy", self._on_busy_changed)
-        self._running_handler = item.connect("notify::running", self._on_status_changed)
-        self._unread_handler = item.connect("notify::unread", self._on_unread_changed)
-        self._lent_handler = item.connect("notify::lent", self._on_lent_changed)
+        self._status_handler = weakly.connect(item, "notify::status", self._on_status_changed)
+        self._state_handler = weakly.connect(item, "notify::state", self._on_state_changed)
+        self._busy_handler = weakly.connect(item, "notify::busy", self._on_busy_changed)
+        self._running_handler = weakly.connect(item, "notify::running", self._on_status_changed)
+        self._unread_handler = weakly.connect(item, "notify::unread", self._on_unread_changed)
+        self._lent_handler = weakly.connect(item, "notify::lent", self._on_lent_changed)
         self._on_lent_changed(item, None)
-        self._unseen_command_handler = item.connect(
-            "notify::unseen-command", self._on_unseen_command_changed
+        self._unseen_command_handler = weakly.connect(
+            item, "notify::unseen-command", self._on_unseen_command_changed
         )
         self._on_unseen_command_changed(item, None)
         self._on_status_changed(item, None)
@@ -962,7 +1063,7 @@ class SessionRow(Gtk.ListBoxRow):
         self._on_unread_changed(item, None)
 
         right_click = Gtk.GestureClick(button=3)
-        right_click.connect("pressed", self._on_right_click)
+        weakly.connect(right_click, "pressed", self._on_right_click)
         self.add_controller(right_click)
 
         # The buttons above are ~20px targets centered in a 34px row, and GTK
@@ -978,8 +1079,8 @@ class SessionRow(Gtk.ListBoxRow):
         self._press_target: Gtk.Widget | None = None
         column_click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         column_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        column_click.connect("pressed", self._on_column_press)
-        column_click.connect("released", self._on_column_release)
+        weakly.connect(column_click, "pressed", self._on_column_press)
+        weakly.connect(column_click, "released", self._on_column_release)
         self.add_controller(column_click)
 
     def sync_prs(self) -> None:
@@ -1005,7 +1106,7 @@ class SessionRow(Gtk.ListBoxRow):
         land is a fetch of the list this write just replaced."""
         if session_id != self.item.session_id:
             return
-        self._pr_fetch += 1
+        self._pr_fetches.begin()
         self.sync_prs()
         if self._pr_menu.get_visible():
             prmenu.update(self._pr_menu, self._prs, self._pr_host)
@@ -1067,42 +1168,16 @@ class SessionRow(Gtk.ListBoxRow):
         them on GitHub — a merge from the submenu is the one case where what
         the list says goes stale the moment it is read.
         """
-        self._pr_fetch += 1
-        token = self._pr_fetch
-        prs = list(self._prs)
-        threading.Thread(
-            target=self._resync_prs, args=(token, prs), name="pr-menu", daemon=True
-        ).start()
-
-    def _resync_prs(self, token: int, prs: list[PullRequest]) -> None:
-        """Fetch every PR's title and status. Runs off the main loop."""
-        refreshed = remoteprs.resync(prs)
-        GLib.idle_add(self._pr_menu_refreshed, token, prs, refreshed, priority=GLib.PRIORITY_DEFAULT)
-
-    def _pr_menu_refreshed(
-        self, token: int, asked: list[PullRequest], prs: list[PullRequest]
-    ) -> bool:
-        """Land a refresh: into the menu if it is still up, and onto disk.
-
-        Saved either way — a title learned here is worth keeping whether or not
-        anyone is still reading the menu it was fetched for, and it is what the
-        next opening (and the footer, if the session is opened in a tab) starts
-        from. A fetch overtaken by a later opening is dropped whole: that
-        opening has its own on the way.
-        """
-        if token != self._pr_fetch:
-            return GLib.SOURCE_REMOVE
-        # Through the hub, so every other surface showing these PRs — the
-        # session's open tab, its docked PR pages — hears about the write. Laid
-        # over the list as it is now: a PR can have joined during the fetch.
         hub = self._sidebar.store.pr_store
-        hub.refresh(self.item.session_id, asked, prs)
-        prs = hub.prs(self.item.session_id)
+        _fetch_prs(hub, self.item.session_id, list(self._prs), weakly.ref(self), self._pr_fetches)
+
+    def _show_refreshed_prs(self, prs: list[PullRequest]) -> None:
+        """A fetch of this row's landed (`_prs_fetched`): into its mark, and
+        into the menu if it is still up."""
         self._prs = prs
         self._sync_pr_mark()  # the status the menu just fetched is the row's too
         if self._pr_menu.get_visible():
             prmenu.update(self._pr_menu, prs, self._pr_host)
-        return GLib.SOURCE_REMOVE
 
     def _on_query_tooltip(
         self, _row: Gtk.Widget, _x: int, _y: int, _keyboard: bool, tooltip: Gtk.Tooltip
@@ -1398,10 +1473,19 @@ class SessionRow(Gtk.ListBoxRow):
         with. The window sees to the rest, including the tab being in another
         window (see MainWindow.view_pr).
         """
+        self._view_pr(self._prs[-1], False)
+
+    def _view_pr(self, pr: PullRequest, unresolved: bool) -> None:
+        """*pr*'s page, at its first unresolved thread with *unresolved*."""
         self.activate_action(
-            "win.view-pr",
-            GLib.Variant("(ssb)", (self.item.session_id, self._prs[-1].url, False)),
+            "win.view-pr", GLib.Variant("(ssb)", (self.item.session_id, pr.url, unresolved))
         )
+
+    def _send_prompt(self, prompt: str) -> None:
+        self.activate_action("win.send-prompt", GLib.Variant("(ss)", (self.item.session_id, prompt)))
+
+    def _on_stop_clicked(self, _button: Gtk.Button) -> None:
+        self.activate_action("win.stop-session", GLib.Variant("s", self.item.session_id))
 
     def _on_pr_tooltip(
         self, _btn: Gtk.Widget, _x: int, _y: int, _keyboard: bool, tooltip: Gtk.Tooltip
@@ -1575,19 +1659,19 @@ class SessionSidebar(Gtk.Box):
         self._project_worktree_action = Gio.SimpleAction.new_stateful(
             "project-worktree", None, GLib.Variant.new_boolean(False)
         )
-        self._project_worktree_action.connect("change-state", self._on_project_worktree)
+        weakly.connect(self._project_worktree_action, "change-state", self._on_project_worktree)
         # …and its "New sessions are sandboxed" twin, armed the same way.
         self._sandbox_menu_project = ""
         self._project_sandbox_action = Gio.SimpleAction.new_stateful(
             "project-sandbox", None, GLib.Variant.new_boolean(False)
         )
-        self._project_sandbox_action.connect("change-state", self._on_project_sandbox)
+        weakly.connect(self._project_sandbox_action, "change-state", self._on_project_sandbox)
         actions = Gio.SimpleActionGroup()
         actions.add_action(self._project_worktree_action)
         actions.add_action(self._project_sandbox_action)
         self.insert_action_group("sidebar", actions)
 
-        store.connect("refreshed", self._on_store_refreshed)
+        weakly.connect(store, "refreshed", self._on_store_refreshed)
 
         # -- header ---------------------------------------------------------
         header = Adw.HeaderBar()
@@ -1632,7 +1716,7 @@ class SessionSidebar(Gtk.Box):
         self._server_action = Gio.SimpleAction.new_stateful(
             "server", GLib.VariantType("s"), GLib.Variant.new_string(connections.LOCAL_ID)
         )
-        self._server_action.connect("change-state", self._on_server_chosen)
+        weakly.connect(self._server_action, "change-state", self._on_server_chosen)
         actions.add_action(self._server_action)
         self._server_menu = Gio.Menu()
         self._server_label = Gtk.Label(
@@ -1645,10 +1729,10 @@ class SessionSidebar(Gtk.Box):
         self._server_btn = Gtk.MenuButton(child=server_content, menu_model=self._server_menu)
         self._server_btn.add_css_class("flat")
         self._server_btn.set_tooltip_text(_("Switch Collins service"))
-        self._server_btn.set_create_popup_func(self._fill_server_menu)
+        self._server_btn.set_create_popup_func(weakly.callback(self._fill_server_menu))
         self._title_stack.add_named(self._server_btn, "title")
         # A window's sidebar learns its app only once it is in the window.
-        self.connect("map", lambda *_: self.sync_server_title())
+        weakly.connect(self, "map", self.sync_server_title, drop=True)
         # Centred, not filled: a title widget that fills gets the whole bar
         # between the buttons, and the pole would ride its far-left edge while
         # the switcher centred its words half a header away. Centring the
@@ -1664,8 +1748,10 @@ class SessionSidebar(Gtk.Box):
         # a session. Opening it hands the entry everything between the header's
         # buttons (see _set_search_active).
         self.search_entry = Gtk.SearchEntry(placeholder_text=_("Search sessions…"), hexpand=True)
-        self.search_entry.connect("search-changed", lambda *_: self._invalidate())
-        self.search_entry.connect("stop-search", lambda *_: self.search_btn.set_active(False))
+        weakly.connect(self.search_entry, "search-changed", self._invalidate, drop=True)
+        weakly.connect_fn(
+            self.search_entry, "stop-search", self, lambda self, _e: self.search_btn.set_active(False)
+        )
         self._title_stack.add_named(self.search_entry, "search")
 
         menu = Gio.Menu()
@@ -1707,12 +1793,14 @@ class SessionSidebar(Gtk.Box):
         # Menu and search hold the left end; the title carries two buttons on
         # its left and three on its right.
         self._menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
-        self._menu_btn.connect("notify::active", self._on_menu_toggled)
+        weakly.connect(self._menu_btn, "notify::active", self._on_menu_toggled)
         header.pack_start(self._menu_btn)
 
         self.search_btn = Gtk.ToggleButton(icon_name="system-search-symbolic")
         self.search_btn.set_tooltip_text(_("Search sessions"))
-        self.search_btn.connect("toggled", lambda b: self._set_search_active(b.get_active()))
+        weakly.connect_fn(
+            self.search_btn, "toggled", self, lambda self, btn: self._set_search_active(btn.get_active())
+        )
         header.pack_start(self.search_btn)
 
         # Packed at the end first, so the additive action sits furthest right,
@@ -1734,8 +1822,11 @@ class SessionSidebar(Gtk.Box):
         # One button for both directions: it folds every group away, and once
         # nothing is left expanded it opens them all again.
         self._collapse_btn = Gtk.Button()
-        self._collapse_btn.connect(
-            "clicked", lambda *_: self._set_all_collapsed(not self._all_collapsed())
+        weakly.connect_fn(
+            self._collapse_btn,
+            "clicked",
+            self,
+            lambda self, _b: self._set_all_collapsed(not self._all_collapsed()),
         )
         header.pack_end(self._collapse_btn)
         self._update_collapse_button()
@@ -1745,15 +1836,15 @@ class SessionSidebar(Gtk.Box):
         self.list = Gtk.ListBox()
         self.list.set_selection_mode(Gtk.SelectionMode.NONE)
         self.list.add_css_class("navigation-sidebar")
-        self.list.connect("row-activated", self._on_row_activated)
+        weakly.connect(self.list, "row-activated", self._on_row_activated)
         self.list.set_filter_func(self._filter_row)
 
         # Accept project headers dragged to a new position in the list.
         self._indicator_row: Gtk.ListBoxRow | None = None
         drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
-        drop.connect("motion", self._on_drop_motion)
-        drop.connect("leave", lambda *_: self._set_drop_indicator(None, True))
-        drop.connect("drop", self._on_drop)
+        weakly.connect(drop, "motion", self._on_drop_motion, dead=Gdk.DragAction(0))
+        weakly.connect(drop, "leave", self._set_drop_indicator, None, True, drop=True)
+        weakly.connect(drop, "drop", self._on_drop)
         self.list.add_controller(drop)
 
         scrolled = Gtk.ScrolledWindow(child=self.list)
@@ -1908,6 +1999,7 @@ class SessionSidebar(Gtk.Box):
         vacated_groups = {row.item.group_key for row in self._rows.values()}
         vacated_groups.update(row.group_key for row in self._placeholder_rows.values())
         self.list.remove_all()
+        self._indicator_row = None  # it was one of them; the next motion marks its successor
         self._rows = {}
         self._header_rows = {}
         self._new_thread_rows = {}
@@ -3082,16 +3174,20 @@ class SessionSidebar(Gtk.Box):
         # builds nothing.
         self._group_menu_asked += 1
         asked = self._group_menu_asked
-        checkouts.ask(row.cwd or "", lambda is_git: self._show_group_menu(row, x, y, is_git, asked))
+        # The row's key, and the sidebar weakly: a worker carries this, and a
+        # rebuild may drop the row meanwhile.
+        key = row.group_key
+        landed = weakly.fn(self, lambda self, is_git: self._show_group_menu(key, x, y, is_git, asked))
+        checkouts.ask(row.cwd or "", landed)
 
     def _show_group_menu(
-        self, row: GroupHeaderRow, x: float, y: float, is_git: bool, asked: int | None = None
+        self, group_key: tuple, x: float, y: float, is_git: bool, asked: int | None = None
     ) -> None:
         if asked is not None and asked != self._group_menu_asked:
             return  # a newer right-click's menu is the one wanted
         # A rebuild while the service answered replaced the row: the menu is
         # its successor's, unless the project left the list.
-        row = self._header_rows.get(row.group_key)
+        row = self._header_rows.get(group_key)
         if row is None:
             return
         project_name = row.group_key[1]
@@ -3356,7 +3452,7 @@ class SessionSidebar(Gtk.Box):
         popover = Gtk.PopoverMenu.new_from_model(menu)
         openwithrows.slot_them(popover, list(custom_rows or ()))
         self._row_menu = (popover, self._menu_subject(row))
-        popover.connect("closed", self._on_row_menu_closed)
+        weakly.connect(popover, "closed", self._on_row_menu_closed)
         contextmenu.popup_at(popover, self, x, y)
 
     def _menu_subject(self, row: SessionRow | PlaceholderRow | GroupHeaderRow) -> tuple:
@@ -3406,26 +3502,26 @@ class SessionSidebar(Gtk.Box):
         all_btn = Gtk.Button(label=_("All"))
         all_btn.add_css_class("flat")
         all_btn.set_tooltip_text(_("Select all (filtered) sessions"))
-        all_btn.connect("clicked", lambda *_: self._select_all(True))
+        weakly.connect(all_btn, "clicked", self._select_all, True, drop=True)
         self.action_bar.pack_start(all_btn)
 
         none_btn = Gtk.Button(label=_("None"))
         none_btn.add_css_class("flat")
         none_btn.set_tooltip_text(_("Clear selection"))
-        none_btn.connect("clicked", lambda *_: self._select_all(False))
+        weakly.connect(none_btn, "clicked", self._select_all, False, drop=True)
         self.action_bar.pack_start(none_btn)
 
-        for icon, tooltip, callback in (
+        for icon, tooltip, method, *args in (
             ("user-trash-symbolic", _("Move selected transcripts to trash…"), self._bulk_trash),
             ("archive-symbolic", _("Archive selected"), self._bulk_archive),
-            ("non-starred-symbolic", _("Remove selected from favorites"), lambda: self._bulk_favorite(False)),
-            ("starred-symbolic", _("Add selected to favorites"), lambda: self._bulk_favorite(True)),
+            ("non-starred-symbolic", _("Remove selected from favorites"), self._bulk_favorite, False),
+            ("starred-symbolic", _("Add selected to favorites"), self._bulk_favorite, True),
             ("tab-new-symbolic", _("Open selected"), self._bulk_open),
         ):
             button = Gtk.Button(icon_name=icon)
             button.add_css_class("flat")
             button.set_tooltip_text(tooltip)
-            button.connect("clicked", lambda _b, cb=callback: cb())
+            weakly.connect(button, "clicked", method, *args, drop=True)
             self.action_bar.pack_end(button)
         return self.action_bar
 

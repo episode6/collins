@@ -49,6 +49,7 @@ FUNC_SETTERS = {
     "set_sort_func": 0,
     "set_header_func": 0,
     "set_create_widget_func": 0,
+    "set_create_popup_func": 0,
     "bind_model": 1,
     "bind_property": 4,
 }

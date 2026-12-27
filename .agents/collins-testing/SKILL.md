@@ -165,7 +165,8 @@ or for a false positive, by a line in `STRONG_OK` with its reason and the pinned
 spellings: `CATCHES`, `MISSES` and `HONEST` are the tables of what it sees, and
 what it misses (a name bound to a bound method, a lambda's `run=handler`, a user
 argument that reaches the widget, a helper that captures its own widget) is the
-leak check's to find.
+leak check's to find. A `weakly.connect` without the `dead=` its signal needs is
+nobody's to find but the reader's.
 
 **E2E checks** — `scripts/check_<name>.py`, each a self-contained script that
 stages its own scratch tree and app id, builds a real `App`, drives real
@@ -528,7 +529,12 @@ to it.
 **What the window drops is freed: `check_widget_leak.py`.** One scenario per way
 a widget tree goes, each with a warm-up and three rounds. Run one alone by its
 name; `--strict` empties `PENDING`, the scenarios whose leak is known and not
-fixed (their other assertions count all the same). Two readings, the collector
+fixed (their other assertions count all the same). **A pending scenario that is
+green fails the check** ("… is green: take it out of PENDING"), whichever change
+made it so: both readings and all it asserts itself, in every round of the run.
+Short of that it stays, and the line says what it lacks (`freed after
+collections; N named objects still need the collector`, `green in 2 of 3
+rounds`); one that is green in some runs only is a finding to report. Two readings, the collector
 off from before the closing gesture: by reference count (the scenario's `TOPS`
 have to be gone) and after full collections (everything has to be). To add one:
 a generator `name(win, tracked, n)` in `SCENARIOS` and its `TOPS`, that opens,
