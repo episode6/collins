@@ -632,6 +632,10 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   (`inherited_permission_mode(..., sandboxed=True)`); otherwise it is
   refused; the trust dialog becomes a refusal. See
   `collins-sandboxed-sessions`.
+  `client_network` is the spawn's `reach`, over the caller's `reach_asked` and
+  the setting; left out, a caller launched able to route hands that on. `true`
+  on a service that can't (`Session.reach_refused`) is said in the reply. The
+  window lends a child launched plainly no network (`collins-client-reach`).
 - `open_in_browser` — an http(s) URL in the **client's** default browser
   (`Gtk.UriLauncher` over the tab's window: a DEVICE launcher site, not a
   local extra, since a web address names nothing of the service's

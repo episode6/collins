@@ -1402,7 +1402,8 @@ the session, the terminal tools use a shell of the service's own, and
   says where the session really started: in its worktree, or in the tree it
   shares and why (no git checkout there, or the CLI couldn't cut one).
   `client_network: false` starts it without [client network](#client-access)
-  whatever its caller has, and `true` starts it ready for one.
+  whatever its caller has, and `true` starts it ready for one, or says in the
+  reply that this service can't.
   A session not up within 12 seconds (a slow shell startup, a fetch) is
   answered for as still starting, and its prompt is typed once it is up. A
   prompt that can't be typed becomes a **Draft** row in the project: the agent

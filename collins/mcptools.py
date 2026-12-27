@@ -1962,6 +1962,7 @@ def start_session_reply(
     wanted: bool,
     is_git: bool,
     flag_ran: bool,
+    no_network: bool = False,
 ) -> str:
     """What a start_session call answers once its session has resolved, read
     off what happened rather than what was planned.
@@ -1979,7 +1980,22 @@ def start_session_reply(
     no comparison of two paths this process cannot resolve. The flag having run
     with no move to show for it is reported as just that: neither "you have a
     worktree" nor a reason is known, and an agent told either may edit the
-    wrong tree."""
+    wrong tree.
+
+    *no_network*: `client_network: true` was asked for and the service could not
+    launch the session so, which is said after the rest."""
+    text = _started_where(session_id, actual, asked, wanted, is_git, flag_ran)
+    if no_network:
+        text += (
+            " It could not be started able to use the user's network, so it runs "
+            "on this machine's own network only."
+        )
+    return text
+
+
+def _started_where(
+    session_id: str, actual: str, asked: bool | None, wanted: bool, is_git: bool, flag_ran: bool
+) -> str:
     started = f"Started session {session_id}"
     in_worktree = worktree_project_root(actual) is not None
     if flag_ran:

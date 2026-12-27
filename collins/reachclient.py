@@ -462,8 +462,8 @@ class ReachClient:
         what the parent is: decided on this device's own record of the
         parent, which must have something on, and never for a pty that has a
         record already, whatever that one says. One launched plainly (`off`:
-        its parent asked for a session without the network) could not use the
-        network, and is not lent it. Any other event does nothing here."""
+        `client_network: false`, or a parent that was itself launched so)
+        could not use the network, and is not lent it. Any other event does nothing here."""
         if event.get("parent") is not None:
             plain = not event.get("ready") and event.get("reason") == "off"
             self._set(

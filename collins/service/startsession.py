@@ -336,6 +336,7 @@ class _Spawn:
                     wanted=self._wanted,
                     is_git=self._is_git,
                     flag_ran=bool(session.options and session.options.worktree),
+                    no_network=self._client_network is True and session.reach_refused,
                 ),
             )
             return False

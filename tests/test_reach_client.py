@@ -647,6 +647,16 @@ def test_a_child_launched_plainly_is_not_lent_the_network(world, exec_):
     assert world.client.state(PTY)["net"]
 
 
+@pytest.mark.parametrize(
+    "fields", [{"reason": "unavailable"}, {"reason": "failed"}, {"ready": True, "reason": ""}]
+)
+def test_a_child_asked_to_be_able_to_route_is_lent_the_network(world, fields):
+    """Whatever became of it: only a plain launch is left out."""
+    world.client.set_session(PTY, "s", net=True)
+    world.client.child_started(child_event(**fields))
+    assert world.client.state(8)["net"]
+
+
 @pytest.mark.parametrize("kinds", [("net",), ("exec_",), ("net", "exec_")])
 def test_stopping_a_parent_leaves_its_child_alone(net, lan, kinds):
     """Each session is stopped by itself: a child's record is its own."""

@@ -915,6 +915,23 @@ def test_start_session_reply_in_a_directory_that_is_no_checkout():
     assert text == f"Started session {SID} in {plain}."
 
 
+def test_start_session_client_network_is_a_boolean():
+    for value in (True, False):
+        assert mcptools.validate_args("start_session", {"prompt": "x", "client_network": value}) is None
+    for value in ("false", 0, None):
+        assert "client_network" in mcptools.validate_args(
+            "start_session", {"prompt": "x", "client_network": value}
+        )
+
+
+def test_start_session_reply_says_when_the_network_was_not_to_be_had():
+    facts = {"asked": None, "wanted": False, "is_git": False, "flag_ran": False}
+    plain = _reply(REPO, **facts)
+    assert "network" not in plain
+    text = _reply(REPO, **facts, no_network=True)
+    assert text.startswith(plain) and "could not be started able to use the user's network" in text
+
+
 def test_start_session_reply_with_no_worktree_wanted():
     """`worktree=false`, or a default that is off, is a plain report, in a
     checkout or out of one (nothing asked: is_git stays False)."""
