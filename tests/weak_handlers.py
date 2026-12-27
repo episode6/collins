@@ -19,6 +19,15 @@ that was converted to that rule every handler goes through `weakly`, and
 - `weakref.ref` and `weakref.WeakMethod`, which die while the widget is on
   screen.
 
+Two more are wrong whatever they name, and have lists of their own:
+
+- `destroy_sites`: a handler of any kind, `weakly`'s too, on the signal
+  `"destroy"`. A widget sends it as it is freed, and a Python function there
+  that the collector has cleared crashes the process;
+- `set_parent_sites`: `x.set_parent(...)`. A popover parented by hand on the
+  wrong widget hangs the process when that is freed: `contextmenu` parents
+  them.
+
 **Names `self`** means: the name itself anywhere in the expression, a lambda
 or a function of the enclosing function whose body names it (one that takes a
 parameter `self` of its own does not), but nothing inside a call of `weakly.*`.
@@ -143,6 +152,8 @@ class _Walker(ast.NodeVisitor):
         self.scope: list[str] = []
         self.local: dict[str, ast.AST] = {}
         self.found: list[Site] = []
+        self.on_destroy: list[Site] = []
+        self.parents: list[Site] = []
 
     def visit_ClassDef(self, node) -> None:
         self.scope.append(node.name)
@@ -158,8 +169,11 @@ class _Walker(ast.NodeVisitor):
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
+    def _site(self, what: str) -> Site:
+        return Site(self.module, ".".join(self.scope) or "<module>", what)
+
     def _add(self, what: str) -> None:
-        self.found.append(Site(self.module, ".".join(self.scope) or "<module>", what))
+        self.found.append(self._site(what))
 
     def _any(self, nodes: Iterable[ast.AST]) -> bool:
         return any(_names_self(node, self.local) for node in nodes)
@@ -173,9 +187,17 @@ class _Walker(ast.NodeVisitor):
 
     def visit_Call(self, node) -> None:
         self.generic_visit(node)
+        name = _tail(node.func)
+        if isinstance(node.func, ast.Attribute):
+            # `weakly`'s take the emitter first.
+            signal = node.args[1:2] if _is_weakly(node) else node.args[:1]
+            literal = signal and isinstance(signal[0], ast.Constant) and signal[0].value
+            if name in ("connect", "connect_after", "connect_fn") and literal == "destroy":
+                self.on_destroy.append(self._site(f"{name}:destroy"))
+            elif name == "set_parent":
+                self.parents.append(self._site("set_parent"))
         if _is_weakly(node):
             return
-        name = _tail(node.func)
         keywords = [keyword.value for keyword in node.keywords]
         if isinstance(node.func, ast.Attribute):
             if name in ("connect", "connect_after") and self._any([*node.args[1:], *keywords]):
@@ -214,18 +236,37 @@ def classes_of(tree: ast.Module) -> set[str]:
     return {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
 
 
-def sites_in(source: str, module: str = "m.py", classes: Iterable[str] = ()) -> list[Site]:
-    """The strong sites of one module's *source*; *classes* are the converted
-    ones it may build beside its own."""
+def walk(source: str, module: str = "m.py", classes: Iterable[str] = ()) -> _Walker:
+    """What the walker has of one module's *source* (`found`, `on_destroy`,
+    `parents`); *classes* are the converted ones it may build beside its own."""
     tree = ast.parse(source)
     walker = _Walker(module, tree, frozenset(classes) | classes_of(tree))
     walker.visit(tree)
-    return walker.found
+    return walker
+
+
+def sites_in(source: str, module: str = "m.py", classes: Iterable[str] = ()) -> list[Site]:
+    """The strong sites of one module's *source*."""
+    return walk(source, module, classes).found
+
+
+def _source(module: str) -> str:
+    return (ROOT / module).read_text(encoding="utf-8")
+
+
+def destroy_sites(modules: Iterable[str]) -> list[Site]:
+    """Every handler the *modules* put on a widget's own end."""
+    return [site for module in modules for site in walk(_source(module), module).on_destroy]
+
+
+def set_parent_sites(modules: Iterable[str]) -> list[Site]:
+    """Every `set_parent` of the *modules*, one per call."""
+    return [site for module in modules for site in walk(_source(module), module).parents]
 
 
 def strong_sites(modules: Iterable[str]) -> list[Site]:
     """Every strong site of the *modules* (file names under `collins/`), one
     per call."""
-    sources = {module: (ROOT / module).read_text(encoding="utf-8") for module in modules}
+    sources = {module: _source(module) for module in modules}
     classes = set().union(*(classes_of(ast.parse(source)) for source in sources.values()))
     return [site for module, source in sources.items() for site in sites_in(source, module, classes)]

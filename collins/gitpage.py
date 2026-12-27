@@ -143,6 +143,7 @@ from . import (  # noqa: E402
     openwith,
     prefslayout,
     remotegit,
+    weakly,
 )
 from .commitcard import CommitCard  # noqa: E402
 from .diffview import DiffView  # noqa: E402
@@ -340,6 +341,9 @@ class GitPage(Adw.Bin):
         # The watch is the service's (remotegit.Mirror.watch, PR-2.1): the
         # cwd it is installed for.
         self._watched_cwd: str | None = None
+        # What the mirror and a local watch call: one object, which
+        # off_changed knows again, and not the page.
+        self._heard = weakly.callback(self._on_git_changed)
         # The page's own monitors when git is local (no `git` capability
         # on the service): a `gitfeed._Watch` run in this process.
         self._local_watch = None
@@ -382,14 +386,14 @@ class GitPage(Adw.Bin):
         refresh = Gtk.Button(icon_name="view-refresh-symbolic")
         refresh.add_css_class("flat")
         refresh.set_tooltip_text(_("Reload the diff"))
-        refresh.connect("clicked", lambda *_a: self.refresh())
+        weakly.connect(refresh, "clicked", self.refresh, drop=True)
         # The sidebar toggle, in a box of its own so its tooltip reaches
         # the pointer while the button is insensitive (the not-a-repo
         # card): an insensitive widget is out of pick, its box isn't.
         self._sidebar_toggle = Gtk.ToggleButton(icon_name=_SIDEBAR_ICON)
         self._sidebar_toggle.set_active(self._sidebar_wanted)
         self._sidebar_toggle.add_css_class("flat")
-        self._sidebar_toggle.connect("toggled", self._on_sidebar_toggled)
+        weakly.connect(self._sidebar_toggle, "toggled", self._on_sidebar_toggled)
         self._sidebar_toggle_box = Gtk.Box()
         self._sidebar_toggle_box.append(self._sidebar_toggle)
         self._find_toggle = Gtk.ToggleButton(icon_name="edit-find-symbolic")
@@ -410,21 +414,21 @@ class GitPage(Adw.Bin):
         search_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self._search_entry = Gtk.SearchEntry(hexpand=True)
         self._search_entry.set_placeholder_text(_("Find in the diff"))
-        self._search_entry.connect("search-changed", self._on_search_changed)
-        self._search_entry.connect("activate", lambda *_a: self._search_step(True))
-        self._search_entry.connect("next-match", lambda *_a: self._search_step(True))
-        self._search_entry.connect("previous-match", lambda *_a: self._search_step(False))
-        self._search_entry.connect("stop-search", lambda *_a: self._search_bar.set_search_mode(False))
+        weakly.connect(self._search_entry, "search-changed", self._on_search_changed)
+        weakly.connect(self._search_entry, "activate", self._search_step, True, drop=True)
+        weakly.connect(self._search_entry, "next-match", self._search_step, True, drop=True)
+        weakly.connect(self._search_entry, "previous-match", self._search_step, False, drop=True)
+        weakly.connect(self._search_entry, "stop-search", self._on_search_stopped, drop=True)
         search_box.append(self._search_entry)
         previous = Gtk.Button(icon_name="go-up-symbolic")
         previous.add_css_class("flat")
         previous.set_tooltip_text(_("Previous match (Shift+Enter)"))
-        previous.connect("clicked", lambda *_a: self._search_step(False))
+        weakly.connect(previous, "clicked", self._search_step, False, drop=True)
         search_box.append(previous)
         following = Gtk.Button(icon_name="go-down-symbolic")
         following.add_css_class("flat")
         following.set_tooltip_text(_("Next match (Enter)"))
-        following.connect("clicked", lambda *_a: self._search_step(True))
+        weakly.connect(following, "clicked", self._search_step, True, drop=True)
         search_box.append(following)
         self._search_label = Gtk.Label()
         self._search_label.add_css_class("dim-label")
@@ -434,7 +438,7 @@ class GitPage(Adw.Bin):
         self._search_bar.connect_entry(self._search_entry)
         # No key-capture widget: typing anywhere in the page must not open
         # the bar — bare letters are the view's keys.
-        self._search_bar.connect("notify::search-mode-enabled", self._on_search_mode_changed)
+        weakly.connect(self._search_bar, "notify::search-mode-enabled", self._on_search_mode_changed)
         self._find_toggle.bind_property(
             "active",
             self._search_bar,
@@ -448,18 +452,18 @@ class GitPage(Adw.Bin):
         self._card: str | None = None  # which card is up, None while the view is
         self._stack = Gtk.Stack(vexpand=True)
         self._diffview = DiffView()
-        self._diffview.connect("current-changed", self._on_current_changed)
-        self._diffview.connect("open-requested", self._on_open_requested)
-        self._diffview.connect("mutation-requested", self._on_mutation_requested)
-        self._diffview.connect("editing-changed", self._on_note_editing_changed)
+        weakly.connect(self._diffview, "current-changed", self._on_current_changed)
+        weakly.connect(self._diffview, "open-requested", self._on_open_requested)
+        weakly.connect(self._diffview, "mutation-requested", self._on_mutation_requested)
+        weakly.connect(self._diffview, "editing-changed", self._on_note_editing_changed)
         self._diffview.apply_keybindings(keybindings.current())
         # The view column: the in-progress bar (a half-finished rebase /
         # merge / cherry-pick / revert over a working-tree load,
         # gitoperation.py), the commit card (empty but for a commit load,
         # commitcard.py), over the diff.
         self.operation_bar = OperationBar()
-        self.operation_bar.connect("continue-requested", lambda _b: self._on_continue_requested())
-        self.operation_bar.connect("abort-requested", lambda _b: self._on_abort_requested())
+        weakly.connect(self.operation_bar, "continue-requested", self._on_continue_requested, drop=True)
+        weakly.connect(self.operation_bar, "abort-requested", self._on_abort_requested, drop=True)
         self.commit_card = CommitCard()
         view_column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
         view_column.append(self.operation_bar)
@@ -471,22 +475,22 @@ class GitPage(Adw.Bin):
         # The view follows the editor's scheme, and the app's light/dark
         # when that says "follow" (the same pair editor.py listens to).
         style_manager = Adw.StyleManager.get_default()
-        self._dark_id = style_manager.connect("notify::dark", lambda *_a: self._apply_scheme())
+        self._dark_id = weakly.connect(style_manager, "notify::dark", self._apply_scheme, drop=True)
         self._apply_scheme()
 
         # -- the sidebar beside the stack ------------------------------------------
         self.sidebar = GitSidebar(cwd_provider, self._options)
-        self.sidebar.connect("load-requested", lambda _s, loaded: self.load(loaded))
-        self.sidebar.connect("navigate-requested", self._on_navigate_requested)
-        self.sidebar.connect("show-all-requested", lambda _s: self._show_all())
-        self.sidebar.connect("revert-requested", self._on_revert_requested)
-        self.sidebar.connect("file-action-requested", self._on_file_action_requested)
-        self.sidebar.connect("resolve-all-requested", lambda _s, side: self._on_resolve_all_requested(side))
-        self.sidebar.connect("open-requested", self._on_file_open_requested)
-        self.sidebar.connect("open-with-requested", self._on_open_with_requested)
-        self.sidebar.connect("mutated", self._on_mutated)
-        self.sidebar.connect("filter-changed", lambda _s, text: self._on_filter_changed(text))
-        self.sidebar.connect("filter-escaped", lambda _s: self._on_filter_escaped())
+        weakly.connect_fn(self.sidebar, "load-requested", self, lambda self, _s, loaded: self.load(loaded))
+        weakly.connect(self.sidebar, "navigate-requested", self._on_navigate_requested)
+        weakly.connect(self.sidebar, "show-all-requested", self._show_all, drop=True)
+        weakly.connect(self.sidebar, "revert-requested", self._on_revert_requested)
+        weakly.connect(self.sidebar, "file-action-requested", self._on_file_action_requested)
+        weakly.connect(self.sidebar, "resolve-all-requested", self._on_resolve_all_requested)
+        weakly.connect(self.sidebar, "open-requested", self._on_file_open_requested)
+        weakly.connect(self.sidebar, "open-with-requested", self._on_open_with_requested)
+        weakly.connect(self.sidebar, "mutated", self._on_mutated)
+        weakly.connect(self.sidebar, "filter-changed", self._on_filter_changed)
+        weakly.connect(self.sidebar, "filter-escaped", self._on_filter_escaped, drop=True)
         self._paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, vexpand=True)
         self._paned.set_start_child(self.sidebar)
         self._paned.set_resize_start_child(False)
@@ -503,8 +507,8 @@ class GitPage(Adw.Bin):
         self._bin = Adw.BreakpointBin(child=self._paned, vexpand=True)
         self._bin.set_size_request(_BIN_MIN_WIDTH, _BIN_MIN_HEIGHT)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-width: {_NARROW_MAX_WIDTH}px"))
-        narrow.connect("apply", lambda *_a: self._on_narrow(True))
-        narrow.connect("unapply", lambda *_a: self._on_narrow(False))
+        weakly.connect(narrow, "apply", self._on_narrow, True, drop=True)
+        weakly.connect(narrow, "unapply", self._on_narrow, False, drop=True)
         self._bin.add_breakpoint(narrow)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -521,16 +525,16 @@ class GitPage(Adw.Bin):
         # the focus sits inside it.
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._on_key_pressed)
+        weakly.connect(keys, "key-pressed", self._on_key_pressed)
         self.add_controller(keys)
 
         self._sync_header()
         # First shown (and every re-show): make sure the view is open. A
         # restored page is built unselected, maybe in a hidden strip, and
         # must not read a diff nobody is looking at.
-        self.connect("map", lambda *_a: self._on_map())
+        weakly.connect(self, "map", self._on_map, drop=True)
         # Gone with its tab, or with the window: see _on_unrealize.
-        self.connect("unrealize", self._on_unrealize)
+        weakly.connect(self, "unrealize", self._on_unrealize)
 
     # -- public -------------------------------------------------------------
 
@@ -1014,7 +1018,7 @@ class GitPage(Adw.Bin):
         in flight orphaned, the monitors dropped — without being marked
         closing: were the call wrong (a re-parent into a window shown
         later), the next map simply opens it again."""
-        GLib.idle_add(self._after_unrealize, priority=GLib.PRIORITY_DEFAULT)
+        GLib.idle_add(weakly.callback(self._after_unrealize), priority=GLib.PRIORITY_DEFAULT)
 
     def _after_unrealize(self) -> bool:
         if self.get_realized() or self._closing:
@@ -1092,12 +1096,11 @@ class GitPage(Adw.Bin):
         gen = self._branch_stack_gen
         cwd = self._cwd_provider()
         trunk = self._trunk_target(cwd)
+        land = weakly.callback(self._branch_stack_read)
 
         def work() -> None:
             stack, twins = gitops.read_stack(cwd, trunk) if trunk is not None else ([], [])
-            GLib.idle_add(
-                self._branch_stack_read, gen, tuple(stack), tuple(twins), priority=GLib.PRIORITY_DEFAULT
-            )
+            GLib.idle_add(land, gen, tuple(stack), tuple(twins), priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="git-page-stack", daemon=True).start()
 
@@ -1137,14 +1140,14 @@ class GitPage(Adw.Bin):
         on_click: Callable[[], None],
     ) -> None:
         """Replace the view with an Adw.StatusPage carrying one *button*,
-        which does *on_click*."""
+        which does *on_click* (a method of the page's)."""
         page = Adw.StatusPage(icon_name=icon, title=title, description=description)
         action = Gtk.Button(label=button)
         action.add_css_class("pill")
         action.add_css_class("suggested-action")
         action.set_halign(Gtk.Align.CENTER)
         action.set_margin_top(8)
-        action.connect("clicked", lambda *_a: on_click())
+        weakly.connect(action, "clicked", on_click, drop=True)
         page.set_child(action)
         self._card_button = action
         self._card = kind
@@ -1205,13 +1208,12 @@ class GitPage(Adw.Bin):
         show_ref = gitloads.show_ref(self._loaded)
         trunk = self._trunk_target(cwd)
         self._branch_stack_gen += 1  # this read supersedes any in flight
+        land = weakly.callback(self._view_opened)
 
         def work() -> None:
             subject = gitloads.commit_subject(cwd, show_ref) if show_ref else None
             stack, twins = gitops.read_stack(cwd, trunk) if trunk is not None else ([], [])
-            GLib.idle_add(
-                self._view_opened, gen, subject, tuple(stack), tuple(twins), priority=GLib.PRIORITY_DEFAULT
-            )
+            GLib.idle_add(land, gen, subject, tuple(stack), tuple(twins), priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="git-page-open", daemon=True).start()
 
@@ -1307,6 +1309,7 @@ class GitPage(Adw.Bin):
         show_ref = gitloads.show_ref(loaded)
         halves = gitloads.range_halves(gitloads.range_of(loaded))
         working = loaded in ("unstaged", "staged")
+        land = weakly.callback(self._diff_read)
 
         def work() -> None:
             # The state before the read, not after: an edit landing while
@@ -1327,7 +1330,7 @@ class GitPage(Adw.Bin):
             elif halves is not None:
                 base = gitops.merge_base(cwd, halves[0], halves[1])
             GLib.idle_add(
-                self._diff_read,
+                land,
                 gen,
                 loaded,
                 read,
@@ -1428,14 +1431,14 @@ class GitPage(Adw.Bin):
         if not cwd:
             return
 
-        def answered(fresh: str | None) -> None:
+        def answered(self: GitPage, fresh: str | None) -> None:
             if gen != self._gen or self._closing or not self._opened or self._loaded != loaded:
                 return
             if self._fresh.confirmed(fresh, self._loading).reload:
                 log.debug("gitpage: the working tree moved during the read; reloading")
                 self._read_diff(loaded)
 
-        remotegit.mirror().state_then(cwd, answered)
+        remotegit.mirror().state_then(cwd, weakly.fn(self, answered))
 
     def _tick(self, moved: bool, parent_moved: bool) -> None:
         """The compare's second half (after the branch, parent and
@@ -1493,7 +1496,7 @@ class GitPage(Adw.Bin):
                 cwd,
                 paths,
                 self._tree_state if working_tree else None,
-                self._on_git_changed,
+                self._heard,
                 previous=self._local_watch,
                 working_tree=working_tree,
             )
@@ -1502,7 +1505,7 @@ class GitPage(Adw.Bin):
             return
         mirror = remotegit.mirror()
         if fresh:
-            mirror.on_changed(cwd, self._on_git_changed)
+            mirror.on_changed(cwd, self._heard)
         # The read's own sample seeds the service's compare, so an edit
         # between the read and the watch's first look is still a move.
         # The handle is this page's: another page on the same tree keeps
@@ -1517,7 +1520,9 @@ class GitPage(Adw.Bin):
         self._watched_cwd = cwd
         self._watch_tree = working_tree
         if fresh:
-            mirror.refresh_then(cwd, lambda: self._compare_on_event(cwd, counted=False))
+            mirror.refresh_then(
+                cwd, weakly.fn(self, lambda self: self._compare_on_event(cwd, counted=False))
+            )
 
     @property
     def watch_handle(self) -> str:
@@ -1545,7 +1550,7 @@ class GitPage(Adw.Bin):
             self._local_watch = None
         if self._watched_cwd is not None:
             mirror = remotegit.mirror()
-            mirror.off_changed(self._watched_cwd, self._on_git_changed)
+            mirror.off_changed(self._watched_cwd, self._heard)
             mirror.unwatch(self.watch_handle)
             self._watched_cwd = None
         self._watch_tree = False
@@ -1589,7 +1594,7 @@ class GitPage(Adw.Bin):
 
     def _schedule_retry(self) -> None:
         if not self._compare_retry:
-            self._compare_retry = GLib.timeout_add(_COMPARE_RETRY_MS, self._retry_compare)
+            self._compare_retry = GLib.timeout_add(_COMPARE_RETRY_MS, weakly.callback(self._retry_compare))
 
     def _retry_compare(self) -> bool:
         """What waited on a mutation in flight: still busy, look again;
@@ -1846,7 +1851,7 @@ class GitPage(Adw.Bin):
 
         self.sidebar.run_mutation(work, done)
 
-    def _on_resolve_all_requested(self, side: str) -> None:
+    def _on_resolve_all_requested(self, _sidebar: GitSidebar, side: str) -> None:
         """The action row's *Resolve all conflicts* → ours / theirs: read
         the unmerged paths afresh (`git status`) and each one's index
         stages on the mutation thread, ask once (gitmodel.
@@ -2074,7 +2079,7 @@ class GitPage(Adw.Bin):
         full = os.path.join(str(root), path)
         self.activate_action("win.open-in-editor", GLib.Variant("(sii)", (full, max(0, int(line)), 0)))
 
-    def _on_filter_changed(self, text: str) -> None:
+    def _on_filter_changed(self, _sidebar: GitSidebar, text: str) -> None:
         self._diffview.filter(text)
         self._sync_search_label()
 
@@ -2101,6 +2106,7 @@ class GitPage(Adw.Bin):
         cwd = self._cwd_provider()
         parent_target = self._parent_target
         file = request.file
+        land = weakly.callback(self._mutation_planned)
 
         def work() -> None:
             fresh = (
@@ -2108,7 +2114,7 @@ class GitPage(Adw.Bin):
                 if request.needs_patch
                 else None
             )
-            GLib.idle_add(self._mutation_planned, gen, cwd, request, fresh, priority=GLib.PRIORITY_DEFAULT)
+            GLib.idle_add(land, gen, cwd, request, fresh, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="git-page-plan", daemon=True).start()
 
@@ -2244,6 +2250,9 @@ class GitPage(Adw.Bin):
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self._show_search_position(self._diffview.search(entry.get_text()))
 
+    def _on_search_stopped(self) -> None:
+        self._search_bar.set_search_mode(False)
+
     def _search_step(self, forward: bool) -> None:
         self._show_search_position(self._diffview.search_step(forward))
 
@@ -2290,68 +2299,59 @@ class GitPage(Adw.Bin):
         (layout, line numbers, wrap, hide whitespace) and write them back
         through win.git-option."""
         group = Gio.SimpleActionGroup()
-        plain: dict[str, Callable[[], object]] = {
-            "next-hunk": lambda: self._diffview.focus_hunk(1),
-            "prev-hunk": lambda: self._diffview.focus_hunk(-1),
-            "next-file": lambda: self._diffview.focus_file(1),
-            "prev-file": lambda: self._diffview.focus_file(-1),
-            "cursor-down": lambda: self._diffview.step_cursor(1),
-            "cursor-up": lambda: self._diffview.step_cursor(-1),
-            "next-note": lambda: self._diffview.focus_annotated(1),
-            "prev-note": lambda: self._diffview.focus_annotated(-1),
-            "expand-gap": self._diffview.expand_gap_before_focus,
-            "stage": self._diffview.request_stage,
-            "stage-file": self._diffview.request_stage_file,
-            "discard": self._diffview.request_discard,
-            "add-note": self._diffview.add_note_at_cursor,
-            "edit-note": self._diffview.edit_first_note,
-            "layout-auto": lambda: self._write_option("git_layout", "auto"),
-            "layout-split": lambda: self._write_option("git_layout", "split"),
-            "layout-stack": lambda: self._write_option("git_layout", "stack"),
-            "refresh": self.refresh,
-            "filter": self._focus_filter,
-            "find": self._toggle_find,
-            "help": lambda: self.activate_action(
+        plain: dict[str, Callable[[GitPage], object]] = {
+            "next-hunk": lambda self: self._diffview.focus_hunk(1),
+            "prev-hunk": lambda self: self._diffview.focus_hunk(-1),
+            "next-file": lambda self: self._diffview.focus_file(1),
+            "prev-file": lambda self: self._diffview.focus_file(-1),
+            "cursor-down": lambda self: self._diffview.step_cursor(1),
+            "cursor-up": lambda self: self._diffview.step_cursor(-1),
+            "next-note": lambda self: self._diffview.focus_annotated(1),
+            "prev-note": lambda self: self._diffview.focus_annotated(-1),
+            "expand-gap": lambda self: self._diffview.expand_gap_before_focus(),
+            "stage": lambda self: self._diffview.request_stage(),
+            "stage-file": lambda self: self._diffview.request_stage_file(),
+            "discard": lambda self: self._diffview.request_discard(),
+            "add-note": lambda self: self._diffview.add_note_at_cursor(),
+            "edit-note": lambda self: self._diffview.edit_first_note(),
+            "layout-auto": lambda self: self._write_option("git_layout", "auto"),
+            "layout-split": lambda self: self._write_option("git_layout", "split"),
+            "layout-stack": lambda self: self._write_option("git_layout", "stack"),
+            "refresh": lambda self: self.refresh(),
+            "filter": lambda self: self._focus_filter(),
+            "find": lambda self: self._toggle_find(),
+            "help": lambda self: self.activate_action(
                 "win.keyboard-bindings-group", GLib.Variant("s", keybindings.GROUP_GIT)
             ),
-            "open-editor": self._diffview.request_open,
-            "close": lambda: self.activate_action("win.toggle-git", None),
+            "open-editor": lambda self: self._diffview.request_open(),
+            "close": lambda self: self.activate_action("win.toggle-git", None),
         }
         for name, handler in plain.items():
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", lambda _a, _p, run=handler: run())
+            weakly.connect_fn(action, "activate", self, handler, drop=True)
             group.add_action(action)
         self._layout_action = Gio.SimpleAction.new_stateful(
             "layout", GLib.VariantType.new("s"), GLib.Variant("s", self._options.layout)
         )
-        self._layout_action.connect(
-            "change-state", lambda _a, value: self._write_option("git_layout", value.get_string())
-        )
+        weakly.connect(self._layout_action, "change-state", self._on_option_state, "git_layout")
         group.add_action(self._layout_action)
         self._numbers_action = Gio.SimpleAction.new_stateful(
             "line-numbers", None, GLib.Variant("b", self._options.line_numbers)
         )
-        self._numbers_action.connect(
-            "change-state", lambda _a, value: self._write_option("git_line_numbers", value.get_boolean())
-        )
+        weakly.connect(self._numbers_action, "change-state", self._on_option_state, "git_line_numbers")
         group.add_action(self._numbers_action)
         self._wrap_action = Gio.SimpleAction.new_stateful("wrap", None, GLib.Variant("b", self._options.wrap))
-        self._wrap_action.connect(
-            "change-state", lambda _a, value: self._write_option("git_wrap_lines", value.get_boolean())
-        )
+        weakly.connect(self._wrap_action, "change-state", self._on_option_state, "git_wrap_lines")
         group.add_action(self._wrap_action)
         self._whitespace_action = Gio.SimpleAction.new_stateful(
             "hide-whitespace", None, GLib.Variant("b", self._options.hide_whitespace)
         )
-        self._whitespace_action.connect(
-            "change-state",
-            lambda _a, value: self._write_option("git_hide_whitespace", value.get_boolean()),
-        )
+        weakly.connect(self._whitespace_action, "change-state", self._on_option_state, "git_hide_whitespace")
         group.add_action(self._whitespace_action)
         # The agent's note cards shown or folded (`a`, the menu's check):
         # the page's for the tab's life, no setting behind it.
         self._agent_notes_action = Gio.SimpleAction.new_stateful("agent-notes", None, GLib.Variant("b", True))
-        self._agent_notes_action.connect("change-state", self._on_agent_notes_state)
+        weakly.connect(self._agent_notes_action, "change-state", self._on_agent_notes_state)
         group.add_action(self._agent_notes_action)
         self._git_actions = group
         self.insert_action_group(_ACTIONS, group)
@@ -2382,6 +2382,9 @@ class GitPage(Adw.Bin):
             self._wrap_action.set_state(GLib.Variant("b", options.wrap))
         if self._whitespace_action.get_state().get_boolean() != options.hide_whitespace:
             self._whitespace_action.set_state(GLib.Variant("b", options.hide_whitespace))
+
+    def _on_option_state(self, _action: Gio.SimpleAction, value: GLib.Variant, key: str) -> None:
+        self._write_option(key, value.unpack())
 
     def _write_option(self, key: str, value: object) -> None:
         """A key or menu item changed a setting: persist it through the

@@ -176,28 +176,28 @@ def _native_drag_gestures(bar: Adw.TabBar) -> list:
     return gestures
 
 
-def _find_tab(bar: Adw.TabBar, widget) -> Gtk.Widget | None:
-    """The private `AdwTab` in *bar* whose page holds *widget*, or None.
-    Matched through the tab's page property, never by position: the tabs
-    sit in creation order in the widget tree, which reorders leave
-    behind (see MainWindow._tab_widget, the same walk)."""
+def _find_tab(bar: Gtk.Widget, widget) -> Gtk.Widget | None:
+    """The private `AdwTab` in *bar* (or under a widget of it) whose page
+    holds *widget*, or None. Matched through the tab's page property, never by
+    position: the tabs sit in creation order in the widget tree, which reorders
+    leave behind (see MainWindow._tab_widget, the same walk).
 
-    def walk(node: Gtk.Widget) -> Gtk.Widget | None:
-        child = node.get_first_child()
-        while child is not None:
-            if child.__gtype__.name == "AdwTab":
-                # A just-closed tab lingers pageless while it animates out.
-                page = child.get_property("page")
-                if page is not None and page.get_child() is widget:
-                    return child
-            else:
-                found = walk(child)
-                if found is not None:
-                    return found
-            child = child.get_next_sibling()
-        return None
-
-    return walk(bar)
+    It calls itself by its module's name. A nested function that did would be a
+    cycle of its own, and would keep *widget*, a panel page, until the
+    collector came by."""
+    child = bar.get_first_child()
+    while child is not None:
+        if child.__gtype__.name == "AdwTab":
+            # A just-closed tab lingers pageless while it animates out.
+            page = child.get_property("page")
+            if page is not None and page.get_child() is widget:
+                return child
+        else:
+            found = _find_tab(child, widget)
+            if found is not None:
+                return found
+        child = child.get_next_sibling()
+    return None
 
 
 def make_grip(strip) -> Gtk.Widget:

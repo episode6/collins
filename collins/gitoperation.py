@@ -28,7 +28,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GObject, Gtk, Pango  # noqa: E402
 
-from . import gitmodel  # noqa: E402
+from . import gitmodel, weakly  # noqa: E402
 from .gitops import InProgress  # noqa: E402
 from .i18n import _  # noqa: E402
 
@@ -66,11 +66,11 @@ class OperationBar(Gtk.Box):
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
         self._abort_button = Gtk.Button(label=_("Abort…"))
-        self._abort_button.connect("clicked", lambda *_a: self._pressed("abort-requested"))
+        weakly.connect(self._abort_button, "clicked", self._pressed, "abort-requested", drop=True)
         buttons.append(self._abort_button)
         self._continue_button = Gtk.Button(label=_("Continue"))
         self._continue_button.add_css_class("suggested-action")
-        self._continue_button.connect("clicked", lambda *_a: self._pressed("continue-requested"))
+        weakly.connect(self._continue_button, "clicked", self._pressed, "continue-requested", drop=True)
         buttons.append(self._continue_button)
         self.append(buttons)
         self.set_visible(False)

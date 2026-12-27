@@ -29,7 +29,18 @@ short of that stays pending, and what it lacks is printed.
 
 `weakly_live` holds `collins/weakly.py` itself to a real PyGObject: the shapes
 that would leak are freed through it, and a handler runs though nothing in
-Python holds its widget.
+Python holds its widget. Beside it, three more that close nothing of the
+window's and are never pending:
+
+- `gutter_live`: a `GtkSource.View` whose gutter was drawn is freed with
+  `collins/sourcegutter.py`, and comes back whole from a move. Without it the
+  library may leak it: a control says whether this one does;
+- `collector_free`: a widget the collector frees, with a handler on a signal it
+  sends about itself then. A plain Python function there can crash; ours does not;
+- `menu_open`: a menu open while a reload, a switch of the layout or a close
+  takes away what it was opened on. GTK can hang there.
+
+The last two run in processes of their own, which may crash or hang.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_widget_leak.py [--strict] [SCENARIO ...]
@@ -54,9 +65,6 @@ ROUNDS = 3
 # Leaks known and not fixed yet. A scenario leaves this set in the PR that
 # converts what it closes, and never comes back.
 PENDING = {
-    "git_close",
-    "git_reload",
-    "git_move",
     "pr_close",
     "shell_close",
     "composer_close",
@@ -80,12 +88,14 @@ TOPS = {
     "editor_switch": {"EditorPane"},
     "session_switch": {"TerminalTab", "PanelDock", "EditorPane"},
 }
+ALONE = ("weakly_live", "gutter_live", "collector_free", "menu_open")  # no rounds, never in PENDING
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--strict", action="store_true", help="no scenario is pending")
+parser.add_argument("--inside", choices=["menu_open"], help=argparse.SUPPRESS)  # what a child process runs
 parser.add_argument("only", nargs="*", metavar="SCENARIO")
 ARGS = parser.parse_args()
-if unknown := set(ARGS.only) - TOPS.keys() - {"weakly_live"}:
+if unknown := set(ARGS.only) - TOPS.keys() - set(ALONE):
     parser.error(f"no such scenario: {', '.join(sorted(unknown))}")
 if ARGS.strict:
     PENDING = set()
@@ -224,7 +234,18 @@ gi.require_version("Vte", "3.91")
 gi.require_version("GtkSource", "5")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, GtkSource  # noqa: E402
 
-from collins import apilink, i18n, paneldnd, prdetail, prmenu, trust, weakly  # noqa: E402
+from collins import (  # noqa: E402
+    apilink,
+    diffmodel,
+    diffview,
+    i18n,
+    paneldnd,
+    prdetail,
+    prmenu,
+    sourcegutter,
+    trust,
+    weakly,
+)
 from collins.app import App  # noqa: E402
 from collins.prstatus import PullRequest  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -469,8 +490,17 @@ def sidebar_rebuild(win, tracked, _round):
 
 
 def git_close(win, tracked, _round):
+    """With a note on a hunk, written in its card and saved."""
     yield from open_git(win)
     tab = tab_of(win, A)
+    diff = tab.git_page.diff_view
+    diff.request_note(hunks_of(tab.git_page)[1])
+    check_quietly(diff.editing(), "git: a note's editor opens")
+    yield 100
+    check_quietly(diff.set_note_editor_text("A note") and diff.commit_note(), "git: the note is saved")
+    yield 100
+    check_quietly([note.summary for note in diff.notes()] == ["A note"], "git: the note is there")
+    diff = None
     track_git(tracked, tab.git_page)
     gc.disable()
     tab._dock.close_page(tab.git_page)
@@ -509,11 +539,50 @@ def git_reload(win, tracked, n):
         yield 300
 
 
+def split_rows(page) -> list:
+    """Each hunk's two sides: their gutters' widths, and the line heights and
+    tops that make the rows of one face those of the other."""
+    def of(view) -> tuple:
+        buffer, tops = view.view.get_buffer(), []
+        for line in range(buffer.get_line_count()):
+            tops.append(tuple(view.view.get_line_yrange(buffer.get_iter_at_line(line)[1])))
+        return view.view.get_gutter(Gtk.TextWindowType.LEFT).get_width(), tops
+    return [tuple(of(view) for view in hunk.views) for hunk in hunks_of(page)]
+
+
+def split_move(tab):
+    """A split page moved to another strip and back: the rows of the two sides
+    still face each other, beside gutters as wide as they were."""
+    page, dock = tab.git_page, tab._dock
+    page._write_option("git_layout", "split")
+    yield from until(lambda: all(len(hunk.views) == 2 for hunk in hunks_of(page)))
+    yield 300
+    was, home = split_rows(page), dock._strip_of(page)
+    with stderr_of() as said:
+        for edge in ("left", "right"):
+            dock._on_zone_drop(paneldnd.PageDrag(dock._strip_of(page), page), dock._terminal, edge, 0, 0)
+            yield 400
+            now = split_rows(page)
+            check(f"a split page moved to a strip at the {edge}: its gutters are back and its rows line up",
+                  all(old[0] > 0 and new[0] > 0 and old[1] == new[1] for old, new in now)
+                  and [[side[0] for side in hunk] for hunk in now] == [[side[0] for side in hunk] for hunk in was],
+                  (was[:1], now[:1]))
+    check("...and it moved twice", dock._strip_of(page) is not home)
+    # GTK says this of every page that leaves a pane, moved or closed, whatever is in it.
+    news = [line for line in said[0].splitlines() if line.strip() and "Error finding last focus widget" not in line]
+    check("...with nothing said on stderr", not news, news[:3])
+    page._write_option("git_layout", "stack")
+    yield from until(lambda: all(len(hunk.views) == 1 for hunk in hunks_of(page)))
+    yield 300
+
+
 def git_move(win, tracked, n):
     """A page moved to another strip has lost nothing and works; then closed."""
     yield from open_git(win)
     tab = tab_of(win, A)
     page, dock = tab.git_page, tab._dock
+    if n == 1:
+        yield from split_move(tab)
     track_git(tracked, page)
     strip = dock._strip_of(page)
     dock._on_zone_drop(paneldnd.PageDrag(strip, page), dock._terminal, "left", 0, 0)
@@ -924,6 +993,282 @@ def weakly_live() -> None:
     weakly.dead_calls.clear()  # from here on the app's own
 
 
+# -- a source view's gutter --------------------------------------------------
+
+LEFT = Gtk.TextWindowType.LEFT
+LINES = int(GtkSource.ViewGutterPosition.LINES)
+
+
+def numbered_view() -> GtkSource.View:
+    view = GtkSource.View(show_line_numbers=True)
+    view.get_buffer().set_text("one\ntwo\nthree")
+    return view
+
+
+def drawn(view):
+    """Wait until *view* was drawn where it is."""
+    yield from until(lambda: view.get_mapped() and view.get_gutter(LEFT).get_width() > 0)
+    clock = view.get_frame_clock()
+    seen = clock.get_frame_counter()
+
+    def two_frames() -> bool:
+        view.queue_draw()
+        return clock.get_frame_counter() >= seen + 2
+
+    yield from until(two_frames)
+
+
+def gutter_of(tracked: Tracked, view) -> None:
+    gutter = view.get_gutter(LEFT)
+    for part in (view, gutter, *gutter):
+        tracked.track(part)
+
+
+def gutter_live():
+    """The library's leak and the cut, with no page of ours around them."""
+    version = (GtkSource.get_major_version(), GtkSource.get_minor_version(), GtkSource.get_micro_version())
+    print(f"\nGtkSourceView {'.'.join(map(str, version))}")
+    window, here, there = Gtk.Window(default_width=400, default_height=300), Gtk.Box(), Gtk.Box()
+    both = Gtk.Box()
+    both.append(here)
+    both.append(there)
+    window.set_child(both)
+    window.present()
+
+    def dropped(widget, helper=None):
+        widget.get_parent().remove(widget)
+        widget = helper = None  # noqa: F841 (a hunk's section, too, lets go of the helper last)
+        yield 100
+        collect()
+        yield 100
+
+    control = Tracked()
+    view = numbered_view()
+    gutter_of(control, view)
+    here.append(view)
+    yield from drawn(view)
+    going, view = dropped(view), None
+    yield from going
+    leaks = bool(control.left())
+    print(f"      gutter leak: {'present' if leaks else 'absent'}")
+    if not leaks:
+        print("      the cut is not what frees these here")
+
+    for moved in (False, True):
+        tracked = Tracked()
+        view = numbered_view()
+        sourcegutter.adopt(view, first=LINES)
+        gutter_of(tracked, view)
+        here.append(view)
+        yield from drawn(view)
+        if moved:
+            gutter = view.get_gutter(LEFT)
+            width = gutter.get_width()
+            here.remove(view)
+            there.append(view)
+            yield from drawn(view)
+            check("gutter: a view that moved has the gutter it had",
+                  gutter.get_width() == width and len(list(gutter)) == 1,
+                  (width, gutter.get_width(), len(list(gutter))))
+            view.set_show_line_numbers(False)
+            yield from until(lambda: gutter.get_width() == 0)  # noqa: B023
+            view.set_show_line_numbers(True)
+            yield from until(lambda: gutter.get_width() == width)  # noqa: B023
+            yield from drawn(view)
+            gutter = None
+        going, view = dropped(view), None
+        yield from going
+        check(f"gutter: a view{' that moved' if moved else ''} is freed with its gutter and its renderer",
+              len(tracked) == 3 and not tracked.left(), tracked.left())
+
+    tracked = Tracked()
+    hunk = diffview._HunkView(
+        None, None, diffmodel.palette(None, None, None, False), ("old", "new"), True, True, False
+    )
+    kinds = (diffmodel.CONTEXT, diffmodel.DEL, diffmodel.ADD) * 2
+    hunk.set_rows([diffview._Row(kind, f"line {i}", i + 1, i + 1, i) for i, kind in enumerate(kinds)])
+    gutter_of(tracked, hunk.view)
+    here.append(hunk.scroller)
+    yield from drawn(hunk.view)
+
+    def looks() -> tuple:
+        selected = hunk.buffer.get_selection_bounds()
+        gutter = hunk.view.get_gutter(LEFT)
+        return (gutter.get_width(), [type(renderer).__name__ for renderer in gutter],
+                [at.get_offset() for at in selected])
+
+    hunk.buffer.select_range(hunk.buffer.get_iter_at_offset(3), hunk.buffer.get_iter_at_offset(20))
+    yield from drawn(hunk.view)
+    # A headless Wayland takes a selection back from a window with no keyboard, GTK's own view's too.
+    was = looks()
+    print(f"      a selection {'holds' if was[2] else 'does not hold'} here")
+    here.remove(hunk.scroller)
+    there.append(hunk.scroller)
+    yield from drawn(hunk.view)
+    check("gutter: a hunk's view that moved has its four renderers, their width and its selection",
+          looks() == was and len(was[1]) == 4 and was[2] in ([], [3, 20]), (was, looks()))
+    going, hunk, looks = dropped(hunk.scroller, hunk), None, None
+    yield from going
+    check("gutter: ...and is freed with them", len(tracked) == 6 and not tracked.left(), tracked.left())
+    window.destroy()
+
+
+# -- what may crash or hang, in processes of their own -----------------------
+
+_COLLECTOR = r"""
+import gc, sys
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+from collins import weakly
+
+CASE = sys.argv[1]
+Gtk.init()
+said = []
+
+
+class List(Gtk.ListBox):
+    def __init__(self):
+        super().__init__()
+        self.append(Gtk.Label(label="x"))
+        self.select_row(self.get_row_at_index(0))
+        weakly.connect(self, "row-selected", self.go)
+
+    def go(self, *_args):
+        said.append(1)
+
+
+class Container(Gtk.Widget):
+    def __init__(self):
+        super().__init__(layout_manager=Gtk.BinLayout())
+        child = Gtk.Button()
+        child.set_parent(self)
+        weakly.connect(child, "destroy", self.go)
+
+    def go(self, *_args):
+        said.append(1)
+
+    def do_dispose(self):
+        while (child := self.get_first_child()) is not None:
+            child.unparent()
+        Gtk.Widget.do_dispose(self)
+
+
+if CASE == "control":
+    widget = Gtk.Box()
+    widget.connect("destroy", lambda *_: said.append(1))
+else:
+    widget = {"list": List, "container": Container}[CASE]()
+freed = []
+widget.weak_ref(lambda: freed.append(1))
+box = Gtk.Box()  # its wrapper made again: younger than its handler, as anything C held for a while
+box.append(widget)
+del widget
+widget = box.get_first_child()
+box.remove(widget)
+ring = [widget]
+ring.append(ring)
+del ring, widget
+gc.collect()
+gc.collect()
+print("freed" if freed else "left", flush=True)
+"""
+
+
+def ended(process: subprocess.Popen, seconds: float):
+    """Wait for *process* on the main loop, and kill what runs on."""
+    deadline = time.monotonic() + seconds
+    while process.poll() is None and time.monotonic() < deadline:
+        yield 50
+    if process.poll() is None:
+        process.kill()
+        process.wait()
+
+
+def collector_free():
+    cases = ("control", "list", "container")
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    children = [subprocess.Popen(
+        [sys.executable, "-c", _COLLECTOR, case], env={**os.environ, "PYTHONPATH": root},
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) for case in cases]
+    answers = {}
+    for case, child in zip(cases, children, strict=True):
+        yield from ended(child, 20)
+        answers[case] = child.returncode, child.communicate()[0].strip()
+    print()
+    print(f"      collector crash: {'absent' if answers['control'] == (0, 'freed') else 'present'}"
+          f" {answers['control']}")
+    check("collector: a list box with a weak handler of its own row-selected is freed",
+          answers["list"] == (0, "freed"), answers["list"])
+    check("collector: a container of ours with a weak handler on a child is freed",
+          answers["container"] == (0, "freed"), answers["container"])
+
+
+def menu_open():
+    """This script again, for `menu_inside` alone."""
+    with tempfile.TemporaryFile() as heard:
+        child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--inside", "menu_open"],
+                                 stdout=heard, stderr=subprocess.STDOUT)
+        yield from ended(child, 20)
+        heard.seek(0)
+        said = heard.read(200_000).decode("utf-8", "replace").splitlines()
+    print()
+    for line in said:
+        if line.startswith(("  ok", "FAIL")):
+            print(line)
+    check("menu: the process with menus open ends by itself, all of it well", child.returncode == 0,
+          (child.returncode, said[-5:]))
+    left = [line for line in said if "is not a child of" in line or "still has children left" in line]
+    check("menu: ...and GTK had nothing to say of a widget freed with one", not left, left[:2])
+
+
+def menu_inside(win):
+    """What a menu was opened on goes while it is open: a hunk with a reload, its
+    view with a switch of the layout, the commits list with its page."""
+    yield from go(win, A)
+    yield from open_git(win)
+
+    def popover_of(widget):
+        child = widget.get_first_child()
+        while child is not None and not isinstance(child, Gtk.PopoverMenu):
+            child = child.get_next_sibling()
+        return child
+
+    for what in ("a reload", "a switch of the layout", "a close"):
+        tracked = Tracked()
+        page = tab_of(win, A).git_page
+        if what == "a close":
+            rows = page.sidebar._commit_list
+            page.sidebar._on_commits_secondary_click(Gtk.GestureClick(), 1, 20.0, 10.0)
+            popover = popover_of(page.sidebar)
+            tracked.track_tree(page)
+        else:
+            hunk = hunks_of(page)[3]
+            rows = hunk.views[0].view
+            popover = hunk.open_context_menu(hunk.views[0], 1)
+        tracked.track(rows)
+        tracked.track(popover)
+        yield from until(popover.get_mapped)
+        yield 100
+        hunk = rows = popover = None
+        if what == "a reload":
+            write_source("again")
+            yield from until(lambda: page.settled() and all(  # noqa: B023
+                any("'again'" in line.text for line in hunk.hunk.lines) for hunk in hunks_of(page)))  # noqa: B023
+        elif what == "a switch of the layout":
+            split = page.diff_view.is_split()
+            page._write_option("git_layout", "stack" if split else "split")
+            yield from until(lambda: all(len(hunk.views) == 1 + (not split) for hunk in hunks_of(page)))  # noqa: B023
+        else:
+            tab_of(win, A)._dock.close_page(page)
+        page = None
+        yield 500
+        collect()
+        yield 100
+        check(f"menu: what it was opened on goes with {what}, and so does the menu",
+              len(tracked) and not tracked.left(), tracked.left())
+
+
 # -- the run -----------------------------------------------------------------
 
 
@@ -986,11 +1331,21 @@ def steps():
     yield from until(lambda: app.get_active_window() is not None)
     win = app.get_active_window()
     yield from until(lambda: all(app.store.get_session(sid) is not None for sid in IDS))
+    if ARGS.inside:
+        yield from menu_inside(win)
+        return
     if not ARGS.only or "weakly_live" in ARGS.only:
         failed = FAILED
         weakly_live()
         if "weakly_live" in PENDING:
             pending("weakly_live", [True], [True], [FAILED == failed], 0)
+    for scenario in (gutter_live, collector_free, menu_open):
+        if not ARGS.only or scenario.__name__ in ARGS.only:
+            started = time.monotonic()
+            yield from scenario()
+            print(f"      {time.monotonic() - started:.1f} s", flush=True)
+    if ARGS.only and not set(ARGS.only) - set(ALONE):
+        return
     yield from go(win, A)
     for name, scenario in SCENARIOS.items():
         if ARGS.only and name not in ARGS.only:

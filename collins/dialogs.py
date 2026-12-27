@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-24. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """Reusable dialogs, kept out of the main window."""
 
@@ -16,7 +16,16 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import apilink, claudemodels, composerkeys, editorfiles, jobclient, modelcatalog, remoteicons
+from . import (
+    apilink,
+    claudemodels,
+    composerkeys,
+    editorfiles,
+    jobclient,
+    modelcatalog,
+    remoteicons,
+    weakly,
+)
 from .api import protocol
 from .api.protocol import RequestRefused
 from .chats import is_chat_cwd
@@ -522,7 +531,10 @@ def commit_dialog(
     is enabled only while the summary isn't blank, so nothing can ask git
     for a commit with no subject. *on_commit(summary, body)* gets the
     stripped summary and the body (None when there is no body view or it
-    is empty)."""
+    is empty).
+
+    What sits in the dialog refers to it weakly: *on_commit* leads to the
+    page that asked, which an answered dialog must not keep."""
     dialog = Adw.AlertDialog(heading=heading)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     box.set_size_request(_GIT_DIALOG_WIDTH, -1)
@@ -562,15 +574,15 @@ def commit_dialog(
         overlay.add_overlay(placeholder)
         box.append(overlay)
 
-        def cap_height(*_a) -> None:
-            line_h = body_view.create_pango_layout("Xg").get_pixel_size()[1]
-            scroller.set_max_content_height(
-                line_h * _COMMIT_BODY_MAX_LINES + body_view.get_top_margin() + body_view.get_bottom_margin()
+        def cap_height(view: Gtk.TextView, _source) -> None:
+            line_h = view.create_pango_layout("Xg").get_pixel_size()[1]
+            view.get_parent().set_max_content_height(  # the scroller
+                line_h * _COMMIT_BODY_MAX_LINES + view.get_top_margin() + view.get_bottom_margin()
             )
 
-        body_view.connect("realize", cap_height)
+        weakly.connect_fn(body_view, "realize", body_view, cap_height)
 
-        def on_body_key(_ctrl, keyval, _keycode, state) -> bool:
+        def on_body_key(dialog: Adw.AlertDialog, _ctrl, keyval, _keycode, state) -> bool:
             if keyval not in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
                 return Gdk.EVENT_PROPAGATE
             if state & Gdk.ModifierType.SHIFT_MASK:
@@ -581,7 +593,7 @@ def commit_dialog(
             return Gdk.EVENT_STOP
 
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", on_body_key)
+        weakly.connect_fn(keys, "key-pressed", dialog, on_body_key)
         body_view.add_controller(keys)
     dialog.set_extra_child(box)
     dialog.add_response("cancel", _("Cancel"))
@@ -590,8 +602,11 @@ def commit_dialog(
     dialog.set_default_response("commit")
     dialog.set_close_response("cancel")
     dialog.set_response_enabled("commit", False)
-    summary.connect(
-        "changed", lambda entry: dialog.set_response_enabled("commit", bool(entry.get_text().strip()))
+    weakly.connect_fn(
+        summary,
+        "changed",
+        dialog,
+        lambda dialog, entry: dialog.set_response_enabled("commit", bool(entry.get_text().strip())),
     )
     # The dialog would otherwise focus its default response (see rename_dialog).
     dialog.set_focus(summary)
@@ -660,11 +675,13 @@ def choice_dialog(
         if response == "pick" and index is not None:
             on_pick(index)
 
-    def on_row_activated(_list, _row) -> None:
+    def on_row_activated(dialog: Adw.AlertDialog, _list, _row) -> None:
         dialog.set_close_response("pick")
         dialog.close()
 
-    listbox.connect("row-activated", on_row_activated)
+    # Weakly: *on_pick* leads to the page that asked, which an answered dialog
+    # must not keep.
+    weakly.connect_fn(listbox, "row-activated", dialog, on_row_activated)
     dialog.connect("response", respond)
     if first is not None:
         dialog.set_focus(listbox)

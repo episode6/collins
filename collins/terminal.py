@@ -55,6 +55,7 @@ from . import (  # noqa: E402
     themes,
     transcriptlinks,
     vtekeys,
+    weakly,
 )
 from .api import protocol  # noqa: E402
 from .api.protocol import RequestRefused  # noqa: E402
@@ -6224,7 +6225,7 @@ class TerminalTab(Gtk.Box):
             page = GitPage(
                 cwd_provider=self.current_agent_cwd,
                 parent_provider=self._git_parent_branch,
-                on_closed=self._on_git_page_closed,
+                on_closed=weakly.callback(self._on_git_page_closed),
                 loaded=mode,
             )
             self._git_page = page
@@ -6310,7 +6311,7 @@ class TerminalTab(Gtk.Box):
         self._git_page = GitPage(
             cwd_provider=self.current_agent_cwd,
             parent_provider=self._git_parent_branch,
-            on_closed=self._on_git_page_closed,
+            on_closed=weakly.callback(self._on_git_page_closed),
             loaded=gitloads.decode_state(page),
             sidebar=gitloads.decode_sidebar(page),
         )
@@ -6339,15 +6340,19 @@ class TerminalTab(Gtk.Box):
         if saved:
             view.load_marks(*saved)
 
-        def send(*_args) -> None:
+        def send(self: TerminalTab, view, *_args) -> None:
             key, session = self._marks_key()
             mirror.send(key, session, *view.export_marks())
 
-        def loaded(marks) -> None:
-            if self._git_page is page:
-                view.load_marks(*marks)
+        page_ref = weakly.ref(page)
 
-        view.connect("notes-changed", send)
+        def load(self: TerminalTab, marks) -> None:
+            page = page_ref()
+            if page is not None and self._git_page is page:
+                page.diff_view.load_marks(*marks)
+
+        weakly.connect_fn(view, "notes-changed", self, send)
+        loaded = weakly.fn(self, load)
         mirror.listen(key, loaded)
         self._marks_binding = (mirror, key, loaded)
 
