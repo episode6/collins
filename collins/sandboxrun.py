@@ -14,7 +14,7 @@ the pty's process group, the force-close killing the shell, the tab
 dropping to the user's own shell when the CLI exits) holds unchanged, and
 `--die-with-parent` ties the box to the shell.
 
-The bwrap arguments travel over a pipe (`--args <fd>`, NUL-separated):
+The bwrap arguments travel in a memfd (`--args <fd>`, NUL-separated):
 nothing sensitive on the typed command line, no quoting, no argv-length
 worry. The environment scrub is bwrap's own `--unsetenv`, `$HOME` is set
 with `--setenv`, and the GitHub token — when the plan asks for it — is
@@ -35,11 +35,6 @@ import os
 import shutil
 import subprocess
 import sys
-
-# The largest payload the pipe carries without a reader; Linux pipes buffer
-# 64 KiB by default and a plan is a few kilobytes. Anything larger goes
-# through a memfd instead, which has no such limit.
-_PIPE_PAYLOAD_MAX = 60_000
 
 _USAGE = "usage: python3 sandboxrun.py <plan.json> -- <command> [args…]"
 
@@ -133,20 +128,14 @@ def host_gh_token() -> str | None:
 
 
 def args_fd(payload: bytes) -> int:
-    """An inheritable file descriptor bwrap can read *payload* from: the
-    read end of a pipe already holding it, or a memfd when it would not
-    fit a pipe's buffer without a reader."""
-    if len(payload) <= _PIPE_PAYLOAD_MAX:
-        read_end, write_end = os.pipe()
-        try:
-            os.write(write_end, payload)
-        finally:
-            os.close(write_end)
-        fd = read_end
-    else:
-        fd = os.memfd_create("collins-sandbox-args", 0)
-        os.write(fd, payload)
-        os.lseek(fd, 0, os.SEEK_SET)
+    """An inheritable file descriptor bwrap can read *payload* from: a memfd,
+    never a pipe. The reader is this process after its exec, so a write that a
+    pipe has no room for waits for ever, and how much a pipe holds is not ours
+    to know: 64 KiB, but 8 KiB for a user who has some 1000 pipes open already
+    (`/proc/sys/fs/pipe-user-pages-soft`), which is less than a plan."""
+    fd = os.memfd_create("collins-sandbox-args", 0)
+    os.write(fd, payload)
+    os.lseek(fd, 0, os.SEEK_SET)
     os.set_inheritable(fd, True)
     return fd
 
