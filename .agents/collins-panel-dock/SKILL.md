@@ -330,7 +330,29 @@ the glue, as the tab's.
   (`PanelDock.open_running_shell`: behind what is in front, no focus), or at
   once when the person asks for the panel first (`show_panel`,
   `open_panel_shell`), or Ctrl+J would open a shell beside those found. A
-  `--continue` asks when its id is known. `scripts/check_panel_survives.py`.
+  `--continue` asks when its id is known. **So does every open tab when its
+  link comes back** (`MainWindow.reattach_tabs`, **before** its shells
+  re-attach, which would spend the mark of *The front*): a shell a page shows,
+  by its pty, keeps that page; one opened while the link was down gets one. A
+  second ask takes over what the first left waiting, and one that fails lets it
+  wait on. `scripts/check_panel_survives.py`.
+- **The front** (`_front_found_shell`): the entry with `front`, the shell the
+  agent last typed into while no client showed the session, is brought forward
+  the same beat after the list, through `reveal_panel_shell`, the road of a run
+  with a tab there: its tab selected, a hidden strip shown, no focus. It has a
+  timer of its own beside `_found_source`, since `_take_found_shells` calls
+  that one off when the layout took every shell, and it opens the pages still
+  waiting itself. The layout's own selected tabs are restored first, and it
+  wins over them. The mark is the service's, and the attach of the page takes
+  it off, so nothing here remembers what was shown: a list that failed brings
+  nothing forward, and the mark waits for the next tab if the shell was not
+  attached. A tab closed before the beat, or gone with its window
+  (`_save_panel_data` closing), calls `settle_front` right before its layout is
+  saved, which selects that page there and then: its attach has spent the mark,
+  so the layout is what carries it to the next tab. It never opens a page (one
+  not attached is marked still). `_drop_front` as the tab goes any other way.
+  After a reconnect a terminal used while the link was down comes forward the
+  same way. `scripts/check_tabless_tools.py`.
 - **The cwd is the service's to judge (D39, PR-2.8).** `_spawn` sends the
   cwd it was given (no `Path.is_dir`); the service starts the shell there
   or, when that is no directory on its machine, in its `$HOME`

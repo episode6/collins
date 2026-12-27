@@ -395,8 +395,8 @@ where `keeps_shells()` is False (the service lists no `shells-kept`, nothing
 to find them by, a CLI that has exited) both end them. The next tab on the
 session asks `panel.list` (`find_live_shells`) before it rebuilds the dock: a
 page saved under a live shell's ordinal attaches it, the rest get a page a
-beat later. The ordinal is the service's: a page takes the one its `spawn`
-replies. The service reads the CLI's OSC 9;4 progress off the stream filter; the
+beat later; an open tab asks again when its link comes back, before its shells
+attach. The ordinal is the service's: a page takes the one its `spawn` replies. The service reads the CLI's OSC 9;4 progress off the stream filter; the
 client's VTE only draws.
 
 **Data layer (GTK-free, unit-tested).** `sessions.py` discovers and parses

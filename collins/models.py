@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-23. Full change history: git log for this file.
+# fork. Last modified: 2026-12-26. Full change history: git log for this file.
 
 """GObject view-models. UI widgets bind to SessionItem properties, so
 renames, favorites and status changes propagate without list rebuilds."""
@@ -70,6 +70,10 @@ class SessionItem(GObject.Object):
     # nothing. This device's own word and never an `item` field: the app sets
     # it off `ReachClient.lent` (RemoteStore.set_lent).
     lent = GObject.Property(type=str, default="")
+    # A command runs in one of the session's panel shells while no client, on
+    # this device or another, shows the session. The service's word (an `item`
+    # field); false from a service that never sends it.
+    unseen_command = GObject.Property(type=bool, default=False)
 
     def __init__(self, session: Session) -> None:
         super().__init__()

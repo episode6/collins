@@ -41,6 +41,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 
 REAL_HOME = os.path.expanduser("~")
@@ -264,6 +265,7 @@ from collins import (  # noqa: E402
     sandboxplan,
     sandboxstatus,
     terminal,
+    toolclient,
     trust,
 )
 from collins.app import App  # noqa: E402
@@ -659,10 +661,40 @@ def tools() -> bool:
     check("switched on in the chip, it is the box's own switch", host.tool_overrides(box) == {"run_in_terminal": True}, host.tool_overrides(box))
     check("…in state.json, under the box", AppState().get_sandbox_tools(box) == {"run_in_terminal": True})
     check("…and offered", offered_to(caller) == [*OFFERED[:-1], "run_in_terminal", OFFERED[-1]], offered_to(caller))
+    # A shell a tool typed into is held as busy for a moment, and `shells_up`
+    # has just typed into this one.
+    boxed = next(s for s in caller.panel_shells() if s.sandboxed)
+    e2e_service.wait_until(lambda: not toolclient._tool_busy(boxed))
     got = call_from(caller, "run_in_terminal", {"command": "echo offered-now"})
     check("the call goes through, into a sandboxed shell", got == (True, "Running in Sandboxed shell 1."), got)
     got = call_from(caller, "read_terminal", {})
     check("the tool beside it is still refused", got == (False, mcptools.sandbox_disabled_error("read_terminal")), got)
+    # A page a saved layout rebuilt ahead of the launch's plan has no shell
+    # yet: what a tool types waits in it until it is shown with one.
+    logged = os.path.getsize(FAKE_LOG)
+    waiting = caller._make_panel_shell(sandboxed=True)
+    plan, waiting._plan_lookup = waiting._plan_lookup, lambda: None
+    caller._dock.open_page(waiting, side="below", focus=False)
+    waiting.open_shell(caller.current_agent_cwd())
+    named = {"command": "echo waited", "terminal": waiting.number}
+    ran = (True, f"Running in Sandboxed shell {waiting.number}.")
+    got = call_from(caller, "run_in_terminal", named)
+    check("a command for a shell that is not up yet waits for it", got == ran and waiting.has_pending_input
+          and waiting.pty_id is None, (got, waiting.has_pending_input, waiting.pty_id))
+    waiting.tool_typed_at = time.monotonic() - 5  # as after a start of 5 s
+    got = call_from(caller, "run_in_terminal", named)
+    check("…and holds the shell as busy however long that takes", got[0] is False and "is busy" in got[1], got)
+    waiting.tool_typed_at = time.monotonic() - 5
+    waiting._plan_lookup = plan
+    waiting.open_shell(caller.current_agent_cwd())
+    age = time.monotonic() - waiting.tool_typed_at
+    check("…which is held for its moment from when it was typed", waiting.pty_id is not None
+          and not waiting.has_pending_input and age < 1 and toolclient._tool_busy(waiting), age)
+    check("…and runs it", e2e_service.wait_until(lambda: "\nwaited" in waiting.capture_contents(), 20),
+          waiting.capture_contents())
+    caller._dock.close_page(waiting)
+    e2e_service.settle()
+    os.truncate(FAKE_LOG, logged)  # the launches counted below are the sessions'
     # Switched off for every session, it is off in the box whatever the box says.
     win_state().set_setting("mcp_tool_run_in_terminal", False)
     e2e_service.settle()

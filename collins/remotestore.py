@@ -113,6 +113,7 @@ _PROPS = (
     "can_background",
     "background",
     "running",
+    "unseen_command",
 )
 _SIGNALLED = {"busy": "busy-changed", "unread": "unread-changed"}
 # The background agents' facts (the service's, PR-1.12d): any move of one

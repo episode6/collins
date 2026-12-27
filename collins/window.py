@@ -1392,6 +1392,14 @@ class MainWindow(Adw.ApplicationWindow):
                 tab.reattach()
             except Exception:
                 log.exception("a tab failed to reattach")
+            # With the link down no client showed the session: its agent, or
+            # another device, may have opened terminals or used one. Asked
+            # before the shells attach, which spends the mark on the latter.
+            try:
+                if tab.keeps_shells():
+                    tab.find_live_shells()
+            except Exception:
+                log.exception("a tab failed to find its shells again")
             for shell in tab.panel_shells():
                 try:
                     shell.reattach()
@@ -1432,6 +1440,8 @@ class MainWindow(Adw.ApplicationWindow):
                 # A new-chat screen's draft first: it files the panel history
                 # under the draft id, which the generic save below then reuses.
                 self._save_new_chat_draft(tab, page)
+                if closing:
+                    tab.settle_front()
                 tab.save_panel_history()
                 self._save_panel_layout(tab)
                 self._save_editor_state(tab)
@@ -7083,6 +7093,7 @@ class MainWindow(Adw.ApplicationWindow):
             # so the state captured below reflects it (and the app doesn't
             # stay alive on an orphan editor window).
             self._release_editor_window(tab)
+            tab.settle_front()  # into the layout saved below
             tab.save_panel_history()  # before the widget (and its VTE buffer) is destroyed
             self._save_panel_layout(tab)
             self._save_editor_state(tab)

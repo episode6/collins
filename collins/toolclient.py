@@ -245,6 +245,19 @@ def _kind(shell) -> str:
     )
 
 
+def _tool_busy(shell) -> bool:
+    """Whether *shell* is no place for a tool's next command: a tool typed into
+    it less than `mcptools.TOOL_TYPED_HOLD_S` ago, when its foreground says
+    nothing yet of what was typed, a command waits for it to be up, or one runs
+    in it, which is asked last, being a round trip. This end has no read of
+    what a shell that is up has still to take in, as the service has."""
+    return (
+        time.monotonic() - getattr(shell, "tool_typed_at", 0.0) < mcptools.TOOL_TYPED_HOLD_S
+        or getattr(shell, "has_pending_input", False)
+        or shell.has_running_command()
+    )
+
+
 class ToolClient:
     """The client's end of the `tool` events (see the module docstring).
     *app* is the App: its windows are where the tabs are."""
@@ -738,7 +751,8 @@ class ToolClient:
 
     def run_in_terminal(self, found, args: dict, sandboxed: bool = False) -> tuple[bool, str]:
         """Type a command into one of the session's panel shells — an idle
-        one, never a busy one (its stdin belongs to the running program) nor,
+        one, never a busy one (its stdin belongs to the running program; one
+        typed into a moment ago counts, `_tool_busy`) nor,
         unless named, a Network terminal whose network is over, opening a
         fresh tab when there is nothing idle to type into. The
         target is revealed but never focused: the user must see what the
@@ -759,22 +773,39 @@ class ToolClient:
             if target is None:
                 numbers = ", ".join(str(s.number) for s in shells)
                 return False, f"No {kind.lower()} numbered {wanted} — open: {numbers or 'none'}"
-            if target.has_running_command():
+            if _tool_busy(target):
                 return False, (
                     f"{_kind(target)} {wanted} is busy running a command — pick an "
                     "idle one, or omit 'terminal' to open a new tab"
                 )
         else:
             target = next(
-                (s for s in shells if not getattr(s, "network_ended", False) and not s.has_running_command()),
+                (s for s in shells if not getattr(s, "network_ended", False) and not _tool_busy(s)),
                 None,
             )
             if target is None:
-                target = tab.open_panel_shell(sandboxed=sandboxed)
                 opened = True
-            if target is None:
-                return False, "Collins couldn't open a terminal in this session"
+                # A page the service refused a shell for is tried again before
+                # another is opened, or each call would leave one more. Never a
+                # Network terminal: that one starts in the session's network.
+                target = next(
+                    (
+                        s
+                        for s in tab.panel_shells()
+                        if getattr(s, "spawn_refused", False)
+                        and not getattr(s, "network", False)
+                        and bool(getattr(s, "sandboxed", False)) == bool(sandboxed)
+                    ),
+                    None,
+                )
+                if target is not None:
+                    target.retry_spawn(tab.current_agent_cwd())
+                else:
+                    target = tab.open_panel_shell(sandboxed=sandboxed)
+            if target is None or getattr(target, "spawn_refused", False):
+                return False, mcptools.no_terminal(getattr(target, "spawn_refusal", ""))
         tab.reveal_panel_shell(target)
         target.run_command(args["command"])
+        target.tool_typed_at = time.monotonic()
         prefix = "Running in new" if opened else "Running in"
         return True, f"{prefix} {_kind(target)} {target.number}."

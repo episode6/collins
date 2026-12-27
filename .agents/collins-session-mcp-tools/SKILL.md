@@ -732,6 +732,17 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   the pty server's foreground read, `run_command` input frames to the
   service, and a shell opened for the call is spawned there (a sandboxed
   one on its box's plan).
+- **A page the service refused a shell for is no terminal of the tools'**
+  (`PanelTerminal.spawn_refused`; `tool_shells` leaves it out for either
+  caller): a command queued in it would never run. The page stays, with the
+  reason in it, and the next call that finds nothing free tries it again
+  (`retry_spawn`) before it opens another, or dead pages would pile up. A call
+  that gets no shell reveals and types nothing and says why
+  (`mcptools.no_terminal`: the service's sentence, one bounded line). The retry
+  is by the caller's kind and never a Network terminal, which would run a plain
+  command in the session's network. A page that waits is not refused, and
+  neither is one whose shell started but could not be attached: the next
+  `reattach` shows it. `scripts/check_terminal_tools.py`.
 - **With no tab on any client** both work on the session's shells as
   `ServiceCore._tool_shells` lists them (`PanelShells.of_session`, by ordinal,
   the order a returning tab opens their pages in): by the session's id and its
@@ -746,16 +757,23 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   `mcptools.RAN_UNSEEN`. The numbers are positions in that list, not the tab's
   title numbers.
 - **A shell just typed into is busy** (`SessionTools._busy`): its foreground is
-  the shell's own until it has read the line and forked, so two calls in one turn
-  would share it. It is held for `mcptools.TOOL_TYPED_HOLD_S` (1 s), and up to
-  `TOOL_TYPED_HOLD_MAX_S` (30 s) while what was typed is unread
-  (`Pty.input_pending`: a shell still running its rc files), for the pick, for a
-  shell named by its number and in the refusal's counts; `read_terminal` goes by
-  the foreground alone. A test that types twice into one shell patches both to 0.
+  the shell's own until it has read the line and forked, so two calls in one
+  turn would share it. It is held for `mcptools.TOOL_TYPED_HOLD_S` (1 s), and
+  up to `TOOL_TYPED_HOLD_MAX_S` (30 s) while what was typed is unread
+  (`Pty.input_pending`: a shell still running its rc files), for the pick, for
+  a shell named by its number and in the refusal's counts; `read_terminal` goes
+  by the foreground alone. A test that types twice into one shell patches both
+  to 0. The attached half (`toolclient._tool_busy`) holds one for the 1 s, by
+  `PanelTerminal.tool_typed_at`, and as long as a command waits in the page for
+  a shell to be up (`has_pending_input`: a Sandboxed shell with no plan yet),
+  the 1 s counting from when it is typed. A client has no read of what is
+  unread, so a shell slower than that to start can still be given two commands
+  there.
 - **The shell typed into last is marked for the next client** (`Pty.front` by
   `PanelShells.typed_unseen`, one of a session at most, in memory only):
   `panel.list` says `front` on its entry until a client attaches to that shell
-  (`_req_attach`), and nothing else clears it.
+  (`_req_attach`), and nothing else clears it. What the client does with it is
+  `collins-panel-dock`'s (*The front*).
 - A shell opened that way is a panel shell of the session like any other: it
   ends when those do (`collins-panel-dock`, *What ends one*), so not with an
   agent that left by itself, and a resumed session finds it. A sandboxed

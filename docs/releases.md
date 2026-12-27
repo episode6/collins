@@ -289,6 +289,17 @@ downloads of each version, see the
   away is run rather than refused. A session too new to have an ID uses its
   terminal again instead of opening one at every call, and a fork made with an
   older Claude Code no longer reaches the terminals of the session it came from.
+- **You find what the agent ran while you were away.** Open a session again and
+  the terminal its agent last ran something in is in front, in a hidden panel
+  too, the command over or not; your keyboard stays with the agent. Until then the
+  session's sidebar row shows a small terminal while a command runs in its
+  panel, whoever started it. A window that lost its connection to the service
+  does the same once it is back, and shows the terminals opened meanwhile.
+- **Two commands sent together get a terminal each.** `run_in_terminal` used to
+  type the second into the first's terminal, behind it.
+- **An agent hears when no terminal can be opened.** `run_in_terminal` said that
+  the command was running when the shell had failed to start, and the command was
+  lost. It answers with the reason now, and tries the same tab again next time.
 - **A detached session reaches you.** With a window open on something
   else, a session running without a tab now gets the card, the sound and
   the desktop notification a session with a tab gets, for its messages,

@@ -17,7 +17,15 @@ every reply read crossed stdio, the socket and the dispatch:
 - detached, `open_in_browser` still opens at the window, which needs no
   tab for it;
 - detached, `show_diff` waits, and lands on the git page of the tab that
-  opens on the session next.
+  opens on the session next;
+- detached, `run_in_terminal` opens a terminal for each command that finds the
+  others busy, and marks the last one typed into (`front`); the session's row
+  shows its terminal mark while a command runs, with no notification; the next
+  tab has that terminal in front, a finished command's too, in a panel that
+  was hidden too, the keyboard with the agent, and once: a tab after it is as
+  it was left. A tab opened and put away at once leaves it to its layout to
+  have that terminal in front of the next. A tab that could not list the shells
+  brings nothing forward.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_tools.py
@@ -166,17 +174,23 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 import e2e_service  # noqa: E402
+from e2e_focus import broken_links  # noqa: E402
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from collins import i18n, mcptools, notifycenter, trust  # noqa: E402
+from collins import apilink, i18n, mcptools, notifycenter, trust  # noqa: E402
+from collins.api import server as api_server  # noqa: E402
+from collins.api.client import SocketLink  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.state import AppState  # noqa: E402
+from collins.terminal import TerminalTab  # noqa: E402
 
 PASSED = 0
 FAILED = 0
 DEADLINE_S = 100  # run_e2e's per-check budget is 120 s
 CALL_DEADLINE_S = 20  # a call's reply: the shim gives the app 15 s
 STEP_MS = 100
+# No other process sleeps this long: they are found by it, and ended in finish().
+SLEEPS = [f"sleep {seconds}.{os.getpid()}" for seconds in (4711, 4712)]
 MESSAGE = "the build is done"
 URL = "https://example.com/pr/1"
 
@@ -266,6 +280,7 @@ def script():
     tab.feed_child_text("\x7f")  # used, or it is given no transcript
     yield from until(lambda: tab.session_id and tab.takes_prompt())
     sid, pty = tab.session_id, tab.pty_id
+    SESSION.append(sid)
     check("the session came up", bool(sid) and pty is not None, (sid, pty))
     yield from until(lambda: app.store.get_item(sid) is not None and app.store.pty_running(pty))
 
@@ -345,6 +360,244 @@ def script():
     )
     left = AppState().get_pending_diffs()
     check("…and nothing is left waiting", left == {}, left)
+    again._dock.close_page(git_page)
+    yield from terminals(win, sid, again)
+
+
+SESSION: list[str] = []
+BESIDE: list[SocketLink] = []  # a client that shows nothing and subscribes to nothing
+REVEALED: list[int] = []  # the pty of each panel shell a tab brought forward
+
+
+def listed(sid: str) -> list[dict]:
+    """The session's shells as the service has them, asked beside the window."""
+    return BESIDE[0].call({"t": "panel.list", "session": sid})["shells"]
+
+
+def terminals(win, sid: str, tab):
+    """run_in_terminal with no tab, and what the next tab makes of it."""
+    beside = SocketLink(api_server.socket_path(os.environ["COLLINS_APP_ID"]),
+                        app_id=os.environ["COLLINS_APP_ID"], device="beside")
+    beside.connect()
+    BESIDE.append(beside)
+    reveal = TerminalTab.reveal_panel_shell
+
+    def noted(tab, shell):
+        REVEALED.append(shell.pty_id)
+        reveal(tab, shell)
+
+    TerminalTab.reveal_panel_shell = noted
+    item = app.store.get_item(sid)
+
+    def marked() -> bool:
+        return win.sidebar._rows[sid]._shell_mark.get_visible()
+
+    def away():
+        """The tab detached, as a switch to another session does."""
+        yield 600  # its layout settled
+        win.detach_page(win._page_for(sid))
+        yield from until(lambda: win._page_for(sid) is None, 5)
+        yield 300
+
+    def back():
+        """The session opened again, and the beat over after which a shell
+        that was found has its page."""
+        REVEALED.clear()
+        win.open_session(app.store.get_session(sid))
+        yield from until(lambda: win._page_for(sid) is not None, 5)
+        tab = win._page_for(sid).get_child()
+        yield 1200
+        return tab
+
+    def shell_of(tab, pty: int):
+        return next((s for s in tab.panel_shells() if s.pty_id == pty), None)
+
+    def in_front(tab, pty: int) -> bool:
+        """Its page is the selected one of a strip that is on screen."""
+        shell = shell_of(tab, pty)
+        strip = tab._dock._strip_of(shell) if shell is not None else None
+        return strip is not None and strip.selected_page_widget() is shell and strip.get_mapped()
+
+    def keyboard_with_agent(tab, when: str) -> None:
+        focus = win.get_focus()
+        check(f"…the keyboard is with the agent {when}",
+              focus is tab.terminal and broken_links(focus) == [], (focus, broken_links(focus)))
+
+    # -- two commands, the first running still --
+    yield from away()
+    rows = len(app.notification_center.rows())
+    check("no mark on a row with nothing running", not marked())
+    got = yield from call("run_in_terminal", {"command": SLEEPS[0]})
+    check("run_in_terminal opens a terminal with no tab, and says nobody watches",
+          got == (True, "Running in new Terminal 1." + mcptools.RAN_UNSEEN), got)
+    got = yield from call("run_in_terminal", {"command": SLEEPS[1]})
+    check("…a second command gets another",
+          got == (True, "Running in new Terminal 2." + mcptools.RAN_UNSEEN), got)
+    shells = listed(sid)
+    check("…both the session's, the last typed into marked for the next tab",
+          [entry.get("front") for entry in shells] == [None, True], shells)
+    first, second = (entry["pty"] for entry in shells)
+    yield from until(lambda: item.unseen_command and marked(), 5)
+    check("the session's row shows that a command runs", item.unseen_command and marked())
+    row = win.sidebar._rows[sid]
+    win.sidebar._rebuild_rows()
+    check("…and so does the row that is built again", win.sidebar._rows[sid] is not row and marked())
+    check("…without a notification", len(app.notification_center.rows()) == rows)
+    check("…and no tab was opened", win._page_for(sid) is None)
+
+    tab = yield from back()
+    check("the session opened, both have a page", {s.pty_id for s in tab.panel_shells()} == {first, second},
+          [s.pty_id for s in tab.panel_shells()])
+    check("…the last one typed into in front", in_front(tab, second) and REVEALED == [second], REVEALED)
+    keyboard_with_agent(tab, "as it comes forward")
+    check("…its mark spent", not any("front" in entry for entry in listed(sid)), listed(sid))
+    yield from until(lambda: not marked(), 5)
+    check("…and the row's gone, with the commands running on",
+          not marked() and not item.unseen_command and all(e["running_command"] for e in listed(sid)), listed(sid))
+
+    # -- shown once: what is picked by hand stands --
+    shell = shell_of(tab, first)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    yield from away()
+    tab = yield from back()
+    check("the next tab is as this one was left", in_front(tab, first) and REVEALED == [], REVEALED)
+
+    # -- a command that is over before anybody looks, in a page the layout has behind --
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    for pty in (first, second):
+        beside.send_input(pty, b"\x03")
+    yield from until(lambda: not any(entry["running_command"] for entry in listed(sid)), 5)
+    yield from away()
+    got = yield from call("run_in_terminal", {"command": "true", "terminal": 1})
+    check("a terminal named by its number is used again",
+          got == (True, "Running in Terminal 1." + mcptools.RAN_UNSEEN), got)
+    yield from until(marked, 5)
+    check("a command that is over leaves no mark", not marked() and not item.unseen_command)
+    tab = yield from back()
+    check("…and its terminal is in front all the same", in_front(tab, first) and REVEALED == [first], REVEALED)
+    keyboard_with_agent(tab, "with a page of the layout brought forward")
+
+    # -- a tab put away before the beat, as walking past the session does --
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    yield from away()
+    yield from call("run_in_terminal", {"command": "true", "terminal": 1})
+    REVEALED.clear()
+    win.open_session(app.store.get_session(sid))
+    page = win._page_for(sid)
+    pages = {s.pty_id for s in page.get_child().panel_shells()}
+    spent = not any("front" in entry for entry in listed(sid))
+    win.detach_page(page)
+    check("(a tab opened and put away in one turn had both pages, the mark spent)",
+          pages == {first, second} and spent and win._page_for(sid) is None, (pages, listed(sid)))
+    yield 600
+    tab = yield from back()
+    check("…leaves the terminal to be in front in the next one", in_front(tab, first) and REVEALED == [],
+          [(s.pty_id, in_front(tab, s.pty_id)) for s in tab.panel_shells()])
+    keyboard_with_agent(tab, "in that one")
+
+    # -- the window going before the beat: what its close saves of a tab --
+    def saved_front() -> list[int]:
+        """The ordinal each strip of the saved layout has in front."""
+        found = []
+
+        def walk(node: dict) -> None:
+            if "strip" in node:
+                found.append(node["strip"]["pages"][node["strip"]["selected"]]["hist"])
+            for side in ("a", "b"):
+                if side in node:
+                    walk(node[side])
+
+        walk(win.state.get_panel_layout(sid)["tree"])
+        return found
+
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    ordinals = [shell_of(tab, pty).hist for pty in (first, second)]
+    yield from away()
+    yield from call("run_in_terminal", {"command": "true", "terminal": 1})
+    REVEALED.clear()
+    win.open_session(app.store.get_session(sid))
+    tab = win._page_for(sid).get_child()
+    win._save_panel_data(closing=False)
+    hidden = saved_front()
+    win._save_panel_data()
+    check("a window that goes before the beat saves the terminal in front, one that hides waits for it",
+          (hidden, saved_front()) == ([ordinals[1]], [ordinals[0]]), (hidden, saved_front(), ordinals))
+    yield 1200
+    check("…brought forward once", in_front(tab, first) and REVEALED == [first], REVEALED)
+
+    # -- the link dropped under the open tab, and back --
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    REVEALED.clear()
+    for pty in (tab.pty_id, first, second):
+        apilink.current().call({"t": "detach", "pty": pty})  # nobody on the session, as after a drop
+    got = yield from call("run_in_terminal", {"command": "true", "terminal": 1})
+    fronts = [entry["pty"] for entry in listed(sid) if entry.get("front")]
+    check("(with the link down the agent runs a command unseen, in a terminal behind)",
+          got == (True, "Running in Terminal 1." + mcptools.RAN_UNSEEN) and fronts == [first] and in_front(tab, second),
+          (got, fronts))
+    win.reattach_tabs()  # what the app does as the link is back
+    yield 1200
+    check("the link back, that terminal comes to the front", in_front(tab, first) and REVEALED == [first], REVEALED)
+    check("…with no page added, and its mark spent",
+          [s.pty_id for s in tab.panel_shells()] == [first, second]
+          and not any("front" in entry for entry in listed(sid)), listed(sid))
+    keyboard_with_agent(tab, "as it does")
+    REVEALED.clear()
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    win.reattach_tabs()
+    yield 1200
+    check("…and with nothing run meanwhile the panel stays as it is", in_front(tab, second) and REVEALED == [],
+          REVEALED)
+
+    # -- into a panel that was hidden --
+    kept = tab._dock.panel_terminal.pty_id  # what Ctrl+J hides, whichever it is bound to here
+    tab._dock.close_page(next(s for s in tab.panel_shells() if s.pty_id != kept))
+    yield from until(lambda: [entry["pty"] for entry in listed(sid)] == [kept], 5)
+    tab.hide_panel()
+    check("(the panel is hidden)", not in_front(tab, kept))
+    yield from away()
+    tab = yield from back()
+    check("a hidden panel comes back hidden", shell_of(tab, kept) is not None and not in_front(tab, kept))
+    yield from away()
+    yield from call("run_in_terminal", {"command": "true"})
+    tab = yield from back()
+    check("…and on screen once the agent ran something in it", in_front(tab, kept) and REVEALED == [kept], REVEALED)
+    keyboard_with_agent(tab, "with the panel brought back")
+
+    # -- the shells could not be listed --
+    tab.hide_panel()
+    yield from away()
+    yield from call("run_in_terminal", {"command": "true"})
+    client = type(tab._client)
+    ask = client.request
+
+    def refused(self, message, *args, **kwargs):
+        if message["t"] == "panel.list":
+            raise apilink.RequestRefused("internal", "no list today")
+        return ask(self, message, *args, **kwargs)
+
+    client.request = refused
+    tab = yield from back()
+    client.request = ask
+    pages = [s.pty_id for s in tab.panel_shells()]
+    check("a tab that could not list the shells brings none forward", REVEALED == [], REVEALED)
+    check("…and drops no page it had saved", len(pages) == 1 and pages[0] not in (None, kept), pages)
+    check("…leaving the mark for one that can", [entry["pty"] for entry in listed(sid) if entry.get("front")] == [kept],
+          listed(sid))
+    yield from away()
+    tab = yield from back()
+    check("…which has it in front", in_front(tab, kept) and REVEALED == [kept], REVEALED)
 
 
 SCRIPT = script()
@@ -365,6 +618,13 @@ def step() -> bool:
 
 
 def finish() -> None:
+    for link in BESIDE:
+        try:
+            for entry in link.call({"t": "panel.list", "session": SESSION[0]})["shells"]:
+                link.call({"t": "close", "pty": entry["pty"], "mode": "kill"})
+        except (apilink.RequestRefused, OSError, ValueError):
+            pass  # the service gone, or the shell: its command went with it
+        link.close()
     for win in app.get_windows():
         view = getattr(win, "tab_view", None)
         for i in range(view.get_n_pages() if view is not None else 0):
