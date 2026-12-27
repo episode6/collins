@@ -50,6 +50,10 @@ from . import apilink, dialogs, keybindings, paneldnd  # noqa: E402
 from .api import protocol  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 
+# The page kinds a command can be running in: the session's shells, and the
+# terminals of this device (localterminal), which are no shell of a session.
+TERMINAL_KINDS = frozenset({"shell", "local"})
+
 # What Gtk.Window moves the focus on, Tab apart.
 _ARROWS = frozenset(
     getattr(Gdk, f"KEY_{pad}{arrow}") for pad in ("", "KP_") for arrow in ("Up", "Down", "Left", "Right")
@@ -107,6 +111,8 @@ class PanelStrip(Gtk.Box):
         self._cwd_lookup = None  # () -> agent cwd, set by the owning tab
         self._sandboxed_offer = None  # () -> bool: a sandboxed shell can be opened here
         self._network_offer = None  # () -> bool: a Network terminal can be opened here
+        self._local_offer = None  # () -> bool: a Local terminal is worth offering here
+        self._local_factory = None  # () -> the page of a new one
         self._page_mover = None  # the dock's move/split interface, if docked
         self._move_targets: list = []  # (label, strip) stash for menu actions
         self._close_ok: set[Adw.TabPage] = set()  # busy closes the user confirmed
@@ -135,9 +141,10 @@ class PanelStrip(Gtk.Box):
         tab_menu.append_section(None, close_section)
         self._move_section = Gio.Menu()
         tab_menu.append_section(None, self._move_section)
-        # The other kinds of shell: one in the session's sandbox and one in
-        # its client network, each offered only while the owning tab says so
-        # (see set_sandboxed_shell_offer, set_network_shell_offer);
+        # The other kinds of terminal: a shell in the session's sandbox, one
+        # in its client network and one of this device, each offered only
+        # while the owning tab says so (see set_sandboxed_shell_offer,
+        # set_network_shell_offer, set_local_terminal_offer);
         # rebuilt per open like the move section, since a Gio.Menu item
         # can't be hidden in place.
         self._kinds_section = Gio.Menu()
@@ -151,6 +158,7 @@ class PanelStrip(Gtk.Box):
             ("close-other-tabs", self._close_other_tabs),
             ("new-sandboxed-shell", lambda: self.new_shell(sandboxed=True)),
             ("new-network-shell", lambda: self.new_shell(reach=True)),
+            ("new-local-terminal", self._new_local_terminal),
         ):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", lambda _a, _p, h=handler: h())
@@ -262,6 +270,11 @@ class PanelStrip(Gtk.Box):
         maximized page this strip no longer physically holds."""
         return [page for page in self.panel_pages() if page.page_kind == "shell"]
 
+    def terminal_pages(self) -> list:
+        """The shells and the Local terminals: the pages a command can be
+        running in (see PanelDock.terminal_pages)."""
+        return [page for page in self.panel_pages() if page.page_kind in TERMINAL_KINDS]
+
     def selected_page_widget(self):
         page = self._view.get_selected_page()
         return page.get_child() if page is not None else None
@@ -314,6 +327,16 @@ class PanelStrip(Gtk.Box):
         """The same for *New network terminal*: `offer() -> bool` is true while
         a shell can be started in the owning tab's session's client network."""
         self._network_offer = offer
+
+    def set_local_terminal_offer(self, offer, factory) -> None:
+        """The same for *New local terminal*, a terminal of the computer the
+        window is on: `factory() -> PanelPage` makes the page, which is no
+        shell of the session's (see localterminal)."""
+        self._local_offer, self._local_factory = offer, factory
+
+    def _new_local_terminal(self) -> None:
+        if self._local_offer is not None and self._local_offer():
+            self.add_page(self._local_factory())
 
     def new_shell(
         self,
@@ -648,6 +671,8 @@ class PanelStrip(Gtk.Box):
             self._kinds_section.append(_("New sandboxed shell"), "strip.new-sandboxed-shell")
         if self._network_offer is not None and self._network_offer():
             self._kinds_section.append(_("New network terminal"), "strip.new-network-shell")
+        if self._local_offer is not None and self._local_offer():
+            self._kinds_section.append(_("New local terminal"), "strip.new-local-terminal")
 
     def _rebuild_move_section(self) -> None:
         """The move/split half of the tab menu, recomputed per open: "Move
@@ -773,12 +798,12 @@ class PanelStrip(Gtk.Box):
         return any(holds_focus(page) for page in self.pages())
 
     def has_running_command(self) -> bool:
-        return any(shell.page_busy() for shell in self.shell_pages())
+        return any(page.page_busy() for page in self.terminal_pages())
 
     def select_busy_page(self) -> None:
-        """Bring the first shell with a live command to the front (the close
+        """Bring the first terminal with a live command to the front (the close
         confirmation shows the panel to reveal what's about to be killed)."""
-        for shell in self.shell_pages():
+        for shell in self.terminal_pages():
             if shell.page_busy():
                 page = self._find_page(shell)
                 if page is not None:

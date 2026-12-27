@@ -74,7 +74,7 @@ from .docktree import DockTree, Leaf, Split  # noqa: E402
 from .dockzones import EDGE_ZONES  # noqa: E402
 from .i18n import _  # noqa: E402
 from .panedsizer import PanedSizer  # noqa: E402
-from .panelstrip import holds_focus  # noqa: E402
+from .panelstrip import TERMINAL_KINDS, holds_focus  # noqa: E402
 from .tabguard import guard  # noqa: E402
 
 # The tree side a home strip splits off the terminal, per home position.
@@ -383,6 +383,12 @@ class PanelDock(Adw.Bin):
         let a close skip its running command."""
         return [page for page in self.pages() if getattr(page, "page_kind", None) == "shell"]
 
+    def terminal_pages(self) -> list:
+        """The shell pages and the Local terminals (`localterminal`): every
+        page a command can be running in, for what asks before one is ended.
+        What concerns the session's own shells asks `shell_pages`."""
+        return [page for page in self.pages() if getattr(page, "page_kind", None) in TERMINAL_KINDS]
+
     def _strip_pages(self, strip) -> list:
         """*strip*'s pages, including any lifted out of it — the maximized
         one, the terminal Ctrl+J stowed — back at the position it will
@@ -411,7 +417,7 @@ class PanelDock(Adw.Bin):
         return strip.selected_page_widget()
 
     def has_running_command(self) -> bool:
-        return any(shell.page_busy() for shell in self.shell_pages())
+        return any(page.page_busy() for page in self.terminal_pages())
 
     def next_shell_number(self) -> int:
         """The 1-based ordinal for a new shell's tab title. Dock-wide, so
@@ -1108,7 +1114,7 @@ class PanelDock(Adw.Bin):
             self._unstow()
             return
         for strip in self.strips():
-            if any(shell.page_busy() for shell in strip.shell_pages()):
+            if strip.has_running_command():
                 self._reveal_strip(strip)
                 strip.select_busy_page()
                 return

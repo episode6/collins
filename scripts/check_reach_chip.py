@@ -229,8 +229,13 @@ def children(widget) -> list:
 
 
 def said(chip) -> list[str]:
-    """Every line of the popover a person can read now."""
-    return [w.get_text() for w in children(chip._content) if isinstance(w, Gtk.Label) and w.get_mapped()]
+    """Every line of the popover a person can read now, its last button's
+    words left out: the command log ends the list."""
+    return [
+        w.get_text()
+        for w in children(chip._content)
+        if isinstance(w, Gtk.Label) and w.get_mapped() and w.get_parent() is not chip._local
+    ]
 
 
 def nap() -> list[str]:
@@ -951,12 +956,13 @@ def steps():
     yield from wait(lambda: chip._box.get_mapped())
     kinds = (Gtk.CheckButton, Gtk.Switch, Gtk.Button)
     switches = [w for w in children(chip._content) if isinstance(w, kinds) and w.get_mapped()]
-    boxes = [chip._net_box, chip._shell, chip._box]
+    boxes = [chip._net_box, chip._shell, chip._box, chip._local]
     check("its popover is out of the footer's rules for buttons", chip.get_popover().has_css_class("chip-popover"))
-    check("its popover holds the Network box, with its button, and the Commands box", switches == boxes, switches)
+    check("its popover holds the Network box, with its button, the Commands box and the local terminal's button", switches == boxes, switches)
     named = [w.get_label() for w in switches]
-    check("…so named", named == ["Network", "Open Network Terminal", "Commands"], named)
+    check("…so named", named == ["Network", "Open Network Terminal", "Commands", "Open Local Terminal"], named)
     check("…the button of no use yet", not chip._shell.get_sensitive())
+    check("…but the local terminal's, which needs nothing lent", chip._local.get_sensitive())
     lines = said(chip)
     cannot = (False, False, "The service's machine cannot do this: pasta is not installed", False)
     check("Network is out of reach there, with the service's reason", net_box(chip) == cannot, net_box(chip))

@@ -251,6 +251,12 @@ the dock-wide numbering, and Ctrl+J never binds to one
 the last shell page; the strip's tab menu offers *New sandboxed shell*
 while `set_sandboxed_shell_offer` says there is a plan.
 
+**The Local terminal is no shell**: `localterminal.LocalTerminal`, kind `local`,
+the person's own shell on the window's machine, with a child of its own and no
+pty of the service's. `shell_pages()` leaves it out, and so do Ctrl+J, the history,
+the saved layout and the agent's tools; `terminal_pages()` has both kinds, for what
+asks before a running command is ended (`TERMINAL_KINDS`). It goes with its tab.
+
 **The Network terminal is a shell too**, one in its session's client network
 (`collins-client-reach`): `PanelTerminal(network=True)`, the title is
 *Network N* or *Network N (ended)* (short, or a tab of ordinary width fades out

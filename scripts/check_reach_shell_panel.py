@@ -364,7 +364,7 @@ def focus(win):
     if isinstance(found, Gtk.Button):
         return f"the button {found.get_label() or found.get_tooltip_text() or found.get_icon_name()}"
     tab = win.tab_view.get_selected_page().get_child()
-    names = {tab.terminal: "the agent", **{shell.terminal: shell.page_title() for shell in tab.panel_shells()}}
+    names = {tab.terminal: "the agent", **{page.terminal: page.page_title() for page in tab._dock.terminal_pages()}}
     return names.get(found, found)
 
 
@@ -385,6 +385,24 @@ def titles(tab) -> list[str]:
         strip = tab._dock._strip_of(shell)
         found.append(strip.tab_view.get_page(shell).get_title() if strip is not None else shell.page_title())
     return found
+
+
+def locals_of(tab) -> list:
+    """The terminals of this device in the tab's panel."""
+    return [page for page in tab._dock.terminal_pages() if page.page_kind == "local"]
+
+
+def stat_of(pid: int) -> list[str]:
+    """*pid*'s state, parent and what follows; empty with no such process."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as fh:
+            return fh.read().rsplit(")", 1)[1].split()
+    except OSError:
+        return []
+
+
+def process_gone(pid: int) -> bool:
+    return stat_of(pid)[:1] in ([], ["Z"])
 
 
 def banner(shell) -> tuple[str, str | None] | None:
@@ -418,6 +436,7 @@ def pages(win, sid: str) -> list[dict]:
     return found
 
 
+LOCAL = "New local terminal"
 NOTE = f"joining the session's client network: {LENT}"
 WAITING = ("Waiting for this session's client network", None)
 OVER = "This terminal's network ended with the agent it was opened beside"
@@ -474,14 +493,73 @@ def steps():
     yield from up(plain)
     strip = tab._dock._strip_of(plain)
     page = strip.tab_view.get_page(plain)
-    check("...and a strip's menu has no item", menu(strip, page) == [], menu(strip, page))
+    check("...and a strip's menu has the local one alone", menu(strip, page) == [LOCAL], menu(strip, page))
+
+    # -- a terminal of this device: nothing lent, and nothing of the session's --
+    SPAWNS.clear()
+    TOASTS.clear()
+    chip.popup()
+    yield from until(chip._local.get_mapped)
+    check("the chip offers a local terminal with neither box ticked", chip._local.get_sensitive()
+          and not chip._net_box.get_active() and not chip._box.get_active())
+    chip._local.emit("clicked")
+    yield from until(lambda: locals_of(tab) and locals_of(tab)[0]._child_pid)
+    mine = locals_of(tab)[0]
+    shell_pid = mine._child_pid
+    yield from until(lambda: focus(win) == mine.page_title())
+    check("...and opens it, with the keyboard", mine.page_title() == "Local 1" and focus(win) == "Local 1", focus(win))
+    check("...in this device's home folder",
+          os.readlink(f"/proc/{shell_pid}/cwd") == os.path.realpath(GLib.get_home_dir()))
+    check("...a child of the window's, not asked of the service",
+          stat_of(shell_pid)[1] == str(os.getpid()) and SPAWNS == [], SPAWNS)
+    check("the session's terminal tools and its saved layout do not have it",
+          mine not in tab.panel_shells() and "local" not in json.dumps(tab.capture_panel_layout()),
+          tab.capture_panel_layout())
+    strip = tab._dock._strip_of(mine)
+    strip._on_setup_menu(strip.tab_view, strip.tab_view.get_page(mine))
+    strip.activate_action("strip.new-local-terminal")
+    yield from until(lambda: len(locals_of(tab)) == 2 and locals_of(tab)[1]._child_pid)
+    second = locals_of(tab)[1]
+    second_pid = second._child_pid
+    check("a strip's menu opens another", second.page_title() == "Local 2", second.page_title())
+    yield 300  # its startup files read
+    second.terminal.feed_child(b"exit\n")
+    yield from until(lambda: locals_of(tab) == [mine])
+    check("exit closes its tab", locals_of(tab) == [mine] and process_gone(second_pid))
+    yield from until(lambda: not tab.panel_has_running_command())
+    check("at its prompt it is not busy", not tab.panel_has_running_command() and tab.keeps_panel_commands())
+    mine.terminal.feed_child(b"sleep 98761\n")
+    yield from until(tab.panel_has_running_command)
+    check("a command in it is the panel's, and ends with the tab",
+          tab.panel_has_running_command() and tab.keeps_shells() and not tab.keeps_panel_commands())
+    command = mine._foreground()
+    yield from go(B, alone=False)
+    yield from until(lambda: TOASTS)
+    check("so another session does not put the tab away", sorted(shown(win)) == sorted([A, B])
+          and any("a command is running in its terminal panel" in said for said in TOASTS), (shown(win), TOASTS))
+    check("...and it runs on", tab_of(win, A) is tab and not process_gone(command))
+    kept = win.tab_view.get_page(tab)
+    win._detached_pages.add(kept)
+    win.tab_view.close_page(kept)
+    yield from until(lambda: process_gone(shell_pid) and process_gone(command))
+    check("a tab that goes ends it, the command too", process_gone(shell_pid) and process_gone(command))
+    tab = yield from go(A)
+    chip = tab._reach_chip
+    yield from until(lambda: len(tab.panel_shells()) == 1)
+    check("...and the next tab has the session's shell and not that one",
+          locals_of(tab) == [] and len(tab.panel_shells()) == 1, titles(tab))
+    TOASTS.clear()
+    plain = tab.panel_shells()[0]
+    yield from up(plain)
+    strip = tab._dock._strip_of(plain)
+    page = strip.tab_view.get_page(plain)
     ready(tab)
     holder = hold(tab)
     yield from until(lambda: (chip._event or {}).get("ready") is True)
-    check("...nor able to, with no network lent it", not tab._shell_offer() and menu(strip, page) == [], chip._event)
+    check("...nor able to, with no network lent it", not tab._shell_offer() and menu(strip, page) == [LOCAL], chip._event)
     yield from tick(tab)
     yield from until(tab._shell_offer)
-    check("lent one, it offers both", tab._shell_offer() and menu(strip, page) == ["New network terminal"],
+    check("lent one, it offers both", tab._shell_offer() and menu(strip, page) == ["New network terminal", LOCAL],
           menu(strip, page))
     tab._dock.close_page(plain)
     yield from until(lambda: listed(A) == [])
@@ -886,7 +964,7 @@ def steps():
     yield 200
     strip = tab._dock._strip_of(net)
     check("...with no way to another", not chip._shell.get_visible()
-          and menu(strip, strip.tab_view.get_page(net)) == [], menu(strip, strip.tab_view.get_page(net)))
+          and menu(strip, strip.tab_view.get_page(net)) == [LOCAL], menu(strip, strip.tab_view.get_page(net)))
     chip.popdown()
     ends(holder)
     yield from until(lambda: net.network_ended, 6)
