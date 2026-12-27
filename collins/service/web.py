@@ -979,12 +979,15 @@ class WebFront:
         self, msg: Soup.ServerMessage, asked: _Asked, key: tuple, form: dict | None = None, status: int = 200
     ) -> None:
         """A group's page; *form* is its form come back, with what is wrong.
-        The address can name a draft for the form to hold."""
+        The address can name a draft for the form to hold. Where something runs
+        the page is what runs and a button, which asks for the form (`new`)."""
         model = weblists.group(self._feed(), key, asked.query.get("page") or "", self.links)
         if model is not None:
-            model["form"] = form or self.launcher.form(key, draft=asked.query.get("draft") or "")
-            model["drafts"] = []
-            if model["form"] is not None:
+            draft = asked.query.get("draft") or ""
+            if form is None and (draft or asked.query.get("new") or not model["running"]):
+                form = self.launcher.form(key, draft=draft)
+            model["form"], model["drafts"] = form, []
+            if key != FAV_GROUP:
                 drafts = self.launcher.drafts.of(key)
                 model["drafts"] = [{"id": id_, "text": record["text"]} for id_, record in drafts.items()]
             model["kept"] = asked.query.get("kept") or ""

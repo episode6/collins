@@ -175,7 +175,7 @@ def in_the_window(win) -> list:
 
 
 ROW = re.compile(
-    r'<li class="item"><a class="open" href="([^"]*)"><span class="name">(.*?)</span>'
+    r'<li class="item"><a class="open" href="([^"]*)"[^>]*><span class="name">(.*?)</span>'
     r'<span class="facts"><span>(.*?)</span>(.*?)</span></a>(.*?)</li>'
 )
 
@@ -274,13 +274,18 @@ def script():
     check("a session runs, and its row says so", store.get_item(running).running)
 
     def shown():
-        return {row[0].removeprefix("/s/"): row for row in rows_of(phone.get("/p/alpha")[2].decode())}
+        rows = rows_of(phone.get("/p/alpha")[2].decode())
+        return {re.search(r"/s/([0-9a-f-]{36})", row[0] + row[4])[1]: row for row in rows}
 
-    yield from until(lambda: LINK in shown()[running][4], 5)
+    yield from until(lambda: shown()[running][0] == LINK, 5)
     here = shown()
-    link = f'href="{LINK}" target="_blank" rel="noopener noreferrer"'
+    link = f'<a class="open" href="{LINK}" target="_blank" rel="noopener noreferrer">'
+    page = phone.get("/p/alpha")[2].decode()
     check("the phone has its chip", "Running" in here[running][3], here)
-    check("and its link, for a page of its own", link in here[running][4], here)
+    check("and its row is its link, for a page of its own", link in page, page)
+    check("above the others", list(here) == [running, IDS["oldest"]], here)
+    check("with a button for the form", "/p/alpha?new=1" in page and 'id="new"' not in page, page)
+    check("which leads to it", 'id="new"' in phone.get("/p/alpha?new=1")[2].decode())
     check("and Resume for the one that does not run",
           f'action="/s/{IDS["oldest"]}/resume"' in here[IDS["oldest"]][4], here)  # fmt: skip
     check("the projects count it", "1 running" in rows_of(phone.get("/")[2].decode())[2][3])

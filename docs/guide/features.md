@@ -2336,20 +2336,24 @@ opening the page does not use it up: the button does.
   *Favorites*, as in the sidebar. What you archived is not listed, even while the
   window shows it, and neither is a draft. Above them is the form that starts a new
   one ([below](#start-a-session-from-the-phone)).
+- **Where sessions are running, they come first**, under *Running*. A tap opens one
+  in Claude, and *Details* its page here; one with no link opens that page. The form
+  is behind a **New session** button there.
 - **A session**: its title, the beginning of its first prompt and its state.
 
 A page is as it was when it loaded: reload it to see what changed.
 
-**Open in Claude** is on a running session that is under Remote Control. It opens the
-session on claude.ai, or in the Claude app if the phone has it. Remote Control is
-Claude Code's: `/config` in Claude Code can turn it on for every session. The
+**Open in Claude**, on the page of a running session that is under Remote Control, does
+what a tap on its row does: the session opens on claude.ai, or in the Claude app if
+the phone has it. Remote Control is Claude Code's: `/config` in Claude Code can turn it on for every session. The
 projects page has a line when your settings, or the machine's managed ones, switch it
 off; it has none when nothing sets it, since Claude Code's own default then decides
 and Collins cannot see it.
 
 ### Start a session from the phone
 
-A project's page has a **New session** form with what the window's own screen asks:
+A project's page has a **New session** form (behind a button while sessions run
+there) with what the window's own screen asks:
 the prompt, the model and the effort, *Sandboxed* where the service can make a
 [sandbox](#starting-sessions), and *Worktree* in a git checkout. They start as they
 do in the window: Claude Code's own defaults for that folder, and the project's for
