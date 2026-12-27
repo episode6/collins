@@ -154,12 +154,13 @@ Feature-specific traps live in the feature skills; these are the general ones.
 
   So `contextmenu` parents on the nearest of the second line, at the same place
   on screen, and gives the keyboard back to what was clicked, as GTK does for a
-  popover on the clicked widget itself. The menu then outlives what it was
-  opened on: whoever drops that calls `contextmenu.close`. **An item's action
-  runs after the popover's `closed`** (measured), so a focus given back in
-  `closed` leaves the action the last word. A `Gtk.PopoverMenu` unparented while
-  it still has the keyboard is never freed (GTK 4.22; one whose clicked widget
-  takes no focus, as the session sidebar's, still goes that way).
+  popover on the clicked widget itself, or, when that takes no focus (a row of
+  the session sidebar), to what had it before the menu. The menu then outlives
+  what it was opened on: whoever drops that calls `contextmenu.close`. **An
+  item's action runs after the popover's `closed`** (measured), so a focus given
+  back in `closed` leaves the action the last word. A `Gtk.PopoverMenu`
+  unparented while it still has the keyboard is never freed (GTK 4.22), which is
+  why the keyboard always goes somewhere first.
 - `dialog.emit("response", id)` runs the handler but doesn't close an
   `Adw.AlertDialog`; `force_close()` after. An open Adw dialog swallows a
   window close.

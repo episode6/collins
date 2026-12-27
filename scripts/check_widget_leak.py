@@ -775,10 +775,36 @@ def menu_open():
     yield from in_a_process("menu_open", "menu")
 
 
+def sidebar_menu(win):
+    """A session row's menu, opened and closed five times. Nothing it is opened
+    on takes the keyboard back, and a menu unparented with it is never freed."""
+    sidebar, before = win.sidebar, tab_of(win, A).terminal
+    before.grab_focus()
+    tracked = Tracked()
+    for _ in range(5):
+        sidebar.show_row_menu(sidebar._rows[ONE_PR], 10.0, 10.0)
+        popover = sidebar._row_menu[0]
+        tracked.track(popover)
+        yield from until(popover.get_mapped)
+        yield 100
+        focus = win.get_focus()
+        check_quietly(focus is not None and focus.is_ancestor(popover), "menu: a session row's has the keyboard")
+        popover.popdown()
+        yield from until(lambda: sidebar._row_menu is None)
+        yield 200
+        check_quietly(win.get_focus() is before, "menu: a session row's gives the keyboard back")
+        focus = popover = None
+    collect()
+    yield 100
+    check("menu: a session row's, opened and closed five times, is freed each time",
+          len(tracked) == 5 and not tracked.left(), tracked.left())
+
+
 def menu_inside(win):
     """What a menu was opened on goes while it is open: a hunk with a reload, its
     view with a switch of the layout, the commits list with its page."""
     yield from go(win, A)
+    yield from sidebar_menu(win)
     yield from open_git(win)
 
     def popover_of(widget):

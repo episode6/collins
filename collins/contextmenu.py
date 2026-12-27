@@ -17,7 +17,7 @@ they are given, at the same place on screen. The menu's actions are looked up
 from there: a group belongs on that box or above it. And the menu outlives
 what was clicked: whoever drops that closes the menu (`close`). The keyboard
 goes back to what was clicked (`_on_closed`), as it does by itself from a menu
-that sits on it.
+that sits on it, or to what had it before the menu.
 
 **It is popped a turn later**, never in the main-loop iteration it was built
 in. A hand-parented popover measures its surface once, at popup(), and GTK
@@ -125,27 +125,41 @@ def close(popover: Gtk.Popover | None) -> None:
         popover.unparent()
 
 
-def _on_closed(popover: Gtk.Popover, parent_ref) -> None:
-    """Give the keyboard back to what was clicked, and unparent.
+def _has_keyboard(root: Gtk.Root, widget: Gtk.Widget) -> bool:
+    focus = root.get_focus()
+    return focus is not None and (focus is widget or focus.is_ancestor(widget))
 
-    GTK would do the first for a menu that sits on the clicked widget itself.
-    From a box above it hands the keyboard to whatever else takes it there. It
-    is still in the menu here, and an item's action runs after this: one that
-    sends it elsewhere has the last word. (A menu that still has the keyboard
-    when it is unparented is never freed either: GTK 4.22. The session
-    sidebar's, which sits on the sidebar itself and has nothing to give it back
-    to, is one of those.)"""
-    host, root, parent = popover.get_parent(), popover.get_root(), parent_ref()
-    if root is not None and parent is not None and parent is not host and parent.get_root() is root:
-        focus = root.get_focus()
-        inside = focus is not None and (focus is popover or focus.is_ancestor(popover))
-        if inside and parent.get_focusable() and parent.get_can_focus():
+
+def _on_closed(popover: Gtk.Popover, parent_ref, before_ref) -> None:
+    """Take the keyboard out of the menu, and unparent it.
+
+    It goes to what was clicked, where GTK gives it by itself for a menu that
+    sits on the clicked widget; or, when that takes no focus (a row of the
+    session sidebar), to what had it before the menu, or to nothing. It cannot
+    stay: a `Gtk.PopoverMenu` unparented with the keyboard in it is never
+    freed (GTK 4.22). An item's action runs after this: one that sends the
+    keyboard elsewhere has the last word."""
+    root = popover.get_root()
+    if root is not None and _has_keyboard(root, popover):
+        parent = parent_ref()
+        there = parent is not None and parent.get_root() is root
+        if there and parent.get_focusable() and parent.get_can_focus():
             root.set_focus(parent)
+        if _has_keyboard(root, popover):
+            before = before_ref() if before_ref is not None else None
+            if before is not None and before.get_root() is not root:
+                before = None  # it left the window meanwhile
+            # Not the window's own set_focus, which selects an entry's text.
+            Gtk.Root.set_focus(root, before)
     GLib.idle_add(popover.unparent, priority=GLib.PRIORITY_DEFAULT)
 
 
 def _pop_next_turn(popover: Gtk.Popover, parent: Gtk.Widget) -> None:
-    popover.connect("closed", _on_closed, weakly.ref(parent))  # the menu may outlive it
+    # The menu may outlive what was clicked, and what had the keyboard.
+    before = popover.get_root().get_focus() if popover.get_root() is not None else None
+    popover.connect(
+        "closed", _on_closed, weakly.ref(parent), weakly.ref(before) if before is not None else None
+    )
 
     def pop() -> bool:
         # The parent can go between the click and this turn (a row the
