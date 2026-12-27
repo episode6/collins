@@ -478,10 +478,10 @@ def check_joins_own_kind() -> None:
     # Two strips with a PR each: the last touched one takes the next.
     wide.split_move(wide._strip_of(second), second, wide._terminal, "below")
     drain()
-    for touched in (first, second):
+    for number, touched in enumerate((first, second), 5):
         wide._strip_of(touched).select_widget(touched)
         wide._set_recent(touched)
-        page = PrPage(5)
+        page = PrPage(number)
         wide.open_page(page)
         drain()
         check(

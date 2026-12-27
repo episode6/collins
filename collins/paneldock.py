@@ -988,7 +988,7 @@ class PanelDock(Adw.Bin):
         however much width there is to spare (see `_strip_of_kind`).
 
         A right-docked *home* strip is one of the strips this steps past,
-        deliberately: with the room to spare, a pull request opens beside
+        deliberately: with the room to spare, the first pull request opens beside
         the shells rather than in their tab row, and the shells' panel is
         left exactly as it was — the new column comes out of the terminal's
         branch, so the home divider (`_home_rec`, the split *separating*
@@ -1138,7 +1138,7 @@ class PanelDock(Adw.Bin):
         recent = self._recent
         if getattr(recent, "page_kind", None) == kind:
             strip = self._strip_of(recent)
-            if strip in strips and strip.get_visible():
+            if strip is not None and strip.get_visible():
                 return strip
         return next((strip for strip in strips if strip.get_visible()), next(iter(strips), None))
 
