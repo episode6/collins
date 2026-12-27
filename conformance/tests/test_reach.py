@@ -184,6 +184,13 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(program.digests["out"], (len(data), hashlib.sha256(data).hexdigest()))
         program.check_digest("out", data)
 
+    def test_the_digest_of_one_output_and_the_other_as_it_came(self):
+        code = "import sys; sys.stdout.write('o' * 9000); sys.stderr.write('why')"
+        program = self.run_child(self.python(code, digest="out"))
+        program.check_digest("out", b"o" * 9000)
+        self.assertEqual((bytes(program.stdout), bytes(program.stderr)), (b"", b"why"))
+        self.assertNotIn("err", program.digests)
+
     def test_a_killed_program_and_a_missing_one(self):
         program = self.run_child(self.python("input()"), lambda child: child.kill())
         self.assertEqual(program.status, 137)

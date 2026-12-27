@@ -1135,7 +1135,8 @@ class Child:
     *spec*: ``argv``; ``fill`` ([count, length], that many arguments of that
     many characters after them); ``feed`` (that many bytes of a pattern to
     its input, and the input's end); ``digest`` (its output as a count and a
-    SHA-256 at its end, not as it comes); ``hold`` (its output left unread
+    SHA-256 at its end, not as it comes: both with true, one with ``"out"`` or
+    ``"err"``); ``hold`` (its output left unread
     until ``release``); ``detached`` (a session of its own). Reports: ``p
     <seq> out|err <hex>``, ``p <seq> sum-out|sum-err <count> <hash>`` and,
     once it is over and both outputs are in, ``p <seq> end <status>``. One
@@ -1162,9 +1163,9 @@ class Child:
             self.say(f"no-start {errno.errorcode.get(error.errno, '?')} {os.sysconf('SC_ARG_MAX')}")
             self.say("end 127")
             return
-        digest = bool(spec.get("digest"))
+        digest = spec.get("digest")
         self.readers = [
-            threading.Thread(target=self.read, args=(name, pipe, digest), daemon=True)
+            threading.Thread(target=self.read, args=(name, pipe, digest in (True, name)), daemon=True)
             for name, pipe in (("out", self.process.stdout), ("err", self.process.stderr))
         ]
         for reader in self.readers:

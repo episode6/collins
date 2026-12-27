@@ -1147,7 +1147,9 @@ def check_overrun(r: Reach, notes: list[str]) -> None:
     r.reset()
     end = r.ends[r.a]
     end.offer(r.pty, exec_=True)
-    program, stream = r.command(hold=True)
+    # Some 4 MiB reach the program: reported as they are, they would be more
+    # than a server must hold for a client, and the reason lost among them.
+    program, stream = r.command(hold=True, digest="out")
     # The program's output is not read, so the credit comes to a stop: fill
     # the window until none comes, then send one byte more. A credit that
     # comes all the same makes that byte a legal one: fill again.
