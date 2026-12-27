@@ -22,12 +22,25 @@ class Timers:
     def __init__(self):
         self.due = {}
         self.next = 1
+        self.now = 100.0  # the dispatcher's clock (`SessionTools`' clock)
+        self.at = {}
 
     def add(self, ms, fn, *args):
         source = self.next
         self.next += 1
         self.due[source] = (ms, fn, args)
+        self.at[source] = self.now + ms / 1000
         return source
+
+    def pass_time(self, seconds):
+        """The clock moved on, and what was due by then fired, in order."""
+        end = self.now + seconds
+        while soon := [source for source in self.due if self.at[source] <= end]:
+            source = min(soon, key=self.at.get)
+            self.now = max(self.now, self.at[source])
+            _ms, fn, args = self.due.pop(source)
+            fn(*args)
+        self.now = end
 
     def remove(self, source):
         self.due.pop(source, None)
@@ -178,6 +191,7 @@ def world(monkeypatch):
         notifications=ServiceNotifications(state),
         timeout_add=timers.add,
         source_remove=timers.remove,
+        clock=lambda: timers.now,
         shells_of=shells_of,
         shell_typed=typed.append,
         reach_of=lambda session: holder["reach"].get(session.session_id, {}),
@@ -753,11 +767,15 @@ class FakePty:
         self.reach = {"pty": 1, "pid": 4242, "start": 7} if reach else None  # "joined" | "ended" | None
         self.reach_ended = reach == "ended"
         self.busy = busy
+        self.pending = False
         self.screen = type("S", (), {"capture_contents": lambda _self: text})()
         self.written = []
 
     def has_running_command(self):
         return self.busy
+
+    def input_pending(self):
+        return self.pending
 
 
 class FakePtys:
@@ -815,6 +833,7 @@ def test_run_in_terminal_picks_no_shell_whose_network_is_over(world):
     world["tools"]._spawn_shell = spawn
 
     def run(**args):
+        world["timers"].pass_time(1)  # what was typed last is over
         return world["tools"].dispatch(4242, "run_in_terminal", {"command": "ls", **args})
 
     assert run() == (True, "Running in Terminal 2." + mcptools.RAN_UNSEEN)
@@ -1016,6 +1035,7 @@ def test_with_every_shell_busy_another_is_opened_up_to_the_cap(world):
     assert len(spawned) == 8 and world["typed"] == [shells.ptys[n] for n in spawned]
     # One that is idle again is used again, and nothing is opened.
     shells.ptys[22].busy = False
+    world["timers"].pass_time(1)
     assert run_headless(world) == (True, "Running in Terminal 3." + mcptools.RAN_UNSEEN)
     assert len(spawned) == 8 and world["typed"][-1] is shells.ptys[22]
 
@@ -1025,16 +1045,91 @@ def test_the_cap_counts_the_shells_a_person_opened_too(world):
     assert run_headless(world)[0] is False and spawned == [] and world["typed"] == []
 
 
-def test_a_sandboxed_sessions_cap_counts_its_own_boxs_shells(world):
+def sandboxed(world):
     world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
     world["holder"]["host"] = FakeHost(overrides={"box-1": {"run_in_terminal": True}})
-    host = [FakePty(n, "sid-1", busy=True) for n in range(1, 9)]
-    shells, spawned = spawning(world, host, box="box-1", plan="/plans/p.json")
+
+
+def boxed(first, count, plan="/plans/p.json", busy=True):
+    return [FakePty(n, "sid-1", busy=busy, box="box-1", plan=plan) for n in range(first, first + count)]
+
+
+def test_a_sandboxed_sessions_cap_with_every_shell_its_own(world):
+    sandboxed(world)
+    shells, spawned = spawning(world, box="box-1", plan="/plans/p.json")
     for n in range(1, 9):
         assert run_headless(world) == (True, f"Running in new Sandboxed shell {n}.{mcptools.RAN_UNSEEN}")
         shells.ptys[spawned[-1]].busy = True
     ok, text = run_headless(world)
     assert not ok and text.startswith("This session has 8 sandboxed shells open and every one is busy")
+
+
+@pytest.mark.parametrize("earlier, own", [(8, 0), (3, 5)])
+def test_a_sandboxed_sessions_cap_counts_the_shells_out_of_its_reach(world, earlier, own):
+    """Each launch has a plan of its own, so those of the launch before are out
+    of reach (idle or not), and there is no end to the launches."""
+    sandboxed(world)
+    left = boxed(1, earlier, plan="/plans/earlier.json", busy=False)
+    _shells, spawned = spawning(world, left + boxed(11, own), box="box-1", plan="/plans/p.json")
+    assert run_headless(world) == (
+        False,
+        f"This session has 8 terminals open, {earlier} of them outside this sandbox's reach, and none "
+        "it can reach is free for a command — wait for one, or ask the user to close some",
+    )
+    assert spawned == [] and all(pty.written == [] for pty in left)
+
+
+def test_a_sandboxed_session_below_the_cap_opens_a_shell_of_its_own(world):
+    sandboxed(world)
+    left = boxed(1, 5, plan="/plans/earlier.json", busy=False)
+    _shells, spawned = spawning(world, left + boxed(11, 2), box="box-1", plan="/plans/p.json")
+    assert run_headless(world) == (True, "Running in new Sandboxed shell 3." + mcptools.RAN_UNSEEN)
+    assert spawned == [20]
+
+
+def test_two_calls_together_get_a_terminal_each(world):
+    """The first shell has not forked its command yet, and reads idle."""
+    shells, spawned = spawning(world)
+    assert run_headless(world) == (True, "Running in new Terminal 1." + mcptools.RAN_UNSEEN)
+    assert run_headless(world) == (True, "Running in new Terminal 2." + mcptools.RAN_UNSEEN)
+    assert [len(shells.ptys[n].written) for n in spawned] == [1, 1]
+    # A builtin is over by then, and nothing says so: the hold is.
+    world["timers"].pass_time(1)
+    assert run_headless(world) == (True, "Running in Terminal 1." + mcptools.RAN_UNSEEN)
+
+
+def test_a_shell_that_has_not_read_its_line_yet_is_busy_for_a_while(world):
+    shells, spawned = spawning(world)
+    run_headless(world)
+    shells.ptys[20].pending = True  # its rc files run
+    world["timers"].pass_time(5)
+    assert run_headless(world) == (True, "Running in new Terminal 2." + mcptools.RAN_UNSEEN)
+    shells.ptys[21].busy = True
+    world["timers"].pass_time(26)  # 31 s: whatever it is, it is no start
+    assert run_headless(world) == (True, "Running in Terminal 1." + mcptools.RAN_UNSEEN)
+    assert spawned == [20, 21]
+
+
+def test_a_shell_just_typed_into_is_busy_by_its_number_too(world):
+    shells, _spawned = spawning(world, [FakePty(1, "sid-1")])
+    run_headless(world)
+    assert run_headless(world, terminal=1) == (
+        False,
+        "Terminal 1 is busy running a command — pick an idle one, or omit 'terminal' to open a new tab",
+    )
+    # What reads it says what runs, and nothing does.
+    assert "Terminal 1 (idle)" in world["tools"].dispatch(4242, "read_terminal", {})[1]
+    world["timers"].pass_time(1)
+    assert run_headless(world, terminal=1)[0] and len(shells.ptys[1].written) == 2
+
+
+def test_at_the_cap_a_shell_just_typed_into_is_a_busy_one(world):
+    ended = FakePty(1, "sid-1", reach="ended")
+    _shells, spawned = spawning(world, [ended, *(FakePty(n, "sid-1", busy=True) for n in range(2, 8))])
+    run_headless(world)
+    assert "(7 busy running one, 1 whose network has ended)" in run_headless(world)[1]
+    assert run_headless(world, terminal=1)[0]
+    assert "8 terminals open and every one is busy" in run_headless(world)[1] and spawned == [20]
 
 
 def test_an_ended_network_terminal_counts_towards_the_cap_and_is_not_picked(world):
@@ -1064,6 +1159,7 @@ def test_a_session_with_no_id_uses_the_shell_its_first_call_opened(world):
     world["sessions"][0] = FakeSession(session_id=None)
     shells, spawned = spawning(world)
     assert run_headless(world) == (True, "Running in new Terminal 1." + mcptools.RAN_UNSEEN)
+    world["timers"].pass_time(1)
     assert run_headless(world) == (True, "Running in Terminal 1." + mcptools.RAN_UNSEEN)
     assert spawned == [20] and len(shells.ptys[20].written) == 2
     ok, text = world["tools"].dispatch(4242, "read_terminal", {})
@@ -1079,13 +1175,14 @@ def test_a_call_that_typed_nothing_brings_no_shell_forward(world):
 # -- a call whose tab went away before it answered -----------------------------------
 
 
-def _tab_went(world, name, args, text=mcptools.NOT_FROM_TAB_ERROR):
+def _tab_went(world, name, args, text=mcptools.NOT_FROM_TAB_ERROR, after=0):
     """A call a client was handed for a tab that has closed since: what it
-    answers, and what the agent hears."""
+    answers, *after* so many seconds, and what the agent hears."""
     client = attach(world, answer=lambda event: None)
     got = world["tools"].dispatch(4242, name, args)
     assert not got.resolved
     world["holder"]["client"] = None
+    world["timers"].pass_time(after)
     assert world["tools"].reply(client.events[-1]["call"], False, text, client) is True
     return got
 
@@ -1106,6 +1203,29 @@ def test_a_show_diff_whose_tab_went_is_queued_and_waits(world):
     assert not got.resolved and world["state"].pending == {"sid-1": STAGED}
     world["timers"].fire_all()
     assert got.result() == (True, tools_mod.DIFF_QUEUED)
+
+
+@pytest.mark.parametrize("after, waits", [(0, 10), (9, 5)])
+def test_a_show_diff_whose_tab_went_answers_inside_the_calls_bound(world, after, waits):
+    """The shim gives up on the call 15 s after it was made, however late the
+    window said that it had no tab."""
+    got = _tab_went(world, "show_diff", STAGED, after=after)
+    world["timers"].pass_time(waits - 0.1)
+    assert not got.resolved
+    world["timers"].pass_time(0.2)
+    assert got.resolved and got.result() == (True, tools_mod.DIFF_QUEUED)
+    assert world["state"].pending == {"sid-1": STAGED}
+    world["timers"].pass_time(10)
+    assert world["timers"].due == {}
+
+
+def test_a_show_diff_whose_tab_went_is_told_of_the_next_one(world):
+    """And leaves no timer of the call's behind."""
+    got = _tab_went(world, "show_diff", STAGED, after=9)
+    client = attach(world, answer=lambda event: None)
+    world["tools"].apply_pending_diffs(client, "sid-1")
+    assert world["tools"].reply(client.events[-1]["call"], True, "Shown", client)
+    assert got.result() == (True, "Shown") and world["timers"].due == {}
 
 
 def test_only_a_tab_that_went_is_answered_headless(world, tmp_path):

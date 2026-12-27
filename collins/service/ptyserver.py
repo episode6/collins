@@ -593,6 +593,11 @@ class Pty:
         finally:
             os.close(peer)
 
+    def input_pending(self) -> bool:
+        """Whether bytes sent to the pty are still on their way: not written
+        yet, or read by nothing (a count that can't be told is none)."""
+        return self._queued > 0 or bool(self.unread_input())
+
     # -- the shell's own reads (a panel shell, PR-1.8)
 
     def shell_pid(self) -> int | None:

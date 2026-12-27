@@ -39,6 +39,12 @@ MAX_LINE = 1024 * 1024
 # where terminal_reply's own frame-budget shrinking takes over anyway.
 TERMINAL_DEFAULT_LINES = 200
 TERMINAL_MAX_LINES = 2000
+# How long a shell a terminal tool has just typed into counts as busy, in
+# seconds: its foreground says nothing until it has read the line and forked,
+# so a second call would type behind the first. It counts for as long as what
+# was typed has not been read, too (a shell still starting), up to the second.
+TOOL_TYPED_HOLD_S = 1.0
+TOOL_TYPED_HOLD_MAX_S = 30.0
 
 # diff_context's cap on the patch text one reply carries (the spec's 200 kB):
 # past it the remaining files' patches are left out and the reply says so.

@@ -56,7 +56,8 @@ start_session         the service spawns the sibling        the same; the active
                       on it when it shows none
 read_terminal,        that client (the shells' pages)       the session's panel shells (`shells_of`), by
 run_in_terminal                                             ordinal, read through the model; another is
-                                                            spawned when none is idle, up to
+                                                            spawned when none is idle (`_busy`: one just
+                                                            typed into is not), up to
                                                             `TOOL_SHELLS_MAX`, then the call is refused.
                                                             The one typed into last is brought forward by
                                                             the client that opens the session next
@@ -111,7 +112,8 @@ forwarded call's bound, so the whole call stays under `TOOL_BOUND_S`.
 of `mcptools.NOT_FROM_TAB_ERROR`: it had no tab for the handle, and ran
 nothing) is answered headless after all, when it went to the session's tab
 and the tool has a headless half (`_Call.fallback`, set by `_handler`'s own
-road alone: not show_image's or open_in_browser's).
+road alone: not show_image's or open_in_browser's), within the same
+`TOOL_BOUND_S` from its start.
 
 A call whose `tool` event the protocol refuses (an argument past one of
 its bounds) is refused (`ARGS_DONT_FIT`), whoever is attached: it is
@@ -154,8 +156,9 @@ TOOL_BOUND_S = 14.0
 PENDING_DIFF_WAIT_S = 10.0
 # How many live shells of a session run_in_terminal may find before it opens no
 # more with no tab on any client: nobody closes a page that was never drawn.
-# Every one the call can reach counts, whoever opened it, an ended Network
-# terminal too. With a tab the client opens them, and has no such bound.
+# Every one counts, whoever opened it: an ended Network terminal, and those of
+# a sandboxed session's earlier launches, which the call can't reach. With a tab
+# the client opens them, and has no such bound.
 TOOL_SHELLS_MAX = 8
 
 # The tools a session's own data serves, whoever is attached.
@@ -185,6 +188,10 @@ DIFF_QUEUED = (
     "Queued: this session isn't open in a Collins window; the git page opens on that diff when it is."
 )
 
+# What a call answered in its tab's place (`_Call.fallback`) says when that is
+# not over by `TOOL_BOUND_S` from the start of the call; any other `NO_ANSWER`.
+_FALLBACK_LATE: dict[str, tuple[bool, str]] = {"show_diff": (True, DIFF_QUEUED)}
+
 
 def _settled(result: mcptools.ToolResult) -> mcptools.ToolResult:
     """A DeferredResult that is already resolved, as its ``(ok, text)``: the
@@ -195,7 +202,7 @@ def _settled(result: mcptools.ToolResult) -> mcptools.ToolResult:
 
 
 class _Call:
-    __slots__ = ("id", "deferred", "client", "timer", "name", "fallback")
+    __slots__ = ("id", "deferred", "client", "timer", "name", "started", "fallback")
 
     def __init__(
         self,
@@ -203,6 +210,7 @@ class _Call:
         deferred: mcptools.DeferredResult,
         client,
         name: str,
+        started: float,
         fallback: Callable[[], mcptools.ToolResult] | None = None,
     ):
         self.id = call_id
@@ -210,6 +218,7 @@ class _Call:
         self.client = client
         self.timer = 0
         self.name = name
+        self.started = started
         # What answers it when its client had no tab for it after all.
         self.fallback = fallback
 
@@ -308,6 +317,9 @@ class SessionTools:
         # id -> the number of its latest handover (`apply_pending_diffs`).
         self._handover_ids = itertools.count(1)
         self._handovers: dict[str, int] = {}
+        # When run_in_terminal last typed into a shell: pty id -> the clock
+        # (`_settling`).
+        self._typed: dict[int, float] = {}
 
     # -- who is calling, and what it is offered ---------------------------------
 
@@ -553,7 +565,7 @@ class SessionTools:
         if isinstance(checked, protocol.Refusal):
             log.warning("tools: a %s call the protocol can't carry: %s", name, checked.msgid)
             return False, ARGS_DONT_FIT
-        call = _Call(call_id, deferred, None, name, fallback)
+        call = _Call(call_id, deferred, None, name, self._clock(), fallback)
         self._calls[call_id] = call
         client = self._send_tool(session, event, tab)
         if client is None:
@@ -571,8 +583,9 @@ class SessionTools:
         from a client the call was not sent to, or for a call already
         settled, is dropped (False). One that says the client had no tab for
         the call (it closed while the call was on its way, and nothing ran)
-        is answered by the call's *fallback* when it has one; should that
-        fail, the client's own words are passed on."""
+        is answered by the call's *fallback* when it has one, in what is left
+        of the call's bound; should that fail, the client's own words are
+        passed on."""
         call = self._calls.get(call_id)
         if call is None or (call.client is not None and client is not None and call.client is not client):
             return False
@@ -586,8 +599,32 @@ class SessionTools:
                 result = call.fallback()
             except Exception:
                 log.exception("tools: %s could not be answered with no tab", call.name)
-        _settle_into(result, call.deferred)
+        if isinstance(result, mcptools.DeferredResult) and not result.resolved:
+            self._settle_in_time(result, call)
+        else:
+            _settle_into(result, call.deferred)
         return True
+
+    def _settle_in_time(self, result: mcptools.DeferredResult, call: _Call) -> None:
+        """Answer *call* with *result* when that comes, or without it once the
+        call has taken `TOOL_BOUND_S` in all: the time its client had it is
+        gone from what the shim waits."""
+        timer = [0]
+
+        def too_late() -> bool:
+            timer[0] = 0
+            call.deferred.resolve(*_FALLBACK_LATE.get(call.name, (False, NO_ANSWER)))
+            return False
+
+        def came(ok: bool, text: str) -> None:
+            if timer[0]:
+                self._source_remove(timer[0])
+                timer[0] = 0
+            call.deferred.resolve(ok, text)
+
+        left = max(0.5, TOOL_BOUND_S - (self._clock() - call.started))
+        timer[0] = self._timeout_add(int(left * 1000), too_late)
+        result.watch(came)
 
     def _on_bound(self, call_id: str) -> bool:
         call = self._calls.pop(call_id, None)
@@ -844,18 +881,40 @@ class SessionTools:
 
     # -- the terminal tools, headless: the session's shell ptys ------------------
 
-    def _shell_ptys(self, session, sandboxed: bool) -> list:
-        """The session's live panel shells, by ordinal: the order the client
-        that opens the session next shows them in. A sandboxed session
-        reaches only the shells of its own box, launched on the plan it
-        runs on (mcptools.tool_shells' rule, by the pty's records)."""
+    def _shell_ptys(self, session, sandboxed: bool) -> tuple[list, int]:
+        """The session's live panel shells a call can reach, by ordinal (the
+        order the client that opens the session next shows them in), and how
+        many live ones the session has in all. A sandboxed session reaches only
+        the shells of its own box, launched on the plan it runs on
+        (mcptools.tool_shells' rule, by the pty's records): not those of an
+        earlier launch, each of which had a plan of its own."""
         shells = list(self._shells_of(session))
+        total = len(shells)
         if sandboxed:
             shells = [pty for pty in shells if pty.box and pty.plan and pty.plan == session.sandbox_plan_path]
-        return shells
+        return shells, total
+
+    def _settling(self, pty) -> bool:
+        """Whether *pty* is still taking what run_in_terminal typed into it:
+        for `mcptools.TOOL_TYPED_HOLD_S`, and while nothing has read it, up to
+        `TOOL_TYPED_HOLD_MAX_S`."""
+        typed = self._typed.get(pty.id)
+        if typed is None:
+            return False
+        age = self._clock() - typed
+        if age < mcptools.TOOL_TYPED_HOLD_S:
+            return True
+        if age < mcptools.TOOL_TYPED_HOLD_MAX_S and pty.input_pending():
+            return True
+        del self._typed[pty.id]
+        return False
+
+    def _busy(self, pty) -> bool:
+        """Whether a command typed into *pty* now would not run by itself."""
+        return pty.has_running_command() or self._settling(pty)
 
     def _headless_read_terminal(self, session, args: dict, sandboxed: bool = False):
-        shells = self._shell_ptys(session, sandboxed)
+        shells, _total = self._shell_ptys(session, sandboxed)
         if not shells:
             if sandboxed:
                 return True, "No sandboxed shells are open in this session."
@@ -881,7 +940,13 @@ class SessionTools:
         return True, mcptools.terminal_reply(sections, args.get("lines", mcptools.TERMINAL_DEFAULT_LINES))
 
     def _headless_run_in_terminal(self, session, args: dict, sandboxed: bool = False):
-        shells = self._shell_ptys(session, sandboxed)
+        shells, total = self._shell_ptys(session, sandboxed)
+        now = self._clock()
+        self._typed = {
+            pty_id: typed
+            for pty_id, typed in self._typed.items()
+            if now - typed < mcptools.TOOL_TYPED_HOLD_MAX_S
+        }
         kind = "Sandboxed shell" if sandboxed else "Terminal"
         wanted = args.get("terminal")
         numbered = list(enumerate(shells, start=1))
@@ -891,7 +956,7 @@ class SessionTools:
             if target is None:
                 numbers = ", ".join(str(n) for n, _pty in numbered)
                 return False, f"No {kind.lower()} numbered {wanted} — open: {numbers or 'none'}"
-            if target[1].has_running_command():
+            if self._busy(target[1]):
                 return False, (
                     f"{_shell_kind(target[1])} {wanted} is busy running a command — pick an "
                     "idle one, or omit 'terminal' to open a new tab"
@@ -900,12 +965,11 @@ class SessionTools:
             # Never one whose network is over by itself: a command would fail
             # there for no reason the agent can see.
             target = next(
-                ((n, pty) for n, pty in numbered if not pty.reach_ended and not pty.has_running_command()),
-                None,
+                ((n, pty) for n, pty in numbered if not pty.reach_ended and not self._busy(pty)), None
             )
             if target is None:
-                if len(shells) >= TOOL_SHELLS_MAX:
-                    return False, _no_free_shell(shells, sandboxed)
+                if total >= TOOL_SHELLS_MAX:
+                    return False, self._no_free_shell(shells, total, sandboxed)
                 try:
                     pty_id = self._spawn_shell(session, sandboxed) if self._spawn_shell is not None else None
                 except OSError as exc:
@@ -915,32 +979,39 @@ class SessionTools:
                 target = (len(numbered) + 1, self.ptys.get(pty_id))
                 opened = True
         self.ptys.write(target[1].id, shell_command(args["command"].rstrip("\n") + "\n").encode())
+        self._typed[target[1].id] = self._clock()
         self._shell_typed(target[1])
         prefix = "Running in new" if opened else "Running in"
         return True, f"{prefix} {_shell_kind(target[1])} {target[0]}.{mcptools.RAN_UNSEEN}"
+
+    def _no_free_shell(self, shells: list, total: int, sandboxed: bool) -> str:
+        """Why run_in_terminal opens no other shell for a session with *total*
+        of them, *shells* the ones it can reach: each of those is busy, or is a
+        Network terminal at its prompt whose network is over, which is typed
+        into only by its number."""
+        if total > len(shells):
+            return (
+                f"This session has {total} terminals open, {total - len(shells)} of them outside this "
+                "sandbox's reach, and none it can reach is free for a command — wait for one, or ask the "
+                "user to close some"
+            )
+        kinds = "sandboxed shells" if sandboxed else "terminals"
+        ended = sum(1 for pty in shells if pty.reach_ended and not self._busy(pty))
+        if not ended:
+            return (
+                f"This session has {total} {kinds} open and every one is busy running a command — "
+                "wait for one, or name an idle one with 'terminal'"
+            )
+        return (
+            f"This session has {total} {kinds} open and none is free for a command "
+            f"({total - ended} busy running one, {ended} whose network has ended) — wait for a busy "
+            "one, or name one with 'terminal'"
+        )
 
 
 def _shell_kind(pty) -> str:
     """What a shell's pty is called in a terminal tool's reply."""
     return mcptools.shell_kind(bool(pty.box), pty.reach is not None, pty.reach_ended)
-
-
-def _no_free_shell(shells: list, sandboxed: bool) -> str:
-    """Why run_in_terminal opens no other shell beside *shells*: each runs
-    something, or is a Network terminal at its prompt whose network is over,
-    which is typed into only by its number."""
-    kinds = "sandboxed shells" if sandboxed else "terminals"
-    ended = sum(1 for pty in shells if pty.reach_ended and not pty.has_running_command())
-    if not ended:
-        return (
-            f"This session has {len(shells)} {kinds} open and every one is busy running a command — "
-            "wait for one, or name an idle one with 'terminal'"
-        )
-    return (
-        f"This session has {len(shells)} {kinds} open and none is free for a command "
-        f"({len(shells) - ended} busy running one, {ended} whose network has ended) — wait for a busy "
-        "one, or name one with 'terminal'"
-    )
 
 
 def _settle_into(result: mcptools.ToolResult, deferred: mcptools.DeferredResult) -> None:

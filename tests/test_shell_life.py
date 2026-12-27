@@ -1422,7 +1422,14 @@ def test_the_terminal_tools_reach_the_sessions_shells_by_ordinal(life, network):
     ]
 
 
-def test_a_session_with_no_id_yet_finds_its_shells_by_its_agent(life):
+@pytest.fixture
+def no_hold(monkeypatch):
+    """A shell typed into is free again as soon as nothing runs in it."""
+    monkeypatch.setattr(mcptools, "TOOL_TYPED_HOLD_S", 0)
+    monkeypatch.setattr(mcptools, "TOOL_TYPED_HOLD_MAX_S", 0)
+
+
+def test_a_session_with_no_id_yet_finds_its_shells_by_its_agent(life, no_hold):
     """And opens no other at every call."""
     life.core.start_tools()
     agent = life.run()
@@ -1473,6 +1480,42 @@ def test_no_shell_is_opened_for_a_session_that_has_ended(life):
     assert life.core.ptys.ptys == {}
 
 
+def test_two_commands_together_run_in_a_shell_each(life, monkeypatch):
+    """The first shell is still starting: it has not read its line, which is
+    all that says so."""
+    slow = life.tmp / "slow-sh"
+    slow.write_text("#!/bin/sh\nsleep 2\nexec sh\n")
+    slow.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(slow))
+    monkeypatch.setattr(mcptools, "TOOL_TYPED_HOLD_S", 0)
+    life.core.start_tools()
+    agent = life.run(life.ids["alpha1"])
+    session = life.core.sessions[agent].session
+    said = []
+    for n in (1, 2):
+        command = {"command": f"echo ran-{n}-$((40+2))"}
+        said.append(life.core.tools._headless_run_in_terminal(session, command))
+        # The kernel hands a written line to the terminal's other end in a
+        # moment of its own, which the hold by time is there for.
+        last = life.core.ptys.get(tool_shells(life, agent)[-1])
+        assert pump(1, last.input_pending)
+    assert [ok for ok, _text in said] == [True, True]
+    assert [text.split(".")[0] for _ok, text in said] == [
+        "Running in new Terminal 1", "Running in new Terminal 2",
+    ]
+    shells = [life.core.ptys.get(pty) for pty in tool_shells(life, agent)]
+    # Written to each, and read by neither.
+    assert [shell.input_pending() for shell in shells] == [True, True]
+    assert all(shell._queued == 0 for shell in shells)
+
+    def ran(n):
+        return [f"ran-{n}-42" in shell.screen.capture_contents() for shell in shells]
+
+    assert pump(8, lambda: any(ran(1)) and any(ran(2)))
+    assert ran(1) == [True, False] and ran(2) == [False, True]
+    assert pump(2, lambda: not any(shell.input_pending() for shell in shells))
+
+
 # -- which shell a returning client brings forward ----------------------------------------------
 
 
@@ -1482,7 +1525,7 @@ def fronts(life, **by) -> list[int]:
     return [entry["pty"] for entry in shells if "front" in entry]
 
 
-def test_the_shell_typed_into_last_is_the_one_brought_forward(life):
+def test_the_shell_typed_into_last_is_the_one_brought_forward(life, no_hold):
     life.core.start_tools()
     sid = life.ids["alpha1"]
     agent = life.run(sid)

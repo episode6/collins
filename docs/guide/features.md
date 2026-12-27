@@ -1413,6 +1413,10 @@ the session, the terminal tools use a shell of the service's own, and
   it, and keep the shell afterwards — a dev server, a REPL, a long build.
   Both say which are [Network terminals](#a-terminal-on-your-network); one
   whose network has ended is used only when the agent names it by its number.
+  With no window on the session the command runs all the same, in a terminal of
+  the session that is there when you open it, and the reply tells the agent that
+  nobody is watching. A command that finds the others busy gets another
+  terminal, up to 8 for the session.
 - **`open_in_browser(url)`** — open an `http(s)` page in your default
   browser, on the machine the window runs on (which, for a window
   connected over ssh, is not the session's: the reply tells the agent so,
