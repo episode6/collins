@@ -691,7 +691,14 @@ class SocketLink(apilink.Link):
         kind, value = pending.result
         if kind == "ok":
             return value
-        raise value
+        # A refusal knows the frames it is raised through. One of them naming it
+        # is a cycle, which keeps what they all hold, the widget that asked
+        # included, until the collector comes by.
+        pending.result = None
+        try:
+            raise value
+        finally:
+            del value
 
     def _request(self, message: dict, timeout: float | None = None) -> dict:
         """`Link.call`: the sync channel, blocking; `subscribe` on the
@@ -763,10 +770,13 @@ class SocketLink(apilink.Link):
         self.send(message, lambda fields: done.append(("ok", fields)), lambda r: done.append(("err", r)))
         if not self._drain_until(lambda: bool(done), timeout):
             raise RequestRefused(protocol.ERROR_GONE, "The service did not answer in time", {})
-        kind, value = done[0]
+        kind, value = done.pop()
         if kind == "ok":
             return value
-        raise value
+        try:
+            raise value
+        finally:
+            del value  # as in `_settle`
 
     def send(self, message: dict, on_reply=None, on_refused=None) -> None:
         """A request on the primary; its reply lands on the main loop."""

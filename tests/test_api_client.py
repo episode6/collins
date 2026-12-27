@@ -6,9 +6,11 @@ mirrors inside the call, a server close counting as lost while a replaced
 connection's late close does not, the 64 KiB / 100 ms ack cadence, and
 the local proof read from this side only."""
 
+import gc
 import os
 import shutil
 import time
+import weakref
 
 import pytest
 from gi.repository import GLib
@@ -117,6 +119,30 @@ def test_a_call_while_disconnected_is_gone(link):
     with pytest.raises(RequestRefused) as refused:
         link.call({"t": "service.status"})
     assert refused.value.error == "gone"
+
+
+def test_a_refused_call_leaves_no_cycle_behind(link):
+    """A refusal names the frames it was raised through. One of those naming it
+    would keep what they hold (the widget that asked) for the collector."""
+
+    class Asker:
+        def ask(self, message):
+            try:
+                link.call(message)
+            except RequestRefused:
+                return True
+            return False
+
+    link.connect()
+    asker = Asker()
+    gone = weakref.ref(asker)
+    gc.disable()
+    try:
+        assert asker.ask({"t": "pty.info", "pty": 424242})
+        del asker
+        assert gone() is None
+    finally:
+        gc.enable()
 
 
 def test_an_unanswered_call_times_out_as_gone(link, monkeypatch):
