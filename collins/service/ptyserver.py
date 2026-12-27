@@ -1978,8 +1978,12 @@ class PtyServer:
         finally:
             waiting, self._ended_meanwhile = self._ended_meanwhile, None
             for other in waiting:
-                if not other._finished:
+                if other._finished:
+                    continue
+                try:
                     self._finish(other)
+                except Exception:
+                    log.exception("pty %d: finishing it after another's exit failed", other.id)
 
     def _finish_now(self, pty: Pty) -> None:
         pty._finished = True

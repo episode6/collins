@@ -38,7 +38,7 @@ from test_sandboxgrants import BOX, _call, _plan, _settle, _World
 from collins import mcptools, newchat, panelhistory, providers, sandboxplan
 from collins.api import protocol
 from collins.service import core as core_mod
-from collins.service import keeper, panelshells
+from collins.service import keeper, panelshells, ptyserver
 from collins.service.core import ServiceCore
 
 
@@ -733,10 +733,9 @@ def test_an_adoption_ends_no_shell_and_judges_each(kept_app, tmp_path, monkeypat
     third.ptys.suspend()
 
 
-def test_a_stopped_agents_exit_is_told_before_its_shells(kept_app, tmp_path, monkeypatch):
-    """The keeper can have a shell's end at once, in the middle of its agent's.
-    A client told of the shell first closes its page, and the tab's saved layout
-    loses it."""
+def stopped_with_quick_shells(kept_app, tmp_path, monkeypatch):
+    """An agent and two shells that end inside the agent's exit as it is
+    stopped: ``(core, agent, shells, sink on all three, what the keeper said)``."""
     core = kept_app()
 
     def spawn(kind, **fields) -> int:
@@ -764,11 +763,45 @@ def test_a_stopped_agents_exit_is_told_before_its_shells(kept_app, tmp_path, mon
 
     monkeypatch.setattr(core.ptys.keeper, "reap", reap_quickly)
     monkeypatch.setattr(core.ptys, "_on_exit", stopped)
+    return core, agent, shells, sink, inside
+
+
+def told_exits(sink) -> list[int]:
+    return [event["pty"] for event in sink.events if event["t"] == "pty-exited"]
+
+
+def test_a_stopped_agents_exit_is_told_before_its_shells(kept_app, tmp_path, monkeypatch):
+    """The keeper can have a shell's end at once, in the middle of its agent's.
+    A client told of the shell first closes its page, and the tab's saved layout
+    loses it."""
+    core, agent, shells, sink, inside = stopped_with_quick_shells(kept_app, tmp_path, monkeypatch)
     core.ptys.close(agent)
     assert pump(8, lambda: not core.ptys.ptys)
     assert [entry for entry in inside if entry[0] in shells] == [(n, False, True) for n in shells]
-    told = [event["pty"] for event in sink.events if event["t"] == "pty-exited"]
-    assert told == [agent, *shells]
+    assert told_exits(sink) == [agent, *shells]
+
+
+def test_a_shell_that_cannot_be_finished_keeps_no_other_waiting(kept_app, tmp_path, monkeypatch, caplog):
+    """Of two that ended during their agent's exit, the first one's finish
+    fails: the second is finished all the same, in the same turn and not by a
+    timer that happens to run."""
+    monkeypatch.setattr(ptyserver, "EOF_AFTER_REAP_MS", 2000)
+    core, agent, shells, sink, _inside = stopped_with_quick_shells(kept_app, tmp_path, monkeypatch)
+    finish_now, failed = core.ptys._finish_now, []
+
+    def fails_once(pty):
+        if pty.id == shells[0] and not failed:
+            failed.append(pty.id)
+            raise RuntimeError("no finish")
+        finish_now(pty)
+
+    monkeypatch.setattr(core.ptys, "_finish_now", fails_once)
+    core.ptys.close(agent)
+    assert pump(8, lambda: failed)
+    assert list(core.ptys.ptys) == [shells[0]]
+    assert told_exits(sink) == [agent, shells[1]]
+    assert f"pty {shells[0]}: finishing it after another's exit failed" in caplog.text
+    assert pump(8, lambda: not core.ptys.ptys)  # its own timer has it in the end
 
 
 def test_a_shell_re_filed_is_found_by_the_next_service(kept_app, tmp_path):
