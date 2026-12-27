@@ -14,6 +14,10 @@ window is unrealized and realized again. So what is taken out at `unrealize`
 is put back at `realize`, and a dropped view is freed because nobody realizes
 it again.
 
+**Put a renderer in, or take one out, while the view is realized.** What is done
+to the gutter of a view that is out of a window is undone or reordered when the
+renderers go back. Hiding and showing one is fine at any time.
+
 There is no version check. Where the library lets go by itself this takes
 renderers out of a view nobody draws and puts them back.
 """

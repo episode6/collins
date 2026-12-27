@@ -151,7 +151,8 @@ class _Handler:
     while it is freed (its `destroy`, a list box's `row-selected`): when it is
     the collector that frees it, what is connected there may have been cleared
     first. Python crashes calling a function it has cleared. This finds its
-    slots gone and answers None."""
+    slots gone and answers None: `dead` went with them, so a signal that wants
+    a number of it prints a TypeError, once."""
 
     __slots__ = ("signal", "owner_ref", "function", "args", "drop", "dead", "connected")
 

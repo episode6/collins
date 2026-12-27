@@ -1928,12 +1928,12 @@ class _HunkSection(Gtk.Box, _NoteHost):
             self._on_focus(self, True)
 
     def _on_focus_leave(self, controller: Gtk.EventControllerFocus) -> None:
-        if self._menu_popover is not None and self._menu_popover.get_visible():
-            return  # into the hunk's own menu, which gives it back as it closes
         view = self._view_of(controller.get_widget())
-        if view is not None:
+        # Into the hunk's own menu, which gives the keyboard to its view as it closes.
+        in_menu = self._menu_popover is not None and self._menu_popover.get_visible()
+        if view is not None and not (in_menu and view is self._menu_view):
             view.set_focused(False)
-        if self._focused:
+        if self._focused and not in_menu:
             self._focused = False
             self.remove_css_class("git-hunk-focused")
             self._on_focus(self, False)

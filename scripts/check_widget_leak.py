@@ -489,8 +489,9 @@ def sidebar_rebuild(win, tracked, _round):
     sidebar.remove_placeholder("draft-leak")
 
 
-def git_close(win, tracked, _round):
-    """With a note on a hunk, written in its card and saved."""
+def git_close(win, tracked, n):
+    """With a note on a hunk, written in its card and saved; and once with a git
+    operation under way, which the page stays for and then goes."""
     yield from open_git(win)
     tab = tab_of(win, A)
     diff = tab.git_page.diff_view
@@ -503,7 +504,24 @@ def git_close(win, tracked, _round):
     diff = None
     track_git(tracked, tab.git_page)
     gc.disable()
+    if n < ROUNDS:
+        tab._dock.close_page(tab.git_page)
+        yield DROPPED
+        return
+    git_runs, landed = threading.Event(), []
+
+    def done(answer, page=tab.git_page) -> None:
+        landed.append((answer, page.get_root()))
+
+    check_quietly(tab.git_page.sidebar.run_mutation(lambda: git_runs.wait(10), done), "git: an operation starts")
+    done = None
     tab._dock.close_page(tab.git_page)
+    yield 200
+    collect()
+    check_quietly(not landed and not tracked.gone()["GitPage"], "git: a page closed over a running operation is still there")
+    git_runs.set()
+    yield from until(lambda: landed)
+    check("git: an operation under way when its page closes still lands", landed == [(True, None)], landed)
     yield DROPPED
 
 
