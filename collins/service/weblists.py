@@ -22,6 +22,7 @@ from datetime import datetime
 
 from ..models import CHATS_GROUP, FAV_GROUP
 from ..remotelink import LinkCache
+from ..sessions import worktree_project_root
 from ..store import _relative_time
 
 PAGE = 30  # sessions on one page of a group
@@ -50,8 +51,23 @@ def listed(feed, key: tuple) -> bool:
     return key in dict(groups(feed))
 
 
+def folder(feed, key: tuple, sessions: list) -> str:
+    """The folder of the project *key*, whose listed sessions are *sessions*:
+    where its `project-icon.svg` is. A worktree's session answers with its
+    repository, as the sidebar's header does; "" for a group that is no
+    project, and for a project with no folder known."""
+    if key[0] != "proj":
+        return ""
+    for one in sessions:
+        if one.cwd:
+            return worktree_project_root(one.cwd) or one.cwd
+    store = feed.store
+    return store.state.get_virtual_projects().get(key[1]) or store.project_cwd(key[1]) or ""
+
+
 def home(feed) -> list[dict]:
-    """The groups as `webpages.render_home` takes them."""
+    """The groups as `webpages.render_home` takes them, each with its `folder`
+    besides (`folder`), which no page shows."""
     listed, running = [], feed.running() if feed is not None else set()
     for (kind, name), sessions in groups(feed):
         fields = [feed.item_fields(session, running) for session in sessions]
@@ -60,6 +76,7 @@ def home(feed) -> list[dict]:
             {
                 "kind": kind,
                 "name": name,
+                "folder": folder(feed, (kind, name), sessions),
                 "last": _relative_time(datetime.fromtimestamp(last)) if last else "",
                 "running": sum(_runs(one) for one in fields),
                 "unread": sum(one["unread"] for one in fields),
@@ -87,6 +104,7 @@ def group(feed, key: tuple, page: str, links: LinkCache) -> dict | None:
     return {
         "kind": key[0],
         "name": key[1],
+        "folder": folder(feed, key, found),
         "page": at,
         "pages": pages,
         "running": [_session(*row, links) for row in running],

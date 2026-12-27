@@ -111,6 +111,10 @@ nav a { display: inline-block; padding: 0.75rem 0; }
   display: flex; align-items: center; gap: 0.5rem; min-height: 56px; margin: 0.5rem 0;
   padding-right: 0.5rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card);
 }
+.open.pic { display: flex; align-items: center; gap: 0.75rem; }
+.open.pic > span { flex: 1; min-width: 0; }
+.icon { flex: none; width: 1.75rem; height: 1.75rem; fill: var(--dim); object-fit: contain; }
+h1 .icon { margin-right: 0.6rem; vertical-align: -0.3rem; }
 .open { flex: 1; min-width: 0; padding: 0.5rem 0 0.5rem 1rem; color: inherit; text-decoration: none; }
 .name {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
@@ -589,6 +593,32 @@ def _group_name(lang: str, group: dict) -> str:
     return _t(lang, special[1]) if special else _h(group["name"])
 
 
+# What a group with no icon of its own has: the window's three, as paths.
+GROUP_ICONS = {
+    "fav": "M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.7L12 17.5l-5.9 3.3 1.3-6.7-4.9-4.6 6.6-.8z",
+    "chats": "M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+    "proj": "M3 5a2 2 0 0 1 2-2h4.6l2 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+}
+
+
+def icon_path(name: str, version: str) -> str:
+    """The address of the icon of the project *name*, as it is at *version*."""
+    return f"{group_path('proj', name)}/icon?v={quote(version, safe='', errors='surrogatepass')}"
+
+
+def _group_icon(group: dict, lazy: bool = False) -> str:
+    """The picture beside a group's name: a project's own icon (`icon`, its
+    version, "" for none), else the one of its kind. It says nothing the name
+    does not. *lazy* is for a list: each icon is a connection the first time,
+    and a source is answered twenty a second, so those out of sight wait."""
+    if group["kind"] == "proj" and group.get("icon"):
+        src = _h(icon_path(group["name"], group["icon"]))
+        wait = ' loading="lazy"' if lazy else ""
+        return f'<img class="icon" src="{src}" alt="" width="28" height="28"{wait}>'
+    path = GROUP_ICONS.get(group["kind"], GROUP_ICONS["proj"])
+    return f'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{path}"/></svg>'
+
+
 def _back(path: str, name: str) -> str:
     """The link back to *path*; *name* is markup."""
     return f'<nav><a href="{_h(path)}">‹ {name}</a></nav>\n'
@@ -648,8 +678,15 @@ def _action(lang: str, session: dict, csrf: str) -> str:
 AWAY = ' target="_blank" rel="noopener noreferrer"'
 
 
-def _item(href: str, name: str, facts: str, action: str = "", away: bool = False) -> str:
-    """A row of a list; all of it is markup but *href*."""
+def _item(
+    href: str, name: str, facts: str, action: str = "", away: bool = False, icon: str = ""
+) -> str:
+    """A row of a list; all of it is markup but *href*. *icon* is the picture
+    before its text."""
+    text = f'<span class="name">{name}</span><span class="facts">{facts}</span>'
+    if icon:
+        opened = f'<a class="open pic" href="{_h(href)}"{AWAY if away else ""}>'
+        return f'<li class="item">{opened}{icon}<span>{text}</span></a>{action}</li>'
     opened = f'<a class="open" href="{_h(href)}"{AWAY if away else ""}>'
     return (
         f'<li class="item">{opened}<span class="name">{name}</span>'
@@ -692,8 +729,9 @@ REMOTE_CONTROL_OFF = {
 def render_home(model: dict, lang: str) -> str:
     """The projects. *model*: its `csrf` field, `remote_control` (a word of
     `remotelink.on_at_startup`), and the `groups` in order, each with its `kind` and `name`,
-    `last` (when something last happened in it, "" for never) and how many of
-    its sessions are `running` and `unread`."""
+    `last` (when something last happened in it, "" for never), how many of
+    its sessions are `running` and `unread`, and for a project the version of its
+    `icon` ("" or absent for none: `_group_icon`)."""
     parts = []
     if model["remote_control"] in REMOTE_CONTROL_OFF:
         text = REMOTE_CONTROL_OFF[model["remote_control"]]
@@ -706,7 +744,12 @@ def render_home(model: dict, lang: str) -> str:
         if group["unread"]:
             facts.append(_chip("unread", _t(lang, N_("{count} unread"), count=group["unread"])))
         items.append(
-            _item(group_path(group["kind"], group["name"]), _group_name(lang, group), "".join(facts))
+            _item(
+                group_path(group["kind"], group["name"]),
+                _group_name(lang, group),
+                "".join(facts),
+                icon=_group_icon(group, lazy=True),
+            )
         )
     parts.append(_list(items))
     parts.append(f'<a class="row" href="/projects/new">{_t(lang, N_("Add project"))}</a>')
@@ -889,7 +932,8 @@ def _drafts(lang: str, group: tuple[str, str], drafts: list[dict]) -> list[str]:
 
 def render_group(model: dict, lang: str) -> str:
     """The sessions of a project, or of a group that is none. *model*: `csrf`,
-    the group's `kind` and `name`, its New session `form` (None for a button that
+    the group's `kind` and `name`, a project's `icon` (as `render_home` has it),
+    its New session `form` (None for a button that
     leads to it, and in Favorites, where nothing starts), its `drafts` (each an
     `id` and its `text`), what the address says of the one in the form (`kept`: a
     word of `KEPT`, or "saved"), the sessions that are `running`, and of the others
@@ -921,7 +965,10 @@ def render_group(model: dict, lang: str) -> str:
         parts.append(f'<nav class="pages"><span>{newer}</span>{where}<span>{older}</span></nav>')
     script = '<script src="/static/newsession.js" defer></script>\n' if form is not None else ""
     back = _back("/", _t(lang, N_("Projects")))
-    return _page_named(lang, _group_name(lang, model), "\n".join(parts), back, script)
+    name = _group_name(lang, model)
+    return _page_named(
+        lang, _group_icon(model) + name, "\n".join(parts), back, script, title=f"{name} · Collins"
+    )
 
 
 def render_session(model: dict, lang: str) -> str:

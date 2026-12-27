@@ -2371,7 +2371,9 @@ opening the page does not use it up: the button does.
 
 - **Projects**, in the sidebar's order: *Favorites* if there are any, *Chats*, then
   your projects as you arranged them, each with when it was last active and how many
-  of its sessions are running or unread.
+  of its sessions are running or unread. A project that ships a
+  `project-icon.svg` wears it here and over its own page, as in the sidebar; the
+  icon is read in the background, so a new one shows on a reload half a minute later.
 - **A project's sessions**, newest first, thirty to a page. A favorite is under
   *Favorites*, as in the sidebar. What you archived is not listed, even while the
   window shows it, and neither is a draft. With nothing running, the form that starts a new
