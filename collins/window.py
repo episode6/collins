@@ -868,6 +868,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self.closed_for_good:
             return
         self._flush_landing_archives()
+        self.sidebar.stop_draft_wait()
         app = self.get_application()
         others = [
             w for w in (app.get_windows() if app is not None else [])
@@ -3547,7 +3548,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _flush_new_chat_save(self, tab: TerminalTab, page: Adw.TabPage) -> bool:
         self._new_chat_saves.pop(page, None)
-        self._save_new_chat_draft(tab, page)
+        self._save_new_chat_draft(tab, page, typing=True)
         return GLib.SOURCE_REMOVE
 
     def _cancel_new_chat_save(self, page: Adw.TabPage) -> None:
@@ -3555,7 +3556,7 @@ class MainWindow(Adw.ApplicationWindow):
         if source is not None:
             GLib.source_remove(source)
 
-    def _save_new_chat_draft(self, tab: TerminalTab, page: Adw.TabPage) -> None:
+    def _save_new_chat_draft(self, tab: TerminalTab, page: Adw.TabPage, typing: bool = False) -> None:
         """Write a new-chat screen's draft to the state — or take it back
         out. A screen with text on it or a panel page beside it is kept
         (newchat.draft_worthy), under the draft id its sidebar row already
@@ -3563,6 +3564,8 @@ class MainWindow(Adw.ApplicationWindow):
         under the same id; one emptied back to nothing is forgotten, so an
         abandoned screen doesn't leave a "Draft" row behind. Every window's
         sidebar is told either way: the rows are read off the shared state.
+        *typing*: the screen is in use, and a row that only reads differently
+        waits for a rest (SessionSidebar.sync_drafts).
 
         Nor is anything written, or taken out, for a screen with nothing new
         on it whose draft somebody else has changed since (a phone:
@@ -3610,7 +3613,7 @@ class MainWindow(Adw.ApplicationWindow):
                 return
             self.state.remove_new_chat_draft(draft_id)
             panelhistory.delete(draft_id)
-        self._refresh_draft_rows()
+        self._refresh_draft_rows(typing)
 
     def _keep_orphan_draft(self, tab: TerminalTab) -> None:
         """Text a closing tab holds for a session that has no id to file it
@@ -3863,14 +3866,18 @@ class MainWindow(Adw.ApplicationWindow):
             discard,
         )
 
-    def _refresh_draft_rows(self) -> None:
+    def _refresh_draft_rows(self, typing: bool = False) -> None:
         """Every window's sidebar re-reads the drafts (they live in the
-        shared state, so a change here is a change everywhere)."""
+        shared state, so a change here is a change everywhere): now, or for
+        one that is being typed once that has rested."""
         app = self.get_application()
         windows = app.get_windows() if app is not None else [self]
         for window in windows:
             if isinstance(window, MainWindow):
-                window.sidebar.refresh_drafts()
+                if typing:
+                    window.sidebar.sync_drafts()
+                else:
+                    window.sidebar.refresh_drafts()
 
     # -- continue the last session in a folder ------------------------------
 
@@ -7238,7 +7245,8 @@ class MainWindow(Adw.ApplicationWindow):
                 for page, draft_id in self._placeholder_pages.items():
                     if entry in (None, draft_id) and isinstance(page.get_child(), TerminalTab):
                         page.get_child().draft_stated = None
-            self.sidebar.sync_drafts()
+            if not self.closed_for_good:  # a closed window can live on, and hear this
+                self.sidebar.sync_drafts()
             return
         if key == "session_drafts" and entry and not reverted:
             page = self._page_for(entry)

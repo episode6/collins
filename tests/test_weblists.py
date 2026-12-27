@@ -115,6 +115,17 @@ def test_the_list_is_what_the_sidebar_is_sent(staged, tmp_path):
     assert listed(staged) == drawn(staged)
 
 
+def test_favorites_are_newest_first_whichever_works(staged, tmp_path):
+    full(staged, tmp_path)
+    one = staged.ids["only-starred"]  # the older one, active last
+    store = staged.store
+    next(s for s in store._last_sessions if s.session_id == one).mtime = NOW
+    store._last_sessions.sort(key=lambda s: s.mtime, reverse=True)
+    store._apply()
+    assert listed(staged)[0] == (FAV_GROUP, [staged.ids["starred"], one])
+    assert listed(staged) == drawn(staged)
+
+
 def test_a_window_that_shows_the_archive_changes_nothing_here(staged, tmp_path):
     full(staged, tmp_path)
     before = listed(staged)

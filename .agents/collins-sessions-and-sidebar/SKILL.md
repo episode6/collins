@@ -86,7 +86,8 @@ threaded scan, `Gio.FileMonitor`s on each provider's projects dir (debounced),
 grouping and ordering, and **every** state mutation (rename, favorite,
 archive, trash, project order, forward chains). It reuses `SessionItem`s
 across refreshes so property bindings survive; `refreshed(order_changed)` says
-whether rows must be rebuilt. The scan and the monitors cover
+whether rows must be rebuilt. Every group's rows, Favorites' too, are in creation
+order, newest first, so activity alone never moves one. The scan and the monitors cover
 `providers.discoverable_providers()`, never `available_providers()`: the
 CLI's self-update swaps its binary under `PATH`, and a scan gated on finding
 it once listed no session and dropped every monitor, leaving the sidebar

@@ -57,7 +57,7 @@ WORK = f"{E2E}/w"
 IDS: dict[str, str] = {}
 
 
-def stage(name: str, cwd: str, hour: int) -> None:
+def stage(name: str, cwd: str, hour: int, active: int | None = None) -> None:
     session_id = IDS[name] = str(uuid.uuid4())
     folder = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in cwd)
     for path in (folder, cwd):
@@ -69,7 +69,7 @@ def stage(name: str, cwd: str, hour: int) -> None:
     path = f"{folder}/{session_id}.jsonl"
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
-    when = time.time() - 3600 * (24 - hour)  # each its own "ago"
+    when = time.time() - 3600 * (24 - (active or hour))  # each its own "ago"
     os.utime(path, (when, when))
 
 
@@ -79,7 +79,7 @@ stage("put away", f"{WORK}/alpha", 8)
 stage("in the repo", f"{WORK}/be ta", 5)
 stage("in a worktree", f"{WORK}/be ta/.claude/worktrees/wt", 6)
 stage("a favorite", f"{WORK}/be ta", 4)
-stage("all there is of gamma", f"{WORK}/gamma", 3)
+stage("all there is of gamma", f"{WORK}/gamma", 3, active=11)  # older than the favorite, busy since
 stage("archived, all of delta", f"{WORK}/delta", 2)
 stage("of an archived project", f"{WORK}/epsilon", 1)
 stage("a <b>chat</b>", f"{E2E}/chats/one", 10)
@@ -229,7 +229,7 @@ def script():
         return [(name, [row[1] for row in rows]) for name, rows in groups]
 
     expected = [
-        ("Favorites", ["all there is of gamma", "a favorite"]),
+        ("Favorites", ["a favorite", "all there is of gamma"]),
         ("Chats", ["a <b>chat</b>"]),
         ("be ta", ["in a worktree", "in the repo"]),
         ("delta", []),
@@ -245,6 +245,7 @@ def script():
     yield from until(settled)
     check("the sidebar has one of everything", settled(), names(in_the_window(win)))
     window, web = in_the_window(win), on_the_phone(phone)
+    check("favorites are newest first by creation", names(window)[0][1] == expected[0][1], window[0])
     check("the phone has the same groups, sessions, titles and times, in the same order", web == window, web)
     if remotelink.on_at_startup() == remotelink.RC_UNSET:  # as here, but for a machine's managed file
         check("and no word on Remote Control, which is not set", "/config" not in phone.get("/")[2].decode())

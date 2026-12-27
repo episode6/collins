@@ -27,8 +27,9 @@ the app reads, are in
   the projects — the order is yours and persists.
 - A **Favorites** section pinned on top — star any session to move it there.
 - **Compact single-line rows**: name, relative time, status — with an
-  optional second line for the project folder path. Within a project,
-  sessions sort by creation time, newest first, so rows don't jump around.
+  optional second line for the project folder path. Within a group,
+  *Favorites* too, sessions sort by creation time, newest first, so rows
+  don't jump around.
   Pointing at a row swaps its timestamp for its actions: **archive** on
   every row, plus **stop** and **detach** on sessions with a tab open.
 - **Aggregated pull request status on every session**: a mark ahead of the
@@ -1517,7 +1518,8 @@ flipped the switch is refused if it calls it anyway.
 - **Unsent screens are drafts.** As soon as there is text on the screen, or
   a terminal open beside it, it is kept: closing the tab or quitting Collins
   leaves a **Draft** row under the project in the sidebar (named after the
-  prompt's first line, with a pencil mark; a screen kept only for its
+  prompt's first line, with a pencil mark, and renamed a moment after you stop
+  typing when that line changes; a screen kept only for its
   terminal is called *Draft* and keeps the agent's mark), and clicking that
   row brings the screen back with the text, the checkbox, the model and
   effort picks, and the terminal panel as you left them. Send spends the draft; the row's

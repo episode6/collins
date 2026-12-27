@@ -106,6 +106,10 @@ downloads of each version, see the
 - **Sessions archived while they ran are left running** when you update.
   Collins says so once, in a notification that lists them and offers to stop
   them; *Show archived sessions* finds them later too.
+- **A calmer sidebar.** *Favorites* are sorted by creation, newest first, like
+  every other group, so starred sessions no longer change places while they
+  work. And writing a prompt on the new-chat screen no longer rebuilds the list
+  at each pause: a *Draft* row takes its new name once you have stopped typing.
 - **A running session looks the same with or without a tab.** The yellow
   guide line and yellow barber pole of a detached session are gone: every
   running row has a full-strength title and a grey guide line, the blue

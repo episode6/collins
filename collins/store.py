@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-26. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """SessionStore: the single source of truth between disk and UI.
 
@@ -413,13 +413,13 @@ class SessionStore(GObject.Object):
         favorites = [s for s in visible if self.state.is_favorite(s.session_id)]
         rest = [s for s in visible if not self.state.is_favorite(s.session_id)]
 
-        # Sessions within a group are sorted by creation time (newest first) so
-        # rows don't jump around as sessions get activity; the groups
-        # themselves follow the user-arranged persisted order.
+        # Sessions within a group, Favorites too, are sorted by creation time
+        # (newest first) so rows don't jump around as sessions get activity;
+        # the groups themselves follow the user-arranged persisted order.
         grouped: dict[tuple, list[Session]] = {}
         for session in rest:
             grouped.setdefault(_group_key(session), []).append(session)
-        for group_sessions in grouped.values():
+        for group_sessions in (favorites, *grouped.values()):
             group_sessions.sort(key=lambda s: s.created, reverse=True)
 
         # Chat sessions never contribute their temp-dir basenames to the

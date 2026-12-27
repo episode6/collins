@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-26. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """Session sidebar: search, project accordion, favorites, selection mode.
 
@@ -147,6 +147,11 @@ _ARRIVE_MS = 250
 # How far a project header's icon sits from the row's own left edge: the
 # theme's sidebar-row padding (8px in Adwaita) plus .group-header's own 10px.
 _HEADER_ICON_OFFSET = 18
+
+# How long the row of a draft that is being typed waits after its last save
+# (window._NEW_CHAT_SAVE_MS after the last key) before it reads the new first
+# line (SessionSidebar.sync_drafts): over the pauses inside a sentence.
+_DRAFT_REST_MS = 2000
 
 
 def _session_child_indent(icon_size: int) -> int:
@@ -1549,6 +1554,7 @@ class SessionSidebar(Gtk.Box):
         # The running rows of the last rebuild: "pty:<id>" -> cwd.
         self._running_ptys: dict[str, str] = {}
         self._listed_drafts: dict[str, str] = {}  # the kept drafts the rows were built from, as they read
+        self._draft_wait: int | None = None  # the pending source of sync_drafts
         # Whether a PR sweep is running (see refresh_pull_requests): one click
         # of the refresh button at a time, however long gh takes.
         self._pr_sweep = False
@@ -2634,17 +2640,40 @@ class SessionSidebar(Gtk.Box):
                 row.lent_mark.show_word(self.store.lent_word(pid))
 
     def refresh_drafts(self) -> None:
-        """The kept new-chat drafts changed (one written, relabelled, sent
-        or discarded): rebuild, so the rows say what the state says."""
-        self._rebuild_rows()
-        self._invalidate()
+        """Rebuild now if a kept new-chat draft came, went or reads
+        differently from its row, so the rows say what the state says."""
+        self.stop_draft_wait()
+        if _draft_labels(self.store.state.get_new_chat_drafts()) != self._listed_drafts:
+            self._rebuild_rows()
+            self._invalidate()
 
     def sync_drafts(self) -> None:
-        """The state's drafts moved, whoever wrote them: rebuild when one
-        came or went, or reads differently (one written on a phone is saved as
-        it is typed). A screen's own saves refresh by themselves."""
-        if _draft_labels(self.store.state.get_new_chat_drafts()) != self._listed_drafts:
+        """The state's drafts moved, whoever wrote them. One that came or
+        went is shown at once. One that only reads differently is being typed,
+        here or elsewhere, and a rebuild holds up the typing: its row follows
+        _DRAFT_REST_MS after the last save."""
+        self.stop_draft_wait()
+        now = _draft_labels(self.store.state.get_new_chat_drafts())
+        if now.keys() != self._listed_drafts.keys():
             self.refresh_drafts()
+        elif now != self._listed_drafts:
+            ref = self.weak_ref()  # the wait keeps no sidebar, nor its window, alive
+
+            def rested() -> bool:
+                sidebar = ref()
+                if sidebar is not None:
+                    sidebar._draft_wait = None
+                    sidebar.refresh_drafts()
+                return GLib.SOURCE_REMOVE
+
+            self._draft_wait = GLib.timeout_add(_DRAFT_REST_MS, rested)
+
+    def stop_draft_wait(self) -> None:
+        """Call off sync_drafts' wait: the rows are being seen to, or the
+        window is going."""
+        source, self._draft_wait = self._draft_wait, None
+        if source is not None:
+            GLib.source_remove(source)
 
     # -- search ------------------------------------------------------------------
 

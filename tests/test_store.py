@@ -9,7 +9,7 @@ import pytest
 from collins import chats as chats_mod
 from collins import store as store_mod
 from collins.claudemodels import NO_MODEL
-from collins.models import CHATS_GROUP
+from collins.models import CHATS_GROUP, FAV_GROUP
 from collins.sessions import discover_sessions
 
 
@@ -353,6 +353,23 @@ def test_chat_rows_ordered_after_favorites_before_projects(store_with_chat):
 
     kinds = [item.group_key[0] for item in _items(store)]
     assert kinds == ["fav", "chats", "proj", "proj"]
+
+
+def test_favorites_stay_in_creation_order_while_they_work(store):
+    older, newer = sorted(store._last_sessions, key=lambda s: s.created)[:2]
+    older.created, newer.created = 1000.0, 2000.0
+    older.mtime, newer.mtime = 9000.0, 3000.0
+    store._last_sessions.sort(key=lambda s: s.mtime, reverse=True)  # as a scan lists them
+    store.set_favorites([older.session_id, newer.session_id], True)
+    favorites = [i.session_id for i in _items(store) if i.group_key == FAV_GROUP]
+    assert favorites == [newer.session_id, older.session_id]
+
+    changes = []
+    store.connect("refreshed", lambda _store, order_changed: changes.append(order_changed))
+    newer.mtime = 9500.0  # the other one works now
+    store._last_sessions.sort(key=lambda s: s.mtime, reverse=True)
+    store._apply()
+    assert changes == [False]
 
 
 def test_chat_sessions_excluded_from_resolved_project_order(store_with_chat):
