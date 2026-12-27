@@ -23,7 +23,9 @@ every reply read crossed stdio, the socket and the dispatch:
   shows its terminal mark while a command runs, with no notification; the next
   tab has that terminal in front, a finished command's too, in a panel that
   was hidden too, the keyboard with the agent, and once: a tab after it is as
-  it was left. A tab that could not list the shells brings nothing forward.
+  it was left. A tab opened and put away at once leaves it to its layout to
+  have that terminal in front of the next. A tab that could not list the shells
+  brings nothing forward.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_tabless_tools.py
@@ -477,6 +479,58 @@ def terminals(win, sid: str, tab):
     tab = yield from back()
     check("…and its terminal is in front all the same", in_front(tab, first) and REVEALED == [first], REVEALED)
     keyboard_with_agent(tab, "with a page of the layout brought forward")
+
+    # -- a tab put away before the beat, as walking past the session does --
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    yield from away()
+    yield from call("run_in_terminal", {"command": "true", "terminal": 1})
+    REVEALED.clear()
+    win.open_session(app.store.get_session(sid))
+    page = win._page_for(sid)
+    pages = {s.pty_id for s in page.get_child().panel_shells()}
+    spent = not any("front" in entry for entry in listed(sid))
+    win.detach_page(page)
+    check("(a tab opened and put away in one turn had both pages, the mark spent)",
+          pages == {first, second} and spent and win._page_for(sid) is None, (pages, listed(sid)))
+    yield 600
+    tab = yield from back()
+    check("…leaves the terminal to be in front in the next one", in_front(tab, first) and REVEALED == [],
+          [(s.pty_id, in_front(tab, s.pty_id)) for s in tab.panel_shells()])
+    keyboard_with_agent(tab, "in that one")
+
+    # -- the window going before the beat: what its close saves of a tab --
+    def saved_front() -> list[int]:
+        """The ordinal each strip of the saved layout has in front."""
+        found = []
+
+        def walk(node: dict) -> None:
+            if "strip" in node:
+                found.append(node["strip"]["pages"][node["strip"]["selected"]]["hist"])
+            for side in ("a", "b"):
+                if side in node:
+                    walk(node[side])
+
+        walk(win.state.get_panel_layout(sid)["tree"])
+        return found
+
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    ordinals = [shell_of(tab, pty).hist for pty in (first, second)]
+    yield from away()
+    yield from call("run_in_terminal", {"command": "true", "terminal": 1})
+    REVEALED.clear()
+    win.open_session(app.store.get_session(sid))
+    tab = win._page_for(sid).get_child()
+    win._save_panel_data(closing=False)
+    hidden = saved_front()
+    win._save_panel_data()
+    check("a window that goes before the beat saves the terminal in front, one that hides waits for it",
+          (hidden, saved_front()) == ([ordinals[1]], [ordinals[0]]), (hidden, saved_front(), ordinals))
+    yield 1200
+    check("…brought forward once", in_front(tab, first) and REVEALED == [first], REVEALED)
 
     # -- into a panel that was hidden --
     kept = tab._dock.panel_terminal.pty_id  # what Ctrl+J hides, whichever it is bound to here

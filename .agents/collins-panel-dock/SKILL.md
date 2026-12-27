@@ -341,7 +341,12 @@ the glue, as the tab's.
   them. The mark is the service's, and the attach of the page takes it off, so
   nothing here remembers what was shown: a list that failed brings nothing
   forward, and the mark waits for the next tab if the shell was not attached.
-  `_drop_front` as the tab goes. `scripts/check_tabless_tools.py`.
+  A tab closed before the beat, or gone with its window (`_save_panel_data`
+  closing), calls `settle_front` right before its layout is
+  saved, which selects that page there and then: its attach has spent the mark,
+  so the layout is what carries it to the next tab. It never opens a page (one
+  not attached is marked still). `_drop_front` as the tab goes any other way.
+  `scripts/check_tabless_tools.py`.
 - **The cwd is the service's to judge (D39, PR-2.8).** `_spawn` sends the
   cwd it was given (no `Path.is_dir`); the service starts the shell there
   or, when that is no directory on its machine, in its `$HOME`

@@ -6818,6 +6818,20 @@ class TerminalTab(Gtk.Box):
             self.reveal_panel_shell(shell)
         return GLib.SOURCE_REMOVE
 
+    def settle_front(self) -> None:
+        """The tab closes, and its layout is about to be saved: a shell still
+        waiting to be brought forward is so now, for the layout to carry it to
+        the next tab. The attach of its page has spent the service's mark. One
+        with no page yet was not attached and is marked still: no page is
+        opened for it here."""
+        pty = self._front_pty
+        self._drop_front()
+        if pty is None:
+            return
+        shell = next((s for s in self._dock.shell_pages() if s.pty_id == pty), None)
+        if shell is not None:
+            self.reveal_panel_shell(shell)
+
     def _drop_front(self) -> None:
         """The tab goes: nothing is brought forward in it any more."""
         if self._front_source:

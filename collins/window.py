@@ -1432,6 +1432,8 @@ class MainWindow(Adw.ApplicationWindow):
                 # A new-chat screen's draft first: it files the panel history
                 # under the draft id, which the generic save below then reuses.
                 self._save_new_chat_draft(tab, page)
+                if closing:
+                    tab.settle_front()
                 tab.save_panel_history()
                 self._save_panel_layout(tab)
                 self._save_editor_state(tab)
@@ -7083,6 +7085,7 @@ class MainWindow(Adw.ApplicationWindow):
             # so the state captured below reflects it (and the app doesn't
             # stay alive on an orphan editor window).
             self._release_editor_window(tab)
+            tab.settle_front()  # into the layout saved below
             tab.save_panel_history()  # before the widget (and its VTE buffer) is destroyed
             self._save_panel_layout(tab)
             self._save_editor_state(tab)
