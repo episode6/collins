@@ -14,8 +14,10 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import tempfile
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 
 import inproc as loopback
@@ -1043,6 +1045,262 @@ def test_a_shell_filed_where_its_ordinal_is_taken_gets_the_next(life):
     life.client.request({"t": "panel.key", "pty": came, "history": sid})
     assert life.core.ptys.get(came).ordinal == 2
     assert life.state.get_ptys(life.core.app_id)[came]["ordinal"] == 2
+
+
+# -- one in its session's client network (client-network-terminals §3.4, §3.5) -------------------
+
+
+@pytest.fixture
+def network(life, monkeypatch):
+    """A session that stands on a client's network which is lent to it, and
+    shells of it in there: as the service has them, the line that joins the
+    namespace left out (`_reach_join_argv`)."""
+    core, client = life.core, life.client
+    client.reach_open = True
+    holders = {}
+    monkeypatch.setattr(core, "_reach_join_argv", lambda _owner, command: command)
+
+    def lend(agent: int) -> None:
+        holders[agent] = subprocess.Popen(["sleep", "320"])
+        core.debug_reach_forwarder(agent)
+        core.debug_reach_holder(agent, holders[agent].pid)
+        session = core.sessions[agent].session
+        session.options = replace(session.options or providers.SessionOptions(), reach_config="/run/it.json")
+        client.send_event(
+            {"t": "reach.offer", "pty": agent, "net": True, "routes": ["192.0.2.0/24"], "exec": False}
+        )
+
+    def over(agent: int) -> None:
+        """The launch's namespace ends, as it does with its agent's CLI."""
+        holders[agent].kill()
+        holders[agent].wait()
+        core.debug_reach_forwarder(agent, False)
+
+    def shell(agent: int, client=None, **fields) -> int:
+        return life.shell(client, handle=life.handle(agent), reach=True, **fields)
+
+    def facts(**by) -> dict:
+        shells = client.request({"t": "panel.list", **by})["shells"]
+        return {entry["pty"]: entry.get("reach") for entry in shells}
+
+    def key(pty: int, **fields) -> None:
+        """A `panel.key`, answered as any is."""
+        reply = client.request({"t": "panel.key", "pty": pty, "history": None, **fields})
+        assert set(reply) <= {"re", "t", "ok"}, reply
+
+    yield SimpleNamespace(lend=lend, over=over, shell=shell, facts=facts, key=key)
+    for holder in holders.values():
+        holder.kill()
+        holder.wait()
+
+
+def row_of(life, pty: int) -> dict:
+    return life.state.get_ptys(life.core.app_id)[pty]
+
+
+def test_a_refused_network_shell_takes_no_ordinal(life, network):
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    life.shell(history=sid)
+    rows = life.state.get_ptys(life.core.app_id)
+    for _ in range(2):
+        with pytest.raises(loopback.RequestRefused) as refused:
+            network.shell(agent, history=sid)
+        assert refused.value.error == protocol.ERROR_REFUSED
+        with pytest.raises(loopback.RequestRefused):
+            network.shell(agent, ordinal=5)
+    assert life.state.get_ptys(life.core.app_id) == rows
+    network.lend(agent)
+    network.shell(agent, mark=False)
+    assert life.shells[-1]["ordinal"] == 1
+
+
+def test_a_network_shell_is_filed_as_any_other(life, network):
+    """Under its session's id with a handle alone, at the ordinal it asks for
+    if that is free."""
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    network.lend(agent)
+    life.shell(history=sid, ordinal=2)
+    said = {}
+    for asked in (5, 2, None, 0):
+        fields = {} if asked is None else {"ordinal": asked}
+        pty = network.shell(agent, mark=False, **fields)
+        shell = life.core.ptys.get(pty)
+        assert (shell.history, shell.owner, shell.reach["pty"]) == (sid, agent, agent)
+        assert life.shells[-1]["ordinal"] == shell.ordinal == row_of(life, pty).get("ordinal", 0)
+        assert life.shells[-1]["reach"] == "joined"
+        said[asked] = shell.ordinal
+    assert said == {5: 5, 2: 6, None: 7, 0: 0}
+
+
+def test_a_network_shell_is_its_own_sessions_whatever_key_it_asks_for(life, network):
+    """The session's whose network it is in, which another's id in the request
+    takes it from in nothing: not in a list, nor at that one's resume, nor as
+    that one is put away. An ordinary shell goes where it asks, as it did."""
+    alpha, beta = life.ids["alpha1"], life.ids["beta1"]
+    agent = life.run(alpha)
+    network.lend(agent)
+    pty = network.shell(agent, history=beta, mark=False)
+    plain = life.shell(handle=life.handle(agent), history=beta, mark=False)
+    shell, ordinary = life.core.ptys.get(pty), life.core.ptys.get(plain)
+    assert (shell.history, shell.owner) == (alpha, agent) and row_of(life, pty)["history"] == alpha
+    assert (ordinary.history, ordinary.owner) == (beta, agent)
+    assert network.facts(session=alpha) == {pty: "joined", plain: None}  # (both its agent's)
+    assert network.facts(session=beta) == {plain: None}
+    other = life.run(beta, body="exec sleep 301", cwd="beta")
+    assert (shell.owner, shell.handle) == (agent, life.handle(agent))
+    assert (ordinary.owner, ordinary.handle) == (other, life.handle(other))
+    assert network.facts(session=beta) == network.facts(pty=other) == {plain: None}
+    life.archive(beta)
+    assert life.gone(other) and life.gone(plain) and life.alive(pty, agent)
+    assert network.facts(session=alpha) == {pty: "joined"}
+
+
+def test_a_network_shell_outlives_its_tab_its_client_and_its_agent(life, network):
+    """And its network ends with the launch it was opened beside, which the
+    list says of it and nothing of the ordinary one."""
+    sid = life.ids["alpha1"]
+    agent = life.run(sid, body="sleep 306")
+    network.lend(agent)
+    window, _ends = life.other()
+    pty = network.shell(agent, window)
+    plain = life.shell(window, handle=life.handle(agent))
+    assert network.facts(session=sid) == network.facts(pty=agent) == {pty: "joined", plain: None}
+    window.request({"t": "detach", "pty": pty})
+    assert life.alive(pty) and network.facts(session=sid) == {pty: "joined", plain: None}
+    window.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    window.close()
+    assert life.alive(pty, plain, agent) and network.facts(session=sid) == {pty: "joined", plain: None}
+    network.over(agent)
+    os.kill(life.core.ptys.get(agent).child_pid(), signal.SIGKILL)
+    assert life.gone(agent)
+    assert life.alive(pty, plain) and network.facts(session=sid) == {pty: "ended", plain: None}
+    assert row_of(life, pty)["reach"]["ended"] is True
+    assert life.core.shells._holds == {}  # its session finds it, as the other
+    life.client.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    life.client.send_input(pty, b"echo still-$((1+1))\r")
+    assert pump(5, lambda: b"still-2" in life.ends.live(pty))
+
+
+def test_a_resume_takes_a_network_shell_over_and_moves_it_nowhere(life, network):
+    """Whom it acts for is the session's next agent, and the namespace it is
+    in stays the one it was opened in, which is over."""
+    life.core.start_tools()
+    sid = life.ids["alpha1"]
+    first = life.run(sid)
+    network.lend(first)
+    pty = network.shell(first)
+    shell = life.core.ptys.get(pty)
+    launch = dict(shell.reach)
+    network.over(first)
+    os.kill(life.core.ptys.get(first).child_pid(), signal.SIGKILL)
+    assert life.gone(first)
+    assert shell.owner == first and life.core._reach_caller(shell.child_pid()) is None
+    second = life.run(sid, body="exec sleep 301")
+    network.lend(second)
+    life.core._reach_shells_look()
+    assert (shell.owner, shell.handle) == (second, life.handle(second))
+    assert life.core._reach_caller(shell.child_pid()) == second
+    assert shell.reach == launch and launch["pty"] == first and shell.reach_fact == "ended"
+    assert row_of(life, pty)["owner"] == second and row_of(life, pty)["reach"] == {**launch, "ended": True}
+    assert network.facts(session=sid) == network.facts(pty=second) == {pty: "ended"}
+    # And the next one is in the new launch's.
+    again = network.shell(second, mark=False)
+    assert network.facts(pty=second) == {pty: "ended", again: "joined"}
+    life.client.request({"t": "close", "pty": second, "mode": "kill"})
+    assert life.gone(second) and life.gone(pty) and life.gone(again)
+
+
+@pytest.mark.parametrize("how", ["close", "archive", "archive-project", "trash", "delete"])
+def test_a_session_that_is_stopped_or_put_away_ends_its_network_shells(life, network, how):
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    network.lend(agent)
+    joined, ended = network.shell(agent), network.shell(agent)
+    life.core.ptys.set_reach_ended(life.core.ptys.get(ended))
+    if how == "close":
+        life.client.request({"t": "close", "pty": agent, "mode": "exit"})
+    else:
+        put_away(life, how, sid)
+    assert life.gone(agent) and life.gone(joined) and life.gone(ended)
+    assert life.core._reach_holders == {}
+
+
+def test_no_client_takes_a_network_shell_to_another_session(life, network):
+    """What would is answered and left out: each part by itself. The ordinary
+    shell beside it goes where it is told, as it always did."""
+    alpha, beta = life.ids["alpha1"], life.ids["beta1"]
+    agent = life.run(alpha)
+    other = life.run(beta, body="exec sleep 301", cwd="beta")
+    network.lend(agent)
+    pty, plain = network.shell(agent, mark=False), life.shell(handle=life.handle(agent), mark=False)
+    shell, ordinary = life.core.ptys.get(pty), life.core.ptys.get(plain)
+
+    def stands(which) -> tuple:
+        row = row_of(life, which.id)
+        assert (row.get("owner"), row.get("history")) == (which.owner, which.history)
+        return which.owner, which.handle, which.history
+
+    here = (agent, life.handle(agent), alpha)
+    assert stands(shell) == stands(ordinary) == here
+    # As the tab that has it says it again, and with either half alone.
+    for fields in ({"handle": life.handle(agent), "history": alpha}, {"history": alpha}):
+        network.key(pty, **fields)
+        assert stands(shell) == here
+    network.key(pty, handle=life.handle(other), history=alpha)
+    assert stands(shell) == here
+    network.key(pty, handle=life.handle(agent), history=beta)
+    assert stands(shell) == here
+    network.key(pty, handle="nobody", history=str(uuid.uuid4()))
+    assert stands(shell) == here
+    assert network.facts(session=beta) == network.facts(pty=other) == {}
+    network.key(plain, handle="nobody", history=alpha)
+    assert stands(ordinary) == (None, "nobody", alpha)
+    network.key(plain, handle=life.handle(other), history=beta)
+    assert stands(ordinary) == (other, life.handle(other), beta)
+    # Its page closed for good: filed under nothing, and still nobody else's.
+    network.key(pty, handle=life.handle(agent))
+    assert stands(shell) == (agent, life.handle(agent), None)
+    network.key(pty, handle=life.handle(other), history=beta)
+    assert stands(shell) == (agent, life.handle(agent), None)
+    network.key(pty, history=alpha)  # its own again
+    assert stands(shell) == here
+    assert shell.reach_fact == "joined" and shell.reach["pty"] == agent
+
+
+def test_a_tab_that_comes_back_names_its_network_shell_as_any_other(life, network):
+    """Whose agent left, and is another by now: by the session it runs, though
+    nobody had taken the shell over."""
+    sid = life.ids["alpha1"]
+    first = life.run(sid)
+    network.lend(first)
+    pty = network.shell(first)
+    os.kill(life.core.ptys.get(first).child_pid(), signal.SIGKILL)
+    assert life.gone(first)
+    network.key(pty, history=sid, handle="gone")
+    shell = life.core.ptys.get(pty)
+    assert shell.owner == first and shell.history == sid
+    second = life.run(sid, body="exec sleep 301")
+    life.core.ptys.set_owner(shell, None)
+    shell.handle = None
+    network.key(pty, history=sid, handle=life.handle(second))
+    assert (shell.owner, shell.handle, shell.history) == (second, life.handle(second), sid)
+
+
+def test_a_network_shell_opened_before_its_session_has_an_id_follows_it(life, network):
+    agent = life.run()
+    network.lend(agent)
+    pty = network.shell(agent, history=life.ids["beta1"], mark=False)
+    shell = life.core.ptys.get(pty)
+    assert shell.history is None and network.facts(pty=agent) == {pty: "joined"}
+    assert network.facts(session=life.ids["beta1"]) == {}
+    network.key(pty, history=life.ids["beta1"])
+    assert shell.history is None
+    sid = life.write(life.tmp / "alpha")
+    life.core.shells.rekey(life.core.sessions[agent], sid)
+    assert shell.history == sid and shell.owner == agent and shell.reach_fact == "joined"
+    assert network.facts(session=sid) == {pty: "joined"}
 
 
 # -- the shell run_in_terminal opens for a session no client shows ------------------------------

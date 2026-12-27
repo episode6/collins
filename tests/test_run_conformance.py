@@ -27,7 +27,7 @@ _spec.loader.exec_module(run_conformance)
 ])
 def test_commands_are_required_from_linux_6_5_on(release, listed):
     caps = run_conformance.required_caps(release)
-    assert "reach" in caps and "shells-kept" in caps
+    assert "reach" in caps and "reach-shell" in caps and "shells-kept" in caps
     assert ("reach-exec" in caps) is listed
 
 

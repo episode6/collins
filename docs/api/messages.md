@@ -70,7 +70,7 @@ This document and the module it is generated from are licensed
 ## Enumerations
 
 - `CAPABILITIES`: The names a service may list in its hello reply's `caps`.  
-  `background`, `composer`, `debug`, `env`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `sandbox`, `shells`, `shells-kept`, `tools`, `usage`, `web`
+  `background`, `composer`, `debug`, `env`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `reach-shell`, `sandbox`, `shells`, `shells-kept`, `tools`, `usage`, `web`
 - `ERRORS`: The error codes a refusal carries; a receiver accepts any code-shaped string.  
   `direction`, `failed`, `gone`, `invalid`, `protocol`, `refused`, `sequence`, `stale`, `unknown`
 - `CHANNELS`: A connection's `channel` in its hello.  
@@ -311,6 +311,7 @@ A session reaching a network of one of its clients, or running a command on that
 **Also:**
 
 - `spawn`: the field `reach`. A server that cannot launch the session that way launches it plainly and says so in the `reach` event.
+- `reach-shell` in `caps`: this server runs a panel shell in its session's network when a `spawn` of kind `shell` says `reach`, and refuses the spawn when it cannot. It names no family; a server that leaves it out takes no notice of the field and starts an ordinary shell.
 - The `reach` channel: a hello with `channel: "reach"`, which carries `reach.open`, `reach.result`, `reach.credit`, `reach.close` and the `0x05` frames, and nothing else.
 - `reach-exec` in `caps`: this server may open `exec` streams. It names no family; a server that leaves it out opens only `tcp` ones.
 
@@ -473,6 +474,7 @@ Family: `core` · Level 1
 | `rows` | integer, 1–1,000 | required |
 | `active` | boolean | required |
 | `sized_for` | string, at most 255 characters | optional |
+| `reach` | string, one of `ended`, `joined` | optional |
 | `modes` | list of at most 512 items of: string, 1–16 characters | optional |
 
 ### `detach`
@@ -639,6 +641,7 @@ Family: `core` · Level 1
 | `handle` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | optional |
 | `cwd` | absolute path, at most 4,096 characters, no NUL | optional |
 | `ordinal` | integer, 0–65,535 | optional |
+| `reach` | string, one of `joined` | optional |
 
 ### `panel.key`
 
@@ -693,6 +696,7 @@ At least one of `session`, `pty` must be present.
 | `shells[].cols` | integer, 1–2,000 | required |
 | `shells[].rows` | integer, 1–1,000 | required |
 | `shells[].running_command` | boolean | required |
+| `shells[].reach` | string, one of `ended`, `joined` | optional |
 
 ### `panel.history`
 
@@ -748,6 +752,7 @@ Family: `core` · Level 1
 | `plan` | absolute path, at most 4,096 characters, no NUL | optional, nullable |
 | `cols` | integer, 1–2,000 | optional |
 | `rows` | integer, 1–1,000 | optional |
+| `reach` | string, one of `ended`, `joined` | optional |
 
 ### `pty.capture`
 
@@ -2143,6 +2148,7 @@ Family: `core` · Level 1
 | `box` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | optional |
 | `active` | boolean | optional |
 | `sized_for` | string, at most 255 characters | optional |
+| `reach` | string, one of `ended`, `joined` | optional |
 | `table` | boolean | optional |
 
 ### `pty-exited`

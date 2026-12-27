@@ -47,14 +47,15 @@ def required_caps(release: str) -> list[str]:
     """What the hello of a Collins service must list on a machine whose
     kernel is *release*, so that a service that stops listing one fails this
     run instead of having its checks skipped. `shells-kept` is always
-    listed, beside `shells`. `reach-exec` needs Linux 6.5
+    listed, beside `shells`, and `reach-shell` beside `reach`: whether a shell
+    can be started so is each spawn's answer. `reach-exec` needs Linux 6.5
     (docs/api/index.md). The kernel's own version is read and never the
     service's opinion of it (`reachserver.pins_callers`), which answering
     False on a kernel that can is the regression to catch; a version nobody
     can read counts as a new kernel."""
     match = re.match(r"(\d+)\.(\d+)", release)
     old = match is not None and (int(match[1]), int(match[2])) < (6, 5)
-    always = ["shells-kept", "reach"]
+    always = ["shells-kept", "reach", "reach-shell"]
     return always if old else [*always, "reach-exec"]
 
 

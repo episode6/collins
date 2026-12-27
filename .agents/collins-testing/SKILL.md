@@ -387,7 +387,10 @@ output and status in the shell's screen; `check_reach_launch.py` is a session
 launched able to route, with real namespaces and a stub client that answers
 `reach.open` by hand (it skips with exit 77 and the probe's words where
 `check_reach_probe.py` does, as in CI's container, so run it by hand after a
-change; the stub `reach_probe` hands a service either verdict);
+change; the stub `reach_probe` hands a service either verdict), and
+`check_reach_shell.py` a panel shell opened in such a session's namespace, on the
+same terms (the stub `reach_join_plain` stands in for the join where there is no
+namespace);
 the window's end,
 `reachclient`, is tested on a fake link with real processes and, `Live` in
 `tests/test_reach_client.py`, against a real service through them. A

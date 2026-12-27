@@ -771,6 +771,7 @@ def test_a_forwarder_is_registered_and_told_the_routes_at_every_change(world):
     peer = world.ask(FORWARDER)
     assert peer.read(len(OK)) == OK
     assert world.forwarders == [(PTY, True)] and world.asked_for == []
+    assert world.forwarder.pid == os.getpid()  # the kernel's word for who it is
     world.forwarder.set_routes([])
     world.forwarder.set_routes(["192.168.1.0/24", "10.0.0.0/8"])
     assert routes_said(peer) == {"routes": []}

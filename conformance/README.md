@@ -52,7 +52,7 @@ on the server's machine and copy the fake there first.
 | `--replay` | Also write every recorded Claude Code stream under `data/streams/` into a fake session, mark by mark, and compare the server's capture and `takes_prompt` with VTE's reading. |
 | `--vte-bytes` | Fail a query the server answers in another terminal's voice. Without it such an answer is a note: the terminal contract says a server should answer with VTE 0.84.0's bytes and is conformant at the wire otherwise; Collins' own CI passes it, since Collins promises those bytes. |
 | `--collins-client` | Fail the client reach group when a session has no `collins-client` on its `PATH`. Without it the checks that need a program to ask with are skipped there: the page leaves the way of asking to the server. Collins' own runs pass it, since Collins puts the program there. |
-| `--require-cap CAP` | Fail when the server's hello does not list CAP (repeatable). What a server leaves out of `caps` is otherwise skipped, which is right for a server that chose to and hides one that stopped by mistake. Collins' own runs require `shells-kept`, `reach`, and `reach-exec` on Linux 6.5 and newer. |
+| `--require-cap CAP` | Fail when the server's hello does not list CAP (repeatable). What a server leaves out of `caps` is otherwise skipped, which is right for a server that chose to and hides one that stopped by mistake. Collins' own runs require `shells-kept`, `reach`, `reach-shell`, and `reach-exec` on Linux 6.5 and newer. |
 | `--spawn-budget SECONDS` | How long the fake's box may take to take a prompt after the spawn (default 5). The fake's own budget, not a property of the pages. |
 | `--with-gh` | Run the `prs` checks that call `gh`: a fetch and a detail of a real pull request of the Collins repository, over the network, holding only that they are answered. |
 | `--only TEXT` | Run only the groups whose name holds TEXT: `level 0`, `terminal`, `sessions`, `level 2`, `families`, `client reach`. |
@@ -166,6 +166,8 @@ hello, what it refuses and what it drops; the `reach` event, complete at the
 attach; an offer granting, replaced, withdrawn, unreadable, sent on another
 connection, standing through a detach and with no attach at all, forgotten
 with the primary; the subnets discarded; the serving client of each kind; a panel shell without reach;
+for a server that lists `reach-shell`, a shell asked for in the network of a
+session that has none, or of no session, refused with no pty made;
 `reach.restart`'s refusals, and a restart that goes through; a `spawn {reach: true}`
 the server cannot do.
 
@@ -195,9 +197,14 @@ bound on all streams, commands among them; that a program whose connection was
 refused or cut reads a reset, and that one which had ended its own direction is
 not left waiting (it may read an end, and a note says which), nor one that had
 read the client's end and goes on sending, whose writes fail; and that a session restarted
-`ready: false` asks for no connection. A server that is not `available` (its
-machine makes no network namespace, as in most containers) has these skipped,
-one by one, with the server's own reason.
+`ready: false` asks for no connection. For a server that lists `reach-shell`, a
+shell in the network of a session restarted into one: refused while nobody lends
+the session a network, then `joined` in every reply and entry that says so, a
+connection of its program asked of the session's client, the shell no other
+session's whatever its `spawn` or a `panel.key` names, and `ended`, at its
+prompt and for good, once the session has restarted. A server that is not
+`available` (its machine makes no network namespace, as in most containers) has
+these skipped, one by one, with the server's own reason.
 
 What it does not prove: how soon an offer is in force, for which the page gives
 no bound (the kit tries again for up to 5 s and says how often it had to); the

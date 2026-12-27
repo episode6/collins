@@ -705,7 +705,20 @@ apply*'s road), refused for one attached to an agent of the CLI's daemon.
 Whether the machine can is `reach.probe`, the same launch with nothing in it, run once at the start: `service.status`'s `reach` and
 `collins-service --check`'s `reach:` line. `scripts/check_reach_launch.py` holds
 it with real namespaces, and skips where the probe says no (CI's container), as
-the kit's connection checks do.
+the kit's connection checks do. **A panel shell can be started in that
+namespace** (the cap `reach-shell`; a `spawn` of kind `shell` with `reach`,
+`~/specs/collins/client-network-terminals.md`): `reachrun.py --join`, spawned
+directly, becomes the shell in the namespace of the launch, going by its holder's
+pid **and start time** (`ServiceCore._reach_holders`, learnt as the forwarder
+registers). **It is in there or it is not started**, refused by the service while
+the session is not `ready` or nobody lends it a network, and by the launcher,
+which says so and starts nothing, whatever moved since. `Pty.reach` is the
+namespace it was started in, for good, and `reach` what clients are told:
+`joined`, then `ended` once the holder has gone (an agent's restart or exit),
+never taken back; the shell runs on with no network. Its `owner` follows the
+session as every shell's does, and no `panel.key` moves it to another
+(`PanelShells.stays`). `scripts/check_reach_shell.py` holds it, with real
+namespaces too. No window asks for one yet.
 
 **The web interface** (the `web` family; `~/specs/collins/mobile-web.md` is
 the design, `collins-web-interface` the skill) is HTTPS pages for a phone's
@@ -977,7 +990,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | A sandboxed session's box: its `$HOME` (`home/`), the carrier its live grants mount in (`grants/`), its anchors | `~/.local/share/collins/sandbox/<box id>/` |
 | Per-launch sandbox plan | `$XDG_RUNTIME_DIR/collins/<app id>/sandbox/<uuid>.json` (mode 0600, unlinked when the tab's shell exits; with no runtime dir, `~/.local/state/collins/sandbox/<app id>/` — never the temp dir, which every box shares) |
 | Sandbox grants per session, keyed by box id; per-project defaults for new sessions; the session tools each sandboxed session is offered, by box id, over the defaults in the settings; the session → box map; the sandbox switches | `state.json` |
-| The pty table, by app id (a row per live pty: kind, session, cwd, pid, size, box, plan, options; an agent's `minted`, the id its CLI was launched with, until its session is bound; a shell's history key and ordinal, and its `owner`: the agent pty it is a panel of, which is who a program in it acts for; its `unrecorded`, for one the keeper held with no row, which nothing ends; an agent's `attached`, there only while the session is attached to a background agent) and the next pty id per app id: `state.json` is shared by every app id and each has a keeper of its own, so a service reads, adopts, drops and prunes only its own app id's rows (PR-3.6's ruling on the review of PR 629) | `state.json` (`ptys: {<app id>: {<pty id>: row}}`, `pty_next_id: {<app id>: n}`; `AppState.set_pty(app_id, …)` / `remove_pty` / `set_pty_next_id`, written by the service's `PtyServer`: an agent's pty and a panel shell's) |
+| The pty table, by app id (a row per live pty: kind, session, cwd, pid, size, box, plan, options; an agent's `minted`, the id its CLI was launched with, until its session is bound; a shell's history key and ordinal, and its `owner`: the agent pty it is a panel of, which is who a program in it acts for; its `unrecorded`, for one the keeper held with no row, which nothing ends; and, for one in its session's network, its `reach`: the agent pty it was opened beside, the holder of that launch's namespace by pid and start time, and `ended` once that is over; an agent's `attached`, there only while the session is attached to a background agent) and the next pty id per app id: `state.json` is shared by every app id and each has a keeper of its own, so a service reads, adopts, drops and prunes only its own app id's rows (PR-3.6's ruling on the review of PR 629) | `state.json` (`ptys: {<app id>: {<pty id>: row}}`, `pty_next_id: {<app id>: n}`; `AppState.set_pty(app_id, …)` / `remove_pty` / `set_pty_next_id`, written by the service's `PtyServer`: an agent's pty and a panel shell's) |
 | A live pty's saved screen model (`termscreen.Screen.dump()` as JSON plus the mode tracker's `modes`, what a restarted service adopts the pty with and repaints from), by app id; removed with the pty's row, kept at a suspend, pruned at service start (a file right under `pty/`, the pre-3.6 layout, with them) | `~/.local/state/collins/pty/<app id>/<pty id>.model` |
 | Model catalog, update-check stamp | `~/.cache/collins/` |
 | Images the service fetched for `show_image` and PR bodies (`kind=remote`, a day; `service.blobs.RemoteBlobs`) | `~/.cache/collins/remote-images/<sha1 of the url><suffix>` (the service's machine) |

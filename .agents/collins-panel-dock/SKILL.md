@@ -387,6 +387,15 @@ the glue, as the tab's.
   has cleared by then. A fork with an id of its own is a session like any other
   (`tab.fork` is off from its first `session` event); one that wears its
   origin's id has no key, and its live agent pty is what its shells are found by.
+- **A shell in its session's client network** (a `spawn` with `reach`;
+  `collins-client-reach`, "A terminal in the namespace") is a shell of its
+  session in all of this: found, taken over, kept and ended as the others are.
+  Its namespace is `Pty.reach`, one launch's for good, and its `owner` follows
+  the session like any shell's; neither the `history` of its `spawn` nor a
+  `panel.key` takes it to another session (`PanelShells.stays`: the reply says
+  nothing of it). Nothing tells a shell by
+  its owner which network it is in: that is `Pty.reach_fact`, `joined` or
+  `ended`, there in `panel.list` and the attach reply.
 - **A sandboxed shell holds its box** (`PanelShells._hold_box`, beside the
   agent's own hold), so the box of a session that never got an id is not removed
   under it as the agent goes; the last one out forgets it.

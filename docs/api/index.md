@@ -95,8 +95,8 @@ may show that the two differ and must not behave differently because of it.
  "version": "0.2.0", "service_id": "a1b2…", "host": "laptop",
  "implementation": "collins-service",
  "caps": ["background", "composer", "env", "files", "git", "internal", "jobs",
-          "local", "prs", "reach", "reach-exec", "sandbox", "shells",
-          "shells-kept", "tools", "usage", "web"],
+          "local", "prs", "reach", "reach-exec", "reach-shell", "sandbox",
+          "shells", "shells-kept", "tools", "usage", "web"],
  "local_proof": {"path": "/run/user/1000/collins/com.episode6.Collins/local-proof", "length": 32}}
 ```
 
@@ -150,14 +150,18 @@ client's machine, over streams), `env` (the variables a session and its
 terminals start with), `web` (pages the server offers a phone's
 browser), `reach-exec` (this server may ask a client
 to run a command: without it a `reach` server opens connections only),
+`reach-shell` (this server can start a panel shell in its session's network, and
+refuses the `spawn` when it cannot: without it a `spawn`'s `reach` says nothing
+about a shell),
 `shells-kept` (this server keeps a session's shells until the session is
 stopped or put away, and serves `panel.list`: without it a client ends its
 shells itself) and
 `debug` (the service was started with its debug API on and serves `debug.*`,
 which no client outside Collins' own test suite should rely on). Every name
-but `local`, `reach-exec` and `shells-kept` is also a family of message types: see
-[Conformance](./messages#conformance). The list is also in the
+but `local`, `reach-exec`, `reach-shell` and `shells-kept` is also a family of
+message types: see [Conformance](./messages#conformance). The list is also in the
 [enumerations](./messages#enumerations). `collins-service` lists every family,
+`reach-shell` and `shells-kept`,
 `debug` only when its debug API is on, `reach-exec` unless its owner has
 turned commands on clients off (read at each hello: a client is asked to
 run a command only if its own primary hello listed it; turned off, the
@@ -785,7 +789,10 @@ a hello with neither is the shape of a Collins service from before families,
 and the Collins window answers it by offering to restart that service. Leave
 `local` out and omit `local_proof` if you offer no proof, and list `reach-exec`,
 which names no family either, only beside `reach` and only if you will ask a
-client to run commands. `shells-kept` names none either: list it beside
+client to run commands. `reach-shell` goes beside `reach` in the same way, once a
+shell asked for in its session's network is
+[in it or refused](./sessions#a-terminal-in-the-session-s-network) and never an
+ordinary one. `shells-kept` names none either: list it beside
 `shells`, once a shell lives as [Panel shells](./sessions#panel-shells) says and
 you serve `panel.list`, since a client that reads it leaves shells running for
 you to end.

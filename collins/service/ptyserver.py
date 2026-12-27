@@ -313,6 +313,8 @@ REPAINT_STEP_MS = 150
 _AGENT = "agent"
 _SHELL = "shell"
 KINDS = frozenset({_AGENT, _SHELL})
+# What is told of a shell in its session's network (`Pty.reach_fact`).
+REACH_JOINED, REACH_ENDED = "joined", "ended"
 # An id a row may carry as `minted`: a whole lower-case UUID, as `uuid4()`
 # makes one and the transcripts are named. The row is read off `state.json`.
 _MINTED_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
@@ -520,6 +522,15 @@ class Pty:
         # A sandboxed panel shell's shell inside the box, once found (see
         # shell_pid).
         self._inner_pid: int | None = None
+        # A panel shell in its session's network: the launch whose namespace
+        # it was started in, as that launch's agent pty and its holder (`pid`
+        # since `start`). Written once: nothing moves a shell to another
+        # namespace, and whom it acts for is `owner`'s to say, never this.
+        # None for an ordinary shell; {} for an adopted one whose row could
+        # not say which. `reach_ended`: that namespace is over, and the shell
+        # goes on with no network. Never undone.
+        self.reach: dict[str, int] | None = None
+        self.reach_ended = False
         # The keeper's (PR-3.6): the child is the keeper's, not ours, and
         # its exit is learnt through the keeper (`_reap_kept`); a suspended
         # pty is one a stopping service left to the keeper, its row and
@@ -527,6 +538,14 @@ class Pty:
         self.kept = False
         self.suspended = False
         self._kept_reap_source = 0
+
+    @property
+    def reach_fact(self) -> str | None:
+        """What a client is told of a shell in its session's network (the
+        `reach` of an attach, a `pty` event, ...); None for an ordinary one."""
+        if self.reach is None:
+            return None
+        return REACH_ENDED if self.reach_ended else REACH_JOINED
 
     # -- PtyPort
 
@@ -646,6 +665,8 @@ class Pty:
                 out["owner"] = self.owner
             if self.unrecorded:
                 out["unrecorded"] = True
+            if self.reach is not None:
+                out["reach"] = {**self.reach, "ended": True} if self.reach_ended else dict(self.reach)
         if self.attached:
             out["attached"] = True
         return out
@@ -788,13 +809,15 @@ class PtyServer:
         ordinal: int = 0,
         owner: int | None = None,
         minted: str | None = None,
+        reach: dict[str, int] | None = None,
     ) -> int:
         """Fork `argv` on a new pty; the new pty's id. Raises `SpawnError`
         when the child could not exec. *progress* adds the two progress
         declarations to the environment (`spawn_environment`); *history*
         and *ordinal* are a panel shell's history file (`Pty.history`),
-        *owner* the agent pty it is a panel of (`Pty.owner`); *minted* is an
-        agent's `Pty.minted`, in its row from the first write."""
+        *owner* the agent pty it is a panel of (`Pty.owner`), *reach* the
+        namespace *argv* joins it to (`Pty.reach`); *minted* is an agent's
+        `Pty.minted`, in its row from the first write."""
         if kind not in KINDS:
             raise ValueError(f"kind {kind!r}")
         if not argv:
@@ -806,6 +829,7 @@ class PtyServer:
         pty.minted = minted or ""
         pty.history, pty.ordinal = history, ordinal
         pty.owner = owner if kind == _SHELL else None
+        pty.reach = dict(reach) if reach is not None and kind == _SHELL else None
         child_env = spawn_environment(env, pty.state.vte_version, progress)
         kept = False
         if self.keeper is not None:
@@ -864,7 +888,7 @@ class PtyServer:
         """A pty the keeper held across a service restart, made this
         server's: *row* is the pty table's (`Pty.row`: kind, cwd, size,
         session or the id it was launched with, box, plan, options, a
-        shell's history and owner, an agent's `attached`), *master* the
+        shell's history, owner and `reach`, an agent's `attached`), *master* the
         descriptor the keeper handed over (the server's now), *pid* the
         child, *grid* the pty's size as the keeper read it off the master
         (``TIOCGWINSZ``, the truth; the row's size is a second behind, S2
@@ -901,6 +925,8 @@ class PtyServer:
             whole = isinstance(owner, int) and not isinstance(owner, bool) and owner > 0
             pty.owner = owner if whole else None
             pty.unrecorded = row.get("unrecorded") is True
+            if "reach" in row:
+                pty.reach, pty.reach_ended = _reach_of_row(row["reach"])
         else:
             pty.attached = row.get("attached") is True
         saved = read_model_file(pty.model_path())
@@ -1273,6 +1299,16 @@ class PtyServer:
             pty.attached = attached
             self._record_row(pty)
 
+    def set_reach_ended(self, pty: Pty) -> None:
+        """The namespace the shell *pty* was started in is over: its row and
+        every client that shows it are told, once."""
+        if pty.reach is None or pty.reach_ended:
+            return
+        pty.reach_ended = True
+        log.info("pty %d: the client network of the launch it was opened beside has ended", pty.id)
+        self._record_row(pty)
+        self._announce(pty)
+
     def _record_row_later(self, pty: Pty) -> None:
         """A size change: one write a second at most."""
         if pty._record_source or pty._finished:
@@ -1495,13 +1531,16 @@ class PtyServer:
         self._redraw(pty, attachment)
         if key in pty.attachments:
             self._announce(pty, only=attachment)  # the attacher's, once, after its redraw
-        return {
+        answer = {
             "cols": pty.cols,
             "rows": pty.rows,
             "active": pty.active == key,
             "sized_for": pty.sized_for,
             "modes": pty.filter.modes.assertions(),
         }
+        if pty.reach_fact is not None:
+            answer["reach"] = pty.reach_fact
+        return answer
 
     def detach(self, pty_id: int, sink) -> None:
         pty = self.ptys.get(pty_id)
@@ -1600,6 +1639,8 @@ class PtyServer:
                 event["pid"] = pty.pid
             if pty.session:
                 event["session"] = pty.session
+            if pty.reach_fact is not None:
+                event["reach"] = pty.reach_fact
             try:
                 attachment.sink.send_event(event)
             except Exception:
@@ -2084,6 +2125,17 @@ class PtyServer:
             return termscreen.Screen.load(data)
         except (ValueError, RecursionError):
             return None
+
+
+def _reach_of_row(value: object) -> tuple[dict[str, int], bool]:
+    """`Pty.reach` and `Pty.reach_ended` out of a shell's row. A value that
+    can't say which namespace the shell is in reads as one that is over: it is
+    in some network that nobody can vouch for, and is no ordinary shell."""
+    if isinstance(value, dict) and value.get("ended", True) is True:
+        found = {name: value.get(name) for name in ("pty", "pid", "start")}
+        if all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in found.values()):
+            return found, "ended" in value
+    return {}, True
 
 
 def read_model_file(path: Path) -> dict | None:

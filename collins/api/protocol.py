@@ -465,6 +465,11 @@ CAP_REACH = "reach"
 # Names no family, as `local` does not: a server that lists it may open `exec`
 # streams, and one that does not opens only `tcp` ones.
 CAP_REACH_EXEC = "reach-exec"
+# Names no family either: a `reach` server that lists it runs a panel shell in
+# its session's network when a `spawn` of one says `reach`, and refuses the
+# spawn where it cannot. A client asks only where it is listed: a server that
+# does not know the field starts an ordinary shell.
+CAP_REACH_SHELL = "reach-shell"
 # Names no family either: a `shells` server that lists it keeps a session's
 # shells until the session is stopped or put away, and serves `panel.list`. A
 # client leaves a shell running on purpose only where it is listed: nothing
@@ -489,6 +494,7 @@ CAPABILITIES = frozenset(
         CAP_INTERNAL,
         CAP_REACH,
         CAP_REACH_EXEC,
+        CAP_REACH_SHELL,
         CAP_SHELLS_KEPT,
         CAP_ENV,
         CAP_WEB,
@@ -497,7 +503,8 @@ CAPABILITIES = frozenset(
 
 # A message type's `family`: one of the caps above, or this for the types every
 # server serves at its level. `local` names no family (its request is core),
-# and neither do `reach-exec` (it says what a `reach` server may ask) and
+# and neither do `reach-exec` (it says what a `reach` server may ask),
+# `reach-shell` (it says where a `reach` server can start a shell) and
 # `shells-kept` (it says how long a `shells` server keeps a shell).
 FAMILY_CORE = "core"
 # A `MessageType.level` for the types of a family behind a cap. The core's are
@@ -1117,6 +1124,11 @@ _EMPTY_GROUP = Field(
     },
 )
 
+# A panel shell in its session's network (`reach-shell`): in it, or that network
+# is over and the shell runs on with none, which is never undone. Absent, an
+# ordinary shell.
+_REACH_SHELL = Field(K_STR, choices=frozenset({"joined", "ended"}), high=8)
+
 _DEBUG_NAME = Field(K_STR, low=1, high=256, pattern=re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,255}"))
 _DEBUG_ARGS = Field(K_LIST, high=16, item=_null(_JSON))
 _DEBUG_KWARGS = Field(K_JSON_OBJECT)
@@ -1318,6 +1330,7 @@ _TABLE: tuple[MessageType, ...] = (
                 "rows": _req(_ROWS),
                 "active": _req(_BOOL),
                 "sized_for": _HOST,
+                "reach": _REACH_SHELL,
                 # The mode tracker's re-assertions, as the redraw's preamble
                 # sends them: "?1004h" and the like, so a client knows what
                 # the redraw turned on without reading its frames.
@@ -1392,6 +1405,9 @@ _TABLE: tuple[MessageType, ...] = (
                 # Launch the session able to route to a client's network
                 # (the `reach` family): absent, the service decides (its
                 # setting for a new session, what it recorded for a resume).
+                # A shell's (`reach-shell`): run it in the network of the
+                # session `handle` names, or refuse the spawn. Absent, it is
+                # an ordinary shell.
                 "reach": _BOOL,
                 # The rest of what an agent's `Session` is built from
                 # (PR-1.12a, §3.19): the session forked (its own from the
@@ -1430,7 +1446,8 @@ _TABLE: tuple[MessageType, ...] = (
             # service fell back to (its `$HOME`; for an agent whose worktree
             # is gone, the repository first). The pty's row says the same,
             # and the tab and its shells take it from here.
-            # `ordinal` is a shell's: the one it was filed under.
+            # `ordinal` is a shell's: the one it was filed under. `reach` is
+            # there for a shell that was started in its session's network.
             reply={
                 "pty": _req(_PTY),
                 "cols": _req(_COLS),
@@ -1438,6 +1455,7 @@ _TABLE: tuple[MessageType, ...] = (
                 "handle": _ID,
                 "cwd": _PATH,
                 "ordinal": _i(0, 65535),
+                "reach": Field(K_STR, choices=frozenset({"joined"}), high=8),
             },
         ),
     ),
@@ -1450,7 +1468,9 @@ _TABLE: tuple[MessageType, ...] = (
         # something of it, and how a shell opened before its session was
         # spawned (a new-chat screen's) has its history filed when the
         # session resolves. One the server does not know names nobody; with
-        # none, the shell stays whose it was.
+        # none, the shell stays whose it was. A shell in its session's network
+        # stays that session's: what would move it to another is answered and
+        # left out.
         request=_request({"pty": _req(_PTY), "history": _req(_null(_ID)), "handle": _ID}),
     ),
     MessageType(
@@ -1480,6 +1500,7 @@ _TABLE: tuple[MessageType, ...] = (
                                 "cols": _req(_COLS),
                                 "rows": _req(_ROWS),
                                 "running_command": _req(_BOOL),
+                                "reach": _REACH_SHELL,
                             },
                         ),
                     )
@@ -1541,6 +1562,7 @@ _TABLE: tuple[MessageType, ...] = (
                 # as it stands and no row is cut short (PR-1.12c, D19).
                 "cols": _COLS,
                 "rows": _ROWS,
+                "reach": _REACH_SHELL,
             },
         ),
     ),
@@ -2180,6 +2202,7 @@ _TABLE: tuple[MessageType, ...] = (
                 "box": _ID,
                 "active": _BOOL,
                 "sized_for": _HOST,
+                "reach": _REACH_SHELL,
                 # A row of the pty table as the subscription carries it
                 # (the snapshot, an agent's spawn, its resolve): for the
                 # sidebar's running rows, never for a view of the pty
@@ -4013,6 +4036,9 @@ CONFORMANCE_FAMILIES: Mapping[str, Conformance] = {
         (
             f"`spawn`: the field {_codes(SPAWN_REACH_FIELDS)}. A server that cannot launch the session "
             "that way launches it plainly and says so in the `reach` event.",
+            "`reach-shell` in `caps`: this server runs a panel shell in its session's network when a "
+            "`spawn` of kind `shell` says `reach`, and refuses the spawn when it cannot. It names no "
+            "family; a server that leaves it out takes no notice of the field and starts an ordinary shell.",
             "The `reach` channel: a hello with `channel: \"reach\"`, which carries `reach.open`, "
             "`reach.result`, `reach.credit`, `reach.close` and the `0x05` frames, and nothing else.",
             "`reach-exec` in `caps`: this server may open `exec` streams. It names no family; a server "

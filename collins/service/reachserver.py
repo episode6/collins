@@ -635,10 +635,13 @@ class TcpEnd(_StreamEnd):
 
 class ForwarderEnd:
     """The control connection of a ready session's forwarder, as the relay
-    has it (`ReachRelay.register_forwarder`)."""
+    has it (`ReachRelay.register_forwarder`). *pid* is the process that made
+    it: the holder of the session's namespace, which a panel shell of the
+    session may join (`ServiceCore._reach_holders`)."""
 
-    def __init__(self, wire: _Wire, gone: Callable[[ForwarderEnd], None]) -> None:
+    def __init__(self, wire: _Wire, gone: Callable[[ForwarderEnd], None], pid: int) -> None:
         self._wire = wire
+        self.pid = pid
         wire.on_read = lambda _data: None  # it has nothing to say
         wire.on_gone = lambda: gone(self)
         wire.write(_line({"ok": True}))
@@ -862,7 +865,7 @@ class ReachServer:
             self._on_forwarder(pty_id, None)
 
         before = self._forwarders.get(pty_id)
-        end = self._forwarders[pty_id] = ForwarderEnd(wire, gone)
+        end = self._forwarders[pty_id] = ForwarderEnd(wire, gone, peer.pid)
         log.info("reach socket: forwarder from pid %s, pty %s: registered", peer.pid, pty_id)
         self._on_forwarder(pty_id, end)
         if before is not None:

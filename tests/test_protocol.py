@@ -55,6 +55,7 @@ def test_capabilities_and_error_codes_are_closed():
         "internal",
         "reach",
         "reach-exec",
+        "reach-shell",
         "shells-kept",
         "env",
         "web",
@@ -143,10 +144,10 @@ def test_every_type_has_the_family_and_level_the_spec_assigns():
 
 
 def test_a_family_is_a_cap_and_a_level_goes_with_its_family():
-    # `local`, `reach-exec` and `shells-kept` name no family: one is a proof,
-    # one says what a `reach` server may ask of a client, and one how long a
-    # `shells` server keeps a shell.
-    no_family = {p.CAP_LOCAL, p.CAP_REACH_EXEC, p.CAP_SHELLS_KEPT}
+    # `local`, `reach-exec`, `reach-shell` and `shells-kept` name no family: one
+    # is a proof, two say what a `reach` server may ask of a client and where it
+    # can start a shell, and one how long a `shells` server keeps a shell.
+    no_family = {p.CAP_LOCAL, p.CAP_REACH_EXEC, p.CAP_REACH_SHELL, p.CAP_SHELLS_KEPT}
     assert no_family <= p.CAPABILITIES
     served = {p.FAMILY_CORE} | (p.CAPABILITIES - no_family)
     assert {entry.family for entry in p.TYPES.values()} == served
@@ -882,6 +883,7 @@ SAMPLES = {
         "box": BOX,
         "active": False,
         "sized_for": "desktop",
+        "reach": "ended",
         "table": True,
     },
     ("pty-exited", p.EVENT): {"pty": 7, "status": 0, "table": True},
@@ -1129,9 +1131,15 @@ REPLIES = {
     },
     "local": {},
     "subscribe": {"items": 12, "ptys": 2},
-    "attach": {"cols": 120, "rows": 40, "active": False, "sized_for": "desktop", "modes": ["?1004h", ">5u"]},
+    "attach": {
+        "cols": 120, "rows": 40, "active": False, "sized_for": "desktop", "modes": ["?1004h", ">5u"],
+        "reach": "ended",
+    },
     "detach": {},
-    "spawn": {"pty": 8, "cols": 120, "rows": 40, "handle": "s-4", "cwd": "/home/u/project", "ordinal": 2},
+    "spawn": {
+        "pty": 8, "cols": 120, "rows": 40, "handle": "s-4", "cwd": "/home/u/project", "ordinal": 2,
+        "reach": "joined",
+    },
     "panel.list": {
         "shells": [
             {
@@ -1142,6 +1150,7 @@ REPLIES = {
                 "cols": 120,
                 "rows": 40,
                 "running_command": True,
+                "reach": "joined",
             }
         ]
     },
@@ -1159,6 +1168,7 @@ REPLIES = {
         "plan": "/run/user/1000/plan.json",
         "cols": 120,
         "rows": 40,
+        "reach": "ended",
     },
     "pty.capture": {"text": "$ ls\nREADME.md"},
     "write": {},
@@ -2203,6 +2213,21 @@ def test_reach_numbers_are_the_specs():
     assert p.REACH_DIAL_S == 10
     assert (p.REACH_ARGV_MAX, p.REACH_ARG_MAX) == (256, 32 * 1024)
     assert p.REACH_KINDS == {"tcp", "exec"}
+
+
+def test_a_shell_in_its_sessions_network_is_joined_or_ended_and_starts_joined():
+    """`reach-shell`: the fact is told wherever a client meets the pty, and a
+    message without it is an ordinary shell's, so nothing older is misread."""
+    assert p.CAP_REACH_SHELL == "reach-shell" and p.PROTOCOL == p.MIN_PROTOCOL == 1
+    entry = p.TYPES["panel.list"].request.reply["shells"].item.fields["reach"]
+    told = (
+        p.TYPES["attach"].request.reply["reach"], p.TYPES["pty.info"].request.reply["reach"],
+        p.TYPES["pty"].event.fields["reach"], entry,
+    )  # fmt: skip
+    for spec in told:
+        assert spec.choices == {"joined", "ended"} and not spec.required
+    started = p.TYPES["spawn"].request.reply["reach"]
+    assert started.choices == {"joined"} and not started.required
 
 
 def test_a_reach_open_names_a_literal_address_never_a_name():

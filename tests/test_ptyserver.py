@@ -1279,6 +1279,61 @@ def test_an_owner_is_in_a_shells_row_when_set_and_never_in_an_agents(server):
     assert "owner" not in server.recorder.rows[owned] and server.recorder.rows[plain]["owner"] == 4
 
 
+# ---- a shell in its session's network ---------------------------------------------
+
+
+def test_the_network_a_shell_is_in_is_in_its_row_and_says_once_that_it_is_over(server):
+    launch = {"pty": 3, "pid": 4242, "start": 77}
+    shell = server.get(server.spawn("shell", CAT, "/tmp", None, 80, 24, owner=3, reach=launch))
+    plain = server.get(server.spawn("shell", CAT, "/tmp", None, 80, 24, owner=3))
+    agent = server.get(server.spawn("agent", CAT, "/tmp", None, 80, 24, reach=launch))
+    rows, calls = server.recorder.rows, server.recorder.calls
+    # The first row written carries it: a crash right after loses nothing.
+    assert next(row for pty_id, row in calls if pty_id == shell.id)["reach"] == launch
+    assert (shell.reach_fact, plain.reach_fact, agent.reach_fact) == ("joined", None, None)
+    assert "reach" not in rows[plain.id] and "reach" not in rows[agent.id]
+    server.set_owner(shell, 9)  # whom it acts for is another matter
+    assert shell.reach == rows[shell.id]["reach"] == launch
+    sink = Sink()
+    assert server.attach(shell.id, sink, 80, 24)["reach"] == "joined"
+    assert "reach" not in server.attach(plain.id, plainly := Sink(), 80, 24)
+    server.set_reach_ended(shell)
+    assert (shell.reach, shell.reach_fact) == (launch, "ended")
+    assert rows[shell.id]["reach"] == {**launch, "ended": True} and rows[shell.id]["owner"] == 9
+    assert [event["reach"] for event in sink.events if event["t"] == "pty"] == ["joined", "ended"]
+    written, told = len(calls), len(sink.events)
+    for pty in (shell, plain, agent):
+        server.set_reach_ended(pty)
+    assert (len(calls), len(sink.events)) == (written, told)
+    assert (plain.reach_fact, agent.reach_fact) == (None, None)
+    assert all("reach" not in event for event in plainly.events)
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_the_next_service_reads_the_network_of_a_shell_as_the_last_one_wrote_it(server, over):
+    launch = {"pty": 3, "pid": 4242, "start": 77}
+    shell = server.get(server.spawn("shell", CAT, "/tmp", None, 80, 24, reach=launch))
+    if over:
+        server.set_reach_ended(shell)
+    row = json.loads(json.dumps(server.recorder.rows[shell.id]))
+    child, master = keeper.spawn_on_pty(CAT, "/tmp", dict(os.environ), 80, 24)
+    try:
+        adopted = server.adopt(40, master, child, row)
+        assert (adopted.reach, adopted.reach_ended) == (launch, over)
+        assert adopted.row()["reach"] == row["reach"]
+        assert adopted.reach_fact == ("ended" if over else "joined")
+    finally:
+        os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+    child, master = keeper.spawn_on_pty(CAT, "/tmp", dict(os.environ), 80, 24)
+    try:
+        # An agent has none, whatever its row says.
+        assert server.adopt(41, master, child, {**row, "kind": "agent"}).reach_fact is None
+    finally:
+        os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+
+
 def test_an_agents_row_says_attached_only_while_it_is(server):
     agent = server.get(server.spawn("agent", CAT, "/tmp", None, 80, 24))
     assert "attached" not in server.recorder.rows[agent.id]

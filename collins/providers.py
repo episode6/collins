@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-26. Full change history: git log for this file.
 
 """Agent providers: each adapts one AI coding-agent CLI to the app's Session model.
 
@@ -279,6 +279,15 @@ def sandboxed_shell_argv(plan: str, shell: str) -> list[str]:
     shell runs inside exactly the box the session does. Spawned directly,
     not typed: there is no outer shell to type it into."""
     return [sys.executable, sandboxrun_path(), plan, "--", shell]
+
+
+def reach_join_argv(config: str, pid: int, start: int, command: list[str]) -> list[str]:
+    """The argv of a panel shell in its session's network namespace: the
+    launcher `Provider.reach_prefix` types in front of the session's command,
+    in the role that joins the namespace of the launch *config* was written
+    for, whose holder is the process *pid* since *start*. Spawned directly,
+    not typed. It starts *command* there or not at all."""
+    return [sys.executable, reachrun_path(), "--join", config, str(pid), str(start), "--", *command]
 
 
 @dataclass(frozen=True)

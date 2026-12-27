@@ -180,6 +180,14 @@ downloads of each version, see the
   two switches that govern them (*Start new sessions ready for client network*,
   off, and *Commands on clients*, on).
 
+- **A terminal in a session's client network, on the wire.** A `spawn` of a
+  shell can ask for `reach`: the shell is then in the network namespace of its
+  session's agent, where the networks a client lends are reached, and is not
+  started at all when it can't be. Its `reach` says `joined`, then `ended` once
+  that agent restarts or leaves. A service that knows the field lists
+  `reach-shell`:
+  [A terminal in the session's network](/api/sessions#a-terminal-in-the-session-s-network).
+
 - **Let a session use your computer's network.** In a window connected to a
   service on another machine, the *Client access* chip in the session's footer
   has a **Network** box: while it is ticked, the session's TCP connections to

@@ -797,6 +797,21 @@ def test_a_sandboxed_session_reads_only_its_boxs_shells(world):
     assert ok and "boxed$" in text and "host$" not in text
 
 
+def test_a_shell_in_the_sessions_network_is_read_as_any_other_and_not_from_a_box(world):
+    """A box's own shells alone: one in the client's network is outside it."""
+    joined = FakePty(4, "sid-1", "adb$ devices")
+    joined.reach, joined.reach_ended = {"pty": 1, "pid": 4242, "start": 7}, False
+    ended = FakePty(6, "sid-1", "left$")
+    ended.reach, ended.reach_ended = {}, True
+    world["tools"].ptys = FakePtys([FakePty(3, "sid-1", "one$ make"), joined, ended])
+    ok, text = world["tools"].dispatch(4242, "read_terminal", {})
+    assert ok and [word in text for word in ("one$ make", "adb$ devices", "left$")] == [True] * 3
+    world["sessions"][0] = FakeSession(sandboxed=True, box="box-1")
+    world["holder"]["host"] = FakeHost(overrides={"box-1": {"read_terminal": True}})
+    got = world["tools"].dispatch(4242, "read_terminal", {})
+    assert got == (True, "No sandboxed shells are open in this session.")
+
+
 class _ShellPty(FakePty):
     def __init__(self, pty_id, history, pid, owner=None):
         super().__init__(pty_id, history)

@@ -789,6 +789,8 @@ def check_shell_list(run: Run, client: apiclient.Client, notes: list[str]) -> No
         got = {name: entry.get(name) for name in ("cols", "rows", "sandboxed", "running_command")}
         if got != {"cols": COLS, "rows": ROWS, "sandboxed": False, "running_command": False}:
             raise CheckFailed(f"the entry of a plain shell at its prompt: {entry!r}")
+        if any("reach" in entry for entry in entries):  # of a shell in its session's network alone
+            raise CheckFailed(f"`reach` in the entry of an ordinary shell: {entries!r}")
         client.send_input(opened[0], b"sleep 60\r")
 
         def running() -> bool:

@@ -8,6 +8,8 @@ session's programs ask on (`start_reach`), with a real caller. The relay's
 own logic is `tests/test_reach_relay.py`'s, the socket's
 `tests/test_reachserver.py`'s."""
 
+import errno
+import io
 import json
 import os
 import shutil
@@ -18,6 +20,7 @@ import sys
 import tempfile
 import time
 import types
+from dataclasses import replace
 
 import inproc as loopback
 import pytest
@@ -1868,6 +1871,502 @@ def test_an_adopted_shell_keeps_its_owner(served, tmp_path):
         # A handle a window kept from the last service names nobody here.
         assert not handles & {record.handle for record in fresh.sessions.values()}
         assert [fresh._owner_of(handle) for handle in handles] == [None, None]
+    finally:
+        fresh.shutdown()
+        for _master, pid in held.values():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        pump(0.3)
+
+
+# ---- a panel shell in its session's network (client-network-terminals) ----------------
+
+
+@pytest.fixture
+def sleeper():
+    """Makes processes to stand in a holder's place; they end with the test."""
+    children = []
+
+    def start():
+        children.append(subprocess.Popen(["sleep", "60"]))
+        return children[-1]
+
+    yield start
+    for child in children:
+        child.kill()
+        child.wait()
+
+
+def began(pid):
+    return core_mod.proctree.process_start_time(pid)
+
+
+def registered(process):
+    """A forwarder that registered from *process*."""
+    return types.SimpleNamespace(set_routes=lambda routes: None, pid=process.pid)
+
+
+@pytest.fixture
+def lent(able, places, sleeper, monkeypatch):
+    """`able`, with a session on a client's network and lent it. Nothing here
+    has a namespace: the line a joined shell is started with is kept, and a
+    `cat` started in its place."""
+    able.settings.update({"session_env": ["OWN=yes"], "reach_session_env": ["NET=lent"]})
+    able.window = able.client("laptop")
+    able.holder = sleeper()
+    able.session = able.agent(able.window, reach=True)
+    able.core._reach_forwarder(able.session, registered(able.holder))
+    offer(able.window, able.session)
+    assert able.core.reach.snapshot(able.session)["ready"]
+    able.lines, able.forks = [], []
+    spawn = able.core.ptys.spawn
+
+    def spawned(kind, argv, cwd, env, *args, **kwargs):
+        able.forks.append((list(argv), dict(env)))
+        if "--join" in argv:
+            argv = [CAT]
+        return spawn(kind, argv, cwd, env, *args, **kwargs)
+
+    monkeypatch.setattr(able.core.ptys, "spawn", spawned)
+    return able
+
+
+def network_shell(served, client=None, agent=None, **fields):
+    """The reply to a shell asked for in the network of *agent*'s session."""
+    request = {"t": "spawn", "kind": "shell", "cwd": str(served.tmp_path), "cols": 80, "rows": 24}
+    handle = handle_of(served, served.session if agent is None else agent)
+    return (client or served.window).request({**request, "reach": True, "handle": handle, **fields})
+
+
+def refused_shell(served, **fields):
+    with pytest.raises(loopback.RequestRefused) as refused:
+        network_shell(served, **fields)
+    assert refused.value.error == protocol.ERROR_REFUSED
+    return refused.value.msgid, refused.value.details
+
+
+def test_a_shell_is_started_in_its_sessions_network(lent):
+    """The launcher's line on the agent's own config and holder, the session's
+    variables with a client's network's among them, a row that says which
+    launch, and a reply that says what it is."""
+    reply = network_shell(lent)
+    shell = lent.core.ptys.get(reply["pty"])
+    config = session_of(lent, lent.session).options.reach_config
+    pid, start = lent.holder.pid, began(lent.holder.pid)
+    argv, env = lent.forks[-1]
+    assert argv == [sys.executable, reachrun.__file__, "--join", config, str(pid), str(start), "--", CAT]
+    assert (env["OWN"], env["NET"]) == ("yes", "lent")
+    assert reply["reach"] == "joined" and shell.reach_fact == "joined"
+    assert shell.reach == {"pty": lent.session, "pid": pid, "start": start} and shell.owner == lent.session
+    row = lent.core.ptys.rows()[shell.id]
+    assert row["reach"] == shell.reach and row["owner"] == lent.session
+    # And wherever a client reads of it.
+    attached = lent.window.request({"t": "attach", "pty": shell.id, "cols": 80, "rows": 24})
+    assert attached["reach"] == "joined"
+    assert {event["reach"] for event in lent.window.ends.of("pty", shell.id)} == {"joined"}
+    assert lent.window.request({"t": "pty.info", "pty": shell.id})["reach"] == "joined"
+    entries = lent.window.request({"t": "panel.list", "pty": lent.session})["shells"]
+    assert [(entry["pty"], entry["reach"]) for entry in entries] == [(shell.id, "joined")]
+
+
+def test_its_variables_are_a_client_networks_whatever_the_session_stands_at(lent, monkeypatch):
+    """`_env_ready` goes by the moment, and this shell by what it is."""
+    monkeypatch.setattr(lent.core, "_env_ready", lambda _record: False)
+    panel(lent, lent.window, handle_of(lent, lent.session))
+    assert "NET" not in lent.forks[-1][1]
+    network_shell(lent)
+    assert lent.forks[-1][1]["NET"] == "lent"
+
+
+def test_an_ordinary_shell_is_what_it_was(lent):
+    """R-e: its argv and its environment are byte for byte an ordinary spawn's,
+    in a session that has a network, with one joined beside it or none, and
+    whether it leaves the field out or says no."""
+    spawn = lent.core.ptys.spawn
+    handle = handle_of(lent, lent.session)
+    env = lent.core._spawn_env(
+        sandboxed=False, extra=lent.core._session_env(lent.core.sessions[lent.session])
+    )
+    request = {"t": "spawn", "kind": "shell", "cwd": str(lent.tmp_path), "cols": 80, "rows": 24}
+    alone = lent.window.request({**request, "handle": handle})
+    network_shell(lent)
+    beside = lent.window.request({**request, "handle": handle, "reach": False})
+    after = lent.window.request({**request, "handle": handle})
+    assert lent.core.ptys.spawn is spawn
+    plain = [lent.forks[n] for n in (0, 2, 3)]
+    assert plain == [([CAT], env)] * 3
+    nobodys = lent.window.request(request)
+    assert lent.forks[4] == ([CAT], lent.core._spawn_env(sandboxed=False, extra=lent.core._session_env(None)))
+    for reply in (alone, beside, after, nobodys):
+        assert "reach" not in reply
+        shell = lent.core.ptys.get(reply["pty"])
+        assert shell.reach is None and shell.reach_fact is None and "reach" not in shell.row()
+        assert "reach" not in lent.window.request({"t": "attach", "pty": shell.id, "cols": 80, "rows": 24})
+        assert all("reach" not in event for event in lent.window.ends.of("pty", shell.id))
+        assert "reach" not in lent.window.request({"t": "pty.info", "pty": shell.id})
+    entries = lent.window.request({"t": "panel.list", "pty": lent.session})["shells"]
+    assert ["reach" in entry for entry in entries] == [False, True, False, False]
+
+
+NOT_READY = reach.REACH_SHELL_NOT_READY_MSGID
+
+
+def it_has_gone(served):
+    served.holder.kill()
+    served.holder.wait()
+
+
+def it_is_a_zombie(served):
+    """Over, and not reaped: pasta's to do, which may be stopped or hung."""
+    pid = served.holder.pid
+    served.holder.kill()
+    assert pump(5, lambda: began(pid) is None) and os.path.exists(f"/proc/{pid}/stat")
+
+
+def not_to_be_told(served):
+    """The process that registered is not seen in the holder's place, neither
+    then nor when a shell is asked for."""
+    served.core._reach_holder = lambda *_args: False
+    served.core._reach_forwarder(served.session, registered(served.holder))
+    assert served.core._reach_holders == {} and served.core.reach.has_forwarder(served.session)
+
+
+REFUSED = {
+    "in a sandbox": (lambda s: None, {"sandbox": True}, reach.REACH_SHELL_SANDBOX_MSGID, {}),
+    "of a session that is not there": (
+        lambda s: None, {"handle": "nobody"}, reach.REACH_SHELL_SESSION_MSGID, {},
+    ),
+    "with its forwarder gone": (
+        lambda s: s.core._reach_forwarder(s.session, None), {}, NOT_READY, {"reason": "off"},
+    ),
+    # (`ready` still, as the event says: there is no reason to give.)
+    "with its holder gone": (it_has_gone, {}, NOT_READY, {}),
+    "with its holder a zombie": (it_is_a_zombie, {}, NOT_READY, {}),
+    "with its holder not to be told": (not_to_be_told, {}, NOT_READY, {}),
+    "with no config": (
+        lambda s: setattr(
+            session_of(s, s.session), "options", replace(session_of(s, s.session).options, reach_config="")
+        ),
+        {}, NOT_READY, {},
+    ),
+    "with nobody lending it one": (
+        lambda s: offer(s.window, s.session, []), {}, reach.REACH_SHELL_NOT_LENT_MSGID, {},
+    ),
+    "lent by a client that can't serve": (
+        lambda s: s.window.close_reach(), {}, reach.REACH_SHELL_NOT_LENT_MSGID, {},
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("why", REFUSED)
+def test_a_shell_that_cannot_be_in_the_network_is_refused(lent, why):
+    """R-a, before anything of it is made: no process, no row, no number of a
+    pty and no history file's number taken."""
+    happens, fields, msgid, args = REFUSED[why]
+    happens(lent)
+    rows, following = lent.core.ptys.rows(), lent.core.ptys._next_id
+    assert refused_shell(lent, **fields) == (msgid, args)
+    assert lent.forks == []
+    assert (lent.core.ptys.rows(), lent.core.ptys._next_id) == (rows, following)
+    assert lent.core._reach_shells_poll == 0
+
+
+@pytest.mark.parametrize("why", ["not in its place", "not read", "its number another's"])
+def test_a_holder_that_could_not_be_told_is_asked_for_again(lent, monkeypatch, why):
+    """The forwarder is there and registers no second time, so the next shell
+    asks who it is: once the look works, the shell joins and it is known."""
+    core, session, holder = lent.core, lent.session, lent.holder
+    held = (holder.pid, began(holder.pid))
+    if why == "its number another's":
+        core._reach_holders[session] = (holder.pid, held[1] - 1)
+    else:
+        with monkeypatch.context() as patched:
+            if why == "not read":
+                patched.setattr(core_mod.proctree, "process_start_time", lambda _pid: None)
+            else:
+                patched.setattr(core, "_reach_holder", lambda *_args: False)
+            core._reach_forwarder(session, registered(holder))
+            assert core._reach_holders == {} and core.reach.snapshot(session)["ready"]
+            assert refused_shell(lent) == (NOT_READY, {}) and lent.forks == []
+            assert core._reach_holders == {}
+    reply = network_shell(lent)
+    assert reply["reach"] == "joined" and core._reach_holders == {session: held}
+    assert core.ptys.get(reply["pty"]).reach == {"pty": session, "pid": held[0], "start": held[1]}
+
+
+def test_asking_again_goes_by_the_forwarder_that_is_there(lent, sleeper):
+    """The one before it is not found again, nor is the debug API's stand-in,
+    which is no process, asked: a holder named beside it stays."""
+    core, session, late = lent.core, lent.session, sleeper()
+    core._reach_forwarder(session, registered(late))
+    core._reach_holders[session] = (lent.holder.pid, began(lent.holder.pid) - 1)
+    network_shell(lent)
+    assert core._reach_holders == {session: (late.pid, began(late.pid))}
+    core.debug_reach_forwarder(session)
+    core.debug_reach_holder(session, lent.holder.pid)
+    network_shell(lent)
+    assert core._reach_holders == {session: (lent.holder.pid, began(lent.holder.pid))}
+    kept = dict(core._reach_holders)
+    it_has_gone(lent)
+    assert refused_shell(lent) == (NOT_READY, {}) and core._reach_holders == kept
+
+
+def test_a_shell_asked_for_with_no_handle_at_all_is_refused(lent):
+    request = {"t": "spawn", "kind": "shell", "cwd": str(lent.tmp_path), "reach": True}
+    with pytest.raises(loopback.RequestRefused) as refused:
+        lent.window.request(request)
+    assert refused.value.msgid == reach.REACH_SHELL_SESSION_MSGID and lent.forks == []
+
+
+def test_a_session_on_its_way_says_so_in_the_refusal(able, places, sleeper):
+    window = able.client("laptop")
+    able.session = able.agent(window, reach=True)
+    able.window = window
+    offer(window, able.session)
+    assert refused_shell(able) == (NOT_READY, {"reason": "starting"})
+    running(able, able.session)
+    able.core._reach_forwarder(able.session, registered(sleeper()))
+    able.core._reach_forwarder(able.session, None)  # as its *Restart* begins
+    assert refused_shell(able) == (NOT_READY, {"reason": "starting"})
+    plain = able.agent(window)
+    offer(window, plain)
+    assert refused_shell(able, agent=plain) == (NOT_READY, {"reason": "off"})
+
+
+def test_what_fails_between_the_ask_and_the_fork_starts_nothing(lent, monkeypatch):
+    """The holder forgotten, the line not made: an error, never a shell."""
+    monkeypatch.setattr(lent.core, "_reach_shell_refused", lambda _message, _owner: None)
+    lent.core._reach_holders.clear()
+    with pytest.raises(Exception):  # noqa: B017 - whatever it is
+        network_shell(lent)
+    assert lent.forks == []
+
+
+def test_the_holder_is_the_forwarder_found_in_its_place_after_its_start_was_read(
+    able, places, sleeper, monkeypatch
+):
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    order, read = [], core_mod.proctree.process_start_time
+
+    def process_start_time(pid):
+        order.append("start")
+        return read(pid)
+
+    held = able.core._reach_holder
+    monkeypatch.setattr(core_mod.proctree, "process_start_time", process_start_time)
+    monkeypatch.setattr(able.core, "_reach_holder", lambda *args: order.append("place") or held(*args))
+    first, second = sleeper(), sleeper()
+    able.core._reach_forwarder(pty, registered(first))
+    assert order == ["start", "place"]
+    assert able.core._reach_holders == {pty: (first.pid, read(first.pid))}
+    assert able.core._reach_holder_alive(pty) == (first.pid, read(first.pid))
+    # Its connection gone, the process is still what it was: a service that
+    # restarts, or a control connection that dropped, ends no namespace.
+    able.core._reach_forwarder(pty, None)
+    assert able.core._reach_holder_alive(pty) == (first.pid, read(first.pid))
+    # The next launch's.
+    able.core._reach_forwarder(pty, registered(second))
+    assert able.core._reach_holder_alive(pty) == (second.pid, read(second.pid))
+    second.kill()
+    second.wait()
+    assert able.core._reach_holder_alive(pty) is None
+    able.core.force_close(pty)
+    assert pump(10, lambda: pty not in able.core.ptys.ptys) and able.core._reach_holders == {}
+
+
+@pytest.mark.parametrize("why", ["it is not in the place", "it has gone"])
+def test_a_forwarder_that_is_not_the_holder_is_not_joined_nor_the_one_before(
+    able, places, sleeper, monkeypatch, why
+):
+    client = able.client("laptop")
+    pty = able.agent(client, reach=True)
+    able.core._reach_forwarder(pty, registered(sleeper()))
+    assert able.core._reach_holder_alive(pty)
+    late = sleeper()
+    if why == "it has gone":
+        late.kill()
+        late.wait()
+    else:
+        monkeypatch.setattr(core_mod.proctree, "is_reach_holder", lambda *_args: False)
+    able.core._reach_forwarder(pty, registered(late))
+    assert able.core._reach_holders == {} and able.core._reach_holder_alive(pty) is None
+
+
+def ended(client, pty):
+    """The `reach` of each `pty` event *client* had of *pty*, as it moved."""
+    said = []
+    for event in client.ends.of("pty", pty):
+        if event.get("reach") != (said[-1] if said else None):
+            said.append(event.get("reach"))
+    return said
+
+
+@pytest.mark.parametrize("told_by", ["forwarder", "look again", "poll", "exit"])
+def test_a_shells_network_is_over_when_its_holder_is_gone(lent, sleeper, monkeypatch, told_by):
+    """Told at once when the forwarder's connection goes or the agent's pty
+    does, and otherwise by the poll: once, to who shows it, in its row and for
+    good."""
+    monkeypatch.setattr(core_mod, "PROCESS_POLL_MS", 60 if told_by == "poll" else 60_000)
+    monkeypatch.setattr(core_mod, "REACH_SHELLS_AGAIN_MS", 60 if told_by == "look again" else 60_000)
+    shell, untold = network_shell(lent)["pty"], network_shell(lent)["pty"]
+    start = began(lent.holder.pid)
+    plain = panel(lent, lent.window, handle_of(lent, lent.session))
+    for pty in (shell, plain):
+        lent.window.request({"t": "attach", "pty": pty, "cols": 80, "rows": 24})
+    core, written = lent.core, []
+    monkeypatch.setattr(core.ptys, "_record", lambda pty, row: written.append((pty, row.get("reach"))))
+    if told_by == "forwarder":
+        core._reach_forwarder(lent.session, None)  # the connection alone ends nothing
+        assert core.ptys.get(shell).reach_fact == "joined"
+        core._reach_forwarder(lent.session, registered(lent.holder))
+    if told_by == "look again":
+        core._reach_forwarder(lent.session, None)  # before its process has gone
+    it_has_gone(lent)
+    assert core.ptys.get(shell).reach_fact == "joined"
+    if told_by == "forwarder":
+        core._reach_forwarder(lent.session, None)
+    elif told_by == "exit":
+        core.force_close(lent.session)
+    assert pump(5, lambda: core.ptys.get(shell).reach_fact == "ended")
+    assert ended(lent.window, shell) == ["joined", "ended"]
+    launch = {"pty": lent.session, "pid": lent.holder.pid, "start": start}
+    assert core.ptys.get(shell).reach == core.ptys.get(untold).reach == launch
+    assert {(pty, row["ended"]) for pty, row in written if row} == {(shell, True), (untold, True)}
+    assert all(row == {**launch, "ended": True} for pty, row in written if row)
+    assert ended(lent.window, plain) == []
+    # The shells go on; and what comes next moves nothing about them.
+    for pty in (shell, untold, plain):
+        assert core.ptys.get(pty).child_pid() and not core.ptys.get(pty)._finished
+    told = len(lent.window.ends.of("pty", shell))
+    if told_by != "exit":
+        core._reach_forwarder(lent.session, registered(sleeper()))  # the next launch's
+        core._reach_shells_look()
+    core.ptys.set_reach_ended(core.ptys.get(shell))
+    assert core.ptys.get(shell).reach_fact == "ended"
+    assert len(lent.window.ends.of("pty", shell)) == told
+    assert lent.window.request({"t": "attach", "pty": untold, "cols": 80, "rows": 24})["reach"] == "ended"
+    if told_by == "poll":
+        assert pump(5, lambda: core._reach_shells_poll == 0)  # with none left to look at
+
+
+@pytest.mark.parametrize("failure", [OSError(errno.EMFILE, "no descriptor left"), None])
+def test_a_look_that_cannot_read_the_holder_ends_nothing(lent, monkeypatch, failure):
+    """`ended` is never taken back, so it takes a holder seen to be gone: a
+    shell whose holder could not be read is `joined` still, and looked at
+    again."""
+    monkeypatch.setattr(core_mod, "PROCESS_POLL_MS", 60)
+    core, stat = lent.core, f"/proc/{lent.holder.pid}/stat"
+    shell = core.ptys.get(network_shell(lent)["pty"])
+    lent.window.request({"t": "attach", "pty": shell.id, "cols": 80, "rows": 24})
+    row, looked = dict(core.ptys.rows()[shell.id]), []
+
+    def opened(path, *args, _open=open, **kwargs):
+        if path != stat:
+            return _open(path, *args, **kwargs)
+        looked.append(path)
+        if failure is not None:
+            raise failure
+        return io.BytesIO(b"what no kernel writes")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("builtins.open", opened)
+        core._reach_shells_soon()
+        assert pump(5, lambda: len(looked) > 3)  # now, and by the timer
+        assert core._reach_holder_alive(lent.session) is None  # in doubt, none is started
+    assert shell.reach_fact == "joined" and core._reach_shells_poll
+    assert core.ptys.rows()[shell.id] == row and ended(lent.window, shell.id) == ["joined"]
+    it_has_gone(lent)
+    assert pump(5, lambda: shell.reach_fact == "ended")
+    assert ended(lent.window, shell.id) == ["joined", "ended"]
+
+
+def test_a_holder_that_only_waits_to_be_reaped_ends_the_shells(lent):
+    shell = lent.core.ptys.get(network_shell(lent)["pty"])
+    lent.core._reach_shells_look()
+    assert shell.reach_fact == "joined"
+    it_is_a_zombie(lent)
+    lent.core._reach_shells_look()
+    assert shell.reach_fact == "ended" and os.path.exists(f"/proc/{lent.holder.pid}/stat")
+
+
+def test_nothing_is_looked_at_with_no_shell_in_a_network(lent):
+    panel(lent, lent.window, handle_of(lent, lent.session))
+    lent.core._reach_forwarder(lent.session, None)
+    assert (lent.core._reach_shells_poll, lent.core._reach_shells_again) == (0, 0)
+    lent.core._reach_forwarder(lent.session, registered(lent.holder))
+    network_shell(lent)
+    lent.core._reach_forwarder(lent.session, None)
+    assert lent.core._reach_shells_poll and lent.core._reach_shells_again
+    lent.core._stop_services()
+    assert (lent.core._reach_shells_poll, lent.core._reach_shells_again) == (0, 0)
+
+
+def test_the_debug_api_names_a_holder(lent, sleeper):
+    other = sleeper()
+    lent.core.debug_reach_holder(lent.session, other.pid)
+    assert lent.core._reach_holder_alive(lent.session) == (other.pid, began(other.pid))
+    lent.core.debug_reach_forwarder(lent.session)  # no process: the holder stays
+    assert lent.core._reach_holder_alive(lent.session) == (other.pid, began(other.pid))
+    other.kill()
+    other.wait()
+    for pty, pid in ((lent.session, other.pid), (4242, lent.holder.pid)):
+        with pytest.raises(KeyError):
+            lent.core.debug_reach_holder(pty, pid)
+
+
+def test_an_adopted_shell_is_in_the_network_it_was_in(lent, sleeper, tmp_path):
+    """The next service, by the row: joined while its holder lives, ended when
+    that went while no service ran, and ended where the row can't say."""
+    old, client = lent.core, lent.window
+    other = sleeper()
+    dead = {"pid": other.pid, "start": began(other.pid)}
+    other.kill()
+    other.wait()
+    named = {"pty": lent.session, "pid": lent.holder.pid, "start": began(lent.holder.pid)}
+    values = {
+        "good": named,
+        "over": {**named, "ended": True},
+        "dead": {**named, **dead},
+        "recycled": {**named, "start": named["start"] + 1},
+        "none": None, "no dict": "joined", "short": {"pty": 1, "pid": 2},
+        "zero": {**named, "pid": 0}, "true": {**named, "start": True},
+        "text": {**named, "pid": str(named["pid"])},
+        "ended how": {**named, "ended": "yes"}, "not ended": {**named, "ended": False},
+    }  # fmt: skip
+    shells = {name: network_shell(lent)["pty"] for name in values}
+    plain = panel(lent, client, handle_of(lent, lent.session))
+    rows = json.loads(json.dumps(old.ptys.rows()))
+    for name, value in values.items():
+        rows[str(shells[name])]["reach"] = value
+    held = {pty: (os.dup(old.ptys.get(pty).master), old.ptys.get(pty).pid) for pty in old.ptys.ptys}
+    old.ptys.suspend()
+    fresh = ServiceCore(state=old.state, state_dir=tmp_path / "pty-2", app_id=APP)
+    try:
+        for pty, (master, pid) in held.items():
+            adopted = fresh.ptys.adopt(pty, master, pid, rows[str(pty)])
+            if adopted.kind == "agent":
+                fresh.adopt_session(adopted)
+        fresh._reach_shells_watch()  # as `adopt_ptys` ends
+        facts = {name: fresh.ptys.get(pty).reach_fact for name, pty in shells.items()}
+        assert facts == {name: "joined" if name == "good" else "ended" for name in values}
+        for name in ("good", "over", "dead", "recycled"):
+            kept = {key: value for key, value in values[name].items() if key != "ended"}
+            assert fresh.ptys.get(shells[name]).reach == kept
+        assert fresh.ptys.get(shells["none"]).reach == {}
+        assert fresh.ptys.get(plain).reach is None and fresh.ptys.get(plain).reach_fact is None
+        # A row that can't say comes back as one that can't, in the next service too.
+        for name, pty in shells.items():
+            row = json.loads(json.dumps(fresh.ptys.get(pty).row()))["reach"]
+            assert core_mod.ptyserver._reach_of_row(row)[1] is (name != "good")
+        # The one that is in it is looked at from here on, its holder being
+        # known by the row: the service has not heard from a forwarder yet.
+        assert fresh._reach_shells_poll and fresh._reach_holders == {}
+        it_has_gone(lent)
+        fresh._reach_shells_soon()
+        assert fresh.ptys.get(shells["good"]).reach_fact == "ended"
     finally:
         fresh.shutdown()
         for _master, pid in held.values():
