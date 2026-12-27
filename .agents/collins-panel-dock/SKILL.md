@@ -518,7 +518,10 @@ A closed page is freed in the close itself, with its strip when it was the last
 (`check_widget_leak_panels.py`). The dock holds its strips and pages; a strip has
 the dock (`page_mover`), a menu's targets and the tab a menu is on as
 `weakly.ref`s, and every handler and callback here goes through `weakly`. So a
-page kind that forgets that leaks its strip too.
+page kind that forgets that leaks its strip too. A drag carries the strip and the
+page (`PageDrag`), which GTK keeps until the next drag, so its end empties it. The
+pointer's half of that no check holds: `realdrag.py` in the spec's assets drags a
+tab with XTEST, under Xvfb.
 
 **A terminal's process must not hang on it.** What becomes of it, by the way its
 page goes (held by `shell_move`, `local_close` and `check_panel_survives.py`):

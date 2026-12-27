@@ -218,10 +218,15 @@ def _page_drag_source(strip, page=None) -> Gtk.DragSource:
     rather than outrun. Inert while the strip has no page mover.
 
     The source sits on a tab of the strip's and holds neither the strip nor
-    the page. What travels does (`PageDrag`), for as long as GTK has it."""
+    the page. What travels does (`PageDrag`), until the drag is over: the strip
+    whose last page was dropped elsewhere is there for `on_end`, and goes then."""
     source = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
     page_ref = weakly.ref(page) if page is not None else None
-    pending: dict = {}  # the payload between prepare and drag-begin
+    under_way: dict = {}  # the payload, from prepare to drag-end
+
+    def _payload():
+        ref = under_way.get("payload")
+        return ref() if ref is not None else None
 
     def on_prepare(strip, _source, _x, _y):
         if page_ref is None:
@@ -233,13 +238,12 @@ def _page_drag_source(strip, page=None) -> Gtk.DragSource:
         if strip.page_mover is None or widget is None:
             return None
         payload = PageDrag(strip, widget)
-        pending["payload"] = weakly.ref(payload)
+        under_way["payload"] = weakly.ref(payload)
         value = GObject.Value(PageDrag, payload)
         return Gdk.ContentProvider.new_for_value(value)
 
     def on_begin(strip, _source, drag):
-        payload_ref = pending.pop("payload", None)
-        payload = payload_ref() if payload_ref is not None else None
+        payload = _payload()
         if payload is None:
             return
         # A small title chip travels with the pointer; dragging the whole
@@ -254,6 +258,10 @@ def _page_drag_source(strip, page=None) -> Gtk.DragSource:
         strip.page_mover.begin_page_drag(strip, payload.widget)
 
     def on_end(strip, _source, _drag, _delete):
+        if (payload := _payload()) is not None:
+            # The drop has been taken by now, and GTK keeps the payload until
+            # the next drag.
+            payload.strip = payload.widget = None
         if strip.page_mover is not None:
             strip.page_mover.end_page_drag()
 

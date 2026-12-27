@@ -127,11 +127,18 @@ def shell_move(win, tracked, n):
     yield from until(lambda: runs_in_shell(pty))
     tracked.track_tree(shell)
     home = tab._dock._strip_of(shell)
+    left = []
     for edge in ("left", "right"):
+        # As a press on it does, before the drag.
+        paneldnd._find_tab(tab._dock._strip_of(shell).tab_bar, shell).grab_focus()
+        left.append(tab._dock._strip_of(shell).weak_ref())
         move(tab, shell, edge)
         yield 400
     collect()
     works("it is in another", tab._dock._strip_of(shell) not in (None, home))
+    home = None
+    works("the strips it left are freed, the keyboard having been on its tab",
+          [ref() for ref in left] == [None, None])
     works("nothing of it was freed", not tracked.gone(), tracked.gone())
     works("what runs in it runs on, in the same shell",
           runs_in_shell(pty) and (shell.pty_id, shell._child_pid) == (pty, pid))
@@ -140,7 +147,6 @@ def shell_move(win, tracked, n):
     shell.terminal.emit("commit", "sleep 86475\r", 12)
     yield from until(lambda: runs_in_shell(pty))
     works("what is typed reaches it", runs_in_shell(pty))
-    home = None
     tracked.track_tree(tab._dock._strip_of(shell))
     gc.disable()
     tab._dock.close_page(shell)

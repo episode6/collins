@@ -354,7 +354,12 @@ Feature-specific traps live in the feature skills; these are the general ones.
   the keyboard in it), it says "Error finding last focus widget of GtkPaned" and
   returns before it lets go of its focus child. That is one reference to the child
   for good, with no Python in it. So put the focus somewhere real, or on None,
-  before the child is unset (`PanelDock._collapse_strip`).
+  before the child is unset (`PanelDock._collapse_strip`). The same holds for a
+  child that goes **with** the focus in it, on an `AdwTab` that was just closed or
+  dragged off: one reference to the child stayed behind every time (counted in
+  `g_object_ref`: taken inside `gtk_widget_unparent`, where the window notes what
+  the focus went with, and in the moves that were freed given back by the next
+  `set_focus`).
 - **A raised exception that a frame of its own traceback still names is a
   cycle**: `raise value` where `value` is a local. Every widget whose method is on
   that stack, or holds one that is, waits for the collector. Drop the local in a

@@ -1855,10 +1855,13 @@ class PanelDock(Adw.Bin):
         if strip is self._home_strip:
             self._stash_home_size()
             self._home_strip = None
-        if lost:
-            # First, or the paned the strip leaves keeps it for good: a
-            # `Gtk.Paned` that looks for the focus widget under itself and does
-            # not find it stops short of letting go of its focus child.
+        if refocus and focus is not None:
+            # First, or something of GTK's keeps the strip for good. With the
+            # focus *lost*, the paned: one that looks for the focus widget under
+            # itself and does not find it stops short of letting go of its focus
+            # child. With it in the strip, on the tab that was dragged off, the
+            # window: it takes a reference on what goes with the focus in it,
+            # and not always gives it back.
             Gtk.Root.set_focus(root, None)
         with self.focus_held(not refocus):  # the terminal can be what is promoted
             self._remove_leaf(strip)
