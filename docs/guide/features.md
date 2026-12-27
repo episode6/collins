@@ -660,19 +660,20 @@ auto-launched — below or beside the agent terminal, with **tabs of its own**:
   owns the keyboard, so nothing you type lands in the agent's terminal by
   mistake.
 - **A shell belongs to its session, not to the tab.** Switch to another
-  session, detach, quit Collins or lose its window, and the panel's shells
-  keep running in the service; the session's next tab shows them where they
-  were, mid-command if they were. A shell another window opened for the
-  session, or the agent's terminal tool did, is a tab there too. The one the
-  agent last ran something in while no window showed the session is in front
-  when you open it, in a panel you had hidden too, whether or not the command
-  is over; your keyboard stays with the agent, and it happens once. Shells end
-  when you close them, when you stop the session (*Exit Session*, the row's
-  stop button, *Stop Sessions and Quit*) and when you archive, trash or
-  delete it. If the agent exits by itself with its tab open, they end with
-  the tab; with no tab, they run on, and are there when you resume the
-  session. Closing a session's tab for good asks first when a command is
-  running in its panel; stopping it from a row that has no tab does not.
+  session, detach, quit Collins or lose its window, and the panel's shells keep
+  running in the service; the session's next tab shows them where they were,
+  mid-command if they were. A shell another window opened for the session, or
+  the agent's terminal tool did, is a tab there too. The one the agent last ran
+  something in while no window showed the session is in front when you open it,
+  or when the window's lost connection to the service is back, in a panel you
+  had hidden too, whether or not the command is over; your keyboard stays with
+  the agent, and it happens once. Shells end when you close them, when you stop
+  the session (*Exit Session*, the row's stop button, *Stop Sessions and Quit*)
+  and when you archive, trash or delete it. If the agent exits by itself with
+  its tab open, they end with the tab; with no tab, they run on, and are there
+  when you resume the session. Closing a session's tab for good asks first when
+  a command is running in its panel; stopping it from a row that has no tab
+  does not.
 - **A small terminal on a session's row** says that a command is running in the
   session's panel while no window, on any of your devices, shows the session: a
   server or a build that went on when you switched away, or that the agent

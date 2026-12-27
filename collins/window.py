@@ -1392,6 +1392,14 @@ class MainWindow(Adw.ApplicationWindow):
                 tab.reattach()
             except Exception:
                 log.exception("a tab failed to reattach")
+            # With the link down no client showed the session: its agent, or
+            # another device, may have opened terminals or used one. Asked
+            # before the shells attach, which spends the mark on the latter.
+            try:
+                if tab.keeps_shells():
+                    tab.find_live_shells()
+            except Exception:
+                log.exception("a tab failed to find its shells again")
             for shell in tab.panel_shells():
                 try:
                     shell.reattach()

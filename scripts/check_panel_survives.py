@@ -13,7 +13,8 @@ and real shells in their terminal panels:
   skipped where none can);
 - a shell another client opened for the session appears as a page, behind what
   is in front, and takes no keyboard (`check_tabless_tools.py` has the one
-  `run_in_terminal` opened with no tab here, which comes to the front);
+  `run_in_terminal` opened with no tab here, which comes to the front); one
+  opened under an open tab has its page once the link has come back;
 - a page takes the history ordinal the service filed its shell under, on a
   new page and on a restored one, and the history file and the layout saved
   later name that one;
@@ -167,6 +168,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import e2e_service  # noqa: E402
+from e2e_focus import broken_links  # noqa: E402
 
 PASSED = 0
 FAILED = 0
@@ -427,6 +429,48 @@ def steps():
         tab._dock.close_page(shell)
     yield from until(lambda: listed(A) == [(ptys[0], 0)])
     check("closing a page ends its shell, and no other", listed(A) == [(ptys[0], 0)] and runs(ptys[0]), listed(A))
+
+    # -- the link comes back to an open tab --
+    def pages():
+        return [s.pty_id for s in tab.panel_shells()]
+
+    tab.grab_terminal_focus()
+    late = theirs.request({"t": "spawn", "kind": "shell", "cwd": REPO, "history": A, **size})["pty"]
+    yield 600
+    check("a shell opened elsewhere under an open tab has no page yet", pages() == [ptys[0]], pages())
+    win.reattach_tabs()  # what the app does as the link is back
+    yield from until(lambda: len(pages()) > 1, 3)
+    shells = tab.panel_shells()
+    check("...and has one once the link has come back", pages() == [ptys[0], late], pages())
+    check("...behind what was in front", place(tab, shells[0]) == (0, 0, True) and place(tab, shells[-1])[0] == 0,
+          [place(tab, s) for s in shells])
+    check("...the keyboard where it was", win.get_focus() is tab.terminal and broken_links(win.get_focus()) == [],
+          win.get_focus())
+    # Twice at once, the second list refused: the wait of the first goes on.
+    last = theirs.request({"t": "spawn", "kind": "shell", "cwd": REPO, "history": A, **size})["pty"]
+    win.reattach_tabs()
+    client = type(tab._client)
+    ask = client.request
+
+    def refused(self, message, *args, **kwargs):
+        if message["t"] == "panel.list":
+            raise apilink.RequestRefused("internal", "no list today")
+        return ask(self, message, *args, **kwargs)
+
+    client.request = refused
+    win.reattach_tabs()
+    client.request = ask
+    yield from until(lambda: len(pages()) > 2, 3)
+    check("a list that could not be read loses no page on its way", pages() == [ptys[0], late, last], pages())
+    win.reattach_tabs()
+    win.reattach_tabs()
+    yield 800
+    check("one more look opens no page twice and drops none",
+          pages() == [ptys[0], late, last] and [place(tab, s)[2] for s in tab.panel_shells()] == [True, False, False],
+          [(s.pty_id, place(tab, s)) for s in tab.panel_shells()])
+    for shell in tab.panel_shells()[1:]:
+        tab._dock.close_page(shell)
+    yield from until(lambda: listed(A) == [(ptys[0], 0)])
 
     # A window that found no shells (its ask failed) restores a page whose
     # ordinal a running shell has: the two must never share a history file.

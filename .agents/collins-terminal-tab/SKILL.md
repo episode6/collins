@@ -748,7 +748,8 @@ reattach fails; that must not shrink the record) and after the last
 window's quit. `MainWindow.reopen_tabs()` (the launch, from
 `do_activate`) and `App._on_connected` after a reconnect (after
 `reattach_tabs`: every tab re-`attach`es its pty for a redraw, one whose
-pty is gone is marked ended and offers resume, and then
+pty is gone is marked ended and offers resume, its session's shells are asked
+for again (`find_live_shells`) before its panel shells re-attach the same, and then
 `_resync_statuses` says again which rows the window's tabs show — a row's
 `status` is the client's word kept on the service's items in memory, D29,
 so a service that restarted under the tabs starts every row blank and

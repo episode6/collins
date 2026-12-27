@@ -293,7 +293,8 @@ downloads of each version, see the
   the terminal its agent last ran something in is in front, in a hidden panel
   too, the command over or not; your keyboard stays with the agent. Until then the
   session's sidebar row shows a small terminal while a command runs in its
-  panel, whoever started it.
+  panel, whoever started it. A window that lost its connection to the service
+  does the same once it is back, and shows the terminals opened meanwhile.
 - **Two commands sent together get a terminal each.** `run_in_terminal` used to
   type the second into the first's terminal, behind it.
 - **A detached session reaches you.** With a window open on something

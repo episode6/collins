@@ -6738,15 +6738,16 @@ class TerminalTab(Gtk.Box):
                 detach()
 
     def find_live_shells(self) -> None:
-        """This tab opened a session, running or resumed: ask the service
-        which panel shells it has already. Those a page of the saved layout
+        """This tab opened a session, running or resumed, or its link came
+        back: ask the service which panel shells the session has. One a page
+        shows already keeps it. Those a page of the saved layout
         names are attached as `restore_panel_layout` rebuilds it; the rest
         (another device opened them, `run_in_terminal` did with no tab here, a
         window died before it saved) get a page each a beat later. The one the
         agent last typed into while no client showed the session (`front`) is
-        brought forward then, whichever way it got its page. A fork and a new
-        chat have none to find."""
-        self._take_found_shells()
+        brought forward then, whichever way it got its page. A list that could
+        not be read changes nothing. A fork and a new chat have none to find."""
+        waiting = self._take_found_shells()
         self._shells_listed = False
         if self.fork or self.is_new_chat or not apilink.has(protocol.CAP_SHELLS_KEPT):
             return
@@ -6763,6 +6764,7 @@ class TerminalTab(Gtk.Box):
             entries = self._client.request(ask).get("shells") or []
         except (RequestRefused, ValueError) as exc:
             _log.info("the panel shells of %s could not be listed: %s", self.session_id, exc)
+            self._await_found_shells(waiting)  # what an earlier list named still gets its pages
             return
         self._shells_listed = True
         front = next((entry["pty"] for entry in entries if entry.get("front") is True), None)
@@ -6771,14 +6773,20 @@ class TerminalTab(Gtk.Box):
             if not self._front_source:
                 self._front_source = GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._front_found_shell)
         shown = {shell.pty_id: shell for shell in self._dock.shell_pages()}
+        found = []
         for entry in entries:
             page = shown.get(entry["pty"])
             if page is not None:
                 page._file_under(entry["ordinal"])  # filed under another key since
                 continue
-            self._live_shells.append(entry)
+            found.append(entry)
             self._dock.note_ordinal(entry["ordinal"])
-        if self._live_shells:
+        self._await_found_shells(found)
+
+    def _await_found_shells(self, entries: list[dict]) -> None:
+        """Have *entries* wait for their pages until the beat is over."""
+        self._live_shells = entries
+        if entries:
             self._found_source = GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._found_shells_settled)
 
     def _take_found_shells(self) -> list[dict]:

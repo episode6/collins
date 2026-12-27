@@ -532,6 +532,34 @@ def terminals(win, sid: str, tab):
     yield 1200
     check("…brought forward once", in_front(tab, first) and REVEALED == [first], REVEALED)
 
+    # -- the link dropped under the open tab, and back --
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    REVEALED.clear()
+    for pty in (tab.pty_id, first, second):
+        apilink.current().call({"t": "detach", "pty": pty})  # nobody on the session, as after a drop
+    got = yield from call("run_in_terminal", {"command": "true", "terminal": 1})
+    fronts = [entry["pty"] for entry in listed(sid) if entry.get("front")]
+    check("(with the link down the agent runs a command unseen, in a terminal behind)",
+          got == (True, "Running in Terminal 1." + mcptools.RAN_UNSEEN) and fronts == [first] and in_front(tab, second),
+          (got, fronts))
+    win.reattach_tabs()  # what the app does as the link is back
+    yield 1200
+    check("the link back, that terminal comes to the front", in_front(tab, first) and REVEALED == [first], REVEALED)
+    check("…with no page added, and its mark spent",
+          [s.pty_id for s in tab.panel_shells()] == [first, second]
+          and not any("front" in entry for entry in listed(sid)), listed(sid))
+    keyboard_with_agent(tab, "as it does")
+    REVEALED.clear()
+    shell = shell_of(tab, second)
+    tab._dock._strip_of(shell).select_widget(shell, focus=False)
+    tab.grab_terminal_focus()
+    win.reattach_tabs()
+    yield 1200
+    check("…and with nothing run meanwhile the panel stays as it is", in_front(tab, second) and REVEALED == [],
+          REVEALED)
+
     # -- into a panel that was hidden --
     kept = tab._dock.panel_terminal.pty_id  # what Ctrl+J hides, whichever it is bound to here
     tab._dock.close_page(next(s for s in tab.panel_shells() if s.pty_id != kept))
