@@ -160,6 +160,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pang
 from . import (  # noqa: E402
     avatars,
     bodyimages,
+    contextmenu,
     dialogs,
     diffview,
     gitloads,
@@ -177,6 +178,7 @@ from . import (  # noqa: E402
     prstackrail,
     quitrules,
     remoteprs,
+    weakly,
 )
 from .copylabel import (  # noqa: E402
     copy_hint,
@@ -327,7 +329,7 @@ class PrViewPage(Adw.Bin):
         # instead of waiting for the next map or the refresh button.
         self._pr_store = pr_store
         self._hub_status_id = (
-            pr_store.connect("status-changed", self._on_hub_status_changed)
+            weakly.connect(pr_store, "status-changed", self._on_hub_status_changed)
             if pr_store is not None
             else None
         )
@@ -389,7 +391,7 @@ class PrViewPage(Adw.Bin):
         self._refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic")
         self._refresh_btn.add_css_class("flat")
         self._refresh_btn.set_tooltip_text(_("Reload this pull request"))
-        self._refresh_btn.connect("clicked", lambda *_a: self.refresh())
+        weakly.connect(self._refresh_btn, "clicked", self.refresh, drop=True)
         self._spinner = Gtk.Spinner()
         self._spinner.set_halign(Gtk.Align.CENTER)
         self._spinner.set_valign(Gtk.Align.CENTER)
@@ -402,10 +404,10 @@ class PrViewPage(Adw.Bin):
         github_btn.add_css_class("flat")
         github_btn.set_valign(Gtk.Align.START)
         github_btn.set_tooltip_text(open_tooltip(pr.url) + "\n" + copy_hint())
-        github_btn.connect("clicked", lambda b: open_uri(b, self.pr_url))
+        weakly.connect_fn(github_btn, "clicked", self, lambda page, button: open_uri(button, page.pr_url))
         # And the link itself on a right-click, confirmed on the button's own
         # face — the page has the URL and nowhere else offers it.
-        enable_copy_on_secondary_click(github_btn, lambda: self.pr_url)
+        enable_copy_on_secondary_click(github_btn, weakly.fn(self, lambda page: page.pr_url, dead=""))
         top.append(github_btn)
         header.append(top)
 
@@ -471,7 +473,7 @@ class PrViewPage(Adw.Bin):
         self._checks = _ChecksSection()
         # The write half, built once and kept across fetches: a landed
         # background refresh must not eat a half-typed comment (see _Composer).
-        self._composer = _Composer(host_factory, self._acted)
+        self._composer = _Composer(host_factory, weakly.callback(self._acted))
 
         # -- files ------------------------------------------------------------
         # The diff buffers follow the editor's style-scheme setting (or the
@@ -480,15 +482,16 @@ class PrViewPage(Adw.Bin):
         self._scheme_setting = ""
         style_manager = Adw.StyleManager.get_default()
         self._dark = style_manager.get_dark()
-        self._dark_id = style_manager.connect("notify::dark", self._on_dark_changed)
-        self.connect("destroy", self._on_destroy)
+        self._dark_id = weakly.connect(style_manager, "notify::dark", self._on_dark_changed)
         # The tab's mark is a texture baked at the page's scale factor (see
         # page_icon), so a move to a differently-scaled monitor re-bakes it.
-        self.connect("notify::scale-factor", lambda *_: self.emit("title-changed"))
+        weakly.connect_fn(
+            self, "notify::scale-factor", self, lambda page, *_a: page.emit("title-changed")
+        )
 
         self._file_list = Gtk.ListBox()
         self._file_list.add_css_class("navigation-sidebar")
-        self._file_list.connect("row-activated", self._on_file_row)
+        weakly.connect(self._file_list, "row-activated", self._on_file_row)
         self._list_slots = _ListSlots(self._file_list)
         self._list_paths: list[str] = []
         list_scroller = Gtk.ScrolledWindow(child=self._file_list, vexpand=True)
@@ -499,7 +502,7 @@ class PrViewPage(Adw.Bin):
         # review threads hang in the box the view keeps under its diff
         # (`file_footer`), patched by thread id per file (`_footer_slots`).
         self._diffview = diffview.DiffView(review=True)
-        self._diffview.connect("editing-changed", self._on_note_editing_changed)
+        weakly.connect(self._diffview, "editing-changed", self._on_note_editing_changed)
         self._diffview.apply_keybindings(keybindings.current())
         self._footer_slots: dict[str, tuple[Gtk.Box, _BoxSlots]] = {}
         self._pr_files: dict[str, prdetail.PrFile] = {}
@@ -523,7 +526,10 @@ class PrViewPage(Adw.Bin):
         # two clicks and a submenu away. This is the page's only copy of them
         # now — the chip's menu still holds the full practions list.
         self._actions = _ActionBar(
-            host_factory, self._acted, self._stack_acted, self._set_stack_busy
+            host_factory,
+            weakly.callback(self._acted),
+            weakly.callback(self._stack_acted),
+            weakly.callback(self._set_stack_busy),
         )
         self._actions.set_valign(Gtk.Align.CENTER)
         # The gap the switcher keeps between Conversation and Files, kept on
@@ -556,7 +562,9 @@ class PrViewPage(Adw.Bin):
         # -- the stack the PR is in -------------------------------------------
         # Down the left edge, beside both views and under the header: shown
         # only once a fetch says the PR is in a stack (see _sync_stack).
-        self._rail = prstackrail.StackRail(self._open_stack_entry, self._stack_popover)
+        self._rail = prstackrail.StackRail(
+            weakly.callback(self._open_stack_entry), weakly.callback(self._stack_popover)
+        )
         self._rail.set_visible(False)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         row.append(self._rail)
@@ -575,7 +583,7 @@ class PrViewPage(Adw.Bin):
         # strip appearing, this tab being selected, and the session tab
         # coming back to the front — exactly the moments a stale page would
         # otherwise be looked at.
-        self.connect("map", self._on_map)
+        weakly.connect(self, "map", self._on_map)
 
     def _link_switcher_tabs(self, switcher: Adw.ViewSwitcher) -> None:
         """Each tab opens its github.com twin on a right-click (see
@@ -596,7 +604,7 @@ class PrViewPage(Adw.Bin):
             path = _VIEW_GITHUB_PATHS.get(pages.get_item(index).get_name())
             if path is not None:
                 gesture = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-                gesture.connect("pressed", self._on_tab_secondary, path)
+                weakly.connect(gesture, "pressed", self._on_tab_secondary, path)
                 toggle.add_controller(gesture)
                 # A right-click nobody is told about is a right-click nobody
                 # finds — the same hint the page's other link buttons carry.
@@ -684,6 +692,17 @@ class PrViewPage(Adw.Bin):
         """This page's slot in a serialized dock layout (see panellayout):
         the URL is the whole state — a restored page refetches the rest."""
         return {"kind": "pr", "url": self.pr_url}
+
+    def page_closed(self) -> None:
+        """Closed for good (a move between strips is no close): the style
+        manager and the hub outlive any page, and hear no more for this one.
+        What the page still has in flight on GitHub finishes (`_until_landed`)."""
+        if self._dark_id is not None:
+            Adw.StyleManager.get_default().disconnect(self._dark_id)
+            self._dark_id = None
+        if self._hub_status_id is not None:
+            self._pr_store.disconnect(self._hub_status_id)
+            self._hub_status_id = None
 
     # -- fetching -------------------------------------------------------------
 
@@ -780,7 +799,9 @@ class PrViewPage(Adw.Bin):
         self._spinner.start()
         self._refresh_slot.set_visible_child_name("busy")
         self._fetch_gen += 1
-        gen = self._fetch_gen
+        # A page closed meanwhile is not kept for the answer, which goes to the
+        # details `remoteprs` keeps either way: the PR's next page draws it.
+        landed = weakly.callback(self._landed, self._fetch_gen)
         url = self.pr_url
 
         def work() -> None:
@@ -789,11 +810,11 @@ class PrViewPage(Adw.Bin):
                 detail = remoteprs.fetch_detail(url)
             except Exception:  # a page must never take the app down
                 log.debug("prview: fetch of %s failed", url, exc_info=True)
-            GLib.idle_add(self._landed, gen, detail)
+            GLib.idle_add(landed, detail)
 
         threading.Thread(target=work, name="pr-view-fetch", daemon=True).start()
 
-    def _landed(self, gen: int, detail: prdetail.PullRequestDetail | None) -> bool:
+    def _landed(self, detail: prdetail.PullRequestDetail | None, gen: int) -> bool:
         if gen != self._fetch_gen:
             return GLib.SOURCE_REMOVE  # a newer fetch owns the page now
         self._fetching = False
@@ -1080,7 +1101,7 @@ class PrViewPage(Adw.Bin):
         button = Gtk.Button(child=content)
         button.add_css_class("flat")
         button.set_sensitive(not action.blocked)
-        button.connect("clicked", self._on_repair, action.prompt)
+        weakly.connect(button, "clicked", self._on_repair, action.prompt)
         wrap = Gtk.Box()
         wrap.append(button)
         wrap.set_halign(Gtk.Align.START)
@@ -1159,7 +1180,7 @@ class PrViewPage(Adw.Bin):
             self._pr,
             self._thread_drafts,
             self._thread_busy,
-            self._acted,
+            weakly.callback(self._acted),
             self._inline_images,
             self._body_scheme(),
             self._refs(),
@@ -1269,7 +1290,7 @@ class PrViewPage(Adw.Bin):
             self._diff_load(),
             None,
             repo=self._pr.repository,
-            image_previewer=self._image_preview,
+            image_previewer=weakly.callback(self._image_preview),
             defer=defer,
         )
         seen.update(file.path for file in files)
@@ -1330,26 +1351,25 @@ class PrViewPage(Adw.Bin):
         hunk, file, cursor and note walks, `c` / `E` for a note, `?` — on
         the page's own `git` group; the staging, layout and page chords
         have no action here, so their keys fall through to nothing."""
-        view = self._diffview
         group = Gio.SimpleActionGroup()
-        plain: dict[str, Callable[[], object]] = {
-            "next-hunk": lambda: view.focus_hunk(1),
-            "prev-hunk": lambda: view.focus_hunk(-1),
-            "next-file": lambda: view.focus_file(1),
-            "prev-file": lambda: view.focus_file(-1),
-            "cursor-down": lambda: view.step_cursor(1),
-            "cursor-up": lambda: view.step_cursor(-1),
-            "next-note": lambda: view.focus_annotated(1),
-            "prev-note": lambda: view.focus_annotated(-1),
-            "add-note": view.add_note_at_cursor,
-            "edit-note": view.edit_first_note,
-            "help": lambda: self.activate_action(
+        plain: dict[str, Callable[[PrViewPage], object]] = {
+            "next-hunk": lambda page: page._diffview.focus_hunk(1),
+            "prev-hunk": lambda page: page._diffview.focus_hunk(-1),
+            "next-file": lambda page: page._diffview.focus_file(1),
+            "prev-file": lambda page: page._diffview.focus_file(-1),
+            "cursor-down": lambda page: page._diffview.step_cursor(1),
+            "cursor-up": lambda page: page._diffview.step_cursor(-1),
+            "next-note": lambda page: page._diffview.focus_annotated(1),
+            "prev-note": lambda page: page._diffview.focus_annotated(-1),
+            "add-note": lambda page: page._diffview.add_note_at_cursor(),
+            "edit-note": lambda page: page._diffview.edit_first_note(),
+            "help": lambda page: page.activate_action(
                 "win.keyboard-bindings-group", GLib.Variant("s", keybindings.GROUP_GIT)
             ),
         }
         for name, handler in plain.items():
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", lambda _a, _p, run=handler: run())
+            weakly.connect_fn(action, "activate", self, handler, drop=True)
             group.add_action(action)
         self._diff_actions = group
         self.insert_action_group("git", group)
@@ -1406,16 +1426,6 @@ class PrViewPage(Adw.Bin):
         self._diffview.set_scheme(scheme, self._dark)
         # The bodies' code blocks wear the same scheme, in both views.
         mdwidgets.restyle_code(self, scheme)
-
-    def _on_destroy(self, *_args) -> None:
-        # The style manager outlives any page; a closed one must let go.
-        if self._dark_id is not None:
-            Adw.StyleManager.get_default().disconnect(self._dark_id)
-            self._dark_id = None
-        # So does the hub.
-        if self._hub_status_id is not None:
-            self._pr_store.disconnect(self._hub_status_id)
-            self._hub_status_id = None
 
     def _on_hub_status_changed(self, _hub, url: str) -> None:
         """What is known about a PR moved — if it is this one, re-read the page.
@@ -1574,26 +1584,46 @@ class PrViewPage(Adw.Bin):
         open_btn = Gtk.Button(label=_("Open"))
         open_btn.add_css_class("flat")
         open_btn.set_visible(not own)
-
-        def on_open(_button: Gtk.Button) -> None:
-            popover.popdown()
-            self._open_stack_entry(entry)
-
-        open_btn.connect("clicked", on_open)
+        # Every button here sits in the popover, and none may hold it.
+        weakly.connect(open_btn, "clicked", self._on_stack_open, weakly.ref(popover), entry)
         box.append(open_btn)
         github_btn = Gtk.Button(label=_("Open on GitHub"))
         github_btn.add_css_class("flat")
-
-        def on_github(button: Gtk.Button) -> None:
-            open_uri(button, entry.url)
-            popover.popdown()
-
-        github_btn.connect("clicked", on_github)
+        weakly.connect_fn(github_btn, "clicked", popover, _on_stack_github, entry.url)
         box.append(github_btn)
         if stack is not None:
             self._stack_popover_actions(popover, box, stack, entry, index, pr)
         popover.set_child(box)
         return popover
+
+    def _on_stack_open(self, _button: Gtk.Button, popover_ref, entry: prstack.StackEntry) -> None:
+        _popdown(popover_ref())
+        self._open_stack_entry(entry)
+
+    def _on_stack_merge(self, _button: Gtk.Button, popover_ref, entry: prstack.StackEntry) -> None:
+        # Sampled again: the popover outlives a refetch, and the
+        # stack it was built for may not be the one shown now.
+        now = self._rail.stack
+        at = prstack.index_of(now, entry.url) if now is not None else -1
+        if self._actions.running:
+            # Another of the page's actions is in flight and the bar
+            # would drop this one: the popover stays, so the press
+            # is not swallowed with nothing to show for it.
+            return
+        _popdown(popover_ref())
+        if now is None or not now.extension or not prstack.mergeable_through(now, at):
+            return
+        self._actions.run(
+            self._stack_entry_pr(now.entries[at]),
+            practions.stack_merge_action(now, at, self._pr.repository or ""),
+        )
+
+    def _on_stack_rebase(self, _button: Gtk.Button, popover_ref, prompt: str) -> None:
+        host = self._host_factory()
+        if host.prompt_block():  # sampled again: built a while ago
+            return
+        _popdown(popover_ref())
+        host.send_prompt(prompt)
 
     def _stack_popover_actions(
         self,
@@ -1619,41 +1649,16 @@ class PrViewPage(Adw.Bin):
         if prstack.mergeable_through(stack, index):
             merge_btn = Gtk.Button(label=_("Merge up to {number}").format(number=entry.number))
             merge_btn.add_css_class("suggested-action")
-
-            def on_merge(_button: Gtk.Button) -> None:
-                # Sampled again: the popover outlives a refetch, and the
-                # stack it was built for may not be the one shown now.
-                now = self._rail.stack
-                at = prstack.index_of(now, entry.url) if now is not None else -1
-                if self._actions.running:
-                    # Another of the page's actions is in flight and the bar
-                    # would drop this one: the popover stays, so the press
-                    # is not swallowed with nothing to show for it.
-                    return
-                popover.popdown()
-                if now is None or not now.extension or not prstack.mergeable_through(now, at):
-                    return
-                self._actions.run(
-                    self._stack_entry_pr(now.entries[at]),
-                    practions.stack_merge_action(now, at, self._pr.repository or ""),
-                )
-
-            merge_btn.connect("clicked", on_merge)
+            weakly.connect(merge_btn, "clicked", self._on_stack_merge, weakly.ref(popover), entry)
             box.append(merge_btn)
         if live:
             action = practions.stack_rebase_action(pr, self._host_factory().prompt_block())
             rebase_btn = Gtk.Button(label=action.label, hexpand=True)
             rebase_btn.add_css_class("flat")
             rebase_btn.set_sensitive(not action.blocked)
-
-            def on_rebase(_button: Gtk.Button) -> None:
-                host = self._host_factory()
-                if host.prompt_block():  # sampled again: built a while ago
-                    return
-                popover.popdown()
-                host.send_prompt(action.prompt)
-
-            rebase_btn.connect("clicked", on_rebase)
+            weakly.connect(
+                rebase_btn, "clicked", self._on_stack_rebase, weakly.ref(popover), action.prompt
+            )
             # The tooltip on a sensitive wrapper: GTK skips insensitive
             # widgets when it picks what the pointer is over, and a greyed
             # button is the one that has to say why.
@@ -1663,6 +1668,37 @@ class PrViewPage(Adw.Bin):
                 "\n".join(part for part in (action.tooltip, action.blocked) if part)
             )
             box.append(wrap)
+
+
+def _popdown(popover: Gtk.Popover | None) -> None:
+    if popover is not None:
+        popover.popdown()
+
+
+def _on_stack_github(popover: Gtk.Popover, button: Gtk.Button, url: str) -> None:
+    open_uri(button, url)
+    popover.popdown()
+
+
+def _page_of(widget: Gtk.Widget) -> PrViewPage | None:
+    """The page *widget* is a part of (none in a check that shows it alone)."""
+    return widget.get_ancestor(PrViewPage)
+
+
+def _until_landed(widget: Gtk.Widget, landed: Callable) -> Callable:
+    """*landed*, a method of *widget*'s, for the worker that runs one of the
+    page's writes (a merge, a comment, a reply): *widget* and its page are kept
+    until it is called, once. A page closed meanwhile still has to mark the PR
+    due, tell the session and, after a merge-and-archive, put the session away."""
+    page = _page_of(widget)
+
+    def land(*answer) -> bool:
+        nonlocal page
+        result = landed(*answer)
+        page = None
+        return result
+
+    return weakly.landing(land)
 
 
 # The keyed-children patching (`_Slots.plan` / `_Plan.commit`) grew up here and
@@ -2070,7 +2106,7 @@ class _ActionBar(Gtk.Box):
                 button.add_css_class("pr-merge-action")
             elif key != practions.DISABLE_AUTO_MERGE:
                 button.add_css_class("suggested-action")
-            button.connect("clicked", self._on_clicked, key)
+            weakly.connect(button, "clicked", self._on_clicked, key)
             # GtkButton answers the primary button and only that, so this
             # never doubles up with the click above it.
             self._add_menu_gesture(button)
@@ -2085,7 +2121,7 @@ class _ActionBar(Gtk.Box):
         self._more = _BusyButton(child=Gtk.Image.new_from_icon_name("view-more-symbolic"))
         self._more.add_css_class("flat")
         self._more.set_tooltip_text(_("More actions"))
-        self._more.connect("clicked", lambda button: self._open_menu(button))
+        weakly.connect(self._more, "clicked", self._open_menu)
         self._add_menu_gesture(self._more)
         row.append(self._more)
         self.append(row)
@@ -2095,7 +2131,7 @@ class _ActionBar(Gtk.Box):
         """Open the alternates on a right-click. GtkButton answers the primary
         button and only that, so this never doubles up with a plain click."""
         secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        secondary.connect("pressed", self._on_secondary)
+        weakly.connect(secondary, "pressed", self._on_secondary)
         button.add_controller(secondary)
 
     def sync(
@@ -2206,29 +2242,28 @@ class _ActionBar(Gtk.Box):
         if pr is None or self._running or not self._alternates:
             return
         popover = prmenu.new_popover(Gtk.PositionType.BOTTOM)
-        popover.set_parent(button)
-        popover.connect("closed", lambda menu: GLib.idle_add(menu.unparent))
+        popover_ref, button_ref = weakly.ref(popover), weakly.ref(button)
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         for action in self._alternates:
             row = prmenu.action_button(action)
-            row.connect("clicked", self._on_alternate, popover, pr, action, button)
+            weakly.connect(row, "clicked", self._on_alternate, popover_ref, pr, action, button_ref)
             rows.append(row)
         popover.set_child(rows)
-        popover.popup()
+        contextmenu.popup_from(popover, button)
 
     def _on_alternate(
         self,
         _row: Gtk.Button,
-        popover: Gtk.Popover,
+        popover_ref: Callable[[], Gtk.Popover | None],
         pr: PullRequest,
         action: practions.Action,
-        button: _BusyButton,
+        button_ref: Callable[[], _BusyButton | None],
     ) -> None:
         """An alternate was picked: the menu goes first, then the same
         confirm-and-run the button itself takes. The menu can't stay either
         way — a dialog takes the pointer grab a popover is holding."""
-        popover.popdown()
-        self._pick(button, pr, action)
+        _popdown(popover_ref())
+        self._pick(button_ref(), pr, action)
 
     def _pick(
         self, button: _BusyButton | None, pr: PullRequest, action: practions.Action
@@ -2246,12 +2281,21 @@ class _ActionBar(Gtk.Box):
         if confirm is None:
             self._start(pr, action, button)
             return
+        # The question keeps the page, on purpose: a yes to one whose page has
+        # closed behind it runs like any other (`_until_landed`).
+        page = _page_of(self)
+
+        def confirmed() -> None:
+            nonlocal page
+            self._start(pr, action, button)
+            page = None
+
         dialogs.confirm_dialog(
             (button or self).get_root(),
             confirm.heading,
             confirm.body,
             confirm.label,
-            lambda: self._start(pr, action, button),
+            confirmed,
             destructive=confirm.destructive,
             confirm_class=(
                 practions.MERGE_CONFIRM_CSS if action.key in practions.MERGE_LIKE else None
@@ -2276,6 +2320,7 @@ class _ActionBar(Gtk.Box):
             self._stack_running = True
             if self._on_stack_busy is not None:
                 self._on_stack_busy(True)
+        landed = _until_landed(self, self._landed)
 
         def work() -> None:
             try:
@@ -2283,7 +2328,7 @@ class _ActionBar(Gtk.Box):
             except Exception:  # a button must never take the app down with it
                 log.debug("prview: %s on %s failed", action.key, pr.url, exc_info=True)
                 error = _("Collins couldn't run that action.")
-            GLib.idle_add(self._landed, action, error)
+            GLib.idle_add(landed, action, error)
 
         threading.Thread(target=work, name="pr-view-action", daemon=True).start()
 
@@ -2387,9 +2432,9 @@ class _Composer(Gtk.Box):
         self._text.set_bottom_margin(6)
         self._text.set_left_margin(8)
         self._text.set_right_margin(8)
-        self._text.get_buffer().connect("changed", lambda *_a: self._sync_buttons())
+        weakly.connect(self._text.get_buffer(), "changed", self._sync_buttons, drop=True)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key)
+        weakly.connect(keys, "key-pressed", self._on_key)
         self._text.add_controller(keys)
         entry = Gtk.ScrolledWindow(child=self._text)
         entry.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -2412,7 +2457,7 @@ class _Composer(Gtk.Box):
         claude.append(self._claude_label)
         self._reply_btn = _BusyButton(child=claude)
         self._reply_btn.add_css_class("flat")
-        self._reply_btn.connect("clicked", self._on_claude)
+        weakly.connect(self._reply_btn, "clicked", self._on_claude)
         # Insensitive widgets are skipped when GTK picks what the pointer is
         # over (the blocked action rows' lesson): the reason a greyed button
         # is grey lives on this wrapper, which stays sensitive.
@@ -2422,20 +2467,24 @@ class _Composer(Gtk.Box):
         row.append(self._reply_wrap)
         row.append(Gtk.Box(hexpand=True))
         self._request_btn = _BusyButton(label=_("Request changes"))
-        self._request_btn.connect(
+        weakly.connect_fn(
+            self._request_btn,
             "clicked",
-            lambda *_a: self._post(
-                self._request_btn,
+            self,
+            lambda composer, button: composer._post(
+                button,
                 _("Request changes"),
                 lambda pr, body: remoteprs.review(pr, practions.REQUEST_CHANGES, body),
             ),
         )
         row.append(self._request_btn)
         self._approve_btn = _BusyButton(label=_("Approve"))
-        self._approve_btn.connect(
+        weakly.connect_fn(
+            self._approve_btn,
             "clicked",
-            lambda *_a: self._post(
-                self._approve_btn,
+            self,
+            lambda composer, button: composer._post(
+                button,
                 _("Approve"),
                 lambda pr, body: remoteprs.review(pr, practions.APPROVE, body),
             ),
@@ -2443,9 +2492,11 @@ class _Composer(Gtk.Box):
         row.append(self._approve_btn)
         self._comment_btn = _BusyButton(label=_("Comment"))
         self._comment_btn.add_css_class("suggested-action")
-        self._comment_btn.connect(
+        weakly.connect_fn(
+            self._comment_btn,
             "clicked",
-            lambda *_a: self._post(self._comment_btn, _("Comment"), remoteprs.comment),
+            self,
+            lambda composer, button: composer._post(button, _("Comment"), remoteprs.comment),
         )
         row.append(self._comment_btn)
         self.append(row)
@@ -2572,6 +2623,7 @@ class _Composer(Gtk.Box):
         self.set_sensitive(False)
         self._busy_btn = button
         button.set_busy(True)
+        landed = _until_landed(self, self._landed)
 
         def work() -> None:
             try:
@@ -2579,7 +2631,7 @@ class _Composer(Gtk.Box):
             except Exception:  # a text box must never take the app down
                 log.debug("prview: posting to %s failed", pr.url, exc_info=True)
                 error = _("Collins couldn't run that action.")
-            GLib.idle_add(self._landed, label, error, clear)
+            GLib.idle_add(landed, label, error, clear)
 
         threading.Thread(target=work, name="pr-post", daemon=True).start()
 
@@ -2738,7 +2790,7 @@ class _ThreadCard(Gtk.Box):
         reply = Gtk.Button(label=_("Reply"))
         reply.add_css_class("flat")
         reply.set_tooltip_text(_("Reply in this thread"))
-        reply.connect("clicked", self._on_reply_toggled)
+        weakly.connect(reply, "clicked", self._on_reply_toggled)
         row.append(reply)
         row.append(Gtk.Box(hexpand=True))
         resolved = self._thread.is_resolved
@@ -2747,7 +2799,7 @@ class _ThreadCard(Gtk.Box):
         self._resolve_btn.set_tooltip_text(
             _("Reopen this thread") if resolved else _("Mark this thread resolved")
         )
-        self._resolve_btn.connect("clicked", lambda *_a: self._set_resolved(not resolved))
+        weakly.connect(self._resolve_btn, "clicked", self._set_resolved, not resolved, drop=True)
         row.append(self._resolve_btn)
         return row
 
@@ -2758,9 +2810,9 @@ class _ThreadCard(Gtk.Box):
         self._text.set_bottom_margin(6)
         self._text.set_left_margin(8)
         self._text.set_right_margin(8)
-        self._text.get_buffer().connect("changed", self._on_draft_changed)
+        weakly.connect(self._text.get_buffer(), "changed", self._on_draft_changed)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key)
+        weakly.connect(keys, "key-pressed", self._on_key)
         self._text.add_controller(keys)
         entry = Gtk.ScrolledWindow(child=self._text)
         entry.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -2771,7 +2823,7 @@ class _ThreadCard(Gtk.Box):
         self._height_hold = growbox.HeightHold(self._text, entry, 48, 160)
         self._post_btn = _BusyButton(label=_("Post reply"))
         self._post_btn.add_css_class("suggested-action")
-        self._post_btn.connect("clicked", lambda *_a: self._post_reply())
+        weakly.connect(self._post_btn, "clicked", self._post_reply, drop=True)
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         buttons.append(Gtk.Box(hexpand=True))
         buttons.append(self._post_btn)
@@ -2811,10 +2863,11 @@ class _ThreadCard(Gtk.Box):
         body = self._body().strip()
         if not body:
             return
+        # What runs on the worker holds values, never the card.
         self._post(
             self._post_btn,
             _("Reply"),
-            lambda: remoteprs.reply_in_thread(self._pr, self._thread.id, body),
+            partial(remoteprs.reply_in_thread, self._pr, self._thread.id, body),
             sent_draft=True,
         )
 
@@ -2822,7 +2875,7 @@ class _ThreadCard(Gtk.Box):
         self._post(
             self._resolve_btn,
             _("Resolve") if resolved else _("Unresolve"),
-            lambda: remoteprs.set_thread_resolved(self._pr, self._thread.id, resolved),
+            partial(remoteprs.set_thread_resolved, self._pr, self._thread.id, resolved),
         )
 
     def _post(
@@ -2843,14 +2896,15 @@ class _ThreadCard(Gtk.Box):
         self.set_sensitive(False)
         self._busy_btn = button
         button.set_busy(True)
+        landed, url = _until_landed(self, self._landed), self._pr.url
 
         def work() -> None:
             try:
                 error = run()
             except Exception:  # a card must never take the app down
-                log.debug("prview: thread action on %s failed", self._pr.url, exc_info=True)
+                log.debug("prview: thread action on %s failed", url, exc_info=True)
                 error = _("Collins couldn't run that action.")
-            GLib.idle_add(self._landed, label, error, sent_draft)
+            GLib.idle_add(landed, label, error, sent_draft)
 
         threading.Thread(target=work, name="pr-thread-post", daemon=True).start()
 
@@ -2997,7 +3051,7 @@ class _Fold(Gtk.Box):
         toggle = Gtk.Button(child=inner)
         toggle.add_css_class("flat")
         toggle.set_halign(Gtk.Align.START)
-        toggle.connect("clicked", lambda *_a: self.set_expanded(not self.expanded))
+        weakly.connect_fn(toggle, "clicked", self, lambda fold, _b: fold.set_expanded(not fold.expanded))
         full.set_visible(False)
         self.append(preview)
         self.append(full)

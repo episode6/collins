@@ -168,6 +168,51 @@ def test_a_function_gets_its_owner_first():
     assert weakly.fn(owner, lambda self: True, dead=False)() is False
 
 
+def test_a_callback_passes_keywords_on():
+    said = []
+
+    class Factory(Fake):
+        def build(self, *args, sandboxed=False):
+            said.append((args, sandboxed))
+
+    factory = Factory()
+    weakly.callback(factory.build, 7)("a", sandboxed=True)
+    weakly.fn(factory, lambda owner, *args, sandboxed=False: said.append((args, sandboxed)))(sandboxed=True)
+    weakly.callback(factory.build, 7, drop=True)("a", sandboxed=True)  # the caller's go, by keyword too
+    assert said == [(("a", 7), True), ((), True), ((7,), False)]
+
+
+def test_a_landing_keeps_what_it_holds_until_its_one_call():
+    owner = Owner()
+    gone = weakref.ref(owner)
+    land = weakly.landing(owner.hit)
+    del owner
+    gc.collect()
+    assert gone() is not None
+    assert not any(gone() in (cell.cell_contents for cell in fn.__closure__ or ()) for fn in (land,))
+    assert land("ok", 1) == "hit"
+    assert gone() is None  # by its count, in the call
+    assert land("again") is None
+
+
+def test_landings_do_not_answer_for_each_other():
+    first, second = Owner(), Owner()
+    lands = [weakly.landing(owner.hit) for owner in (first, second)]
+    lands[1](2)
+    lands[0](1)
+    assert (first.calls, second.calls) == ([(1,)], [(2,)])
+
+
+def test_a_landing_that_raises_is_over_too():
+    def fails():
+        raise ValueError
+
+    land = weakly.landing(fails)
+    with pytest.raises(ValueError):
+        land()
+    assert land() is None
+
+
 def test_only_a_bound_method_names_its_owner():
     for not_one in (lambda: None, Owner.hit, len, [].append):
         with pytest.raises(TypeError):

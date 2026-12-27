@@ -457,9 +457,11 @@ the glue, as the tab's.
   under it as the agent goes; the last one out forgets it.
 - **The end.** `pty-exited` is `child-exited` (`_on_pty_exited`); the X
   closing a shell page calls `page_closed()` → `release_pty()` (`close`,
-  detach, the client closed; idempotent). The shell's own `destroy` and the
-  tab's, for a window closed with idle tabs that never sees a close-page, go by
-  the tab's rule (`detach_pty()` where the shells are kept). `clear()` asks the service to
+  detach, the client closed; idempotent). **Its free ends nothing**: a
+  `PanelTerminal` has no handler on its own `destroy`, so a shell's process ends
+  by `page_closed` and the tab's `release_panel_ptys`, or is left running by
+  `detach_panel_ptys`, and by no other road (*What a page's free may not do*).
+  `clear()` asks the service to
   `clear` the shell's model (a fresh one; the modes stay in the tracker),
   re-attaches to be redrawn from it, then sends Ctrl+L.
 - **The theme.** `apply_settings` sends the shell's colours as the
@@ -509,6 +511,33 @@ its record until the tab is reopened. A hello that loses a family closes nothing
    saved records at its end in a real App) and
    the sizing checks (`check_panel_resize_save.py`, `check_panel_bg_tab_
    width.py`).
+
+## What a page's free may not do
+
+A closed page is freed in the close itself, with its strip when it was the last
+(`check_widget_leak_panels.py`). The dock holds its strips and pages; a strip has
+the dock (`page_mover`), a menu's targets and the tab a menu is on as
+`weakly.ref`s, and every handler and callback here goes through `weakly`. So a
+page kind that forgets that leaks its strip too. A drag carries the strip and the
+page (`PageDrag`), which GTK keeps until the next drag, so its end empties it. The
+pointer's half of that no check holds: `realdrag.py` in the spec's assets drags a
+tab with XTEST, under Xvfb.
+
+**A terminal's process must not hang on it.** What becomes of it, by the way its
+page goes (held by `shell_move`, `local_close` and `check_panel_survives.py`):
+
+| The page | A panel shell | A Local terminal |
+| --- | --- | --- |
+| moved, rotated, maximized, stowed with Ctrl+J, its tab handed to another window | runs on | runs on |
+| closed (the X, a chord, the menu), or `exit` typed | ends | ends |
+| its tab put away by a switch, detached, or gone with its window | runs on, found by the next tab | ends |
+| its session stopped | ends | ends |
+
+Each end is said by somebody: `page_closed` from the strip's close funnel, or the
+tab's `release_panel_ptys` / `detach_panel_ptys` (which end the Local terminals
+too). Nothing may rely on the free, whose moment is anybody's to move. One road
+says nothing at all: a window closed with no tab to drain leaves its shells
+attached until the app goes.
 
 ## Footguns
 

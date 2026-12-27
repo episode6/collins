@@ -529,7 +529,13 @@ its own credentials before that import and is then given no fixture
 only a service asks Anthropic anything. `tests/test_run_e2e.py` holds all of them
 to it.
 
-**What the window drops is freed: `check_widget_leak.py`.** One scenario per way
+**What the window drops is freed: the `check_widget_leak*.py` checks over
+`widgetleak.py`.** The module is the harness (the app, how a widget is followed,
+the two readings, `PENDING`) and no check copies any of it; a check is its
+scenarios and `run(…)`: `check_widget_leak.py` (the sidebar, the git page, and
+what closes nothing), `check_widget_leak_panels.py`, `check_widget_leak_tab.py`.
+One that reads over 75 s in CI is split again: its own watchdog is at 112 s and
+neither that nor the rounds move. One scenario per way
 a widget tree goes, each with a warm-up and three rounds. Run one alone by its
 name; `--strict` empties `PENDING`, the scenarios whose leak is known and not
 fixed (their other assertions count all the same). **A pending scenario that is
@@ -547,7 +553,7 @@ names something of it to None and yields `DROPPED`; what it does after that runs
 once the readings are taken. **Follow a widget by `GObject.weak_ref` and never by
 `weakref`** or a count of `gc.get_objects()`: a wrapper goes while its widget
 lives, and the check would pass on what leaks. A local, a closure's cell or a
-traceback of the check's own is a holder too. Four scenarios of the check close
+traceback of the check's own is a holder too. Four scenarios of `check_widget_leak.py` close
 nothing of the window's (`ALONE`: no rounds, never in `PENDING`). `weakly_live`
 holds `collins/weakly.py` to the PyGObject it runs on. `gutter_live` holds
 `collins/sourcegutter.py` to the GtkSourceView it runs on: a drawn view is freed,
@@ -558,7 +564,8 @@ library leaks at all. `collector_free` has the collector free a list box with a
 function on `destroy`, prints whether that does here.
 `menu_open` runs in a process of its own too, which may hang: a hunk's or a gap's
 menu open while a reload, a switch of the layout and a close take away what it
-was opened on. The last line is
+was opened on; `check_widget_leak_panels.py` has one of its own, for a footer
+chip, a node of the stack rail, the PR page's button and an attachment. The last line is
 `weakly.dead_calls`, the handlers called after their owner had gone: a `True` (the
 emitter was still in a window) wants an explanation, since it is also how a
 helper that nobody keeps (`weakly.keep`) looks.

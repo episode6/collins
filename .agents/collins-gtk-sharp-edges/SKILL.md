@@ -154,12 +154,13 @@ Feature-specific traps live in the feature skills; these are the general ones.
 
   So `contextmenu` parents on the nearest of the second line, at the same place
   on screen, and gives the keyboard back to what was clicked, as GTK does for a
-  popover on the clicked widget itself. The menu then outlives what it was
-  opened on: whoever drops that calls `contextmenu.close`. **An item's action
-  runs after the popover's `closed`** (measured), so a focus given back in
-  `closed` leaves the action the last word. A `Gtk.PopoverMenu` unparented while
-  it still has the keyboard is never freed (GTK 4.22; one whose clicked widget
-  takes no focus, as the session sidebar's, still goes that way).
+  popover on the clicked widget itself, or, when that takes no focus (a row of
+  the session sidebar), to what had it before the menu. The menu then outlives
+  what it was opened on: whoever drops that calls `contextmenu.close`. **An
+  item's action runs after the popover's `closed`** (measured), so a focus given
+  back in `closed` leaves the action the last word. A `Gtk.PopoverMenu`
+  unparented while it still has the keyboard is never freed (GTK 4.22), which is
+  why the keyboard always goes somewhere first.
 - `dialog.emit("response", id)` runs the handler but doesn't close an
   `Adw.AlertDialog`; `force_close()` after. An open Adw dialog swallows a
   window close.
@@ -347,15 +348,33 @@ Feature-specific traps live in the feature skills; these are the general ones.
   without the other frees nothing) and puts the renderers back at `realize`, for
   a view that only moved. Call it once on every view whose gutter gets a
   renderer. What still grows is one empty dict a view.
+- **A `Gtk.Paned` keeps a child that leaves with a stale focus** (4.22). Its
+  `set_focus_child` starts by looking for the window's focus widget under itself;
+  when the focus is a widget that has left the tree already (a page closed with
+  the keyboard in it), it says "Error finding last focus widget of GtkPaned" and
+  returns before it lets go of its focus child. That is one reference to the child
+  for good, with no Python in it. So put the focus somewhere real, or on None,
+  before the child is unset (`PanelDock._collapse_strip`). The same holds for a
+  child that goes **with** the focus in it, on an `AdwTab` that was just closed or
+  dragged off: one reference to the child stayed behind every time (counted in
+  `g_object_ref`: taken inside `gtk_widget_unparent`, where the window notes what
+  the focus went with, and in the moves that were freed given back by the next
+  `set_focus`).
+- **A raised exception that a frame of its own traceback still names is a
+  cycle**: `raise value` where `value` is a local. Every widget whose method is on
+  that stack, or holds one that is, waits for the collector. Drop the local in a
+  `finally: del value` (`SocketLink._settle`, whose refusals reach any caller).
 - **`run_dispose()` is no teardown.** On a shown `Gtk.Picture` it drops the
   paintable twice (a use after free, and a segfault), it looped for ever on a
   `GtkSource.View` with a popover parented to it, it leaves the controllers'
   handlers, and it misses what is two levels down.
 - **What is freed so far**, there and then: the rows a sidebar rebuild drops, a
   closed git page (100 hunks: 22,000 objects and 34 MB before), the hunks a
-  reload drops, the git page's commit and list dialogs. Any other closed panel
-  page and a session tab put away stay for good.
-  `PENDING` in `scripts/check_widget_leak.py` is the list; each PR of
+  reload drops, the git page's commit and list dialogs, every other panel page
+  (a pull request, a shell, a Local terminal, the composer's and the
+  attachments') and the strip its last page leaves. The editor of a tab put away
+  and the tab itself stay for good.
+  `PENDING` in `scripts/widgetleak.py` is the list; each PR of
   `~/specs/collins/widget-leak.md` takes from it. The tab guard and the dock's
   record of the last page in front hold nothing any more.
 - On Python 3.14 a young collection does not free young garbage in such a

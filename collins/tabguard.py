@@ -58,9 +58,8 @@ def _hold(obj) -> Callable[[], object | None]:
 
 def _drop(pairs: list[tuple], obj=None) -> None:
     """Take *obj*'s pair out of *pairs*, and every pair whose first is gone.
-    In place, one at a time: a view's `destroy` can come from the collector,
-    on any thread and in the middle of a `register`, and a list put in place
-    of this one would lose what was added to it meanwhile."""
+    In place, one at a time, whatever thread asks: a list put in place of this
+    one would lose what was added to it meanwhile."""
     for pair in list(pairs):
         if pair[0]() in (None, obj):
             with contextlib.suppress(ValueError):  # another thread's by now

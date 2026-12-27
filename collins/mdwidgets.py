@@ -30,7 +30,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import mdblocks  # noqa: E402
+from . import mdblocks, weakly  # noqa: E402
 from .copylabel import FLASH_MS  # noqa: E402
 from .editor import GtkSource  # noqa: E402 — require_version + friendly exit live there
 from .editorfiles import fence_language_id  # noqa: E402
@@ -244,7 +244,7 @@ class CodeBlockView(Gtk.Overlay):
         self.add_overlay(self.copied)
         secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
         secondary.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        secondary.connect("pressed", self._on_secondary)
+        weakly.connect(secondary, "pressed", self._on_secondary)
         self.view.add_controller(secondary)
 
     def _on_secondary(self, gesture: Gtk.GestureClick, _n_press: int, _x: float, _y: float) -> None:
@@ -257,7 +257,7 @@ class CodeBlockView(Gtk.Overlay):
         self.copied.set_visible(True)
         if self._flash:
             GLib.source_remove(self._flash.pop())
-        self._flash.append(GLib.timeout_add(FLASH_MS, self._unflash))
+        self._flash.append(GLib.timeout_add(FLASH_MS, weakly.callback(self._unflash)))
 
     def _unflash(self) -> bool:
         self._flash.clear()
@@ -358,7 +358,7 @@ class DetailsExpander(Gtk.Expander):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
         body.add_css_class("pr-md-details-body")
         self.set_child(body)
-        self.connect("notify::expanded", self._on_expanded)
+        weakly.connect(self, "notify::expanded", self._on_expanded)
         if block.open:
             self._build(budget)
             self.set_expanded(True)

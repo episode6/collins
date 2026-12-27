@@ -56,7 +56,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import apilink, blobcache, contextmenu, editorfiles, pictures, scrolling  # noqa: E402
+from . import apilink, blobcache, contextmenu, editorfiles, pictures, scrolling, weakly  # noqa: E402
 from .attachrecords import Attachment  # noqa: E402
 from .i18n import _  # noqa: E402
 
@@ -120,6 +120,9 @@ class AttachmentsView(Gtk.Box):
         # the idle that re-parks it there (0 when none is armed).
         self._stuck = True
         self._pin_source = 0
+        # The context menu last opened and the row it is for (`popup_menu`).
+        self._menu_ref: Callable[[], Gtk.Popover | None] | None = None
+        self._menu_key = ""
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         header.add_css_class("attachments-header")
@@ -128,14 +131,16 @@ class AttachmentsView(Gtk.Box):
         header.append(title)
         self._dock_btn = Gtk.Button()
         self._dock_btn.add_css_class("flat")
-        self._dock_btn.connect("clicked", lambda *_a: self.emit("dock-toggle-requested"))
+        weakly.connect_fn(
+            self._dock_btn, "clicked", self, lambda view, _btn: view.emit("dock-toggle-requested")
+        )
         header.append(self._dock_btn)
         close = Gtk.Button(
             icon_name="window-close-symbolic",
             tooltip_text=_("Close the attachments panel"),
         )
         close.add_css_class("flat")
-        close.connect("clicked", lambda *_a: self.emit("close-requested"))
+        weakly.connect_fn(close, "clicked", self, lambda view, _btn: view.emit("close-requested"))
         header.append(close)
         self.append(header)
 
@@ -145,13 +150,13 @@ class AttachmentsView(Gtk.Box):
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self._scroller = scroller
         vadj = scroller.get_vadjustment()
-        vadj.connect("value-changed", self._on_scrolled)
+        weakly.connect(vadj, "value-changed", self._on_scrolled)
         # The list grows two ways — a picture lands, or a row that was
         # waiting its turn finally decodes and stops being a caption's worth
         # of height — and both come through as a taller `upper`. Following
         # that rather than the appends alone is what keeps a panel filling in
         # the background from creeping off the bottom of itself.
-        vadj.connect("notify::upper", self._on_grown)
+        weakly.connect(vadj, "notify::upper", self._on_grown)
         self._stack = Gtk.Stack(vexpand=True)
         self._stack.add_named(scroller, "list")
         self._stack.add_named(_empty_state(), "empty")
@@ -169,7 +174,7 @@ class AttachmentsView(Gtk.Box):
             ("forget", self._on_forget),
         ):
             action = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
-            action.connect("activate", handler)
+            weakly.connect(action, "activate", handler)
             actions.add_action(action)
         self.insert_action_group("attachments", actions)
 
@@ -179,7 +184,7 @@ class AttachmentsView(Gtk.Box):
         # is up was typed at the agent), so this is the exit for someone who
         # tabbed into the rows.
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key)
+        weakly.connect(keys, "key-pressed", self._on_key)
         self.add_controller(keys)
 
         self._docked = False
@@ -252,6 +257,8 @@ class AttachmentsView(Gtk.Box):
         self._records = {one.key: one for one in attachments}
         for key in [key for key in self._rows if key not in self._records]:
             row = self._rows.pop(key)
+            if key == self._menu_key and self._menu_ref is not None:
+                contextmenu.close(self._menu_ref())  # it sits on the list, not on the row
             self._list.remove(row)
         fresh: list[_Row] = []
         previous: _Row | None = None
@@ -300,7 +307,7 @@ class AttachmentsView(Gtk.Box):
         not inside it — is what moves the list.
         """
         if self._stuck and self._pin_source == 0:
-            self._pin_source = GLib.idle_add(self._pin_bottom)
+            self._pin_source = GLib.idle_add(weakly.callback(self._pin_bottom))
 
     def _pin_bottom(self) -> bool:
         """Park the list on its newest row (the idle `_on_grown` arms)."""
@@ -312,7 +319,7 @@ class AttachmentsView(Gtk.Box):
 
     def _schedule_fill(self) -> None:
         if self._fill_source == 0:
-            self._fill_source = GLib.idle_add(self._fill_next)
+            self._fill_source = GLib.idle_add(weakly.callback(self._fill_next))
 
     def _fill_next(self) -> bool:
         """Decode one waiting row, then hand the loop back.
@@ -346,11 +353,13 @@ class AttachmentsView(Gtk.Box):
         trusts (`blobcache.copy_opens_by_default`, read off the copy that
         landed, so the choice and the copy's suffix are one decision)."""
         if one.kind == "image":
-            self._open_image(one, one.key, lambda step: self._navigate_from(one, step))
+            # The lightbox floats over the window, which this panel is part of.
+            navigate = weakly.fn(self, lambda view, step: view._navigate_from(one, step))
+            self._open_image(one, one.key, navigate)
         elif apilink.is_local():
-            self._with_file(one, self._launch_default)
+            self._with_file(one, AttachmentsView._launch_default)
         else:
-            self._with_file(one, self._launch_copy)
+            self._with_file(one, AttachmentsView._launch_copy)
 
     def _launch_copy(self, path: str) -> None:
         """This device's cached copy of a file row (D51): the default app
@@ -386,16 +395,16 @@ class AttachmentsView(Gtk.Box):
             row = row.get_next_sibling()
         return entries
 
-    def _with_file(self, one: Attachment, then: Callable[[str], None]) -> None:
-        """Hand *then* a file of this device's for *one*: the file itself
-        on the service's machine (`_with_local_file`), this device's cached
-        copy anywhere else (`_with_cached_copy`, D51)."""
+    def _with_file(self, one: Attachment, then: Callable[[AttachmentsView, str], None]) -> None:
+        """Hand *then*, a method of this class, a file of this device's for *one*:
+        the file itself on the service's machine (`_with_local_file`), this
+        device's cached copy anywhere else (`_with_cached_copy`, D51)."""
         if apilink.is_local():
             self._with_local_file(one, then)
         else:
             self._with_cached_copy(one, then)
 
-    def _with_cached_copy(self, one: Attachment, then: Callable[[str], None]) -> None:
+    def _with_cached_copy(self, one: Attachment, then: Callable[[AttachmentsView, str], None]) -> None:
         """A client that is not `local` (D51): *one* fetched into the blob
         cache and *then* handed the copy, which is this device's own file.
         A picture is the blob the lightbox shows (`fetch_image`); any other
@@ -410,7 +419,7 @@ class AttachmentsView(Gtk.Box):
             self._notify(_not_a_document(one))
             return
 
-        def landed(path: Path | None, error: str | None) -> None:
+        def fetched(self: AttachmentsView, path: Path | None, error: str | None) -> None:
             if self.get_root() is None:
                 return  # the panel went away while the fetch ran
             if path is None:
@@ -426,7 +435,9 @@ class AttachmentsView(Gtk.Box):
                 # (`.img`): no app is handed a file it cannot tell.
                 self._notify(_not_a_document(one))
                 return
-            then(str(path))
+            then(self, str(path))
+
+        landed = weakly.fn(self, fetched)
 
         # A fresh ask every time, as the lightbox and the editor's image page
         # make: `pictures.fetch` answers from its table otherwise, so a file
@@ -441,7 +452,7 @@ class AttachmentsView(Gtk.Box):
                 one.key, landed, fetcher=lambda: blobcache.fetch_file(one.key, session), session=session
             )
 
-    def _with_local_file(self, one: Attachment, then: Callable[[str], None]) -> None:
+    def _with_local_file(self, one: Attachment, then: Callable[[AttachmentsView, str], None]) -> None:
         """Hand *then* a real file for *one*, downloading it if it is remote.
 
         A record keeps the URL an image came from, never the cache copy it
@@ -461,10 +472,10 @@ class AttachmentsView(Gtk.Box):
             if not os.path.isfile(one.key):
                 self._notify(_gone(one))
                 return
-            then(one.key)
+            then(self, one.key)
             return
 
-        def landed(path: Path | None, error: str | None) -> None:
+        def landed(self: AttachmentsView, path: Path | None, error: str | None) -> None:
             if self.get_root() is None:
                 return  # the panel went away while the download ran
             if path is None:
@@ -474,9 +485,9 @@ class AttachmentsView(Gtk.Box):
                     )
                 )
                 return
-            then(str(path))
+            then(self, str(path))
 
-        pictures.fetch(one.key, landed)
+        pictures.fetch(one.key, weakly.fn(self, landed))
 
     # -- the context menu ------------------------------------------------------
 
@@ -509,12 +520,13 @@ class AttachmentsView(Gtk.Box):
         menu.append_section(None, removal)
 
         popover = Gtk.PopoverMenu.new_from_model(menu)
+        self._menu_ref, self._menu_key = weakly.ref(popover), one.key
         contextmenu.popup_at(popover, row, x, y)
 
     def _on_open_with(self, _action, target: GLib.Variant) -> None:
         one = self._records.get(target.get_string())
         if one is not None:
-            self._with_file(one, self._launch)
+            self._with_file(one, AttachmentsView._launch)
 
     def _launch(self, path: str) -> None:
         launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(path))
@@ -561,7 +573,7 @@ class _Row(Gtk.Button):
         super().__init__()
         self.add_css_class("flat")
         self.add_css_class("attachment-row")
-        self._view = view
+        self._view_ref = weakly.ref(view)
         self._one = one
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self._slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -588,11 +600,15 @@ class _Row(Gtk.Button):
             # reason for the row to stand empty even one idle turn.
             self._slot.append(self._file_face(one))
             self._slot.add_css_class("filled")
-        self.connect("clicked", lambda *_a: self._view.open(self._one))
+        weakly.connect_fn(self, "clicked", self, lambda row, _row: row._view.open(row._one))
         right_click = Gtk.GestureClick(button=3)
-        right_click.connect("pressed", self._on_right_click)
+        weakly.connect(right_click, "pressed", self._on_right_click)
         self.add_controller(right_click)
         self.update(one)
+
+    @property
+    def _view(self) -> AttachmentsView | None:
+        return self._view_ref()
 
     @property
     def attachment(self) -> Attachment:
@@ -660,7 +676,7 @@ class _Row(Gtk.Button):
         until it lands — its label is up from the start, which is what the
         row is mostly read for.
         """
-        pictures.fetch(self._one.key, self._landed, session=self._view.session_key())
+        pictures.fetch(self._one.key, weakly.callback(self._landed), session=self._view.session_key())
 
     def _landed(self, path: Path | None, error: str | None) -> None:
         if self.get_parent() is None:

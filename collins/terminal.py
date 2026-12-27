@@ -240,7 +240,7 @@ def _service_term(theme_name: str | None, terminal: Vte.Terminal) -> dict:
     return term
 
 
-def _setup_links(terminal: Vte.Terminal) -> None:
+def _setup_links(terminal: Vte.Terminal) -> _RootNameLinks:
     """Give links GNOME Terminal's behaviour: underline on hover, open on
     Ctrl+click.
 
@@ -263,6 +263,8 @@ def _setup_links(terminal: Vte.Terminal) -> None:
     paths, _resolve_wrapped_url_at for URLs) before deciding what it opens;
     when the geometry can't say, the session's transcript — which has the
     link unwrapped — is asked next (_resolve_from_transcript_at).
+
+    Answers the bare names' half, whose end is the caller's to say (`retire`).
     """
     terminal.set_allow_hyperlink(True)
     tag_kinds: dict[int, str] = {}
@@ -276,11 +278,12 @@ def _setup_links(terminal: Vte.Terminal) -> None:
         tag = terminal.match_add_regex(regex, 0)
         terminal.match_set_cursor_name(tag, "pointer")
         tag_kinds[tag] = kind
-    _RootNameLinks(terminal, tag_kinds)
+    names = weakly.keep(terminal, _RootNameLinks(terminal, tag_kinds))
 
     def on_pressed(gesture: Gtk.GestureClick, _n_press, x: float, y: float) -> None:
         if not gesture.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
             return
+        terminal = gesture.get_widget()
         kind = "url"
         uri = terminal.check_hyperlink_at(x, y)
         # An OSC 8 hyperlink carries its target in the escape sequence, whole
@@ -314,7 +317,7 @@ def _setup_links(terminal: Vte.Terminal) -> None:
         number = tab.link_clicks.take() if tab is not None else 0
         remotefiles.off_main(
             lambda: _click_target(kind, uri, from_screen, screen, roots, session_id),
-            lambda status, target: _on_click_resolved(terminal, status, target, number),
+            weakly.fn(terminal, _on_click_resolved, number),
             name="link-click",
         )
 
@@ -324,6 +327,7 @@ def _setup_links(terminal: Vte.Terminal) -> None:
     click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     click.connect("pressed", on_pressed)
     terminal.add_controller(click)
+    return names
 
 
 def _is_file_uri(uri: str) -> bool:
@@ -700,13 +704,13 @@ class _RootNameLinks:
     (`remotefiles.covers`, on the store's `refreshed`; PR-3.2).
     Between snapshots the usual guarantees hold: a deleted file's click is
     claimed, resolves nowhere on the service and is swallowed (D40). The
-    terminal's signal closures keep the instance alive; no one else needs
-    to hold it."""
+    terminal keeps the instance (`weakly.keep`), which holds neither it nor the
+    tab. `retire` is its end: a shell page calls it as it closes."""
 
     def __init__(self, terminal: Vte.Terminal, tag_kinds: dict[int, str]) -> None:
-        self._terminal = terminal
+        self._terminal_ref = weakly.ref(terminal)
         self._tag_kinds = tag_kinds
-        self._tab: TerminalTab | None = None
+        self._tab_ref: Callable[[], TerminalTab | None] | None = None
         self._root: str | None = None
         self._names: frozenset[str] | None = None
         self._tag: int | None = None
@@ -715,28 +719,35 @@ class _RootNameLinks:
         self._monitor: str | None = None
         self._refresh_source: int | None = None
         self._asked = 0  # the newest `fs.names` ask: older answers are dropped
-        self._destroyed = False
+        self._retired = False
         # The service refused the root's names (outside every root it
         # knows), and the store's handler that asks again once a row lists
         # a session there: (store, handler id) while it is connected.
         self._refused = False
         self._rows_handler: tuple[GObject.Object, int] | None = None
-        terminal.connect("map", self._on_map)
-        terminal.connect("destroy", self._on_destroy)
+        weakly.connect(terminal, "map", self._on_map)
         # A reconnect re-sends the watch but not what changed meanwhile.
         remotefiles.watcher().on_reset(self._on_reconnect)
 
+    @property
+    def _terminal(self) -> Vte.Terminal | None:
+        return self._terminal_ref()
+
+    @property
+    def _tab(self) -> TerminalTab | None:
+        return self._tab_ref() if self._tab_ref is not None else None
+
     def _on_reconnect(self) -> None:
-        if self._root is not None and not self._destroyed:
+        if self._root is not None and not self._retired:
             self._apply()
 
     def _on_map(self, _terminal: Vte.Terminal) -> None:
-        if self._root is not None:
+        if self._root is not None or self._retired:
             return  # re-mapped (panel swap); the tag and watch live on
         tab = self._terminal.get_ancestor(TerminalTab)
         if tab is None:
             return
-        self._tab = tab
+        self._tab_ref = weakly.ref(tab)
         tab.register_root_name_links(self)
         self._rebuild(tab.link_root)
 
@@ -764,8 +775,8 @@ class _RootNameLinks:
             self._monitor = None
 
     def _on_root_changed(self, _event: dict) -> None:
-        if self._refresh_source is None and not self._destroyed:
-            self._refresh_source = GLib.timeout_add(500, self._refresh)
+        if self._refresh_source is None and not self._retired:
+            self._refresh_source = GLib.timeout_add(500, weakly.callback(self._refresh))
 
     def _refresh(self) -> bool:
         self._refresh_source = None
@@ -775,18 +786,17 @@ class _RootNameLinks:
     def _apply(self) -> None:
         """Ask the service for the root's names; `_landed` applies them."""
         root = self._root
-        if root is None or self._destroyed:
+        if root is None or self._retired:
             return
         self._asked += 1
-        asked = self._asked
         remotefiles.off_main(
             lambda: remotefiles.root_names(root),
-            lambda status, value: self._landed(asked, root, status, value),
+            weakly.callback(self._landed, self._asked, root),
             name="root-names",
         )
 
-    def _landed(self, asked: int, root: str, status: str, value: object) -> None:
-        if self._destroyed or asked != self._asked or root != self._root:
+    def _landed(self, status: str, value: object, asked: int, root: str) -> None:
+        if self._terminal is None or self._retired or asked != self._asked or root != self._root:
             return
         if status == "ok":
             names = frozenset(value[0])
@@ -811,7 +821,7 @@ class _RootNameLinks:
         store = getattr(Gio.Application.get_default(), "store", None)
         if store is None or not hasattr(store, "row_ids"):
             return
-        self._rows_handler = (store, store.connect("refreshed", self._on_rows))
+        self._rows_handler = (store, weakly.connect(store, "refreshed", self._on_rows))
 
     def _drop_rows(self) -> None:
         if self._rows_handler is not None:
@@ -824,7 +834,7 @@ class _RootNameLinks:
         covers is asked about again, its watch sent again with it (the
         watch was refused by the same rule)."""
         root = self._root
-        if not self._refused or root is None or self._destroyed:
+        if not self._refused or root is None or self._retired:
             self._drop_rows()
             return
         sessions = store.known_sessions
@@ -852,13 +862,18 @@ class _RootNameLinks:
         self._terminal.match_set_cursor_name(self._tag, "pointer")
         self._tag_kinds[self._tag] = "file"
 
-    def _on_destroy(self, _terminal: Vte.Terminal) -> None:
-        self._destroyed = True
+    def retire(self) -> None:
+        """The terminal is over: what the service watches for it, and the tab's
+        record of it, go. Idempotent. One that is never retired loses its watch
+        at the root's next change (`remotefiles.Watcher` holds it weakly)."""
+        if self._retired:
+            return
+        self._retired = True
         remotefiles.watcher().off_reset(self._on_reconnect)
         self._drop_rows()
-        if self._tab is not None:
-            self._tab.unregister_root_name_links(self)
-            self._tab = None
+        if (tab := self._tab) is not None:
+            tab.unregister_root_name_links(self)
+        self._tab_ref = None
         self._unwatch()
         if self._refresh_source is not None:
             GLib.source_remove(self._refresh_source)
@@ -1083,7 +1098,7 @@ class PrChipRow(Gtk.Widget):
         # change (the box would allocate again mid-allocation) — so the report
         # waits for idle. Reading the flag then, not capturing it now, keeps a
         # stale queued report from contradicting a newer one.
-        GLib.idle_add(self._deliver_overflow)
+        GLib.idle_add(weakly.callback(self._deliver_overflow))
 
     def _deliver_overflow(self) -> bool:
         self._on_overflow_changed(self._overflowing)
@@ -1140,16 +1155,16 @@ class PanelTerminal(Gtk.Box):
         box_lookup: Callable[[], str] | None = None,
         history_lookup: Callable[[], str | None] | None = None,
         handle_lookup: Callable[[], str | None] | None = None,
-        keeps_lookup: Callable[[], bool] | None = None,
         on_ordinal: Callable[[int], None] | None = None,
         network: bool = False,
         offer_lookup: Callable[[], bool] | None = None,
         routes_lookup: Callable[[], list[str]] | None = None,
         on_open_new: Callable[[PanelTerminal], None] | None = None,
     ) -> None:
-        """*keeps_lookup* (`TerminalTab.keeps_shells`) says whether the shell
-        runs on when this widget goes with no close of its own; none, and it
-        ends with it. *on_ordinal* hears the ordinal the service filed the
+        """Every callable is the tab's, handed over through `weakly`. Whether the
+        shell ends or runs on is said to the page by whoever takes it away
+        (`release_pty`, `detach_pty`); nothing happens to it when the widget is
+        freed. *on_ordinal* hears the ordinal the service filed the
         shell under. *handle_lookup* (`() -> the tab's session's handle`) names the
         agent session this shell is a panel of, so the service re-files its
         history when that session resolves (`PanelShells.rekey`,
@@ -1183,7 +1198,6 @@ class PanelTerminal(Gtk.Box):
         self._box_lookup = box_lookup
         self._history_lookup = history_lookup
         self._handle_lookup = handle_lookup
-        self._keeps_lookup = keeps_lookup
         self._on_ordinal = on_ordinal
         self._offer_lookup = offer_lookup
         self._routes_lookup = routes_lookup
@@ -1234,9 +1248,14 @@ class PanelTerminal(Gtk.Box):
         # sandboxed shell with no plan yet has no pty to paint into).
         self._history_paint: str | None = None
         self.terminal = ptyclient.ClientVte()
-        self._client = _pty_client(self._on_service_output, self._on_service_event)
+        self._client = _pty_client(
+            weakly.callback(self._on_service_output), weakly.callback(self._on_service_event)
+        )
         self._view = ptyclient.ClientTerminal(
-            self.terminal, self._client, on_exited=self._on_pty_exited, on_pty_event=self._on_pty_event
+            self.terminal,
+            self._client,
+            on_exited=weakly.callback(self._on_pty_exited),
+            on_pty_event=weakly.callback(self._on_pty_event),
         )
         self.terminal.set_scrollback_lines(10_000)
         self.terminal.set_scroll_on_output(False)
@@ -1245,8 +1264,8 @@ class PanelTerminal(Gtk.Box):
         # The sound belongs to the window, not to VTE (see Window._on_bell);
         # all this terminal does with a BEL is say that one arrived.
         self.terminal.set_audible_bell(False)
-        self.terminal.connect("bell", lambda *_: self.emit("bell"))
-        _setup_links(self.terminal)
+        weakly.connect_fn(self.terminal, "bell", self, lambda page, _terminal: page.emit("bell"))
+        self._name_links = _setup_links(self.terminal)
         vtekeys.setup_smooth_scroll(self.terminal)
         vtekeys.setup_scroll_zoom(self.terminal)
 
@@ -1256,12 +1275,9 @@ class PanelTerminal(Gtk.Box):
         self.append(self._frame)
 
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key_pressed)
+        weakly.connect(keys, "key-pressed", self._on_key_pressed)
         self.terminal.add_controller(keys)
-        self.connect("map", self._on_map)
-        # A page destroyed with no close of its own (its tab's window closed
-        # with idle tabs): the tab's rule says whether the shell outlives it.
-        self.connect("destroy", lambda *_a: self._on_destroyed())
+        weakly.connect(self, "map", self._on_map)
 
     @property
     def ever_spawned(self) -> bool:
@@ -1410,7 +1426,7 @@ class PanelTerminal(Gtk.Box):
             self._frame.set_network_banner(
                 _("This terminal's network ended with the agent it was opened beside"),
                 _("Open New") if self._can_open_network() else None,
-                self._open_new,
+                weakly.callback(self._open_new),
             )
         elif self._waiting:
             self._frame.set_network_banner(_("Waiting for this session's client network"))
@@ -1445,13 +1461,8 @@ class PanelTerminal(Gtk.Box):
     def _on_map(self, _widget) -> None:
         if not self._waiting:
             return
-
-        def shown() -> bool:
-            self.retry_reach()
-            return GLib.SOURCE_REMOVE
-
         # Not from here: a page is mapped in the middle of dock surgery.
-        GLib.idle_add(shown, priority=GLib.PRIORITY_DEFAULT)
+        GLib.idle_add(weakly.callback(self.retry_reach), priority=GLib.PRIORITY_DEFAULT)
 
     def _close_plain_shell(self, pty: int) -> None:
         """The service lists `reach-shell` and started an ordinary shell when
@@ -1721,23 +1732,20 @@ class PanelTerminal(Gtk.Box):
                 client.request({"t": "close", "pty": view.pty, "mode": "kill"})
             except (RequestRefused, ValueError):
                 pass
-        view.detach()
-        client.close()
+        self._let_go()
+
+    def _let_go(self) -> None:
+        """This page shows no shell any more, whatever became of the shell."""
+        self._view.detach()
+        self._client.close()
+        self._name_links.retire()
 
     def detach_pty(self) -> None:
         """Stop showing the shell and leave it running on the service, where
         its session finds it again (as `TerminalTab.detach_pty` leaves an
         agent). Idempotent, and nothing for a page released already."""
-        if self._client.closed:
-            return
-        self._view.detach()
-        self._client.close()
-
-    def _on_destroyed(self) -> None:
-        if self._keeps_lookup is not None and self._keeps_lookup():
-            self.detach_pty()
-        else:
-            self.release_pty()
+        if not self._client.closed:
+            self._let_go()
 
     def close_pty(self) -> None:
         """End the shell's pty on the service and keep its history (the
@@ -1751,8 +1759,7 @@ class PanelTerminal(Gtk.Box):
                 client.request({"t": "close", "pty": view.pty, "mode": "kill"})
             except (RequestRefused, ValueError):
                 pass
-        view.detach()
-        client.close()
+        self._let_go()
 
     def reattach(self) -> None:
         """The link came back (spec §3.20): show the shell's pty again; a
@@ -1851,19 +1858,18 @@ class PanelTerminal(Gtk.Box):
         if self._shell_cwd(shell_pid) == cwd:
             return
         self._cd_seq += 1
-        seq = self._cd_seq
-
-        def landed(status: str, found: object) -> None:
-            if seq != self._cd_seq or status != "ok" or not found.is_dir:
-                return  # a newer move, or nowhere to move to
-            pid = self._shell_pid()
-            if pid is None or self.has_running_command() or self._shell_cwd(pid) == cwd:
-                return  # it exited, got busy or got there while the service answered
-            # The line reset clears any half-typed input before the cd; see
-            # shellinput for what else can be sitting on that line.
-            self._write(shell_command(f"cd {shlex.quote(cwd)}\n").encode())
-
+        landed = weakly.callback(self._cwd_landed, self._cd_seq, cwd)
         remotefiles.off_main(lambda: remotefiles.stat_path(cwd), landed, name="shell-cwd-stat")
+
+    def _cwd_landed(self, status: str, found: object, seq: int, cwd: str) -> None:
+        if seq != self._cd_seq or status != "ok" or not found.is_dir:
+            return  # a newer move, or nowhere to move to
+        pid = self._shell_pid()
+        if pid is None or self.has_running_command() or self._shell_cwd(pid) == cwd:
+            return  # it exited, got busy or got there while the service answered
+        # The line reset clears any half-typed input before the cd; see
+        # shellinput for what else can be sitting on that line.
+        self._write(shell_command(f"cd {shlex.quote(cwd)}\n").encode())
 
     def has_running_command(self) -> bool:
         """True when something other than the shell owns the terminal's
@@ -2472,19 +2478,24 @@ class TerminalTab(Gtk.Box):
         panel_right = bool(settings) and settings.get("panel_position") == "right"
         self._dock = PanelDock(
             terminal=stage,
-            strip_factory=self._make_panel_strip,
+            strip_factory=weakly.callback(self._make_panel_strip),
             home_position="right" if panel_right else "bottom",
         )
-        self._dock.connect("bell", lambda *_: self.emit("bell"))
-        self._dock.connect(
+        weakly.connect_fn(self._dock, "bell", self, lambda tab, _dock: tab.emit("bell"))
+        weakly.connect_fn(
+            self._dock,
             "size-changed",
-            lambda _d, scope, mode, size: self.emit("panel-size-changed", scope, mode, size),
+            self,
+            lambda tab, _dock, scope, mode, size: tab.emit("panel-size-changed", scope, mode, size),
         )
-        self._dock.connect(
-            "home-changed", lambda _d, mode: self.emit("panel-position-changed", mode)
+        weakly.connect_fn(
+            self._dock,
+            "home-changed",
+            self,
+            lambda tab, _dock, mode: tab.emit("panel-position-changed", mode),
         )
-        self._dock.set_focus_terminal(self.grab_terminal_focus)
-        self._dock.set_page_factory(self._make_panel_page)
+        self._dock.set_focus_terminal(weakly.callback(self.grab_terminal_focus))
+        self._dock.set_page_factory(weakly.callback(self._make_panel_page))
 
         # Editor panel: a full-height right column beside the terminal↔shell
         # split above, in a new outer paned. Built now (but hidden) rather
@@ -3596,7 +3607,7 @@ class TerminalTab(Gtk.Box):
         # order the work happened. Unlike their neighbours they act rather
         # than copy: a click opens the PR's actions, and its page on GitHub
         # is a right-click (or the menu's own "Open on GitHub" row) away.
-        self._pr_chips = PrChipRow(_PR_CHIP_SPACING, self._on_pr_overflow_changed)
+        self._pr_chips = PrChipRow(_PR_CHIP_SPACING, weakly.callback(self._on_pr_overflow_changed))
         # Leading the row, where the oldest dropped chip would be: an ellipsis
         # opens the full list, titles and all. It only shows once the row has
         # had to drop a chip (PrChipRow reports that), because that is when
@@ -4126,7 +4137,7 @@ class TerminalTab(Gtk.Box):
         )
         # The chip is the shortest way to read a PR: its page docked beside the
         # session, on a plain click.
-        prmenu.attach_view(chip, pr, self.open_pr_page)
+        prmenu.attach_view(chip, pr, weakly.callback(self.open_pr_page))
         # And the shortest way to do something about it: the same actions the
         # footer's PR list offers, opened on the chip itself.
         prmenu.attach_actions(chip, pr, self._pr_action_host())
@@ -4147,16 +4158,19 @@ class TerminalTab(Gtk.Box):
         Whether a merge asks first isn't about the session at all — it is the
         app's confirm_merges setting — but it rides here for the same reason
         the rest does: this is what a PR's actions have to ask on the click.
+
+        A menu or a page may keep it: it does not keep the tab. Asked of a tab
+        that is gone, it is a session with none.
         """
         return prmenu.ActionHost(
-            prompt_block=self.prompt_block,
-            has_changes=lambda: has_changes(self.current_agent_cwd()),
-            send_prompt=self.inject_prompt,
-            refresh=self._request_update,
-            view_pr=self.open_pr_page,
-            view_unresolved=lambda pr: self.open_pr_page(pr, unresolved=True),
-            confirm_merges=lambda: self._confirm_merges,
-            archive=self._archive_this_session if self.session_id else None,
+            prompt_block=weakly.callback(self.prompt_block, dead=_("This session has no tab open.")),
+            has_changes=weakly.fn(self, lambda tab: has_changes(tab.current_agent_cwd()), dead=False),
+            send_prompt=weakly.callback(self.inject_prompt),
+            refresh=weakly.callback(self._request_update),
+            view_pr=weakly.callback(self.open_pr_page),
+            view_unresolved=weakly.fn(self, lambda tab, pr: tab.open_pr_page(pr, unresolved=True)),
+            confirm_merges=weakly.fn(self, lambda tab: tab._confirm_merges, dead=True),
+            archive=weakly.callback(self._archive_this_session) if self.session_id else None,
         )
 
     def _archive_this_session(self) -> None:
@@ -4767,19 +4781,17 @@ class TerminalTab(Gtk.Box):
         if self._attachments_view is not None:
             return self._attachments_view
         view = attachpanel.AttachmentsView(
-            open_image=self._show_attachment,
-            forget=self.forget_attachment,
-            notify=self.feed_message,
-            session_key=self.image_session,
+            open_image=weakly.callback(self._show_attachment),
+            forget=weakly.callback(self.forget_attachment),
+            notify=weakly.callback(self.feed_message),
+            session_key=weakly.callback(self.image_session, dead=""),
         )
         view.set_size_request(attachpanel.PANEL_WIDTH, -1)
-        view.connect("close-requested", lambda *_a: self.close_attachments())
-        view.connect(
-            "dock-toggle-requested", lambda *_a: self._toggle_attachments_dock()
-        )
+        weakly.connect(view, "close-requested", self.close_attachments, drop=True)
+        weakly.connect(view, "dock-toggle-requested", self._toggle_attachments_dock, drop=True)
         # On screen is seen: the badge is cleared by the panel actually
         # reaching a screen, whichever way it got there.
-        view.connect("map", lambda *_a: self._clear_attachment_news())
+        weakly.connect(view, "map", self._clear_attachment_news, drop=True)
         self._attachments_view = view
         revealer = Gtk.Revealer(
             # SLIDE_LEFT is where it travels, not where it comes from: the
@@ -4941,7 +4953,7 @@ class TerminalTab(Gtk.Box):
             revealer.set_child(None)
             view.set_docked(True)
             self._attachments_page = attachpanel.AttachmentsPage(
-                view, on_closed=self._on_attachments_page_closed
+                view, on_closed=weakly.callback(self._on_attachments_page_closed)
             )
             self._sync_attachments_handle()
             self._dock.open_page(self._attachments_page, side="right", focus=focus)
@@ -5351,26 +5363,26 @@ class TerminalTab(Gtk.Box):
         if self._composer is not None:
             return self._composer
         self._composer = ComposerView(
-            pick_attach=self._pick_file_for_composer,
+            pick_attach=weakly.callback(self._pick_file_for_composer),
             # The view is its own drop target (see _setup_drop there); it
             # borrows this tab's provider and cwd through these, read live
             # at each call so a cwd change between drops is honored.
-            file_reference=lambda path: self.provider.file_reference(
-                path, self.current_agent_cwd()
+            file_reference=weakly.fn(
+                self, lambda tab, path: tab.provider.file_reference(path, tab.current_agent_cwd())
             ),
-            notify=self.feed_message,
-            toast=lambda text: self.emit("toast", text),
+            notify=weakly.callback(self.feed_message),
+            toast=weakly.fn(self, lambda tab, text: tab.emit("toast", text)),
             # Drops and pastes are uploaded for this tab's session, and the
             # previews' blobs asked for it (PR-2.7).
-            upload_session=self.upload_session,
-            image_session=self.image_session,
+            upload_session=weakly.callback(self.upload_session),
+            image_session=weakly.callback(self.image_session, dead=""),
             # The chrome's model picker, persistent for the button that owns
             # it (its content refills itself each show); what a pick means —
             # posting the switch command to the chat — is this tab's business,
             # like the view's every other signal.
             model_popover=(
                 modelmenu.new_model_popover(
-                    lambda: self._footer_model, self.switch_model
+                    weakly.fn(self, lambda tab: tab._footer_model), weakly.callback(self.switch_model)
                 )
                 if self._can_switch_model()
                 else None
@@ -5378,7 +5390,9 @@ class TerminalTab(Gtk.Box):
             # Its effort picker, on the same terms.
             effort_popover=(
                 modelmenu.new_effort_popover(
-                    lambda: self._footer_effort, lambda: self._footer_model, self.switch_effort
+                    weakly.fn(self, lambda tab: tab._footer_effort),
+                    weakly.fn(self, lambda tab: tab._footer_model),
+                    weakly.callback(self.switch_effort),
                 )
                 if self._can_switch_effort()
                 else None
@@ -5393,11 +5407,9 @@ class TerminalTab(Gtk.Box):
         self._composer.set_effort_name(
             modelmenu.effort_label(self._footer_effort) if self._footer_effort else None
         )
-        self._composer.connect("send-requested", self._on_composer_send)
-        self._composer.connect("close-requested", lambda *_a: self.close_composer())
-        self._composer.connect(
-            "dock-toggle-requested", lambda *_a: self._toggle_composer_dock()
-        )
+        weakly.connect(self._composer, "send-requested", self._on_composer_send)
+        weakly.connect(self._composer, "close-requested", self.close_composer, drop=True)
+        weakly.connect(self._composer, "dock-toggle-requested", self._toggle_composer_dock, drop=True)
         revealer = Gtk.Revealer(
             transition_type=Gtk.RevealerTransitionType.SLIDE_UP,
             valign=Gtk.Align.END,
@@ -5818,7 +5830,9 @@ class TerminalTab(Gtk.Box):
             revealer.set_visible(False)
             revealer.set_child(None)
             composer.set_docked(True)
-            self._composer_page = ComposerPage(composer, on_closed=self._on_composer_page_closed)
+            self._composer_page = ComposerPage(
+                composer, on_closed=weakly.callback(self._on_composer_page_closed)
+            )
             self._sync_composer_overlay_btn()
             self._dock.open_page(self._composer_page, side="below")
 
@@ -6070,23 +6084,26 @@ class TerminalTab(Gtk.Box):
     def _make_panel_strip(self) -> PanelStrip:
         """The dock's strip factory: every strip spawns this tab's shells
         (numbered dock-wide) at the agent's current working directory."""
-        strip = PanelStrip(shell_factory=self._make_panel_shell)
-        strip.set_cwd_lookup(self.current_agent_cwd)
+        strip = PanelStrip(shell_factory=weakly.callback(self._make_panel_shell))
+        strip.set_cwd_lookup(weakly.callback(self.current_agent_cwd))
         # The tab menu's "New sandboxed shell", for as long as there is a
         # box to open one in.
         strip.set_sandboxed_shell_offer(
-            lambda: self.session.sandbox_plan_path is not None and apilink.has(protocol.CAP_SHELLS)
+            weakly.fn(
+                self,
+                lambda tab: tab.session.sandbox_plan_path is not None and apilink.has(protocol.CAP_SHELLS),
+            )
         )
         # And its "New network terminal", while the session has a network to
         # open one in.
-        strip.set_network_shell_offer(self._shell_offer)
+        strip.set_network_shell_offer(weakly.callback(self._shell_offer))
         # And its "New local terminal", with the service on another machine.
-        strip.set_local_terminal_offer(self._local_offer, self._make_local_terminal)
+        strip.set_local_terminal_offer(self._local_offer, weakly.callback(self._make_local_terminal))
         # A page arriving or the last one leaving is what makes (or unmakes)
         # a new-chat screen a draft worth keeping; no-ops after the session
         # starts (see _note_new_chat_change).
-        strip.connect("empty", lambda *_a: self._note_new_chat_change())
-        strip.connect("page-touched", lambda *_a: self._note_new_chat_change())
+        weakly.connect(strip, "empty", self._note_new_chat_change, drop=True)
+        weakly.connect(strip, "page-touched", self._note_new_chat_change, drop=True)
         return strip
 
     def _make_panel_shell(self, sandboxed: bool = False, reach: bool = False) -> PanelTerminal:
@@ -6100,20 +6117,19 @@ class TerminalTab(Gtk.Box):
         *reach* builds a Network terminal, which waits the same way for the
         session's client network. Every shell gets what one needs: the service
         can say of a shell that runs that it is one."""
-        lookup = (lambda: self.session.sandbox_plan_path) if sandboxed else None
-        box = (lambda: self.session.sandbox_box) if sandboxed else None
+        lookup = weakly.fn(self, lambda tab: tab.session.sandbox_plan_path) if sandboxed else None
+        box = weakly.fn(self, lambda tab: tab.session.sandbox_box) if sandboxed else None
         shell = PanelTerminal(
             self._dock.next_shell_number(),
             plan_lookup=lookup,
             box_lookup=box,
-            history_lookup=self._shell_history_key,
-            handle_lookup=lambda: self.session.handle,
-            keeps_lookup=self.keeps_shells,
-            on_ordinal=self._dock.note_ordinal,
+            history_lookup=weakly.callback(self._shell_history_key),
+            handle_lookup=weakly.fn(self, lambda tab: tab.session.handle),
+            on_ordinal=weakly.callback(self._dock.note_ordinal),
             network=reach,
-            offer_lookup=self._shell_offer,
-            routes_lookup=self._reach_chip.lent_routes,
-            on_open_new=self._reopen_network_shell,
+            offer_lookup=weakly.callback(self._shell_offer),
+            routes_lookup=weakly.callback(self._reach_chip.lent_routes, dead=()),
+            on_open_new=weakly.callback(self._reopen_network_shell),
         )
         shell.hist = self._dock.next_hist_ordinal()
         return shell
@@ -6191,7 +6207,7 @@ class TerminalTab(Gtk.Box):
         page = github_url(self._cwd)
         return PrViewPage(
             pr,
-            host_factory=self._pr_action_host,
+            host_factory=weakly.callback(self._pr_action_host, dead=prmenu.NO_HOST),
             pr_store=self._pr_store,
             home_repository=page.removeprefix("https://github.com/") if page else None,
         )
@@ -6400,7 +6416,9 @@ class TerminalTab(Gtk.Box):
         composer = self._ensure_composer()
         self._composer_revealer.set_child(None)
         composer.set_docked(True)
-        self._composer_page = ComposerPage(composer, on_closed=self._on_composer_page_closed)
+        self._composer_page = ComposerPage(
+            composer, on_closed=weakly.callback(self._on_composer_page_closed)
+        )
         self._sync_composer_overlay_btn()
         self._seed_docked_composer()
         return self._composer_page
@@ -6422,7 +6440,7 @@ class TerminalTab(Gtk.Box):
         self._attachments_revealer.set_child(None)
         view.set_docked(True)
         self._attachments_page = attachpanel.AttachmentsPage(
-            view, on_closed=self._on_attachments_page_closed
+            view, on_closed=weakly.callback(self._on_attachments_page_closed)
         )
         self._sync_attachments_handle()
         return self._attachments_page

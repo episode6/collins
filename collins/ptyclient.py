@@ -73,7 +73,7 @@ from collections.abc import Callable
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Vte
 
-from . import sizerole
+from . import sizerole, weakly
 from .api import protocol
 from .i18n import _
 from .mouserate import MOTION_COALESCE_MS, MotionCoalescer, is_passive
@@ -141,13 +141,17 @@ class PinBox(Gtk.Widget):
     def __init__(self, child: Gtk.Widget, terminal: Vte.Terminal) -> None:
         super().__init__()
         self._child = child
-        self._terminal = terminal
+        self._terminal_ref = weakly.ref(terminal)
         self._grid: tuple[int, int] | None = None  # pinned to this grid
         # What surrounds the terminal's content box (see the class
         # docstring), from the last unpinned allocation; None until then.
         self._chrome: tuple[int, int] | None = None
         self.set_overflow(Gtk.Overflow.HIDDEN)
         child.set_parent(self)
+
+    @property
+    def _terminal(self) -> Vte.Terminal | None:
+        return self._terminal_ref()
 
     @property
     def pinned(self) -> bool:
@@ -204,12 +208,13 @@ class TerminalFrame(Gtk.Box):
     around the VTE inside a `PinBox`, under an `Adw.Banner` that says whom
     the pty is sized for while this client is not the active one, with
     *Use this size* (§3.24, PR-3.5). Built in place of the bare scrolled
-    window; the view drives it (`ClientTerminal.frame`). Above that banner is
+    window; the view drives it (`ClientTerminal.frame`) and is not held by it:
+    the page or the tab that made the view does. Above that banner is
     one its page drives, for a Network terminal (`set_network_banner`)."""
 
     def __init__(self, view: ClientTerminal) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
-        self.view = view
+        self._view_ref = weakly.ref(view)
         self.scrolled = Gtk.ScrolledWindow(child=view.terminal, vexpand=True)
         self.scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self.pinbox = PinBox(self.scrolled, view.terminal)
@@ -219,16 +224,20 @@ class TerminalFrame(Gtk.Box):
         self.banner = Adw.Banner(title="", button_label=_("Use this size"), revealed=False)
         # The device is another machine's name (rule 5): shown as text.
         self.banner.set_use_markup(False)
-        self.banner.connect("button-clicked", lambda *_a: view.take_size())
+        weakly.connect(self.banner, "button-clicked", view.take_size, drop=True)
         self.network_banner = Adw.Banner(title="", revealed=False)
         self.network_banner.set_use_markup(False)
-        self.network_banner.connect("button-clicked", self._on_network_clicked)
+        weakly.connect(self.network_banner, "button-clicked", self._on_network_clicked)
         self._network_clicked: Callable[[], None] | None = None
         self.append(self.network_banner)
         self.append(self.banner)
         self.append(self.pinbox)
         view.frame = self
         self.show_role(view.role)
+
+    @property
+    def view(self) -> ClientTerminal | None:
+        return self._view_ref()
 
     def set_network_banner(
         self, title: str | None, button: str | None = None, on_click: Callable[[], None] | None = None
@@ -262,7 +271,7 @@ class ClientTerminal:
     allocation, or any `Vte.Terminal` the caller sizes itself); *client*
     the API client; *on_exited* hears `pty-exited`'s status (None for
     unknown); *on_pty_event* every `pty` event, after the sizing rule has
-    had it."""
+    had it. The terminal does not keep it: whoever makes one holds it."""
 
     def __init__(
         self,
@@ -277,7 +286,7 @@ class ClientTerminal:
         self.pty: int | None = None
         self._on_exited = on_exited
         self._on_pty_event = on_pty_event
-        self.guard = RedrawGuard(self._arm, GLib.source_remove)
+        self.guard = RedrawGuard(weakly.callback(self._arm), GLib.source_remove)
         self._focus_reporting = False  # the redraw's preamble turned it on
         self._nul_warned = False
         self._exited = False
@@ -297,13 +306,13 @@ class ClientTerminal:
         # For good.
         self.touched = False
         self.lost_role = False
-        terminal.connect("commit", self._on_commit)
-        terminal.connect("notify::has-focus", self._on_focus_changed)
+        weakly.connect(terminal, "commit", self._on_commit)
+        weakly.connect(terminal, "notify::has-focus", self._on_focus_changed)
         # A click into a pinned terminal takes the size (§3.3): capture
         # phase and never claimed, so the click still lands in VTE.
         click = Gtk.GestureClick(button=0)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        click.connect("pressed", self._on_pressed)
+        weakly.connect(click, "pressed", self._on_pressed)
         terminal.add_controller(click)
         self.click = click
         # The drag of a selection, off the raw events: a click gesture stops
@@ -311,11 +320,11 @@ class ClientTerminal:
         self.hold = SelectionHold()
         drag = Gtk.EventControllerLegacy()
         drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        drag.connect("event", self._on_pointer_event)
+        weakly.connect(drag, "event", self._on_pointer_event)
         terminal.add_controller(drag)
-        terminal.connect("unmap", lambda *_a: self._end_hold())
+        weakly.connect(terminal, "unmap", self._end_hold, drop=True)
         if isinstance(terminal, ClientVte):
-            terminal.on_allocated = self._on_allocated
+            terminal.on_allocated = weakly.callback(self._on_allocated)
 
     @property
     def active(self) -> bool:

@@ -216,7 +216,7 @@ neither a launch nor a reconnect owes pages for old PRs.
 
 Subscribers: sidebar rows connect in `__init__` and disconnect in `do_unroot`;
 tabs via `set_pr_store` (from `window._add_tab`), disconnected on `destroy`
-(tabs survive unroot when moving windows). `PrViewPage.sync_summary()` must
+(tabs survive unroot when moving windows); a page in its `page_closed`. `PrViewPage.sync_summary()` must
 stay a pure `prstatus.known()` read — a fetch there loops
 fetch → absorb → hub. Session retitling after PRs (`pr_title_sessions`) rides
 `session-changed`. Never reintroduce per-surface relays (`prs-changed`,
@@ -564,7 +564,8 @@ neighbour is `PrViewPage._open_stack_entry`: the host's `view_pr` (the
 tab's `open_pr_page`; None does nothing) on a `GLib.timeout_add(0, …)`,
 since it is dock surgery asked from a click inside the dock. A
 right-click, the menu key (or Shift+F10) or a click on the page's own node opens
-`_stack_popover` parented to the node (`RIGHT`, unparented on close):
+`_stack_popover`, popped by `contextmenu.popup_from` (`RIGHT`; it hangs on the
+box around the node, and `StackRail.popover_of(node)` finds it):
 the title, one dim line of `prstack.status_line(pr)` (the tooltip's
 second line, so the two cannot drift), *Open* (not on the page's own) and
 *Open on GitHub*. Under them (`_stack_popover_actions`), with
@@ -621,8 +622,7 @@ folds, expansion and scroll survive, re-pinning scroll from the frame clock's
 `layout` phase (an idle reads stale bounds). Failures keep the last content
 under a banner. Font scale is a display-level provider keyed on
 `.pr-view-page` (`pr_font_scale`); buttons and popovers take the inverse
-to stay at the app's size, **once**: a popover parented to a button (a
-stack node's) and a button inside a popover are held at what they inherit,
+to stay at the app's size, **once**: a popover and a button inside a popover are held at what they inherit,
 or each would shrink again (at 120% a button in a node's popover came out
 at 9 px; `check_pr_stack_rail.py` measures it). Busy buttons swap to a spinner in a
 `Gtk.Stack` and stay held until the re-read lands on **both** branches
@@ -814,6 +814,19 @@ binary file *does* get a "Binary files differ" patch, so `patch is None`
 means over-cap).
 Avatars are `github.com/<login>.png`, logins gated to GitHub's username
 alphabet.
+
+## A page that closes
+
+It is freed there and then (`pr_close` in `check_widget_leak_panels.py`), so
+nothing of it may count on staying: its handlers go through `weakly`, its reads
+land with `weakly.callback` and do nothing once it has gone, and
+`page_closed` takes it off the style manager and the hub. **What was being
+written finishes**: a merge, a comment, a review, a reply and a resolved thread
+hand their worker `_until_landed(widget, landed)` (`weakly.landing`), which keeps
+the page until gh has answered, so the PR is still marked due, the tab still
+hears of it and a merge-and-archive still archives. A new write goes the same
+way. `_pr_action_host` hands out weak callables: a page or a menu may keep the
+host, and one whose tab has gone answers as `prmenu.NO_HOST`.
 
 ## Footguns
 

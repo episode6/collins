@@ -33,7 +33,7 @@ from urllib.parse import quote
 
 from gi.repository import Gio, GLib
 
-from . import apilink, dropimages, uploads
+from . import apilink, dropimages, uploads, weakly
 from .api import protocol
 from .i18n import _
 
@@ -78,6 +78,10 @@ def upload(data: bytes, name: str, session: str | None = None, link: apilink.Lin
 
 
 def _later(work: Callable[[], object], land: Callable[[object], None], name: str) -> None:
+    """*land*, and the composer it leads to, is kept until the answer is here:
+    what became of a file somebody dropped is said, whatever closed meanwhile."""
+    land = weakly.landing(land)
+
     def run() -> None:
         try:
             result = work()

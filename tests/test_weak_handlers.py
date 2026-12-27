@@ -4,7 +4,7 @@
 
 `tests/weak_handlers.py` is the walker and says what it looks for;
 `collins/weakly.py` is what to use instead. This keeps the obvious from coming
-back. The gate is `scripts/check_widget_leak.py`, which looks at what is freed.
+back. The gate is `scripts/check_widget_leak*.py`, which look at what is freed.
 """
 
 import textwrap
@@ -25,6 +25,23 @@ CONVERTED = (
     "imagediff.py",
     "keyedslots.py",
     "sourcegutter.py",
+    "contextmenu.py",
+    "paneldock.py",
+    "panelstrip.py",
+    "paneldnd.py",
+    "panedsizer.py",
+    "ptyclient.py",
+    "localterminal.py",
+    "prview.py",
+    "prstackrail.py",
+    "prmenu.py",
+    "mdwidgets.py",
+    "bodyimages.py",
+    "pictures.py",
+    "copylabel.py",
+    "composer.py",
+    "growbox.py",
+    "attachpanel.py",
 )
 
 # A strong site that is right, with the reason: (module, function, what) as the
@@ -43,8 +60,12 @@ STRONG_OK_CALLS = 1
 # never one of these, it goes through `contextmenu`.
 SET_PARENT_OK: dict[tuple[str, str, str], str] = {
     ("diffview.py", "_SplitPane.__init__", "set_parent"): "its two sides, unparented when it is disposed of",
+    ("ptyclient.py", "PinBox.__init__", "set_parent"): "its one child, unparented when it is disposed of",
+    ("prview.py", "_WrapRow.append", "set_parent"): "its buttons, unparented when it is disposed of",
+    ("contextmenu.py", "popup_at", "set_parent"): "the popover, on its box: this is the one place",
+    ("contextmenu.py", "popup_from", "set_parent"): "the popover, on its box: this is the one place",
 }
-SET_PARENT_OK_CALLS = 2
+SET_PARENT_OK_CALLS = 6
 
 
 def test_no_strong_handler_in_a_converted_module():

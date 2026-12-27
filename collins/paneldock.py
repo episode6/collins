@@ -85,6 +85,11 @@ _HOME_SIDES = {"bottom": "below", "right": "right"}
 _OTHER_AXIS = {"bottom": "right", "right": "bottom"}
 
 
+def _ring(dock, _page) -> None:
+    """A page's bell, or a strip's, as the dock's own."""
+    dock.emit("bell")
+
+
 class _MaxPane(Gtk.Box):
     """Where a maximized page lives: a bare `Adw.TabView` of its own under
     a thin bar whose left end carries the button that puts the page back.
@@ -217,7 +222,7 @@ class PanelDock(Adw.Bin):
         # the stow pane. The pane hangs off the dock's own overlay so the
         # page it holds keeps a parent — and its shell a process — however
         # long it stays hidden; it is never made visible.
-        self._toggle_shell = None
+        self._toggle_ref = None
         self._stowed: _LiftRec | None = None
         self._stow_pane = _StowPane()
         # The page Ctrl+; rotates when the focus has moved on to the agent
@@ -229,7 +234,7 @@ class PanelDock(Adw.Bin):
         # overlay; the drop zones ride the overlay so a page drag can
         # target every leaf's edges at once (paneldnd.DropZones).
         self._content = Adw.Bin(child=terminal)
-        self._zones = paneldnd.DropZones(self._on_zone_drop)
+        self._zones = paneldnd.DropZones(weakly.callback(self._on_zone_drop))
         overlay = Gtk.Overlay(child=self._content)
         overlay.add_overlay(self._zones)
         overlay.add_overlay(self._stow_pane)
@@ -240,7 +245,7 @@ class PanelDock(Adw.Bin):
         # construction, which is what makes the overlay cover the editor
         # column too (see set_maximize_host).
         self._max: _LiftRec | None = None
-        self._max_pane = _MaxPane(self.restore_maximized)
+        self._max_pane = _MaxPane(weakly.callback(self.restore_maximized))
         self._max_host = overlay
         overlay.add_overlay(self._max_pane)
         # Escape puts a maximized page back down. CAPTURE, so it is decided
@@ -249,16 +254,16 @@ class PanelDock(Adw.Bin):
         # reach here (see `_on_max_key` for what a shell keeps).
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._on_max_key)
+        weakly.connect(keys, "key-pressed", self._on_max_key)
         self._max_pane.add_controller(keys)
         # The focus trap that keeps the keyboard inside a maximized page:
-        # the window whose focus it watches while one is up, the handler on
-        # it, and the re-entrancy latch its own grab trips.
-        self._focus_root: Gtk.Window | None = None
+        # the window whose focus it watches while one is up (a `weakly.ref`),
+        # the handler on it, and the re-entrancy latch its own grab trips. A
+        # dock that goes with a page up leaves it to the handler, which finds
+        # its dock gone at the window's next move of the focus and ends there.
+        self._focus_root = None
         self._focus_handler = 0
         self._refocusing = False
-        # The guard group for this dock's strip views dies with the dock.
-        self.connect("destroy", self._on_destroy)
 
     # -- wiring ------------------------------------------------------------
 
@@ -308,6 +313,16 @@ class PanelDock(Adw.Bin):
         self._terminal_extra = max(0, width)
 
     # -- queries -----------------------------------------------------------
+
+    @property
+    def _toggle_shell(self):
+        """What Ctrl+J is bound to. Not kept: a closed one is freed though
+        nobody has asked for it since."""
+        return self._toggle_ref() if self._toggle_ref is not None else None
+
+    @_toggle_shell.setter
+    def _toggle_shell(self, shell) -> None:
+        self._toggle_ref = weakly.ref(shell) if shell is not None else None
 
     @property
     def ever_spawned(self) -> bool:
@@ -618,7 +633,7 @@ class PanelDock(Adw.Bin):
                 # A row of several gave it to the tab beside as this one left.
                 Gtk.Root.set_focus(root, keep)
         if focus and keep is None:
-            GLib.idle_add(widget.grab_page_focus)
+            GLib.idle_add(weakly.callback(widget.grab_page_focus))
 
     def _panel_target(self):
         """The strip Ctrl+J's terminal opens in: a column split off the
@@ -711,9 +726,9 @@ class PanelDock(Adw.Bin):
         still the session tab's bell."""
         rec = self._stowed
         if GObject.signal_lookup("shell-exited", widget.__gtype__):
-            rec.handlers.append(widget.connect("shell-exited", self._on_stowed_shell_exited))
+            rec.handlers.append(weakly.connect(widget, "shell-exited", self._on_stowed_shell_exited))
         if GObject.signal_lookup("bell", widget.__gtype__):
-            rec.handlers.append(widget.connect("bell", lambda *_: self.emit("bell")))
+            rec.handlers.append(weakly.connect_fn(widget, "bell", self, _ring))
 
     def _on_stowed_shell_exited(self, shell) -> None:
         """A stowed shell ran out — a long command that ended in `exit`, or
@@ -996,7 +1011,7 @@ class PanelDock(Adw.Bin):
             self._panes[split].sizer.apply()
         self._reveal_strip(strip)
         if focus:
-            GLib.idle_add(widget.grab_page_focus)
+            GLib.idle_add(weakly.callback(widget.grab_page_focus))
         elif root is not None:
             self._take_back(root, keep, strip, widget)
 
@@ -1067,20 +1082,20 @@ class PanelDock(Adw.Bin):
         being asked for."""
         if self._max is not None and self._max.widget is widget:
             if focus:
-                GLib.idle_add(widget.grab_page_focus)
+                GLib.idle_add(weakly.callback(widget.grab_page_focus))
             return
         self.restore_maximized(focus=focus)
         if self._stowed is not None and self._stowed.widget is widget:
             self._unstow(focus=focus)
             if focus:
-                GLib.idle_add(widget.grab_page_focus)
+                GLib.idle_add(weakly.callback(widget.grab_page_focus))
             return
         for strip in self.strips():
             if widget in strip.pages():
                 strip.select_widget(widget, focus=focus)
                 self._reveal_strip(strip)
                 if focus:
-                    GLib.idle_add(widget.grab_page_focus)
+                    GLib.idle_add(weakly.callback(widget.grab_page_focus))
                 return
 
     def _reveal_strip(self, strip) -> None:
@@ -1286,7 +1301,7 @@ class PanelDock(Adw.Bin):
             # Every page a strip was saved with may have been refused by the
             # page factory; the empty husk collapses like a live one would.
             if strip.page_count == 0:
-                GLib.idle_add(self._collapse_strip, strip)
+                GLib.idle_add(weakly.callback(self._collapse_strip), strip)
 
     def _restore_node(
         self, spec: dict, shell_texts: dict[int, str], live: list[dict]
@@ -1516,13 +1531,14 @@ class PanelDock(Adw.Bin):
         land somewhere. Mirrors `PanelStrip._on_page_attached`."""
         rec = self._max
         if GObject.signal_lookup("shell-exited", widget.__gtype__):
-            rec.handlers.append(widget.connect("shell-exited", self._on_max_shell_exited))
+            rec.handlers.append(weakly.connect(widget, "shell-exited", self._on_max_shell_exited))
         if GObject.signal_lookup("bell", widget.__gtype__):
-            rec.handlers.append(widget.connect("bell", lambda *_: self.emit("bell")))
+            rec.handlers.append(weakly.connect_fn(widget, "bell", self, _ring))
         if GObject.signal_lookup("title-changed", widget.__gtype__):
             rec.handlers.append(
-                widget.connect(
-                    "title-changed", lambda page: self._max_pane.set_page_title(page.page_title())
+                weakly.connect_fn(
+                    widget, "title-changed", self._max_pane,
+                    lambda pane, page: pane.set_page_title(page.page_title()),
                 )
             )
 
@@ -1558,14 +1574,13 @@ class PanelDock(Adw.Bin):
         root = self.get_root()
         if root is None or self._focus_handler:
             return
-        self._focus_root = root
-        self._focus_handler = root.connect(
-            "notify::focus-widget", self._on_root_focus_changed
-        )
+        self._focus_root = weakly.ref(root)
+        self._focus_handler = weakly.connect(root, "notify::focus-widget", self._on_root_focus_changed)
 
     def _disarm_focus_trap(self) -> None:
-        if self._focus_handler and self._focus_root is not None:
-            self._focus_root.disconnect(self._focus_handler)
+        root = self._focus_root() if self._focus_root is not None else None
+        if self._focus_handler and root is not None:
+            root.disconnect(self._focus_handler)
         self._focus_root = None
         self._focus_handler = 0
 
@@ -1592,10 +1607,6 @@ class PanelDock(Adw.Bin):
             rec.widget.grab_page_focus()
         finally:
             self._refocusing = False
-
-    def _on_destroy(self, *_args) -> None:
-        self._disarm_focus_trap()
-        guard.clear_fallback(self)
 
     def _on_max_shell_exited(self, shell) -> None:
         """`exit` typed in a maximized shell: the page goes home and then
@@ -1788,9 +1799,9 @@ class PanelDock(Adw.Bin):
         if self._settings is not None:
             strip.apply_settings(self._settings)
         strip.set_page_mover(self)
-        strip.connect("bell", lambda *_: self.emit("bell"))
-        strip.connect("empty", self._on_strip_empty)
-        strip.connect("page-touched", self._on_page_touched)
+        weakly.connect_fn(strip, "bell", self, _ring)
+        weakly.connect(strip, "empty", self._on_strip_empty)
+        weakly.connect(strip, "page-touched", self._on_page_touched)
         # Native Adwaita tab DnD: this view accepts drops from this dock's
         # other strips and bounces everything else (tabguard). The dock
         # object is the group key; the fallback conjures a strip for a
@@ -1810,7 +1821,7 @@ class PanelDock(Adw.Bin):
             # if a frame came before the collapse, so that the collapse finds
             # it where it was and gives it to the terminal, in either order.
             Gtk.Root.set_focus(root, focus)
-        GLib.idle_add(self._collapse_strip, strip)
+        GLib.idle_add(weakly.callback(self._collapse_strip), strip)
 
     def _collapse_strip(self, strip) -> bool:
         root = self.get_root()
@@ -1844,6 +1855,14 @@ class PanelDock(Adw.Bin):
         if strip is self._home_strip:
             self._stash_home_size()
             self._home_strip = None
+        if refocus and focus is not None:
+            # First, or something of GTK's keeps the strip for good. With the
+            # focus *lost*, the paned: one that looks for the focus widget under
+            # itself and does not find it stops short of letting go of its focus
+            # child. With it in the strip, on the tab that was dragged off, the
+            # window: it takes a reference on what goes with the focus in it,
+            # and not always gives it back.
+            Gtk.Root.set_focus(root, None)
         with self.focus_held(not refocus):  # the terminal can be what is promoted
             self._remove_leaf(strip)
         guard.unregister(strip.tab_view)
@@ -1928,9 +1947,13 @@ class PanelDock(Adw.Bin):
             occupied=managed.get_visible,
             end_child=managed_slot == "b",
         )
-        sizer.set_lookup(lambda axis, s=sizer: self._lookup_size(s, axis))
-        sizer.set_floor(lambda axis, total, s=sizer: self._column_floor(s, axis, total))
-        sizer.connect("size-changed", self._on_strip_size_changed)
+        # What the sizer asks, it is asked about: it must not hold itself.
+        this = weakly.ref(sizer)
+        sizer.set_lookup(weakly.fn(self, lambda dock, axis: dock._lookup_size(this(), axis)))
+        sizer.set_floor(
+            weakly.fn(self, lambda dock, axis, total: dock._column_floor(this(), axis, total))
+        )
+        weakly.connect(sizer, "size-changed", self._on_strip_size_changed)
         rec = _PaneRec(paned, sizer, managed)
         self._panes[split] = rec
         # The terminal's side soaks up window resizes; the strip side keeps

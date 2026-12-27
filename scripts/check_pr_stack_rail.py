@@ -55,6 +55,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 
 E2E = tempfile.mkdtemp(prefix="collins-prrail-")
 RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
@@ -79,6 +80,7 @@ import e2e_service  # noqa: E402
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
 from collins import (  # noqa: E402
+    contextmenu,
     i18n,
     practions,
     prdetail,
@@ -268,7 +270,8 @@ def node_for(rail, number: int):
 
 
 def popover_of(node) -> Gtk.Popover | None:
-    return next((w for w in walk(node) if isinstance(w, Gtk.Popover)), None)
+    """The popover open at *node*, which hangs on a box above it."""
+    return node.get_ancestor(prstackrail.StackRail).popover_of(node)
 
 
 def labels_in(widget: Gtk.Widget) -> list[str]:
@@ -947,15 +950,21 @@ def step_archive_host() -> bool:
 
 def alternate_menu(bar, key: str = practions.STACK_MERGE) -> Gtk.Popover | None:
     """The menu a right-click on the header's button opens, opened here the
-    way the gesture does: the popover `_open_menu` built just now. One
-    opened earlier stays a child of the button until an idle unparents it,
-    so the new one is told from it by not having been there before."""
+    way the gesture does: the popover `_open_menu` built just now, on the box
+    around the button. One opened earlier stays there until a turn after it
+    closed, so the new one is told from it by not having been there before.
+    It pops up on the next turn of the main loop: that turn is run here."""
     button = bar._buttons[key]
-    before = [w for w in walk(button) if isinstance(w, Gtk.Popover)]
+    host = contextmenu._host_of(button)
+    before = [w for w in walk(host) if isinstance(w, Gtk.Popover)]
     bar._open_menu(button)
-    return next(
-        (w for w in walk(button) if isinstance(w, Gtk.Popover) and w not in before), None
+    menu = next(
+        (w for w in walk(host) if isinstance(w, Gtk.Popover) and w not in before), None
     )
+    deadline = time.monotonic() + 2
+    while menu is not None and not menu.get_visible() and time.monotonic() < deadline:
+        GLib.MainContext.default().iteration(True)
+    return menu
 
 
 def row_in(popover: Gtk.Popover, label: str) -> Gtk.Button | None:

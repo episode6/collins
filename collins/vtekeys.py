@@ -66,7 +66,7 @@ def setup_scroll_zoom(terminal: Vte.Terminal) -> None:
     def on_scroll(controller: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
         if not controller.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
             return False
-        _zoom_by(terminal, _FONT_SCALE_STEP ** -dy)
+        _zoom_by(controller.get_widget(), _FONT_SCALE_STEP ** -dy)
         return True
 
     # Capture phase: the zoom must win over VTE's own scrolling (and mouse
