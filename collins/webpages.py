@@ -111,6 +111,25 @@ nav a { display: inline-block; padding: 0.75rem 0; }
   display: flex; align-items: center; gap: 0.5rem; min-height: 56px; margin: 0.5rem 0;
   padding-right: 0.5rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card);
 }
+/* Work going on in it: the sidebar's barber pole (app.py has the same blues, slant,
+   period and pace), painted over the card's left border so that no text moves. The
+   tile's 12px are one step up a 135deg slant of 8.485px, which is what makes it
+   meet itself. */
+.item.busy {
+  border-left-color: transparent;
+  background-image: repeating-linear-gradient(135deg,
+    #1c71d8 0px, #1c71d8 4.243px, #99c1f1 4.243px, #99c1f1 8.485px);
+  background-origin: border-box; background-clip: border-box;
+  background-repeat: repeat-y; background-size: 4px 12px; background-position: 0 0;
+  animation: barber-pole 900ms linear infinite;
+}
+@keyframes barber-pole {
+  from { background-position: 0 12px; }
+  to { background-position: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .item.busy { animation: none; }
+}
 .open.pic { display: flex; align-items: center; gap: 0.75rem; }
 .open.pic > span { flex: 1; min-width: 0; }
 .icon { flex: none; width: 1.75rem; height: 1.75rem; fill: var(--dim); object-fit: contain; }
@@ -679,17 +698,24 @@ AWAY = ' target="_blank" rel="noopener noreferrer"'
 
 
 def _item(
-    href: str, name: str, facts: str, action: str = "", away: bool = False, icon: str = ""
+    href: str,
+    name: str,
+    facts: str,
+    action: str = "",
+    away: bool = False,
+    icon: str = "",
+    busy: bool = False,
 ) -> str:
     """A row of a list; all of it is markup but *href*. *icon* is the picture
-    before its text."""
+    before its text, and *busy* has it wear the barber pole."""
+    row = f'<li class="item{" busy" if busy else ""}">'
     text = f'<span class="name">{name}</span><span class="facts">{facts}</span>'
     if icon:
         opened = f'<a class="open pic" href="{_h(href)}"{AWAY if away else ""}>'
-        return f'<li class="item">{opened}{icon}<span>{text}</span></a>{action}</li>'
+        return f'{row}{opened}{icon}<span>{text}</span></a>{action}</li>'
     opened = f'<a class="open" href="{_h(href)}"{AWAY if away else ""}>'
     return (
-        f'<li class="item">{opened}<span class="name">{name}</span>'
+        f'{row}{opened}<span class="name">{name}</span>'
         f'<span class="facts">{facts}</span></a>{action}</li>'
     )
 
@@ -708,7 +734,8 @@ def _sessions(lang: str, sessions: list[dict], csrf: str) -> str:
             action = f'<a class="row quiet" href="{_h(own)}">{_t(lang, N_("Details"))}</a>'
         else:
             action = _action(lang, session, csrf)
-        items.append(_item(link or own, _h(session["title"]), _facts(lang, session), action, bool(link)))
+        title, facts = _h(session["title"]), _facts(lang, session)
+        items.append(_item(link or own, title, facts, action, bool(link), busy=session["busy"]))
     return _list(items)
 
 
@@ -730,8 +757,8 @@ def render_home(model: dict, lang: str) -> str:
     """The projects. *model*: its `csrf` field, `remote_control` (a word of
     `remotelink.on_at_startup`), and the `groups` in order, each with its `kind` and `name`,
     `last` (when something last happened in it, "" for never), how many of
-    its sessions are `running` and `unread`, and for a project the version of its
-    `icon` ("" or absent for none: `_group_icon`)."""
+    its sessions are `running` and `unread`, whether one is `busy`, and for a
+    project the version of its `icon` ("" or absent for none: `_group_icon`)."""
     parts = []
     if model["remote_control"] in REMOTE_CONTROL_OFF:
         text = REMOTE_CONTROL_OFF[model["remote_control"]]
@@ -749,6 +776,7 @@ def render_home(model: dict, lang: str) -> str:
                 _group_name(lang, group),
                 "".join(facts),
                 icon=_group_icon(group, lazy=True),
+                busy=group["busy"],
             )
         )
     parts.append(_list(items))

@@ -80,6 +80,8 @@ def home(feed) -> list[dict]:
                 "last": _relative_time(datetime.fromtimestamp(last)) if last else "",
                 "running": sum(_runs(one) for one in fields),
                 "unread": sum(one["unread"] for one in fields),
+                # The sidebar's rule for the barber pole: it runs, and is working.
+                "busy": any(_runs(one) and one["busy"] for one in fields),
             }
         )
     return listed
@@ -138,7 +140,7 @@ def _session(session, fields: dict, links: LinkCache) -> dict:
         "subtitle": fields["subtitle"],
         "preview": fields["preview"],
         "running": runs,
-        "busy": fields["busy"],
+        "busy": runs and fields["busy"],
         "unread": fields["unread"],
         "waiting": fields["state"] == "waiting",
         # The link of one that ended leads to a session nobody serves, and a

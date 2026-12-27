@@ -42,7 +42,8 @@ downloads of each version, see the
 - **Web interface.** The service can serve HTTPS pages to a
   phone on your private network: your projects and sessions as the sidebar
   lists them, each project wearing its own `project-icon.svg`, with a
-  project's running sessions first, each a tap away from the Claude app.
+  project's running sessions first, each a tap away from the Claude app, and
+  the sidebar's barber pole on whatever is at work.
   A new session or chat starts from the phone, with the model, effort,
   sandbox and worktree choices of the window's own screen; an ended one is
   resumed, and a folder added as a project. What you write there is saved as
