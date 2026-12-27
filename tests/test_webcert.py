@@ -441,9 +441,10 @@ def test_a_listener_on_every_address_has_one_certificate_for_them(fake, tmp_path
         return got
 
     monkeypatch.setattr(webcert.webauth, "machine_addresses", lambda _bind: list(held))
-    first = ensure("127.0.0.1")
-    made = ensure("192.168.1.20", "10.0.0.7", "127.0.0.1")  # there is a network now
-    assert first.made and made.made
+    ipv4 = ensure("192.168.1.20", "127.0.0.1", bind="0.0.0.0")
+    made = ensure("192.168.1.20", "10.0.0.7", "127.0.0.1")
+    assert ipv4.made and made.made  # IPv6 too is more than it was for
+    assert not ensure("192.168.1.20", "127.0.0.1", bind="0.0.0.0").made
     assert made.sans == ("IP:192.168.1.20", "IP:10.0.0.7", "IP:127.0.0.1")
     # Another network, one gone, none at all: the phones keep what they trust.
     for addresses in (["10.9.9.9", "127.0.0.1"], ["10.0.0.7", "127.0.0.1"], ["127.0.0.1"]):

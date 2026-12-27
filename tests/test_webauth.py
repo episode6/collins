@@ -54,7 +54,8 @@ def test_a_private_address_can_be_listened_on(text):
         "", " ", "nas.local", "192.168.1.0/24", "192.168.1", "192.168.001.020",
         "8.8.8.8", "2606:4700::1111",  # public
         "172.15.255.255", "172.32.0.1", "100.63.255.255", "100.128.0.1", "fe00::1",  # just outside
-        "**", "* 10.0.0.1", "224.0.0.1", "ff02::1", "169.254.1.1", "fe80::1", "255.255.255.255",
+        "**", "* 10.0.0.1", "::ffff:0.0.0.0",
+        "224.0.0.1", "ff02::1", "169.254.1.1", "fe80::1", "255.255.255.255",
         "192.0.2.1", "198.18.0.1", "2001:db8::1",  # is_private says yes to these
         "::ffff:192.168.1.20", "fd00::1%eth0", "fe80::1%eth0",
     ],
@@ -99,14 +100,15 @@ def test_the_machines_addresses_are_read_from_the_kernels_tables():
 def test_the_default_routes_address_is_first_and_loopback_last(monkeypatch):
     held = {ipaddress.ip_address(a) for a in ("127.0.0.1", "10.0.0.7", "192.168.1.20", "169.254.1.1")}
     monkeypatch.setattr(webauth, "_ipv4_held", lambda _text: held)
-    monkeypatch.setattr(webauth, "_ipv6_held", lambda _text: {ipaddress.ip_address("fd00::7")})
+    held6 = {ipaddress.ip_address(a) for a in ("::1", "fd00::7")}
+    monkeypatch.setattr(webauth, "_ipv6_held", lambda _text: held6)
     monkeypatch.setattr(webauth, "_outgoing", lambda: ipaddress.ip_address("192.168.1.20"))
 
     def found(bind):
         return [str(address) for address in webauth.machine_addresses(ipaddress.ip_address(bind))]
 
     assert found("0.0.0.0") == ["192.168.1.20", "10.0.0.7", "127.0.0.1"]
-    assert found("::") == ["192.168.1.20", "10.0.0.7", "fd00::7", "127.0.0.1"]
+    assert found("::") == ["192.168.1.20", "10.0.0.7", "fd00::7", "127.0.0.1", "::1"]
     monkeypatch.setattr(webauth, "_outgoing", lambda: None)
     assert found("0.0.0.0") == ["10.0.0.7", "192.168.1.20", "127.0.0.1"]
 

@@ -103,6 +103,7 @@ FIELDS_MAX = 32
 LISTEN_RETRY_S = 60
 DEVICES_RETRY_S = 60  # how often a revoke that could not be saved is tried again
 DAY_S = 86_400
+ADDRESS_LOOK_S = 60  # how often a listener on every address looks which it has
 REFUSED_LOG_S = 60  # one line per refused address in this long
 REFUSED_LOG_MAX = 256  # addresses remembered for it
 REMOTE_CONTROL_S = 60  # how long the CLI's setting is believed
@@ -119,6 +120,7 @@ PROBLEM_NO_SOURCES = "no-sources"
 PROBLEM_SOURCES = "sources"
 PROBLEM_NONLOCAL_BIND = "nonlocal-bind"
 PROBLEM_LISTEN = "listen"
+PROBLEM_CERT_ADDRESS = "cert-address"
 # and webcert's two, PROBLEM_OPENSSL and PROBLEM_CERT
 
 HEADERS = {
@@ -324,6 +326,7 @@ class WebFront:
         self._retry_source = 0
         self._sweep_source = 0
         self._daily_source = 0
+        self._address_source = 0  # there only while it listens on every address
         self._devices_source = 0  # there only while a revoke is unsaved
 
     # -- the settings and the listener's life (§3.2)
@@ -503,6 +506,32 @@ class WebFront:
         self._listen()
         if self._renew:  # asked for while this one was made
             self._ensure()
+        elif not renewed:  # never at once after a renewal: that would be a loop
+            self._look_at_address()
+
+    def _missing_address(self) -> str:
+        """The address to open, when the certificate served is not for it (a
+        listener on every address, and one the machine got since), else ""."""
+        if self._serving is None or self._certificate is None or not self._serving[0].is_unspecified:
+            return ""
+        address = str(reached_at(self._serving[0]))
+        return "" if f"IP:{address}" in self._certificate.result.sans else address
+
+    def _look_at_address(self) -> None:
+        """Another certificate for an address that came later, while no phone is
+        paired: one made before there was a network is nobody's yet. With one
+        paired it is the user's to renew (`PROBLEM_CERT_ADDRESS`)."""
+        if self._ensuring or self._not_renewed[0] or not self._missing_address():
+            return
+        if not self._device_file.read():
+            self.renew_certificate()
+
+    def _on_address_look(self) -> bool:
+        try:
+            self._look_at_address()
+        except Exception:
+            log.exception("web interface: the look at the machine's addresses failed")
+        return GLib.SOURCE_CONTINUE
 
     # -- listening
 
@@ -528,6 +557,8 @@ class WebFront:
         service.connect("incoming", self._on_incoming)
         self._service = service
         self._serving = (settings.bind, settings.port)
+        if settings.bind.is_unspecified:
+            self._address_source = GLib.timeout_add_seconds(ADDRESS_LOOK_S, self._on_address_look)
         self._logged_failure = ("", "")
         log.info("web interface: listening on %s", url_for(settings.bind, settings.port))
 
@@ -547,6 +578,7 @@ class WebFront:
                 Gio.io_error_quark(), Gio.IOErrorEnum.ADDRESS_IN_USE
             ):
                 raise
+            log.info("web interface: IPv4 alone, since :: could not be used: %s", err.message)
             add("0.0.0.0")
 
     def _make_server(self) -> Soup.Server:
@@ -570,6 +602,7 @@ class WebFront:
         """Stop listening and end every connection."""
         self._stop_timer("_retry_source")
         self._stop_timer("_sweep_source")
+        self._stop_timer("_address_source")
         service, self._service, self._serving = self._service, None, None
         if service is not None:
             service.stop()
@@ -1262,6 +1295,8 @@ class WebFront:
                 problem, detail = self._not_renewed
             elif self._nonlocal_bind:
                 problem = PROBLEM_NONLOCAL_BIND
+            elif missing := self._missing_address():
+                problem, detail = PROBLEM_CERT_ADDRESS, missing
         status = {
             "enabled": settings.enabled,
             "listening": self._serving is not None,

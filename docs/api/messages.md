@@ -108,7 +108,7 @@ This document and the module it is generated from are licensed
 - `FS_PASTE_ERRORS`: Why one `fs.paste` entry failed (its result's `error`); open: a newer service may add to it.  
   `failed`, `into_itself`, `missing`, `no_room`, `not_a_dir`, `outside`, `source_outside`
 - `WEB_PROBLEMS`: What is wrong with the web interface (`web.status`'s `problem`); open: a newer service may add to it.  
-  `bind`, `cert`, `listen`, `no-sources`, `nonlocal-bind`, `openssl`, `port`, `sources`
+  `bind`, `cert`, `cert-address`, `listen`, `no-sources`, `nonlocal-bind`, `openssl`, `port`, `sources`
 
 ## Conformance
 
@@ -340,7 +340,7 @@ Pages the server itself offers a phone's browser on the local network. The setti
 - The [service settings](#service-settings) `web_enabled`, `web_bind`, `web_port`, `web_allowed_sources` and `web_names`.
 - `web.status`: `url` is an `https` address exactly while `listening` is true, and switched off (`enabled` false) nothing listens and nothing is a problem.
 - `web.status`: a `problem` with nothing listening is `bind` (the address is none, or not of a private network), `port` (out of range), `openssl` (none is installed, and it makes the certificate), `cert` (it could not make one) or `listen` (the system refused: the port is taken, or the address is not this machine's; the server tries again by itself).
-- `web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program use any address, so no range lets anybody in and only addresses listed one by one do). `openssl` or `cert` while it listens is a `web.renew-cert` that failed: the certificate it had is still the one it serves.
+- `web.status`: a `problem` while it listens is `no-sources` (none is listed) or `sources` (the list does not parse), when nobody is let in, or `nonlocal-bind` (the system lets a program use any address, so no range lets anybody in and only addresses listed one by one do), or `cert-address` (listening on every address, the certificate is not for the one in `url`, which `detail` has: a `web.renew-cert` makes one that is). `openssl` or `cert` while it listens is a `web.renew-cert` that failed: the certificate it had is still the one it serves.
 - `web.pair`: a phone gets no page but the pairing one, and the certificate's, until its browser is paired with a code, and this request is the only way to one. With nothing listening it is refused `refused`, `args.reason` `not-listening` and `args.problem` what `web.status` says.
 - `web.pair`: `code` is two groups of four digits and upper-case letters, `XXXX-XXXX`. It is good once, and until `expires` (seconds since the epoch). `url` is under `web.status`'s and carries the code to the pairing page.
 - `web.pair`: `qr` is `url` as a square QR code: a string for each row of modules, `1` a dark one and `0` a light one, its light border included.

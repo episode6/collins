@@ -70,8 +70,9 @@ of `web.SETTINGS` changed; a failure there never fails the write.
 - **On `*` or `0.0.0.0`** `settings.bind` is `is_unspecified`: the certificate is for
   all of `webauth.machine_addresses`, `Host` must be the address the connection came
   in on (or a name), and the address shown is the default route's (`reached_at`). An
-  address that comes later makes no new certificate, or a laptop's phones would trust
-  one per network: *Renew certificate* does (`webcert.needs_remake`, `every`).
+  address that comes later makes no new certificate once a phone is paired, or a
+  laptop's phones would trust one per network: `problem` is `cert-address` until
+  *Renew certificate*. With nobody paired `_look_at_address` renews it, each minute.
 - A bind that fails (`listen`) is tried again every 60 s, a certificate that
   fails (`openssl`, `cert`) once a day or on the next settings change, which
   the `openssl` sentence tells the user to make.

@@ -216,7 +216,9 @@ def make(tmp_path, monkeypatch):
                 sha256="ab" * 32,
                 not_after=2_000_000_000,
                 made_at=1_700_000_000,
-                sans=(f"IP:{asked.bind}",),
+                sans=tuple(webcert.wanted_sans(
+                    web.webauth.machine_addresses(asked.bind) if asked.bind.is_unspecified else asked.bind, ""
+                )),
             ),
             asked.bind,
             object(),
@@ -1438,6 +1440,24 @@ def test_on_every_address_it_goes_by_the_one_a_request_came_in_on(make, monkeypa
     for host in ("192.168.1.20:7443", "0.0.0.0:7443", "[::]:7443", "evil.example:7443"):
         assert ask(front, host=host, local="10.0.0.7").status == 421, host
     assert ask(front, "/collins.mobileconfig").status == 200
+
+
+def test_an_address_that_comes_later_is_said_or_renewed_for(make, monkeypatch):
+    held = [ipaddress.ip_address(a) for a in ("172.17.0.1", "127.0.0.1")]  # offline, and a bridge
+    monkeypatch.setattr(web.webauth, "machine_addresses", lambda _bind: list(held))
+    front = make(web_bind="*")
+    front._on_address_look()
+    assert front.status()["problem"] == "" and not front._run.jobs
+    held.insert(0, ipaddress.ip_address("192.168.1.20"))
+    status = front.status()
+    assert (status["problem"], status["detail"]) == ("cert-address", "192.168.1.20")
+    front._on_address_look()  # nobody is paired: nobody trusts it yet
+    front._run.land()
+    assert front.status()["problem"] == "" and not front._run.jobs
+    monkeypatch.setattr(front._device_file, "read", lambda: {"a phone": {}})
+    held.insert(0, ipaddress.ip_address("10.9.9.9"))
+    front._on_address_look()
+    assert not front._run.jobs and front._missing_address() == "10.9.9.9"
 
 
 def test_a_kernel_that_binds_anything_is_said_and_served(make, caplog):

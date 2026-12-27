@@ -2233,7 +2233,10 @@ It is set up in Preferences → *Service* → **Web interface**:
 - **Port**: 7443, or any other from 1024 up.
 - **Allowed sources** lists who may connect: addresses and ranges, separated by
   spaces (`192.168.1.31 192.168.2.0/24`), or `*` for every address, public ones
-  included: pairing is then all that keeps a stranger out. Empty, it is nobody. A connection
+  included: pairing is then all that keeps a stranger out. Whoever can reach the
+  machine can also use up the 32 connections, or pause pairing with ten wrong codes
+  (ten minutes, and a notification each time), so keep `*` for a machine that the
+  internet does not reach. Empty, it is nobody. A connection
   from anywhere else is closed before it learns that Collins is there.
 - **Names** are names the machine has on your network, if you use one in the
   address bar.
@@ -2268,9 +2271,10 @@ make a new certificate**: each phone has to trust the new one, and the old one c
 be removed from it. *Status* says when it last changed.
 
 Listening on `*` or `0.0.0.0`, the certificate is for every address the machine had
-when it was made. It is not made again when the machine gets another one, so that no
-phone has to trust a new one unasked: at the new address a phone shows the warning
-until you press **Renew certificate**.
+when it was made. Once a phone is paired it is not made again when the machine gets
+another one, so that no phone has to trust a new one unasked: *Status* says that the
+certificate is not for the new address, and a phone shows the warning there, until you
+press **Renew certificate**.
 
 The certificate lasts a little over two years, and *Status* warns from 30 days
 before its end. **Renew certificate** in Preferences makes the next one, for the same

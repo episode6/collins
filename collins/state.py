@@ -246,7 +246,7 @@ DEFAULT_SETTINGS = {
     # sources listed, and to nobody else. Each of the five is read by
     # `WebFront.apply_settings`, at the start and whenever one changes.
     "web_enabled": False,
-    # The one address to listen on, IPv4 or IPv6. The certificate is made for
+    # The address to listen on, IPv4 or IPv6. The certificate is made for
     # it: another address is another certificate for every phone to trust.
     # `*` is every address of the machine, 0.0.0.0 every IPv4 one
     # (webauth.bind_allowed).

@@ -12,8 +12,9 @@ is merely close to its end.
 
 A listener on every address (`*`) has one certificate for all the machine held
 when it was made. An address the machine gets later is not in it and is no
-reason for another, or each network a laptop joins would have every phone trust
-a new one: the user renews it.
+reason for another here, or each network a laptop joins would have every phone
+trust a new one: `WebFront` renews it by itself only while no phone is paired,
+and otherwise says that the user should.
 
 `ensure` runs `openssl` and blocks, so it is a worker thread's. The three files
 of the web directory (`cert.key`, `cert.pem`, `cert.json`) are written under
@@ -139,32 +140,23 @@ def cert_argv(
     ]
 
 
-def needs_remake(cert_json: dict | None, sans: list[str], now: float, every: bool = False) -> bool:
+def needs_remake(cert_json: dict | None, sans: list[str], now: float, every: int = 0) -> bool:
     """Whether the certificate *cert_json* describes has to be replaced: there
     is none, it is for other names, or it has expired. Never for one that is
     merely about to (the user renews that, when their phones are at hand).
-    With *every*, for a listener on every address, other addresses are no
-    reason (the module docstring), unless it has none but loopback: it was made
-    before there was a network."""
+    With *every*, the IP version of a listener on every address, other
+    addresses are no reason (the module docstring), but going from IPv4 alone to
+    both is: that is the user's own doing."""
     if cert_json is None or now >= cert_json.get("not_after", 0):
         return True
     has = cert_json.get("sans", [])
     if not every:
         return sorted(has) != sorted(sans)
-    if not cert_json.get("every") or _names_in(has) != _names_in(sans):
-        return True
-    return _ips_in(has) == _LOOPBACK_ALONE and _ips_in(sans) != _LOOPBACK_ALONE
-
-
-_LOOPBACK_ALONE = {"IP:127.0.0.1"}
+    return cert_json.get("every", 0) < every or _names_in(has) != _names_in(sans)
 
 
 def _names_in(sans: list[str]) -> set[str]:
     return {san for san in sans if san.startswith("DNS:")}
-
-
-def _ips_in(sans: list[str]) -> set[str]:
-    return set(sans) - _names_in(sans)
 
 
 # -- running openssl -----------------------------------------------------------------
@@ -232,8 +224,8 @@ def _is_sha256(value: object) -> bool:
 def read_info(webdir: str | os.PathLike) -> dict | None:
     """`cert.json`, what the certificate on disk was made for: `sans`,
     `not_after`, `sha256`, `made` (when; 0 in a file without it), and `replaced`, the fingerprint of
-    the one before it ("" with none), and `every`, whether it is a listener's
-    on every address. None when there is none, or it is
+    the one before it ("" with none), and `every`, the IP version of
+    the listener on every address it is for, else 0. None when there is none, or it is
     not whole, or `cert.pem` beside it is not the certificate it describes."""
     directory = Path(webdir)
     try:
@@ -257,7 +249,7 @@ def read_info(webdir: str | os.PathLike) -> dict | None:
         "sha256": info["sha256"],
         "made": made if webauth.is_time(made) else 0,
         "replaced": info["replaced"] if _is_sha256(info.get("replaced")) else "",
-        "every": info.get("every") is True,
+        "every": info["every"] if info.get("every") in (4, 6) else 0,
     }
 
 
@@ -325,7 +317,7 @@ def ensure(
     unspecified *bind* is every address the machine has."""
     directory = Path(webdir)
     address = webauth.parse_address(bind)
-    every = address is not None and address.is_unspecified
+    every = address.version if address is not None and address.is_unspecified else 0
     if every:
         bind = webauth.machine_addresses(address)
     sans = wanted_sans(bind, names)
@@ -349,7 +341,7 @@ def ensure(
         return Result(ok=False, problem=PROBLEM_CERT, detail=str(err))
 
 
-def _make(directory: Path, argv: list[str], sans: list[str], now: float, every: bool) -> Result:
+def _make(directory: Path, argv: list[str], sans: list[str], now: float, every: int) -> Result:
     _drop_tmp(directory)
     for args in (argv, ["x509", "-noout", "-fingerprint", "-sha256", "-in", _CERT_TMP]):
         ok, detail = run_openssl(args, directory)
@@ -372,7 +364,7 @@ def _make(directory: Path, argv: list[str], sans: list[str], now: float, every: 
         "replaced": _last_sha256(directory),
     }
     if every:
-        info["every"] = True
+        info["every"] = every
     # The description first: whatever is cut short after it leaves a cert.json
     # that is not cert.pem's, which `read_info` takes for no certificate, so a
     # key and a certificate that do not belong together are never served.

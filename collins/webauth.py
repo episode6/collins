@@ -96,13 +96,16 @@ def _is_private(network: Network) -> bool:
     )
 
 
+_UNSPECIFIED = (ipaddress.ip_address("::"), ipaddress.ip_address("0.0.0.0"))
+
+
 def bind_allowed(text: str) -> Address | None:
     """The address to listen on, or None when *text* is neither one address
     inside `PRIVATE_NETWORKS` nor every address of the machine: `*` (IPv6's
     `::`, on which IPv4 is heard too) or `0.0.0.0` (IPv4 alone). Those two are
     `is_unspecified`, which is how the rest tells."""
     address = parse_address("::" if text.strip() == EVERY else text)
-    if address is not None and address.is_unspecified:
+    if address in _UNSPECIFIED:  # and no spelling of one inside the other family
         return address
     if address is None or not _is_private(ipaddress.ip_network(address)):
         return None
@@ -143,9 +146,10 @@ def source_allowed(
     An address in none of *networks* may not, one that an entry names by host
     may, and one that only a range holds may unless it is the machine itself:
     *bind*, any loopback, or whatever *own* says the machine holds (the
-    listener passes `address_is_own`). `*` is a range in this too. A local process, a sandboxed session's
-    agent included, arrives from whichever of the machine's addresses it
-    likes, so a range written for phones must cover none of them.
+    listener passes `address_is_own`). `*` is a range in this too. A local
+    process, a sandboxed session's agent included, arrives from whichever of the
+    machine's addresses it likes, so a range written for phones must cover none
+    of them.
 
     An IPv4-mapped IPv6 address is the IPv4 one it carries. Refused for want
     of an answer: *networks* None (a list that did not parse), an *addr* or a
@@ -201,17 +205,19 @@ def machine_addresses(bind: Address) -> list[Address]:
     which is always there. No link-local one (a browser can't open it) and no
     temporary or deprecated IPv6 one (gone in a day). Read from /proc, so
     nothing is sent; what cannot be read is left out."""
-    loopback = ipaddress.ip_address("127.0.0.1")
+    loopback = [ipaddress.ip_address("127.0.0.1")]
     found: set[Address] = set()
     with contextlib.suppress(OSError):
         found.update(_ipv4_held(Path("/proc/net/fib_trie").read_text(encoding="ascii")))
     if bind.version == 6:
         with contextlib.suppress(OSError):
             found.update(_ipv6_held(Path("/proc/net/if_inet6").read_text(encoding="ascii")))
+    if ipaddress.ip_address("::1") in found:
+        loopback.append(ipaddress.ip_address("::1"))
     found = {address for address in found if not address.is_loopback and not address.is_link_local}
     first = _outgoing()
     rest = sorted(found - {first}, key=lambda address: (address.version, address))
-    return [*([first] if first in found else []), *rest, loopback]
+    return [*([first] if first in found else []), *rest, *loopback]
 
 
 def _ipv4_held(fib_trie: str) -> set[Address]:
