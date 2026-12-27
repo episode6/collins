@@ -4122,9 +4122,9 @@ The entries of `settings`. A value of another type is refused `refused`. So is a
 | `session_env` | list | Variables every session starts with. |
 | `reach_session_env` | list | Variables a session able to route to a client's network starts with. |
 | `web_enabled` | boolean | Serve the web interface. |
-| `web_bind` | string | The one address it listens on: an IPv4 or IPv6 address of a private network. |
+| `web_bind` | string | The address it listens on: an IPv4 or IPv6 address of a private network, `*` for every address of the server's machine, or `0.0.0.0` for every IPv4 one. |
 | `web_port` | integer | Its TCP port, 1024 to 65535. |
-| `web_allowed_sources` | string | The addresses and ranges that may connect to it, separated by spaces or commas. An address of the server's own machine has to be listed by itself, not by a range. |
+| `web_allowed_sources` | string | The addresses and ranges that may connect to it, separated by spaces or commas; `*` is every address. An address of the server's own machine has to be listed by itself, not by a range or `*`. |
 | `web_names` | string | Further names its certificate is for, separated by spaces. |
 | `attach_prompt_prs` | boolean | Attach pull requests a session's first prompt links to. |
 | `pr_title_sessions` | boolean | Title a session after its newest pull request. |

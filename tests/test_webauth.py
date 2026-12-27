@@ -54,13 +54,61 @@ def test_a_private_address_can_be_listened_on(text):
         "", " ", "nas.local", "192.168.1.0/24", "192.168.1", "192.168.001.020",
         "8.8.8.8", "2606:4700::1111",  # public
         "172.15.255.255", "172.32.0.1", "100.63.255.255", "100.128.0.1", "fe00::1",  # just outside
-        "0.0.0.0", "::", "224.0.0.1", "ff02::1", "169.254.1.1", "fe80::1", "255.255.255.255",
+        "**", "* 10.0.0.1", "224.0.0.1", "ff02::1", "169.254.1.1", "fe80::1", "255.255.255.255",
         "192.0.2.1", "198.18.0.1", "2001:db8::1",  # is_private says yes to these
         "::ffff:192.168.1.20", "fd00::1%eth0", "fe80::1%eth0",
     ],
 )
 def test_anything_else_cannot(text):
     assert webauth.bind_allowed(text) is None
+
+
+def test_every_address_is_a_star_or_the_unspecified_one():
+    for text, version in (("*", 6), (" * ", 6), ("::", 6), ("0.0.0.0", 4)):
+        bind = webauth.bind_allowed(text)
+        assert bind.is_unspecified and bind.version == version, text
+
+
+FIB_TRIE = """Main:
+  +-- 0.0.0.0/0 3 0 4
+     |-- 127.0.0.0
+        /8 host LOCAL
+     |-- 127.0.0.1
+        /32 host LOCAL
+     |-- 10.0.0.0
+        /24 link UNICAST
+     |-- 10.0.0.7
+        /32 host LOCAL
+     |-- 10.0.0.255
+        /32 link BROADCAST
+"""
+IF_INET6 = """00000000000000000000000000000001 01 80 10 80       lo
+fd000000000000000000000000000007 02 40 00 80     eth0
+fd000000000000000000000000000008 02 40 00 01     eth0
+fd000000000000000000000000000009 02 40 00 20     eth0
+not a line
+"""
+
+
+def test_the_machines_addresses_are_read_from_the_kernels_tables():
+    assert webauth._ipv4_held(FIB_TRIE) == {ipaddress.ip_address(a) for a in ("127.0.0.1", "10.0.0.7")}
+    # Neither the temporary one nor the deprecated.
+    assert webauth._ipv6_held(IF_INET6) == {ipaddress.ip_address(a) for a in ("::1", "fd00::7")}
+
+
+def test_the_default_routes_address_is_first_and_loopback_last(monkeypatch):
+    held = {ipaddress.ip_address(a) for a in ("127.0.0.1", "10.0.0.7", "192.168.1.20", "169.254.1.1")}
+    monkeypatch.setattr(webauth, "_ipv4_held", lambda _text: held)
+    monkeypatch.setattr(webauth, "_ipv6_held", lambda _text: {ipaddress.ip_address("fd00::7")})
+    monkeypatch.setattr(webauth, "_outgoing", lambda: ipaddress.ip_address("192.168.1.20"))
+
+    def found(bind):
+        return [str(address) for address in webauth.machine_addresses(ipaddress.ip_address(bind))]
+
+    assert found("0.0.0.0") == ["192.168.1.20", "10.0.0.7", "127.0.0.1"]
+    assert found("::") == ["192.168.1.20", "10.0.0.7", "fd00::7", "127.0.0.1"]
+    monkeypatch.setattr(webauth, "_outgoing", lambda: None)
+    assert found("0.0.0.0") == ["10.0.0.7", "192.168.1.20", "127.0.0.1"]
 
 
 # -- the allow list ------------------------------------------------------------------
@@ -87,7 +135,7 @@ def test_an_empty_list_is_nobody_and_not_a_mistake():
 @pytest.mark.parametrize(
     "bad",
     [
-        "phone", "192.168.1.300", "192.168.1.0/33", "192.168.1.0/24/24", "*",
+        "phone", "192.168.1.300", "192.168.1.0/33", "192.168.1.0/24/24", "**", "192.168.1.*",
         "8.8.8.8", "8.8.8.0/24", "2606:4700::/32",  # public
         "0.0.0.0/0", "::/0", "10.0.0.0/7", "192.168.0.0/15", "fc00::/6",  # wider than a private one
         "169.254.0.0/16", "fe80::/10", "224.0.0.0/4", "0.0.0.0", "192.0.2.0/24",
@@ -97,6 +145,16 @@ def test_an_empty_list_is_nobody_and_not_a_mistake():
 def test_one_bad_token_voids_the_whole_list(bad):
     assert webauth.parse_sources(bad) is None
     assert webauth.parse_sources(f"192.168.1.60 {bad} fd00::/8") is None
+
+
+def test_a_star_is_everybody_but_the_machine_itself():
+    everybody = webauth.parse_sources("*")
+    own = Own("10.0.0.7")
+    for addr in (PHONE, "8.8.8.8", "2606:4700::1111", "::ffff:8.8.8.8"):
+        assert webauth.source_allowed(addr, everybody, "::", own), addr
+    for addr in ("10.0.0.7", "127.0.0.1", "::1"):
+        assert not webauth.source_allowed(addr, everybody, "::", own), addr
+        assert webauth.source_allowed(addr, webauth.parse_sources(f"* {addr}"), "::", own), addr
 
 
 def test_a_list_too_long_is_void():

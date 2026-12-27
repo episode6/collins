@@ -742,13 +742,15 @@ its page links to). `service/web.py`'s `WebFront`
 (`ServiceCore.web`, `start_web` / `stop_web`) runs on the main loop of the
 process that owns every pty, so nothing in it blocks: `webcert.ensure`, which
 runs openssl, is a worker's, one call at a time, and its landing serves only
-what the settings still ask for. It listens on one private address
-(`webauth.bind_allowed`; never a wildcard, never plain HTTP) and **accepts for
+what the settings still ask for. It listens on one private address,
+or on all the machine has when the person wrote `*` or `0.0.0.0`
+(`webauth.bind_allowed`; never by default, never plain HTTP; a `Host` is then held
+to the address its connection came in on) and **accepts for
 itself**: a `Gio.SocketService` hands a connection to TLS and the listener-less
 `Soup.Server` only once its source is allowed (`webauth.source_allowed`) and it
 is one of 32 at most. **The machine itself is every address it holds**
 (`webauth.address_is_own`, asked at accept and again for each request) and no
-range lets it in, only an address listed by itself: a sandboxed agent shares
+range lets it in, nor the list's `*`, only an address listed by itself: a sandboxed agent shares
 the host's network. A connection carries one response and ends after 30 s idle
 or 60 s in all; the early handler decides source, `Host`, method, length and
 rate from the headers, and holds every body to 512 KiB (kept only for an

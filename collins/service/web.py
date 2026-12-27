@@ -146,6 +146,12 @@ def url_for(bind: object, port: int) -> str:
     return f"https://[{bind}]:{port}/" if getattr(bind, "version", 4) == 6 else f"https://{bind}:{port}/"
 
 
+def reached_at(bind: webauth.Address) -> webauth.Address:
+    """The address to open for a listener on *bind*: itself, or for one on
+    every address the machine's own on its default route."""
+    return webauth.machine_addresses(bind)[0] if bind.is_unspecified else bind
+
+
 @dataclass(frozen=True)
 class Settings:
     """The five settings, read: `bind`, `port` None when they are not usable,
@@ -510,12 +516,7 @@ class WebFront:
         # to be sent again.
         service.set_backlog(CONNECTIONS_MAX)
         try:
-            service.add_address(
-                Gio.InetSocketAddress.new_from_string(str(settings.bind), settings.port),
-                Gio.SocketType.STREAM,
-                Gio.SocketProtocol.TCP,
-                None,
-            )
+            self._add_address(service, settings.bind, settings.port)
             if self._server is None:
                 self._server = self._make_server()
         except Exception as err:  # GLib.Error: the port is taken, the address not here (yet)
@@ -529,6 +530,24 @@ class WebFront:
         self._serving = (settings.bind, settings.port)
         self._logged_failure = ("", "")
         log.info("web interface: listening on %s", url_for(settings.bind, settings.port))
+
+    @staticmethod
+    def _add_address(service: Gio.SocketService, bind: webauth.Address, port: int) -> None:
+        """Have *service* listen there. On `::` GLib hears IPv4 too, each peer
+        by its plain address; with no IPv6 on the machine, `*` is IPv4's."""
+
+        def add(address: str) -> None:
+            where = Gio.InetSocketAddress.new_from_string(address, port)
+            service.add_address(where, Gio.SocketType.STREAM, Gio.SocketProtocol.TCP, None)
+
+        try:
+            add(str(bind))
+        except GLib.Error as err:
+            if not bind.is_unspecified or bind.version != 6 or err.matches(
+                Gio.io_error_quark(), Gio.IOErrorEnum.ADDRESS_IN_USE
+            ):
+                raise
+            add("0.0.0.0")
 
     def _make_server(self) -> Soup.Server:
         # A path comes as it was sent, its escapes undone here (`_find`): libsoup
@@ -694,7 +713,11 @@ class WebFront:
         if peer is None or not self._source_allowed(peer[0]):
             return 403
         headers, settings = msg.get_request_headers(), self.settings
-        if not webauth.host_allowed(headers.get_one("Host"), settings.bind, settings.port, settings.names):
+        bind = settings.bind
+        if bind is not None and bind.is_unspecified:
+            local = _peer(msg.get_local_address())  # the address it came in on
+            bind = local and local[0]
+        if not webauth.host_allowed(headers.get_one("Host"), bind, settings.port, settings.names):
             return 421
         method = msg.get_method()
         if method not in ("GET", "POST"):
@@ -821,7 +844,7 @@ class WebFront:
         if self._serving is None:
             return None
         code = self.codes.mint()
-        url = f"{url_for(*self._serving)}pair?code={code}"
+        url = f"{self._url()}pair?code={code}"
         return {
             "code": code,
             "url": url,
@@ -1152,7 +1175,8 @@ class WebFront:
         self._respond(msg, 200, "application/x-x509-ca-cert", self._certificate.der)
 
     def _cert_profile(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
-        profile = webcert.mobileconfig(self._certificate.der, socket.gethostname(), self.settings.bind)
+        where = reached_at(self.settings.bind)
+        profile = webcert.mobileconfig(self._certificate.der, socket.gethostname(), where)
         self._respond(msg, 200, "application/x-apple-aspen-config", profile)
 
     def _css(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
@@ -1216,11 +1240,18 @@ class WebFront:
 
     # -- what it says of itself
 
+    def _url(self) -> str:
+        """The address to open; "" while nothing listens."""
+        if self._serving is None:
+            return ""
+        bind, port = self._serving
+        return url_for(reached_at(bind), port)
+
     def status(self) -> dict:
         """`web.status`'s answer. `cert_replaced` is there only for a
         certificate that took another's place: when it did, or 0 where that is
         not known."""
-        settings, serving = self.settings, self._serving
+        settings = self.settings
         problem, detail = self._failure
         if settings.enabled and not problem:
             if settings.networks is None:
@@ -1233,8 +1264,8 @@ class WebFront:
                 problem = PROBLEM_NONLOCAL_BIND
         status = {
             "enabled": settings.enabled,
-            "listening": serving is not None,
-            "url": url_for(*serving) if serving is not None else "",
+            "listening": self._serving is not None,
+            "url": self._url(),
             "problem": problem,
             "detail": detail,
             "cert_sha256": "",

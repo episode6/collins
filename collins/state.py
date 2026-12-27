@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """Persistent app state: custom names, favorites, archived sessions, settings.
 
@@ -242,17 +242,20 @@ DEFAULT_SETTINGS = {
     # edited in Preferences → Client access.
     "reach_routes": [],
     # The web interface (service/web.py, `WebFront`): the service listens on
-    # one address of a private network and serves pages over HTTPS to the
+    # one address of a private network, or on all it has, and serves pages over HTTPS to the
     # sources listed, and to nobody else. Each of the five is read by
     # `WebFront.apply_settings`, at the start and whenever one changes.
     "web_enabled": False,
     # The one address to listen on, IPv4 or IPv6. The certificate is made for
     # it: another address is another certificate for every phone to trust.
+    # `*` is every address of the machine, 0.0.0.0 every IPv4 one
+    # (webauth.bind_allowed).
     "web_bind": "",
     "web_port": 7443,  # 1024 to 65535
     # Who may connect: addresses and ranges, separated by spaces or commas
     # (webauth.parse_sources). Nobody while it is empty or does not parse.
-    # An address of the machine itself has to be listed by itself.
+    # `*` is everybody, public addresses included. An address of the machine
+    # itself has to be listed by itself, whatever else is there.
     "web_allowed_sources": "",
     # Further names in the certificate, separated by spaces, for a machine
     # that has one on the local network.

@@ -7,8 +7,9 @@ in by three locks, each of them here and each a pure function or a small
 object over an injected clock:
 
 - **the source**: an address on the allow list (`parse_sources`,
-  `source_allowed`), private networks only, an address the machine itself
-  holds (`address_is_own`) only when the list names it by host;
+  `source_allowed`), of private networks unless the list says `*`, an address
+  the machine itself holds (`address_is_own`) only when the list names it by
+  host;
 - **the name**: a `Host` header that is one of the listener's own
   (`host_allowed`);
 - **the device**: a cookie holding a token whose SHA-256 is on file
@@ -20,7 +21,8 @@ that is none, a header with two cookies of our name. Nothing here answers a
 request, logs a token or raises on what a client sent.
 
 Every object is one thread's (the service's main loop). Standard library only,
-and pure but for two: `address_is_own` asks the kernel, `DeviceFile` is a file.
+and pure but for three: `address_is_own` and `machine_addresses` ask the
+kernel, `DeviceFile` is a file.
 """
 
 from __future__ import annotations
@@ -50,7 +52,11 @@ Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 # -- addresses -----------------------------------------------------------------
 
-# The one list the bind address and the allowed sources are both held to.
+# What a bind address and an allowed source say for "all of them".
+EVERY = "*"
+EVERY_NETWORK: tuple[Network, ...] = (ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0"))
+
+# The one list a bind address and an allowed source are both held to, `EVERY` aside.
 # Written out because `ipaddress.is_private` is another list: false for CGNAT
 # (what Tailscale hands out), true for documentation and benchmark ranges.
 PRIVATE_NETWORKS: tuple[Network, ...] = tuple(
@@ -91,9 +97,13 @@ def _is_private(network: Network) -> bool:
 
 
 def bind_allowed(text: str) -> Address | None:
-    """The address to listen on, or None when *text* is not one address
-    inside `PRIVATE_NETWORKS`."""
-    address = parse_address(text)
+    """The address to listen on, or None when *text* is neither one address
+    inside `PRIVATE_NETWORKS` nor every address of the machine: `*` (IPv6's
+    `::`, on which IPv4 is heard too) or `0.0.0.0` (IPv4 alone). Those two are
+    `is_unspecified`, which is how the rest tells."""
+    address = parse_address("::" if text.strip() == EVERY else text)
+    if address is not None and address.is_unspecified:
+        return address
     if address is None or not _is_private(ipaddress.ip_network(address)):
         return None
     return address
@@ -101,14 +111,18 @@ def bind_allowed(text: str) -> Address | None:
 
 def parse_sources(text: str) -> list[Network] | None:
     """The networks an allow list names, separated by spaces or commas; `[]`
-    for an empty one. None when any token does not parse or is not inside a
-    private network, or there are more than `SOURCES_MAX`: an allow list is
-    never half applied."""
+    for an empty one. `*` is every address there is, public ones included.
+    None when any other token does not parse or is not inside a private
+    network, or there are more than `SOURCES_MAX`: an allow list is never half
+    applied."""
     tokens = [token for token in re.split(r"[\s,]+", text) if token]
     if len(tokens) > SOURCES_MAX:
         return None
     networks: list[Network] = []
     for token in tokens:
+        if token == EVERY:
+            networks.extend(EVERY_NETWORK)
+            continue
         if "%" in token:  # a zone, as in parse_address
             return None
         try:
@@ -129,7 +143,7 @@ def source_allowed(
     An address in none of *networks* may not, one that an entry names by host
     may, and one that only a range holds may unless it is the machine itself:
     *bind*, any loopback, or whatever *own* says the machine holds (the
-    listener passes `address_is_own`). A local process, a sandboxed session's
+    listener passes `address_is_own`). `*` is a range in this too. A local process, a sandboxed session's
     agent included, arrives from whichever of the machine's addresses it
     likes, so a range written for phones must cover none of them.
 
@@ -181,6 +195,63 @@ def address_is_own(addr: object) -> bool:
     return True
 
 
+def machine_addresses(bind: Address) -> list[Address]:
+    """The addresses a listener on *bind*, an unspecified one, is reached at:
+    first the one the machine's default route goes out from, last loopback,
+    which is always there. No link-local one (a browser can't open it) and no
+    temporary or deprecated IPv6 one (gone in a day). Read from /proc, so
+    nothing is sent; what cannot be read is left out."""
+    loopback = ipaddress.ip_address("127.0.0.1")
+    found: set[Address] = set()
+    with contextlib.suppress(OSError):
+        found.update(_ipv4_held(Path("/proc/net/fib_trie").read_text(encoding="ascii")))
+    if bind.version == 6:
+        with contextlib.suppress(OSError):
+            found.update(_ipv6_held(Path("/proc/net/if_inet6").read_text(encoding="ascii")))
+    found = {address for address in found if not address.is_loopback and not address.is_link_local}
+    first = _outgoing()
+    rest = sorted(found - {first}, key=lambda address: (address.version, address))
+    return [*([first] if first in found else []), *rest, loopback]
+
+
+def _ipv4_held(fib_trie: str) -> set[Address]:
+    """The IPv4 addresses of the machine: `/32 host LOCAL` under each one."""
+    held: set[Address] = set()
+    address = None
+    for line in fib_trie.splitlines():
+        text = line.strip()
+        if text.startswith("|-- "):
+            address = parse_address(text[4:])
+        elif text == "/32 host LOCAL" and address is not None:
+            held.add(address)
+    return held
+
+
+_IFA_F_TEMPORARY, _IFA_F_DEPRECATED = 0x01, 0x20
+
+
+def _ipv6_held(if_inet6: str) -> set[Address]:
+    """The IPv6 addresses that last: address, index, prefix, scope, flags, name."""
+    held: set[Address] = set()
+    for line in if_inet6.splitlines():
+        with contextlib.suppress(ValueError, IndexError):
+            fields = line.split()
+            if not int(fields[4], 16) & (_IFA_F_TEMPORARY | _IFA_F_DEPRECATED):
+                held.add(ipaddress.IPv6Address(bytes.fromhex(fields[0])))
+    return held
+
+
+def _outgoing() -> Address | None:
+    """The address the default route goes out from: connecting a UDP socket
+    asks the kernel for it and sends nothing."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))  # a documentation address
+            return parse_address(probe.getsockname()[0])
+    except OSError:
+        return None
+
+
 def _unmapped(address: Address) -> Address:
     return getattr(address, "ipv4_mapped", None) or address
 
@@ -208,10 +279,12 @@ def host_allowed(header: str | None, bind: object, port: int, names: str | Itera
     """Whether a request's `Host` is the listener's own: `<bind>:<port>` (an
     IPv6 address in brackets) or `<name>:<port>`, whatever the case. The port
     is always there: a browser leaves out 443 alone, and `web_port` is 1024
-    to 65535."""
+    to 65535. For a listener on every address, *bind* is the one the connection
+    came in on: a name that a stranger points here is still refused."""
     address = parse_address(bind)
     if not header or not header.isascii() or address is None:
         return False
+    address = _unmapped(address)
     own = f"[{address}]" if address.version == 6 else str(address)
     return header.lower() in {f"{host.lower()}:{port}" for host in (own, *valid_names(names))}
 

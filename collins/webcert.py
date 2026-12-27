@@ -10,6 +10,11 @@ expiry or a renewal is another certificate, which every phone has to trust
 again: `ensure` therefore makes one only for those four, and never because one
 is merely close to its end.
 
+A listener on every address (`*`) has one certificate for all the machine held
+when it was made. An address the machine gets later is not in it and is no
+reason for another, or each network a laptop joins would have every phone trust
+a new one: the user renews it.
+
 `ensure` runs `openssl` and blocks, so it is a worker thread's. The three files
 of the web directory (`cert.key`, `cert.pem`, `cert.json`) are written under
 temporary names and put in place together only once the new pair has been read
@@ -91,6 +96,11 @@ def web_dir(app_id: str) -> Path:
 # -- the certificate asked for -------------------------------------------------------
 
 
+def _addresses(bind: object) -> list[str]:
+    """The addresses of *bind*, one or a list of them (`machine_addresses`)."""
+    return [_address(one) for one in (bind if isinstance(bind, list) else [bind])]
+
+
 def _address(bind: object) -> str:
     """*bind* as it goes in an openssl argument; ValueError for anything but
     one address, so that nothing else ever gets there."""
@@ -107,9 +117,10 @@ def clean_hostname(hostname: str) -> str:
 
 
 def wanted_sans(bind: object, names: str | Iterable[str]) -> list[str]:
-    """What the certificate is for, in openssl's words: the address, then each
+    """What the certificate is for, in openssl's words: each address, then each
     name of the `web_names` setting that is one (`webauth.valid_names`)."""
-    return [f"IP:{_address(bind)}", *(f"DNS:{name}" for name in webauth.valid_names(names))]
+    ips = [f"IP:{address}" for address in _addresses(bind)]
+    return [*ips, *(f"DNS:{name}" for name in webauth.valid_names(names))]
 
 
 def cert_argv(
@@ -120,7 +131,7 @@ def cert_argv(
         "req", "-x509", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
         "-sha256", "-days", str(int(days)), "-set_serial", f"0x{serial_hex}",
         "-keyout", _KEY_TMP, "-out", _CERT_TMP,
-        "-subj", f"/CN={_address(bind)}/O=Collins ({clean_hostname(hostname)})",
+        "-subj", f"/CN={_addresses(bind)[0]}/O=Collins ({clean_hostname(hostname)})",
         "-addext", "basicConstraints=critical,CA:FALSE",
         "-addext", "keyUsage=critical,digitalSignature",
         "-addext", "extendedKeyUsage=serverAuth",
@@ -128,13 +139,32 @@ def cert_argv(
     ]
 
 
-def needs_remake(cert_json: dict | None, sans: list[str], now: float) -> bool:
+def needs_remake(cert_json: dict | None, sans: list[str], now: float, every: bool = False) -> bool:
     """Whether the certificate *cert_json* describes has to be replaced: there
     is none, it is for other names, or it has expired. Never for one that is
-    merely about to (the user renews that, when their phones are at hand)."""
-    if cert_json is None:
+    merely about to (the user renews that, when their phones are at hand).
+    With *every*, for a listener on every address, other addresses are no
+    reason (the module docstring), unless it has none but loopback: it was made
+    before there was a network."""
+    if cert_json is None or now >= cert_json.get("not_after", 0):
         return True
-    return sorted(cert_json.get("sans", [])) != sorted(sans) or now >= cert_json.get("not_after", 0)
+    has = cert_json.get("sans", [])
+    if not every:
+        return sorted(has) != sorted(sans)
+    if not cert_json.get("every") or _names_in(has) != _names_in(sans):
+        return True
+    return _ips_in(has) == _LOOPBACK_ALONE and _ips_in(sans) != _LOOPBACK_ALONE
+
+
+_LOOPBACK_ALONE = {"IP:127.0.0.1"}
+
+
+def _names_in(sans: list[str]) -> set[str]:
+    return {san for san in sans if san.startswith("DNS:")}
+
+
+def _ips_in(sans: list[str]) -> set[str]:
+    return set(sans) - _names_in(sans)
 
 
 # -- running openssl -----------------------------------------------------------------
@@ -202,7 +232,8 @@ def _is_sha256(value: object) -> bool:
 def read_info(webdir: str | os.PathLike) -> dict | None:
     """`cert.json`, what the certificate on disk was made for: `sans`,
     `not_after`, `sha256`, `made` (when; 0 in a file without it), and `replaced`, the fingerprint of
-    the one before it ("" with none). None when there is none, or it is
+    the one before it ("" with none), and `every`, whether it is a listener's
+    on every address. None when there is none, or it is
     not whole, or `cert.pem` beside it is not the certificate it describes."""
     directory = Path(webdir)
     try:
@@ -226,6 +257,7 @@ def read_info(webdir: str | os.PathLike) -> dict | None:
         "sha256": info["sha256"],
         "made": made if webauth.is_time(made) else 0,
         "replaced": info["replaced"] if _is_sha256(info.get("replaced")) else "",
+        "every": info.get("every") is True,
     }
 
 
@@ -289,22 +321,27 @@ def ensure(
     """The certificate for *bind* and *names* in *webdir*, made when
     `needs_remake` says so or, with *renew*, whatever there is. Blocking (it
     runs openssl), and one call at a time per directory. ValueError for a
-    *bind* that is no address; every other failure is a `Result`."""
+    *bind* that is no address; every other failure is a `Result`. An
+    unspecified *bind* is every address the machine has."""
     directory = Path(webdir)
+    address = webauth.parse_address(bind)
+    every = address is not None and address.is_unspecified
+    if every:
+        bind = webauth.machine_addresses(address)
     sans = wanted_sans(bind, names)
     now = time.time() if now is None else now
     try:
         os.makedirs(directory, mode=0o700, exist_ok=True)
         os.chmod(directory, 0o700)
         info = read_info(directory)
-        if not renew and not needs_remake(info, sans, now):
+        if not renew and not needs_remake(info, sans, now, every):
             return _found(directory, info, made=False)
         if find_openssl() is None:
             return Result(ok=False, problem=PROBLEM_OPENSSL, detail="openssl is not installed")
         hostname = socket.gethostname() if hostname is None else hostname
         argv = cert_argv(bind, names, hostname, DAYS, secrets.token_hex(16))
         try:
-            return _make(directory, argv, sans, now)
+            return _make(directory, argv, sans, now, every)
         finally:
             _drop_tmp(directory)
     except OSError as err:
@@ -312,7 +349,7 @@ def ensure(
         return Result(ok=False, problem=PROBLEM_CERT, detail=str(err))
 
 
-def _make(directory: Path, argv: list[str], sans: list[str], now: float) -> Result:
+def _make(directory: Path, argv: list[str], sans: list[str], now: float, every: bool) -> Result:
     _drop_tmp(directory)
     for args in (argv, ["x509", "-noout", "-fingerprint", "-sha256", "-in", _CERT_TMP]):
         ok, detail = run_openssl(args, directory)
@@ -334,6 +371,8 @@ def _make(directory: Path, argv: list[str], sans: list[str], now: float) -> Resu
         "made": int(now),
         "replaced": _last_sha256(directory),
     }
+    if every:
+        info["every"] = True
     # The description first: whatever is cut short after it leaves a cert.json
     # that is not cert.pem's, which `read_info` takes for no certificate, so a
     # key and a certificate that do not belong together are never served.

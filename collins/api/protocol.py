@@ -3691,13 +3691,15 @@ SERVICE_SETTINGS: Mapping[str, ServiceSetting] = {
     ),
     "web_enabled": ServiceSetting("boolean", "Serve the web interface."),
     "web_bind": ServiceSetting(
-        "string", "The one address it listens on: an IPv4 or IPv6 address of a private network.",
+        "string",
+        "The address it listens on: an IPv4 or IPv6 address of a private network, `*` for every address of "
+        "the server's machine, or `0.0.0.0` for every IPv4 one.",
     ),
     "web_port": ServiceSetting("integer", "Its TCP port, 1024 to 65535."),
     "web_allowed_sources": ServiceSetting(
         "string",
-        "The addresses and ranges that may connect to it, separated by spaces or commas. An address of the "
-        "server's own machine has to be listed by itself, not by a range.",
+        "The addresses and ranges that may connect to it, separated by spaces or commas; `*` is every "
+        "address. An address of the server's own machine has to be listed by itself, not by a range or `*`.",
     ),
     "web_names": ServiceSetting("string", "Further names its certificate is for, separated by spaces."),
     "attach_prompt_prs": ServiceSetting("boolean", "Attach pull requests a session's first prompt links to."),

@@ -6,6 +6,7 @@ connections, the settings on a worker the test runs itself. The same rules on
 real connections are scripts/check_web_listener.py's."""
 
 import importlib.util
+import ipaddress
 import json
 import logging
 import re
@@ -64,6 +65,7 @@ class Message:
         form=None,
         browser=True,
         page="",
+        local=BIND,
         **headers,
     ):
         """What a browser sends, with *headers* over it (None leaves one out).
@@ -77,6 +79,7 @@ class Message:
         sent = web_client.browser_headers(method, host or HOST, page=page) if browser else {}
         sent.update({name.replace("_", "-"): value for name, value in headers.items()})
         self.remote = _address(source, port)
+        self.local = _address(local, 7443)
         self.method = method
         self.request = Soup.MessageHeaders.new(Soup.MessageHeadersType.REQUEST)
         self.response = Soup.MessageHeaders.new(Soup.MessageHeadersType.RESPONSE)
@@ -96,6 +99,9 @@ class Message:
 
     def get_remote_address(self):
         return self.remote
+
+    def get_local_address(self):
+        return self.local
 
     def get_method(self):
         return self.method
@@ -1404,7 +1410,6 @@ def test_on_it_listens_and_says_where(make):
     "settings, problem",
     [
         ({"web_bind": ""}, "bind"),
-        ({"web_bind": "0.0.0.0"}, "bind"),
         ({"web_bind": "8.8.8.8"}, "bind"),
         ({"web_bind": "box.lan"}, "bind"),
         ({"web_port": 443}, "port"),
@@ -1416,6 +1421,23 @@ def test_a_setting_that_cannot_stand_leaves_nothing_listening(make, settings, pr
     front = make(**settings)
     status = front.status()
     assert status["problem"] == problem and not status["listening"] and front.listened == []
+
+
+@pytest.mark.parametrize("bind", ["*", "0.0.0.0"])
+def test_on_every_address_it_goes_by_the_one_a_request_came_in_on(make, monkeypatch, bind):
+    held = [ipaddress.ip_address(a) for a in ("192.168.1.20", "10.0.0.7", "127.0.0.1")]
+    monkeypatch.setattr(web.webauth, "machine_addresses", lambda _bind: held)
+    front = make(web_bind=bind, web_allowed_sources="*", web_names="box.lan")
+    status = front.status()
+    assert status["listening"] and status["url"] == "https://192.168.1.20:7443/"
+    assert front.pair()["url"].startswith("https://192.168.1.20:7443/pair?code=")
+    assert ask(front).status == 200
+    assert ask(front, host="10.0.0.7:7443", local="10.0.0.7", source="8.8.8.8").status == 200
+    assert ask(front, host="box.lan:7443", local="10.0.0.7").status == 200
+    # Another of its addresses, the wildcard itself, a name somebody points here.
+    for host in ("192.168.1.20:7443", "0.0.0.0:7443", "[::]:7443", "evil.example:7443"):
+        assert ask(front, host=host, local="10.0.0.7").status == 421, host
+    assert ask(front, "/collins.mobileconfig").status == 200
 
 
 def test_a_kernel_that_binds_anything_is_said_and_served(make, caplog):

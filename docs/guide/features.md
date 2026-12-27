@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-26. Full change history: git log for this file.
+fork. Last modified: 2026-12-27. Full change history: git log for this file.
 -->
 
 # Features
@@ -2227,11 +2227,13 @@ It is set up in Preferences → *Service* → **Web interface**:
 
 - **Serve the web interface** starts it, on the machine the service runs on.
 - **Listen on address** is one address of that machine on the private network,
-  `192.168.1.20` say. A name, `0.0.0.0` and a public address are refused:
-  Collins never listens on the internet, and has no plain HTTP.
+  `192.168.1.20` say. `*` listens on every address the machine has, and
+  `0.0.0.0` on every IPv4 one: that includes a public address, if it has one. A
+  name, or a public address by itself, is refused. There is no plain HTTP.
 - **Port**: 7443, or any other from 1024 up.
 - **Allowed sources** lists who may connect: addresses and ranges, separated by
-  spaces (`192.168.1.31 192.168.2.0/24`). Empty, it is nobody. A connection
+  spaces (`192.168.1.31 192.168.2.0/24`), or `*` for every address, public ones
+  included: pairing is then all that keeps a stranger out. Empty, it is nobody. A connection
   from anywhere else is closed before it learns that Collins is there.
 - **Names** are names the machine has on your network, if you use one in the
   address bar.
@@ -2264,6 +2266,11 @@ machine, before you install anything.
 Open the page again and the warning is gone. **Another address or other names
 make a new certificate**: each phone has to trust the new one, and the old one can
 be removed from it. *Status* says when it last changed.
+
+Listening on `*` or `0.0.0.0`, the certificate is for every address the machine had
+when it was made. It is not made again when the machine gets another one, so that no
+phone has to trust a new one unasked: at the new address a phone shows the warning
+until you press **Renew certificate**.
 
 The certificate lasts a little over two years, and *Status* warns from 30 days
 before its end. **Renew certificate** in Preferences makes the next one, for the same
@@ -2423,7 +2430,7 @@ What Collins sees is the address a connection comes *from*, so:
   gateway rewrites addresses, a whole network arrives as one address, and
   allowing it allows all of them. Give the phone an address of its own
   (WireGuard and Tailscale do).
-- **The machine itself is never let in by a range.** Any address the service's
+- **The machine itself is never let in by a range, nor by `*`.** Any address the service's
   machine holds counts as the machine itself, whichever interface it is on, and
   has to be listed by itself (`192.168.1.20`) or it is refused. That keeps the
   programs on that machine, a [sandboxed session](#starting-sessions)

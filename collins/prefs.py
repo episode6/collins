@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """Preferences dialog: terminal font, scrollback, color scheme."""
 
@@ -1756,6 +1756,13 @@ class PreferencesDialog(Adw.Dialog):
             "web_bind", _("Listen on address"), lambda t: not t or webauth.bind_allowed(t) is not None,
             "bind", "ip",
         )
+        caption(
+            _(
+                "An address the service's machine has on a private network (192.168.1.20). "
+                "* listens on every address it has, public ones included; 0.0.0.0 on every IPv4 one"
+            ),
+            "web_bind",
+        )
         self._web_port_row = Adw.SpinRow.new_with_range(1024, 65535, 1)
         self._web_port_row.set_title(_("Port"))
         port = state.get_setting("web_port")
@@ -1773,8 +1780,8 @@ class PreferencesDialog(Adw.Dialog):
         caption(
             _(
                 "The addresses and ranges that may connect (192.168.1.31 192.168.2.0/24), all of "
-                "private networks. Empty: nobody. Any address of the service's own machine has to "
-                "be listed by itself: a range never lets it in"
+                "private networks. * allows every address. Empty: nobody. Any address of the "
+                "service's own machine has to be listed by itself: neither a range nor * lets it in"
             ),
             "web_allowed_sources",
         )
