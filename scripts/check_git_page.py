@@ -1849,12 +1849,9 @@ def check_native_mutations(repo: str, page: GitPage, window: Gtk.Window, lines: 
             sidebar._on_files_secondary_click(Gtk.GestureClick(button=3), 1, row_bounds.origin.x + 10, row_bounds.origin.y + 5)
 
             def files_popover() -> Gtk.Popover | None:
-                child = sidebar._file_list.get_first_child()
-                while child is not None:
-                    if isinstance(child, Gtk.Popover) and child.get_visible():
-                        return child
-                    child = child.get_next_sibling()
-                return None
+                # On the nearest box above the list, not on the list
+                # (contextmenu: a list box freed with a popover hangs).
+                return next((w for w in _descendants(sidebar) if isinstance(w, Gtk.Popover) and w.get_visible()), None)
 
             check("a right-click pops the row's menu", wait_for(lambda: files_popover() is not None))
             popover = files_popover()
