@@ -60,7 +60,7 @@ def switched(**facts):
     base = {
         "terminal": True, "settling": False, "new_chat": False, "has_pty": True,
         "cli_exited": False, "editor_dirty": False, "panel_busy": False,
-        "unsent": False, "untouched": False,
+        "unsent": False, "untouched": False, "keeps_shells": True,
     }
     return switch_fate(**{**base, **facts})
 
@@ -94,9 +94,25 @@ def test_a_switch_ends_a_new_session_nobody_touched():
 
 
 def test_what_only_the_tab_holds_keeps_a_running_session_open():
-    assert switched(editor_dirty=True) == KEEP
-    assert switched(panel_busy=True) == KEEP
-    assert switched(unsent=True) == KEEP
+    for keeps in (True, False):
+        assert switched(editor_dirty=True, keeps_shells=keeps) == KEEP
+        assert switched(unsent=True, keeps_shells=keeps) == KEEP
+
+
+def test_a_command_in_the_panel_keeps_a_tab_only_where_the_switch_would_end_it():
+    """The shells of a detached session run on, where the service keeps them:
+    the tab goes with its command running. One that is closed ends them, and
+    so does a detach on a service that keeps none."""
+    assert switched(panel_busy=True) == DETACH
+    assert switched(panel_busy=True, keeps_shells=False) == KEEP
+    assert switched(keeps_shells=False) == DETACH
+    closing = (
+        {"cli_exited": True}, {"untouched": True}, {"has_pty": False}, {"new_chat": True, "has_pty": False},
+    )
+    for facts in closing:
+        for keeps in (True, False):
+            assert switched(panel_busy=True, keeps_shells=keeps, **facts) == KEEP
+            assert switched(keeps_shells=keeps, **facts) == CLOSE
 
 
 def test_what_a_session_is_lent_is_no_reason_to_keep_its_tab():
@@ -157,14 +173,30 @@ def test_the_heading_counts_the_agents_not_a_busy_panel():
 def test_the_body_names_a_panels_command_only_when_one_runs():
     from collins.quitrules import quit_body
 
-    quiet = quit_body(other_windows=False, panel_busy=False, tray_present=True, first_notice=False)
-    busy = quit_body(other_windows=False, panel_busy=True, tray_present=True, first_notice=False)
+    facts = {"other_windows": False, "tray_present": True, "first_notice": False}
+    quiet = quit_body(panel_busy=False, keeps_shells=False, **facts)
+    busy = quit_body(panel_busy=True, keeps_shells=False, **facts)
     assert "terminal panel" not in quiet
     assert "terminal panel" in busy and "Only Keep Running keeps it" in busy
     assert busy.index("terminal panel") < busy.index("Keep Running hides")
     assert quiet.startswith("Quit closes Collins")
-    assert quit_body(other_windows=True, panel_busy=False, tray_present=True,
+    assert quit_body(other_windows=True, panel_busy=False, keeps_shells=False, tray_present=True,
                      first_notice=False).startswith("This window closes")
+
+
+def test_the_body_says_that_a_kept_panels_command_runs_on():
+    from collins.quitrules import quit_body
+
+    facts = {"other_windows": False, "tray_present": True, "first_notice": False}
+    kept = quit_body(panel_busy=True, keeps_shells=True, **facts)
+    assert ("A command running in a terminal panel keeps running with its session. "
+            "Stop Sessions ends it.") in kept
+    assert "ends either way" not in kept and "Only Keep Running keeps it" not in kept
+    assert kept.index("terminal panel") < kept.index("Keep Running hides")
+    # Nothing runs in one: nothing to say, whoever keeps the shells.
+    assert quit_body(panel_busy=False, keeps_shells=True, **facts) == quit_body(
+        panel_busy=False, keeps_shells=False, **facts
+    )
 
 
 def test_the_restart_body_counts_background_agents_as_surviving():
@@ -189,17 +221,19 @@ def test_the_restart_body_counts_background_agents_as_surviving():
 def test_the_bodys_optional_sentences():
     from collins.quitrules import quit_body
 
-    body = quit_body(other_windows=False, panel_busy=False, tray_present=False, first_notice=True)
+    body = quit_body(other_windows=False, panel_busy=False, keeps_shells=True, tray_present=False,
+                     first_notice=True)
     assert "Without a status icon" in body and "status icon leaves with the window" in body
     assert body.index("Without a status icon") < body.index("status icon leaves")
-    base = quit_body(other_windows=False, panel_busy=False, tray_present=True, first_notice=False)
+    base = quit_body(other_windows=False, panel_busy=False, keeps_shells=True, tray_present=True,
+                     first_notice=False)
     assert "Without a status icon" not in base and "leaves with the window" not in base
 
 
 def test_the_body_says_what_access_a_quit_ends():
     from collins.quitrules import quit_body
 
-    facts = {"panel_busy": False, "tray_present": True, "first_notice": False}
+    facts = {"panel_busy": False, "keeps_shells": True, "tray_present": True, "first_notice": False}
     quiet = quit_body(other_windows=False, **facts)
     assert "access" not in quiet and quit_body(other_windows=False, lent=0, **facts) == quiet
     one = quit_body(other_windows=False, lent=1, **facts)

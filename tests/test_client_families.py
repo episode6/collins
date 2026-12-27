@@ -223,6 +223,18 @@ def test_a_restart_asks_its_own_question() -> None:
         assert function is not None and pathless.behind_an_ask(function, node, is_ask), qualname
 
 
+def test_the_running_shells_are_asked_of_a_service_that_keeps_them() -> None:
+    """`panel.list` is the `shells` family's, served where `shells-kept` is
+    listed: a request behind the family's ask alone would be refused as unknown
+    by a service that ends a session's shells with its tab."""
+    lists = [site for site in family_sites() if site[5] == "panel.list"]
+    assert lists
+    for _module, qualname, _family, node, function, _what in lists:
+        for cap in (protocol.CAP_SHELLS, protocol.CAP_SHELLS_KEPT):
+            asked = function is not None and pathless.behind_an_ask(function, node, asks_for(cap))
+            assert asked, (qualname, cap)
+
+
 def test_every_exception_still_matches_a_site() -> None:
     found = {f"{module}:{qualname}:{what}" for module, qualname, _f, _n, _fn, what in family_sites()}
     stale = sorted(set(ASKED_ELSEWHERE) - found)
@@ -240,6 +252,7 @@ def test_the_walker_finds_what_it_says() -> None:
         "job.start",
         "usage.get",
         "panel.key",
+        "panel.list",
         "cut",
         "cwd.settle",
         "sandbox.plan",

@@ -466,10 +466,13 @@ The keyboard follows the selection through `_focus_terminal_soon`, at
 `PRIORITY_DEFAULT` too: at an idle's own priority the grab lands when the drawing
 pauses, on a slow machine after the user has gone to the sidebar's search.
 
-- **It asks nothing, so what a detach would lose keeps the tab**, with one
+- **It asks nothing, so what the switch would end keeps the tab**, with one
   toast per page until it has been selected again (`_kept_told`), the reason
   picked in this order: `editor_dirty_count()`, `panel_has_running_command()`,
-  `unsent_text()`. What this computer lends the session is no reason: it
+  `unsent_text()`. A command in the panel is a reason only where the shells
+  would go with the tab: one that would be closed (its CLI has exited), or one
+  that keeps none (`keeps_shells()`; `collins-panel-dock`, *What the window
+  ends*). What this computer lends the session is no reason: it
   outlives the tab (`collins-client-reach`). The last is a PR page's comment or reply
   (`PrViewPage.unsent`), an open note that differs from the saved one
   (`DiffView.unsaved_note`) and a composer's text while there is no id to
@@ -590,9 +593,9 @@ calls `TerminalTab.detach_pty()` (a `detach`, the client closed) instead of
 `release_pty()` (`detach_page` refuses a page mid-close, `_page_settling`,
 and closes a tab whose CLI has exited instead: by `cli_exited()`, since
 `has_running_command()` is False too until an attach's first facts land, and
-a close there ends the session); the panel shells still end, because the window
-closes them (their history written by the
-service; the service would keep them: `collins-panel-dock`, *What ends one*). On the service, a shell alone nobody shows is closed
+a close there ends the session); the panel shells are detached with it
+(`detach_panel_ptys`) and run on, for the session's next tab to find
+(`collins-panel-dock`, *Found again*). On the service, a shell alone nobody shows is closed
 (`SessionRecord.close_if_orphan_shell`, from `client_detached` on the last
 `detach` / `client_gone` and from `cli_changed(False)`): the client's
 `cli_exited()` cannot tell a CLI that never came up (no `claude`, a bad
@@ -693,7 +696,8 @@ entry of `open_tabs`), with a placeholder row like a fresh tab's.
 
 The status icon's Quit (`request_quit(detach=True)`, `_quit_detach`)
 overrides the setting with `detach` on both the fast path and
-`_confirm_quit`, unless a terminal panel runs a command (then it asks);
+`_confirm_quit`, unless a command in a terminal panel would end with its tab
+(`_panel_ends`; then it asks);
 the flag is set only when no flow is already asking, and cleared on every
 way the flow ends without quitting.
 Quitting: `_on_close_request` → `_begin_quit_flow` → `_confirm_quit`, by
@@ -719,10 +723,10 @@ Window)*; its first showing adds the status-icon sentence
 (`quit_notice_shown`). The words are `quitrules.quit_heading` /
 `quit_body` (GTK-free, tested): N is `_agent_busy_count` (agents owning
 their terminals; `_busy_tab_count`, which gates the dialog, also counts a
-tab busy only in its panel), and with a command running in a terminal
-panel (`_panel_busy`) the body says Quit and Stop Sessions both end it
-with its tab, only Keep Running keeps it — the panel shells go through
-`release_panel_ptys` on every close but a hide. An install whose stored value was `ask` moves to
+tab with a command in its panel that the quit would end, `_panel_ends`), and
+with a command running in a terminal panel (`_panel_busy`) the body says that
+it runs on with its session and *Stop Sessions* ends it (`keeps_shells`), or,
+where one of them would end with its tab, that both do. An install whose stored value was `ask` moves to
 `detach` once (`state.migrate_device_settings`, marked by
 `quit_detach_migrated`). `_close_for_good` writes `open_tabs` one last time
 (with this window's tabs when it is the last window) and freezes it.
@@ -1383,8 +1387,10 @@ commands running *here* for a session it ends first:
   `close` event the window answers), detaches and closes its `PtyClient`:
   closing a tab ends the session (D12). `TerminalTab.detach_pty()` is
   *Detach*'s and a destroyed tab's: the pty runs on.
-  `App.do_shutdown` closes the panel shells' ptys and the link; the
-  agents' ptys live on (§3.10) and the next client attaches.
+  `App.do_shutdown` lets go of what panel shells a window still has
+  (`close_panel_ptys`, by the same rule as a detach; none after a quit that
+  closed its windows) and closes the link; the ptys live on (§3.10) and the
+  next client attaches.
 - **The service's side** is `ServiceCore` (`ServiceCore.with_state` over the
   service's own `AppState`): the pty half serves `spawn`, `attach`,
   `detach`, `paint`, `close` and takes the `resize` / `focus` / `theme` /

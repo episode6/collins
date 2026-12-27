@@ -79,6 +79,7 @@ CHECK_SECONDS = {
     "check_reach_chip.py": 58.0,  # measured locally (three service restarts)
     "check_tabless_prs.py": 40.0,  # measured locally
     "check_single_tab.py": 32.0,  # measured locally
+    "check_panel_survives.py": 31.0,  # measured locally
     "check_single_tab_text.py": 27.0,  # measured locally
     "check_start_session_worktree.py": 28.5,  # measured locally
     "check_archive_worktree.py": 50.0,  # measured locally

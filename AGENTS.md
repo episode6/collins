@@ -362,8 +362,8 @@ plus the `session` snapshot) instead of spawning. **A window shows one
 session tab** (`MainWindow.SINGLE_SESSION_TAB`, False only in checks):
 selecting a page schedules `_make_room`, which detaches or closes the
 window's other tabs by `quitrules.switch_fate`; one that holds what a
-detach would lose (a dirty editor, a busy panel, unsent
-text) stays, with a toast, and a new session nobody used ends
+switch would end (a dirty editor, unsent text, a command in the panel of a
+tab it would close) stays, with a toast, and a new session nobody used ends
 (`TerminalTab.untouched`). `open_tabs` in `ui-state.json` is written on
 every tab change, with `last_active_session`, and the active one is
 reopened at launch and after a reconnect that finds no tab. The quit
@@ -388,8 +388,15 @@ tab forwards to it. Each panel shell is a `PanelTerminal`, a `ClientTerminal`
 over a service pty of kind `shell` (a sandboxed one spawned by the service
 on its box's plan), its text, foreground and cwd read on the service
 (`pty.info`, `pty.capture`), its history written by the service from the
-screen model and painted back into the new pty's stream on reopen. The
-service reads the CLI's OSC 9;4 progress off the stream filter; the
+screen model and painted back into the new pty's stream on reopen. **A tab
+that detaches, or goes with its window, detaches its shells
+(`detach_panel_ptys`); any other close ends them (`release_panel_ptys`)**, and
+where `keeps_shells()` is False (the service lists no `shells-kept`, nothing
+to find them by, a CLI that has exited) both end them. The next tab on the
+session asks `panel.list` (`find_live_shells`) before it rebuilds the dock: a
+page saved under a live shell's ordinal attaches it, the rest get a page a
+beat later. The ordinal is the service's: a page takes the one its `spawn`
+replies. The service reads the CLI's OSC 9;4 progress off the stream filter; the
 client's VTE only draws.
 
 **Data layer (GTK-free, unit-tested).** `sessions.py` discovers and parses

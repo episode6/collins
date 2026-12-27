@@ -11,9 +11,8 @@ quit dialog's *Quit* closes the window while the session keeps running.
 `open_tabs` names the session. A second Collins, in this process, on the
 same service and scratch dirs, reopens the tab on launch, attached to the
 same pty, the typing still on its screen. The tab had a panel shell in its
-dock: the shell is back, a fresh pty that the service's table files under
-the session's agent pty (`owner`), though the tab learnt its session's
-handle only from the first `session` event.
+dock: it ran on through both quits and is back, the same pty, which the
+service's table files under the session's agent pty (`owner`).
 
 Between the two, a middle Collins in a child process reopens the tab with
 *When quitting with running sessions* on Ask, its agent busy, and quits
@@ -323,7 +322,6 @@ check("the first Quit consumed the token", said.get("token-left") == ["''"], sai
 check("Quit quit the first Collins", "quit" in said and first.returncode == 0, first.returncode)
 check("the service is alive", service.poll() is None)
 # The pty table is keyed by app id since PR-3.6 (the ruling on the review of PR 629).
-# The agents' rows: the panel shell ended with the window, its row a moment later.
 
 
 def pty_rows(kind: str) -> dict:
@@ -468,12 +466,10 @@ blocks = read_json(UI_FILE).get("services") or {}
 open_tabs = [tab for block in blocks.values() for tab in block.get("open_tabs") or []]
 check("open_tabs still names the session", open_tabs == [session_id], open_tabs)
 
-# The middle Collins' panel shell ends with it, once it has taken its hang-up:
-# only then is a shell in the table the relaunch's own.
-deadline = time.monotonic() + 15
-while pty_rows("shell") and time.monotonic() < deadline:
-    time.sleep(0.1)
-check("the panel shell ended with its window", pty_rows("shell") == {}, pty_rows("shell"))
+# Neither quit ended the first Collins' panel shell, and the middle one
+# started none beside it.
+shell_rows = pty_rows("shell")
+check("the panel shell outlived both windows", len(shell_rows) == 1, shell_rows)
 
 # -- the second Collins, here: the tab is back on the same pty -------------------------
 
@@ -510,15 +506,18 @@ def steps():
           tab.session_id if tab else None)
     # Its panel shell came back with it, and the service knows whose it is.
     for _ in range(50):
-        if any(row.get("owner") for row in pty_rows("shell").values()):
+        if tab is not None and tab.panel_shells():
             break
         yield 200
+    shown = [str(shell.pty_id) for shell in tab.panel_shells()] if tab is not None else []
+    check("the reopened tab shows the panel shell that was running", shown == list(shell_rows), (shown, shell_rows))
     owners = [row.get("owner") for row in pty_rows("shell").values()]
     check("the reopened tab's shell is owned by the session's agent pty", owners == [pty_id],
           (owners, pty_id))
     status = app._service_link.call({"t": "service.status"})
-    check("the relaunch spawned nothing but that shell",
-          status.get("ptys") == len(rows) + 1 and sorted(pty_rows("agent")) == sorted(rows),
+    check("the relaunch spawned nothing",
+          status.get("ptys") == len(rows) + 1 and sorted(pty_rows("agent")) == sorted(rows)
+          and sorted(pty_rows("shell")) == sorted(shell_rows),
           (status.get("ptys"), rows))
     yield 800
     if tab is not None:

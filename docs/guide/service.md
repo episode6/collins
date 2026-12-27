@@ -110,9 +110,9 @@ A tab is a view over a session's terminal on the service.
   line, the blue barber pole while the agent works); opening it attaches to the
   session as it stands, mid-turn included. **Opening another session**
   detaches the one the window shows, with no question: a window shows one
-  session at a time. A tab with unsaved editor changes, a command running
-  in its terminal panel or text you have not sent
-  stays open instead, and a toast says so; see
+  session at a time. The [terminal panel's
+  shells](./features#terminal-panel) run on with the session. A tab with
+  unsaved editor changes or text you have not sent stays open instead, and a toast says so; see
   [One session a window](./features#one-session-a-window). A new session
   nobody used ends instead of being detached.
 - **Exit Session** (the close dialog, the header's stop button, the stop
@@ -131,8 +131,9 @@ A tab is a view over a session's terminal on the service.
   so and offers *Quit*, *Stop Sessions and Quit* (each agent asked to exit
   first, as quitting always did before the service) and *Keep Running (Hide
   Window)*. The status icon's Quit detaches every session whatever the
-  setting, asking only when a terminal panel runs a command (which ends
-  with its tab). The status icon belongs to the window: it goes with it, though
+  setting. Commands in the terminal panels run on too, but for one whose
+  session's agent has exited: that one ends with its tab, and the dialog
+  says so first. The status icon belongs to the window: it goes with it, though
   the sessions keep running. A New Thread whose first prompt was never
   sent, and a tab whose agent has already exited, end with the window:
   nothing of theirs is left to keep running.

@@ -58,6 +58,15 @@ downloads of each version, see the
   `openssl` is a new recommended dependency of `collins-service`,
   and `--check` has a `web:` line. See [Web
   interface](/guide/features#web-interface).
+- **The terminal panel's shells outlive its tab.** Switch to another
+  session, detach or quit with a build, a server or a `top` running in a
+  terminal panel, and it runs on in the service: the session's next tab shows
+  the same shells in the same places, scrollback and all. A command running
+  in a panel no longer holds its tab open at a switch, or makes a quit that
+  leaves the sessions running ask. The shells end when you close them, and
+  when you stop, archive, trash or delete the session. The panel's saved
+  scrollback, which was not written when a tab closed, is again.
+  See [Terminal panel](/guide/features#terminal-panel).
 - **The terminal widens for Claude Code's side panel.** While the CLI shows
   a panel beside the conversation (a plan, the diff), the terminal grows past
   its *Max width* into the free space around it, so the conversation keeps
@@ -277,10 +286,9 @@ downloads of each version, see the
   one you were looking at: it keeps running in the service, as a running
   row in the sidebar, and a click brings it back as it stands. A tab stays
   open, with a toast that says why, when switching would cost you
-  something: unsaved changes in its editor, a command running in its
-  terminal panel, or text you
-  have not sent (a pull request comment or reply, a note on a diff, a
-  prompt in a session with no ID yet or a fork). A new session nobody used
+  something: unsaved changes in its editor, or text you have not sent (a
+  pull request comment or reply, a note on a diff, a prompt in a session
+  with no ID yet or a fork). A new session nobody used
   ends when you switch away. A launch, or a reconnect,
   reopens the session that was in front, and a sibling a session starts
   with `start_session` is a running row, not a tab.

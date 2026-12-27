@@ -286,6 +286,25 @@ the glue, as the tab's.
   says which; one filed under another key later (`panel.key`, the session's id
   bound) moves the same way where its own is taken. With neither a `history` nor
   a `handle` that names a session there is nothing to clash with.
+  **The page takes what the reply says** (`PanelTerminal._file_under`: `hist`,
+  and `PanelDock.note_ordinal`, which keeps the next one proposed above all it
+  has seen): the shell's own exit writes its history under that one, so a
+  layout or a history saved under the one asked for names another shell's file.
+  A restored page's saved ordinal goes in **before** the spawn
+  (`strip.new_shell(hist=…)`).
+- **Found again** (`TerminalTab.find_live_shells`, once a tab has opened a
+  session, running or resumed, and before `restore_panel_layout`): `panel.list`
+  by the session's id, or by the agent pty with none yet; any failure is no
+  shells, and a fork or a new chat asks nothing. `restore_layout(…, live)`
+  attaches the page saved under a live ordinal (`open_shell(attach=pty)`: the
+  pty's grid first, then the attach, whose redraw is the whole scrollback, so
+  the saved text is not painted), as the kind the *service* says; a pty gone
+  meanwhile falls back to a spawn with the text. What no page took waits in
+  `_live_shells` and gets one `_PR_PAGE_SETTLE_MS` later
+  (`PanelDock.open_running_shell`: behind what is in front, no focus), or at
+  once when the person asks for the panel first (`show_panel`,
+  `open_panel_shell`), or Ctrl+J would open a shell beside those found. A
+  `--continue` asks when its id is known. `scripts/check_panel_survives.py`.
 - **The cwd is the service's to judge (D39, PR-2.8).** `_spawn` sends the
   cwd it was given (no `Path.is_dir`); the service starts the shell there
   or, when that is no directory on its machine, in its `$HOME`
@@ -323,9 +342,11 @@ the glue, as the tab's.
   window's save as it hears of that comes after; for one gone that wrote
   nothing, nothing) with
   `panelhistory.save_all`'s keep-set, path and cap. The moments are the
-  same three (a draft save, the tab's close, the quit), and at the tab's
-  close the window then ends the shells (`tab.release_panel_ptys()`, after
-  the saves), so the write is the shells' last word. A reopened shell's
+  same three (a draft save, the tab's close, the quit), over the app's link:
+  at the tab's close its own client is closed already. A close that ends the
+  shells does so after the saves, so the write is their last word; for one that
+  detaches them the file is the fallback, painted only if the shell is gone by
+  the time the tab is back. A reopened shell's
   saved text is fed to the widget at once and **painted** into the new
   pty's stream right after the attach, before the main loop can read the
   shell's first byte (`_history_paint`, in `TEXT_MAX` pieces); a sandboxed
@@ -354,17 +375,26 @@ the glue, as the tab's.
   detach, from an adoption, from its owner's exit; `judge` is the one place that
   starts and calls off that hold, so call it wherever a key, an owner or an
   attachment moves. A pty adopted with no row (`Pty.unrecorded`, in its row from
-  then on) is never judged: it may be an agent. The window of today still
-  closes its shells at every detach, so what outlives a tab is a killed
-  window's.
+  then on) is never judged: it may be an agent.
+- **What the window ends** (`MainWindow._on_close_page`): a detach
+  (`_detached_pages`) and a widget destroyed with its window detach the shells
+  (`TerminalTab.detach_panel_ptys`), every other close ends them
+  (`release_panel_ptys`, found ones no page shows yet included). For a session
+  whose agent left by itself that is the only thing that does.
+  `TerminalTab.keeps_shells()` turns the first into the second: no
+  `shells-kept`, a new chat, a CLI that has exited, or nothing to find them by.
+  **It reads the session's facts and never `_view.pty`**, which `detach_pty`
+  has cleared by then. A fork with an id of its own is a session like any other
+  (`tab.fork` is off from its first `session` event); one that wears its
+  origin's id has no key, and its live agent pty is what its shells are found by.
 - **A sandboxed shell holds its box** (`PanelShells._hold_box`, beside the
   agent's own hold), so the box of a session that never got an id is not removed
   under it as the agent goes; the last one out forgets it.
 - **The end.** `pty-exited` is `child-exited` (`_on_pty_exited`); the X
   closing a shell page calls `page_closed()` → `release_pty()` (`close`,
-  detach, the client closed; idempotent), and so do the shell's own
-  `destroy` and the tab's (`release_panel_ptys`), for a window closed with
-  idle tabs that never sees a close-page. `clear()` asks the service to
+  detach, the client closed; idempotent). The shell's own `destroy` and the
+  tab's, for a window closed with idle tabs that never sees a close-page, go by
+  the tab's rule (`detach_pty()` where the shells are kept). `clear()` asks the service to
   `clear` the shell's model (a fresh one; the modes stay in the tracker),
   re-attaches to be redrawn from it, then sends Ctrl+L.
 - **The theme.** `apply_settings` sends the shell's colours as the

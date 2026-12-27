@@ -22,12 +22,15 @@ The rules, from §3.10 "closing a tab ends it; quitting ends nothing":
 
 **A switch asks too** (`switch_fate`, `MainWindow._make_room`): a window
 shows one session, so selecting a tab puts the window's others away. The
-session of a tab put away runs on in the service, whatever it is doing. A
-tab stays open beside the selected one only while it holds something a
-detach would end: a command in its terminal panel, unsaved editor buffers, or
-text a person has not sent that is kept nowhere else
-(`TerminalTab.unsent_text`). What this computer lends its session is none: it
-outlives the tab, and the sidebar row shows it (client reach). *unstarted* is no input
+session of a tab put away runs on in the service, whatever it is doing, and
+its terminal panel's shells with it (*keeps_shells*,
+`TerminalTab.keeps_shells`: the service has to say that it keeps them). A
+tab stays open beside the selected one only while it holds something the
+switch would end: unsaved editor buffers, text a person has not sent that is
+kept nowhere else (`TerminalTab.unsent_text`), or a command in the panel of a
+tab whose shells go with it, one that would close or one on a service that
+keeps none. What this computer lends its session is none: it outlives the
+tab, and the sidebar row shows it (client reach). *unstarted* is no input
 there: a thread whose first prompt was just sent reads as unstarted until
 its transcript appears, and must not be ended by a click on another row.
 *untouched* is (`TerminalTab.untouched`): a new session this tab started and
@@ -71,24 +74,26 @@ def switch_fate(
     panel_busy: bool,
     unsent: bool,
     untouched: bool,
+    keeps_shells: bool,
 ) -> str:
     """What selecting another tab does with this one: `KEEP`, `DETACH` or
     `CLOSE`. *terminal*: a session's tab (a replay is none). *settling*: a
     close is being asked about or draining, a new chat's Send is held or its
-    prompt is not typed yet; it finishes by itself. *editor_dirty*,
-    *panel_busy* and *unsent* are what a detach would end. A tab
-    whose facts have not landed yet has a pty and no `cli_exited`, and
-    detaches. A new-chat screen closes; its draft is saved by the close, and
-    so does an *untouched* thread, whose session ends as a quit would end it."""
+    prompt is not typed yet; it finishes by itself. *editor_dirty* and
+    *unsent* are what a detach would end; *panel_busy*, a command in its
+    terminal panel, is one only where the shells do not outlive the tab: it is
+    closed and not detached, or not *keeps_shells*. A tab whose facts have
+    not landed yet has a pty and no `cli_exited`, and detaches. A new-chat
+    screen closes; its draft is saved by the close, and so does an *untouched*
+    thread, whose session ends as a quit would end it."""
     if settling:
         return KEEP
     if not terminal:
         return CLOSE
-    if editor_dirty or panel_busy or unsent:
+    closes = new_chat or not has_pty or cli_exited or untouched
+    if editor_dirty or unsent or (panel_busy and (closes or not keeps_shells)):
         return KEEP
-    if new_chat or not has_pty or cli_exited or untouched:
-        return CLOSE
-    return DETACH
+    return CLOSE if closes else DETACH
 
 
 def has_text(values: Iterable[object]) -> bool:
@@ -123,12 +128,14 @@ def quit_heading(agent_busy: int, panel_busy: bool) -> str:
 
 
 def quit_body(
-    *, other_windows: bool, panel_busy: bool, tray_present: bool, first_notice: bool, lent: int = 0
+    *, other_windows: bool, panel_busy: bool, keeps_shells: bool, tray_present: bool,
+    first_notice: bool, lent: int = 0
 ) -> str:
-    """The dialog's body. *Quit* and *Stop Sessions and Quit* both end the
-    terminal panels' shells with their tabs, so a command running in one
-    is named when there is one (`panel_busy`): with `detach` the default,
-    nothing else would say so before it is killed. *other_windows*: this
+    """The dialog's body. A command running in a terminal panel is named when
+    there is one (`panel_busy`). *keeps_shells*: every such panel's shells run
+    on with their sessions, and only *Stop Sessions and Quit* ends them.
+    Without it *Quit* ends them too, with their tabs, and nothing else would
+    say so before the command is killed. *other_windows*: this
     window closes, Collins does not; *tray_present*: a hidden window has a
     status icon to come back from; *first_notice*: the once-per-device
     sentence that the icon's going is no sign the agents did; *lent*: how many
@@ -141,7 +148,10 @@ def quit_body(
         parts = [_("Quit closes Collins and leaves every agent working; the session "
                    "you were looking at comes back the next time Collins opens. "
                    "Stop Sessions and Quit asks each agent to exit first.")]
-    if panel_busy:
+    if panel_busy and keeps_shells:
+        parts.append(_("A command running in a terminal panel keeps running with its session. "
+                       "Stop Sessions ends it."))
+    elif panel_busy:
         parts.append(_("The command running in a terminal panel ends either way: "
                        "panel shells go with their tabs. Only Keep Running keeps it."))
     if lent and not other_windows:
