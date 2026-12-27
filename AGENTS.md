@@ -1085,7 +1085,7 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
   box: a list box or a text view freed with one hangs the app. The tree is being converted module by module: `CONVERTED` in
   `tests/test_weak_handlers.py` names the modules held to this, in which
   **every** handler that names `self` is weak, the widget's own signals
-  included; `PENDING` in `scripts/check_widget_leak.py` names what still
+  included; `PENDING` in `scripts/widgetleak.py` names what still
   leaks. New code follows it wherever it is.
 - **Settings.** A new setting is one entry in `state.DEFAULT_SETTINGS` (with a
   comment saying what it does and where it is read), its name in

@@ -33,7 +33,7 @@ or a function of the enclosing function whose body names it (one that takes a
 parameter `self` of its own does not), but nothing inside a call of `weakly.*`.
 
 The walker reads spellings, not objects. What it is known to miss is a table in
-the test; `scripts/check_widget_leak.py` is what finds a leak. GLib sources
+the test; `scripts/check_widget_leak*.py` are what finds a leak. GLib sources
 (`idle_add`, `timeout_add`) are not looked at: a one-shot holds its owner until
 it fires.
 """

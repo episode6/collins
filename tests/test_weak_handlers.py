@@ -4,7 +4,7 @@
 
 `tests/weak_handlers.py` is the walker and says what it looks for;
 `collins/weakly.py` is what to use instead. This keeps the obvious from coming
-back. The gate is `scripts/check_widget_leak.py`, which looks at what is freed.
+back. The gate is `scripts/check_widget_leak*.py`, which look at what is freed.
 """
 
 import textwrap

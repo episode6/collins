@@ -29,6 +29,11 @@ def _all_checks():
     return run_e2e.discover(only=[])
 
 
+def _what_builds_a_window():
+    """The checks, with the module that builds it for several."""
+    return [*_all_checks(), os.path.join(run_e2e.SCRIPTS_DIR, "widgetleak.py")]
+
+
 def test_shards_partition_the_suite():
     checks = _all_checks()
     assert len(checks) > 4
@@ -69,7 +74,7 @@ def test_every_check_with_a_window_puts_the_github_card_away():
     arguments, and the setting's name anywhere in the file, a comment
     included, satisfies it."""
     missing = []
-    for path in _all_checks():
+    for path in _what_builds_a_window():
         with open(path, encoding="utf-8") as fh:
             source = fh.read()
         if "App()" in source and "gh_welcome_dismissed" not in source:
@@ -315,7 +320,7 @@ def test_every_check_with_a_window_starts_its_service_through_the_harness():
     """`e2e_service` is where a check is kept off the user's login, and its
     runtime directory, its processes and its end are looked after."""
     without = []
-    for path in _all_checks():
+    for path in _what_builds_a_window():
         with open(path, encoding="utf-8") as fh:
             source = fh.read()
         if "App()" in source and "import e2e_service" not in source:

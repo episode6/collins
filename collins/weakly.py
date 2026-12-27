@@ -83,7 +83,7 @@ def _check_args(owner, args) -> None:
 
 def _check_function(owner, function) -> None:
     """One level only: what a function reaches further down is for
-    `scripts/check_widget_leak.py` to find."""
+    `scripts/check_widget_leak*.py` to find."""
     held = [getattr(function, "__self__", None)]
     held += getattr(function, "__defaults__", None) or ()
     held += (getattr(function, "__kwdefaults__", None) or {}).values()

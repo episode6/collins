@@ -355,7 +355,7 @@ Feature-specific traps live in the feature skills; these are the general ones.
   closed git page (100 hunks: 22,000 objects and 34 MB before), the hunks a
   reload drops, the git page's commit and list dialogs. Any other closed panel
   page and a session tab put away stay for good.
-  `PENDING` in `scripts/check_widget_leak.py` is the list; each PR of
+  `PENDING` in `scripts/widgetleak.py` is the list; each PR of
   `~/specs/collins/widget-leak.md` takes from it. The tab guard and the dock's
   record of the last page in front hold nothing any more.
 - On Python 3.14 a young collection does not free young garbage in such a
