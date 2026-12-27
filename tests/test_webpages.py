@@ -278,6 +278,10 @@ def test_what_runs_comes_first_with_a_button_for_the_form(kind, name, new, label
     assert links == ["/", LINK, f"/s/{ID}", f"/s/{ID}", new, *links[5:7], f"/s/{ID}"]
     assert DRAFT in links[5] and label in page.text and 'id="new"' not in html and "<script" not in html
     assert re.findall("<h2>(.*?)</h2>", html) == ["Running", "Drafts", "Sessions"]
+    html, page = shown(*runs, session(), button=True, page=2, pages=3)
+    links = page.all("a", "href")
+    assert new in links and [one.partition("?")[2] for one in links[-2:]] == ["page=1", "page=3"]
+    assert re.findall("<h2>(.*?)</h2>", html) == ["Running", "Drafts", "Sessions"]
     html, page = shown(*runs, button=True)  # nothing else is there
     assert re.findall("<h2>(.*?)</h2>", html) == ["Running", "Drafts"] and "No sessions" not in page.text
     html, page = shown(*runs)  # the form that was asked for

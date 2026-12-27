@@ -77,9 +77,10 @@ def group(feed, key: tuple, page: str, links: LinkCache) -> dict | None:
     if found is None:
         return None
     ptys = feed.running()
-    rows = [(one, feed.item_fields(one, ptys)) for one in found]
-    running = [row for row in rows if _runs(row[1])]
-    sessions = [row for row in rows if not _runs(row[1])]
+    running, sessions = [], []
+    for one in found:
+        fields = feed.item_fields(one, ptys)
+        (running if _runs(fields) else sessions).append((one, fields))
     pages = max(1, -(-len(sessions) // PAGE))
     # Six digits: `int` takes its time over a very long one.
     at = min(max(1, int(page)), pages) if page.isdecimal() and len(page) <= 6 else 1
