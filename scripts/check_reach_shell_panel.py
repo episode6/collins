@@ -495,6 +495,8 @@ def steps():
     check("the button opens one, so titled", titles(tab) == [title] and net.network, titles(tab))
     check("...with the chip's icon", net.page_icon() == reachchip.ICON, net.page_icon())
     check("...asked for in the session's network", [s.get("reach") for s in SPAWNS] == [True], SPAWNS)
+    # (Painted once the shell runs, so its prompt can be there first.)
+    yield from until(lambda: NOTE in on_screen(net))
     check("...with the note, once", on_screen(net).count(NOTE) == 1, on_screen(net))
     yield from until(lambda: focus(win) == net.page_title())
     check("...and the popover gone, the keyboard in it",
