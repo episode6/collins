@@ -193,6 +193,42 @@ def test_a_bound_method_listener_is_held_weakly_and_its_watch_dropped_when_it_di
     assert link.sent[-1] == {"t": "fs.unwatch", "handle": handle}
 
 
+def test_a_listener_whose_wrapper_is_gone_still_hears(link):
+    """A widget on screen whose Python object nobody holds is alive, and so is
+    what it listens to: a Python weak reference says it is gone."""
+    import weakref
+
+    from gi.repository import Gio, GObject
+
+    heard: list = []
+
+    class Pane(GObject.Object):
+        def on_event(self, event: dict) -> None:
+            heard.append(event["mtime"])
+
+        def on_reset(self) -> None:
+            heard.append("reset")
+
+    parent = Gio.ListStore.new(Pane)  # as a box holds a widget
+    parent.append(Pane())
+    pane = parent.get_item(0)
+    watcher = remotefiles.watcher()
+    handle = watcher.watch("/srv/p/a.txt", pane.on_event, mtime=1)
+    watcher.on_reset(pane.on_reset)
+    wrapper = weakref.ref(pane)
+    del pane
+    assert wrapper() is None
+    event = {"t": "file-changed", "handle": handle, "path": "/srv/p/a.txt", "mtime": 2, "size": 1}
+    event["gone"] = False
+    link.dispatch(event)
+    remotefiles.reset()
+    assert heard == [2, "reset"] and watcher.watching(handle)
+    parent.remove_all()
+    link.dispatch(event)
+    remotefiles.reset()
+    assert heard == [2, "reset"] and not watcher.watching(handle)
+
+
 # -- the tree, quick open and roots (PR-2.4) ------------------------------------------
 
 

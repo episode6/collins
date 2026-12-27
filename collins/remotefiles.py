@@ -75,13 +75,13 @@ import inspect
 import logging
 import os
 import threading
-import weakref
+import types
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from gi.repository import GLib
 
-from . import apilink
+from . import apilink, weakly
 from .api import protocol
 from .api.protocol import RequestRefused
 from .i18n import N_, _
@@ -598,7 +598,7 @@ class Watcher:
         self._lock = threading.Lock()
         self._next = 1
         # handle -> _Watch; a listener that is a bound method is held
-        # weakly (`weakref.WeakMethod`), so a pane dropped without its
+        # weakly (`_held_weakly`), so a pane dropped without its
         # `shutdown` does not live on through its watches: a dead listener's
         # watch is dropped at the next event.
         self._watches: dict[str, _Watch] = {}
@@ -697,8 +697,7 @@ class Watcher:
     def on_reset(self, listener: Callable[[], None]) -> None:
         """Call *listener* after every reconnect's `reset` (a bound method
         is held weakly)."""
-        ref = weakref.WeakMethod(listener) if inspect.ismethod(listener) else (lambda: listener)
-        self._reset_listeners.append(ref)
+        self._reset_listeners.append(_held_weakly(listener))
 
     def off_reset(self, listener: Callable[[], None]) -> None:
         self._reset_listeners = [ref for ref in self._reset_listeners if ref() not in (None, listener)]
@@ -736,6 +735,22 @@ class Watcher:
             log.exception("remotefiles: a %s listener failed", event.get("t"))
 
 
+def _held_weakly(listener: Callable) -> Callable[[], Callable | None]:
+    """A callable that answers *listener*, a bound method of what still lives,
+    and None once it does not. Anything else is held. Not a
+    `weakref.WeakMethod`: a widget whose wrapper Python dropped is alive
+    (`weakly`)."""
+    if not inspect.ismethod(listener):
+        return lambda: listener
+    owner_ref, function = weakly.ref(listener.__self__), listener.__func__
+
+    def held() -> Callable | None:
+        owner = owner_ref()
+        return None if owner is None else types.MethodType(function, owner)
+
+    return held
+
+
 class _Watch:
     """One watch of the client's: the path, the listener (weakly, for a
     bound method) and the mtime the service's watch is seeded with."""
@@ -748,10 +763,7 @@ class _Watch:
         self.path = path
         self.mtime = mtime
         self.kind = kind
-        if inspect.ismethod(listener):
-            self._ref: Callable[[], Listener | None] = weakref.WeakMethod(listener)
-        else:
-            self._ref = lambda: listener
+        self._ref: Callable[[], Listener | None] = _held_weakly(listener)
 
     def listener(self) -> Listener | None:
         return self._ref()
