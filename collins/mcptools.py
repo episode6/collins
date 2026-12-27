@@ -53,6 +53,13 @@ NOTE_MAX_CHARS = diffnotes.NOTE_MAX_CHARS
 # a portal would choke on.
 BROWSER_URL_MAX = 4096
 
+# What both terminal tools say of a Network terminal (`shell_kind`).
+_NETWORK_TERMINALS = (
+    "A Network terminal is on the network of the user's own computer, as this "
+    "session is; an Ended network terminal has no network at all, and is only "
+    "used when named by its number."
+)
+
 # The tools Collins serves to sessions, in MCP's own tool shape (the app
 # hands these to the shim verbatim for `tools/list`). A tool earns its place
 # only if it needs the app — anything the agent can do from its shell stays
@@ -705,7 +712,7 @@ TOOLS: list[dict] = [
             "server they left running, a command they tried — instead of "
             "asking them to paste it. Reading is all this does: it cannot "
             "type into a shell, and it says so when no panel terminal is "
-            "open. From a session running inside a Collins sandbox, only "
+            f"open. {_NETWORK_TERMINALS} From a session running inside a Collins sandbox, only "
             "the sandboxed shells (tabs titled 'Sandboxed shell N', running "
             "inside the same sandbox) are readable."
         ),
@@ -755,8 +762,8 @@ TOOLS: list[dict] = [
             "belong in your normal shell tool. Returns as soon as the "
             "command is typed, without waiting for output — follow up with "
             "read_terminal to see how it's going. A terminal busy running "
-            "a command is never typed into. From a session running inside "
-            "a Collins sandbox the command runs in a sandboxed shell (a tab "
+            f"a command is never typed into. {_NETWORK_TERMINALS} From a "
+            "session running inside a Collins sandbox the command runs in a sandboxed shell (a tab "
             "titled 'Sandboxed shell N', inside the same sandbox), never in "
             "the user's own unconfined shell."
         ),
@@ -1347,10 +1354,9 @@ def _terminal_section(number: int, busy: bool, text: str, kind: str = "Terminal"
 
 def terminal_reply(sections: list[tuple], lines: int) -> str:
     """The read_terminal reply: each of *sections* — (tab-title number,
-    has-a-running-command, full scrollback dump[, the tab title's kind:
-    "Terminal", or "Sandboxed shell" for one running inside a sandboxed
-    session's box]) — tailed to *lines* lines under a header naming the
-    terminal the way its tab does.
+    has-a-running-command, full scrollback dump[, its kind: `shell_kind`,
+    "Terminal" when left out]) — tailed to *lines* lines under a header naming
+    the terminal by kind and number.
 
     Guaranteed to fit one wire frame: an oversize reply doesn't degrade, it
     closes the shim's connection (see mcpserver._send), so after the line
@@ -1852,6 +1858,18 @@ NOT_FROM_TAB_ERROR = "This claude process wasn't launched from a Collins tab"
 #   inside that plan's workspace or a grant (sandboxplan.plan_reaches).
 
 
+def shell_kind(sandboxed: bool, network: bool = False, ended: bool = False) -> str:
+    """What the terminal tools call a shell, before its number: the kind in
+    its tab's title, or for a Network terminal the feature's whole name, with
+    its state in front once its network is over. That one has no network at
+    all, so neither road's run_in_terminal picks it by itself."""
+    if sandboxed:
+        return "Sandboxed shell"
+    if network:
+        return "Ended network terminal" if ended else "Network terminal"
+    return "Terminal"
+
+
 def tool_shells(shells: list, sandboxed: bool, plan: str | None = None) -> list:
     """The panel shells a session's read_terminal / run_in_terminal may see:
     all of them for an unsandboxed session, and for a sandboxed one only
@@ -1864,9 +1882,13 @@ def tool_shells(shells: list, sandboxed: bool, plan: str | None = None) -> list:
     the box it spawned in (`sandbox_plan`), which a *Restart to apply*
     leaves behind — it may still hold a directory the user has revoked
     since. A shell that hasn't spawned yet (None) takes the session's plan
-    when it does, so it counts. Omitted, no box is singled out."""
+    when it does, so it counts. Omitted, no box is singled out.
+
+    A Network terminal whose page has no shell in it (`unstarted`: it waits for
+    the session's network) is none to read or type into: what was typed would
+    run whenever that one starts."""
     if not sandboxed:
-        return list(shells)
+        return [shell for shell in shells if not getattr(shell, "unstarted", False)]
     boxed = [shell for shell in shells if getattr(shell, "sandboxed", False)]
     if plan is None:
         return boxed

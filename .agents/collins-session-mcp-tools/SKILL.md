@@ -711,6 +711,14 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   command` queues input until the pty exists. Multi-line input feeds each
   newline as Enter — `sudo` then eats the next line as its password, so
   privileged sequences must be one `a && b` line.
+- **A Network terminal is a shell like the others until its network is over.**
+  Both roads (the window's `ToolClient`, the service's `_headless_*` over
+  `Pty.reach` / `reach_ended`) then leave it out of the pick with no `terminal`,
+  since a command would fail there for no reason the agent can see; it stays
+  listed, read, and typed into by its number. Every sentence about a shell that
+  exists names its kind by `mcptools.shell_kind`; the "No terminal numbered N"
+  refusal keeps the session's word. One that waits has no shell and is no shell
+  of theirs at all (`tool_shells`).
 - The panel shell is a client view of a `shell` pty on the service:
   the handlers route through it. `capture_contents()` is
   the service's screen model of the shell's pty, `has_running_command()`

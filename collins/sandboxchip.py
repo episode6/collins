@@ -124,6 +124,7 @@ class SandboxChip(Gtk.MenuButton):
         self._content.set_margin_start(6)
         self._content.set_margin_end(6)
         popover = Gtk.Popover()
+        popover.add_css_class("chip-popover")  # out of the footer's rules for buttons
         popover.set_position(Gtk.PositionType.TOP)
         popover.set_child(self._content)
         popover.connect("show", lambda *_a: self._rebuild())

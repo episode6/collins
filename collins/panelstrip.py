@@ -92,18 +92,21 @@ class PanelStrip(Gtk.Box):
     }
 
     def __init__(self, shell_factory) -> None:
-        """`shell_factory(sandboxed=False) -> PanelPage` builds the shell
-        page the + button appends (numbering lives with the dock, so titles
-        stay unique when pages move between strips). It is always called
-        with the keyword: `sandboxed=True` asks for the shell that runs
-        inside the session's sandbox (see set_sandboxed_shell_offer), and a
-        factory that cannot make one has to say so itself — a plain shell
-        silently substituted under that title would run unconfined."""
+        """`shell_factory(sandboxed=False, reach=False) -> PanelPage` builds
+        the shell page the + button appends (numbering lives with the dock, so
+        titles stay unique when pages move between strips). It is always called
+        with the keywords: `sandboxed=True` asks for the shell that runs
+        inside the session's sandbox (see set_sandboxed_shell_offer),
+        `reach=True` for the one in the session's client network
+        (set_network_shell_offer), and a factory that cannot make one has to
+        say so itself — a plain shell silently substituted under that title
+        would run unconfined, or on another network."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self._shell_factory = shell_factory
         self._settings: dict | None = None  # last applied; new pages start from it
         self._cwd_lookup = None  # () -> agent cwd, set by the owning tab
         self._sandboxed_offer = None  # () -> bool: a sandboxed shell can be opened here
+        self._network_offer = None  # () -> bool: a Network terminal can be opened here
         self._page_mover = None  # the dock's move/split interface, if docked
         self._move_targets: list = []  # (label, strip) stash for menu actions
         self._close_ok: set[Adw.TabPage] = set()  # busy closes the user confirmed
@@ -132,12 +135,13 @@ class PanelStrip(Gtk.Box):
         tab_menu.append_section(None, close_section)
         self._move_section = Gio.Menu()
         tab_menu.append_section(None, self._move_section)
-        # The other kind of shell, offered only while the owning tab's
-        # session runs inside a sandbox (see set_sandboxed_shell_offer);
+        # The other kinds of shell: one in the session's sandbox and one in
+        # its client network, each offered only while the owning tab says so
+        # (see set_sandboxed_shell_offer, set_network_shell_offer);
         # rebuilt per open like the move section, since a Gio.Menu item
         # can't be hidden in place.
-        self._sandbox_section = Gio.Menu()
-        tab_menu.append_section(None, self._sandbox_section)
+        self._kinds_section = Gio.Menu()
+        tab_menu.append_section(None, self._kinds_section)
         self._view.set_menu_model(tab_menu)
         self._view.connect("setup-menu", self._on_setup_menu)
         self._tab_actions: dict[str, Gio.SimpleAction] = {}
@@ -146,6 +150,7 @@ class PanelStrip(Gtk.Box):
             ("close-tab", self._close_menu_tab),
             ("close-other-tabs", self._close_other_tabs),
             ("new-sandboxed-shell", lambda: self.new_shell(sandboxed=True)),
+            ("new-network-shell", lambda: self.new_shell(reach=True)),
         ):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", lambda _a, _p, h=handler: h())
@@ -305,6 +310,11 @@ class PanelStrip(Gtk.Box):
         inside a sandbox with a plan to build the shell's box from."""
         self._sandboxed_offer = offer
 
+    def set_network_shell_offer(self, offer) -> None:
+        """The same for *New network terminal*: `offer() -> bool` is true while
+        a shell can be started in the owning tab's session's client network."""
+        self._network_offer = offer
+
     def new_shell(
         self,
         restore_text: str | None = None,
@@ -313,6 +323,8 @@ class PanelStrip(Gtk.Box):
         focus: bool = True,
         hist: int | None = None,
         attach: int | None = None,
+        reach: bool = False,
+        cwd: str | None = None,
     ):
         """Append a shell page (its shell spawns right away) and optionally
         select it. `restore_text` seeds the scrollback (session restore).
@@ -322,15 +334,18 @@ class PanelStrip(Gtk.Box):
         *select* says, and that selection is quiet too. *hist* is the
         history ordinal the page was saved with, in place of the factory's.
         *attach* is the pty of a shell that runs already, shown and not
-        spawned (see `PanelTerminal.open_shell`)."""
-        shell = self._shell_factory(sandboxed=sandboxed)
+        spawned (see `PanelTerminal.open_shell`). *reach* asks for a Network
+        terminal: a shell in the session's client network. *cwd* is where it
+        starts, in place of the agent's."""
+        shell = self._shell_factory(sandboxed=sandboxed, reach=reach)
         if hist is not None:
             shell.hist = hist
         self.add_page(shell, select=False, focus=focus)
+        cwd = cwd or self._cwd()
         if attach is None:
-            shell.open_shell(self._cwd(), restore_text)
+            shell.open_shell(cwd, restore_text)
         else:
-            shell.open_shell(self._cwd(), restore_text, attach=attach)
+            shell.open_shell(cwd, restore_text, attach=attach)
         if select:
             self.select_widget(shell, focus=focus)
         return shell
@@ -500,6 +515,7 @@ class PanelStrip(Gtk.Box):
             ids.append(widget.connect("title-changed", self._on_title_changed))
         self._page_signals[widget] = ids
         if getattr(widget, "page_kind", None) is not None:
+            self._sync_tab(page)  # it may have moved while the page was in no strip
             if self.tab_drag_handles:
                 page.set_indicator_icon(Gio.ThemedIcon.new(paneldnd.HANDLE_ICON))
                 paneldnd.wire_tab_drag(self, widget)
@@ -627,9 +643,11 @@ class PanelStrip(Gtk.Box):
         self._menu_page = page
         self._tab_actions["close-other-tabs"].set_enabled(view.get_n_pages() > 1)
         self._rebuild_move_section()
-        self._sandbox_section.remove_all()
+        self._kinds_section.remove_all()
         if self._sandboxed_offer is not None and self._sandboxed_offer():
-            self._sandbox_section.append(_("New sandboxed shell"), "strip.new-sandboxed-shell")
+            self._kinds_section.append(_("New sandboxed shell"), "strip.new-sandboxed-shell")
+        if self._network_offer is not None and self._network_offer():
+            self._kinds_section.append(_("New network terminal"), "strip.new-network-shell")
 
     def _rebuild_move_section(self) -> None:
         """The move/split half of the tab menu, recomputed per open: "Move

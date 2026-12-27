@@ -236,6 +236,15 @@ class _ShowDiff:
         self._deferred.resolve(ok, text)
 
 
+def _kind(shell) -> str:
+    """What a panel shell is called in a terminal tool's reply."""
+    return mcptools.shell_kind(
+        getattr(shell, "sandboxed", False),
+        getattr(shell, "network", False),
+        getattr(shell, "network_ended", False),
+    )
+
+
 class ToolClient:
     """The client's end of the `tool` events (see the module docstring).
     *app* is the App: its windows are where the tabs are."""
@@ -720,7 +729,7 @@ class ToolClient:
                 shell.number,
                 shell.has_running_command(),
                 shell.capture_contents(),
-                "Sandboxed shell" if getattr(shell, "sandboxed", False) else "Terminal",
+                _kind(shell),
             )
             for shell in shells
         ]
@@ -729,8 +738,9 @@ class ToolClient:
 
     def run_in_terminal(self, found, args: dict, sandboxed: bool = False) -> tuple[bool, str]:
         """Type a command into one of the session's panel shells — an idle
-        one, never a busy one (its stdin belongs to the running program),
-        opening a fresh tab when there is nothing idle to type into. The
+        one, never a busy one (its stdin belongs to the running program) nor,
+        unless named, a Network terminal whose network is over, opening a
+        fresh tab when there is nothing idle to type into. The
         target is revealed but never focused: the user must see what the
         agent runs, and must not have their keyboard moved by it. A
         sandboxed session types only into a shell running inside its box
@@ -751,11 +761,14 @@ class ToolClient:
                 return False, f"No {kind.lower()} numbered {wanted} — open: {numbers or 'none'}"
             if target.has_running_command():
                 return False, (
-                    f"{kind} {wanted} is busy running a command — pick an "
+                    f"{_kind(target)} {wanted} is busy running a command — pick an "
                     "idle one, or omit 'terminal' to open a new tab"
                 )
         else:
-            target = next((s for s in shells if not s.has_running_command()), None)
+            target = next(
+                (s for s in shells if not getattr(s, "network_ended", False) and not s.has_running_command()),
+                None,
+            )
             if target is None:
                 target = tab.open_panel_shell(sandboxed=sandboxed)
                 opened = True
@@ -764,4 +777,4 @@ class ToolClient:
         tab.reveal_panel_shell(target)
         target.run_command(args["command"])
         prefix = "Running in new" if opened else "Running in"
-        return True, f"{prefix} {kind} {target.number}."
+        return True, f"{prefix} {_kind(target)} {target.number}."

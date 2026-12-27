@@ -595,6 +595,15 @@ The footer's **Client access** chip decides nothing.
   chip's own clock, `reachstatus.RESTART_WAIT_S`, which has to outlast that. In
   another tab or client the button can show for the moment of that `off`; a click
   there is refused (`can_restart`).
+- ***Open Network Terminal*** is shown on a hello that can start one and works
+  while `offers_shell` holds (`reachstatus.shell_offer`), which the tab's other
+  ways in ask as well (`TerminalTab._shell_offer`). It opens after the popover has
+  gone: the closing one puts the keyboard back where it was. What a page does with
+  it is `PanelTerminal`'s and the dock's (`collins-panel-dock`). **A page that was
+  refused asks again when `network_standing` moves**, the offer and what the last
+  event says of who serves: the box is on here a moment before the service hears
+  of it, and a spawn in that moment is refused as lent nothing. The four
+  refusals are in `reachstatus.SHELL_REFUSALS` for the catalogue alone.
 - **The networks it names** are `state`'s `routes` with the network on, and
   `networks()` before that and until the first offer is out (`offered_at`). It
   has them read (`read_networks`) as the popover opens and as a new-chat screen
@@ -704,6 +713,7 @@ The footer's **Client access** chip decides nothing.
 | **the launch for real**: a namespace, routes, a connection carried, a box, a restart, nothing left behind | `scripts/check_reach_launch.py` (exit 77, a skip with the probe's reason, where the probe says no: CI's container, always) |
 | a shell in the namespace, on stand-ins: the join and each way it fails / who is refused, the holder, `ended`, the wire | `tests/test_reachrun.py` / `tests/test_reach_core.py`, `tests/test_shell_life.py`, `tests/test_ptyserver.py` |
 | **the same for real**: the namespace it is in, a connection asked of the client, `collins-client` in it, a restart and a kill under it, a service restart, nothing left behind | `scripts/check_reach_shell.py` (77 likewise) |
+| the window's page of one: opened, refused, ended, away and back, restored | `scripts/check_reach_shell_panel.py` (in CI too: the join is a stub) |
 | the window's end: a fake link, real processes and sockets; `Live`, a real service | `tests/test_reach_client.py` (`Lan` maps the lent subnet to 127.0.0.1, which no offer may name) |
 | which networks are lent, on canned `ip` output | `tests/test_reach_routes.py` |
 | the guard against real deaths | `tests/test_reach_guard.py`, driving `tests/reach_window.py` |

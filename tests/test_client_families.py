@@ -235,6 +235,23 @@ def test_the_running_shells_are_asked_of_a_service_that_keeps_them() -> None:
             assert asked, (qualname, cap)
 
 
+def test_a_shell_in_the_session_s_network_is_asked_of_a_service_that_starts_one() -> None:
+    """`reach` on a shell's spawn, or on the request it is put into: a service
+    without `reach-shell` drops the field and starts a plain shell."""
+    found = []
+    for module, tree in client_modules().items():
+        for cls in (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)):
+            for function in (node for node in cls.body if isinstance(node, ast.FunctionDef)):
+                for node in ast.walk(function):
+                    if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "request['reach']":
+                        behind = pathless.behind_an_ask(function, node, asks_for(protocol.CAP_REACH_SHELL))
+                        found.append((module, cls.name, function.name, behind))
+    assert sorted(found) == [
+        ("terminal", "PanelTerminal", "_service_spawn", True),
+        ("terminal", "TerminalTab", "_service_spawn", False),  # the agent's own launch, `reach` alone
+    ]
+
+
 def test_every_exception_still_matches_a_site() -> None:
     found = {f"{module}:{qualname}:{what}" for module, qualname, _f, _n, _fn, what in family_sites()}
     stale = sorted(set(ASKED_ELSEWHERE) - found)

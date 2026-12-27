@@ -24,6 +24,9 @@ within one dock, session tab reorder across bars) pass untouched — so
 native DnD ships *constrained*, not disabled, which is the outcome the
 spec's spike gate asked for.
 
+A page goes back without a word, but for one kind: a Network terminal
+(`network` on its widget), whose person is told why (`stays_with_its_session`).
+
 This module is the GTK-free policy, driven entirely by notifications:
 `on_detached`/`should_bounce` mirror the view signals, `bounce_target`
 resolves where to send an offender. The signal wiring, and the deferred
@@ -33,6 +36,13 @@ paneldnd.py. Tests drive the policy with plain objects.
 """
 
 from __future__ import annotations
+
+
+def stays_with_its_session(widget) -> bool:
+    """Whether a bounce of *widget*'s page is told to the person: a Network
+    terminal, which another session's panel would show under a name that says
+    it is in that session's network."""
+    return getattr(widget, "network", False) is True
 
 
 class TabGuard:

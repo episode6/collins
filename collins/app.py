@@ -1007,6 +1007,37 @@ popover.pr-menu button.pr-menu-row {
 popover.pr-menu button.pr-menu-row:hover {
   background-color: alpha(currentColor, 0.1);
 }
+/* ...and inside the popovers of the Client access and Sandboxed chips, whose
+   buttons look as the theme has them: libadwaita's padding and height for one
+   with a label, and its fills, which the two footer rules above take away. One
+   with an icon alone keeps the footer's size, or the rows it is in would grow. */
+popover.chip-popover button.text-button {
+  padding: 5px 17px;
+  min-height: 24px;
+}
+popover.chip-popover button:hover {
+  background-color: alpha(currentColor, 0.15);
+}
+popover.chip-popover button:active {
+  background-color: alpha(currentColor, 0.3);
+}
+popover.chip-popover button.flat:hover {
+  background-color: alpha(currentColor, 0.07);
+}
+popover.chip-popover button.flat:active {
+  background-color: alpha(currentColor, 0.16);
+}
+popover.chip-popover button.flat:checked:hover {
+  background-color: alpha(currentColor, 0.35);
+}
+popover.chip-popover button.suggested-action:hover {
+  background-color: @accent_bg_color;
+  background-image: image(alpha(currentColor, 0.1));
+}
+popover.chip-popover button.suggested-action:active {
+  background-color: @accent_bg_color;
+  background-image: image(rgba(0, 0, 6, 0.2));
+}
 /* The actions submenu's header when there is no list to lead back to (a
    footer chip's own menu): a plain caption naming the PR, padded like the
    rows under it so the column of titles still lines up. */

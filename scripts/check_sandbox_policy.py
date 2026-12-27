@@ -423,6 +423,8 @@ def launched() -> bool:
     check("…with a plan file", bool(plan_path) and os.path.isfile(plan_path), plan_path)
     state["plan1"] = plan_path
     check("the chip shows on the sandboxed tab", caller._sandbox_chip.get_visible())
+    check("…its popover out of the footer's rules for buttons",
+          caller._sandbox_chip.get_popover().has_css_class("chip-popover"))
     check("the launch options carry the plan", caller.launch_options.sandbox_plan == plan_path)
     check(
         "…and the box's permission mode",

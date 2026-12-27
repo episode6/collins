@@ -205,6 +205,14 @@ downloads of each version, see the
   [Client access](/guide/features#client-access) says what it carries and what
   else it lends.
 
+- **A terminal on your computer's network.** *Open Network Terminal* in the
+  *Client access* popover, or *New network terminal* in a panel tab's menu, opens
+  a shell in the session's own network, so `curl`, `ssh` or `adb` typed there
+  reach the devices your computer does. It lasts as long as the agent's current
+  run: after a restart its tab says so and offers a new one. It never runs as an
+  ordinary shell instead. See [A terminal on your
+  network](/guide/features#a-terminal-on-your-network).
+
 - **Sessions that can use a client's network.** With *Start new sessions ready
   for client network* on, a session is launched in a network namespace of its
   own, where connections to the subnets a client lends go to that client and
@@ -215,6 +223,10 @@ downloads of each version, see the
   `collins-service --check` and Preferences say what is missing, and a session
   that can't be launched so is launched as usual. `sudo` and other setuid
   programs do not work in one.
+
+- **The buttons in the Sandboxed chip's popover** keep their color under the
+  pointer. *Restart to apply* lost it, and in the light style its white text with
+  it.
 
 - **A session's view survives its restart.** After the CLI was restarted in
   its terminal (*Restart to apply*) or quit there, the service stopped

@@ -843,7 +843,7 @@ class SessionTools:
                 number,
                 pty.has_running_command(),
                 pty.screen.capture_contents(),
-                "Sandboxed shell" if pty.box else "Terminal",
+                _shell_kind(pty),
             )
             for number, pty in numbered
         ]
@@ -882,11 +882,16 @@ class SessionTools:
                 return False, f"No {kind.lower()} numbered {wanted} — open: {numbers or 'none'}"
             if target[1].has_running_command():
                 return False, (
-                    f"{kind} {wanted} is busy running a command — pick an "
+                    f"{_shell_kind(target[1])} {wanted} is busy running a command — pick an "
                     "idle one, or omit 'terminal' to open a new tab"
                 )
         else:
-            target = next(((n, pty) for n, pty in numbered if not pty.has_running_command()), None)
+            # Never one whose network is over by itself: a command would fail
+            # there for no reason the agent can see.
+            target = next(
+                ((n, pty) for n, pty in numbered if not pty.reach_ended and not pty.has_running_command()),
+                None,
+            )
             if target is None:
                 # One shell of its own per session, no more: nobody closes
                 # a page that was never drawn, so a session running
@@ -896,8 +901,8 @@ class SessionTools:
                 if own is not None:
                     number = next((n for n, pty in numbered if pty.id == own), len(numbered))
                     return False, (
-                        f"{kind} {number} is busy running a command — wait for it, or "
-                        "name an idle one with 'terminal'"
+                        f"{_shell_kind(self.ptys.get(own))} {number} is busy running a command — "
+                        "wait for it, or name an idle one with 'terminal'"
                     )
                 try:
                     pty_id = self._spawn_shell(session, sandboxed) if self._spawn_shell is not None else None
@@ -910,7 +915,12 @@ class SessionTools:
                 opened = True
         self.ptys.write(target[1].id, shell_command(args["command"].rstrip("\n") + "\n").encode())
         prefix = "Running in new" if opened else "Running in"
-        return True, f"{prefix} {kind} {target[0]}."
+        return True, f"{prefix} {_shell_kind(target[1])} {target[0]}."
+
+
+def _shell_kind(pty) -> str:
+    """What a shell's pty is called in a terminal tool's reply."""
+    return mcptools.shell_kind(bool(pty.box), pty.reach is not None, pty.reach_ended)
 
 
 def _settle_into(result: mcptools.ToolResult, deferred: mcptools.DeferredResult) -> None:

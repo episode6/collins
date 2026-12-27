@@ -197,7 +197,8 @@ class TerminalFrame(Gtk.Box):
     around the VTE inside a `PinBox`, under an `Adw.Banner` that says whom
     the pty is sized for while this client is not the active one, with
     *Use this size* (§3.24, PR-3.5). Built in place of the bare scrolled
-    window; the view drives it (`ClientTerminal.frame`)."""
+    window; the view drives it (`ClientTerminal.frame`). Above that banner is
+    one its page drives, for a Network terminal (`set_network_banner`)."""
 
     def __init__(self, view: ClientTerminal) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
@@ -212,10 +213,30 @@ class TerminalFrame(Gtk.Box):
         # The device is another machine's name (rule 5): shown as text.
         self.banner.set_use_markup(False)
         self.banner.connect("button-clicked", lambda *_a: view.take_size())
+        self.network_banner = Adw.Banner(title="", revealed=False)
+        self.network_banner.set_use_markup(False)
+        self.network_banner.connect("button-clicked", self._on_network_clicked)
+        self._network_clicked: Callable[[], None] | None = None
+        self.append(self.network_banner)
         self.append(self.banner)
         self.append(self.pinbox)
         view.frame = self
         self.show_role(view.role)
+
+    def set_network_banner(
+        self, title: str | None, button: str | None = None, on_click: Callable[[], None] | None = None
+    ) -> None:
+        """What a Network terminal's page says over it, with *button* where
+        something can be done about it; None takes it away."""
+        self._network_clicked = on_click
+        if title is not None:
+            self.network_banner.set_title(title)
+            self.network_banner.set_button_label(button)
+        self.network_banner.set_revealed(title is not None)
+
+    def _on_network_clicked(self, _banner: Adw.Banner) -> None:
+        if self._network_clicked is not None:
+            self._network_clicked()
 
     def show_role(self, role: SizeRole) -> None:
         """Pin and say so, or let go and say nothing."""

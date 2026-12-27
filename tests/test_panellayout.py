@@ -104,6 +104,16 @@ def test_validate_keeps_unknown_page_kinds():
     assert clean["b"]["strip"]["pages"] == [page]
 
 
+def test_validate_keeps_a_network_shell_and_only_when_it_says_so_plainly():
+    network = {**_shell(1), "reach": True}
+    odd = [{**_shell(2), "reach": "joined"}, {**_shell(3), "reach": 1}, {**_shell(4), "reach": False}]
+    pages = [_shell(0), network, *odd]
+    entry = panellayout.validate(
+        {"tree": {"split": "h", "a": {"terminal": True}, "b": _strip(pages)}}
+    )
+    assert entry["tree"]["b"]["strip"]["pages"] == [_shell(0), network, _shell(2), _shell(3), _shell(4)]
+
+
 # -- prune -------------------------------------------------------------------
 
 
@@ -150,6 +160,34 @@ def test_prune_drops_tree_when_no_pages_survive():
 def test_prune_without_tree_is_identity():
     entry = {"mode": "bottom", "sizes": {"bottom": 200}}
     assert panellayout.prune(entry, {"shell"}) == entry
+
+
+def test_prune_drops_the_pages_keep_says_no_to():
+    gone = {"kind": "shell", "hist": 2, "reach": True}
+    tree = {
+        "split": "h",
+        "a": {"split": "v", "a": {"terminal": True}, "b": _strip([gone])},
+        "b": _strip([_shell(0), _shell(4), {**gone, "hist": 3}], selected=1),
+    }
+    entry = panellayout.validate({"tree": tree})
+    pruned = panellayout.prune(entry, {"shell"}, lambda page: not page.get("reach"))
+    # The strip that held nothing else went, as one of an unknown kind does.
+    assert pruned["tree"] == {
+        "split": "h",
+        "size": 0,
+        "managed": "b",
+        "a": {"terminal": True},
+        "b": _strip([_shell(0), _shell(4)], selected=1),
+    }
+    assert panellayout.prune(entry, {"shell"}, lambda page: True) == entry
+    assert panellayout.prune(entry, {"shell"}) == entry
+
+
+def test_prune_asks_keep_only_of_a_kind_that_stays():
+    asked = []
+    entry = panellayout.validate({"tree": GOOD_TREE})
+    panellayout.prune(entry, {"shell"}, lambda page: asked.append(page["kind"]) or True)
+    assert set(asked) == {"shell"}
 
 
 # -- from_legacy -------------------------------------------------------------
@@ -200,6 +238,18 @@ def test_from_legacy_garbage():
             "b": _strip([_shell(0)], home=True),
         },
     }
+
+
+def test_validate_reads_a_page_of_both_kinds_as_the_sandboxed_one():
+    """No shell is in the box and in the client's network at once: the service
+    refuses it, and a page built as both would ask for it for good."""
+    boxed = {**_shell(3), "sandboxed": True}
+    # A flag that is no literal true doesn't take the other's place.
+    network = {**_shell(4), "reach": True}
+    pages = [{**boxed, "reach": True}, {**network, "sandboxed": 1}]
+    tree = {"split": "h", "a": {"terminal": True}, "b": _strip(pages)}
+    clean = panellayout.validate({"tree": tree})["tree"]
+    assert clean["b"]["strip"]["pages"] == [boxed, network]
 
 
 def test_validate_keeps_a_sandboxed_shell_as_one():
