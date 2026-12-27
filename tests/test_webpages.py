@@ -268,7 +268,9 @@ def test_work_wears_the_barber_pole():
     page = a_group(session(**works), session(**works, link=LINK), session(**runs), session())
     assert rows(webpages.render_group(page, "en")) == ["item busy", "item busy", "item", "item"]
     groups = home(of(running=2, busy=True), of("beta", running=1), of("gamma"))
-    assert rows(webpages.render_home(groups, "en")) == ["item busy", "item", "item"]
+    page = webpages.render_home(groups, "en")
+    assert rows(page) == ["item busy", "item", "item"]
+    assert chips(page) == [("running", "2 running"), ("working", "Working"), ("running", "1 running")]
 
 
 def test_the_pole_is_the_sidebars():

@@ -2383,7 +2383,7 @@ opening the page does not use it up: the button does.
   behind a **New session** button. A tap opens one in Claude, and *Details* its page
   here; one with no link opens that page.
 - **A session at work** has the sidebar's barber pole down the edge of its row, and
-  so does the row of a project with one in it. The stripes stand still on a phone
+  so does the row of a project with one in it, which says *Working* too. The stripes stand still on a phone
   set to reduce motion.
 - **A session**: its title, the beginning of its first prompt and its state.
 

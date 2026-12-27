@@ -768,6 +768,8 @@ def render_home(model: dict, lang: str) -> str:
         facts = [f"<span>{_h(group['last']) if group['last'] else _t(lang, N_('No sessions'))}</span>"]
         if group["running"]:
             facts.append(_chip("running", _t(lang, N_("{count} running"), count=group["running"])))
+        if group["busy"]:  # the pole in a word, for who does not see it
+            facts.append(_chip("working", _t(lang, N_("Working"))))
         if group["unread"]:
             facts.append(_chip("unread", _t(lang, N_("{count} unread"), count=group["unread"])))
         items.append(

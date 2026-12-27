@@ -429,7 +429,7 @@ def check_lists(service: Service, phone: web_client.Phone) -> None:
     check("a session, its prompt text too", status == 200 and quoted in page, status)
     check("which leads back to its project", f'href="{nasty}"' in page)
     first, second = get("/p/many")[1], get("/p/many?page=2")[1]
-    check("thirty to a page", (first.count('class="item"'), second.count('class="item"')) == (30, 1))
+    check("thirty to a page", (first.count('<li class="item'), second.count('<li class="item')) == (30, 1))
     check("the newest on the first", "Number 30" in first and "Number 00" in second)
     for path in ("/p/nope", "/p/%2Fw%2Fbeta", "/p/%FF", "/p/..%2F..", "/p/%00", f"/s/{uuid.uuid4()}", "/s/x"):
         check(f"{path[:12]} is not found", get(path)[0] == 404)
