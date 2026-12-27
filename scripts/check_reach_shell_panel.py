@@ -324,6 +324,8 @@ def watch(link) -> None:
     def ask(message, *args, **kwargs):
         if message.get("t") == "spawn" and message.get("kind") == "shell":
             SPAWNS.append(message)
+            if UNREADABLE:
+                raise ValueError("no such reply")
             if PLAINLY:
                 message = {key: value for key, value in message.items() if key != "reach"}
         return real(message, *args, **kwargs)
@@ -332,6 +334,7 @@ def watch(link) -> None:
 
 
 PLAINLY: list[bool] = []
+UNREADABLE: list[bool] = []  # the service's answer to a spawn makes no sense
 HOLDERS: list[subprocess.Popen] = []
 
 
@@ -673,6 +676,23 @@ def steps():
     yield 200
     check("...whatever moves", len(SPAWNS) == count, SPAWNS[count:])
     tab._dock.close_page(tricked)
+    UNREADABLE.append(True)
+    dead = yield from opened(tab)
+    UNREADABLE.clear()
+    plain.run_command(f"sleep 86474.{os.getpid()}")
+    net.run_command(f"sleep 86475.{os.getpid()}")
+    yield from until(lambda: plain.has_running_command() and net.has_running_command())
+    got = tools.run_in_terminal(here, {"command": "true"})
+    extra = next((s for s in tab.panel_shells() if s not in (net, plain, dead)), None)
+    check("a Network terminal no shell came to is not started for the agent's next command",
+          dead.network and dead.spawn_refused and dead.pty_id is None and extra is not None and not extra.network
+          and got == (True, f"Running in new Terminal {extra.number}."), (got, titles(tab), dead.pty_id))
+    for shell in (plain, net):
+        shell._write(b"\x03")
+    yield from until(lambda: not any(s.has_running_command() for s in (plain, net, extra)))
+    for page in (dead, extra):
+        tab._dock.close_page(page)
+    yield from until(lambda: listed(A) == before)
     old = net
     old._frame.network_banner.emit("button-clicked")
     yield from until(lambda: old not in tab.panel_shells())

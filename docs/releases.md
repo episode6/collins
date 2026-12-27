@@ -297,6 +297,9 @@ downloads of each version, see the
   does the same once it is back, and shows the terminals opened meanwhile.
 - **Two commands sent together get a terminal each.** `run_in_terminal` used to
   type the second into the first's terminal, behind it.
+- **An agent hears when no terminal can be opened.** `run_in_terminal` said that
+  the command was running when the shell had failed to start, and the command was
+  lost. It answers with the reason now, and tries the same tab again next time.
 - **A detached session reaches you.** With a window open on something
   else, a session running without a tab now gets the card, the sound and
   the desktop notification a session with a tab gets, for its messages,

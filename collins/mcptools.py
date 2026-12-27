@@ -39,6 +39,7 @@ MAX_LINE = 1024 * 1024
 # where terminal_reply's own frame-budget shrinking takes over anyway.
 TERMINAL_DEFAULT_LINES = 200
 TERMINAL_MAX_LINES = 2000
+TERMINAL_REASON_MAX = 200  # characters of why no terminal could be opened
 # How long a shell a terminal tool has just typed into counts as busy, in
 # seconds: its foreground says nothing until it has read the line and forked,
 # so a second call would type behind the first. It counts for as long as what
@@ -1896,7 +1897,10 @@ def tool_shells(shells: list, sandboxed: bool, plan: str | None = None) -> list:
 
     A Network terminal whose page has no shell in it (`unstarted`: it waits for
     the session's network) is none to read or type into: what was typed would
-    run whenever that one starts."""
+    run whenever that one starts. Nor is a page whose shell the service refused
+    to start (`spawn_refused`), for either caller: what was typed would never
+    run."""
+    shells = [shell for shell in shells if not getattr(shell, "spawn_refused", False)]
     if not sandboxed:
         return [shell for shell in shells if not getattr(shell, "unstarted", False)]
     boxed = [shell for shell in shells if getattr(shell, "sandboxed", False)]
@@ -1905,6 +1909,15 @@ def tool_shells(shells: list, sandboxed: bool, plan: str | None = None) -> list:
     return [
         shell for shell in boxed if getattr(shell, "sandbox_plan", None) in (None, plan)
     ]
+
+
+def no_terminal(reason: str) -> str:
+    """run_in_terminal's answer when no shell could be started. *reason* is the
+    service's sentence, which can hold a path or an error's words: made one
+    short line, for the agent alone and never for markup."""
+    reason = "".join(char if char.isprintable() else " " for char in reason).strip()[:TERMINAL_REASON_MAX]
+    said = "Collins couldn't open a terminal in this session"
+    return f"{said}: {reason}" if reason else said
 
 
 def sibling_sandboxed(parent_sandboxed: bool, project_default: bool) -> bool:

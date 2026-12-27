@@ -732,6 +732,17 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   the pty server's foreground read, `run_command` input frames to the
   service, and a shell opened for the call is spawned there (a sandboxed
   one on its box's plan).
+- **A page the service refused a shell for is no terminal of the tools'**
+  (`PanelTerminal.spawn_refused`; `tool_shells` leaves it out for either
+  caller): a command queued in it would never run. The page stays, with the
+  reason in it, and the next call that finds nothing free tries it again
+  (`retry_spawn`) before it opens another, or dead pages would pile up. A call
+  that gets no shell reveals and types nothing and says why
+  (`mcptools.no_terminal`: the service's sentence, one bounded line). The retry
+  is by the caller's kind and never a Network terminal, which would run a plain
+  command in the session's network. A page that waits is not refused, and
+  neither is one whose shell started but could not be attached: the next
+  `reattach` shows it. `scripts/check_terminal_tools.py`.
 - **With no tab on any client** both work on the session's shells as
   `ServiceCore._tool_shells` lists them (`PanelShells.of_session`, by ordinal,
   the order a returning tab opens their pages in): by the session's id and its

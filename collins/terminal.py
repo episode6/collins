@@ -171,6 +171,14 @@ def _pty_unknown(refusal: RequestRefused) -> bool:
     return refusal.error == protocol.ERROR_GONE and refusal.msgid.startswith(protocol.PTY_GONE_MSGID)
 
 
+def _in_english(refusal: RequestRefused) -> str:
+    """A refusal's sentence for the agent, untranslated; "" for one without."""
+    try:
+        return refusal.msgid.format_map(refusal.details)
+    except (KeyError, IndexError, ValueError):
+        return refusal.msgid
+
+
 
 
 def _keeps_shells() -> bool:
@@ -1274,6 +1282,9 @@ class PanelTerminal(Gtk.Box):
         # When `run_in_terminal` last typed here (time.monotonic(), 0.0 never):
         # what toolclient._tool_busy holds the shell by for a moment.
         self.tool_typed_at = 0.0
+        # No shell was started here and none is coming: the service refused it,
+        # with its sentence in English. The terminal tools pass such a page over.
+        self._spawn_refused, self._spawn_refusal = False, ""
 
         # The glue to the service (see the class docstring), and the saved
         # panel history waiting to be painted into the stream of the shell's
@@ -1525,7 +1536,29 @@ class PanelTerminal(Gtk.Box):
         if self._on_ordinal is not None:
             self._on_ordinal(self.hist)
 
+    @property
+    def spawn_refused(self) -> bool:
+        """Whether this page has no shell since the service refused to start
+        one, which nothing but `retry_spawn` tries again. A page that waits (a
+        Sandboxed shell with no plan yet, a Network terminal) is not refused,
+        nor one whose shell runs and could not be attached yet."""
+        return self._spawn_refused
+
+    @property
+    def spawn_refusal(self) -> str:
+        """Why, in the service's own words and in English, or ""."""
+        return self._spawn_refusal
+
+    def retry_spawn(self, cwd: str | None) -> None:
+        """Ask again for the shell the service refused, in the same page. The
+        history it was restored with still waits for the shell's stream."""
+        if self._spawn_refused:
+            self.terminal.feed(b"\r\n")  # what it is told now, on a line of its own
+            self._spawned = False
+            self.open_shell(cwd)
+
     def _spawn(self, cwd: str | None, restore_text: str | None = None) -> None:
+        self._spawn_refused, self._spawn_refusal = False, ""
         self._spawned = True
         self._ever_spawned = True
         if restore_text:
@@ -1581,6 +1614,7 @@ class PanelTerminal(Gtk.Box):
         if not apilink.has(protocol.CAP_SHELLS):
             # Every way to a shell page is hidden on such a service (D5).
             self._pending_input.clear()
+            self._spawn_refused, self._spawn_refusal = True, "This service has no terminal panel"
             self.terminal.feed(_("This service has no terminal panel").encode())
             return
         view, client = self._view, self._client
@@ -1627,9 +1661,12 @@ class PanelTerminal(Gtk.Box):
             if reach and pty is None:
                 self.terminal.feed(b"\r\n")  # it may be asked for, and refused, again
                 self._wait_for_network(cwd)
+            elif pty is None:  # else it runs, and the next `connected` attaches it
+                self._spawn_refused, self._spawn_refusal = True, _in_english(exc)
             return
         except (ValueError, KeyError) as exc:
             self._pending_input.clear()
+            self._spawn_refused = pty is None
             self.terminal.feed(_("failed to start shell: {msg}").format(msg=str(exc)).encode())
             return
         found = self._pty_info()

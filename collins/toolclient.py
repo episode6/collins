@@ -784,10 +784,26 @@ class ToolClient:
                 None,
             )
             if target is None:
-                target = tab.open_panel_shell(sandboxed=sandboxed)
                 opened = True
-            if target is None:
-                return False, "Collins couldn't open a terminal in this session"
+                # A page the service refused a shell for is tried again before
+                # another is opened, or each call would leave one more. Never a
+                # Network terminal: that one starts in the session's network.
+                target = next(
+                    (
+                        s
+                        for s in tab.panel_shells()
+                        if getattr(s, "spawn_refused", False)
+                        and not getattr(s, "network", False)
+                        and bool(getattr(s, "sandboxed", False)) == bool(sandboxed)
+                    ),
+                    None,
+                )
+                if target is not None:
+                    target.retry_spawn(tab.current_agent_cwd())
+                else:
+                    target = tab.open_panel_shell(sandboxed=sandboxed)
+            if target is None or getattr(target, "spawn_refused", False):
+                return False, mcptools.no_terminal(getattr(target, "spawn_refusal", ""))
         tab.reveal_panel_shell(target)
         target.run_command(args["command"])
         target.tool_typed_at = time.monotonic()

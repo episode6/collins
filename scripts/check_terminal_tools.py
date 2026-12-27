@@ -8,7 +8,8 @@ The claims that matter are exactly the ones the GTK-free unit tests
 with no panel opens one and the command actually executes in it, that a read
 comes back with what the shell really printed, that a busy shell is refused
 while an idle one is reused, that "all busy" opens a second tab, that two runs
-in one turn of the main loop get a terminal each — and that
+in one turn of the main loop get a terminal each, that a run says why when no
+shell can be started and leaves no pile of dead pages behind — and that
 none of it ever hands a panel shell the keyboard, not even over the
 terminal the user is typing in.
 
@@ -83,8 +84,10 @@ from e2e_focus import broken_links  # noqa: E402
 from gi.repository import GLib  # noqa: E402
 
 from collins import i18n, trust  # noqa: E402
+from collins.api.protocol import RequestRefused  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.state import AppState  # noqa: E402
+from collins.terminal import PanelTerminal  # noqa: E402
 
 PASSED = 0
 FAILED = 0
@@ -302,6 +305,74 @@ def finish() -> bool:
     )
     got = app.tool_client.run_in_terminal(found(), {"command": "true"})
     check("a moment later the first is used again", got == (True, f"Running in Terminal {fresh.number}."), got)
+    GLib.timeout_add(1500, no_shell_to_be_had)
+    return GLib.SOURCE_REMOVE
+
+
+def run(**args) -> tuple:
+    return app.tool_client.run_in_terminal(found(), args)
+
+
+def no_shell_to_be_had() -> bool:
+    """The service starts no shell: the page opened for one is no terminal of
+    the tools', and is tried again before another is opened."""
+    caller, spawn = state["caller"], PanelTerminal._service_spawn
+    before = caller.panel_shells()
+    for shell in before:
+        if not shell.has_running_command():
+            shell.run_command("sleep 4714")
+    e2e_service.wait_until(lambda: all(shell.has_running_command() for shell in before), 20)
+
+    def refused(page, *args, **kwargs):
+        ask = page._client.request
+
+        def request(message):
+            if message["t"] == "spawn":
+                raise RequestRefused("refused", "No terminal for {why}", {"why": "the check"})
+            return ask(message)
+
+        page._client.request = request
+        try:
+            spawn(page, *args, **kwargs)
+        finally:
+            del page._client.request
+
+    PanelTerminal._service_spawn = refused
+    why = (False, "Collins couldn't open a terminal in this session: No terminal for the check")
+    got = run(command="echo lost")
+    added = [shell for shell in caller.panel_shells() if shell not in before]
+    check("with no shell to be had, a run says so and why", got == why, got)
+    page = added[0]
+    e2e_service.wait_until(lambda: "the check" in page.capture_contents())
+    check("...its page stays, the reason in it and nothing waiting",
+          len(added) == 1 and page.pty_id is None and not page.has_pending_input
+          and "No terminal for the check" in page.capture_contents(), (added, page.capture_contents()))
+    keyboard_stays("as no shell opens")
+    got = run(command="echo lost")
+    check("...a second run tries that page again and adds none",
+          got == why and len(caller.panel_shells()) == len(before) + 1 and not page.has_pending_input, got)
+    got = run(command="echo lost", terminal=page.number)
+    check("...which is no terminal by its number", got[0] is False
+          and got[1].startswith(f"No terminal numbered {page.number} "), got)
+    ok, text = app.tool_client.read_terminal(found(), {})
+    check("...nor one to read", ok and f"Terminal {page.number} " not in text, text)
+    before[-1]._write(b"\x03")
+    e2e_service.wait_until(lambda: not before[-1].has_running_command(), 20)
+    got = run(command="sleep 4715")
+    check("...and an idle terminal is used, not that page",
+          got == (True, f"Running in Terminal {before[-1].number}.") and not page.has_pending_input, got)
+    e2e_service.wait_until(before[-1].has_running_command, 20)
+    PanelTerminal._service_spawn = spawn
+    got = run(command="echo at-last")
+    check("a shell to be had again, it opens in that same page",
+          got == (True, f"Running in new Terminal {page.number}.") and page.pty_id is not None
+          and len(caller.panel_shells()) == len(before) + 1, got)
+    check("...and runs the command", e2e_service.wait_until(lambda: "\nat-last" in page.capture_contents(), 20),
+          page.capture_contents())
+    return over()
+
+
+def over() -> bool:
     # Take the shim's process group out before quitting; it never exits on
     # its own. The panel shells die with their pty.
     win = state["win"]

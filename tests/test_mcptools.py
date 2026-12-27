@@ -1607,6 +1607,26 @@ def test_tool_shells_passes_over_a_network_terminal_that_waits():
     assert mcptools.tool_shells([waiting, plain], sandboxed=False) == [plain]
 
 
+def test_tool_shells_passes_over_a_page_the_service_refused_a_shell_for():
+    """What is typed there would never run, for either caller."""
+    plain, boxed = _Shell(1), _Shell(2, sandboxed=True)
+    dead, dead_boxed = _Shell(3), _Shell(4, sandboxed=True)
+    dead.spawn_refused = dead_boxed.spawn_refused = True
+    plain.spawn_refused = False
+    shells = [dead, plain, dead_boxed, boxed]
+    assert mcptools.tool_shells(shells, sandboxed=False) == [plain, boxed]
+    assert mcptools.tool_shells(shells, sandboxed=True) == [boxed]
+    assert mcptools.tool_shells(shells, sandboxed=True, plan="/run/u/plan.json") == [boxed]
+
+
+def test_no_terminal_says_why_in_one_short_line():
+    said = "Collins couldn't open a terminal in this session"
+    assert mcptools.no_terminal("") == mcptools.no_terminal(" \n\x1b ") == said
+    dirty = "\x1b]0;x\x07no\nroom\u202e in <b>/tmp</b>\n"
+    assert mcptools.no_terminal(dirty) == f"{said}: ]0;x no room  in <b>/tmp</b>"
+    assert mcptools.no_terminal("x" * 500) == f"{said}: " + "x" * 200
+
+
 def test_tool_shells_drops_a_shell_left_in_the_box_before_a_restart():
     """A shell keeps the box it spawned in: --die-with-parent ties that box
     to the shell's own pty, not to the session, so *Restart to apply* leaves
