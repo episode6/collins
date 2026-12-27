@@ -145,7 +145,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
 from gi.repository import GLib  # noqa: E402
 
-from collins import apilink, i18n, prstatus, remoteprs, terminal, trust  # noqa: E402
+from collins import apilink, i18n, prstatus, remoteprs, sidebar, terminal, trust  # noqa: E402
 from collins.app import App  # noqa: E402
 from collins.connection import CONNECTED  # noqa: E402
 from collins.state import AppState  # noqa: E402
@@ -334,24 +334,27 @@ def steps():
           saved() == [7, 1, 2, 3, 4, 12] and all(12 in now for now in lists), (saved(), lists))
 
     # A row's menu asks too. A row in the list drops its answer once the list
-    # has moved, but one a rebuild took out no longer hears that it did.
+    # has moved, but one a rebuild took out no longer hears that it did: it is
+    # freed, and what it asked for lands without it.
     asked.clear()
     let_go.clear()
-    row, landed = win.sidebar._rows[A], []
-    land = row._pr_menu_refreshed
-    row._pr_menu_refreshed = lambda *args: (land(*args), landed.append(True))[0]
+    row = None  # the one looked at above, which this would hold
+    gone, landed = win.sidebar._rows[A].weak_ref(), []
+    land = sidebar._prs_fetched
+    sidebar._prs_fetched = lambda *args: (land(*args), landed.append(True))[0]
     remoteprs.resync = held(real_resync)
-    row._refresh_prs()
+    win.sidebar._rows[A]._refresh_prs()
     yield from until(asked.is_set)
     win.sidebar._rebuild_rows()
-    check("a row's own refresh is held back, the row rebuilt meanwhile",
-          asked.is_set() and not landed and win.sidebar._rows[A] is not row and row.get_root() is None)
+    check("a row's own refresh is held back, the row rebuilt and freed meanwhile",
+          asked.is_set() and not landed and A in win.sidebar._rows and gone() is None, gone())
     link_pr(13)
     yield from until(lambda: saved() == [7, 1, 2, 3, 4, 12, 13])
     lists.clear()
     let_go.set()
     yield from until(lambda: landed)
     remoteprs.resync = real_resync
+    sidebar._prs_fetched = land
     yield 1500
     store.pr_store.disconnect(watching)
     check("a PR that came in during it stays on the list",

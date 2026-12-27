@@ -14,15 +14,18 @@ import weak_handlers
 
 # The modules whose handlers all go through `weakly`: each of the widget leak's
 # PRs adds the ones it converts.
-CONVERTED = ("tabguard.py",)
+CONVERTED = ("tabguard.py", "sidebar.py")
 
 # A strong site that is right, with the reason: (module, function, what) as the
 # failing test prints it. For an owner that lives as long as the window, or for
 # something the walker takes for a handler and is none.
-STRONG_OK: dict[tuple[str, str, str], str] = {}
+STRONG_OK: dict[tuple[str, str, str], str] = {
+    ("sidebar.py", "SessionSidebar.__init__", "set_filter_func"):
+        "asked for every row; the sidebar is the window's",
+}
 # How many calls the list covers. A second one in a function that has one is an
 # edit here.
-STRONG_OK_CALLS = 0
+STRONG_OK_CALLS = 1
 
 
 def test_no_strong_handler_in_a_converted_module():
@@ -66,6 +69,7 @@ CATCHES = {
     "b.set_sort_func(lambda a, c: self.order(a, c))": ["set_sort_func"],
     "b.set_header_func(self._header)": ["set_header_func"],
     "b.set_create_widget_func(self._make)": ["set_create_widget_func"],
+    "b.set_create_popup_func(self._fill)": ["set_create_popup_func"],
     "b.bind_model(self._model, self._row)": ["bind_model"],
     "Gtk.CallbackAction.new(self._go)": ["CallbackAction.new"],
     "Gtk.CustomFilter.new(self._match, None)": ["CustomFilter.new"],
@@ -80,7 +84,7 @@ CATCHES = {
     "WM(self._go)": ["weakref.WeakMethod"],
 }
 
-# Leaks, or can be, and the walker says nothing: the e2e check's to find.
+# Leaks (but for the last), or can be, and the walker says nothing: the e2e check's to find.
 MISSES = {
     "a name bound to a bound method": 'go = self._go\nb.connect("clicked", go)',
     "a default bound to one": 'go = self._go\nb.connect("clicked", lambda *_, run=go: run())',
@@ -95,6 +99,9 @@ MISSES = {
     "a stored reference": "b.owner = self",
     "a class that is not converted": "Stranger(on_closed=self._on_closed)",
     "a source that runs on": "GLib.timeout_add(1000, self._tick)",
+    # No leak, a TypeError on stderr once the owner has gone (`weakly.connect`).
+    "a weakly.connect to a signal that returns flags, an enum or an integer with no `dead=`":
+        'weakly.connect(b, "motion", self._on_motion)',
 }
 
 HONEST = {

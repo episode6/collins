@@ -43,7 +43,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
-from . import dialogs, practions, remoteprs  # noqa: E402
+from . import dialogs, practions, remoteprs, weakly  # noqa: E402
 from .copylabel import open_tooltip, open_uri  # noqa: E402
 from .i18n import _  # noqa: E402
 from .prstatus import (  # noqa: E402
@@ -508,20 +508,13 @@ def fill(
         if host is None:
             # No actions to offer, so the click keeps opening the page.
             button.set_tooltip_text(open_tooltip(detail))
-            button.connect("clicked", _on_row_clicked, popover, pr.url)
+            weakly.connect_fn(button, "clicked", popover, _on_row_clicked, pr.url)
         else:
             button.set_tooltip_text(
                 detail + "\n" + _("Click for actions") + "\n" + _("Right-click to open")
             )
-            button.connect(
-                "clicked",
-                lambda _b, pr=pr: show_actions(popover, pr, host, back=lambda: refill(popover)),
-            )
-            _on_click(
-                button,
-                Gdk.BUTTON_SECONDARY,
-                lambda button=button, pr=pr: _on_row_clicked(button, popover, pr.url),
-            )
+            weakly.connect_fn(button, "clicked", popover, _on_row_picked, pr, host)
+            _on_click(button, Gdk.BUTTON_SECONDARY, weakly.fn(popover, _on_row_clicked, pr.url))
         rows.append(button)
     # A session with a lot of PRs would otherwise open a popover taller than
     # the window it is in. A list that isn't that long doesn't scroll at all,
@@ -592,13 +585,18 @@ def update(popover: Gtk.Popover, prs: Iterable[PullRequest], host: ActionHost | 
         show_actions(popover, prs[0], host)
 
 
-def _on_row_clicked(button: Gtk.Button, popover: Gtk.Popover, url: str) -> None:
+def _on_row_clicked(popover: Gtk.Popover, button: Gtk.Button, url: str) -> None:
     popover.popdown()
     open_uri(button, url)
 
 
-def _on_click(widget: Gtk.Widget, button: int, callback: Callable[[], None]) -> None:
-    """Call *callback* when *widget* is clicked with *button*, and only then.
+def _on_row_picked(popover: Gtk.Popover, _button: Gtk.Button, pr: PullRequest, host: ActionHost) -> None:
+    show_actions(popover, pr, host, back=weakly.fn(popover, refill))
+
+
+def _on_click(widget: Gtk.Widget, button: int, callback: Callable[[Gtk.Widget], None]) -> None:
+    """Call *callback* with *widget* when it is clicked with *button*, and only
+    then. It is given the widget so that it need not hold it.
 
     The gesture claims the click, so it never doubles up with whatever else
     the widget answers a click with — a row that opens its actions on a plain
@@ -607,7 +605,7 @@ def _on_click(widget: Gtk.Widget, button: int, callback: Callable[[], None]) -> 
 
     def pressed(gesture: Gtk.GestureClick, _n_press: int, _x: float, _y: float) -> None:
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        callback()
+        callback(gesture.get_widget())
 
     gesture = Gtk.GestureClick(button=button)
     gesture.connect("pressed", pressed)
@@ -666,7 +664,7 @@ def attach_view(
     should say so before it is clicked, the way the linked labels beside it do.
     """
     chip.set_cursor(Gdk.Cursor.new_from_name("pointer"))
-    _on_click(chip, Gdk.BUTTON_PRIMARY, lambda: view(pr))
+    _on_click(chip, Gdk.BUTTON_PRIMARY, lambda _chip: view(pr))
 
 
 def attach_actions(chip: Gtk.Widget, pr: PullRequest, host: ActionHost) -> None:
@@ -682,7 +680,7 @@ def attach_actions(chip: Gtk.Widget, pr: PullRequest, host: ActionHost) -> None:
     chip it pointed at would be a menu attached to nothing.
     """
 
-    def open_menu() -> None:
+    def open_menu(chip: Gtk.Widget) -> None:
         popover = new_popover(Gtk.PositionType.TOP)
         popover.set_parent(chip)
         popover.connect("closed", lambda menu: GLib.idle_add(menu.unparent))
@@ -741,13 +739,15 @@ def _view_row(
     button.add_css_class("flat")
     button.add_css_class("pr-menu-row")
     button.set_tooltip_text(_("Open this pull request's page beside the session"))
-
-    def clicked(*_args) -> None:
-        popover.popdown()
-        view(pr)
-
-    button.connect("clicked", clicked)
+    weakly.connect_fn(button, "clicked", popover, _on_view_clicked, view, pr)
     return button
+
+
+def _on_view_clicked(
+    popover: Gtk.Popover, _button: Gtk.Button, view: Callable[[PullRequest], None], pr: PullRequest
+) -> None:
+    popover.popdown()
+    view(pr)
 
 
 def _unresolved_row(
@@ -770,12 +770,7 @@ def _unresolved_row(
     button.set_tooltip_text(
         _("Open this pull request's page at its first unresolved thread")
     )
-
-    def clicked(*_args) -> None:
-        popover.popdown()
-        view(pr)
-
-    button.connect("clicked", clicked)
+    weakly.connect_fn(button, "clicked", popover, _on_view_clicked, view, pr)
     return button
 
 
@@ -798,7 +793,7 @@ def _open_row(popover: Gtk.Popover, pr: PullRequest) -> Gtk.Widget:
     button.add_css_class("flat")
     button.add_css_class("pr-menu-row")
     button.set_tooltip_text(open_tooltip(pr.url))
-    button.connect("clicked", _on_row_clicked, popover, pr.url)
+    weakly.connect_fn(button, "clicked", popover, _on_row_clicked, pr.url)
     return button
 
 
@@ -878,7 +873,7 @@ def _action_row(
     spinner.set_visible(False)
     button = action_button(action, spinner)
     if not action.blocked:
-        button.connect("clicked", _on_action_clicked, popover, pr, action, host, spinner)
+        weakly.connect_fn(button, "clicked", popover, _on_action_clicked, pr, action, host, spinner)
         return button
     # Insensitive widgets are skipped when GTK picks what the pointer is over,
     # so a tooltip set on the button itself would never be shown — the reason
@@ -893,8 +888,8 @@ def _action_row(
 
 
 def _on_action_clicked(
-    button: Gtk.Button,
     popover: Gtk.Popover,
+    button: Gtk.Button,
     pr: PullRequest,
     action: practions.Action,
     host: ActionHost,
@@ -948,12 +943,17 @@ def _start_action(
     The menu is left alone until the answer arrives: gh takes a second or two
     over a merge, and a menu that vanished on the click would leave nothing
     saying anything was happening. Insensitive, though — one merge is enough.
+
+    The worker has references to the menu and the window and neither of them:
+    a sidebar row can be rebuilt away while gh runs, its menu with it, and
+    whatever a worker is the last to hold is finalized off the main thread.
     """
     if spinner is not None:
         spinner.set_visible(True)
         spinner.start()
     if popover is not None and popover.get_child() is not None:
         popover.get_child().set_sensitive(False)
+    root_ref, popover_ref = _ref(root), _ref(popover)
 
     def work() -> None:
         try:
@@ -961,17 +961,21 @@ def _start_action(
         except Exception:  # a menu item must never take the app down with it
             log.debug("prmenu: %s on %s failed", action.key, pr.url, exc_info=True)
             error = _("Collins couldn't run that action.")
-        GLib.idle_add(_action_landed, pr, action, host, root, popover, error)
+        GLib.idle_add(_action_landed, pr, action, host, root_ref, popover_ref, error)
 
     threading.Thread(target=work, name="pr-action", daemon=True).start()
+
+
+def _ref(widget: Gtk.Widget | None) -> Callable[[], Gtk.Widget | None]:
+    return weakly.ref(widget) if widget is not None else lambda: None
 
 
 def _action_landed(
     pr: PullRequest,
     action: practions.Action,
     host: ActionHost,
-    root: Gtk.Root | None,
-    popover: Gtk.Popover | None,
+    root_ref: Callable[[], Gtk.Root | None],
+    popover_ref: Callable[[], Gtk.Popover | None],
     error: str | None,
 ) -> bool:
     """Close the menu, then either say what went wrong or go and re-read the PR.
@@ -980,6 +984,7 @@ def _action_landed(
     the row's list) is about to show it — a merged PR turns purple within the
     second. Only a failure has something to say that nothing else will.
     """
+    root, popover = root_ref(), popover_ref()
     if popover is not None:
         popover.popdown()
     if error:

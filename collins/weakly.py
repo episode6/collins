@@ -108,7 +108,7 @@ def _name(function) -> str:
 
 
 def _callback(owner, function, args: tuple, drop: bool, dead) -> Callable:
-    _check_args(owner, args)
+    _check_args(owner, (*args, dead))
     owner_ref = ref(owner)
 
     def call(*emitted):
@@ -144,8 +144,8 @@ def _rooted(source) -> bool:
     return callable(get_root) and get_root() is not None
 
 
-def _connect(emitter, signal: str, owner, function, args: tuple, drop: bool, after: bool) -> int:
-    _check_args(owner, args)
+def _connect(emitter, signal: str, owner, function, args: tuple, drop: bool, after: bool, dead) -> int:
+    _check_args(owner, (*args, dead))
     owner_ref = ref(owner)
     connected: list[int] = []
 
@@ -158,13 +158,13 @@ def _connect(emitter, signal: str, owner, function, args: tuple, drop: bool, aft
         log.debug("%s of %r: the owner of %s is gone (rooted: %s)", signal, source, _name(function), rooted)
         if connected:
             source.disconnect(connected.pop())
-        return None
+        return dead
 
     connected.append((emitter.connect_after if after else emitter.connect)(signal, handler))
     return connected[0]
 
 
-def connect(emitter, signal: str, method, *args, drop: bool = False, after: bool = False) -> int:
+def connect(emitter, signal: str, method, *args, drop: bool = False, after: bool = False, dead=None) -> int:
     """`emitter.connect(signal, method, *args)` without the owner of *method*
     being held; `connect_after` with *after*. With *drop* the method gets
     *args* alone, which is `lambda *_: self.method(arg)`. The id returned is
@@ -172,21 +172,22 @@ def connect(emitter, signal: str, method, *args, drop: bool = False, after: bool
     calls do not know the method. *args* are held strongly: one that leads
     back to the emitter's own tree is a leak.
 
-    With the owner gone the signal gets None, once. That is no answer for a
-    void signal and False for a boolean one; for a number, an enum or a flags
-    type (a drop target's `enter`) PyGObject makes it 0 and prints a
-    TypeError."""
+    With the owner gone the signal gets *dead*, once. None is right for a void
+    signal and reads as False for a boolean one. For one that returns a number,
+    an enum or flags pass a value of that type (`dead=Gdk.DragAction(0)` for a
+    drop target's `motion`): PyGObject makes 0 of a None there and prints a
+    TypeError. Nothing here can tell that it was needed."""
     owner, function = _split(method)
-    return _connect(emitter, signal, owner, function, args, drop, after)
+    return _connect(emitter, signal, owner, function, args, drop, after, dead)
 
 
 def connect_fn(
-    emitter, signal: str, owner, function, *args, drop: bool = False, after: bool = False
+    emitter, signal: str, owner, function, *args, drop: bool = False, after: bool = False, dead=None
 ) -> int:
     """`connect` for a lambda, which gets *owner* as its first parameter, the
     emitter as its second, and must not capture the owner."""
     _check_function(owner, function)
-    return _connect(emitter, signal, owner, function, args, drop, after)
+    return _connect(emitter, signal, owner, function, args, drop, after, dead)
 
 
 def keep(holder, obj):

@@ -550,6 +550,27 @@ it is about left the list or one of its toggles (archive, favorite) was worded
 for a state that has changed.
 `scripts/check_row_menu_rebuild.py` holds it.
 
+**A dropped row is freed in the rebuild itself** (`check_widget_leak.py`'s
+`sidebar_rebuild`: every kind of row, by its reference count). So nothing a row
+starts may count on the row being there when it ends:
+
+- Every handler of a row, of its buttons and controllers, and those it puts on
+  the `SessionItem` and the PR hub, goes through `weakly`, and so do the callables
+  its PR menu is given (`prmenu.ActionHost`, the way back from a PR's actions).
+  `prmenu`'s own handlers take the popover the same way: a button in it that
+  held it kept the menu, its host and the row. A row's `_sidebar` is a plain
+  reference, since the sidebar outlives the rows. `do_unroot` still disconnects
+  from the item and the hub at once.
+- **What a row asks for lands without it.** The fetch behind a PR mark's menu
+  (`_fetch_prs`) goes into the hub when the row has gone, whose signal tells the
+  row that took its place; `ActionHost.refresh`, called seconds after the click
+  that merged something, fetches for the session when its row has gone. A callable
+  that is weak and silent there would leave a merged PR looking open.
+- **A worker thread carries `weakly.ref(row)`, never the row or a bound
+  method**: the last one to hold a widget finalizes it, and a worker must not.
+- A menu or a dialog that waits for an answer keeps the key (`group_key`, the
+  session id) and looks the row up again.
+
 **Guide lines** are the 2px left border, ranked by CSS source order: idle
 rows draw none; `.running` (a tab is open, or the session runs with none: in
 the service or under `/bg`) is a still grey line (the card's own border, no
