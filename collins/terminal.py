@@ -1646,6 +1646,13 @@ class PanelTerminal(Gtk.Box):
         pending, self._pending_input = self._pending_input, []
         for data in pending:
             client.send_input(pty, data)
+        if pending and self.tool_typed_at:
+            self.tool_typed_at = time.monotonic()  # typed now, and not at the call
+
+    @property
+    def has_pending_input(self) -> bool:
+        """A command waits for this shell to be up (`run_command`)."""
+        return bool(self._pending_input)
 
     def _pty_info(self) -> dict | None:
         """The service's word on this shell's pty (`pty.info`: its child,

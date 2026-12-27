@@ -246,12 +246,16 @@ def _kind(shell) -> str:
 
 
 def _tool_busy(shell) -> bool:
-    """Whether *shell* is no place for a tool's next command: one runs in it,
-    or a tool typed into it less than `mcptools.TOOL_TYPED_HOLD_S` ago, when
-    its foreground says nothing yet of what was typed. Time alone: this end has
-    no read of what the shell has still to take in, as the service has."""
-    typed = time.monotonic() - getattr(shell, "tool_typed_at", 0.0)
-    return shell.has_running_command() or typed < mcptools.TOOL_TYPED_HOLD_S
+    """Whether *shell* is no place for a tool's next command: a tool typed into
+    it less than `mcptools.TOOL_TYPED_HOLD_S` ago, when its foreground says
+    nothing yet of what was typed, a command waits for it to be up, or one runs
+    in it, which is asked last, being a round trip. This end has no read of
+    what a shell that is up has still to take in, as the service has."""
+    return (
+        time.monotonic() - getattr(shell, "tool_typed_at", 0.0) < mcptools.TOOL_TYPED_HOLD_S
+        or getattr(shell, "has_pending_input", False)
+        or shell.has_running_command()
+    )
 
 
 class ToolClient:

@@ -746,15 +746,18 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   `mcptools.RAN_UNSEEN`. The numbers are positions in that list, not the tab's
   title numbers.
 - **A shell just typed into is busy** (`SessionTools._busy`): its foreground is
-  the shell's own until it has read the line and forked, so two calls in one turn
-  would share it. It is held for `mcptools.TOOL_TYPED_HOLD_S` (1 s), and up to
-  `TOOL_TYPED_HOLD_MAX_S` (30 s) while what was typed is unread
-  (`Pty.input_pending`: a shell still running its rc files), for the pick, for a
-  shell named by its number and in the refusal's counts; `read_terminal` goes by
-  the foreground alone. A test that types twice into one shell patches both to 0.
-  The attached half (`toolclient._tool_busy`) holds one for the 1 s alone, by
-  `PanelTerminal.tool_typed_at`: a client has no read of what is unread, so a
-  shell slower than that to start can still be given two commands there.
+  the shell's own until it has read the line and forked, so two calls in one
+  turn would share it. It is held for `mcptools.TOOL_TYPED_HOLD_S` (1 s), and
+  up to `TOOL_TYPED_HOLD_MAX_S` (30 s) while what was typed is unread
+  (`Pty.input_pending`: a shell still running its rc files), for the pick, for
+  a shell named by its number and in the refusal's counts; `read_terminal` goes
+  by the foreground alone. A test that types twice into one shell patches both
+  to 0. The attached half (`toolclient._tool_busy`) holds one for the 1 s, by
+  `PanelTerminal.tool_typed_at`, and as long as a command waits in the page for
+  a shell to be up (`has_pending_input`: a Sandboxed shell with no plan yet),
+  the 1 s counting from when it is typed. A client has no read of what is
+  unread, so a shell slower than that to start can still be given two commands
+  there.
 - **The shell typed into last is marked for the next client** (`Pty.front` by
   `PanelShells.typed_unseen`, one of a session at most, in memory only):
   `panel.list` says `front` on its entry until a client attaches to that shell
