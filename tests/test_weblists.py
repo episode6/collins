@@ -126,7 +126,9 @@ def test_a_window_that_shows_the_archive_changes_nothing_here(staged, tmp_path):
 def test_with_nothing_at_all_there_are_the_chats(staged):
     staged.stage()
     assert listed(staged) == drawn(staged) == [(CHATS_GROUP, [])]
-    assert weblists.home(staged) == [{"kind": "chats", "name": "", "last": "", "running": 0, "unread": 0}]
+    assert weblists.home(staged) == [
+        {"kind": "chats", "name": "", "folder": "", "last": "", "running": 0, "unread": 0}
+    ]
     assert weblists.groups(None) == [] and weblists.session(None, "x", remotelink.LinkCache()) is None
 
 
@@ -136,8 +138,25 @@ def test_a_group_says_when_and_how_many(staged):
     staged.store.set_background(staged.ids["c"], "running")
     staged.store.set_unread(staged.ids["a"], True)
     by_name = {one["name"]: one for one in weblists.home(staged)}
+    assert {name: one.pop("folder") for name, one in by_name.items()} == {
+        "": "", "alpha": "/w/alpha", "beta": "/w/beta"
+    }  # fmt: skip
     assert by_name["alpha"] == {"kind": "proj", "name": "alpha", "last": "1h ago", "running": 2, "unread": 1}
     assert by_name["beta"] == {"kind": "proj", "name": "beta", "last": "4h ago", "running": 0, "unread": 0}
+
+
+def test_a_projects_folder_is_its_repository(staged):
+    """Where its icon is: a worktree's session says the repository, and a
+    project that is only a kept header the folder it was kept with."""
+    staged.stage(("a", "/w/alpha/.claude/worktrees/x"), ("b", "/w/alpha/sub"), ("c", "/w/beta"))
+    staged.store.state.keep_virtual_projects({"kept": "/w/kept"})
+    staged.store._apply()
+    folders = {one["name"]: one["folder"] for one in weblists.home(staged)}
+    assert folders == {
+        "": "", "alpha": "/w/alpha", "sub": "/w/alpha/sub", "beta": "/w/beta", "kept": "/w/kept"
+    }  # fmt: skip
+    assert weblists.group(staged, ("proj", "alpha"), "", remotelink.LinkCache())["folder"] == "/w/alpha"
+    assert weblists.group(staged, CHATS_GROUP, "", remotelink.LinkCache())["folder"] == ""
 
 
 class Links:

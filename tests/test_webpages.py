@@ -140,8 +140,8 @@ def of(name="alpha", kind="proj", last="1h ago", running=0, unread=0):
 
 TAGS = {
     "html", "head", "meta", "title", "link", "body", "main", "h1", "nav", "a", "ul", "li", "span", "svg",
-    "circle", "form", "input", "button", "p", "blockquote", "h2", "label", "textarea", "select", "optgroup",
-    "option", "div", "script", "noscript",
+    "circle", "path", "img", "form", "input", "button", "p", "blockquote", "h2", "label", "textarea",
+    "select", "optgroup", "option", "div", "script", "noscript",
 }  # fmt: skip
 
 
@@ -149,7 +149,7 @@ TAGS = {
 def test_somebody_elses_text_is_text(text):
     shown = text.replace("\ud800", "?")
     pages = {
-        "home": webpages.render_home(home(of(text, last=text)), "en"),
+        "home": webpages.render_home(home(of(text, last=text), {**of(text), "icon": text}), "en"),
         "group": webpages.render_group(a_group(session(title=text, subtitle=text), name=text, pages=3), "en"),
         "session": webpages.render_session(one(name=text, title=text, subtitle=text, preview=text), "en"),
         "form": webpages.render_group(
@@ -194,6 +194,28 @@ def test_a_project_is_one_segment_of_an_address(text):
     assert unquote(path[3:], errors="surrogatepass") == text
     assert path in Page(webpages.render_home(home(of(text)), "en")).all("a", "href")
     assert f"{path}/new" in Page(webpages.render_group(a_group(name=text), "en")).all("form", "action")
+
+
+def test_a_group_has_its_picture_on_the_list_and_over_its_page():
+    """A project's own where it has one, asked for by its version; else the one
+    of its kind, which is drawn in the page and asks for nothing."""
+    name = "a b/<c>"
+    special = [{**of(""), "kind": kind} for kind in ("chats", "fav")]
+    groups = [{**of(name), "icon": "0123abcd"}, of("beta"), *special]
+    src = "/p/a%20b%2F%3Cc%3E/icon?v=0123abcd"
+    assert webpages.icon_path(name, "0123abcd") == src
+    listed = Page(webpages.render_home(home(*groups), "en"))
+    assert listed.all("img", "src") == [src] and listed.all("img", "alt") == [""]
+    assert listed.all("img", "loading") == ["lazy"]
+    drawn = [attrs["d"] for tag, attrs in listed.tags if tag == "path"]
+    assert drawn == [webpages.GROUP_ICONS[kind] for kind in ("proj", "chats", "fav")]
+    page = webpages.render_group({**a_group(name=name), "icon": "0123abcd"}, "en")
+    assert Page(page).all("img", "src") == [src]
+    assert re.search(r'<h1><img class="icon" [^>]*>a b/&lt;c&gt;</h1>', page) and "lazy" not in page
+    assert "<title>a b/&lt;c&gt; · Collins</title>" in page
+    plain = webpages.render_group(a_group(), "en")
+    assert not Page(plain).all("img", "src") and "<h1><svg " in plain
+    assert "<title>alpha · Collins</title>" in plain
 
 
 def test_favorites_and_chats_are_no_project_of_that_name():

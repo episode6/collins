@@ -625,16 +625,62 @@ def test_the_three_pages(lists):
     one, two = lists.stage(("first <b>", "/w/al pha"), ("second", "/w/beta"))
     home = lists.get("/")
     assert home.status == 200 and "first" not in home.text
-    assert '<a class="open" href="/p/al%20pha">' in home.text and ">al pha</span>" in home.text
+    assert '<a class="open pic" href="/p/al%20pha">' in home.text and ">al pha</span>" in home.text
     assert 'href="/projects/new"' in home.text and lists.get("/projects/new").status == 200
     page = lists.get("/p/al%20pha")
-    assert page.status == 200 and "<h1>al pha</h1>" in page.text and "second" not in page.text
+    assert page.status == 200 and ">al pha</h1>" in page.text and "second" not in page.text
     assert f'<a class="open" href="/s/{one}">' in page.text and "first &lt;b&gt;" in page.text
     page = lists.get(f"/s/{two}")
     assert page.status == 200 and "<h1>second</h1>" in page.text and 'href="/p/beta"' in page.text
     assert lists.get("/chats").status == 200 and lists.get("/favorites").status == 404  # there are none
     lists.feed.store.set_favorites([one], True)
     assert "first &lt;b&gt;" in lists.get("/favorites").text
+
+
+ICON = b'<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:red" width="1" height="1"/></svg>'
+
+
+def test_a_projects_icon(lists, tmp_path):
+    """Read on a thread, so shown by the page after; a picture of the
+    repository's, served as nothing else, and the browser's to keep by its
+    version."""
+    for name, data in (("alpha", ICON), ("beta", b"<svg><script>1</script></svg>"), ("gamma", None)):
+        (tmp_path / name).mkdir()
+        if data:
+            (tmp_path / name / "project-icon.svg").write_bytes(data)
+    lists.stage(*((name, str(tmp_path / name)) for name in ("alpha", "beta", "gamma")))
+    jobs = lists.front._run.jobs
+    assert "<img" not in lists.get("/").text and len(jobs) == 1  # no file is read for a page
+    assert lists.get("/p/alpha/icon").status == 404
+    lists.get("/p/alpha")
+    assert len(jobs) == 1  # one thread at a time, and nothing twice
+    lists.front._run.land()
+    [src] = re.findall(r'<img class="icon" src="([^"]*)"', lists.get("/").text)
+    assert src.startswith("/p/alpha/icon?v=") and f'src="{src}"' in lists.get("/p/alpha").text
+    assert "<img" not in lists.get("/p/beta").text and not jobs
+
+    msg = lists.get(src)
+    assert (msg.status, msg.body) == (200, ICON)
+    assert msg.response.get_one("Content-Type") == "image/svg+xml"
+    policy = msg.response.get_one("Content-Security-Policy")
+    assert "sandbox" in policy and "default-src 'none'" in policy and "script" not in policy
+    assert msg.response.get_one("X-Content-Type-Options") == "nosniff"
+    assert "immutable" in msg.response.get_one("Cache-Control")
+    for other in ("/p/alpha/icon", "/p/alpha/icon?v=0"):
+        msg = lists.get(other)
+        assert msg.status == 200 and msg.response.get_one("Cache-Control") == "no-store"
+    for none in ("/p/beta/icon", "/p/gamma/icon", "/p/nope/icon", "/chats/icon", "/p/alpha/icon/x"):
+        assert lists.get(none).status == 404
+    assert ask(lists.front, "/p/alpha/icon").status == 303  # a paired phone's alone
+
+    # Another icon is another address, once the folder is looked at again.
+    (tmp_path / "alpha" / "project-icon.svg").write_bytes(ICON.replace(b"red", b"blue"))
+    lists.front._clock.now += 60
+    assert src in lists.get("/").text
+    lists.front._run.land()
+    [new] = re.findall(r'<img class="icon" src="([^"]*)"', lists.get("/").text)
+    assert new != src and b"blue" in lists.get(new).body
+    assert lists.get(src).response.get_one("Cache-Control") == "no-store"
 
 
 @pytest.mark.parametrize(

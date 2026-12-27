@@ -175,8 +175,10 @@ def in_the_window(win) -> list:
 
 
 ROW = re.compile(
-    r'<li class="item"><a class="open" href="([^"]*)"[^>]*><span class="name">(.*?)</span>'
-    r'<span class="facts"><span>(.*?)</span>(.*?)</span></a>(.*?)</li>'
+    # A group's row has its picture first, and its text in a span of its own.
+    r'<li class="item"><a class="open(?: pic)?" href="([^"]*)"[^>]*>(?:<img [^>]*>|<svg .*?</svg>)?(?:<span>)?'
+    r'<span class="name">(.*?)</span>'
+    r'<span class="facts"><span>(.*?)</span>(.*?)</span>(?:</span>)?</a>(.*?)</li>'
 )
 
 

@@ -2346,8 +2346,9 @@ opening the page does not use it up: the button does.
   collins-service --web-unpair ID     # that one, or `all`
   ```
 
-  A revoked phone is refused at its next request, whatever page it has open. The
-  sessions it started run on. Switching the web interface off unpairs nobody: a
+  A revoked phone is refused at its next request, whatever page it has open. Its
+  browser keeps no page; it may keep the project icons it was shown for up to a
+  week. The sessions it started run on. Switching the web interface off unpairs nobody: a
   paired phone is let in again when it is back on.
 - **A revoke that could not be saved** (a full disk) still holds: the phone is out,
   Preferences and `--web-devices` say *A revoke is not saved yet*, and the service
@@ -2371,7 +2372,9 @@ opening the page does not use it up: the button does.
 
 - **Projects**, in the sidebar's order: *Favorites* if there are any, *Chats*, then
   your projects as you arranged them, each with when it was last active and how many
-  of its sessions are running or unread.
+  of its sessions are running or unread. A project that ships a
+  `project-icon.svg` wears it here and over its own page, as in the sidebar; the
+  icon is read in the background, so a new one shows on a reload half a minute later.
 - **A project's sessions**, newest first, thirty to a page. A favorite is under
   *Favorites*, as in the sidebar. What you archived is not listed, even while the
   window shows it, and neither is a draft. With nothing running, the form that starts a new

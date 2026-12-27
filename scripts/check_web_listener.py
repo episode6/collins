@@ -412,7 +412,7 @@ def check_lists(service: Service, phone: web_client.Phone) -> None:
     while "/p/beta" not in get("/")[1] and time.monotonic() < deadline:
         time.sleep(0.2)  # the store's first scan
     status, home = get("/")
-    addresses = re.findall(r'<a class="open" href="([^"]+)">', home)
+    addresses = re.findall(r'<a class="open pic" href="([^"]+)">', home)
     nasty = "/p/al%20pha%20%3Ci%3E%26%22%252F"
     check("the projects, each by its address", status == 200
           and addresses == ["/chats", nasty, "/p/beta", "/p/many"], addresses)  # fmt: skip
@@ -487,11 +487,25 @@ def check_starts(service: Service, phone: web_client.Phone) -> None:
     link = f"https://claude.ai/code/session_{BRIDGE}"
     work = f"{E2E}/work shop"
     os.mkdir(work)
+    icon = b'<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:red" width="9" height="9"/></svg>'
+    with open(f"{work}/project-icon.svg", "wb") as fh:
+        fh.write(icon)
     status, _where, page, _form = send("/projects/new", path=f"{E2E}/nowhere")
     check("a folder that is not there is no project", status == 422 and "nowhere" in page, status)
     status, where, _page, _form = send("/projects/new", path=work)
     here = "/p/work%20shop"
     check("a project is added", (status, where) == (303, here) and get(here)[0] == 200, (status, where))
+    # Its icon is read on a thread, so a page after the first has it.
+    src = until(lambda: re.search(r'<h1><img class="icon" src="([^"]*)"', get(here)[1]))
+    check("a project's icon is over its page", bool(src), get(here)[1][:600])
+    if src:
+        check("and on the list", f'src="{src[1]}"' in get("/")[1])
+        status, headers, body = phone.get(src[1])
+        policy = headers.get("Content-Security-Policy", "")
+        check("which is the file, as a picture",
+              (status, headers.get("Content-Type"), body) == (200, "image/svg+xml", icon), (status, body))  # fmt: skip
+        kept = "immutable" in headers.get("Cache-Control", "")
+        check("that can run nothing, and is kept", "sandbox" in policy and "script" not in policy and kept)
     SECRETS.append("Just asking")  # nor are the words of a prompt
     prompt = "Build <b>it</b>\r\nand $(date) \u201cmore\u201d"
     status, _where, page, _form = send(here, f"{here}/new", prompt=prompt)

@@ -83,7 +83,7 @@ from .. import newchat, qrrender, remotelink, webauth, webcert, webicons, webpag
 from ..api import protocol  # noqa: E402
 from ..i18n import N_  # noqa: E402
 from ..models import CHATS_GROUP, FAV_GROUP  # noqa: E402
-from . import webdrafts, weblaunch, weblists  # noqa: E402
+from . import webdrafts, weblaunch, weblists, webprojecticons  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -137,6 +137,17 @@ HEADERS = {
     "Connection": "close",
 }
 HTML = "text/html; charset=utf-8"
+# A project's icon is a repository's file. It is drawn as a picture, where
+# nothing in it runs or fetches; opened by its address it is a document, so it
+# is sandboxed there and may load nothing but what it carries: its own styles
+# and the PNG the gate lets it embed (`projecticons.usable_icon_bytes`).
+ICON_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+}
+# Asked for by its version, it is the browser's to keep: a list of projects is
+# otherwise a connection for each, every time, and twenty a second are answered.
+# It is the one thing a phone keeps past its pairing, so for a week and no more.
+ICON_HEADERS_KEPT = {**ICON_HEADERS, "Cache-Control": "private, max-age=604800, immutable"}
 
 # What the person is told. The device's name goes last: the phone chose it, and
 # there it cannot pass for the address.
@@ -226,7 +237,7 @@ def _on_thread(work: Callable[[], object], landed: Callable[[Any], None]) -> Non
 
         GLib.idle_add(land, priority=GLib.PRIORITY_DEFAULT)
 
-    threading.Thread(target=run, name="collins-web-cert", daemon=True).start()
+    threading.Thread(target=run, name="collins-web-worker", daemon=True).start()
 
 
 def _debug_seconds(name: str, default: float, debug: bool) -> float:
@@ -296,6 +307,7 @@ class WebFront:
         self.codes = webauth.PairingCodes(on_locked=self._on_locked)
         self._feed = feed
         self.links = remotelink.LinkCache()
+        self.icons = webprojecticons.Shelf(run, clock)
         self.launcher = weblaunch.Launcher(core, clock)
         self._remote_control: tuple[float, str] | None = None  # when it was read, and what it was
         # By path, then method. A path that is not public is a paired device's
@@ -320,6 +332,7 @@ class WebFront:
             "/chats": {"GET": lambda msg, asked: self._group(msg, asked, CHATS_GROUP)},
             "/chats/new": {"POST": lambda msg, asked: self._new_session(msg, asked, CHATS_GROUP)},
             "/p/*": {"GET": lambda msg, asked: self._group(msg, asked, ("proj", asked.name))},
+            "/p/*/icon": {"GET": self._project_icon},
             "/p/*/new": {"POST": lambda msg, asked: self._new_session(msg, asked, ("proj", asked.name))},
             "/s/*": {"GET": self._session},
             "/s/*/resume": {"POST": self._resume},
@@ -569,6 +582,7 @@ class WebFront:
             self._address_source = GLib.timeout_add_seconds(ADDRESS_LOOK_S, self._on_address_look)
         self._logged_failure = ("", "")
         log.info("web interface: listening on %s", url_for(settings.bind, settings.port))
+        self._look_at_icons()
 
     @staticmethod
     def _add_address(service: Gio.SocketService, bind: webauth.Address, port: int) -> None:
@@ -907,6 +921,7 @@ class WebFront:
     def _pair_page(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
         """The form alone: no GET uses a code up, or says whether it is good."""
         code = webauth.shown_code(asked.query.get("code") or "")
+        self._look_at_icons()  # the list is this phone's next page
         self._pair_form(msg, 200, code, "paused" if self.codes.locked() else "")
 
     def _pair_form(self, msg: Soup.ServerMessage, status: int, code: str = "", notice: str = "") -> None:
@@ -1035,8 +1050,40 @@ class WebFront:
         page = render({**model, "csrf": webauth.csrf_for(asked.token)}, self._language(msg))
         self._respond(msg, status, HTML, page)
 
+    def _with_icons(self, groups: list[dict]) -> list[dict]:
+        """Each of *groups* with its `icon`: the version of its project icon as
+        held, "" for none. Their folders are looked at again, for the next page."""
+        self.icons.look(group["folder"] for group in groups)
+        for group in groups:
+            icon = self.icons.held(group["folder"]) if group["folder"] else None
+            group["icon"] = icon.version if icon else ""
+        return groups
+
+    def _look_at_icons(self) -> None:
+        """Read the icons of the projects listed, ahead of the page that shows
+        them. Never raises."""
+        try:
+            feed = self._feed()
+            self.icons.look(weblists.folder(feed, key, sessions) for key, sessions in weblists.groups(feed))
+        except Exception:
+            log.exception("web interface: the project icons were not looked at")
+
+    def _project_icon(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
+        """A project's icon, as the pages name it: kept by the browser when
+        asked for by the version there is, since another has another address."""
+        feed, key = self._feed(), ("proj", asked.name)
+        sessions = dict(weblists.groups(feed)).get(key)
+        root = weblists.folder(feed, key, sessions) if sessions is not None else ""
+        icon = self.icons.held(root) if root else None
+        if icon is None:
+            self._refuse(msg, 404)
+            return
+        kept = asked.query.get("v") == icon.version
+        self._respond(msg, 200, "image/svg+xml", icon.data, ICON_HEADERS_KEPT if kept else ICON_HEADERS)
+
     def _home(self, msg: Soup.ServerMessage, asked: _Asked) -> None:
-        model = {"groups": weblists.home(self._feed()), "remote_control": self._remote_control_now()}
+        groups = self._with_icons(weblists.home(self._feed()))
+        model = {"groups": groups, "remote_control": self._remote_control_now()}
         self._show(msg, asked, webpages.render_home, model)
 
     def _group(
@@ -1047,6 +1094,7 @@ class WebFront:
         the page is what runs and a button, which asks for the form (`new`)."""
         model = weblists.group(self._feed(), key, asked.query.get("page") or "", self.links)
         if model is not None:
+            self._with_icons([model])
             draft = asked.query.get("draft") or ""
             if form is None and (draft or asked.query.get("new") or not model["running"]):
                 form = self.launcher.form(key, draft=draft)
@@ -1248,8 +1296,18 @@ class WebFront:
         for name, value in HEADERS.items():
             headers.replace(name, value)
 
-    def _respond(self, msg: Soup.ServerMessage, status: int, content_type: str, body: str | bytes) -> None:
+    def _respond(
+        self,
+        msg: Soup.ServerMessage,
+        status: int,
+        content_type: str,
+        body: str | bytes,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        """*headers* are said over `HEADERS`, for what is no page of ours."""
         self._dress(msg)
+        for name, value in (headers or {}).items():
+            msg.get_response_headers().replace(name, value)
         msg.set_status(status, None)
         data = body.encode("utf-8") if isinstance(body, str) else body
         msg.set_response(content_type, Soup.MemoryUse.COPY, data)

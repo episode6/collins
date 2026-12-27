@@ -40,6 +40,7 @@ block, raise out of a callback, or leave a descriptor behind.
 | --- | --- |
 | `service/web.py` | `WebFront`: the settings, the accept loop, both handlers, the routes, `status()`. The one module here with Gio and Soup |
 | `service/weblists.py` | What the lists hold, as plain dicts, from the store and `StoreFeed.item_fields` |
+| `service/webprojecticons.py` | `Shelf`: each project's `project-icon.svg` in memory, read on a thread, with the version its address carries |
 | `service/weblaunch.py` | `Launcher`: the New session form and its check, the launches and what their page says, a resume's spawn request, `own_trees` and `project_path` |
 | `service/webdrafts.py` | New-session drafts: `decide` (where a save's text goes), `before_client_write` (what a window's write keeps), both pure, and `Desk`, which applies them to `AppState`, with the page memory and the limits |
 | `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and what the CLI's settings say of turning Remote Control on by itself (`on_at_startup`: `RC_ON`, `RC_OFF_MANAGED`, `RC_OFF`, `RC_UNSET`) |
@@ -259,6 +260,25 @@ answers a 303 to `/` with the cookie.
   of (`store.row_items`, `resolved_project_order`) under the sidebar's own three
   steps, Favorites, Chats, projects. When the sidebar's grouping changes, this
   changes with it, and `check_web_sidebar.py` says so.
+- **A project's icon is read on a thread and held** (`webprojecticons.Shelf`, over
+  `blobs.read_icon` and so the sidebar's gate): `look` is asked with the folders of
+  the page being made, `held` answers what was read by then, so the first page after
+  a new icon has the folder's picture and the next one the icon (a folder is read
+  again after `LOOK_S`). The listener looks as it starts and the pairing page as it
+  is shown, so a phone's first list has them. A group with none has a picture drawn
+  in the page (`webpages.GROUP_ICONS`), which asks for nothing.
+- **An icon is `/p/<name>/icon?v=<hash of its bytes>`**, a paired phone's. Asked for
+  by the version held it is the browser's for a week (`immutable`), since every icon is a connection of its own
+  and a source is answered twenty a second; by any other it is `no-store`. On the
+  list the pictures are `loading="lazy"` for the same reason. It is the one response
+  that is not `no-store`: a revoked phone's browser may keep a project's icon, by an
+  address with the project's name, until the week is over.
+- **A thread that does not land in `GIVE_UP_S` is given up on** (a folder on a mount
+  that hangs), and a late landing counts for nothing (`Shelf._batch`).
+- **It is a repository's file, served under `ICON_HEADERS`**, not the pages' policy:
+  `sandbox`, nothing from any origin, and inline styles and an embedded PNG, which
+  icons are drawn with and the pages' own policy would strip. As an `<img>` nothing
+  in it runs; the policy is for whoever opens the address itself.
 - **What runs comes first on a group's page** (`running`, on every page of the list;
   `sessions` are the others, thirty to a page). The form is then behind a button
   (`webpages.new_path`, `?new=1`); a `?draft=` and a form that came back show it
@@ -410,6 +430,7 @@ notices. The records are the window's (`collins-composer-and-new-chat`).
 | --- | --- |
 | both handlers, the accept, the sweep, the settings' life, on fakes (headers and addresses are libsoup's and Gio's own) | `tests/test_web_routes.py` |
 | the lists, on a real store / the pages, on hostile text | `tests/test_weblists.py` / `tests/test_webpages.py` |
+| the icons held: one thread, a folder once in a while, the bound | `tests/test_webprojecticons.py` |
 | the form's defaults, each road of a prompt, a launch's states, a resume, a path | `tests/test_weblaunch.py` |
 | every row of the drafts' decision, the page memory, a window's writes through a real `ServiceCore` | `tests/test_webdrafts.py` |
 | the window's half of the drafts: the mark cleared, no copy, an unchanged screen | `scripts/check_new_chat.py` |
