@@ -123,6 +123,7 @@ Adw.init()
 from collins import paneldock, panellayout, panelstrip  # noqa: E402
 from collins.paneldock import PanelDock  # noqa: E402
 from collins.panelstrip import PanelStrip  # noqa: E402
+from collins.prview import PrViewPage  # noqa: E402
 
 PASSED = 0
 FAILED = 0
@@ -438,6 +439,72 @@ def check_open_page_splits() -> None:
         "spare width doesn't split the bottom axis",
         len(below.strips()) == 1 and below.strips()[0].page_count == 2,
         below.strips(),
+    )
+
+
+class PrPage(FakePage):
+    """A page that opens beside its own kind, as the PR view does."""
+
+    page_kind = "pr"
+    joins_own_kind = True
+
+
+def check_joins_own_kind() -> None:
+    """A PR page opens as a tab beside the PR page already docked, spare
+    width or not, wherever that one is; the first one opens as any page."""
+    print("joins-own-kind:")
+    check("the real PR page asks for it", PrViewPage.joins_own_kind and PrViewPage.page_kind == "pr")
+    wide = open_page_dock(2400, 1200)
+    wide.open_page(FakePage(1))
+    drain()
+    first = PrPage(2)
+    wide.open_page(first)
+    drain()
+    check("the first PR still gets the free column", len(wide.strips()) == 2, wide.strips())
+    other = FakePage(3)
+    wide.open_page(other)
+    drain()
+    columns = len(wide.strips())
+    second = PrPage(4)
+    wide.open_page(second, focus=False)
+    drain()
+    check(
+        "the second joins it, past a nearer strip and spare width",
+        len(wide.strips()) == columns
+        and wide._strip_of(second) is wide._strip_of(first)
+        and wide._strip_of(other) is not wide._strip_of(first),
+        wide.strips(),
+    )
+    # Two strips with a PR each: the last touched one takes the next.
+    wide.split_move(wide._strip_of(second), second, wide._terminal, "below")
+    drain()
+    for touched in (first, second):
+        wide._strip_of(touched).select_widget(touched)
+        wide._set_recent(touched)
+        page = PrPage(5)
+        wide.open_page(page)
+        drain()
+        check(
+            "with two PR strips, the last touched one is joined",
+            wide._strip_of(page) is wide._strip_of(touched),
+            wide.strips(),
+        )
+
+    maxed = open_page_dock(2400, 1200)
+    first = PrPage(1)
+    maxed.open_page(first)
+    drain()
+    maxed.maximize_page(maxed._strip_of(first), first)
+    drain()
+    second = PrPage(2)
+    maxed.open_page(second)
+    drain()
+    check(
+        "a maximized PR page comes down and is joined",
+        maxed.maximized_page is None
+        and len(maxed.strips()) == 1
+        and maxed._strip_of(second) is maxed._strip_of(first),
+        maxed.strips(),
     )
 
 
@@ -1945,6 +2012,7 @@ def main() -> int:
     check("restore refuses a dock already split", len(dock5.strips()) == before)
 
     check_open_page_splits()
+    check_joins_own_kind()
     check_column_floor()
     check_quiet_open()
     check_panel_terminal()

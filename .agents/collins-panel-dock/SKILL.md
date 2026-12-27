@@ -85,6 +85,9 @@ app-wide seed else the complement of `DEFAULT_FRACTION` (0.62 is the
 terminal's share, so a new column gets 38%) — fits there above
 `MIN_SPLIT_SIZE`. Only "right" is gated this way; bottom pages always join.
 With no seed a free split needs a ~1950 px terminal (a ~2400 px window).
+A page with `joins_own_kind` (the PR page) skips all of that while another of
+its kind is docked: it joins that one's strip, on either side, spare width or
+not (`_strip_of_kind`; of several, the one last touched).
 
 **Ctrl+J is bound to a terminal, not a strip.** `panel_terminal` is the first
 shell opened in the session and, once that closes, the next shell to

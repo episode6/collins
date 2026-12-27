@@ -289,6 +289,9 @@ class PrViewPage(Adw.Bin):
     # decided before the first fetch lands so the column never resizes under
     # its own data (see PanelDock._column_floor).
     column_floor = _MIN_PAGE_WIDTH
+    # Pull requests share a tab row: with one docked the next opens beside it,
+    # spare width or not (see PanelDock.open_page).
+    joins_own_kind = True
 
     __gsignals__ = {
         # The tab's title/icon inputs changed (a fetch landed a new state);

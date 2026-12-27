@@ -302,7 +302,9 @@ Enter opens, Esc closes.
   hit its *maximum width* (Preferences), the page opens in a column of its
   own, twice as wide as it can be squeezed when the spare room covers that —
   paid out of the gutter the terminal wasn't using, never out of the
-  terminal itself.
+  terminal itself. Once a session has a pull request page open, the next one
+  opens as a tab beside it, wherever that page is and however wide the
+  screen.
 - **Bodies render as GitHub-flavored markdown.** The description, comments,
   reviews and review threads on the PR page are parsed with markdown-it-py
   (the `gfm-like` preset) and drawn as blocks: headings in three sizes;
