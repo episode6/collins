@@ -624,6 +624,13 @@ ample (a launch took 0.11 s at a load of 39), and the launcher stood in
 a machine with many sessions, or a few suites at once, reaches. So never write to
 a pipe that nobody reads yet, in the product or in a test.
 
+**"Cannot initialize inotify: Too many open files" in a check's log** means that
+the run says nothing: the user is out of inotify instances (128,
+`/proc/sys/fs/inotify/max_user_instances`), which several suites at once use up,
+and no file monitor of that run ever fires. What waits for a new transcript then
+fails (`check_welcome.py`, "both untitled sessions are titled"). Look for the line
+before looking for a race.
+
 **A shell asked for as the agent restarts can be in the old namespace.**
 `reach.restart` answers before the CLI has left, and until then the session is
 `ready`. `check_reach_shell.py` asks on while the last one is in the old one or
