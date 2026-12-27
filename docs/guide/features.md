@@ -2244,7 +2244,7 @@ It is set up in Preferences → *Service* → **Web interface**:
 Below them, **Status** says whether it listens, at which address, and what is in
 the way if it does not or if nobody is let in, with the certificate's fingerprint
 and the day it runs out. `collins-service --check` has a `web:` line for a box with
-no window. The certificate is made with `openssl`, which the packages recommend: if
+no window. The certificate is made with `openssl` (3.0 or later), which the packages recommend: if
 it was missing, install it and switch the web interface off and on again.
 
 A phone needs two things, once each: to trust the certificate, and to be paired.

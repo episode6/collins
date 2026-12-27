@@ -466,7 +466,7 @@ def render_cert(model: dict, lang: str) -> str:
         ),
     ]
     heading = _t(lang, N_("Trust this certificate"))
-    return _page_named(lang, heading, "\n".join(parts), back=_back("/", "Collins"))
+    return _page_named(lang, heading, "\n".join(parts), back=_back("/", _t(lang, N_("Projects"))))
 
 
 # -- pairing ---------------------------------------------------------------------------
@@ -677,7 +677,7 @@ def render_home(model: dict, lang: str) -> str:
     parts.append(_list(items))
     parts.append(f'<a class="row" href="/projects/new">{_t(lang, N_("Add project"))}</a>')
     # Who paired by the QR code never saw the pairing page's link to it.
-    parts.append(f'<p><a href="/cert">{_t(lang, N_("Trust this certificate"))}</a></p>')
+    parts.append(f'<p class="dim"><a href="/cert">{_t(lang, N_("Trust this certificate"))}</a></p>')
     parts.append(_button(lang, "/logout", N_("Unpair this phone"), model["csrf"], quiet=True))
     return _page(lang, N_("Projects"), "\n".join(parts))
 

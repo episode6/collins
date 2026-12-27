@@ -327,13 +327,19 @@ def read_info(webdir: str | os.PathLike) -> dict | None:
 
 def _last_sha256(directory: Path) -> str:
     """The fingerprint phones may still trust: of the authority on disk,
-    whatever state the rest is in, or of the self-signed certificate that an
-    earlier version left there alone."""
-    for name in (ANCHOR_FILE, CERT_FILE):
-        try:
-            return hashlib.sha256(_read_der(directory / name)).hexdigest()
-        except (OSError, ValueError):
-            continue
+    whatever state the rest is in, or of the self-signed certificate of an
+    earlier version, whose `cert.json` names no `leaf`. "" for neither: a leaf is
+    nothing a phone ever trusted."""
+    try:
+        return hashlib.sha256(_read_der(directory / ANCHOR_FILE)).hexdigest()
+    except (OSError, ValueError):
+        pass
+    try:
+        info = json.loads((directory / INFO_FILE).read_text(encoding="utf-8"))
+        if isinstance(info, dict) and "leaf" not in info:
+            return hashlib.sha256(_read_der(directory / CERT_FILE)).hexdigest()
+    except (OSError, ValueError):
+        pass
     return ""
 
 

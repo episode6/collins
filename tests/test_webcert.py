@@ -284,8 +284,10 @@ def test_files_that_do_not_belong_together_are_no_certificate(fake, web, damage)
     again = webcert.ensure(web, BIND, [], now=NOW + 1)
     assert again.ok and again.made and webcert.read_info(web)["sha256"] == again.sha256
     # What a phone may have trusted is what ca.pem held, whatever else broke.
-    if damage not in ("ca.pem", "swapped-ca"):
-        assert again.replaced == first.sha256
+    if damage == "swapped-ca":
+        assert again.replaced == hashlib.sha256(b"other").hexdigest()
+    else:  # with no authority there, never the leaf's
+        assert again.replaced == ("" if damage == "ca.pem" else first.sha256)
 
 
 @pytest.mark.parametrize("step", ["ca", "req", "verify"])
