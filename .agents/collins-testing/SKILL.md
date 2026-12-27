@@ -494,7 +494,10 @@ and `"legacy_hello": True` beside a `caps_drop` is a pre-family Collins service
 otherwise keeps `implementation`, so a service with every family dropped is not
 read as one. That run also walks the road on a faked hello, one that lists every
 family and then one that does not, since whatever a window builds from one hello
-must follow the next. The `upgrade` run takes it for real: `stop_service` and
+must follow the next. What nobody asked for counts as well: the `sandbox` event
+with the probe's verdict comes from a service that does not list the family, late
+or early by how long bubblewrap takes (a slow `COLLINS_BWRAP` holds it back until
+after the dialog), and the window has to drop it. The `upgrade` run takes it for real: `stop_service` and
 `start_service` under the window, the panels back with no reopen.
 `scripts/stub_server.py` is a whole Level 0 server, for looking at the window by
 hand; it prints what it refuses.
@@ -531,9 +534,9 @@ exited, and `check_archive_stops.py` everything else a session put away does
 is a file of the check's (a touch in the scratch home's `~/.claude/jobs` wakes the
 service's look at it); `check_detach_reopen.py` covers detach, the running row, reopen on attach,
 *Stop Sessions* (`service.status.ptys` empty) and `open_tabs` surviving a
-relaunch. `check_panel_survives.py` has the panel's shells across all of it (a
-command left running in one is a subshell or a `sleep`: a bare loop's shell is
-in front between two commands, which reads as nothing running). `check_tabless_tools.py`
+relaunch. `check_panel_survives.py` has the panel's shells across all of it (what
+is left running in one is a single process, its `ticks` or a `sleep`, never a
+shell's loop: *What bash does around a command*, below). `check_tabless_tools.py`
 has what the agent does in them with no tab: the tools through the real shim, the
 row's `ShellMark`, and the terminal the next tab has in front (it counts
 `reveal_panel_shell`, so "once" is asserted and not only seen);
@@ -596,6 +599,35 @@ product makes a CLI go after 3 s, is a race with the product
 (`check_archive_running.py`). It waits for a file the check writes, and the
 product's own budget is widened meanwhile (`debug_patch`), except where being
 forced is the subject.
+
+**What bash does around a command.** Four things that failed checks a few times
+in a hundred, all seen in `strace`:
+- A bare loop's shell is itself in front between two commands, which reads as
+  nothing running. In a subshell too, a Ctrl+C that finds the next `sleep` forked
+  and not yet exec'd ends nothing: that child still has bash's handler, the exec
+  drops the signal, the `sleep` exits 0 and the loop goes on (11 of 296). What a
+  check has to end is one process.
+- An interactive bash's first children are its rc file's, gone a moment later
+  (`/proc/<pid>/comm` with them). Look for the child you started by its name.
+- The prompt hooks of `vte.sh` hold pipes open for up to 14 ms after a command's
+  last line. Wait for a descriptor to go before asserting that nothing but the
+  terminal is open: one that was inherited stays.
+- The prompt can be on the page before what the window paints there (a note, a
+  history), since the window paints once the service has said that the shell
+  runs. Wait for the painted text, not for the `$`.
+
+**A launch that is not up after a wait may be one that never comes up.** Look at
+its processes before touching the wait: `check_sandbox_policy.py`'s 3 to 5 s were
+ample (a launch took 0.11 s at a load of 39), and the launcher stood in
+`anon_pipe_write` for good. A new pipe holds 64 KiB only until the user has some
+1000 of them (`/proc/sys/fs/pipe-user-pages-soft`) and 8 KiB from then on, which
+a machine with many sessions, or a few suites at once, reaches. So never write to
+a pipe that nobody reads yet, in the product or in a test.
+
+**A shell asked for as the agent restarts can be in the old namespace.**
+`reach.restart` answers before the CLI has left, and until then the session is
+`ready`. `check_reach_shell.py` asks on while the last one is in the old one or
+could not join.
 
 **Every answer that a text is made of.** The clone dialog's note waits for the
 list, for the service's gh and for the destination, each asked apart, and a
@@ -1023,6 +1055,12 @@ has read the client's end sees the cut only as it writes
 (`check_cut_while_writing`): it writes until that fails, and the first may not. Not held: how soon an offer is in force (a note with the
 count), an event's `parent` (the page gives no way to ask for a
 session that another one starts; `check_reach_exec.py` has it), and rule 12, which binds the client.
+
+**A program's output is a report, and reports can be lost.** The probe reports
+over the pty, twice as long in hex, and a client 4 MiB behind is cut off and
+redrawn (index.md, *Flow control*), which no report survives. So a program that
+prints megabytes is asked for a `digest`: of both outputs, or of `"out"` or
+`"err"` alone where the check reads the other.
 
 **The data** (`conformance/data/`) and its gates: `queries.json` is the
 page's three tables in the page's notation (`tests/test_conformance_data.py`
