@@ -1271,6 +1271,9 @@ class PanelTerminal(Gtk.Box):
         # spawning, fed the moment the pty is up. Cleared on spawn failure
         # and on exit — a queued command must never surprise a later shell.
         self._pending_input: list[bytes] = []
+        # When `run_in_terminal` last typed here (time.monotonic(), 0.0 never):
+        # what toolclient._tool_busy holds the shell by for a moment.
+        self.tool_typed_at = 0.0
 
         # The glue to the service (see the class docstring), and the saved
         # panel history waiting to be painted into the stream of the shell's

@@ -7,7 +7,8 @@ The claims that matter are exactly the ones the GTK-free unit tests
 (tests/test_mcptools.py — schemas, tailing, framing) can't make: that a run
 with no panel opens one and the command actually executes in it, that a read
 comes back with what the shell really printed, that a busy shell is refused
-while an idle one is reused, that "all busy" opens a second tab — and that
+while an idle one is reused, that "all busy" opens a second tab, that two runs
+in one turn of the main loop get a terminal each — and that
 none of it ever hands a panel shell the keyboard, not even over the
 terminal the user is typing in.
 
@@ -264,14 +265,43 @@ def after_exit() -> bool:
     got = app.tool_client.run_in_terminal(found(), {"command": "echo after-exit"})
     keyboard_stays("as a fresh shell opens")
     check("a later run opens a fresh shell", got[0] and got[1].startswith("Running in new"), got)
+    GLib.timeout_add(3500, two_at_once)
+    return GLib.SOURCE_REMOVE
+
+
+def two_at_once() -> bool:
+    """The first of two runs made together has its shell still at the prompt,
+    by its foreground: the second is not typed in behind it."""
+    ok, text = app.tool_client.read_terminal(found(), {})
+    check("the fresh shell ran the command", "after-exit" in text, text)
+    keyboard_stays("with the fresh shell on screen")
+    fresh = state["fresh"] = state["caller"].panel_shells()[-1]
+    check("(and is idle)", not fresh.has_running_command())
+    got = [app.tool_client.run_in_terminal(found(), {"command": f"echo at-once-{n}"}) for n in ("a", "b")]
+    other = state["other"] = state["caller"].panel_shells()[-1]
+    said = [(True, f"Running in Terminal {fresh.number}."), (True, f"Running in new Terminal {other.number}.")]
+    check("two runs in one turn get a terminal each", got == said and other is not fresh, got)
+    got = app.tool_client.run_in_terminal(found(), {"command": "echo nope", "terminal": fresh.number})
+    check(
+        "...and the first is refused by its number, as any busy one",
+        got[0] is False and got[1].startswith(f"Terminal {fresh.number} is busy"),
+        got,
+    )
+    keyboard_stays("as two terminals are typed into")
     GLib.timeout_add(3500, finish)
     return GLib.SOURCE_REMOVE
 
 
 def finish() -> bool:
-    ok, text = app.tool_client.read_terminal(found(), {})
-    check("the fresh shell ran the command", "after-exit" in text, text)
-    keyboard_stays("with the fresh shell on screen")
+    fresh, other = state["fresh"], state["other"]
+    texts = [shell.capture_contents() for shell in (fresh, other)]
+    check(
+        "each ran its own",
+        "at-once-a" in texts[0] and "at-once-b" not in texts[0] and "at-once-b" in texts[1],
+        texts,
+    )
+    got = app.tool_client.run_in_terminal(found(), {"command": "true"})
+    check("a moment later the first is used again", got == (True, f"Running in Terminal {fresh.number}."), got)
     # Take the shim's process group out before quitting; it never exits on
     # its own. The panel shells die with their pty.
     win = state["win"]
