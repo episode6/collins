@@ -742,9 +742,12 @@ session id or `pty:<id>` for an unresolved one, a fork's included — through
 `AppState.set_open_tabs` into the per-service block of `ui-state.json`,
 with the selected tab as `last_active_session` in the same write (by the same
 `_tab_entry`, so it can be `pty:<id>` too), on
-every page attached, detached, reordered and resolved. It is frozen while
-the link is down (tabs whose ptys went with the service close as their
-reattach fails; that must not shrink the record) and after the last
+every page attached, detached, reordered and resolved, and as a tab's
+`unstarted` fact moves (`unstarted-changed`): a CLI reaches its empty box long
+after its page opened, and the debounce runs from the first event, so what was
+written then says `pty:<id>` of a session that turns out to be unstarted. It is
+frozen while the link is down (tabs whose ptys went with the service close as
+their reattach fails; that must not shrink the record) and after the last
 window's quit. `MainWindow.reopen_tabs()` (the launch, from
 `do_activate`) and `App._on_connected` after a reconnect (after
 `reattach_tabs`: every tab re-`attach`es its pty for a redraw, one whose

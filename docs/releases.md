@@ -1,7 +1,7 @@
 <!--
 Modified from the original agent-session-manager
 (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-fork. Last modified: 2026-12-26. Full change history: git log for this file.
+fork. Last modified: 2026-12-27. Full change history: git log for this file.
 -->
 
 # Releases & Roadmap
@@ -498,6 +498,14 @@ downloads of each version, see the
   PR chips and the editor's agent files stopped updating, and finishes
   were judged without it, for the rest of the run.
 
+- **A sandboxed session starts however many programs are running.** With
+  about a thousand pipes open under your user (many sessions, builds, a
+  desktop), a sandboxed session or shell could hang on its command line before
+  Claude Code started, and stay so. It starts now.
+- **A session you opened and never used stays gone after a crash.** A new
+  session or a fork that nobody had typed into was kept on the list of open
+  tabs when Claude Code took a moment to start, so a window that crashed or was
+  killed brought it back at the next launch. It is off the list now.
 - **A session written while the list was being read shows up.** A session
   whose transcript was written during a scan could stay out of the sidebar
   until something else changed in a project's folder. It is now listed by

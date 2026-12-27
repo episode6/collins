@@ -1,12 +1,14 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 
 """The host-side launcher (collins.sandboxrun): reads a plan, feeds bwrap
-its arguments over a pipe, refuses rather than runs unsandboxed."""
+its arguments in a memfd, refuses rather than runs unsandboxed."""
 
+import fcntl
 import json
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -86,7 +88,27 @@ def test_encode_args_is_nul_separated():
     assert sandboxrun.encode_args(["a", "b c", "ü"]) == b"a\0b c\0\xc3\xbc\0"
 
 
-def test_args_fd_carries_the_payload_through_a_pipe_or_a_memfd():
+def test_args_fd_waits_for_no_reader(monkeypatch):
+    """Nobody reads until the exec: with a pipe, a payload bigger than what it
+    holds hung the launch for good, and a user with many pipes open gets small
+    ones."""
+    pipe = os.pipe
+
+    def small():
+        ends = pipe()
+        fcntl.fcntl(ends[1], fcntl.F_SETPIPE_SZ, 4096)
+        return ends
+
+    monkeypatch.setattr(sandboxrun.os, "pipe", small)
+    made = []
+    writer = threading.Thread(target=lambda: made.append(sandboxrun.args_fd(b"x" * 20_000)), daemon=True)
+    writer.start()
+    writer.join(5)
+    assert made, "still writing"
+    os.close(made[0])
+
+
+def test_args_fd_carries_the_payload_whole():
     for payload in (b"small\0", b"x" * 200_000):
         fd = sandboxrun.args_fd(payload)
         try:

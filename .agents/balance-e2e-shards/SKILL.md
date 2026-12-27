@@ -65,6 +65,10 @@ What the script keeps, drops and cannot see:
 - A check in the repo the run never ran (added after it) keeps its old
   weight, else `DEFAULT_SECONDS`. Refresh again after the check's first
   green run to give it a real number.
+- A check that CI skips weighs what the skip took, not what it takes on a dev
+  box: nothing else is spent on it there.
+- **Every comment in the table is dropped.** `git diff` shows them: put back by
+  hand the ones that still hold (why a check skips, what its time is made of).
 - A check the run timed but the repo no longer has is dropped.
 - A check that failed or timed out in the run keeps its old weight.
 - Job wall time is more than check time: every leg also pays checkout and

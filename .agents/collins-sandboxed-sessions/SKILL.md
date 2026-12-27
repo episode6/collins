@@ -224,7 +224,9 @@ launcher by file (`providers.sandboxrun_path`), never `-m
 collins.sandboxrun`: the tab's shell has no PYTHONPATH for a checkout and
 an installed collins would shadow it. It reads and
 validates the plan, execs `bwrap --args <fd> -- claude …` with the
-arguments NUL-separated over a pipe (a memfd past 60 KB), applies the
+arguments NUL-separated in a memfd (never a pipe: nobody reads until the
+exec, and a new pipe holds 8 KiB, less than a plan, for a user with some 1000
+of them open, so the launch hung there), applies the
 scrub with `--unsetenv` (`SSH_AUTH_SOCK`, `SSH_AGENT_PID`,
 `GPG_AGENT_INFO`, a unix `DOCKER_HOST`) and `--setenv HOME`, and — when
 the plan says `gh_token` — reads `gh auth token` on the host and hands it

@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-26. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 """Main window: composes the session sidebar with the tabbed terminal area."""
 
 from __future__ import annotations
@@ -928,7 +928,7 @@ class MainWindow(Adw.ApplicationWindow):
         return [entry for entry in map(self._tab_entry, pages) if entry is not None]
 
     def _open_tabs_changed(self) -> None:
-        """A tab opened, closed, detached, resolved or moved: the device's
+        """A tab opened, closed, detached, resolved, moved or used: the device's
         `open_tabs` follow (debounced, App.persist_open_tabs), and the
         sidebar's running rows."""
         if self.closed_for_good:
@@ -3975,6 +3975,9 @@ class MainWindow(Adw.ApplicationWindow):
         watch(tab, "new-chat-send", self._on_new_chat_send, page)
         # Its first prompt is in: a tab that was waiting for that can go now.
         watch(tab, "prompt-typed", lambda _tab: self._schedule_make_room())
+        # An unstarted thread is no open tab for the record, and it is known for
+        # one only at its empty box, long after its page opened.
+        watch(tab, "unstarted-changed", lambda _tab: self._open_tabs_changed())
         # The PR hub: the tab writes its footer list through it and follows
         # everyone else's writes and fetches from it (see prstore).
         tab.set_pr_store(self.store.pr_store)

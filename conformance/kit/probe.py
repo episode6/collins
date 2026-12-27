@@ -19,6 +19,11 @@ short); ``E <seq>`` reports the environment; ``Z <seq>`` the pty's size. ``S <se
 off the terminal and reported (`Program`), and ``L <seq> <hex>`` looks one
 up on the pty's ``PATH``; ``N <seq> <hex>`` opens a TCP connection from
 there (`Connection`).
+
+A report is output like any other, and output is not all delivered: a client
+too far behind is cut off and redrawn (index.md, Flow control), and what was
+held for it then, reports included, is in no redraw. So a program that prints
+megabytes is asked for a ``digest`` of them.
 """
 
 from __future__ import annotations
@@ -169,7 +174,8 @@ class Probe:
         """Run *argv* in the pty's process tree. Options: ``fill`` ([count,
         length], that many arguments of that many characters more), ``feed``
         (bytes of `pattern` to its standard input, then its end), ``digest``
-        (its output reported as a count and a hash at its end), ``hold`` (its
+        (its output reported as a count and a hash at its end: True, or
+        ``"out"`` or ``"err"`` for the one), ``hold`` (its
         output left unread until `Program.release`) and ``detached`` (a
         session of its own, so the pty's hangup does not reach it)."""
         self.seq += 1

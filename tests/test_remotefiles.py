@@ -123,11 +123,20 @@ def test_reset_sends_every_live_watch_again(link):
 
 
 def test_a_refused_watch_is_logged_and_kept_for_the_next_reset(link, caplog):
-    link.answers["fs.watch"] = RequestRefused(protocol.ERROR_REFUSED, "{path} is outside", {"path": "/x"})
+    link.answers["fs.watch"] = RequestRefused(
+        protocol.ERROR_FAILED, "Couldn't watch it: {error}", {"error": "No space left\non device"}
+    )
     watcher = remotefiles.watcher()
     handle = watcher.watch("/x", lambda e: None)
     assert watcher.watching(handle)
-    assert any("refused" in record.getMessage() for record in caplog.records)
+    said = [record.getMessage() for record in caplog.records if "refused" in record.getMessage()]
+    # The reason itself, not the sentence's placeholder, and on the one line.
+    assert said == ["remotefiles: a watch of /x was refused: Couldn't watch it: No space left on device"]
+
+
+def test_a_refusal_with_words_that_do_not_fill_is_logged_as_sent():
+    assert remotefiles.refusal_line(RequestRefused(protocol.ERROR_FAILED, "{nope} went", {})) == "{nope} went"
+    assert remotefiles.refusal_line(RequestRefused(protocol.ERROR_GONE, "")) == protocol.ERROR_GONE
 
 
 def test_a_listener_that_raises_does_not_break_the_link(link, caplog):

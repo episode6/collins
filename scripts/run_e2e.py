@@ -61,115 +61,100 @@ import uuid
 SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Seconds per check on CI's runner (ubuntu-latest, Xvfb), from the e2e job
-# of run 36323124668 (sandbox/6-live-grants-packaging, 2026-09-27). Weights only — being off by a few
+# of run 52053701170 (headless-terminals/window, 2026-12-27). Weights only — being off by a few
 # seconds costs balance, never correctness. Refresh with the
 # balance-e2e-shards skill when a check grows or a shard drifts.
 CHECK_SECONDS = {
-    "check_server_families.py": 74.4,  # run 41350346194 (PR 646)
-    "check_remote_connecting.py": 4.5,  # measured locally (PR 696)
-    "check_reach_exec.py": 60.0,  # measured locally
-    "check_web_listener.py": 43.0,  # measured locally (7 s of it the timeouts it waits for)
-    "check_web_sidebar.py": 25.0,  # measured locally
-    "check_prefs_web.py": 19.0,  # measured locally
-    "check_tabless_tools.py": 26.0,  # measured locally
-    "check_tabless_notifications.py": 60.0,  # measured locally
-    "check_tabless_presence.py": 45.0,  # measured locally
-    "check_reach_launch.py": 10.5,  # measured locally (a skip in CI: no namespace there)
-    "check_reach_shell.py": 20.5,  # measured locally (a skip in CI: no namespace there)
-    "check_session_env.py": 6.0,  # measured locally
-    "check_reach_shell_panel.py": 28.0,  # measured locally (two service restarts)
-    "check_reach_chip.py": 58.0,  # measured locally (three service restarts)
-    "check_tabless_prs.py": 40.0,  # measured locally
-    "check_single_tab.py": 32.0,  # measured locally
-    "check_panel_survives.py": 31.0,  # measured locally
-    "check_single_tab_text.py": 27.0,  # measured locally
-    "check_start_session_worktree.py": 28.5,  # measured locally
-    "check_archive_worktree.py": 50.0,  # measured locally
-    "check_archive_running.py": 50.0,  # measured locally
-    "check_archive_stops.py": 80.0,  # measured locally
-    "check_archive_agents.py": 55.0,  # measured locally
-    "check_pr_refresh_on_finish.py": 18.5,
-    "check_composer_paste_back.py": 18.1,
-    "check_sandbox_policy.py": 29.0,
-    "check_welcome.py": 16.9,
-    "check_new_chat.py": 29.0,
-    "check_terminal_tools.py": 14.2,
-    "check_git_page.py": 13.8,
-    "check_start_session.py": 12.7,
-    "check_start_session_headless.py": 32.5,  # measured locally (12 s of it a deadline)
-    "check_notifications.py": 10.2,
-    "check_show_diff.py": 8.1,
-    "check_hide_on_close.py": 8.0,
-    "check_background_session.py": 7.9,
-    "check_worktree_fallback.py": 7.2,
-    "check_pr_body_blocks.py": 7.0,
-    "check_git_prefs.py": 6.5,
-    "check_notify_command.py": 6.0,
-    # Not yet timed on CI: 4.0 s on a dev box under the headless shell.
-    "check_termstream_answers.py": 6.0,
-    "check_conformance_data.py": 12.0,
-    # Not yet timed on CI: 36 to 71 s on a dev box under the headless
-    # shell (153 scenarios, every drawn cell read one at a time, each
-    # scenario's redraw fed to a second terminal).
-    "check_termscreen_parity.py": 60.0,
-    # Not yet timed on CI: about 12 s on a dev box under the headless shell.
-    "check_attach_redraw.py": 12.0,
-    # Not yet timed on CI: 46 s on a dev box under the headless shell (two
-    # app launches on one service, a shim, the quit dialog, a relaunch).
-    "check_detach_reopen.py": 46.0,
-    "check_composer_paste.py": 6.0,
-    "check_drop_upload.py": 6.0,  # PR-2.7; estimated until the next refresh
-    # PR-3.5; not yet timed on CI: about 12 s on a dev box under the
-    # headless shell (one app, a second link, the size passed four times).
-    "check_two_clients.py": 12.0,
-    # PR-3.6; not yet timed on CI: about 40 s on a dev box under the
-    # headless shell (one app, two sessions, the service stopped and started
-    # again under them, the window's reconnect and the sandbox's re-hold).
-    "check_service_restart.py": 41.0,
-    "check_service_restart_tabs.py": 25.0,  # measured locally
-    "check_composer_spell_click.py": 5.9,
-    "check_token_use_prefs.py": 5.3,
-    "check_auto_delete.py": 5.2,
-    "check_clone_repo.py": 5.2,
-    "check_composer_draft.py": 4.5,
-    # Not yet timed on CI since the stack's actions were added to it: 23 s
-    # on a dev box under the headless shell (one app, some forty landings,
-    # six merges asked and answered by the service's stub).
-    "check_pr_stack_rail.py": 29.0,
-    "check_icon_dialog_none.py": 3.8,
-    "check_panel_resize_save.py": 3.8,
-    "check_pr_page_focus.py": 3.2,
-    "check_pr_page_patch.py": 3.1,
-    "check_project_row_click.py": 3.1,
-    "check_status_icon.py": 3.1,
-    "check_root_name_links.py": 2.9,
+    "check_panel_layout.py": 68.6,
+    "check_archive_stops.py": 62.0,
+    "check_tabless_notifications.py": 57.1,
+    "check_reach_chip.py": 56.9,  # three service restarts
+    "check_archive_agents.py": 53.1,
+    "check_archive_worktree.py": 46.8,
+    "check_web_listener.py": 44.0,  # 7 s of it the timeouts it waits for
+    "check_tabless_presence.py": 43.8,
+    "check_termscreen_parity.py": 42.2,
+    "check_new_chat.py": 39.9,
+    "check_sandbox_policy.py": 38.6,
+    "check_service_restart.py": 38.5,
+    "check_tabless_prs.py": 36.8,
+    "check_reach_exec.py": 35.1,
+    "check_tabless_tools.py": 34.7,
+    "check_server_families.py": 33.1,
+    "check_reach_shell_panel.py": 32.9,  # two service restarts
+    "check_panel_survives.py": 32.2,
+    "check_detach_reopen.py": 31.6,
+    "check_notifications.py": 31.0,
+    "check_single_tab_text.py": 27.7,
+    "check_terminal_tools.py": 27.6,
+    "check_service_survives_client.py": 26.0,
+    "check_single_tab.py": 25.3,
+    "check_pr_refresh_on_finish.py": 23.5,
+    "check_start_session_headless.py": 23.3,  # 12 s of it a deadline
+    "check_prefs_web.py": 21.9,
+    "check_welcome.py": 19.7,
+    "check_start_session_worktree.py": 19.1,
+    "check_pr_stack_rail.py": 18.4,
+    "check_composer_paste_back.py": 18.3,
+    "check_git_page.py": 17.9,
+    "check_service_restart_tabs.py": 17.4,
+    "check_archive_running.py": 17.3,
+    "check_start_session.py": 17.2,
+    "check_injected_prompt_pole.py": 14.6,
+    "check_open_in_browser.py": 12.8,
+    "check_composer_draft.py": 12.1,
+    "check_side_panel_width.py": 11.0,
+    "check_show_diff.py": 10.6,
+    "check_background_session.py": 9.6,
+    "check_two_clients.py": 9.0,
+    "check_local_extras.py": 8.9,
+    "check_composer_paste.py": 8.8,
+    "check_git_prefs.py": 8.8,
+    "check_hide_on_close.py": 8.8,
+    "check_worktree_fallback.py": 8.8,
+    "check_editor_save.py": 8.4,
+    "check_notify_command.py": 8.2,
+    "check_pr_body_blocks.py": 8.2,
+    "check_pr_page_patch.py": 8.2,
+    "check_web_sidebar.py": 8.2,
+    "check_row_menu_rebuild.py": 7.9,
+    "check_token_use_prefs.py": 7.3,
+    "check_welcome_cli.py": 7.0,
+    "check_clone_repo.py": 6.8,
+    "check_notify_badge.py": 6.6,
+    "check_auto_delete.py": 6.5,
+    "check_filetree.py": 6.5,
+    "check_composer_spell_click.py": 6.0,
+    "check_icon_dialog_none.py": 5.6,
+    "check_termstream_answers.py": 5.5,
+    "check_drop_upload.py": 5.4,
+    "check_remote_connecting.py": 5.3,
+    "check_path_picker.py": 5.1,
+    "check_session_env.py": 5.0,
+    "check_project_row_click.py": 4.7,
+    "check_root_name_links.py": 4.7,
+    "check_attach_redraw.py": 4.6,
+    "check_pr_page_focus.py": 4.4,
+    "check_editor_preview.py": 3.9,
+    "check_filetree_ops.py": 3.9,
+    "check_panel_resize_save.py": 3.9,
+    "check_editor_narrow.py": 2.9,
+    "check_status_icon.py": 2.8,
+    "check_connect_dialog.py": 2.1,
     "check_panel_bg_tab_width.py": 1.9,
-    "check_notify_badge.py": 1.2,
-    "check_editor_narrow.py": 1.1,
-    # Not yet timed on CI: about 5 s on a dev box under the headless shell
-    # (a service of its own, a dozen round trips and four debounces).
-    "check_editor_save.py": 5.0,
-    "check_editor_preview.py": 5.0,  # not yet timed on CI
-    # Not yet timed on CI: about 6 s on a dev box under the headless shell
-    # (a service of its own, the listings, the walk and a few debounces).
-    "check_filetree.py": 6.0,
-    # Not yet timed on CI: about 5 s on a dev box under the headless shell
-    # (a service of its own, two renames, three pastes, the clipboard reads).
-    "check_filetree_ops.py": 5.0,
-    # Not yet timed on CI: about 9 s on a dev box under the headless shell
-    # (an app and a service of its own, three tabs, one spawn, a panel shell).
-    "check_local_extras.py": 9.0,
-    "check_path_picker.py": 8.0,  # PR-3.2: a local run, until a CI run refreshes it
-    # 14.3 s on CI (PR 664) before the 8 s held launch was added.
-    "check_open_in_browser.py": 22.0,
+    "check_conformance_data.py": 1.7,
+    "check_tab_drag.py": 1.0,
+    "check_composer_spelling_optional.py": 0.6,
     # Skips in CI's container (no user namespace for bubblewrap), so its
     # weight is what a skip costs; a machine that can build a box spends
     # about as long on the boxes and the live grant. (The refresh script
     # rewrites the table and drops this: put it back by hand.)
-    "check_sandbox_launch.py": 1.0,
-    "check_panel_layout.py": 78.0,  # measured locally
-    "check_composer_spelling_optional.py": 0.5,
-    "check_tab_drag.py": 0.5,
+    "check_sandbox_launch.py": 0.2,
+    # Skip there as well (no network namespace either; run 52065219053). On a
+    # machine that can make one they take about 10, 15 and 6 s.
+    "check_reach_shell.py": 0.1,
+    "check_reach_launch.py": 0.2,
+    "check_reach_probe.py": 0.1,
 }
 # A check the table doesn't know: about the median, so a new check neither
 # vanishes into the busiest shard nor tips the lightest one over.

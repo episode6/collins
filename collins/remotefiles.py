@@ -184,6 +184,15 @@ def refusal_words(refusal: RequestRefused) -> str:
         return refusal.msgid
 
 
+def refusal_line(refusal: RequestRefused) -> str:
+    """A refusal's words for a log: English, filled, on one line."""
+    try:
+        words = refusal.msgid.format_map(refusal.details) if refusal.msgid else refusal.error
+    except (KeyError, IndexError, ValueError):
+        words = refusal.msgid
+    return " ".join(words.split())
+
+
 def is_stale(refusal: RequestRefused) -> bool:
     return refusal.error == protocol.ERROR_STALE
 
@@ -707,7 +716,7 @@ class Watcher:
         link.send(
             message,
             on_refused=lambda refusal: log.warning(
-                "remotefiles: a watch of %s was refused: %s", path, refusal.msgid
+                "remotefiles: a watch of %s was refused: %s", path, refusal_line(refusal)
             ),
         )
 
