@@ -636,4 +636,6 @@ def test_who_paired_by_a_qr_code_finds_the_certificate_from_the_projects():
 def test_a_home_screen_shortcut_is_called_collins():
     html = webpages.render_home(home(), "en")
     assert "<title>Collins</title>" in html and "<h1>Collins Projects</h1>" in html
-    assert "<title>alpha · Collins</title>" in webpages.render_group(a_group(), "en")
+    group = webpages.render_group(a_group(), "en")
+    assert "<title>alpha · Collins</title>" in group
+    assert '<meta name="apple-mobile-web-app-title" content="Collins">' in group  # an iPhone's

@@ -424,6 +424,7 @@ def _page_named(
         f'<html lang="{_h(lang)}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{title or f'{heading} · Collins'}</title>\n"
+        '<meta name="apple-mobile-web-app-title" content="Collins">\n'
         f'<link rel="manifest" href="{MANIFEST_PATH}">\n'
         f'<link rel="icon" type="image/png" sizes="192x192" href="{ICON_PATH}">\n'
         f'<link rel="apple-touch-icon" sizes="180x180" href="{TOUCH_ICON_PATH}">\n'

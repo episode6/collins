@@ -2389,7 +2389,8 @@ the browser's menu; on an iPhone, *Share* → *Add to Home Screen* (not tested o
 It is called *Collins*, has its icon, and opens on your projects in a window of its
 own, without the browser's bars. [Trust the certificate](#trust-the-certificate)
 first: Chrome installs no page it warns about, and adds a plain shortcut instead,
-which opens in a tab.
+which opens in a tab. If the app on an iPhone asks to be paired again (it may not share
+Safari's cookies), type the code there: the QR code opens Safari.
 
 ### Start a session from the phone
 
