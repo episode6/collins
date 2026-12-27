@@ -543,9 +543,20 @@ def steps():
     win.tab_view.close_page(kept)
     yield from until(lambda: process_gone(shell_pid) and process_gone(command))
     check("a tab that goes ends it, the command too", process_gone(shell_pid) and process_gone(command))
+    win._launch_new_session(REPO, win._default_provider(), None, False)
+    yield from until(lambda: win.tab_view.get_selected_page().get_child().is_new_chat)
+    screen = win.tab_view.get_selected_page().get_child()
+    screen.open_local_terminal()
+    yield from until(lambda: locals_of(screen) and locals_of(screen)[0]._child_pid)
+    beside = locals_of(screen)[0]._child_pid
+    check("one beside a new-chat screen makes it no draft", not screen.new_chat_worthy())
+    yield 1200  # past the save a dock change asks for
     tab = yield from go(A)
     chip = tab._reach_chip
     yield from until(lambda: len(tab.panel_shells()) == 1)
+    yield from until(lambda: process_gone(beside))
+    check("...so none is left when the screen goes, nor the shell",
+          process_gone(beside) and win.state.get_new_chat_drafts() == {}, win.state.get_new_chat_drafts())
     check("...and the next tab has the session's shell and not that one",
           locals_of(tab) == [] and len(tab.panel_shells()) == 1, titles(tab))
     TOASTS.clear()

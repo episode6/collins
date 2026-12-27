@@ -128,7 +128,8 @@ class LocalTerminal(Gtk.Box):
 
     def _hang_up(self) -> None:
         """What closing a terminal does: a SIGHUP to the shell, which passes it
-        on to its jobs, and to the command in front."""
+        on to its jobs, and to the command in front. Nothing harder follows:
+        what the person made ignore it (`nohup`) is meant to run on."""
         pid = self._child_pid
         if pid is None:
             return

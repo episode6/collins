@@ -2072,7 +2072,8 @@ folder. It lends the session nothing, so it needs neither *Network* nor
 
 It belongs to the tab and not to the session. Switching to another session closes
 it, unless a command runs in it, which keeps the tab open; detaching, closing the
-tab and quitting the window end it with whatever runs in it, and it isn't restored.
+tab and quitting the window hang it up as closing any terminal does (what you
+started with `nohup` runs on), and it isn't restored.
 With the service on your own computer there is no such item: every panel terminal
 is one.
 

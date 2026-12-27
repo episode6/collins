@@ -2810,10 +2810,12 @@ class TerminalTab(Gtk.Box):
 
     def new_chat_worthy(self) -> bool:
         """Whether the screen holds anything worth keeping as a draft: text,
-        or a panel page open beside it (see newchat.draft_worthy)."""
+        or a panel page open beside it (see newchat.draft_worthy). A Local
+        terminal is none: it would not come back with the draft."""
         if self._new_chat is None:
             return False
-        return newchat.draft_worthy(self._new_chat.text(), bool(self._dock.pages()))
+        kept = any(getattr(page, "page_kind", None) != "local" for page in self._dock.pages())
+        return newchat.draft_worthy(self._new_chat.text(), kept)
 
     def restore_new_chat(
         self,
@@ -3327,6 +3329,7 @@ class TerminalTab(Gtk.Box):
         if self.keeps_shells():
             self.detach_panel_ptys()
             return
+        self._end_local_terminals()
         for shell in self._dock.shell_pages():
             close = getattr(shell, "close_pty", None)
             if close is not None:
