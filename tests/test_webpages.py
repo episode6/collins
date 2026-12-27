@@ -7,6 +7,7 @@ tests/test_web_routes.py."""
 
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
@@ -134,8 +135,9 @@ def home(*groups, remote_control="on"):
     return {"csrf": "ab", "remote_control": remote_control, "groups": list(groups)}
 
 
-def of(name="alpha", kind="proj", last="1h ago", running=0, unread=0):
-    return {"kind": kind, "name": name, "last": last, "running": running, "unread": unread}
+def of(name="alpha", kind="proj", last="1h ago", running=0, unread=0, busy=False):
+    facts = {"running": running, "unread": unread, "busy": busy}
+    return {"kind": kind, "name": name, "last": last, **facts}
 
 
 TAGS = {
@@ -253,6 +255,33 @@ def chips(html):
 def test_the_chips(flags, seen):
     assert chips(webpages.render_group(a_group(session(**flags)), "en")) == seen
     assert chips(webpages.render_session(one(**flags), "en")) == seen
+
+
+def test_work_wears_the_barber_pole():
+    """A row of either list, and only while something works in it."""
+
+    def rows(html):
+        return re.findall(r'<li class="(item[^"]*)">', html)
+
+    runs = {"running": True, "resumable": False}
+    works = {**runs, "busy": True}
+    page = a_group(session(**works), session(**works, link=LINK), session(**runs), session())
+    assert rows(webpages.render_group(page, "en")) == ["item busy", "item busy", "item", "item"]
+    groups = home(of(running=2, busy=True), of("beta", running=1), of("gamma"))
+    page = webpages.render_home(groups, "en")
+    assert rows(page) == ["item busy", "item", "item"]
+    assert chips(page) == [("running", "2 running"), ("working", "Working"), ("running", "1 running")]
+
+
+def test_the_pole_is_the_sidebars():
+    """The same blues, slant, period and pace, and still for who asks for that."""
+    app = (Path(webpages.__file__).parent / "app.py").read_text(encoding="utf-8")
+    stripes = re.search(r"repeating-linear-gradient\(135deg,.*?\);", webpages.CSS, re.S)[0]
+    assert " ".join(stripes.split()) in " ".join(app.split())
+    pace = "animation: barber-pole 900ms linear infinite;"
+    assert pace in webpages.CSS and pace in app
+    still = webpages.CSS.split("@media (prefers-reduced-motion: reduce) {")[1].split("\n}")[0]
+    assert ".item.busy { animation: none; }" in still
 
 
 def test_the_counts_of_a_group():

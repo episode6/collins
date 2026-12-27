@@ -127,7 +127,7 @@ def test_with_nothing_at_all_there_are_the_chats(staged):
     staged.stage()
     assert listed(staged) == drawn(staged) == [(CHATS_GROUP, [])]
     assert weblists.home(staged) == [
-        {"kind": "chats", "name": "", "folder": "", "last": "", "running": 0, "unread": 0}
+        {"kind": "chats", "name": "", "folder": "", "last": "", "running": 0, "unread": 0, "busy": False}
     ]
     assert weblists.groups(None) == [] and weblists.session(None, "x", remotelink.LinkCache()) is None
 
@@ -141,8 +141,9 @@ def test_a_group_says_when_and_how_many(staged):
     assert {name: one.pop("folder") for name, one in by_name.items()} == {
         "": "", "alpha": "/w/alpha", "beta": "/w/beta"
     }  # fmt: skip
-    assert by_name["alpha"] == {"kind": "proj", "name": "alpha", "last": "1h ago", "running": 2, "unread": 1}
-    assert by_name["beta"] == {"kind": "proj", "name": "beta", "last": "4h ago", "running": 0, "unread": 0}
+    idle = {"kind": "proj", "busy": False}
+    assert by_name["alpha"] == {**idle, "name": "alpha", "last": "1h ago", "running": 2, "unread": 1}
+    assert by_name["beta"] == {**idle, "name": "beta", "last": "4h ago", "running": 0, "unread": 0}
 
 
 def test_a_projects_folder_is_its_repository(staged):
@@ -226,6 +227,23 @@ def test_a_session_as_a_client_is_told_of_it(staged):
     now = one()
     assert (now["title"], now["running"], now["busy"], now["waiting"]) == ("Another name", True, True, True)
     assert (now["link"], now["resumable"]) == (LINK, False)
+
+
+def test_work_is_said_of_what_runs_alone(staged):
+    """The sidebar's rule for its barber pole: a flag left on a session that
+    ended is no work."""
+    staged.stage(("one", "/w/alpha"))
+    session_id = staged.ids["one"]
+
+    def busy():
+        group = {row["name"]: row for row in weblists.home(staged)}["alpha"]
+        return group["busy"], weblists.session(staged, session_id, Links())["session"]["busy"]
+
+    staged.store.set_busy(session_id, True)
+    staged.store.get_item(session_id).set_property("busy", True)
+    assert busy() == (False, False)
+    staged.run(session_id)
+    assert busy() == (True, True)
 
 
 @pytest.mark.parametrize("flag", ["background", "backgrounding", "syncing"])

@@ -283,6 +283,10 @@ answers a 303 to `/` with the cookie.
   `sessions` are the others, thirty to a page). The form is then behind a button
   (`webpages.new_path`, `?new=1`); a `?draft=` and a form that came back show it
   always. A row with a link leads to Claude, and *Details* to `/s/<id>`.
+- **A row at work has the sidebar's barber pole** (`.item.busy`), a group's too. It is
+  a copy of `app.py`'s rule, and `test_the_pole_is_the_sidebars` holds the two
+  together. `busy` counts for what runs alone, as the sidebar's `.running.busy`; a
+  page does not reload itself, so the pole moves until the next load.
 - **What is out of sight is not there**: not listed, and its `/s/<id>` a 404, even
   while a window shows the archive.
 - **A project's name is looked up, never used**: a name in an address is compared
