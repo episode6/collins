@@ -69,7 +69,7 @@ CHECK_SECONDS = {
     "check_archive_stops.py": 62.0,
     "check_tabless_notifications.py": 57.1,
     "check_reach_chip.py": 56.9,  # three service restarts
-    "check_widget_leak.py": 54.0,  # four rounds of each way to drop widgets, as its two siblings
+    "check_widget_leak.py": 52.0,  # four rounds of each way to drop widgets, as its two siblings
     "check_archive_agents.py": 53.1,
     "check_archive_worktree.py": 46.8,
     "check_web_listener.py": 44.0,  # 7 s of it the timeouts it waits for
@@ -89,11 +89,11 @@ CHECK_SECONDS = {
     "check_single_tab_text.py": 27.7,
     "check_terminal_tools.py": 27.6,
     "check_service_survives_client.py": 26.0,
-    "check_widget_leak_panels.py": 26.0,
+    "check_widget_leak_panels.py": 44.0,
     "check_single_tab.py": 25.3,
     "check_pr_refresh_on_finish.py": 23.5,
     "check_start_session_headless.py": 23.3,  # 12 s of it a deadline
-    "check_widget_leak_tab.py": 22.0,
+    "check_widget_leak_tab.py": 21.0,
     "check_prefs_web.py": 21.9,
     "check_welcome.py": 19.7,
     "check_start_session_worktree.py": 19.1,
