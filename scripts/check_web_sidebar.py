@@ -69,7 +69,7 @@ def stage(name: str, cwd: str, hour: int, active: int | None = None) -> None:
     path = f"{folder}/{session_id}.jsonl"
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
-    when = time.time() - 3600 * (24 - (active or hour))  # each its own "ago"
+    when = time.time() - 3600 * (24 - (hour if active is None else active))  # each its own "ago"
     os.utime(path, (when, when))
 
 

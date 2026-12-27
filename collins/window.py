@@ -3873,7 +3873,7 @@ class MainWindow(Adw.ApplicationWindow):
         app = self.get_application()
         windows = app.get_windows() if app is not None else [self]
         for window in windows:
-            if isinstance(window, MainWindow):
+            if isinstance(window, MainWindow) and not window.closed_for_good:
                 if typing:
                     window.sidebar.sync_drafts()
                 else:

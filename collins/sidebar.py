@@ -175,7 +175,8 @@ def _abbreviate_path(path: str | None) -> str:
 
 
 def _draft_labels(drafts: dict[str, dict]) -> dict[str, str]:
-    """What the row of each kept draft reads, by draft id."""
+    """What the row of each kept draft reads, by draft id: all that moves in
+    a row while its draft is kept (the project and the agent stay)."""
     return {draft_id: newchat.draft_label(record["text"], "") for draft_id, record in drafts.items()}
 
 
