@@ -733,6 +733,44 @@ def test_an_adoption_ends_no_shell_and_judges_each(kept_app, tmp_path, monkeypat
     third.ptys.suspend()
 
 
+def test_a_stopped_agents_exit_is_told_before_its_shells(kept_app, tmp_path, monkeypatch):
+    """The keeper can have a shell's end at once, in the middle of its agent's.
+    A client told of the shell first closes its page, and the tab's saved layout
+    loses it."""
+    core = kept_app()
+
+    def spawn(kind, **fields) -> int:
+        pty_id = core.ptys.spawn(kind, ["sleep", "314"], str(tmp_path), ENV, 80, 24, **fields)
+        kept_app.child(core, pty_id)
+        return pty_id
+
+    agent = spawn("agent")
+    shells = [spawn("shell", owner=agent, ordinal=n) for n in (0, 1)]
+    sink = Sink()
+    for pty_id in (agent, *shells):
+        core.ptys.attach(pty_id, sink, 80, 24)
+    reap, hook, inside = core.ptys.keeper.reap, core.ptys._on_exit, []
+
+    def reap_quickly(pty_id, wait=0):
+        """The shell dies of its SIGHUP before the keeper is asked."""
+        status, alive = reap(pty_id, wait=2 if pty_id in shells else wait)
+        inside.append((pty_id, alive, agent in core.ptys.ptys))
+        return status, alive
+
+    def stopped(pty):
+        hook(pty)
+        if pty.id == agent:
+            core.shells.agent_exited(pty, None, stopped=True)
+
+    monkeypatch.setattr(core.ptys.keeper, "reap", reap_quickly)
+    monkeypatch.setattr(core.ptys, "_on_exit", stopped)
+    core.ptys.close(agent)
+    assert pump(8, lambda: not core.ptys.ptys)
+    assert [entry for entry in inside if entry[0] in shells] == [(n, False, True) for n in shells]
+    told = [event["pty"] for event in sink.events if event["t"] == "pty-exited"]
+    assert told == [agent, *shells]
+
+
 def test_a_shell_re_filed_is_found_by_the_next_service(kept_app, tmp_path):
     """The key a session's resolve or a `panel.key` gave it is in its row."""
     first = kept_app()
