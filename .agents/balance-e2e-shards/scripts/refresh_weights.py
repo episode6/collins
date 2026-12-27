@@ -12,7 +12,8 @@ the new table produces, so a lopsided shard is visible before pushing.
     refresh_weights.py --shards 6      # preview the deal at another count
 
 A flaky check counts its passing attempt only (the summary line sums both
-attempts; the first attempt's time is on the "retrying" line). A failed or
+attempts; the first attempt's time is on the "retrying" line). A skipped
+check weighs what the skip took. A failed or
 timed-out check keeps its old weight. A check in the run that the repo no
 longer has is dropped; a check in the repo the run never ran (new since
 the run) keeps its old weight, or DEFAULT_SECONDS if it has none.
@@ -29,7 +30,7 @@ import subprocess
 import sys
 
 REPO = "episode6/collins"
-FINAL_RE = re.compile(r"=== (check_\w+\.py): (PASS|FLAKY|FAIL|TIMEOUT) \(([\d.]+)s\) ===")
+FINAL_RE = re.compile(r"=== (check_\w+\.py): (PASS|FLAKY|SKIP|FAIL|TIMEOUT) \(([\d.]+)s\) ===")
 FIRST_RE = re.compile(r"=== (check_\w+\.py): (FAIL|TIMEOUT) \(([\d.]+)s\), retrying ===")
 # Line-bounded on purpose: a DOTALL `.*` inside a repeated group backtracks
 # exponentially over a file this size.
@@ -65,12 +66,13 @@ def e2e_jobs(run_id):
 
 
 def timings_from_log(text):
-    """{check: seconds} for the checks the log reports as pass or flaky."""
+    """{check: seconds} for the checks the log reports as pass, flaky or
+    skipped (what a skip costs is the weight of a check CI cannot run)."""
     first = {m.group(1): float(m.group(3)) for m in FIRST_RE.finditer(text)}
     out = {}
     for name, status, secs in FINAL_RE.findall(text):
         secs = float(secs)
-        if status == "PASS":
+        if status in ("PASS", "SKIP"):
             out[name] = secs
         elif status == "FLAKY":
             out[name] = round(secs - first.get(name, 0.0), 1)

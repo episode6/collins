@@ -68,10 +68,10 @@ CHECK_SECONDS = {
     "check_panel_layout.py": 68.6,
     "check_archive_stops.py": 62.0,
     "check_tabless_notifications.py": 57.1,
-    "check_reach_chip.py": 56.9,
+    "check_reach_chip.py": 56.9,  # three service restarts
     "check_archive_agents.py": 53.1,
     "check_archive_worktree.py": 46.8,
-    "check_web_listener.py": 44.0,
+    "check_web_listener.py": 44.0,  # 7 s of it the timeouts it waits for
     "check_tabless_presence.py": 43.8,
     "check_termscreen_parity.py": 42.2,
     "check_new_chat.py": 39.9,
@@ -81,7 +81,7 @@ CHECK_SECONDS = {
     "check_reach_exec.py": 35.1,
     "check_tabless_tools.py": 34.7,
     "check_server_families.py": 33.1,
-    "check_reach_shell_panel.py": 32.9,
+    "check_reach_shell_panel.py": 32.9,  # two service restarts
     "check_panel_survives.py": 32.2,
     "check_detach_reopen.py": 31.6,
     "check_notifications.py": 31.0,
@@ -90,9 +90,8 @@ CHECK_SECONDS = {
     "check_service_survives_client.py": 26.0,
     "check_single_tab.py": 25.3,
     "check_pr_refresh_on_finish.py": 23.5,
-    "check_start_session_headless.py": 23.3,
+    "check_start_session_headless.py": 23.3,  # 12 s of it a deadline
     "check_prefs_web.py": 21.9,
-    "check_reach_shell.py": 20.5,
     "check_welcome.py": 19.7,
     "check_start_session_worktree.py": 19.1,
     "check_pr_stack_rail.py": 18.4,
@@ -106,7 +105,6 @@ CHECK_SECONDS = {
     "check_composer_draft.py": 12.1,
     "check_side_panel_width.py": 11.0,
     "check_show_diff.py": 10.6,
-    "check_reach_launch.py": 10.5,
     "check_background_session.py": 9.6,
     "check_two_clients.py": 9.0,
     "check_local_extras.py": 8.9,
@@ -127,7 +125,6 @@ CHECK_SECONDS = {
     "check_auto_delete.py": 6.5,
     "check_filetree.py": 6.5,
     "check_composer_spell_click.py": 6.0,
-    "check_reach_probe.py": 6.0,
     "check_icon_dialog_none.py": 5.6,
     "check_termstream_answers.py": 5.5,
     "check_drop_upload.py": 5.4,
@@ -146,9 +143,18 @@ CHECK_SECONDS = {
     "check_connect_dialog.py": 2.1,
     "check_panel_bg_tab_width.py": 1.9,
     "check_conformance_data.py": 1.7,
-    "check_sandbox_launch.py": 1.0,
     "check_tab_drag.py": 1.0,
     "check_composer_spelling_optional.py": 0.6,
+    # Skips in CI's container (no user namespace for bubblewrap), so its
+    # weight is what a skip costs; a machine that can build a box spends
+    # about as long on the boxes and the live grant. (The refresh script
+    # rewrites the table and drops this: put it back by hand.)
+    "check_sandbox_launch.py": 0.2,
+    # Skip there as well (no network namespace either; run 52065219053). On a
+    # machine that can make one they take about 10, 15 and 6 s.
+    "check_reach_shell.py": 0.1,
+    "check_reach_launch.py": 0.2,
+    "check_reach_probe.py": 0.1,
 }
 # A check the table doesn't know: about the median, so a new check neither
 # vanishes into the busiest shard nor tips the lightest one over.
