@@ -695,6 +695,22 @@ TOOLS: list[dict] = [
                         "that isn't known)."
                     ),
                 },
+                "client_network": {
+                    "type": "boolean",
+                    "description": (
+                        "Whether the new session starts able to use the "
+                        "network of the user's own machine (the Network box "
+                        "of its Client access chip), which runs it in a "
+                        "network namespace. Omit to do as your own session "
+                        "does, or as the user's setting says when yours can't. "
+                        "Pass false for an ordinary session on this machine's "
+                        "own network: when the user asks for one, or for work "
+                        "the namespace gets in the way of (sudo and other "
+                        "setuid programs, ssh's system-wide config). True "
+                        "lends it nothing by itself: the user's machine "
+                        "passes on what it lends your session."
+                    ),
+                },
             },
             "required": ["prompt"],
             "additionalProperties": False,

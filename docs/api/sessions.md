@@ -1130,7 +1130,8 @@ serving client, below).
     NOT make, copy or widen an offer itself: the new session is served
     nothing until a client offers it something. A client that acts on a
     `parent` does so only while it is lending that pty something, lends no
-    more than that, and leaves alone a session it has already made an
+    more than that (Collins' window leaves the network out for a session
+    whose `reason` is `off`, which was launched without it), and leaves alone a session it has already made an
     offer for.
 
 11. **Restarting into it.** A session's network is decided when its CLI

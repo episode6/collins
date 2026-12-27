@@ -212,6 +212,14 @@ def test_a_session_that_can_route_starts_one_that_can(rig):
     assert rig.core.asked[-1]["reach"] is True
 
 
+@pytest.mark.parametrize("parent", [False, True])
+@pytest.mark.parametrize("asked", [False, True])
+def test_client_network_goes_over_the_parent_and_the_setting(rig, parent, asked):
+    rig.parent.reach_asked = parent
+    rig.call(client_network=asked)
+    assert rig.core.asked[-1]["reach"] is asked
+
+
 def test_a_late_session_gets_its_prompt_once(rig):
     session = _late(rig)
     rig.clock.advance(5 * 60_000)

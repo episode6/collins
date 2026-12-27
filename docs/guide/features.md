@@ -1401,6 +1401,8 @@ the session, the terminal tools use a shell of the service's own, and
   fresh git worktree or not, over the project's usual setting, and the reply
   says where the session really started: in its worktree, or in the tree it
   shares and why (no git checkout there, or the CLI couldn't cut one).
+  `client_network: false` starts it without [client network](#client-access)
+  whatever its caller has, and `true` starts it ready for one.
   A session not up within 12 seconds (a slow shell startup, a fetch) is
   answered for as still starting, and its prompt is typed once it is up. A
   prompt that can't be typed becomes a **Draft** row in the project: the agent
@@ -1947,7 +1949,10 @@ may do, and **Stop Client Access** in the row's right-click menu takes it back
 from there. The status icon's menu says how many sessions have access, also
 with every window closed to the panel. A session that starts another one (the
 `start_session` tool) passes on what it has at that moment: the new session's
-row has the mark from the start, and that is where you stop it. Stopping the
+row has the mark from the start, and that is where you stop it. Ask for a new
+session *without client network* and it starts as an ordinary one, outside the
+network namespace, with Network off (Commands is passed on all the same).
+Stopping the
 first session leaves the ones it started with what they have; *Stop Client
 Access* then says how many other sessions still have access.
 

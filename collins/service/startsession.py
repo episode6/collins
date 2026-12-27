@@ -141,7 +141,7 @@ class _Spawn:
 
     def __init__(
         self, starter, parent, root, cwd, options, worktree, prompt, answer, on_done,
-        strict_sandbox=False,
+        strict_sandbox=False, client_network=None,
     ) -> None:
         self._starter = starter
         self._core = starter.core
@@ -151,6 +151,7 @@ class _Spawn:
         self._cwd = cwd
         self._options = options
         self._asked = worktree  # the argument: True, False, or None for the default
+        self._client_network = client_network  # the argument, likewise
         self._wanted = False
         self._is_git = False
         self._prompt = prompt
@@ -245,7 +246,9 @@ class _Spawn:
             "worktree": bool(options.worktree),
             "sandbox": bool(options.sandbox),
         }
-        if self._parent is not None and self._parent.reach_asked:
+        if self._client_network is not None:
+            request["reach"] = self._client_network
+        elif self._parent is not None and self._parent.reach_asked:
             # A session that was launched able to use a client's network
             # hands that on; any other leaves it to the setting.
             request["reach"] = True
@@ -648,7 +651,10 @@ class SessionStarter:
             return False, NO_CLI.format(name=provider.name)
 
         deferred = mcptools.DeferredResult()
-        self._queue(session, cwd, options, args.get("worktree"), args["prompt"], deferred.resolve)
+        self._queue(
+            session, cwd, options, args.get("worktree"), args["prompt"], deferred.resolve,
+            client_network=args.get("client_network"),
+        )
         return deferred
 
     def start_unparented(
@@ -686,13 +692,14 @@ class SessionStarter:
 
     def _queue(
         self, parent, cwd, options, worktree, prompt, answer, on_spawn=lambda _spawn: None,
-        strict_sandbox=False,
+        strict_sandbox=False, client_network=None,
     ) -> None:
         """The spawn behind its root's others; the first begins at once."""
         root = os.path.normpath(cwd)
         spawn = _Spawn(
             self, parent, root, cwd, options, worktree, prompt, answer,
             on_done=lambda: self._advance(root), strict_sandbox=strict_sandbox,
+            client_network=client_network,
         )
         on_spawn(spawn)
         self._chains.setdefault(root, deque()).append(spawn)

@@ -251,7 +251,8 @@ downloads of each version, see the
   trashing a session ends its access. A session
   passes what it has on to the ones it starts with `start_session`; each is
   stopped by itself, and *Stop Client Access* says how many others still have
-  access.
+  access. Asked for one without client network, it starts an ordinary session
+  (`client_network: false`).
   [Client access](/guide/features#client-access) has the details. *Start
   new sessions ready for client network* is unavailable, with the reason under
   it, on a service that cannot launch such a session.
