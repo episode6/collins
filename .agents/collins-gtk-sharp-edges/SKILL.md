@@ -269,7 +269,9 @@ Feature-specific traps live in the feature skills; these are the general ones.
   not, not even by `gc.collect()`: a `GestureDrag` after
   `box.add_controller(drag)` with a handler on the object that holds the
   box, or a child button `append`ed to the `Gtk.Box` subclass its `clicked`
-  calls. Seen in the app too: of a detached tab's 341 event controllers,
+  calls. Any of three frees that last one, measured in isolation:
+  `run_dispose()` on the parent, removing the child, or disconnecting the
+  handler. Seen in the app too: of a detached tab's 341 event controllers,
   339 outlived every collection, and a closed git page is never freed
   (three `GitPage`s alive after three open-and-close rounds and full
   collections, also once the tab was gone; eight pages of 600 hunks took
