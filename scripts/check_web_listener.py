@@ -303,6 +303,10 @@ def check_pages(service: Service, phone: web_client.Phone) -> None:
     check("/collins.mobileconfig carries it", code == 200 and b"com.apple.security.root" in body, code)
     code, headers, _body = phone.get("/static/app.css")
     check("the style sheet", code == 200 and headers.get("Content-Type", "").startswith("text/css"), code)
+    code, headers, body = phone.get("/static/app.webmanifest")
+    check("the manifest of an installed page", code == 200 and b'"standalone"' in body, code)
+    code, headers, body = phone.get("/static/icon-192.png")
+    check("the home screen's icon", code == 200 and body.startswith(b"\x89PNG"), code)
     code, headers, body = phone.get("/cert", headers={"Host": "elsewhere.example"})
     check("another name is misdirected", (code, body) == (421, b""), (code, body[:80]))
     check("and that answer has the headers too", headers.get("X-Frame-Options") == "DENY", headers.items())
@@ -353,7 +357,7 @@ def check_pairing(service: Service, phone: web_client.Phone) -> None:
           and all(word in cookie for word in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"))
           and "Domain" not in cookie, cookie.partition("=")[0])  # fmt: skip
     status, _headers, body = phone.get("/", page=page)
-    check("which lets it in", status == 200 and b"<h1>Projects</h1>" in body, status)
+    check("which lets it in", status == 200 and b"<h1>Collins Projects</h1>" in body, status)
     field = re.search(rb'name="csrf" value="([0-9a-f]{32})"', body)[1].decode()
     devices = service.status()["devices"]
     check("the device is listed, its name cleaned",
