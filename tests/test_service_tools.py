@@ -932,7 +932,10 @@ class ClosingPtys(FakePtys):
         self.ptys.pop(pty_id, None)
 
 
-def test_one_headless_shell_per_session_closed_with_its_agent(world):
+def test_one_headless_shell_per_session_while_its_agent_runs(world):
+    """The agent's exit closes nothing here: the shell is one of the session's
+    like any other, and what ends those is `panelshells`'s to say
+    (test_shell_life). A session resumed finds it."""
     shells = ClosingPtys([])
     world["tools"].ptys = shells
     spawned = []
@@ -957,17 +960,24 @@ def test_one_headless_shell_per_session_closed_with_its_agent(world):
         "Running in Terminal 1.",
     )
     world["tools"].agent_exited("sid-1")
-    assert shells.closed == [20] and world["tools"]._headless_shells == {}
+    assert shells.closed == [] and world["tools"]._headless_shells == {}
+    assert world["tools"].dispatch(4242, "run_in_terminal", {"command": "ls"}) == (
+        True,
+        "Running in Terminal 1.",
+    )
+    assert spawned == [20]
+    # Its record gone with the agent, a busy one no longer holds the next up.
+    shells.ptys[20].busy = True
     assert world["tools"].dispatch(4242, "run_in_terminal", {"command": "ls"})[0] is True
     assert spawned == [20, 21]
 
 
-def test_a_headless_shell_of_a_session_no_longer_held_goes_too(world):
+def test_a_headless_shell_of_a_session_no_longer_held_is_forgotten_not_closed(world):
     shells = ClosingPtys([FakePty(30, "gone")])
     world["tools"].ptys = shells
     world["tools"]._headless_shells["gone"] = 30
     world["tools"].agent_exited("sid-1")  # another session's exit
-    assert shells.closed == [30]
+    assert shells.closed == [] and world["tools"]._headless_shells == {}
 
 
 def test_with_no_link_every_call_is_gone(monkeypatch):

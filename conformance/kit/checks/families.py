@@ -20,7 +20,10 @@ that is only subscribed, nobody once it has detached, or for
 `open_in_browser` a subscribed client then. `jobs`: an
 unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
 `store.forward` answered, and the two jobs about an agent where none
-runs. `shells`: a shell pty, `clear`, `panel.key`.
+runs. `shells`: a shell pty, `clear`, `panel.key`; and where the server lists
+`shells-kept`, how long a session's shell lives (a detach, a dropped connection
+and an agent that leaves by itself end none; a client's close of the agent and
+the session put away do), `panel.list`, and the ordinals.
 `composer`: the cut and the draft's restore on the fake's box. `env`: a
 session's variables round trip, the lines that are dropped, a setting with
 a bad line, and what two terminals of the session find. `web`:
@@ -43,7 +46,8 @@ from .. import ws
 from ..reporter import CheckFailed, CheckSkipped
 from ..runner import COLS, ROWS, TERM, Run
 from .level0 import chunk_round_trip, prove_local
-from .sessions import spawn_session
+from .level2 import a_running_session
+from .sessions import pty_ended, spawn_session
 
 CLEAN_REFUSALS = {"refused", "gone", "invalid", "failed", "stale"}
 
@@ -576,6 +580,236 @@ def check_shells(run: Run, client: apiclient.Client, notes: list[str]) -> None:
         raise CheckFailed("no `pty-exited` after close {mode: kill} of the shell")
 
 
+def need_kept_shells(run: Run) -> None:
+    run.need("shells")
+    if not run.claims("shells-kept"):
+        raise CheckSkipped("the server does not list `shells-kept`: how long a shell runs is not said")
+    if not os.path.isfile(run.options.fake_claude):
+        raise CheckSkipped("no fake claude")
+
+
+def open_shell(run: Run, client: apiclient.Client, **fields) -> apiclient.Reply:
+    """A shell of the client's, attached and at its prompt."""
+    reply = client.call("spawn", kind="shell", cwd=run.cwd, cols=COLS, rows=ROWS, **fields)
+    if not reply.ok:
+        raise CheckFailed(f"spawn {{kind: shell}} with {sorted(fields)}: {reply.describe()}")
+    attach = client.attach(reply["pty"], COLS, ROWS)
+    if not attach.ok:
+        raise CheckFailed(f"attach: {attach.describe()}")
+    if not client.wait_quiet(reply["pty"], 0.5, 15.0):
+        raise CheckFailed("the shell did not draw its prompt and go quiet within 15 s")
+    return reply
+
+
+def shell_answers(client: apiclient.Client, pty: int, word: str, when: str) -> None:
+    """The shell runs what this client types, and the client sees it."""
+    start = client.output_len(pty)
+    client.send_input(pty, f"echo {word}-$((40+2))-ran\r".encode())
+    if client.wait_output(pty, f"{word}-42-ran".encode(), 10.0, start) < 0:
+        raise CheckFailed(f"{when}, the shell does not run what is typed into it")
+
+
+def shells_listed(client: apiclient.Client, **by) -> list[dict]:
+    reply = client.call("panel.list", **by)
+    if not reply.ok:
+        raise CheckFailed(f"panel.list {by}: {reply.describe()}")
+    return reply["shells"]
+
+
+def expect_listed(client: apiclient.Client, shell: int, when: str, **by) -> None:
+    entries = shells_listed(client, **by)
+    if [entry["pty"] for entry in entries].count(shell) != 1:
+        raise CheckFailed(f"{when}, panel.list {by} has {entries!r}, without the shell {shell}")
+
+
+def pty_is_gone(client: apiclient.Client, pty: int) -> bool:
+    reply = client.call("pty.info", pty=pty)
+    return not reply.ok and reply.error == "gone"
+
+
+def check_shells_kept(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """What ends no shell, then what does (sessions.md, Panel shells): the
+    client that opened it detaches and drops; another finds it, attaches and
+    types; the agent leaves by itself; the session is resumed and the shell is
+    its again; a client closes the agent, and the shell goes after it."""
+    need_kept_shells(run)
+    s = a_running_session(run, client, notes)
+    agents, shell, named = [s.pty], None, None
+    try:
+        first = run.client("conformance-shells")
+        shell = open_shell(run, first, handle=s.handle, history=s.id)["pty"]
+        shell_answers(first, shell, "kit-first", "just opened")
+        # One that names its session and no `history`: the session has its id,
+        # so it is filed under it, and found by it when the agent has left.
+        named = open_shell(run, client, handle=s.handle)["pty"]
+        expect_listed(client, named, "opened with a handle alone", session=s.id)
+        expect_listed(client, shell, "just opened", session=s.id)
+        expect_listed(client, shell, "just opened", pty=s.pty)
+        reply = first.call("detach", pty=shell)
+        if not reply.ok:
+            raise CheckFailed(f"detach: {reply.describe()}")
+        client.pump(1.0)
+        expect_listed(client, shell, "after its client's detach", session=s.id)
+        first.attach(shell, COLS, ROWS)
+        first.abort()
+        client.pump(1.5)
+        expect_listed(client, shell, "after its client's connection dropped", session=s.id)
+        attach = client.attach(shell, COLS, ROWS)
+        if not attach.ok:
+            raise CheckFailed(f"attach of the shell from another client: {attach.describe()}")
+        if "kit-first-42-ran" not in (client.call("pty.capture", pty=shell).get("text") or ""):
+            raise CheckFailed("the shell's screen is not what its first client left")
+        shell_answers(client, shell, "kit-second", "attached by another client")
+
+        # The turn that bound the session is over before the one the fake
+        # leaves in is asked for.
+        if not s.wait_fact("busy", False, 15.0) or not s.wait_fact("takes_prompt", True, 5.0):
+            raise CheckFailed("the session's first turn did not end")
+        since = len(client.events)
+        s.prompt("die")
+        if not s.wait_fact("busy", True, 5.0):
+            raise CheckFailed("the turn the fake leaves in did not start")
+        client.send_input(s.pty, b"\x04")
+        if (
+            client.wait_for(
+                lambda e: pty_ended(e, s.pty)
+                or (e.type == "session" and e.get("pty") == s.pty and e.get("running_command") is False),
+                15.0,
+                since,
+            )
+            is None
+        ):
+            raise CheckFailed("the server never reported the fake gone (running_command false or pty-exited)")
+        client.pump(1.5)
+        expect_listed(client, shell, "after the agent left by itself", session=s.id)
+        if not any(pty_ended(e, s.pty) for e in client.events[since:]):
+            # Nobody shows the agent's pty any more: whether the server then
+            # ends what is left on it is its own affair, and no stop.
+            client.call("detach", pty=s.pty)
+            client.wait_for(lambda e: pty_ended(e, s.pty), 3.0, since)
+        expect_listed(client, shell, "with nobody on the pty the agent left", session=s.id)
+        expect_listed(client, named, "opened with a handle alone, after the agent left", session=s.id)
+        shell_answers(client, shell, "kit-third", "after the agent left by itself")
+
+        again = spawn_session(run, client, notes, session=s.id)
+        agents.append(again.pty)
+        if not client.wait_until(lambda: again.facts().get("takes_prompt") is True, 15.0):
+            raise CheckFailed("the fake's box never came up in the resumed session")
+        expect_listed(client, shell, "after the session was resumed", pty=again.pty)
+        expect_listed(client, shell, "after the session was resumed", session=s.id)
+        since = len(client.events)
+        reply = client.call("close", pty=again.pty, mode="kill")
+        if not reply.ok:
+            raise CheckFailed(f"close {{mode: kill}} of the agent: {reply.describe()}")
+        if client.wait_for(lambda e: pty_ended(e, shell), 20.0, since) is None:
+            raise CheckFailed("a client closed the agent's pty, and 20 s later the session's shell runs on")
+        ended = [e for e in client.events[since:] if pty_ended(e, shell) or pty_ended(e, again.pty)]
+        if ended[0].get("pty") != again.pty:
+            raise CheckFailed("the shell ended before the agent's pty had exited")
+        if shells_listed(client, session=s.id):
+            raise CheckFailed("panel.list still has a shell of the session that was closed")
+        shell = named = None
+    finally:
+        for pty in (*agents, shell, named):
+            if pty is not None:
+                client.call("close", pty=pty, mode="kill")
+
+
+def check_shells_put_away(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """A session put away takes its shells with it, one that does not run
+    too, and a trash answers once they have gone."""
+    need_kept_shells(run)
+    s = a_running_session(run, client, notes)
+    shells: list[int] = []
+    try:
+        since = len(client.events)
+        client.call("close", pty=s.pty, mode="kill")
+        if client.wait_for(lambda e: pty_ended(e, s.pty), 15.0, since) is None:
+            raise CheckFailed("no `pty-exited` within 15 s of close {mode: kill} on the agent's pty")
+        shells.append(open_shell(run, client, history=s.id)["pty"])
+        expect_listed(client, shells[0], "of a session that does not run", session=s.id)
+        reply = client.call("store.archive", sessions=[s.id], archived=True)
+        if not reply.ok and reply.error == "unknown":
+            raise CheckSkipped("the server serves no store.archive (Level 2)")
+        if not reply.ok:
+            raise CheckFailed(f"store.archive: {reply.describe()}")
+        if not client.wait_until(lambda: pty_is_gone(client, shells[0]), 20.0):
+            raise CheckFailed("the session was archived, and 20 s later its shell runs on")
+        shells.clear()
+        s = a_running_session(run, client, notes)
+        shells.append(open_shell(run, client, history=s.id, handle=s.handle)["pty"])
+        reply = client.call("store.trash", sessions=[s.id], timeout=30)
+        if not reply.ok:
+            raise CheckFailed(f"store.trash: {reply.describe()}")
+        if not pty_is_gone(client, shells[0]):
+            raise CheckFailed("store.trash answered with a shell of the session still up")
+        shells.clear()
+    finally:
+        for pty in (s.pty, *shells):
+            client.call("close", pty=pty, mode="kill")
+
+
+def check_shell_list(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """`panel.list` (who it knows, its order, an entry's fields, what it
+    refuses) and the ordinals the server settles."""
+    need_kept_shells(run)
+    key = f"kit-shells-{os.getpid()}"  # a session of nobody's: it does not run, and has shells all the same
+    opened: list[int] = []
+
+    def shell(asked: int | None) -> int:
+        fields = {} if asked is None else {"ordinal": asked}
+        reply = open_shell(run, client, history=key, **fields)
+        opened.append(reply["pty"])
+        if not isinstance(reply.get("ordinal"), int):
+            raise CheckFailed(f"the reply of a shell's spawn says no `ordinal`: {reply.describe()}")
+        return reply["ordinal"]
+
+    try:
+        for by in ({"session": f"{key}-unknown"}, {"pty": 4000000000}):
+            if shells_listed(client, **by):
+                raise CheckFailed(f"panel.list {by}, which the server cannot know, has shells")
+        for asked, expected, why in (
+            (4, 4, "the session's first, a free one"),
+            (0, 0, "a free 0 below a live shell"),
+            (2, 2, "a free one between others"),
+            (4, 5, "one that a live shell has"),
+            (0, 6, "a 0 that a live shell has"),
+            (None, 7, "none"),
+        ):
+            said = shell(asked)
+            if said != expected:
+                raise CheckFailed(f"a shell that asked for ordinal {asked} ({why}) got {said}")
+        entries = shells_listed(client, session=key)
+        if [entry["ordinal"] for entry in entries] != [0, 2, 4, 5, 6, 7]:
+            raise CheckFailed(f"panel.list is not lowest ordinal first: {entries!r}")
+        by_pty = {entry["pty"]: entry for entry in entries}
+        if set(by_pty) != set(opened):
+            raise CheckFailed(f"panel.list has the ptys {sorted(by_pty)}, expected {sorted(opened)}")
+        entry = by_pty[opened[0]]
+        got = {name: entry.get(name) for name in ("cols", "rows", "sandboxed", "running_command")}
+        if got != {"cols": COLS, "rows": ROWS, "sandboxed": False, "running_command": False}:
+            raise CheckFailed(f"the entry of a plain shell at its prompt: {entry!r}")
+        client.send_input(opened[0], b"sleep 60\r")
+
+        def running() -> bool:
+            entries = {entry["pty"]: entry for entry in shells_listed(client, session=key)}
+            return entries[opened[0]]["running_command"] is True
+
+        if not client.wait_until(running, 5.0):
+            raise CheckFailed("running_command is not true while a command runs in the shell")
+        reply = client.call("panel.list", pty=opened[0])
+        if reply.ok or reply.error != "refused":
+            raise CheckFailed(f"panel.list of a shell's own pty: {reply.describe()}, expected `refused`")
+        for fields in ({"session": key, "pty": opened[0]}, {}):
+            reply = client.call("panel.list", **fields)
+            if reply.ok or reply.error != "invalid":
+                raise CheckFailed(f"panel.list with {sorted(fields)}: {reply.describe()}, expected `invalid`")
+    finally:
+        for pty in opened:
+            client.call("panel.key", pty=pty, history=None)
+            client.call("close", pty=pty, mode="kill")
+
+
 def check_composer(run: Run, client: apiclient.Client, notes: list[str]) -> None:
     run.need("composer")
     if not os.path.isfile(run.options.fake_claude):
@@ -859,6 +1093,9 @@ def run_families(run: Run) -> None:
         ("background", "store.forward and close {mode: background} answered", check_background),
         ("background", "agent.check and agent.stop of a session no agent runs", check_agent_jobs),
         ("shells", "a shell pty, clear, panel.key", check_shells),
+        ("shells", "what ends a session's shell, and what does not", check_shells_kept),
+        ("shells", "a session put away takes its shells with it", check_shells_put_away),
+        ("shells", "panel.list and the ordinals", check_shell_list),
         ("composer", "cut, draft.restore, send on the fake's box", check_composer),
         ("env", "env.get, env.set, and what a session's terminals find", check_env),
         ("web", "web.status, and that its parts agree", check_web),

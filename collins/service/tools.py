@@ -57,7 +57,8 @@ start_session         the service spawns the sibling        the same; the active
 read_terminal,        that client (the shells' pages)       the session's shell ptys on the pty server,
 run_in_terminal                                             read through the model; one of its own spawned
                                                             when none is idle (one at most, reused; busy
-                                                            is refused), closed when the agent exits
+                                                            is refused), a panel shell of the session's
+                                                            like any other from then on
 show_image            the lightbox, recorded too: a path    recorded as an attachment; the reply says
                       resolved here (the event carries      nobody is looking
                       it absolute), a URL downloaded here
@@ -279,8 +280,8 @@ class SessionTools:
         self._handover_ids = itertools.count(1)
         self._handovers: dict[str, int] = {}
         # session id -> the shell run_in_terminal spawned for it with no
-        # tab on any client: at most one each, closed with the session's
-        # agent (agent_exited).
+        # tab on any client: at most one each while its agent runs
+        # (agent_exited).
         self._headless_shells: dict[str, int] = {}
 
     # -- who is calling, and what it is offered ---------------------------------
@@ -859,18 +860,14 @@ class SessionTools:
 
     def agent_exited(self, session_id: str | None) -> None:
         """The session's agent pty exited (ServiceCore's exit hook): the
-        shell opened for it headless goes too. Sessions the service no
-        longer holds lose theirs at the same moment."""
+        shell opened for it headless is no longer the one it is held to, nor
+        is that of a session the service no longer holds. The shell itself is
+        a panel shell of the session like any other, and ends when those do
+        (`panelshells`)."""
         held = {s.session_id for s in self._sessions() if s.session_id}
-        for key, pty_id in list(self._headless_shells.items()):
-            if key != session_id and key in held:
-                continue
-            del self._headless_shells[key]
-            if self.ptys is not None and pty_id in self.ptys.ptys:
-                try:
-                    self.ptys.close(pty_id)
-                except (KeyError, OSError):
-                    pass
+        for key in list(self._headless_shells):
+            if key == session_id or key not in held:
+                del self._headless_shells[key]
 
     def _headless_run_in_terminal(self, session, args: dict, sandboxed: bool = False):
         shells = self._shell_ptys(session, sandboxed)

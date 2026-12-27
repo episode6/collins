@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-26. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -1180,7 +1180,7 @@ class PanelTerminal(Gtk.Box):
     ) -> None:
         """*handle_lookup* (`() -> the tab's session's handle`) names the
         agent session this shell is a panel of, so the service re-files its
-        history when that session resolves (`ServiceCore.rekey_shells`,
+        history when that session resolves (`PanelShells.rekey`,
         PR-1.12a). *history_lookup* (`() -> the key the tab's panel history is
         filed under`, None for none) names the history file the service
         writes this shell's scrollback to when its child exits (`spawn`'s
@@ -2740,7 +2740,7 @@ class TerminalTab(Gtk.Box):
             self._land_where_the_service_says(request["cwd"], reply.get("cwd"))
             # The shells opened before the spawn (the new-chat screen's)
             # learn the session they belong to, so the service re-files
-            # their history when it resolves (`rekey_shells`).
+            # their history when it resolves (`PanelShells.rekey`).
             self._rekey_panel_shells()
         except RequestRefused as exc:
             running = (exc.details or {}).get("pty")

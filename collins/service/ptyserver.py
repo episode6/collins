@@ -466,13 +466,18 @@ class Pty:
         self.history: str | None = None
         self.ordinal: int = 0
         # The session the pty belongs to, by its handle: an agent's own, a
-        # panel shell's agent (PR-1.12a: how `rekey_shells` finds them).
+        # panel shell's agent (PR-1.12a: how `PanelShells.rekey` finds them).
         self.handle: str | None = None
         # A panel shell's session, as the id of the agent pty it is a panel
         # of (None: nobody's): who a program in it acts for
         # (`SessionTools.find_shell_owner`). A pty and not a session id,
         # which a fork shares with its origin; and no pty id is used twice.
         self.owner: int | None = None
+        # A pty the keeper held with no row in the table, adopted as a shell
+        # because what runs on it is not known: maybe an agent. Nothing ever
+        # ends one for belonging to nobody. In the row, so that the service
+        # after the next knows it too.
+        self.unrecorded = False
         # An agent's: whether it is attached to a background agent the CLI's
         # daemon hosts, as its launch found (`Session.attached_background`),
         # for the service that adopts it. The service's alone: no event of a
@@ -629,14 +634,18 @@ class Pty:
             out["plan"] = self.plan
         if self.options:
             out["options"] = self.options
-        if self.kind == _SHELL and self.history:
-            # A panel shell's history file, for an adoption (PR-3.6): the
-            # key and the ordinal the tab spawned it with.
-            out["history"] = self.history
+        if self.kind == _SHELL:
+            # A panel shell's session, for an adoption (PR-3.6): the key its
+            # history is filed under, its ordinal there, which it has before
+            # it has the key, and the agent pty it is a panel of.
+            if self.history:
+                out["history"] = self.history
             if self.ordinal:
                 out["ordinal"] = self.ordinal
-        if self.kind == _SHELL and self.owner is not None:
-            out["owner"] = self.owner
+            if self.owner is not None:
+                out["owner"] = self.owner
+            if self.unrecorded:
+                out["unrecorded"] = True
         if self.attached:
             out["attached"] = True
         return out
@@ -891,6 +900,7 @@ class PtyServer:
             owner = row.get("owner")
             whole = isinstance(owner, int) and not isinstance(owner, bool) and owner > 0
             pty.owner = owner if whole else None
+            pty.unrecorded = row.get("unrecorded") is True
         else:
             pty.attached = row.get("attached") is True
         saved = read_model_file(pty.model_path())
@@ -1246,6 +1256,14 @@ class PtyServer:
         written when that moved."""
         if pty.owner != owner:
             pty.owner = owner
+            self._record_row(pty)
+
+    def file_shell(self, pty: Pty, history: str | None, ordinal: int) -> None:
+        """The key the shell *pty*'s history is filed under from now on and
+        its ordinal there, its row written when either moved: the next
+        service finds the shell by them."""
+        if (pty.history, pty.ordinal) != (history, ordinal):
+            pty.history, pty.ordinal = history, ordinal
             self._record_row(pty)
 
     def set_attached(self, pty: Pty, attached: bool) -> None:

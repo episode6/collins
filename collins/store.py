@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-26. Full change history: git log for this file.
 
 """SessionStore: the single source of truth between disk and UI.
 
@@ -880,10 +880,13 @@ class SessionStore(GObject.Object):
             # Archiving a project takes every row it has out of sight, so each
             # of them is put away exactly as an individually archived session
             # is (see _put_away).
-            self._put_away(
-                [s.session_id for s in self._last_sessions if s.project_name == project_name]
-            )
+            self._put_away(self.project_sessions(project_name))
         self._apply()
+
+    def project_sessions(self, project_name: str) -> list[str]:
+        """The ids of every session the last scan found in the project,
+        archived ones too."""
+        return [s.session_id for s in self._last_sessions if s.project_name == project_name]
 
     def record_forward(self, old_id: str, new_id: str) -> None:
         """A backgrounded session continued under a new id (a legacy /bg

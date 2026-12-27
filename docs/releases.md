@@ -433,6 +433,13 @@ downloads of each version, see the
   service restart.** The restarted service took it for a plain session and
   stopped asking the CLI whether the agent was busy.
 
+- **A window that dies no longer leaves its terminals running for good.** The
+  service knows which session a panel's shell belongs to, whoever opened it:
+  one that a killed window left running ends when its session is stopped,
+  archived or trashed, and a shell that no session could find again is closed
+  after a day. In the service API that is `shells-kept`, with `panel.list` for
+  a session's running shells and the `ordinal` in a spawn's reply:
+  [Panel shells](/api/sessions#panel-shells) is the contract.
 - **A shell left open keeps its work through a service restart.** A tab
   whose agent had exited, with only its shell left, could lose that shell
   and any job running in it when the service restarted and the window took

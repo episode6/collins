@@ -95,8 +95,8 @@ may show that the two differ and must not behave differently because of it.
  "version": "0.2.0", "service_id": "a1b2…", "host": "laptop",
  "implementation": "collins-service",
  "caps": ["background", "composer", "env", "files", "git", "internal", "jobs",
-          "local", "prs", "reach", "reach-exec", "sandbox", "shells", "tools",
-          "usage", "web"],
+          "local", "prs", "reach", "reach-exec", "sandbox", "shells",
+          "shells-kept", "tools", "usage", "web"],
  "local_proof": {"path": "/run/user/1000/collins/com.episode6.Collins/local-proof", "length": 32}}
 ```
 
@@ -112,7 +112,8 @@ channel is a convenience, not a requirement. A request is always answered
 on the connection that asked. When the primary closes the client is gone:
 its sync channel is closed and the service forgets it, and nothing else
 changes on the service. Sessions keep running whether anyone is attached
-or not.
+or not, and so do the shells beside them
+([panel shells](./sessions#panel-shells)).
 
 **A third, for streams.** A client that lends a session its network or its
 machine ([client reach](./sessions#client-reach), the `reach` family) opens
@@ -148,10 +149,13 @@ the model catalog and project icons), `background` (background agents),
 client's machine, over streams), `env` (the variables a session and its
 terminals start with), `web` (pages the server offers a phone's
 browser), `reach-exec` (this server may ask a client
-to run a command: without it a `reach` server opens connections only) and
+to run a command: without it a `reach` server opens connections only),
+`shells-kept` (this server keeps a session's shells until the session is
+stopped or put away, and serves `panel.list`: without it a client ends its
+shells itself) and
 `debug` (the service was started with its debug API on and serves `debug.*`,
 which no client outside Collins' own test suite should rely on). Every name
-but `local` and `reach-exec` is also a family of message types: see
+but `local`, `reach-exec` and `shells-kept` is also a family of message types: see
 [Conformance](./messages#conformance). The list is also in the
 [enumerations](./messages#enumerations). `collins-service` lists every family,
 `debug` only when its debug API is on, `reach-exec` unless its owner has
@@ -340,7 +344,8 @@ The sequence the Collins window follows, which any client can:
    names the pty, its grid, the service's `handle` for the session (its
    name before the CLI mints a session id) and the directory the pty
    actually started in, which may differ from the one asked for when it
-   does not exist on the service's machine. The service assembles the
+   does not exist on the service's machine. A shell's reply also says the
+   `ordinal` it was filed under. The service assembles the
    `claude` command itself from its own installation; no client sends a
    command line. A session already running is refused `refused`: attach to
    its pty instead (the `pty` rows name the session each belongs to).
@@ -780,7 +785,10 @@ a hello with neither is the shape of a Collins service from before families,
 and the Collins window answers it by offering to restart that service. Leave
 `local` out and omit `local_proof` if you offer no proof, and list `reach-exec`,
 which names no family either, only beside `reach` and only if you will ask a
-client to run commands.
+client to run commands. `shells-kept` names none either: list it beside
+`shells`, once a shell lives as [Panel shells](./sessions#panel-shells) says and
+you serve `panel.list`, since a client that reads it leaves shells running for
+you to end.
 
 **How a client reaches you.** Over ssh a client runs a discovery command to
 learn your socket's path, so document yours.

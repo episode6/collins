@@ -43,6 +43,7 @@ This document and the module it is generated from are licensed
 | `JSON_MAX_NODES` | 100,000 | The most values in a free JSON value, all depths together. |
 | `FILE_TEXT_MAX` | 5,242,880 (5 MiB) | The most bytes of a file `fs.read` answers or `fs.write` takes. |
 | `TRANSCRIPT_EXPORT_MAX` | 16,777,216 (16 MiB) | The most characters of a Markdown export. |
+| `PANEL_SHELLS_MAX` | 64 | The most shells `panel.list` answers with, the lowest ordinals first. |
 | `REACH_FRAME_MAX` | 65,536 | The most payload bytes one frame of a reach stream carries. |
 | `REACH_WINDOW` | 262,144 | The most payload bytes of a reach stream a sender has unacknowledged, per direction. |
 | `REACH_STREAMS_MAX` | 64 | The most live reach streams of one pty. |
@@ -69,7 +70,7 @@ This document and the module it is generated from are licensed
 ## Enumerations
 
 - `CAPABILITIES`: The names a service may list in its hello reply's `caps`.  
-  `background`, `composer`, `debug`, `env`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `sandbox`, `shells`, `tools`, `usage`, `web`
+  `background`, `composer`, `debug`, `env`, `files`, `git`, `internal`, `jobs`, `local`, `prs`, `reach`, `reach-exec`, `sandbox`, `shells`, `shells-kept`, `tools`, `usage`, `web`
 - `ERRORS`: The error codes a refusal carries; a receiver accepts any code-shaped string.  
   `direction`, `failed`, `gone`, `invalid`, `protocol`, `refused`, `sequence`, `stale`, `unknown`
 - `CHANNELS`: A connection's `channel` in its hello.  
@@ -268,13 +269,14 @@ Handing a session to the CLI's background agents and following it there.
 
 ### Family `shells`: Panel shells
 
-Plain shells beside a session, and their history.
+Plain shells beside a session, and their history. How long a shell lives is in [Panel shells](./sessions#panel-shells).
 
-**Message types:** `panel.key`, `panel.history`, `clear`
+**Message types:** `panel.key`, `panel.list`, `panel.history`, `clear`
 
 **Also:**
 
-- `spawn`: `kind: "shell"`.
+- `spawn`: `kind: "shell"`, the fields `history`, `ordinal` and `handle`, and the reply's `ordinal`.
+- `shells-kept` in `caps`: this server keeps a session's shells until the session is stopped or put away, and serves `panel.list`. It names no family; a server that leaves it out may leave a shell running for good when its client goes, so a client ends its shells itself there.
 
 ### Family `composer`: The composer
 
@@ -636,6 +638,7 @@ Family: `core` · Level 1
 | `rows` | integer, 1–1,000 | required |
 | `handle` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | optional |
 | `cwd` | absolute path, at most 4,096 characters, no NUL | optional |
+| `ordinal` | integer, 0–65,535 | optional |
 
 ### `panel.key`
 
@@ -658,6 +661,38 @@ Family: `shells` · Level 3
 **Reply fields (on `ok: true`)**
 
 No fields.
+
+### `panel.list`
+
+The live shells of a session, by its id or by its agent's pty (one of the two), lowest ordinal first.
+
+Family: `shells` · Level 3
+
+*Optional for another client.* Only for a client that finds a session's running shells again.
+
+*Request*, client → service, answered by one response.
+
+**Request fields**
+
+At least one of `session`, `pty` must be present.
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `session` | string, 1–128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` | optional |
+| `pty` | integer, 1–2^32 − 1 | optional |
+
+**Reply fields (on `ok: true`)**
+
+| Field | Value | Presence |
+| --- | --- | --- |
+| `shells` | list of at most 64 items of: object (fields below) | required |
+| `shells[].pty` | integer, 1–2^32 − 1 | required |
+| `shells[].ordinal` | integer, 0–65,535 | required |
+| `shells[].sandboxed` | boolean | required |
+| `shells[].cwd` | absolute path, at most 4,096 characters, no NUL | optional |
+| `shells[].cols` | integer, 1–2,000 | required |
+| `shells[].rows` | integer, 1–1,000 | required |
+| `shells[].running_command` | boolean | required |
 
 ### `panel.history`
 

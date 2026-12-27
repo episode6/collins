@@ -124,6 +124,9 @@ def _drop_caps(dropped: frozenset, legacy: bool = False) -> None:
         # `reach-exec` names no family: it says something about `reach`, and a
         # server without the family does not list it.
         dropped = dropped | {protocol.CAP_REACH_EXEC}
+    if protocol.CAP_SHELLS in dropped:
+        # Nor does `shells-kept`: it says how long a `shells` server keeps one.
+        dropped = dropped | {protocol.CAP_SHELLS_KEPT}
 
     if legacy:
         real_hello = server.ApiServer.hello
@@ -145,6 +148,8 @@ def _drop_caps(dropped: frozenset, legacy: bool = False) -> None:
     }
 
     def family_of(message) -> str:
+        if message.type == "panel.list" and protocol.CAP_SHELLS_KEPT in dropped:
+            return protocol.CAP_SHELLS_KEPT  # served where that is listed, not by every `shells` server
         for (name, field, value), family in forms.items():
             if message.type == name and message.get(field) == value:
                 return family

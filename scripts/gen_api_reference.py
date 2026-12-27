@@ -102,6 +102,7 @@ NUMBERS = (
     ("JSON_MAX_NODES", "The most values in a free JSON value, all depths together."),
     ("FILE_TEXT_MAX", "The most bytes of a file `fs.read` answers or `fs.write` takes."),
     ("TRANSCRIPT_EXPORT_MAX", "The most characters of a Markdown export."),
+    ("PANEL_SHELLS_MAX", "The most shells `panel.list` answers with, the lowest ordinals first."),
     ("REACH_FRAME_MAX", "The most payload bytes one frame of a reach stream carries."),
     (
         "REACH_WINDOW",

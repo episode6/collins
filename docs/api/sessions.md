@@ -134,6 +134,13 @@ Collins' own choice is in its one informative paragraph. Which programs have
 later that day from an amendment of that design, by the same author, who had that
 code and the session launcher's open; so were a line's length and when Collins
 knows a session, from the same design.
+The section "Panel shells", the sentence that points to it from the page's
+opening and the last one of the paragraph on whose a shell is were added on
+2026-12-26 from the rule and the wire section of that feature's design, used as
+a source of facts only, by the author of the service's side of it, who had that
+code, the service's core and its pty server open. It says what a client can rely
+on, and none of how the service does it; what is Collins' own choice is in its
+one informative paragraph.
 -->
 
 # Session facts
@@ -152,10 +159,12 @@ reading Collins' code. The
 [appendix](#appendix-claude-code-as-observed) collects the facts about
 Claude Code itself that such a reading rides on.
 
-Two sections stand apart from the facts. [Client reach](#client-reach) is
+Three sections stand apart from the facts. [Client reach](#client-reach) is
 the contract of the `reach` family, by which a client lends a session its
-network or its machine, and [Session environment](#session-environment) that
-of the `env` family, the variables a session starts with.
+network or its machine, [Session environment](#session-environment) that
+of the `env` family, the variables a session starts with, and
+[Panel shells](#panel-shells) that of the shells beside a session: how long
+one lives, and how a client finds it again.
 
 The companion page, [the terminal contract](./terminal), says what a server does to
 a pty's byte stream; this one says what it reads off the session. The split
@@ -719,7 +728,8 @@ belongs to, and for a shell that belongs to nobody it does not (in Collins
 today: a web page the program opens goes to the browser of that session's
 client, while `redirect_browser_opens` is on, and a command it asks for on
 the client, [below](#client-reach), is asked of that session's). So a client names its shells
-again whenever their session's handle changes.
+again whenever their session's handle changes. How long a shell lives, and what
+finds it again, is [below](#panel-shells) too.
 
 ## The `item`
 
@@ -1280,6 +1290,88 @@ other does, but for the few its sandbox takes away or sets itself (`HOME`, and
 an ssh or gpg agent's socket among them). An agent that the CLI's own daemon
 runs in the background was started by that daemon, and has the daemon's
 environment, not these.
+
+## Panel shells
+
+A **panel shell** is a plain shell that runs beside a session's agent, on a pty
+of its own: a build, a server, a prompt in the session's directory. `spawn
+{kind: "shell"}` starts one, and its pty is attached to, typed into and closed
+as any other. The messages are the `shells` family. This section is about a
+server that lists `shells-kept` in its `caps`: there **a shell belongs to its
+session, and what a client shows is a view of it**.
+
+**Whose a shell is.** A shell is a session's when it is filed under the
+session's id or belongs to the session that runs on an agent's pty. It is filed
+under the `history` its `spawn` or the last `panel.key` gave, and it belongs to
+the session its [`handle`](#cwd-handle-pty) names. The two come together by
+themselves: when a session gets its id, the server files the shells that belong
+to it under that id, a shell whose `spawn` names a session that has its id by
+then and no `history` is filed under that id at once, and when a session is
+resumed, the shells filed under its
+id belong to it from then on, so that a program in one of them acts for a
+session that runs. A fork is a session of its own, and has none of its origin's.
+
+**What ends one.** Three things, and no other:
+
+1. The shell's own program exits, or a client closes its pty.
+2. Its session is **stopped**: a client closes the agent's pty with `close`, in
+   any mode, and whether the agent then leaves by itself or is ended because it
+   did not. The shells end once the agent's pty has exited, not before. A close
+   that its client takes back while the agent still runs, where a server has a
+   request for that, stopped nothing.
+3. Its session is **put away**: `store.archive`, `store.archive-project`,
+   `store.trash` or `store.delete` names it, or its project. That ends its
+   shells whether or not the session runs. A trash and a delete answer once they
+   are gone, as they do for the agent.
+
+So **an agent that exits by itself, or crashes, ends no shell**. Nor does a
+`detach`, a client that goes away, however it goes, or a restart of the server
+that keeps its ptys. A client that finds its session's agent gone and wants the
+shells gone with it closes each of them. A session that is resumed later finds
+them running.
+
+As a shell ends, whatever ends it, the server writes its scrollback under the
+key and the ordinal it is filed under, and writes none for a shell filed under
+no key. A `panel.history` that arrives just after, and still names the shell's
+pty, leaves that file as it is.
+
+**Finding them.** `panel.list` answers with a session's live shells. It names
+the session by its id (`session`) or by its agent's pty (`pty`), one of the two:
+both, or neither, is `invalid`. The list is the same either way, for a session
+that does not run as for one that does. Each entry has the shell's `pty`, its
+`ordinal`, whether it runs in the session's sandbox (`sandboxed`), its grid, the
+directory it was started in (`cwd`) and whether something runs in its foreground
+(`running_command`). They come lowest ordinal first, and at most as many as
+[`PANEL_SHELLS_MAX`](./messages#numbers) says. An id or a pty the server does
+not know is an empty list, and a pty that is alive and no agent's is `refused`.
+A client that opens a session asks for the list and attaches to what it finds:
+the redraw brings back each one's screen and scrollback.
+
+**Ordinals.** An ordinal tells the shells of one session apart. It names a
+shell's scrollback file, and it is how a client finds the shell that one of its
+own pages showed before. The server settles it: a `spawn` that names a `history`
+or a `handle` gets the `ordinal` it asked for, 0 included, unless a live shell
+of the session has that one. A `spawn` that names no `ordinal`, or one that is
+taken, gets the lowest number above all of that session's shells, 0 when there
+are none. The reply's `ordinal` says which it is. A shell that is filed under
+another id later, where its ordinal is taken, gets a new one in the same way,
+and `panel.list` says so.
+
+**A shell that no session can find** is the one exception to the rule on what
+ends one. Filed under no key, and belonging to no session that runs, it would
+run for good with nobody to come back for it. A server may close such a shell
+when no client has been attached to it for a long time, and says here how long.
+
+**Without `shells-kept`** nothing is said about how long a shell runs, and it
+may be for good. On such a server a client closes its shells itself whenever it
+puts their session away or leaves it, and it does not ask for `panel.list`.
+
+*In Collins (informative):* a shell no session can find is closed 24 hours after
+its last client left, counted anew from a restart of the service. One that is
+filed under the key of a chat that was never started counts as such a shell once
+its window is gone. A close is taken back with `close.end`, sent for a pty
+that is still open. A shell opened by the `run_in_terminal` tool, for a session
+that no client shows, is a panel shell of that session like any other.
 
 ## A checklist for a server
 

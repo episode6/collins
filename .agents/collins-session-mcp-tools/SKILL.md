@@ -717,6 +717,11 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   the pty server's foreground read, `run_command` input frames to the
   service, and a shell opened for the call is spawned there (a sandboxed
   one on its box's plan).
+- With no tab on any client the shell it opens (one at most while the agent
+  runs, `_headless_shells`) is a panel shell of the session like any other: it
+  ends when those do (`collins-panel-dock`, *What ends one*), so not with an
+  agent that left by itself, and a resumed session finds it. A sandboxed
+  session's finds only the shells of the plan it runs on now.
 
 A tool that ends or hands off its own session (an `archive_session` was
 prototyped) can't land inside its own call — the reply would never reach the

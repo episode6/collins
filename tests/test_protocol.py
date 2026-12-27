@@ -55,6 +55,7 @@ def test_capabilities_and_error_codes_are_closed():
         "internal",
         "reach",
         "reach-exec",
+        "shells-kept",
         "env",
         "web",
     }
@@ -110,7 +111,7 @@ FAMILIES = {
     "jobs": {"job.start", "job.cancel", "job"},
     "usage": {"usage.get", "models.get", "models.defaults", "icon.save"},
     "background": {"store.forward"},
-    "shells": {"panel.key", "panel.history", "clear"},
+    "shells": {"panel.key", "panel.list", "panel.history", "clear"},
     "composer": {"cut", "cut.cancel", "draft.restore", "send", "switch", "mention", "composer"},
     "internal": {
         "transcript.update", "transcript.set", "transcript.relocate", "cwd.settle", "shells.follow",
@@ -142,9 +143,12 @@ def test_every_type_has_the_family_and_level_the_spec_assigns():
 
 
 def test_a_family_is_a_cap_and_a_level_goes_with_its_family():
-    # `local` and `reach-exec` name no family: one is a proof, the other
-    # says what a `reach` server may ask of a client.
-    served = {p.FAMILY_CORE} | (p.CAPABILITIES - {p.CAP_LOCAL, p.CAP_REACH_EXEC})
+    # `local`, `reach-exec` and `shells-kept` name no family: one is a proof,
+    # one says what a `reach` server may ask of a client, and one how long a
+    # `shells` server keeps a shell.
+    no_family = {p.CAP_LOCAL, p.CAP_REACH_EXEC, p.CAP_SHELLS_KEPT}
+    assert no_family <= p.CAPABILITIES
+    served = {p.FAMILY_CORE} | (p.CAPABILITIES - no_family)
     assert {entry.family for entry in p.TYPES.values()} == served
     assert p.LEVEL_FAMILY == 3
     for entry in p.TYPES.values():
@@ -271,6 +275,7 @@ def test_the_clients_list_and_the_servers_agree():
         "shells": "internal",
         "shells.follow": "internal",
         "panel.key": "shells",
+        "panel.list": "shells",
         "panel.history": "shells",
         "focus.terminal": "internal",
         "pty.show": "internal",
@@ -366,6 +371,7 @@ PHASE_ONE_TYPES = [
     "spawn",
     # PR-1.11: the panel history key moves into the service.
     "panel.key",
+    "panel.list",
     "panel.history",
     # PR-1.12a: a panel shell's reads, over the API.
     "pty.info",
@@ -731,6 +737,7 @@ SAMPLES = {
         "ordinal": 2,
     },
     ("panel.key", p.REQUEST): {"pty": 7, "history": ID, "handle": "s-4"},
+    ("panel.list", p.REQUEST): {"session": ID, "pty": 7},
     ("panel.history", p.REQUEST): {
         "key": ID,
         "shells": [{"ordinal": 0, "pty": 7, "text": "what the widget shows", "keep": False}],
@@ -1124,7 +1131,20 @@ REPLIES = {
     "subscribe": {"items": 12, "ptys": 2},
     "attach": {"cols": 120, "rows": 40, "active": False, "sized_for": "desktop", "modes": ["?1004h", ">5u"]},
     "detach": {},
-    "spawn": {"pty": 8, "cols": 120, "rows": 40, "handle": "s-4", "cwd": "/home/u/project"},
+    "spawn": {"pty": 8, "cols": 120, "rows": 40, "handle": "s-4", "cwd": "/home/u/project", "ordinal": 2},
+    "panel.list": {
+        "shells": [
+            {
+                "pty": 9,
+                "ordinal": 2,
+                "sandboxed": False,
+                "cwd": "/home/u/project",
+                "cols": 120,
+                "rows": 40,
+                "running_command": True,
+            }
+        ]
+    },
     "prompt": {},
     "switch": {},
     "mention": {},
