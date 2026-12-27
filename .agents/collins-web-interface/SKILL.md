@@ -44,7 +44,7 @@ block, raise out of a callback, or leave a descriptor behind.
 | `service/webdrafts.py` | New-session drafts: `decide` (where a save's text goes), `before_client_write` (what a window's write keeps), both pure, and `Desk`, which applies them to `AppState`, with the page memory and the limits |
 | `remotelink.py` | The claude.ai link of a transcript (`url_for`, `LinkCache`), and what the CLI's settings say of turning Remote Control on by itself (`on_at_startup`: `RC_ON`, `RC_OFF_MANAGED`, `RC_OFF`, `RC_UNSET`) |
 | `webauth.py` | The rules, pure: `bind_allowed`, `parse_sources`, `source_allowed`, `address_is_own`, `host_allowed`, `SourceBuckets`; and for pairing, `DeviceBook`, `DeviceFile`, `PairingCodes`, cookies, CSRF |
-| `webcert.py` | The certificate: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
+| `webcert.py` | The certificate and the authority a phone trusts: `ensure` (blocks: openssl), `web_dir`, `der_from_pem`, `fingerprint`, `mobileconfig` |
 | `webpages.py` | The pages: strings in, HTML out. No Soup, no service object. `NEW_SESSION_JS` is the one script |
 | `webstatus.py` | `web.status` in words, for Preferences and `--check`, `--web-pair`, `--web-devices` |
 | `websettings.py` | Preferences' rows under the settings: `WebRows` (the status, the phones, the renewal) and `PairDialog`. The one client module, and GTK |
@@ -90,6 +90,27 @@ of `web.SETTINGS` changed; a failure there never fails the write.
 - `status()["problem"]` is one of `protocol.WEB_PROBLEMS`. A new one needs its
   sentence in `webstatus.PROBLEMS` (a test holds the two together) and
   `docs/api/`.
+
+## What a phone trusts
+
+Measured on the user's Android phone on 2026-12-27, with certificates made for it:
+
+- **Android installs only a `CA:TRUE` certificate** as one to trust. A `CA:FALSE`
+  one gets "a private key is required to install a certificate".
+- **Chrome there ignores an installed authority's name constraints**: a certificate
+  for another address, signed by an authority fenced to ours, loaded with no warning.
+  So the fence protects nobody on Android, and what does is that **the authority's
+  key is kept nowhere** (`webcert._sign`): it goes from the first openssl's stdout to
+  the second's stdin. Never write it, log it, or put it in a `Result`. The
+  constraints stay for whoever enforces them (OpenSSL does).
+- **Chrome goes on marking a host "not secure"** once its warning was passed, on
+  every port of it and with a certificate it trusts by then. An incognito tab tells
+  the two apart.
+- The fingerprint shown everywhere, `cert_sha256`, `/collins.crt` and the profile
+  are the authority's (`ca.pem`). `cert.pem` is served alone, without it.
+- An authority with no DNS name in its constraints may sign for every DNS name, so
+  one with no `web_names` is fenced to `collins.invalid`. The leaf's CN has spaces:
+  openssl holds a CN that could be a hostname to the constraints too.
 
 ## Collins accepts, libsoup serves
 
@@ -361,7 +382,7 @@ notices. The records are the window's (`collins-composer-and-new-chat`).
 
 ## Rules that hold for every later PR
 
-- Never a plain-HTTP listener, or a certificate that can sign another. A bind on
+- Never a plain-HTTP listener, or a key kept that can sign a certificate. A bind on
   every address (`*`, `0.0.0.0`) and a list of everybody (`*`) are the person's to
   write (the user's ruling, 2026-12-27) and never a default.
 - Every response goes through `_respond` or `_refuse`, which put `HEADERS` on it.

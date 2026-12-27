@@ -1,8 +1,8 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 
-"""The web interface's certificate (mobile-web spec §3.3): one self-signed
-leaf for one address, never an authority, and made again only when it has to
-be."""
+"""The web interface's certificate (mobile-web spec §3.3): one leaf for one
+address, signed by an authority whose key is kept nowhere, and made again only
+when it has to be."""
 
 import base64
 import hashlib
@@ -28,25 +28,32 @@ BIND = "192.168.1.20"
 NOW = 1_800_000_000.0
 LIFE = 825 * 86400
 
-# An openssl that notes what it was asked and answers from the environment:
-# FAKE_FAIL names the subcommand that fails, FAKE_CA makes an authority. The
-# certificate is no real one, only bytes the module looks at.
+# An openssl that notes what it was asked and what it read, and answers from the
+# environment: FAKE_FAIL is the step that fails (`ca`, `req` or `verify`),
+# FAKE_WRONG the certificate (`ca` or `req`) that is of the other kind. The
+# certificates are no real ones, only bytes the module looks at.
 FAKE = f"""#!{sys.executable}
 import base64, json, os, secrets, sys
 args = sys.argv[1:]
+step = "ca" if args[0] == "req" and "-CA" not in args else args[0]
+given = sys.stdin.read()
 with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps([os.getcwd(), args]) + "\\n")
-if os.environ.get("FAKE_FAIL") == args[0]:
-    if args[0] == "req":
+    log.write(json.dumps([os.getcwd(), args, given]) + "\\n")
+if os.environ.get("FAKE_FAIL") == step:
+    if step == "req":
         open(args[args.index("-keyout") + 1], "w").write("half a key")
     sys.stderr.write("x" * 600 + " no such curve\\n")
     sys.exit(1)
 if args[0] == "req":
-    constraints = "040530030101ff" if os.environ.get("FAKE_CA") else "04023000"
+    authority = (step == "ca") != (os.environ.get("FAKE_WRONG") == step)
+    constraints = "040830060101ff020100" if authority else "04023000"
     der = secrets.token_bytes(40) + bytes.fromhex("0603551d130101ff" + constraints)
     body = base64.b64encode(der).decode()
-    with open(args[args.index("-keyout") + 1], "w") as key:
-        key.write("key of " + body)
+    if step == "ca":
+        sys.stdout.write("AUTHORITY KEY")
+    else:
+        with open(args[args.index("-keyout") + 1], "w") as key:
+            key.write("key of " + body)
     with open(args[args.index("-out") + 1], "w") as cert:
         cert.write("-----BEGIN CERTIFICATE-----\\n" + body + "\\n-----END CERTIFICATE-----\\n")
 """
@@ -76,26 +83,47 @@ def files(directory):
 # -- what is asked of openssl ----------------------------------------------------------
 
 
-def test_the_command_is_the_spec_s():
-    argv = webcert.cert_argv(BIND, "nas.lan box", "my-host", 825, "0f" * 16)
-    assert argv == [
+def test_the_commands_are_the_spec_s():
+    new = [
         "req", "-x509", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
         "-sha256", "-days", "825", "-set_serial", "0x" + "0f" * 16,
+    ]  # fmt: skip
+    assert webcert.anchor_argv(BIND, "nas.lan box", "my-host", 825, "0f" * 16) == [
+        *new, "-subj", "/CN=Collins CA for 192.168.1.20/O=Collins (my-host)",
+        "-keyout", "/dev/stdout", "-out", "ca.pem.tmp",
+        "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+        "-addext", "keyUsage=critical,keyCertSign",
+        "-addext", "extendedKeyUsage=serverAuth",
+        "-addext",
+        "nameConstraints=critical,permitted;IP:192.168.1.20/255.255.255.255,"
+        "permitted;DNS:nas.lan,permitted;DNS:box",
+    ]  # fmt: skip
+    assert webcert.cert_argv(BIND, "nas.lan box", "my-host", 825, "0f" * 16) == [
+        *new, "-subj", "/CN=Collins at 192.168.1.20/O=Collins (my-host)",
+        "-CA", "ca.pem.tmp", "-CAkey", "/dev/stdin",
         "-keyout", "cert.key.tmp", "-out", "cert.pem.tmp",
-        "-subj", "/CN=192.168.1.20/O=Collins (my-host)",
         "-addext", "basicConstraints=critical,CA:FALSE",
         "-addext", "keyUsage=critical,digitalSignature",
         "-addext", "extendedKeyUsage=serverAuth",
         "-addext", "subjectAltName=IP:192.168.1.20,DNS:nas.lan,DNS:box",
-    ]
+    ]  # fmt: skip
 
 
-def test_nothing_here_makes_an_authority():
-    argv = webcert.cert_argv("fd00::1", [], "h", 825, "1")
-    assert "basicConstraints=critical,CA:FALSE" in argv and "keyUsage=critical,digitalSignature" in argv
-    assert "CA:TRUE" not in " ".join(argv) and "-CA" not in argv
-    names = [name for name in dir(webcert) if not name.startswith("_")]
-    assert not [name for name in names if name.startswith("ca_") or "sign" in name or "fallback" in name]
+def test_an_authority_with_no_names_is_fenced_off_every_name():
+    argv = webcert.anchor_argv("fd00::1", "not_a_name", "h", 825, "1")
+    everything = ":".join(["ffff"] * 8)
+    fence = f"permitted;IP:fd00::1/{everything},permitted;DNS:collins.invalid"
+    assert argv[-1] == f"nameConstraints=critical,{fence}"
+
+
+def test_the_authority_s_key_is_written_nowhere(fake, web, caplog):
+    caplog.set_level("DEBUG")
+    assert webcert.ensure(web, BIND, []).ok
+    assert [given for _cwd, _argv, given in fake()] == ["", "AUTHORITY KEY", ""]
+    assert set(files(web)) == {"cert.key", "cert.pem", "ca.pem", "cert.json"}
+    assert not [name for name, held in files(web).items() if b"AUTHORITY KEY" in held]
+    assert "AUTHORITY KEY" not in caplog.text
+    assert not [argv for _cwd, argv, _given in fake() if "AUTHORITY KEY" in " ".join(argv)]
 
 
 def test_the_sans_are_the_address_and_the_names_that_are_names():
@@ -111,6 +139,7 @@ def test_the_sans_are_the_address_and_the_names_that_are_names():
 def test_only_an_address_gets_into_an_argument(bind):
     for call in (
         lambda: webcert.wanted_sans(bind, []),
+        lambda: webcert.anchor_argv(bind, [], "h", 825, "1"),
         lambda: webcert.cert_argv(bind, [], "h", 825, "1"),
         lambda: webcert.mobileconfig(b"der", "h", bind),
     ):
@@ -151,24 +180,25 @@ def test_a_certificate_is_made_once_and_then_found(fake, web):
     assert made.ok and made.made and made.problem == "" and made.replaced == ""
     assert made.sans == ("IP:192.168.1.20", "DNS:box") and made.not_after == NOW + LIFE
     assert made.made_at == NOW
-    assert (made.cert, made.key) == (web / "cert.pem", web / "cert.key")
-    der = webcert.der_from_pem(made.cert.read_text())
-    assert made.sha256 == hashlib.sha256(der).hexdigest()
+    assert (made.cert, made.key, made.anchor) == (web / "cert.pem", web / "cert.key", web / "ca.pem")
+    leaf, anchor = (webcert.der_from_pem(path.read_text()) for path in (made.cert, made.anchor))
+    assert made.sha256 == hashlib.sha256(anchor).hexdigest()  # what a phone trusts
     assert json.loads((web / "cert.json").read_text()) == {
         "sans": ["IP:192.168.1.20", "DNS:box"], "not_after": NOW + LIFE, "sha256": made.sha256,
-        "made": NOW, "replaced": "",
+        "leaf": hashlib.sha256(leaf).hexdigest(), "made": NOW, "replaced": "",
     }
-    (cwd, req), (_cwd, read_back) = fake()
-    serial = req[req.index("-set_serial") + 1]
-    assert cwd == str(web) and req == webcert.cert_argv(BIND, "box", "my-host", 825, serial[2:])
-    assert len(serial) == 34 and int(serial, 16)
-    assert read_back == ["x509", "-noout", "-fingerprint", "-sha256", "-in", "cert.pem.tmp"]
+    (cwd, ca, _given), (_cwd, req, _key), (_cwd, verify, _given) = fake()
+    serials = [argv[argv.index("-set_serial") + 1] for argv in (ca, req)]
+    assert cwd == str(web) and ca == webcert.anchor_argv(BIND, "box", "my-host", 825, serials[0][2:])
+    assert req == webcert.cert_argv(BIND, "box", "my-host", 825, serials[1][2:])
+    assert serials[0] != serials[1] and all(len(serial) == 34 and int(serial, 16) for serial in serials)
+    assert verify == webcert.VERIFY_ARGV
 
     before = files(web)
-    assert set(before) == {"cert.key", "cert.pem", "cert.json"}
+    assert set(before) == {"cert.key", "cert.pem", "ca.pem", "cert.json"}
     found = webcert.ensure(web, BIND, "box", hostname="my-host", now=NOW + LIFE - 1)
     assert found.ok and not found.made and found.sha256 == made.sha256
-    assert files(web) == before and len(fake()) == 2
+    assert files(web) == before and len(fake()) == 3
 
 
 def test_the_key_is_the_users_alone(fake, web):
@@ -221,12 +251,28 @@ def test_an_expired_one_and_a_renewed_one_are_made_again(fake, web):
     assert again.made and again.replaced == renewed.sha256
 
 
-@pytest.mark.parametrize("damage", ["cert.key", "cert.pem", "cert.json", "swapped", "garbled", "shape"])
+def test_the_self_signed_one_of_an_earlier_version_is_replaced_once(fake, web):
+    """Android never took it. It is named as what this one replaced."""
+    made = webcert.ensure(web, BIND, [], now=NOW)
+    old = hashlib.sha256(webcert.der_from_pem(made.cert.read_text())).hexdigest()
+    (web / "ca.pem").unlink()
+    info = json.loads((web / "cert.json").read_text())
+    info.pop("leaf")
+    (web / "cert.json").write_text(json.dumps({**info, "sha256": old}))
+    again = webcert.ensure(web, BIND, [], now=NOW + 1)
+    assert again.made and again.replaced == old
+    assert not webcert.ensure(web, BIND, [], now=NOW + 2).made
+
+
+@pytest.mark.parametrize(
+    "damage", ["cert.key", "cert.pem", "ca.pem", "cert.json", "swapped", "swapped-ca", "garbled", "shape"]
+)
 def test_files_that_do_not_belong_together_are_no_certificate(fake, web, damage):
     first = webcert.ensure(web, BIND, [], now=NOW)
-    if damage == "swapped":  # cut short between the description and the certificate
+    if damage.startswith("swapped"):  # cut short between the description and the certificates
         other = "-----BEGIN CERTIFICATE-----\n" + base64.b64encode(b"other").decode()
-        (web / "cert.pem").write_text(other + "\n-----END CERTIFICATE-----\n")
+        name = "ca.pem" if damage == "swapped-ca" else "cert.pem"
+        (web / name).write_text(other + "\n-----END CERTIFICATE-----\n")
     elif damage == "garbled":
         (web / "cert.json").write_text("{")
     elif damage == "shape":
@@ -237,12 +283,12 @@ def test_files_that_do_not_belong_together_are_no_certificate(fake, web, damage)
     assert webcert.read_info(web) is None
     again = webcert.ensure(web, BIND, [], now=NOW + 1)
     assert again.ok and again.made and webcert.read_info(web)["sha256"] == again.sha256
-    # What a phone may have trusted is what cert.pem held, whatever else broke.
-    if damage in ("cert.key", "cert.json", "garbled", "shape"):
+    # What a phone may have trusted is what ca.pem held, whatever else broke.
+    if damage not in ("ca.pem", "swapped-ca"):
         assert again.replaced == first.sha256
 
 
-@pytest.mark.parametrize("step", ["req", "x509"])
+@pytest.mark.parametrize("step", ["ca", "req", "verify"])
 def test_a_failing_openssl_leaves_the_old_pair(fake, web, monkeypatch, step):
     first = webcert.ensure(web, BIND, [], now=NOW)
     before = files(web)
@@ -254,17 +300,21 @@ def test_a_failing_openssl_leaves_the_old_pair(fake, web, monkeypatch, step):
     assert webcert.ensure(web, BIND, [], now=NOW).sha256 == first.sha256
 
 
-def test_an_authority_is_never_put_in_place(fake, web, monkeypatch):
+@pytest.mark.parametrize("step, said", [("ca", "CA:TRUE"), ("req", "CA:FALSE")])
+def test_a_certificate_of_the_wrong_kind_is_never_put_in_place(fake, web, monkeypatch, step, said):
     webcert.ensure(web, BIND, [], now=NOW)
     before = files(web)
-    monkeypatch.setenv("FAKE_CA", "1")
+    monkeypatch.setenv("FAKE_WRONG", step)
     refused = webcert.ensure(web, BIND, [], renew=True, now=NOW)
-    assert not refused.ok and refused.problem == "cert" and "CA:FALSE" in refused.detail
+    assert not refused.ok and refused.problem == "cert" and said in refused.detail
     assert files(web) == before
 
 
 def test_a_certificate_with_two_basic_constraints_is_no_leaf():
-    no, yes = bytes.fromhex("0603551d130101ff04023000"), bytes.fromhex("0603551d130101ff040530030101ff")
+    no, yes = bytes.fromhex("0603551d130101ff04023000"), bytes.fromhex("0603551d130101ff040830060101ff020100")
+    assert webcert.is_anchor(b"a" + yes) and not webcert.is_anchor(no) and not webcert.is_anchor(yes + no)
+    # Nor one that could have others under it: no path length.
+    assert not webcert.is_anchor(bytes.fromhex("0603551d130101ff040530030101ff"))
     assert webcert.is_leaf(b"a" + no + b"b")
     assert not webcert.is_leaf(b"a" + no + yes)
     assert not webcert.is_leaf(yes) and not webcert.is_leaf(b"nothing said")
@@ -274,7 +324,7 @@ def test_no_openssl_is_its_own_problem(tmp_path, web, monkeypatch):
     monkeypatch.setenv("COLLINS_OPENSSL", str(tmp_path / "none"))
     missing = webcert.ensure(web, BIND, [])
     assert not missing.ok and missing.problem == "openssl" and "not installed" in missing.detail
-    assert webcert.run_openssl(["version"], tmp_path) == (False, "openssl is not installed")
+    assert webcert.run_openssl(["version"], tmp_path) == (False, "openssl is not installed", b"")
 
 
 def test_a_directory_that_cannot_be_made_is_a_problem_and_no_crash(tmp_path, fake):
@@ -295,11 +345,11 @@ def test_openssl_is_looked_up_where_the_sessions_shells_look(tmp_path, monkeypat
 
 def test_an_openssl_that_hangs_is_given_up_on(tmp_path, monkeypatch, fake):
     def hang(*_args, **kwargs):
-        assert kwargs["stdin"] is subprocess.DEVNULL and "shell" not in kwargs
+        assert kwargs["input"] == b"" and "shell" not in kwargs
         raise subprocess.TimeoutExpired("openssl", kwargs["timeout"])
 
     monkeypatch.setattr(webcert.subprocess, "run", hang)
-    ok, detail = webcert.run_openssl(["req"], tmp_path)
+    ok, detail, _out = webcert.run_openssl(["req"], tmp_path)
     assert not ok and "30" in detail
 
 
@@ -374,7 +424,7 @@ def handshake(result, trusted, address):
     server.load_cert_chain(result.cert, result.key)
     client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     if trusted is not None:
-        client.load_verify_locations(trusted.cert)
+        client.load_verify_locations(trusted.anchor)
     with socket.create_server((address, 0)) as listener:
 
         def serve():
@@ -395,7 +445,7 @@ def handshake(result, trusted, address):
 
 
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
-def test_the_real_openssl_makes_a_leaf_for_one_address(tmp_path, monkeypatch):
+def test_the_real_openssl_makes_a_leaf_for_one_address_and_an_authority_for_no_other(tmp_path, monkeypatch):
     monkeypatch.delenv("COLLINS_OPENSSL", raising=False)
     monkeypatch.setattr(clisetup, "_search_base", None)
     made = webcert.ensure(tmp_path / "a", "127.0.0.1", "nas.lan", hostname="h" * 60)
@@ -411,10 +461,10 @@ def test_the_real_openssl_makes_a_leaf_for_one_address(tmp_path, monkeypatch):
     assert after("X509v3 Subject Alternative Name:") == "IP Address:127.0.0.1, DNS:nas.lan"
     assert "ecdsa-with-SHA256" in text and "prime256v1" in text
     end = subprocess.run(
-        ["openssl", "x509", "-in", made.cert, "-noout", "-enddate", "-fingerprint", "-sha256"],
+        ["openssl", "x509", "-in", made.anchor, "-noout", "-enddate", "-fingerprint", "-sha256"],
         capture_output=True, text=True, check=True,
     ).stdout
-    assert webcert.fingerprint(webcert.der_from_pem(made.cert.read_text())) in end
+    assert webcert.fingerprint(webcert.der_from_pem(made.anchor.read_text())) in end
     # Our own date is never later than the certificate's.
     not_after = ssl.cert_time_to_seconds(end.splitlines()[0].partition("=")[2])
     assert 0 <= not_after - made.not_after < 600
@@ -429,6 +479,27 @@ def test_the_real_openssl_makes_a_leaf_for_one_address(tmp_path, monkeypatch):
         handshake(other, made, "127.0.0.1")
     v6 = webcert.ensure(tmp_path / "c", "fd00::1", [])
     assert v6.ok and v6.sans == ("IP:fd00::1",), v6.detail
+
+    # The authority's key, were it kept, could sign for nothing else.
+    fence = tmp_path / "d"
+    fence.mkdir()
+    ok, _detail, key = webcert.run_openssl(webcert.anchor_argv(BIND, [], "h", 9, "1"), fence)
+    assert ok
+    for wanted, verified in ((BIND, True), ("192.168.1.21", False)):
+        assert webcert.run_openssl(webcert.cert_argv(wanted, [], "h", 9, "2"), fence, key)[0]
+        assert webcert.run_openssl(webcert.VERIFY_ARGV, fence)[0] is verified, wanted
+    # On every address, the fence is all of them and no other.
+    several = [BIND, "10.0.0.7", "fd00::1"]
+    ok, _detail, more = webcert.run_openssl(webcert.anchor_argv(several, [], "h", 9, "1"), fence)
+    assert ok
+    for wanted, verified in ((several, True), (["fd00::1"], True), ([BIND, "fd00::2"], False)):
+        assert webcert.run_openssl(webcert.cert_argv(wanted, [], "h", 9, "2"), fence, more)[0]
+        assert webcert.run_openssl(webcert.VERIFY_ARGV, fence)[0] is verified, wanted
+    ok, _detail, key = webcert.run_openssl(webcert.anchor_argv(BIND, [], "h", 9, "1"), fence)
+    assert ok
+    named = [arg.replace(f"IP:{BIND}", "DNS:example.com") for arg in webcert.cert_argv(BIND, [], "h", 9, "3")]
+    assert webcert.run_openssl(named, fence, key)[0]
+    assert not webcert.run_openssl(webcert.VERIFY_ARGV, fence)[0]
 
 
 def test_a_listener_on_every_address_has_one_certificate_for_them(fake, tmp_path, monkeypatch):

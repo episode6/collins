@@ -178,7 +178,7 @@ class Certificate:
     result: webcert.Result
     bind: webauth.Address | None = None
     tls: Gio.TlsCertificate | None = None
-    der: bytes = b""
+    anchor: bytes = b""  # the authority that signed it, as DER: what a phone trusts
 
 
 @dataclass(frozen=True)
@@ -480,8 +480,8 @@ class WebFront:
             if not result.ok:
                 return Certificate(result)
             tls = Gio.TlsCertificate.new_from_files(str(result.cert), str(result.key))
-            der = webcert.der_from_pem(result.cert.read_text(encoding="ascii"))
-            return Certificate(result, asked.bind, tls, der)
+            anchor = webcert.der_from_pem(result.anchor.read_text(encoding="ascii"))
+            return Certificate(result, asked.bind, tls, anchor)
         except Exception as err:
             log.exception("web interface: no certificate")
             return Certificate(webcert.Result(ok=False, problem=webcert.PROBLEM_CERT, detail=str(err)))
@@ -1203,16 +1203,16 @@ class WebFront:
     # -- the certificate's pages, and the style sheet
 
     def _cert_page(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
-        model = {"fingerprint": webcert.fingerprint(self._certificate.der)}
+        model = {"fingerprint": webcert.fingerprint(self._certificate.anchor)}
         self._respond(msg, 200, HTML, webpages.render_cert(model, self._language(msg)))
 
     def _cert_file(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         msg.get_response_headers().replace("Content-Disposition", 'attachment; filename="collins.crt"')
-        self._respond(msg, 200, "application/x-x509-ca-cert", self._certificate.der)
+        self._respond(msg, 200, "application/x-x509-ca-cert", self._certificate.anchor)
 
     def _cert_profile(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
         where = reached_at(self.settings.bind)
-        profile = webcert.mobileconfig(self._certificate.der, socket.gethostname(), where)
+        profile = webcert.mobileconfig(self._certificate.anchor, socket.gethostname(), where)
         self._respond(msg, 200, "application/x-apple-aspen-config", profile)
 
     def _css(self, msg: Soup.ServerMessage, _asked: _Asked) -> None:
@@ -1316,7 +1316,7 @@ class WebFront:
         }
         if self._certificate is not None:
             result = self._certificate.result
-            status["cert_sha256"] = webcert.fingerprint(self._certificate.der)
+            status["cert_sha256"] = webcert.fingerprint(self._certificate.anchor)
             status["cert_expires"] = result.not_after
             if result.replaced:
                 status["cert_replaced"] = result.made_at

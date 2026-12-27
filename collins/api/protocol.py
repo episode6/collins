@@ -3386,9 +3386,9 @@ _TABLE: tuple[MessageType, ...] = (
                 # `detail` is the system's own words on it, "" for none.
                 "problem": _req(_SHORT),
                 "detail": _req(_s(ARG_TEXT_MAX)),
-                # The certificate it serves: its SHA-256 fingerprint as a
-                # phone shows it (pairs of upper-case hex digits with colons),
-                # and when it expires. "" and 0 before there is one.
+                # The certificate a phone has to trust, which signed the one it
+                # serves: its SHA-256 fingerprint as a phone shows it (pairs of
+                # upper-case hex digits with colons), and when it expires. "" and 0 before there is one.
                 "cert_sha256": _req(_s(WEB_FINGERPRINT_MAX)),
                 "cert_expires": _req(_NUM),
                 # Only when this certificate took another's place, so that

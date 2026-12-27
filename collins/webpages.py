@@ -418,8 +418,8 @@ def render_cert(model: dict, lang: str) -> str:
             lang,
             N_(
                 "Your phone warns about this site until it trusts the certificate below. Collins made it on "
-                "the machine you are connected to. It is valid for this address alone and cannot vouch for "
-                "any other site."
+                "the machine you are connected to, signed this site's own certificate with it, and kept no "
+                "key that could sign another."
             ),
         ),
         f"<h2>{_t(lang, N_('Fingerprint (SHA-256)'))}</h2>",
@@ -440,6 +440,13 @@ def render_cert(model: dict, lang: str) -> str:
             N_("Choose Install anyway, then the file you downloaded (collins.crt)."),
             N_("Close this page and open it again. The warning is gone."),
         ),
+        _paragraph(
+            lang,
+            N_(
+                "Chrome can go on marking the site as not secure after you went past its warning. A new "
+                "incognito tab shows whether the certificate is trusted."
+            ),
+        ),
         "<h2>iPhone</h2>",
         f'<a class="row" href="/collins.mobileconfig">{_t(lang, N_("Download the profile"))}</a>',
         _steps(
@@ -458,7 +465,8 @@ def render_cert(model: dict, lang: str) -> str:
             ),
         ),
     ]
-    return _page(lang, N_("Trust this certificate"), "\n".join(parts))
+    heading = _t(lang, N_("Trust this certificate"))
+    return _page_named(lang, heading, "\n".join(parts), back=_back("/", "Collins"))
 
 
 # -- pairing ---------------------------------------------------------------------------
@@ -668,6 +676,8 @@ def render_home(model: dict, lang: str) -> str:
         )
     parts.append(_list(items))
     parts.append(f'<a class="row" href="/projects/new">{_t(lang, N_("Add project"))}</a>')
+    # Who paired by the QR code never saw the pairing page's link to it.
+    parts.append(f'<p><a href="/cert">{_t(lang, N_("Trust this certificate"))}</a></p>')
     parts.append(_button(lang, "/logout", N_("Unpair this phone"), model["csrf"], quiet=True))
     return _page(lang, N_("Projects"), "\n".join(parts))
 

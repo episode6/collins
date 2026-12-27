@@ -623,6 +623,11 @@ def test_a_chat_leads_back_to_the_chats():
 
 def test_adding_a_project():
     assert "/projects/new" in Page(webpages.render_home(home(), "en")).all("a", "href")
+
+
+def test_who_paired_by_a_qr_code_finds_the_certificate_from_the_projects():
+    assert "/cert" in Page(webpages.render_home(home(), "en")).all("a", "href")
+    assert "/" in Page(webpages.render_cert({"fingerprint": "AB"}, "en")).all("a", "href")
     html = webpages.render_add_project(adding(path="~/x", trust=True, notice=("no", {})), "en")
     assert 'value="~/x"' in html and " checked>" in html and '<p class="notice">no</p>' in html
     assert " checked>" not in webpages.render_add_project(adding(), "en")

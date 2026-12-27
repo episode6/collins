@@ -2252,21 +2252,28 @@ A phone needs two things, once each: to trust the certificate, and to be paired.
 ### Trust the certificate
 
 Collins makes a certificate of its own for the address, and the phone has to be
-told to trust it, once. It can vouch for that address (and your names) and
-nothing else: it cannot sign a certificate for any other site.
+told to trust what signed it, once. Android takes only a certificate authority's
+certificate for that, so Collins makes an authority, has it sign the one
+certificate, and throws the authority's key away without ever writing it to
+disk: nothing is left that could sign for another site.
 
-Open `https://192.168.1.20:7443/cert` on the phone and go past the warning. The
+Open `https://192.168.1.20:7443/cert` on the phone and go past the warning
+(*Trust this certificate* on the projects and pairing pages leads there too). The
 page shows the certificate's fingerprint. Compare it with the one in Preferences
 (*Status*), or the one `collins-service --web-pair` prints on the service's
 machine, before you install anything.
 
 - **Android**: *Download the certificate*, then in Settings search for *CA
-  certificate*, choose *Install anyway* and pick the file.
+  certificate*, choose *Install anyway* and pick the file. Firefox ignores it
+  until *Use third party CA certificates* is on in its secret settings (tap the
+  logo in *About Firefox* until they appear).
 - **iPhone** (written from Apple's documentation, not tested on one):
   *Download the profile*, install it under *Profile Downloaded* in Settings,
   then switch it on under General → About → *Certificate Trust Settings*.
 
-Open the page again and the warning is gone. **Another address or other names
+Open the page again and the warning is gone. Chrome can go on marking an address
+as not secure after you went past its warning there; an incognito tab shows
+whether the certificate is trusted. **Another address or other names
 make a new certificate**: each phone has to trust the new one, and the old one can
 be removed from it. *Status* says when it last changed.
 

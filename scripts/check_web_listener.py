@@ -163,7 +163,7 @@ from collins import webauth, webcert  # noqa: E402
 from collins.service import ptyserver, web  # noqa: E402
 
 LOOPBACK = "127.0.0.1"
-CERT = f"{E2E}/web/{webcert.CERT_FILE}"
+ANCHOR = f"{E2E}/web/{webcert.ANCHOR_FILE}"
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 LOG = f"{E2E}/service.log"
 SECRETS: list[str] = []  # what no log may have
@@ -181,7 +181,7 @@ def check(label: str, ok: bool, detail: object = "") -> None:
         print(f"FAIL  {label}  {detail}")
 
 
-def Phone(port, anchor=CERT, **kw):  # noqa: N802
+def Phone(port, anchor=ANCHOR, **kw):  # noqa: N802
     return web_client.Phone(port, anchor, **kw)
 
 
@@ -290,14 +290,14 @@ def check_pages(service: Service, phone: web_client.Phone) -> None:
     check("it says where it listens", status["url"] == f"https://{LOOPBACK}:{phone.port}/", status)
     check("with nothing wrong", (status["problem"], status["detail"]) == ("", ""), status)
     code, headers, body = phone.get("/cert")
-    check("/cert loads, the certificate checked against itself alone", code == 200, code)
+    check("/cert loads, the certificate checked against its authority alone", code == 200, code)
     check("its fingerprint is on the page", status["cert_sha256"].encode() in body)
     for name, value in web.HEADERS.items():
         check(f"with {name}", headers.get(name) == value, headers.get(name))
-    with open(CERT, encoding="ascii") as fh:
+    with open(ANCHOR, encoding="ascii") as fh:
         der = webcert.der_from_pem(fh.read())
     code, headers, body = phone.get("/collins.crt")
-    check("/collins.crt is the certificate", code == 200 and body == der, code)
+    check("/collins.crt is what a phone trusts", code == 200 and body == der, code)
     check("as a file to install", headers.get("Content-Type") == "application/x-x509-ca-cert", headers)
     code, headers, body = phone.get("/collins.mobileconfig")
     check("/collins.mobileconfig carries it", code == 200 and b"com.apple.security.root" in body, code)
@@ -886,7 +886,7 @@ def check_taken_port(service: Service) -> None:
 
 def check_another_address(service: Service) -> None:
     old = f"{E2E}/old.pem"
-    shutil.copy(CERT, old)
+    shutil.copy(ANCHOR, old)
     before = service.status()["cert_sha256"]
     port = free_port()
     service.set(web_bind="127.0.0.2", web_port=port)

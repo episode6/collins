@@ -755,8 +755,10 @@ the host's network. A connection carries one response and ends after 30 s idle
 or 60 s in all; the early handler decides source, `Host`, method, length and
 rate from the headers, and holds every body to 512 KiB (kept only for an
 accepted POST, the connection closed past it), since libsoup reads a refused
-request's body all the same. The certificate is self-signed, for its address
-and names alone, and can sign nothing. **A browser is let in by pairing**:
+request's body all the same. The certificate is for its address and names
+alone and can sign nothing; the authority that signed it is what a phone trusts
+(Android takes no other), and **its key is kept nowhere**: made, used once and
+dropped within `webcert.ensure`, through pipes, never a file or a log. **A browser is let in by pairing**:
 every path but `/pair`, `/cert` and its two files and the style sheet is a 303 to
 `/pair` without a paired device's cookie (`webauth.DeviceBook` over
 `devices.json`, hashes only; `WebFront._public` and `_paired` are the two route
@@ -995,7 +997,7 @@ local with `debug.local` (`e2e_service.drop_local`, D60).
 | What a session's launch able to route needs (the tools found, the reach socket, the pty, and as `env` the variables of `reach_session_env`; the launcher reads it once) and what `pasta` said beside it (`.err`) | `$XDG_RUNTIME_DIR/collins/<app id>/reach/<uuid>.json` (0600 in a 0700 directory; no box may be given it; removed with the launch, the rest swept at a service start; with no runtime dir, `~/.local/state/collins/reach/<app id>/`) |
 | Which sessions launch able to route to a client's network (client reach: session id → bool, read on resume, a forward carries it, removed with the session's other records) | `state.json` (`reach_sessions`, the service's alone: `AppState.reach_session` / `set_reach_session`) |
 | Each session's own variables (session id → its `NAME=value` lines as typed; a forward carries them, removed with the session's other records), over the settings `session_env` and `reach_session_env` | `state.json` (`session_envs`, the service's alone, by `env.set`: `AppState.session_env` / `set_session_env`) |
-| The web interface's certificate, its key and what it was made for (`cert.pem`, `cert.key` 0600, `cert.json`; `webcert.py`) | `~/.local/share/collins/<app id>/web/` (0700) |
+| The web interface's certificate, its key, the authority's certificate that phones trust (no key of it is kept) and what they were made for (`cert.pem`, `cert.key` 0600, `ca.pem`, `cert.json`; `webcert.py`) | `~/.local/share/collins/<app id>/web/` (0700) |
 | The phones paired with it (device id → name, times, source and a SHA-256 of its token, never the token; `webauth.DeviceFile`) | `devices.json` (0600) in the same directory, the service's alone |
 | The keeper's socket, the pid file it writes beside it and the `flock` it holds for its life (a second keeper for the path exits 0 on it) | `<runtime dir>/collins/<app id>/keeper.sock`, `keeper.pid` and `keeper.lock` |
 | The keeper's systemd user unit (never enabled by a package; started on demand by the service, which spawns `collins-keeper` itself where there is none) | `data/collins-keeper.service`, installed beside the service's by `collins --install-desktop` or `collins-service --install-server-units` (the packages: PR-3.7) |
