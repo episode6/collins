@@ -218,6 +218,25 @@ def test_an_item_event_moves_one_property_and_announces_it(world):
     assert remote.get_item(ids["alpha2"]).status == "open"
 
 
+def test_a_command_nobody_sees_is_the_services_word(world):
+    store, remote, _state, ids, link = world
+    item, core = remote.get_item(ids["alpha2"]), store._core
+    said = []
+    item.connect("notify::unseen-command", lambda one, _pspec: said.append(one.unseen_command))
+    assert item.unseen_command is False
+    core.shells.unseen = frozenset({ids["alpha2"]})
+    core.unseen_changed({ids["alpha2"]})
+    assert item.unseen_command is True and said == [True]
+    assert remote.get_item(ids["alpha1"]).unseen_command is False
+    # An event about something else, or one of a service that has no such
+    # field, says nothing of it.
+    link.dispatch({"t": "item", "session": ids["alpha2"], "busy": True})
+    assert item.busy and item.unseen_command is True
+    core.shells.unseen = frozenset()
+    core.unseen_changed({ids["alpha2"]})
+    assert item.unseen_command is False and said == [True, False]
+
+
 def test_a_rename_is_a_request_the_service_carries_out(world):
     store, remote, state, ids, _link = world
     refreshed = []

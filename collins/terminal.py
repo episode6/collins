@@ -2192,6 +2192,10 @@ class TerminalTab(Gtk.Box):
         # `ReachChip.network_standing` when the Network terminals last heard.
         self._network_standing: tuple = ()
         self._found_source = 0
+        # The one of them the service marked `front`, until the beat after
+        # which its page is brought forward (`_front_found_shell`).
+        self._front_pty: int | None = None
+        self._front_source = 0
         self._records_source: int | None = None
         # The new-chat screen, while the tab is one (None after begin_session
         # or for a tab that never was), and the draft id its panel history is
@@ -6687,6 +6691,7 @@ class TerminalTab(Gtk.Box):
         """The tab is closing for good: end every panel shell's pty on the
         service, one it found running and has not shown yet included. After
         `save_panel_history`, which reads their models."""
+        self._drop_front()
         link = apilink.current()
         for entry in self._take_found_shells():
             if link is not None and apilink.has(protocol.CAP_SHELLS):
@@ -6725,6 +6730,7 @@ class TerminalTab(Gtk.Box):
         if not self.keeps_shells():
             self.release_panel_ptys()
             return
+        self._drop_front()
         self._take_found_shells()
         for shell in self._dock.shell_pages():
             detach = getattr(shell, "detach_pty", None)
@@ -6736,8 +6742,10 @@ class TerminalTab(Gtk.Box):
         which panel shells it has already. Those a page of the saved layout
         names are attached as `restore_panel_layout` rebuilds it; the rest
         (another device opened them, `run_in_terminal` did with no tab here, a
-        window died before it saved) get a page each a beat later. A fork and
-        a new chat have none to find."""
+        window died before it saved) get a page each a beat later. The one the
+        agent last typed into while no client showed the session (`front`) is
+        brought forward then, whichever way it got its page. A fork and a new
+        chat have none to find."""
         self._take_found_shells()
         self._shells_listed = False
         if self.fork or self.is_new_chat or not apilink.has(protocol.CAP_SHELLS_KEPT):
@@ -6757,6 +6765,11 @@ class TerminalTab(Gtk.Box):
             _log.info("the panel shells of %s could not be listed: %s", self.session_id, exc)
             return
         self._shells_listed = True
+        front = next((entry["pty"] for entry in entries if entry.get("front") is True), None)
+        if front is not None:
+            self._front_pty = front
+            if not self._front_source:
+                self._front_source = GLib.timeout_add(_PR_PAGE_SETTLE_MS, self._front_found_shell)
         shown = {shell.pty_id: shell for shell in self._dock.shell_pages()}
         for entry in entries:
             page = shown.get(entry["pty"])
@@ -6789,6 +6802,28 @@ class TerminalTab(Gtk.Box):
         person asks for the panel meanwhile."""
         for entry in self._take_found_shells():
             self._dock.open_running_shell(entry)
+
+    def _front_found_shell(self) -> bool:
+        """The shell the agent last ran something in while no client showed the
+        session: on screen, as `run_in_terminal` leaves it with a tab there,
+        and the keyboard where it is. Once for each `front` the service said:
+        the attach of its page has taken the mark off."""
+        self._front_source = 0
+        pty, self._front_pty = self._front_pty, None
+        if pty is None or self.get_root() is None:
+            return GLib.SOURCE_REMOVE
+        self._show_found_shells()  # its page may be one of those
+        shell = next((s for s in self._dock.shell_pages() if s.pty_id == pty), None)
+        if shell is not None:  # none: it ended meanwhile
+            self.reveal_panel_shell(shell)
+        return GLib.SOURCE_REMOVE
+
+    def _drop_front(self) -> None:
+        """The tab goes: nothing is brought forward in it any more."""
+        if self._front_source:
+            GLib.source_remove(self._front_source)
+            self._front_source = 0
+        self._front_pty = None
 
     def clear_panel_history(self) -> None:
         """Wipe every panel tab's scrollback and the persisted history files.

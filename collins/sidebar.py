@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-25. Full change history: git log for this file.
+# fork. Last modified: 2026-12-26. Full change history: git log for this file.
 
 """Session sidebar: search, project accordion, favorites, selection mode.
 
@@ -92,7 +92,7 @@ log = logging.getLogger(__name__)
 _GHOSTTY = shutil.which("ghostty")
 _ELLIPSIZE_END = 3  # Pango.EllipsizeMode.END
 _ELLIPSIZE_START = 1  # Pango.EllipsizeMode.START
-_LENT_ICON_PX = 12  # the client access mark's, the size it has in the footer
+_LENT_ICON_PX = 12  # the client access mark's, the size it has in the footer; the terminal mark's too
 
 # Row treatment per session status: every running session wears one class (see
 # row.session-child.running in app.py), read or unread, in a tab or with none
@@ -514,6 +514,19 @@ class LentMark(Gtk.Image):
         return bool(text)
 
 
+class ShellMark(Gtk.Image):
+    """A row's word that a command runs in its session's terminal panel while
+    no window shows the session: the footer's terminal button's icon, dim
+    beside the coloured marks. Up while `SessionItem.unseen_command` holds."""
+
+    def __init__(self) -> None:
+        super().__init__(icon_name="utilities-terminal-symbolic", visible=False, valign=Gtk.Align.CENTER)
+        self.set_pixel_size(_LENT_ICON_PX)
+        self.set_margin_start(4)
+        self.add_css_class("dim-label")
+        self.set_tooltip_text(_("A command is running in this session's terminal"))
+
+
 class PlaceholderRow(Gtk.ListBoxRow):
     """Transient stand-in for a just-opened tab whose session id is still
     unknown (no transcript on disk yet). Swapped for a real SessionRow once
@@ -785,6 +798,8 @@ class SessionRow(Gtk.ListBoxRow):
         top.append(name_label)
         self._name_label = name_label
 
+        self._shell_mark = ShellMark()
+        top.append(self._shell_mark)
         self._lent_mark = LentMark(lambda: sidebar.lent_tooltip(item.session_id))
         top.append(self._lent_mark)
 
@@ -937,6 +952,10 @@ class SessionRow(Gtk.ListBoxRow):
         self._unread_handler = item.connect("notify::unread", self._on_unread_changed)
         self._lent_handler = item.connect("notify::lent", self._on_lent_changed)
         self._on_lent_changed(item, None)
+        self._unseen_command_handler = item.connect(
+            "notify::unseen-command", self._on_unseen_command_changed
+        )
+        self._on_unseen_command_changed(item, None)
         self._on_status_changed(item, None)
         self._on_state_changed(item, None)
         self._on_busy_changed(item, None)
@@ -1196,6 +1215,9 @@ class SessionRow(Gtk.ListBoxRow):
         if self._lent_handler is not None:
             self.item.disconnect(self._lent_handler)
             self._lent_handler = None
+        if self._unseen_command_handler is not None:
+            self.item.disconnect(self._unseen_command_handler)
+            self._unseen_command_handler = None
         if self._syncing_handler is not None:
             self.item.disconnect(self._syncing_handler)
             self._syncing_handler = None
@@ -1340,6 +1362,9 @@ class SessionRow(Gtk.ListBoxRow):
 
     def _on_lent_changed(self, item: SessionItem, _pspec) -> None:
         self._lent_mark.show_word(item.lent)
+
+    def _on_unseen_command_changed(self, item: SessionItem, _pspec) -> None:
+        self._shell_mark.set_visible(item.unseen_command)
 
     def _on_right_click(self, _gesture, _n_press: int, x: float, y: float) -> None:
         """The session's menu — unless the click was on the PR mark, which

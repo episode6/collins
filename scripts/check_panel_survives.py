@@ -11,8 +11,9 @@ and real shells in their terminal panels:
   page of the same strip, its scrollback there once, the keyboard with the
   agent; a sandboxed shell the same, where a box can be built (printed as
   skipped where none can);
-- a shell another client opened for the session, or `run_in_terminal` with no
-  tab here, appears as a page, and takes no keyboard;
+- a shell another client opened for the session appears as a page, behind what
+  is in front, and takes no keyboard (`check_tabless_tools.py` has the one
+  `run_in_terminal` opened with no tab here, which comes to the front);
 - a page takes the history ordinal the service filed its shell under, on a
   new page and on a restored one, and the history file and the layout saved
   later name that one;

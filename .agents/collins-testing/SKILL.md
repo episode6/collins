@@ -533,7 +533,11 @@ service's look at it); `check_detach_reopen.py` covers detach, the running row, 
 *Stop Sessions* (`service.status.ptys` empty) and `open_tabs` surviving a
 relaunch. `check_panel_survives.py` has the panel's shells across all of it (a
 command left running in one is a subshell or a `sleep`: a bare loop's shell is
-in front between two commands, which reads as nothing running). A check that needs the service's own files finds them where
+in front between two commands, which reads as nothing running). `check_tabless_tools.py`
+has what the agent does in them with no tab: the tools through the real shim, the
+row's `ShellMark`, and the terminal the next tab has in front (it counts
+`reveal_panel_shell`, so "once" is asserted and not only seen);
+`check_terminal_tools.py` has the same tool with a tab. A check that needs the service's own files finds them where
 `api.server` says: `api.sock`, `service.lock` and `local-proof` under
 `$XDG_RUNTIME_DIR/collins/<app id>/` (the helper's scratch runtime dir).
 

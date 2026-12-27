@@ -71,7 +71,7 @@ CHECK_SECONDS = {
     "check_web_listener.py": 43.0,  # measured locally (7 s of it the timeouts it waits for)
     "check_web_sidebar.py": 25.0,  # measured locally
     "check_prefs_web.py": 19.0,  # measured locally
-    "check_tabless_tools.py": 15.5,  # measured locally
+    "check_tabless_tools.py": 26.0,  # measured locally
     "check_tabless_notifications.py": 60.0,  # measured locally
     "check_tabless_presence.py": 45.0,  # measured locally
     "check_reach_launch.py": 10.5,  # measured locally (a skip in CI: no namespace there)

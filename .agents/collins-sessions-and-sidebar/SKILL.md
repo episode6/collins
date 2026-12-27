@@ -131,7 +131,8 @@ file written there in that time is late by seconds, never lost.
 as a /bg agent), `running`, `lent` (`""` | `net` | `exec`: what **this
 device** lends the row's session, client reach; never an `item` field, the
 app sets it through `RemoteStore.set_lent`, and the row shows a mark and offers
-*Stop Client Access* while it is not empty). `unread-changed`,
+*Stop Client Access* while it is not empty), `unseen_command` (below: *A
+command nobody sees*). `unread-changed`,
 `busy-changed` and `archived` signals fire from the setters so the badge and
 notification center follow without callers remembering to announce.
 
@@ -600,6 +601,10 @@ sent by `refresh_running`. `PanelShells.sync_unseen` works it out at every
 `SHELL_BUSY_POLL_MS` while a shell is filed under a session: nothing reports
 that a command began. A shell of a new-chat draft or of a session with no id
 counts for nothing, there being no row. `store.flags` has no such field.
+The row's word for it is `ShellMark`, a dim terminal icon right before the
+`LentMark`, up while the property holds and with no other test: a tab here is an
+attachment, so the service has said no already. No signal of the store's, no
+notification, nothing on a placeholder row.
 
 **Which sessions are working** is `activity.py`, GTK-free: `ActivityTracker`
 is marked by (in order of trust) the CLI's own OSC 9;4 progress termprop

@@ -213,7 +213,8 @@ Enter opens, Esc closes.
   where it started. A session still **running detached** is **re-attached**
   (`claude attach`) instead of resumed as a copy. Open sessions stay open
   as you switch between them; the sidebar marks the ones with unread
-  output.
+  output, and with a small terminal the ones that no window shows and that
+  have [a command running](#terminal-panel) in their terminal panel.
 - A slim **session footer** shows the **model** the session last answered
   with and the **effort level** it answered at, the agent's live working
   directory (click to copy), and the current **git branch** (⎇ — click to
@@ -662,13 +663,21 @@ auto-launched — below or beside the agent terminal, with **tabs of its own**:
   session, detach, quit Collins or lose its window, and the panel's shells
   keep running in the service; the session's next tab shows them where they
   were, mid-command if they were. A shell another window opened for the
-  session, or the agent's terminal tool did, is a tab there too. Shells end
+  session, or the agent's terminal tool did, is a tab there too. The one the
+  agent last ran something in while no window showed the session is in front
+  when you open it, in a panel you had hidden too, whether or not the command
+  is over; your keyboard stays with the agent, and it happens once. Shells end
   when you close them, when you stop the session (*Exit Session*, the row's
   stop button, *Stop Sessions and Quit*) and when you archive, trash or
   delete it. If the agent exits by itself with its tab open, they end with
   the tab; with no tab, they run on, and are there when you resume the
   session. Closing a session's tab for good asks first when a command is
   running in its panel; stopping it from a row that has no tab does not.
+- **A small terminal on a session's row** says that a command is running in the
+  session's panel while no window, on any of your devices, shows the session: a
+  server or a build that went on when you switched away, or that the agent
+  started since. It goes when the command ends or the session is opened. There
+  is no notification for it.
 - Scrollback **persists across restarts, per panel tab** — reopen a session
   and the panel picks up where it left off. Each session remembers its
   panel's open state, position, and size; the strip that **pages** dock
@@ -1414,8 +1423,9 @@ the session, the terminal tools use a shell of the service's own, and
   Both say which are [Network terminals](#a-terminal-on-your-network); one
   whose network has ended is used only when the agent names it by its number.
   With no window on the session the command runs all the same, in a terminal of
-  the session that is there when you open it, and the reply tells the agent that
-  nobody is watching. A command that finds the others busy gets another
+  the session that is in front when you open it, and the reply tells the agent
+  that nobody is watching. The session's row shows a small terminal while such a
+  command runs. A command that finds the others busy gets another
   terminal, up to 8 for the session.
 - **`open_in_browser(url)`** — open an `http(s)` page in your default
   browser, on the machine the window runs on (which, for a window

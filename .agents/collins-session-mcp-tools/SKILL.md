@@ -752,10 +752,14 @@ tails until the JSON-encoded size fits with a 16 KiB margin.
   (`Pty.input_pending`: a shell still running its rc files), for the pick, for a
   shell named by its number and in the refusal's counts; `read_terminal` goes by
   the foreground alone. A test that types twice into one shell patches both to 0.
+  The attached half (`toolclient._tool_busy`) holds one for the 1 s alone, by
+  `PanelTerminal.tool_typed_at`: a client has no read of what is unread, so a
+  shell slower than that to start can still be given two commands there.
 - **The shell typed into last is marked for the next client** (`Pty.front` by
   `PanelShells.typed_unseen`, one of a session at most, in memory only):
   `panel.list` says `front` on its entry until a client attaches to that shell
-  (`_req_attach`), and nothing else clears it.
+  (`_req_attach`), and nothing else clears it. What the client does with it is
+  `collins-panel-dock`'s (*The front*).
 - A shell opened that way is a panel shell of the session like any other: it
   ends when those do (`collins-panel-dock`, *What ends one*), so not with an
   agent that left by itself, and a resumed session finds it. A sandboxed
