@@ -568,7 +568,8 @@ disconnect by the client itself; nothing else ends a record but the pty's own en
 or a trash of the session included, below):
 **what is lent outlives the tab**. `on_change` tells the app of every move
 (on whatever thread), and a `parent` event makes the child's record a copy of
-the parent's when that has something on (`child_started`), the one record
+the parent's when that has something on (`child_started`; without the network for
+a child launched plainly, as start_session's `client_network: false` has it), the one record
 nobody ticked: its own from then on, so each session is stopped by itself, and
 *Stop Client Access* says how many others still have something. The reach channel closing alone (`on_reach_closed`) ends the
 streams and keeps the offers and the link. A window that dies without a

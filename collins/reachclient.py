@@ -22,11 +22,12 @@ again after one is `reachnet`'s to remember, and to ask for here.
 stands while no tab shows the session, until the person takes it back, the
 pty exits (`forget`), or the link goes. `on_change` is how the window keeps
 that in sight with no chip to do it. One record is made with nobody ticking
-anything: a session that a lent session starts is lent the same
-(`child_started`), and that is decided here, off this device's own record of
-the parent; the service only says whose child it is. It is a copy, the child's
-own from then on: whatever is taken back from the parent later, the child keeps
-until it is taken back from the child.
+anything: a session that a lent session starts is lent the same, but for the
+network when it was launched without one (`child_started`), and that is
+decided here, off this device's own record of the parent; the service only says
+whose child it is. It is a copy, the child's own from then on: whatever is taken
+back from the parent later, the child keeps until it is taken back from the
+child.
 
 Two kinds of stream are served: a command (`exec`), and a connection (`tcp`)
 to an address inside the subnets the pty's last offer named.
@@ -460,10 +461,14 @@ class ReachClient:
         session that the parent's session has just started, and it is lent
         what the parent is: decided on this device's own record of the
         parent, which must have something on, and never for a pty that has a
-        record already, whatever that one says. Any other event does nothing
-        here."""
+        record already, whatever that one says. One launched plainly (`off`:
+        `client_network: false`, or a parent that was itself launched so)
+        could not use the network, and is not lent it. Any other event does nothing here."""
         if event.get("parent") is not None:
-            self._set(event["pty"], event.get("session"), None, None, parent=event["parent"])
+            plain = not event.get("ready") and event.get("reason") == "off"
+            self._set(
+                event["pty"], event.get("session"), False if plain else None, None, parent=event["parent"]
+            )
 
     def _set(
         self,
@@ -474,9 +479,10 @@ class ReachClient:
         parent: int | None = None,
     ) -> None:
         """`set_session`, the one place a record is made or moved. With
-        *parent*, what is asked is what the parent's record has: read in the
-        same step as the child's is made, so that nothing is lent from a
-        parent whose access has just ended."""
+        *parent*, what is asked is what the parent's record has, less the
+        network when *net* is False: read in the same step as the child's is
+        made, so that nothing is lent from a parent whose access has just
+        ended."""
         if not self._has_family(protocol.CAP_REACH) or self._is_local():
             return
         with self._lock:
@@ -488,7 +494,9 @@ class ReachClient:
                 lender = self._records.get(parent)
                 if held is not None or not connected or lender is None or not lender.lends():
                     return
-                net, exec_ = lender.net, lender.grant is not None
+                net, exec_ = lender.net and net is not False, lender.grant is not None
+                if not (net or exec_):
+                    return
             before = held.switches() if held is not None else (False, False)
             if connected:
                 record = self._records.setdefault(pty_id, _Record())

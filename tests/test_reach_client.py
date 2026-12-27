@@ -614,8 +614,8 @@ def test_a_listener_that_raises_costs_nothing(world):
 
 def child_event(pty=8, parent=PTY, **fields):
     event = {
-        "t": "reach", "pty": pty, "ready": False, "reason": "off", "net": False, "exec": False, "device": "",
-        "routes": [], "streams": 0, "commands": 0, "parent": parent, **fields,
+        "t": "reach", "pty": pty, "ready": False, "reason": "starting", "net": False, "exec": False,
+        "device": "", "routes": [], "streams": 0, "commands": 0, "parent": parent, **fields,
     }  # fmt: skip
     assert isinstance(protocol.validate(dict(event), protocol.SERVICE), protocol.Message)
     return event
@@ -635,6 +635,26 @@ def test_a_child_is_lent_what_its_parent_is(world, net, exec_):
     assert world.client.state(8) == world.client.state(PTY)
     lent = (8, "exec" if exec_ else "net")
     assert heard == ([lent, lent] if net else [lent])  # and once more with the routes of its offer
+
+
+@pytest.mark.parametrize("exec_", [False, True])
+def test_a_child_launched_plainly_is_not_lent_the_network(world, exec_):
+    world.client.set_session(PTY, "s", net=True, exec_=exec_)
+    world.client.child_started(child_event(reason="off"))
+    assert world.client.has(8) is exec_
+    now = world.client.state(8)
+    assert (now["net"], now["exec"]) == (False, exec_)
+    assert world.client.state(PTY)["net"]
+
+
+@pytest.mark.parametrize(
+    "fields", [{"reason": "unavailable"}, {"reason": "failed"}, {"ready": True, "reason": ""}]
+)
+def test_a_child_asked_to_be_able_to_route_is_lent_the_network(world, fields):
+    """Whatever became of it: only a plain launch is left out."""
+    world.client.set_session(PTY, "s", net=True)
+    world.client.child_started(child_event(**fields))
+    assert world.client.state(8)["net"]
 
 
 @pytest.mark.parametrize("kinds", [("net",), ("exec_",), ("net", "exec_")])

@@ -73,6 +73,7 @@ class FakeSession:
         self.session_id = None
         self.turn_seen = False
         self.closing = False
+        self.reach_refused = False
         self.box = False  # an empty input box is up
         self.idle = False  # the shell is alone, at its prompt
         self.touched = False  # somebody typed in it
@@ -210,6 +211,29 @@ def test_a_session_that_can_route_starts_one_that_can(rig):
     rig.parent.reach_asked = True
     rig.call()
     assert rig.core.asked[-1]["reach"] is True
+
+
+@pytest.mark.parametrize("parent", [False, True])
+@pytest.mark.parametrize("asked", [False, True])
+def test_client_network_goes_over_the_parent_and_the_setting(rig, parent, asked):
+    rig.parent.reach_asked = parent
+    rig.call(client_network=asked)
+    assert rig.core.asked[-1]["reach"] is asked
+
+
+@pytest.mark.parametrize(
+    "asked,refused,said", [(True, True, True), (True, False, False), (None, True, False)]
+)
+def test_a_network_asked_for_and_not_to_be_had_is_said(rig, asked, refused, said):
+    answer = rig.call(**({} if asked is None else {"client_network": asked}))
+    session = rig.session()
+    session.reach_refused = refused
+    session.box = True
+    rig.clock.advance(POLL_MS)
+    session.session_id = "abc"
+    rig.clock.advance(POLL_MS)
+    ok, text = answer.result()
+    assert ok and ("user's network" in text) is said
 
 
 def test_a_late_session_gets_its_prompt_once(rig):

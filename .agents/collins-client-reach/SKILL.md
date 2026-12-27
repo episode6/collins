@@ -237,7 +237,9 @@ the pty's shell
 - **The decision** is `ServiceCore._reach_wanted`, in order: the request's
   `reach`; a resume's record (no record is plain, whatever the setting); a
   `--continue` is plain; a new session has `reach_new_sessions`. `start_session`
-  passes its parent's `reach_asked` on. A resume of a session the CLI's daemon
+  passes its parent's `reach_asked` on, unless its `client_network` argument
+  says; a child launched plainly (`off`) is not lent the network by the window
+  (`child_started`), only the commands. A resume of a session the CLI's daemon
   runs (`claude attach`) is never launched so: the daemon has its own network.
   `reach.restart` is refused for one (`Session.can_restart`) with nothing
   recorded: it would only be attached to again. The next service knows one by
