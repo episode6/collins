@@ -422,7 +422,9 @@ every mutation a `store.*` request). `app.state`, `app.store`,
 observe `refreshed`, `busy-changed`, `unread-changed`, `archived` and
 per-item `SessionItem` property notifications (`models.py`) on them.
 `sandboxstatus.py` holds the sandbox probe's verdict as the service reports it
-(the probe runs only on the service).
+(the probe runs only on the service). `weakly.py` (no `gi` import) is how a
+widget hands out a handler, a callback or itself without being kept alive by it
+(the rule is under *Conventions*).
 
 **Hubs, not wires.** The app repeatedly replaced lattices of hand-run signals
 with one owner that everybody subscribes to: `SessionStore` (sessions, seen
@@ -1063,6 +1065,25 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
   inside the idle cascade that announced the trigger has segfaulted GTK's
   Wayland backend; schedule such opens on a `timeout_add`, and open them with
   `focus=False` so the keyboard stays where it was.
+- **Nothing a widget holds may hold the widget.** A handler, a func setter's
+  callable (`set_draw_func`, `add_tick_callback`, a list box's filter, sort
+  and header funcs, `bind_model`, `Gtk.CallbackAction`, a `bind_property`
+  transform), a user argument, a stored callback or a stored reference that
+  sits on a widget, or on a controller, action, buffer, adjustment, popover
+  or helper the widget owns, must not strongly reach that widget or anything
+  above it. Use `weakly.connect` / `connect_fn` for handlers,
+  `weakly.callback` / `fn` for every callable handed down (`on_closed=`,
+  `on_selection=`), and `weakly.ref` behind a property for a child that
+  needs its owner. A helper function that wires a plain widget reads the
+  widget off the signal (`gesture.get_widget()`), or uses `connect_fn` with
+  the widget as owner. Never a Python `weakref` to a widget: its wrapper
+  goes while the widget lives. Clean-up that matters runs at the widget's
+  explicit end (`page_closed`, the window's close-page handler), never on
+  `destroy`. The tree is being converted module by module: `CONVERTED` in
+  `tests/test_weak_handlers.py` names the modules held to this, in which
+  **every** handler that names `self` is weak, the widget's own signals
+  included; `PENDING` in `scripts/check_widget_leak.py` names what still
+  leaks. New code follows it wherever it is.
 - **Settings.** A new setting is one entry in `state.DEFAULT_SETTINGS` (with a
   comment saying what it does and where it is read), its name in
   `state.SERVICE_SETTINGS` or `state.DEVICE_SETTINGS` (which file it lives
@@ -1188,9 +1209,9 @@ spec's `%changelog`.
 | Notifications, bell, cards, sounds, status icon, dock badge, update check, Caffeine | `notifycenter` `service/notifications` `remotenotify` `notifyoverlay` `notifypanel` `notifysound` `remotelink` `statusicon` `traymodel` `flash` `updatecheck` `caffeine` | `collins-notifications-and-tray` |
 | Everything that spends tokens or calls Anthropic: titles, models, usage, login repair, welcome, icon generation, claude.ai archive | `titles` `claudemodels` `modelcatalog` `usage` `usagepanel` `tokenrefresh` `tokensettings` `service/tokenuse` `service/jobs` `jobclient` `welcome` `welcomegate` `clisetup` `remotecli` `icongen` `remotearchive` | `collins-token-use-and-claude-api` |
 | Preferences dialog, keybindings, themes, translations | `prefs` `prefslayout` `prefssearch` `keybindings` `keymap` `keybindingsdialog` `themes` `i18n` `po/` | `collins-preferences-keybindings-i18n` |
-| Testing: unit suite rules, e2e checks, shims, headless probes, the families walker and the `caps_drop` stub, the conformance kit (MIT, `conformance/`: the client, its fake claude, its data, the CI job that runs it against the service) | `tests/` `scripts/check_*.py` `scripts/run_e2e.py` `scripts/stub_server.py` `conformance/` `scripts/run_conformance.py` `scripts/check_conformance_data.py` | `collins-testing` |
+| Testing: unit suite rules, e2e checks, shims, headless probes, the families walker and the `caps_drop` stub, the leak check and the weak-handlers walker, the conformance kit (MIT, `conformance/`: the client, its fake claude, its data, the CI job that runs it against the service) | `tests/` `scripts/check_*.py` `scripts/run_e2e.py` `scripts/stub_server.py` `conformance/` `scripts/run_conformance.py` `scripts/check_conformance_data.py` | `collins-testing` |
 | Packaging and CI: wheel, deb, rpm, PPA, COPR, AUR, the CI image, versions | `pyproject.toml` `debian/` `packaging/` `.github/` `scripts/` | `collins-packaging-and-ci` |
-| GTK / libadwaita / VTE / CSS traps that are not feature-specific | — | `collins-gtk-sharp-edges` |
+| GTK / libadwaita / VTE / CSS traps that are not feature-specific; what keeps a widget alive | `weakly` | `collins-gtk-sharp-edges` |
 
 Also in `.agents/`: `capture-screenshots` (headless captures of a throwaway
 instance), `gpl-modified-file-notices` (mandatory before committing),

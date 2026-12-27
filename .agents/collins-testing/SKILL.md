@@ -155,6 +155,18 @@ nothing. Modules with injectable transports (`usage`,
 `remotearchive`, `remoteimages`, `updatecheck`, `claudemodels`) are tested
 against fakes or a local HTTP server, never the network.
 
+**The weak-handlers test** (`tests/test_weak_handlers.py`, required; the walker
+is `tests/weak_handlers.py`). In a module of its `CONVERTED` no handler, func
+setter, transform or callback handed to a converted class names `self` unless it
+goes through `weakly`, and nothing makes a Python weak reference. A failing site
+is answered by converting it, or, for an owner that lives as long as the window
+or for a false positive, by a line in `STRONG_OK` with its reason and the pinned
+`STRONG_OK_CALLS`. Converting a module is adding its name. The walker reads
+spellings: `CATCHES`, `MISSES` and `HONEST` are the tables of what it sees, and
+what it misses (a name bound to a bound method, a lambda's `run=handler`, a user
+argument that reaches the widget, a helper that captures its own widget) is the
+leak check's to find.
+
 **E2E checks** — `scripts/check_<name>.py`, each a self-contained script that
 stages its own scratch tree and app id, builds a real `App`, drives real
 widgets (and where needed a real VTE child behind a `claude` shim on `PATH`),
@@ -512,6 +524,25 @@ its own credentials before that import and is then given no fixture
 (`check_remote_connecting.py`) names neither: no service ever starts under it, and
 only a service asks Anthropic anything. `tests/test_run_e2e.py` holds all of them
 to it.
+
+**What the window drops is freed: `check_widget_leak.py`.** One scenario per way
+a widget tree goes, each with a warm-up and three rounds. Run one alone by its
+name; `--strict` empties `PENDING`, the scenarios whose leak is known and not
+fixed (their other assertions count all the same). Two readings, the collector
+off from before the closing gesture: by reference count (the scenario's `TOPS`
+have to be gone) and after full collections (everything has to be). To add one:
+a generator `name(win, tracked, n)` in `SCENARIOS` and its `TOPS`, that opens,
+says what goes (`tracked.track_tree(root)`, `track_plain` for a helper that is no
+GObject), calls `gc.disable()`, makes the gesture, sets every local that still
+names something of it to None and yields `DROPPED`; what it does after that runs
+once the readings are taken. **Follow a widget by `GObject.weak_ref` and never by
+`weakref`** or a count of `gc.get_objects()`: a wrapper goes while its widget
+lives, and the check would pass on what leaks. A local, a closure's cell or a
+traceback of the check's own is a holder too. `weakly_live` holds
+`collins/weakly.py` to the PyGObject it runs on. The last line is
+`weakly.dead_calls`, the handlers called after their owner had gone: a `True` (the
+emitter was still in a window) wants an explanation, since it is also how a
+helper that nobody keeps (`weakly.keep`) looks.
 
 **The harness owns the service, never the window.** `start_service` replaces
 `connection.spawn_service` in the check's process with a refusal. Without it

@@ -2,6 +2,9 @@
 
 """Unit tests for the tab-DnD constraint policy (tabguard)."""
 
+import gc
+import weakref
+
 from collins.tabguard import TabGuard, stays_with_its_session
 
 
@@ -141,3 +144,80 @@ def test_a_panel_page_never_lands_in_another_session_s_dock():
         guard.on_detached(here, page)
         assert guard.should_bounce(elsewhere, page) == ("dock-1", here)
         assert stays_with_its_session(Page(network)) is told
+
+
+# -- the guard outlives what it hears of, and holds none of it ---------------
+
+
+class Dock:
+    def __init__(self) -> None:
+        self.rescue = View("rescue")
+
+    def bounce_view(self):
+        return self.rescue
+
+
+def gone(ref) -> bool:
+    gc.collect()
+    return ref() is None
+
+
+def test_a_closed_page_is_not_kept_by_its_detach():
+    guard, session, strip_a, _b = make_guard()
+    page = View("page")
+    guard.on_detached(strip_a, page)
+    ref = weakref.ref(page)
+    del page
+    assert gone(ref)
+    assert guard.should_bounce(session, View("the next page")) is None
+
+
+def test_a_view_nobody_unregistered_is_not_kept_and_no_page_is_sent_to_it():
+    guard, session, strip_a, strip_b = make_guard()
+    page = View("page")
+    guard.on_detached(strip_a, page)
+    ref = weakref.ref(strip_a)
+    del strip_a
+    assert gone(ref)
+    group, origin = guard.should_bounce(session, page)
+    assert (group, origin) == ("dock-1", None)
+    assert guard.bounce_target(group, prefer=origin) is strip_b
+
+
+def test_a_dock_is_not_kept_by_its_strips_nor_by_its_fallback():
+    guard = TabGuard()
+    dock, strip, session = Dock(), View("strip"), View("session")
+    guard.register(strip, dock)
+    guard.register(session, "session")
+    guard.set_fallback(dock, dock.bounce_view)
+    guard.unregister(strip)
+    assert guard.bounce_target(dock, prefer=strip) is dock.rescue
+    guard.register(strip, dock)
+    page = View("page")
+    guard.on_detached(strip, page)
+    ref = weakref.ref(dock)
+    del dock
+    assert gone(ref)
+    # There is no dock to send the page back to, nor one to send another to.
+    assert guard.should_bounce(session, page) is None
+    assert guard.bounce_target(None, prefer=strip) is None
+
+
+def test_a_view_registered_again_is_in_its_new_group_alone():
+    guard, session, strip_a, strip_b = make_guard()
+    guard.register(strip_a, "dock-2")
+    page = View("page")
+    guard.on_detached(strip_b, page)
+    assert guard.should_bounce(strip_a, page) == ("dock-1", strip_b)
+    guard.unregister(strip_a)
+    assert guard.bounce_target("dock-2", prefer=strip_a) is None
+
+
+def test_a_group_has_one_fallback():
+    guard = TabGuard()
+    first, second = View("first"), View("second")
+    guard.set_fallback("dock-1", lambda: first)
+    guard.set_fallback("dock-1", lambda: second)
+    assert guard.bounce_target("dock-1") is second
+    guard.clear_fallback("dock-1")
+    assert guard.bounce_target("dock-1") is None

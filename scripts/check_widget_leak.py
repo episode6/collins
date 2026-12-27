@@ -1,0 +1,949 @@
+#!/usr/bin/env python3
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""End-to-end check that what the window drops is freed.
+
+A real App on a real `collins-service`, sessions of a stand-in `claude`. Each
+scenario is one way a widget tree goes (a git page closed, the hunks a reload
+replaces, a sidebar rebuild, a panel page closed, a session put away), run once
+to warm up and then three times. Every widget of the tree and every controller
+on one is followed as a **GObject**, by `GObject.weak_ref`: in PyGObject a
+wrapper no Python object holds goes while its GObject lives on, so a Python
+weak reference (or a count of `gc.get_objects()`) says "freed" of a widget that
+leaks.
+
+There are two readings, the collector off from before the closing gesture:
+
+- **by count**, before any collection: a scenario's named classes (`TOPS`) must
+  be gone already. What dies by its reference count dies on the main thread, in
+  the close itself; what waits for the collector may die on a worker;
+- **after full collections**: everything has to be gone, each on the main
+  thread.
+
+What is still to be converted is in `PENDING`: run and printed, and its leak
+fails nothing. (What a scenario asserts of its behaviour, a moved page that
+works or a shell that runs on, always counts.) Each PR of the widget leak's
+stack takes its scenarios out.
+
+`weakly_live` holds `collins/weakly.py` itself to a real PyGObject: the shapes
+that would leak are freed through it, and a handler runs though nothing in
+Python holds its widget.
+
+    bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
+        python3 scripts/check_widget_leak.py [--strict] [SCENARIO ...]
+
+`--strict` empties PENDING; SCENARIOs run alone.
+"""
+
+import argparse
+import contextlib
+import gc
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import weakref
+from collections import Counter
+
+ROUNDS = 3
+# Leaks known and not fixed yet. A scenario leaves this set in the PR that
+# converts what it closes, and never comes back.
+PENDING = {
+    "sidebar_rebuild",
+    "git_close",
+    "git_reload",
+    "git_move",
+    "pr_close",
+    "shell_close",
+    "composer_close",
+    "attachments_close",
+    "editor_switch",
+    "session_switch",
+}
+# The classes that are gone by reference count alone, per scenario.
+_GIT = {"GitPage", "DiffView", "GitSidebar", "_HunkSection"}
+TOPS = {
+    "sidebar_rebuild": {"SessionRow"},
+    "git_close": _GIT,
+    "git_reload": {"_HunkSection"},
+    "git_move": _GIT,
+    "pr_close": {"PrViewPage"},
+    "shell_close": {"PanelTerminal"},
+    "composer_close": {"ComposerPage"},
+    "attachments_close": {"AttachmentsPage"},
+    "editor_switch": {"EditorPane"},
+    "session_switch": {"TerminalTab", "PanelDock", "EditorPane"},
+}
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--strict", action="store_true", help="no scenario is pending")
+parser.add_argument("only", nargs="*", metavar="SCENARIO")
+ARGS = parser.parse_args()
+if unknown := set(ARGS.only) - TOPS.keys() - {"weakly_live"}:
+    parser.error(f"no such scenario: {', '.join(sorted(unknown))}")
+if ARGS.strict:
+    PENDING = set()
+
+E2E = tempfile.mkdtemp(prefix="collins-leak-")
+RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
+
+# Isolation first: every one of these is read at import time somewhere below.
+os.environ.update({
+    "SHELL": "/bin/bash",
+    "COLLINS_DEBUG_API": "1",
+    "COLLINS_APP_ID": f"com.episode6.Collins.E2E.{RUN}",
+    "COLLINS_PROJECTS_DIR": f"{E2E}/projects",
+    "COLLINS_CLAUDE_CONFIG": f"{E2E}/claude.json",
+    "COLLINS_CHATS_DIR": f"{E2E}/chats",
+    "COLLINS_UPLOADS_DIR": f"{E2E}/uploads",
+    "COLLINS_PTY_STATE_DIR": f"{E2E}/pty",
+    "XDG_CONFIG_HOME": f"{E2E}/config",
+    "XDG_STATE_HOME": f"{E2E}/state",
+    "XDG_CACHE_HOME": f"{E2E}/cache",
+    "XDG_DATA_HOME": f"{E2E}/data",
+    "HOME": f"{E2E}/home",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+})
+
+HUNKS = 10
+SESSIONS = 20
+REPO = f"{E2E}/repo"
+SOURCE = f"{REPO}/big.py"
+PROJECT = f"{E2E}/projects/" + "".join(c if c.isalnum() else "-" for c in REPO)
+A = "11111111-aaaa-4aaa-8aaa-111111111111"
+B = "22222222-bbbb-4bbb-8bbb-222222222222"
+IDS = [A, B] + [f"33333333-cccc-4ccc-8ccc-{n:012d}" for n in range(SESSIONS - 2)]
+PR_URL = "https://github.com/octo/demo/pull/7"
+
+for path in (PROJECT, REPO, *(f"{E2E}/{name}" for name in ("chats", "bin", "config/collins", "home", "data"))):
+    os.makedirs(path, exist_ok=True)
+with open(f"{E2E}/claude.json", "w", encoding="utf-8") as fh:
+    fh.write("{}")
+with open(f"{E2E}/config/collins/state.json", "w", encoding="utf-8") as fh:
+    json.dump({"settings": {"welcome_seen": True, "gh_welcome_dismissed": True, "title_model": "none"},
+               "names": {A: "Session A", B: "Session B"}, "favorites": [IDS[2]]}, fh)
+for n, sid in enumerate(IDS):
+    with open(f"{PROJECT}/{sid}.jsonl", "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "user", "cwd": REPO, "sessionId": sid,
+                             "timestamp": f"2026-12-01T10:{n:02d}:00.000Z",
+                             "message": {"role": "user", "content": f"session {n}"}}) + "\n")
+
+
+def write_source(word: str) -> None:
+    """The file under git: HUNKS places that say *word*, far enough apart to
+    be a hunk each."""
+    with open(SOURCE, "w", encoding="utf-8") as fh:
+        for hunk in range(HUNKS):
+            fh.writelines(f"value_{hunk}_{i} = {i}\n" for i in range(12))
+            fh.write(f"changed_{hunk} = {word!r}\n")
+
+
+write_source("old")
+for command in (["init", "-q", "-b", "main"], ["add", "."],
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "first"]):
+    subprocess.run(["git", *command], cwd=REPO, check=True)
+write_source("new")
+
+# The stand-in: the CLI's box and what is typed into it, and Ctrl+C to leave by.
+_CLAUDE = r"""#!/usr/bin/env python3
+import os, re, sys, tty
+if "--help" in sys.argv:
+    print("  --session-id <uuid>")
+    sys.exit(0)
+if sys.argv[1:2] == ["agents"]:
+    print("[]")
+    sys.exit(0)
+if "-p" in sys.argv or "--version" in sys.argv:
+    sys.exit(0)
+tty.setraw(0)
+text = ""
+while True:
+    sys.stdout.write("\r\x1b[K\u276f\u00a0" + text)
+    sys.stdout.flush()
+    chunk = os.read(0, 4096)
+    if not chunk or b"\x03" in chunk:
+        break
+    chunk = re.sub(rb"\x1b\[(?:[IO]|20[01]~)", b"", chunk)
+    for char in chunk.decode("utf-8", "replace"):
+        text = text[:-1] if char == "\x7f" else "" if char == "\r" else text + char
+"""
+for name, text in (("claude", _CLAUDE), ("gh", "#!/bin/sh\necho '{}'\n")):
+    with open(f"{E2E}/bin/{name}", "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(f"{E2E}/bin/{name}", 0o755)
+os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import e2e_service  # noqa: E402
+
+PASSED = 0
+FAILED = 0
+
+
+def check(label: str, ok: object, detail: object = "") -> None:
+    global PASSED, FAILED
+    if ok:
+        PASSED += 1
+        print(f"  ok  {label}", flush=True)
+    else:
+        FAILED += 1
+        print(f"FAIL  {label}  {detail!r}", flush=True)
+
+
+def watchdog() -> None:
+    time.sleep(112)  # CI's run_e2e.py gives a check 120
+    print("timed out", file=sys.stderr)
+    e2e_service._stop_all()
+    os._exit(3)
+
+
+threading.Thread(target=watchdog, daemon=True).start()
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Vte", "3.91")
+gi.require_version("GtkSource", "5")
+from gi.repository import Adw, Gio, GLib, GObject, Gtk, GtkSource  # noqa: E402
+
+from collins import apilink, i18n, paneldnd, prdetail, trust, weakly  # noqa: E402
+from collins.app import App  # noqa: E402
+from collins.prstatus import PullRequest  # noqa: E402
+from collins.state import AppState  # noqa: E402
+
+
+def a_pull_request() -> dict:
+    said = prdetail.PrComment(author="reviewer", created_at="2026-12-01T09:00:00Z", body="Is this right?", url="")
+    thread = prdetail.PrThread(
+        id="PRRT_t1", path="big.py", line=1, is_resolved=False, is_outdated=False, comments=(said,)
+    )
+    return prdetail.detail_record(prdetail.PullRequestDetail(
+        summary=PullRequest(number=7, url=PR_URL, repository="octo/demo", title="A title", state="OPEN"),
+        body="What it does.", author="me", created_at="2026-12-01T09:00:00Z", base_ref="main", head_ref="topic",
+        base_oid="a", head_oid="b", head_repository="", additions=1, deletions=1, changed_files=0, labels=(),
+        checks=(), timeline=(thread,), files=(), threads=(thread,), viewer_is_author=True,
+    ))
+
+
+i18n.init(AppState().get_setting("language"))
+trust.trust_dir(REPO)
+e2e_service.start_service(stubs={"pr_detail": a_pull_request()})
+app = App()
+
+
+# -- what is followed --------------------------------------------------------
+
+
+class Tracked:
+    """The objects one round drops, each with the thread that finalized it.
+    Nothing in here holds one."""
+
+    def __init__(self) -> None:
+        self._labels: dict[int, str] = {}
+        self._freed: dict[int, str] = {}  # number -> thread
+        self._numbers: dict[int, int] = {}  # a GObject's address -> its number
+        self._refs: list = []
+
+    def _add(self, label: str) -> int:
+        number = len(self._labels)
+        self._labels[number] = label
+        return number
+
+    def track(self, obj) -> None:
+        known = self._numbers.get(hash(obj))  # by its address, which a freed one's successor can have
+        if known is not None and known not in self._freed:
+            return
+        number = self._numbers[hash(obj)] = self._add(type(obj).__name__)
+        freed = self._freed
+        obj.weak_ref(lambda: freed.__setitem__(number, threading.current_thread().name))
+
+    def track_plain(self, obj) -> None:
+        """A helper that is no GObject: Python's own reference is right for it."""
+        number, freed = self._add(type(obj).__name__), self._freed
+        self._refs.append(
+            weakref.ref(obj, lambda _r: freed.__setitem__(number, threading.current_thread().name))
+        )
+
+    def track_tree(self, root, without=None) -> None:
+        """*root* and every widget under it, each with its controllers; not
+        what is under *without*."""
+        todo = [root]
+        while todo:
+            widget = todo.pop()
+            if widget is without:
+                continue
+            self.track(widget)
+            controllers = widget.observe_controllers()
+            for i in range(controllers.get_n_items()):
+                self.track(controllers.get_item(i))
+            child = widget.get_first_child()
+            while child is not None:
+                todo.append(child)
+                child = child.get_next_sibling()
+
+    def forget_kept(self, root) -> None:
+        """What the gesture kept in the tree of *root* was not dropped."""
+        shown = Tracked()
+        shown.track_tree(root)
+        for address in shown._numbers.keys() & self._numbers.keys():
+            number = self._numbers[address]
+            if number not in self._freed:
+                self._labels.pop(number, None)
+
+    def __len__(self) -> int:
+        return len(self._labels)
+
+    @property
+    def labels(self) -> set[str]:
+        return set(self._labels.values())
+
+    @property
+    def freed(self) -> int:
+        return sum(self.gone().values())
+
+    def gone(self) -> Counter:
+        return Counter(label for number, label in self._labels.items() if number in self._freed)
+
+    def left(self) -> Counter:
+        return Counter(label for number, label in self._labels.items() if number not in self._freed)
+
+    def off_main(self) -> Counter:
+        return Counter(
+            f"{self._labels[number]} on {thread}"
+            for number, thread in self._freed.items()
+            if number in self._labels and thread != threading.main_thread().name
+        )
+
+
+def collect() -> None:
+    for _ in range(3):
+        gc.collect()
+
+
+# -- the steps ---------------------------------------------------------------
+
+DROPPED = object()  # what a scenario yields once its gesture is over: the readings
+
+
+def until(predicate, seconds: float = 10):
+    """Step the script's generator until *predicate* holds. One that never
+    does fails the check, by its line."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        yield 20
+    if not predicate():
+        check(f"the wait at line {sys._getframe(1).f_lineno} came true", False)
+
+
+def tabs(win) -> list:
+    return [win.tab_view.get_nth_page(i).get_child() for i in range(win.tab_view.get_n_pages())]
+
+
+def tab_of(win, sid: str):
+    page = win._page_for(sid)
+    return page.get_child() if page is not None else None
+
+
+def go(win, sid: str):
+    """Open *sid*, whose tab is then the window's one."""
+    win.open_session(app.store.get_session(sid))
+    yield from until(lambda: tab_of(win, sid) is not None and tab_of(win, sid).pty_id is not None)
+    yield from until(lambda: [tab.session_id for tab in tabs(win)] == [sid])
+    yield 500  # past the beat after which a page opens unbidden
+
+
+def runs_in_shell(pty: int) -> bool:
+    """Whether a command runs on panel shell *pty*, asked of the service."""
+    try:
+        return bool(apilink.current().call({"t": "pty.info", "pty": pty}).get("running_command"))
+    except apilink.RequestRefused:
+        return False
+
+
+def open_git(win):
+    tab = tab_of(win, A)
+    check_quietly(tab.open_git_page("unstaged"), "the git page opens")
+    page = tab.git_page
+    yield from until(lambda: page.opened and page.settled() and len(page.diff_view.files) == 1)
+    yield from until(lambda: len(hunks_of(page)) == HUNKS)
+    yield 300
+
+
+def check_quietly(ok: object, label: str) -> None:
+    """An assertion a round makes as it goes along: said only when it fails."""
+    if not ok:
+        check(label, False)
+
+
+def hunks_of(page) -> list:
+    return [hunk for section in page.diff_view._sections() for hunk in section.hunks]
+
+
+def track_hunks(tracked: Tracked, page) -> None:
+    for hunk in hunks_of(page):
+        tracked.track_tree(hunk)
+        for view in hunk.views:
+            tracked.track_plain(view)
+
+
+def track_git(tracked: Tracked, page) -> None:
+    tracked.track_tree(page)
+    track_hunks(tracked, page)
+
+
+# -- the scenarios -----------------------------------------------------------
+# Each builds, says what goes (`tracked`), stops the collector, makes the
+# gesture and yields DROPPED with no name of its own left on what it closed.
+
+
+def sidebar_rebuild(win, tracked, _round):
+    row = win.sidebar.list.get_first_child()
+    while row is not None:
+        tracked.track_tree(row)
+        row = row.get_next_sibling()
+    gc.disable()
+    win.sidebar._rebuild_rows()
+    yield DROPPED
+
+
+def git_close(win, tracked, _round):
+    yield from open_git(win)
+    tab = tab_of(win, A)
+    track_git(tracked, tab.git_page)
+    gc.disable()
+    tab._dock.close_page(tab.git_page)
+    yield DROPPED
+
+
+def git_reload(win, tracked, n):
+    """The hunks of a file whose every hunk changed, and the views a switch of
+    the layout replaces in the hunks that stay."""
+    if tab_of(win, A).git_page is None:
+        yield from open_git(win)
+    page = tab_of(win, A).git_page
+    track_hunks(tracked, page)
+    gc.disable()
+    word = f"new{n}"
+    write_source(word)
+    yield from until(lambda: page.settled() and all(
+        any(f"'{word}'" in line.text for line in hunk.hunk.lines) for hunk in hunks_of(page)
+    ))
+    yield 400
+    track_hunks(tracked, page)
+    views = [hunk.views[0].view.weak_ref() for hunk in hunks_of(page)]
+    page._write_option("git_layout", "split" if n % 2 else "stack")
+    yield from until(lambda: all(len(hunk.views) == 1 + n % 2 for hunk in hunks_of(page)))
+    yield 300
+    if n:  # the first one can ask for the layout the page has
+        check_quietly(all(ref() is None or ref().get_root() is None for ref in views),
+                      f"a switch of the layout replaces the views, round {n}")
+    tracked.forget_kept(page)
+    page = None
+    yield DROPPED
+    if n == ROUNDS:
+        tab = tab_of(win, A)
+        tab._dock.close_page(tab.git_page)
+        write_source("new")
+        yield 300
+
+
+def git_move(win, tracked, n):
+    """A page moved to another strip has lost nothing and works; then closed."""
+    yield from open_git(win)
+    tab = tab_of(win, A)
+    page, dock = tab.git_page, tab._dock
+    track_git(tracked, page)
+    strip = dock._strip_of(page)
+    dock._on_zone_drop(paneldnd.PageDrag(strip, page), dock._terminal, "left", 0, 0)
+    yield 400
+
+    def works(label: str, ok: object, detail: object = "") -> None:
+        if n == 1:
+            check(f"a git page moved to another strip: {label}", ok, detail)
+        elif not ok:
+            check(f"a git page moved to another strip, round {n}: {label}", False, detail)
+
+    collect()
+    works("is in it", dock._strip_of(page) not in (None, strip))
+    freed = tracked.gone()
+    freed.pop("GtkBuiltinIcon", None)  # a menu item's mark, which GTK makes anew
+    works("nothing of it was freed", not freed, freed)
+    view = page.diff_view
+    generation = view._gen
+    page._refresh_button.emit("clicked")
+    yield from until(lambda: view._gen > generation and page.settled())
+    yield 200
+    works("its refresh button reloads", view._gen > generation, (generation, view._gen))
+    target = 7 if page.sidebar._selected_hunk != 7 else 4
+    hunks_of(page)[target].views[0].view.grab_focus()  # as a click in it does
+    # Read here and now: once the scroll settles, the file at the top is the
+    # sidebar's again.
+    works("the hunk the keyboard is put in is the sidebar's", page.sidebar._selected_hunk == target,
+          (page.sidebar._selected_hunk, target))
+    yield 100
+    was = page.sidebar.get_visible()
+    for wanted in (not was, was):
+        page._sidebar_toggle.set_active(wanted)
+        yield 50
+        works(f"its toggle {'shows' if wanted else 'hides'} the sidebar", page.sidebar.get_visible() is wanted)
+    page._find_toggle.set_active(True)
+    page._search_entry.set_text("changed_")
+    found = []
+    for step in range(2):
+        if step:
+            page._search_entry.emit("activate")
+        yield from until(lambda: page._search_label.get_text() not in ("", *found))  # noqa: B023
+        found.append(page._search_label.get_text())
+    works("the find bar steps", len(set(found)) == 2, found)
+    page._find_toggle.set_active(False)
+    yield 100
+    view = strip = None
+    gc.disable()
+    dock.close_page(page)
+    page = None
+    yield DROPPED
+
+
+def pr_close(win, tracked, _round):
+    tab = tab_of(win, A)
+    tab.open_pr_page_url(PR_URL)
+    yield from until(lambda: tab._find_pr_page(PR_URL) is not None and tab._find_pr_page(PR_URL)._thread_cards)
+    yield 300
+    page = tab._find_pr_page(PR_URL)
+    tracked.track_tree(page)
+    tracked.track_tree(tab._dock._strip_of(page))
+    gc.disable()
+    tab._dock.close_page(page)
+    page = None
+    yield DROPPED
+
+
+def shell_close(win, tracked, _round):
+    tab = tab_of(win, A)
+    shell = tab.open_panel_shell()
+    yield from until(lambda: shell.pty_id is not None)
+    pty = shell.pty_id
+    yield 400
+    strip = tab._dock._strip_of(shell)
+    tracked.track_tree(strip)
+    strip._close_ok.add(strip._find_page(shell))  # no question about what it runs
+    gc.disable()
+    tab._dock.close_page(shell)
+    shell = strip = None
+    yield DROPPED
+    yield from until(lambda: not runs_in_shell(pty))
+
+
+def composer_close(win, tracked, _round):
+    """The page and its strip: the composer itself goes back over the
+    terminal."""
+    tab = tab_of(win, A)
+    tab.dock_composer()
+    yield 400
+    page = tab._composer_page
+    tracked.track_tree(tab._dock._strip_of(page), without=tab._composer)
+    gc.disable()
+    tab._dock.close_page(page)
+    page = None
+    yield DROPPED
+
+
+def attachments_close(win, tracked, _round):
+    """The same of the attachments."""
+    tab = tab_of(win, A)
+    tab.dock_attachments()
+    yield 400
+    page = tab._attachments_page
+    tracked.track_tree(tab._dock._strip_of(page), without=page.get_child())
+    gc.disable()
+    tab._dock.close_page(page)
+    page = None
+    yield DROPPED
+
+
+def editor_switch(win, tracked, _round):
+    """The editor of a tab that goes, with a file open in it."""
+    yield from open_editor(win)
+    tracked.track_tree(tab_of(win, A)._editor)
+    gc.disable()
+    yield from go(win, B)
+    yield DROPPED
+    yield from go(win, A)
+
+
+def open_editor(win):
+    tab = tab_of(win, A)
+    tab.open_in_editor(SOURCE)
+    yield from until(lambda: tab._editor.open_paths() == [SOURCE])
+    yield 300
+
+
+def session_switch(win, tracked, n):
+    """A tab put away by the one that takes its place, and the session shown
+    again: the same agent, and the same shell in the panel."""
+    yield from open_editor(win)
+    tab = tab_of(win, A)
+    if not tab.panel_shells():
+        shell = tab.open_panel_shell()
+        yield from until(lambda: shell.pty_id is not None)
+        shell.run_command("sleep 86473")
+        shell = None
+    agent, shell_pty = tab.pty_id, tab.panel_shells()[0].pty_id
+    yield from until(lambda: runs_in_shell(shell_pty))
+    tracked.track_tree(tab)
+    tab = None
+    gc.disable()
+    yield from go(win, B)
+    yield DROPPED
+    alive = runs_in_shell(shell_pty)
+    yield from go(win, A)
+    yield from until(lambda: tab_of(win, A).panel_shells())
+    back = tab_of(win, A).pty_id, [shell.pty_id for shell in tab_of(win, A).panel_shells()]
+    if n == 1:
+        check("a session put away: its panel shell runs on", alive)
+        check("...and is shown again with the same agent", back == (agent, [shell_pty]), (back, agent, shell_pty))
+    else:
+        check_quietly(alive and back == (agent, [shell_pty]), f"the session and its shell are back, round {n}")
+
+
+SCENARIOS = {fn.__name__: fn for fn in (
+    sidebar_rebuild, git_close, git_reload, git_move, pr_close, shell_close, composer_close, attachments_close,
+    editor_switch, session_switch,
+)}
+
+
+# -- the helper itself, with real widgets ------------------------------------
+
+
+class Owner(Gtk.Box):
+    hits: list = []
+
+    def go(self, *_args):
+        Owner.hits.append(self)
+        return False
+
+    def order(self, *_args):
+        return 0
+
+
+class Hub(GObject.Object):
+    __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
+
+
+class Helper:
+    """A plain object with a handler, as the diff's `_HunkView` is one."""
+
+    def __init__(self, owner) -> None:
+        self.owner = weakly.ref(owner)
+        self.hits = 0
+
+    def go(self, *_args) -> None:
+        self.hits += 1
+
+
+HUB = Hub()
+OTHER_HUB = Hub()
+
+
+def shape_own_signal(owner):
+    weakly.connect(owner, "map", owner.go)
+
+
+def shape_controller(owner):
+    keys = Gtk.EventControllerKey()
+    weakly.connect(keys, "key-pressed", owner.go)
+    owner.add_controller(keys)
+
+
+def shape_child(owner):
+    button = Gtk.Button()
+    weakly.connect(button, "clicked", owner.go)
+    owner.append(button)
+
+
+def shape_child_function(owner):
+    button = Gtk.Button()
+    weakly.connect_fn(button, "clicked", owner, lambda self, *_: self.go())
+    owner.append(button)
+
+
+def shape_two_levels_down(owner):
+    middle, label, click = Gtk.Box(), Gtk.Label(), Gtk.GestureClick()
+    weakly.connect(click, "pressed", owner.go, 1, drop=True)
+    label.add_controller(click)
+    middle.append(label)
+    owner.append(middle)
+    owner.middle = middle
+
+
+def shape_back_reference(owner):
+    child = Gtk.Box()
+    child.owner_ref = weakly.ref(owner)
+    owner.append(child)
+
+
+def shape_action(owner):
+    group, action = Gio.SimpleActionGroup(), Gio.SimpleAction.new("x", None)
+    weakly.connect(action, "activate", owner.go)
+    group.add_action(action)
+    owner.insert_action_group("g", group)
+
+
+def shape_buffer(owner):
+    view = GtkSource.View()
+    weakly.connect(view.get_buffer(), "changed", owner.go)
+    owner.append(view)
+
+
+def shape_adjustment(owner):
+    scroller = Gtk.ScrolledWindow()
+    weakly.connect(scroller.get_vadjustment(), "value-changed", owner.go)
+    owner.append(scroller)
+
+
+def shape_draw_function(owner):
+    area = Gtk.DrawingArea()
+    area.set_draw_func(weakly.callback(owner.go))
+    owner.append(area)
+
+
+def shape_tick_callback(owner):
+    owner.add_tick_callback(weakly.callback(owner.go))
+
+
+def shape_list_functions(owner):
+    rows = Gtk.ListBox()
+    rows.set_filter_func(weakly.callback(owner.go, dead=False))
+    rows.set_sort_func(weakly.callback(owner.order, dead=0))
+    owner.append(rows)
+
+
+def shape_shortcut(owner):
+    chords = Gtk.ShortcutController()
+    trigger = Gtk.ShortcutTrigger.parse_string("<Control>k")
+    chords.add_shortcut(Gtk.Shortcut.new(trigger, Gtk.CallbackAction.new(weakly.callback(owner.go))))
+    owner.add_controller(chords)
+
+
+def shape_binding(owner):
+    button = Gtk.Button()
+    owner.append(button)
+    owner.bind_property(
+        "visible", button, "sensitive", GObject.BindingFlags.DEFAULT, weakly.fn(owner, lambda self, _b, v: v)
+    )
+
+
+def shape_popover(owner):
+    popover, button = Gtk.Popover(), Gtk.Button()
+    weakly.connect(button, "clicked", owner.go)
+    popover.set_child(button)
+    popover.set_parent(owner)
+
+
+def shape_long_lived_emitters(owner):
+    weakly.connect(HUB, "changed", owner.go)
+    owner.style_id = weakly.connect(Adw.StyleManager.get_default(), "notify::dark", owner.go)
+
+
+def shape_pending_timeout(owner):
+    TIMEOUTS.append(GLib.timeout_add(600_000, weakly.callback(owner.go)))
+
+
+def shape_helper_that_is_kept(owner):
+    button = Gtk.Button()
+    helper = weakly.keep(button, Helper(owner))
+    weakly.connect(button, "clicked", helper.go)
+    owner.append(button)
+
+
+def shape_a_widget_as_its_own_owner(owner):
+    """A helper function's wiring of a plain widget, with no class of ours."""
+    label, click = Gtk.Label(), Gtk.GestureClick()
+    weakly.connect_fn(click, "pressed", label, lambda self, *_: self.get_name())
+    label.add_controller(click)
+    owner.append(label)
+    TRACKED_TOO.append(label.weak_ref())
+
+
+TIMEOUTS: list[int] = []
+TRACKED_TOO: list = []
+
+
+def weakly_live() -> None:
+    for name, shape in [(n, f) for n, f in globals().items() if n.startswith("shape_")]:
+        tracked = Tracked()
+        owner = Owner()
+        shape(owner)
+        tracked.track_tree(owner)
+        gc.disable()
+        del owner
+        by_count = tracked.freed
+        gc.enable()
+        collect()
+        check(f"weakly: {name[6:].replace('_', ' ')} is freed, by its count alone",
+              by_count == tracked.freed == len(tracked) and not tracked.off_main(),
+              (by_count, tracked.freed, len(tracked), tracked.left()))
+    check("weakly: ...and the plain widget with it", all(ref() is None for ref in TRACKED_TOO))
+    for source in TIMEOUTS:
+        GLib.source_remove(source)
+
+    # A widget only its parent holds: Python has let go of the wrapper.
+    window, box = Gtk.Window(), Gtk.Box()
+    window.set_child(box)
+    row = Owner()
+    shape_child(row)
+    shape_controller(row)
+    row.name_of_mine = "row"
+    box.append(row)
+    wrapper, held = weakref.ref(row), weakly.ref(row)
+    del row
+    collect()
+    print(f"      (a wrapper only C holds: {'dropped' if wrapper() is None else 'kept'} by this PyGObject)")
+    Owner.hits.clear()
+    box.get_first_child().get_first_child().emit("clicked")
+    check("weakly: the handler of a widget only its parent holds runs",
+          [row.name_of_mine for row in Owner.hits] == ["row"], Owner.hits)
+    check("weakly: ...and its reference still answers the widget",
+          held() is not None and held() is box.get_first_child())
+    Owner.hits.clear()
+
+    # Two wrappers of one widget, one after the other, are equal: what the tab
+    # guard's comparisons rest on.
+    seen = hash(box.get_first_child())
+    collect()
+    check("weakly: a wrapper made again is the same to == and hash",
+          hash(box.get_first_child()) == seen and box.get_first_child() == held())
+
+    # The emitter outlives the owner: the handler goes at the next emission.
+    weakly.dead_calls.clear()
+    button, owner, helper = Gtk.Button(), Owner(), Helper(box)
+    box.append(button)
+    ids = [weakly.connect(button, "clicked", owner.go), weakly.connect(button, "clicked", helper.go)]
+    hub_id = weakly.connect(OTHER_HUB, "changed", owner.go)
+    del owner, helper
+    button.emit("clicked")
+    OTHER_HUB.emit("changed")
+    check("weakly: a dead owner's handlers are disconnected by the next emission",
+          not any(GObject.signal_handler_is_connected(button, i) for i in ids)
+          and not GObject.signal_handler_is_connected(OTHER_HUB, hub_id))
+    check("weakly: ...and counted, with whether the emitter was in a window",
+          dict(weakly.dead_calls)
+          == {("Owner.go", True): 1, ("Helper.go", True): 1, ("Owner.go", False): 1}, weakly.dead_calls)
+    keys, owner = Gtk.EventControllerKey(), Owner()
+    weakly.connect(keys, "key-pressed", owner.go)
+    del owner
+    answer = keys.emit("key-pressed", 65, 0, 0)
+    check("weakly: a boolean signal has False for an answer then", answer is False, answer)
+    window.destroy()
+    weakly.dead_calls.clear()  # from here on the app's own
+
+
+# -- the run -----------------------------------------------------------------
+
+
+def readings(tracked: Tracked, by_count: list):
+    """The two of them, after a scenario's gesture."""
+    yield 500
+    by_count.append(tracked.left())
+    gc.enable()
+    collect()
+    yield 300
+
+
+def judge(name: str, rounds: list[tuple[Tracked, Counter]]) -> None:
+    """Each round's objects with what was left of them before any collection."""
+    last, left_by_count = rounds[-1]
+    print(f"\n{name}, {len(rounds)} rounds, left of what each dropped (by count, after full collections): "
+          + ", ".join(f"{left.total()} and {t.left().total()} of {len(t)}" for t, left in rounds))
+    if last.left():
+        print("      left: " + ", ".join(f"{label} {n}" for label, n in last.left().most_common(10)))
+    elif left_by_count:
+        print("      freed by the collector alone: "
+              + ", ".join(f"{label} {n}" for label, n in left_by_count.most_common(10)))
+    missing = TOPS[name] - set().union(*(tracked.labels for tracked, _ in rounds))
+    check(f"{name}: what it is about was there", not missing, missing)
+    freed = all(len(tracked) and not tracked.left() and not tracked.off_main() for tracked, _ in rounds)
+    counted = not any(TOPS[name] & left.keys() for _tracked, left in rounds)
+    if name in PENDING:
+        said = "is freed: TAKE IT OUT OF PENDING" if freed and counted else "is NOT freed"
+        print(f"pend  {name}: what it drops {said}")
+        return
+    check(f"{name}: everything it drops is freed, on the main thread", freed,
+          [(t.left().most_common(5), t.off_main()) for t, _left in rounds])
+    check(f"{name}: {', '.join(sorted(TOPS[name]))} by reference count alone", counted,
+          [{k: left[k] for k in TOPS[name] & left.keys()} for _t, left in rounds])
+
+
+def steps():
+    yield from until(lambda: app.get_active_window() is not None)
+    win = app.get_active_window()
+    yield from until(lambda: all(app.store.get_session(sid) is not None for sid in IDS))
+    if not ARGS.only or "weakly_live" in ARGS.only:
+        weakly_live()
+    yield from go(win, A)
+    for name, scenario in SCENARIOS.items():
+        if ARGS.only and name not in ARGS.only:
+            continue
+        started = time.monotonic()
+        rounds = []
+        for n in range(ROUNDS + 1):  # the first warms up
+            tracked, by_count = Tracked(), []
+            for step in scenario(win, tracked, n):
+                if step is not DROPPED:
+                    yield step
+                elif n:
+                    yield from readings(tracked, by_count)
+                else:
+                    gc.enable()
+                    yield 100
+            if n:
+                rounds.append((tracked, by_count[0]))
+        judge(name, rounds)
+        print(f"      {time.monotonic() - started:.1f} s", flush=True)
+    print("\nhandlers called after their owner had gone (name, emitter in a window): "
+          f"{dict(weakly.dead_calls) or 'none'}")
+
+
+def drive() -> None:
+    script = steps()
+
+    def step() -> bool:
+        try:
+            delay = next(script)
+        except StopIteration:
+            finish()
+            return GLib.SOURCE_REMOVE
+        except Exception as exc:
+            import traceback
+
+            traceback.print_exc()
+            check("the script ran to its end", False, exc)
+            finish()
+            return GLib.SOURCE_REMOVE
+        GLib.timeout_add(delay, step)
+        return GLib.SOURCE_REMOVE
+
+    def finish() -> None:
+        gc.enable()
+        e2e_service.settle()
+        for pty in list(app.store.agent_ptys()):
+            with contextlib.suppress(apilink.RequestRefused, ValueError):
+                apilink.current().call({"t": "close", "pty": pty, "mode": "kill"})
+        app.quit()
+
+    GLib.timeout_add(250, step)
+
+
+drive()
+app.run([])
+e2e_service.clear_scratch(E2E)
+print(f"\n{PASSED} passed, {FAILED} failed", flush=True)
+sys.exit(1 if FAILED else 0)

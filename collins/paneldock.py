@@ -69,7 +69,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import paneldnd, panelkeys, panelsizing  # noqa: E402
+from . import paneldnd, panelkeys, panelsizing, weakly  # noqa: E402
 from .docktree import DockTree, Leaf, Split  # noqa: E402
 from .dockzones import EDGE_ZONES  # noqa: E402
 from .i18n import _  # noqa: E402
@@ -222,8 +222,9 @@ class PanelDock(Adw.Bin):
         self._stow_pane = _StowPane()
         # The page Ctrl+; rotates when the focus has moved on to the agent
         # terminal: the last one added to a strip or brought to its front
-        # (see _recent_page).
-        self._recent = None
+        # (see _recent_page). Not kept: a closed page is freed though it was
+        # the last one in front.
+        self._recent_ref = None
         # The tree's widgets live in a content bin under a dock-wide
         # overlay; the drop zones ride the overlay so a page drag can
         # target every leaf's edges at once (paneldnd.DropZones).
@@ -494,7 +495,7 @@ class PanelDock(Adw.Bin):
         # whatever was fronted last — a PR tab in another strip, say, which
         # the keyboard would then rotate instead of the terminal the user
         # was looking at (see _recent_page).
-        self._recent = shell
+        self._set_recent(shell)
 
     def hide_panel_terminal(self) -> None:
         """Take Ctrl+J's terminal off screen without closing it — its shell
@@ -542,7 +543,7 @@ class PanelDock(Adw.Bin):
         # is this method's whole job, and it shouldn't rest on the order two
         # signals happen to fire in.
         self._toggle_shell = shells[0]
-        self._recent = shells[0]
+        self._set_recent(shells[0])
 
     @contextlib.contextmanager
     def focus_held(self, held: bool = True):
@@ -701,7 +702,7 @@ class PanelDock(Adw.Bin):
         self._reveal_strip(strip)
         strip.refresh_shell(rec.widget)
         strip.select_widget(rec.widget, focus=focus)
-        self._recent = rec.widget
+        self._set_recent(rec.widget)
 
     def _wire_stowed(self, widget) -> None:
         """Carry the stowed page's signals while it is out of every strip,
@@ -1714,7 +1715,7 @@ class PanelDock(Adw.Bin):
         only, so that closing the bound terminal hands the shortcut to the
         next one *opened* rather than to whichever tab the closing tab row
         happened to select behind it."""
-        self._recent = widget
+        self._set_recent(widget)
         # Ctrl+J is the user's own shell: a shell running inside the
         # session's sandbox (PanelTerminal.sandboxed) or in its client
         # network (PanelTerminal.network) never takes the binding, however it
@@ -1727,6 +1728,13 @@ class PanelDock(Adw.Bin):
             and self.panel_terminal is None
         ):
             self._toggle_shell = widget
+
+    @property
+    def _recent(self):
+        return self._recent_ref() if self._recent_ref is not None else None
+
+    def _set_recent(self, widget) -> None:
+        self._recent_ref = weakly.ref(widget)
 
     def _recent_page(self):
         """(strip, widget) for the panel tab the rotate shortcut acts on:

@@ -1,0 +1,143 @@
+# New in the ghackett fork of agent-session-manager (GPL-3.0).
+
+"""No converted module hands out something that holds `self`.
+
+`tests/weak_handlers.py` is the walker and says what it looks for;
+`collins/weakly.py` is what to use instead. This keeps the obvious from coming
+back. The gate is `scripts/check_widget_leak.py`, which looks at what is freed.
+"""
+
+import textwrap
+
+import pytest
+import weak_handlers
+
+# The modules whose handlers all go through `weakly`: each of the widget leak's
+# PRs adds the ones it converts.
+CONVERTED = ("tabguard.py",)
+
+# A strong site that is right, with the reason: (module, function, what) as the
+# failing test prints it. For an owner that lives as long as the window, or for
+# something the walker takes for a handler and is none.
+STRONG_OK: dict[tuple[str, str, str], str] = {}
+# How many calls the list covers. A second one in a function that has one is an
+# edit here.
+STRONG_OK_CALLS = 0
+
+
+def test_no_strong_handler_in_a_converted_module():
+    outside = [tuple(site) for site in weak_handlers.strong_sites(CONVERTED) if tuple(site) not in STRONG_OK]
+    assert not outside, (
+        "these hold `self` from something a widget holds: use weakly.connect / connect_fn / callback / fn "
+        f"(or weakly.ref for weakref), or list it in STRONG_OK with its reason: {outside}"
+    )
+
+
+def test_the_allowlist_is_pinned_and_nothing_on_it_is_stale():
+    sites = [tuple(site) for site in weak_handlers.strong_sites(CONVERTED)]
+    assert set(STRONG_OK) <= set(sites)
+    assert sum(site in STRONG_OK for site in sites) == STRONG_OK_CALLS
+    assert all(reason.strip() for reason in STRONG_OK.values())
+
+
+def found(body: str) -> list[str]:
+    """What the walker says of *body*, the inside of a method of a widget whose
+    module also has a class `Child`."""
+    source = "import weakref\nfrom weakref import WeakMethod as WM\nclass Child: pass\n"
+    source += "class W:\n    def m(self, b):\n" + textwrap.indent(body, " " * 8)
+    return [site.what for site in weak_handlers.sites_in(source)]
+
+
+CATCHES = {
+    'b.connect("clicked", self._go)': ["connect:clicked"],
+    'b.connect_after("clicked", self._go)': ["connect_after:clicked"],
+    'b.connect(f"notify::{b}", self._go)': ["connect:f'notify::{b}'"],
+    'self.connect("map", self._go)': ["connect:map"],
+    'b.connect("clicked", lambda *_: self._go(1))': ["connect:clicked"],
+    'b.connect("clicked", print, self)': ["connect:clicked"],
+    'b.connect("clicked", print, self._view)': ["connect:clicked"],
+    'b.connect("clicked", partial(self._go, 1))': ["connect:clicked"],
+    'b.connect("clicked", lambda *_, me=self: me.x)': ["connect:clicked"],
+    'def go(*_):\n    self.x()\nb.connect("clicked", go)': ["connect:clicked"],
+    'go = lambda *_: self.x()\nb.connect("clicked", go)': ["connect:clicked"],
+    "b.set_draw_func(self._draw)": ["set_draw_func"],
+    "b.add_tick_callback(self._tick)": ["add_tick_callback"],
+    "b.set_filter_func(self._filter)": ["set_filter_func"],
+    "b.set_sort_func(lambda a, c: self.order(a, c))": ["set_sort_func"],
+    "b.set_header_func(self._header)": ["set_header_func"],
+    "b.set_create_widget_func(self._make)": ["set_create_widget_func"],
+    "b.bind_model(self._model, self._row)": ["bind_model"],
+    "Gtk.CallbackAction.new(self._go)": ["CallbackAction.new"],
+    "Gtk.CustomFilter.new(self._match, None)": ["CustomFilter.new"],
+    "Gtk.CustomSorter.new(self._order)": ["CustomSorter.new"],
+    'self.bind_property("a", b, "c", 0, lambda _b, v: self.x(v))': ["bind_property"],
+    "Child(on_closed=self._on_closed)": ["Child(on_closed)"],
+    "Child(b, self.on_closed)": ["Child(1)"],
+    "mod.Child(done=lambda: self.x())": ["Child(done)"],
+    "def go():\n    self.x()\nChild(go)": ["Child(0)"],
+    "weakref.ref(b)": ["weakref.ref"],
+    "weakref.WeakMethod(self._go)": ["weakref.WeakMethod"],
+    "WM(self._go)": ["weakref.WeakMethod"],
+}
+
+# Leaks, or can be, and the walker says nothing: the e2e check's to find.
+MISSES = {
+    "a name bound to a bound method": 'go = self._go\nb.connect("clicked", go)',
+    "a default bound to one": 'go = self._go\nb.connect("clicked", lambda *_, run=go: run())',
+    "another name for self": 'me = self\nb.connect("clicked", lambda *_: me.x())',
+    "an argument that reaches the widget": 'b.connect("clicked", print, b.get_parent())',
+    "a widget its own controller's handler captures": 'k.connect("pressed", lambda *_: b.get_name())',
+    "a function that calls one that names self":
+        'def a():\n    self.x()\ndef c(*_):\n    a()\nb.connect("clicked", c)',
+    "a helper that connects for us": "wire(b, self._go)",
+    "a child given its owner": "Child(self)",
+    "a method not named like a handler": "Child(self._draw)",
+    "a stored reference": "b.owner = self",
+    "a class that is not converted": "Stranger(on_closed=self._on_closed)",
+    "a source that runs on": "GLib.timeout_add(1000, self._tick)",
+}
+
+HONEST = {
+    'weakly.connect(b, "clicked", self._go)',
+    'weakly.connect_fn(b, "clicked", self, lambda self, *_: self.x())',
+    'b.connect("clicked", weakly.callback(self._go))',
+    "b.set_draw_func(weakly.callback(self._draw))",
+    "b.bind_model(self._model, weakly.callback(self._row))",
+    'self.bind_property("a", self._b, "c", 0)',
+    'self.bind_property("a", self._b, "c", 0, lambda _b, v: not v)',
+    "Child(on_closed=weakly.callback(self._on_closed))",
+    "Child(title=self._title, view=self._view)",
+    'b.connect("clicked", lambda button: button.get_name())',
+    'def go(self):\n    self.x()\nb.connect("clicked", go)',
+    "self._owner_ref = weakly.ref(b)",
+    "self.link.connect()",
+}
+
+
+@pytest.mark.parametrize("spelling", sorted(CATCHES))
+def test_the_walker_catches(spelling):
+    assert found(spelling) == CATCHES[spelling]
+
+
+@pytest.mark.parametrize("why", sorted(MISSES))
+def test_the_walker_is_known_to_miss(why):
+    assert found(MISSES[why]) == []
+
+
+@pytest.mark.parametrize("spelling", sorted(HONEST))
+def test_the_walker_lets_through(spelling):
+    assert found(spelling) == []
+
+
+def test_a_site_is_named_by_its_module_its_function_and_what_it_is():
+    source = 'class W:\n    def m(self):\n        def inner():\n            b.connect("x", self.go)\n'
+    assert weak_handlers.sites_in(source, "w.py") == [("w.py", "W.m.inner", "connect:x")]
+    source = "import weakref\nweakref.ref(1)\n"
+    assert weak_handlers.sites_in(source, "w.py") == [("w.py", "<module>", "weakref.ref")]
+
+
+def test_the_walker_reads_the_modules_it_is_named():
+    """Of a module nobody has converted yet it has something to say."""
+    assert ("terminal.py", "TerminalTab.__init__") in {
+        (site.module, site.function) for site in weak_handlers.strong_sites(("terminal.py",))
+    }
