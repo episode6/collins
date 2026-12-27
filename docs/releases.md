@@ -48,7 +48,8 @@ downloads of each version, see the
   resumed, and a folder added as a project. What you write there is saved as
   you type, as a draft that every window has too, and a window's drafts are on
   the phone.
-  It has a certificate it makes for its own address, and is off by default,
+  It has a certificate it makes for its own address, which a phone trusts once
+  (the projects page links to how), and is off by default,
   only to the addresses you list (`*` for all, as for the address it listens
   on), set up in Preferences → *Service* → *Web
   interface*. The same group says whether it listens and what is in the way,

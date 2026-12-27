@@ -554,7 +554,7 @@ def script():
     yield from until(lambda: link.call({"t": "web.status"})["listening"], 15)
 
     def pair(name):
-        phone = web_client.Phone(port, f"{E2E}/web/cert.pem")  # a new one: a paired one never pairs again
+        phone = web_client.Phone(port, f"{E2E}/web/ca.pem")  # a new one: a paired one never pairs again
         code = link.call({"t": "web.pair"})["code"]
         return phone.post("/pair", {"code": code, "name": name}, page=f"/pair?code={code}")[0]
 

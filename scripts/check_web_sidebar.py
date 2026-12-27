@@ -219,7 +219,7 @@ def script():
                            ("web_allowed_sources", "127.0.0.1"), ("web_enabled", True)):  # fmt: skip
         app.state.set_setting(setting, value)
     yield from until(lambda: link.call({"t": "web.status"})["listening"])
-    phone = web_client.Phone(port, f"{E2E}/web/cert.pem")
+    phone = web_client.Phone(port, f"{E2E}/web/ca.pem")
     code = link.call({"t": "web.pair"})["code"]
     phone.post("/pair", {"code": code, "name": "Check"}, page=f"/pair?code={code}")
 

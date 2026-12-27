@@ -302,7 +302,7 @@ systemd, or no unit, the service spawns `collins-keeper` itself, detached.
 | The session tools' socket | `mcp.sock` beside `api.sock` when `$XDG_RUNTIME_DIR` is set; under the temp directory (`/tmp/collins/<app id>/`) otherwise |
 | The client reach socket | `sock/reach.sock` beside `mcp.sock` (0600, its directory 0700), where a program of a session asks for a command on a client; needs Linux 6.5 or later on the service's machine |
 | `collins-client`, as a session's shells find it | `reach-bin/` under `~/.local/share/collins/<app id>/`, first on their `PATH`, rewritten at every start |
-| The [web interface](./features#web-interface)'s certificate and key | `web/` under `~/.local/share/collins/<app id>/` (0700), made the first time it is switched on |
+| The [web interface](./features#web-interface)'s certificate, its key, and the authority's certificate that phones trust (its key is kept nowhere) | `web/` under `~/.local/share/collins/<app id>/` (0700), made the first time it is switched on |
 | The phones paired with it | `devices.json` in that directory (0600): a name, an address, two times and a hash each, never the secret the phone holds |
 | Service state | `~/.config/collins/state.json` |
 | This device's state, `open_tabs` | `~/.config/collins/ui-state.json` |

@@ -1,14 +1,23 @@
 # New in the ghackett fork of agent-session-manager (GPL-3.0).
 
-"""The web interface's certificate: one self-signed leaf, and no authority.
+"""The web interface's certificate, and the one-use authority a phone trusts.
 
-A phone trusts one certificate, valid for the address the service listens on
-and unable to sign another (`CA:FALSE`), so that a stolen key can impersonate
-that one address and nothing else (`~/specs/collins/mobile-web.md` §3.3, the
-user's ruling). The price is that another address, another list of names, an
-expiry or a renewal is another certificate, which every phone has to trust
-again: `ensure` therefore makes one only for those four, and never because one
-is merely close to its end.
+Android installs only an authority's certificate as one to trust (a `CA:FALSE`
+one it takes for a client's, and asks for the private key), and Chrome on it
+does not hold an installed authority to its name constraints (both measured,
+2026-12-27). So `ensure` makes an authority, has it sign one certificate, the
+one the service serves, and **keeps no key of the authority's**: it goes from
+one openssl to the next through pipes and this process' memory, never to a file
+or a log. What is on disk can sign nothing, so a stolen `cert.key` can
+impersonate the one address and nothing else. The authority is also fenced, by
+name constraints, to exactly what the certificate is for, for whoever does
+enforce them (`~/specs/collins/mobile-web.md` §3.3, the user's ruling).
+
+The price is that another address, another list of names, an expiry or a
+renewal is another authority, which every phone has to trust again: `ensure`
+therefore makes one only for those, for files that are not whole, and for the
+self-signed certificate of the versions before, and never because one is merely
+close to its end.
 
 A listener on every address (`*`) has one certificate for all the machine held
 when it was made. An address the machine gets later is not in it and is no
@@ -16,11 +25,11 @@ reason for another here, or each network a laptop joins would have every phone
 trust a new one: `WebFront` renews it by itself only while no phone is paired,
 and otherwise says that the user should.
 
-`ensure` runs `openssl` and blocks, so it is a worker thread's. The three files
-of the web directory (`cert.key`, `cert.pem`, `cert.json`) are written under
-temporary names and put in place together only once the new pair has been read
-back, so an openssl that fails leaves the old one whole. The key never leaves the
-directory (0700, the key 0600).
+`ensure` runs `openssl` and blocks, so it is a worker thread's. The four files
+of the web directory (`cert.key`, `cert.pem`, `ca.pem`, `cert.json`) are written
+under temporary names and put in place together only once the new certificate
+has been verified against its authority, so an openssl that fails leaves the old
+ones whole. The certificate's key never leaves the directory (0700, the key 0600).
 
 GTK-free, and no `gi` at all.
 """
@@ -28,6 +37,7 @@ GTK-free, and no `gi` at all.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -49,11 +59,13 @@ from .uistate import write_json_atomic
 log = logging.getLogger(__name__)
 
 KEY_FILE = "cert.key"
-CERT_FILE = "cert.pem"
+CERT_FILE = "cert.pem"  # what the service serves
+ANCHOR_FILE = "ca.pem"  # the authority that signed it: what a phone trusts
 INFO_FILE = "cert.json"
 DEVICES_FILE = "devices.json"  # the phones paired under it: webauth.DeviceFile
 _KEY_TMP = KEY_FILE + ".tmp"
 _CERT_TMP = CERT_FILE + ".tmp"
+_ANCHOR_TMP = ANCHOR_FILE + ".tmp"
 
 # iOS refuses more under an anchor the user trusted, and fewer days are more
 # re-trusts.
@@ -69,10 +81,16 @@ _STDERR_TAIL = 500
 PROBLEM_OPENSSL = "openssl"  # there is no openssl to run
 PROBLEM_CERT = "cert"  # it ran and there is no certificate for it
 
-# The whole of a basicConstraints extension that says CA:FALSE, as DER: the
-# extension's id (2.5.29.19), critical, and an empty SEQUENCE.
+# A name nobody has (RFC 2606). An authority with no DNS name among those it is
+# fenced to could sign for every DNS name there is.
+_NO_NAME = "collins.invalid"
+
+# The whole of a basicConstraints extension as DER: the extension's id
+# (2.5.29.19), critical, and a SEQUENCE that is empty for CA:FALSE, or holds
+# TRUE and a path length of 0.
 _BASIC_CONSTRAINTS = bytes.fromhex("0603551d13")
 _NOT_A_CA = _BASIC_CONSTRAINTS + bytes.fromhex("0101ff04023000")
+_A_CA = _BASIC_CONSTRAINTS + bytes.fromhex("0101ff040830060101ff020100")
 
 
 # -- where it lives ----------------------------------------------------------------
@@ -124,20 +142,56 @@ def wanted_sans(bind: object, names: str | Iterable[str]) -> list[str]:
     return [*ips, *(f"DNS:{name}" for name in webauth.valid_names(names))]
 
 
-def cert_argv(
-    bind: object, names: str | Iterable[str], hostname: str, days: int, serial_hex: str
-) -> list[str]:
-    """The openssl arguments that make the pair, run in the web directory."""
+def _constraints(bind: object, names: str | Iterable[str]) -> str:
+    """The name constraints of the authority: what the certificate is for."""
+    hosts = [ipaddress.ip_network(address) for address in _addresses(bind)]
+    dns = webauth.valid_names(names) or [_NO_NAME]
+    fence = [f"IP:{host.network_address}/{host.netmask}" for host in hosts]
+    fence += [f"DNS:{name}" for name in dns]
+    return ",".join(["critical", *(f"permitted;{one}" for one in fence)])
+
+
+def _new_argv(subject: str, hostname: str, days: int, serial_hex: str) -> list[str]:
     return [
         "req", "-x509", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
         "-sha256", "-days", str(int(days)), "-set_serial", f"0x{serial_hex}",
+        "-subj", f"/CN={subject}/O=Collins ({clean_hostname(hostname)})",
+    ]  # fmt: skip
+
+
+def anchor_argv(
+    bind: object, names: str | Iterable[str], hostname: str, days: int, serial_hex: str
+) -> list[str]:
+    """The openssl arguments that make the authority, run in the web directory.
+    Its key goes to stdout and to no file."""
+    return [
+        *_new_argv(f"Collins CA for {_addresses(bind)[0]}", hostname, days, serial_hex),
+        "-keyout", "/dev/stdout", "-out", _ANCHOR_TMP,
+        "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+        "-addext", "keyUsage=critical,keyCertSign",
+        "-addext", "extendedKeyUsage=serverAuth",
+        "-addext", f"nameConstraints={_constraints(bind, names)}",
+    ]  # fmt: skip
+
+
+def cert_argv(
+    bind: object, names: str | Iterable[str], hostname: str, days: int, serial_hex: str
+) -> list[str]:
+    """The openssl arguments that make the certificate and its key, signed by
+    the authority, whose key is read from stdin. The CN has spaces on purpose:
+    openssl holds one that could be a hostname to the name constraints."""
+    return [
+        *_new_argv(f"Collins at {_addresses(bind)[0]}", hostname, days, serial_hex),
+        "-CA", _ANCHOR_TMP, "-CAkey", "/dev/stdin",
         "-keyout", _KEY_TMP, "-out", _CERT_TMP,
-        "-subj", f"/CN={_addresses(bind)[0]}/O=Collins ({clean_hostname(hostname)})",
         "-addext", "basicConstraints=critical,CA:FALSE",
         "-addext", "keyUsage=critical,digitalSignature",
         "-addext", "extendedKeyUsage=serverAuth",
         "-addext", f"subjectAltName={','.join(wanted_sans(bind, names))}",
-    ]
+    ]  # fmt: skip
+
+
+VERIFY_ARGV = ["verify", "-x509_strict", "-purpose", "sslserver", "-CAfile", _ANCHOR_TMP, _CERT_TMP]
 
 
 def needs_remake(cert_json: dict | None, sans: list[str], now: float, every: int = 0) -> bool:
@@ -174,27 +228,30 @@ def find_openssl() -> str | None:
     return "/usr/bin/openssl" if os.access("/usr/bin/openssl", os.X_OK) else None
 
 
-def run_openssl(argv: list[str], cwd: str | os.PathLike) -> tuple[bool, str]:
-    """Run openssl with *argv* in *cwd*: whether it worked, and the end of what
-    it said on stderr. Blocking."""
+def run_openssl(
+    argv: list[str], cwd: str | os.PathLike, given: bytes = b""
+) -> tuple[bool, str, bytes]:
+    """Run openssl with *argv* in *cwd* and *given* on its stdin: whether it
+    worked, the end of what it said on stderr, and its stdout, which can be a
+    key and is never logged. Blocking."""
     openssl = find_openssl()
     if openssl is None:
-        return False, "openssl is not installed"
+        return False, "openssl is not installed", b""
     try:
         done = subprocess.run(
             [openssl, *argv],
             cwd=cwd,
-            stdin=subprocess.DEVNULL,
+            input=given,
             capture_output=True,
             timeout=_OPENSSL_TIMEOUT_S,
         )
     except (OSError, subprocess.SubprocessError) as err:
         log.warning("webcert: openssl %s did not run: %s", argv[0], err)
-        return False, str(err)[-_STDERR_TAIL:]
+        return False, str(err)[-_STDERR_TAIL:], b""
     tail = done.stderr.decode("utf-8", "replace").strip()[-_STDERR_TAIL:]
     if done.returncode != 0:
         log.warning("webcert: openssl %s failed (%s): %s", argv[0], done.returncode, tail)
-    return done.returncode == 0, tail
+    return done.returncode == 0, tail, done.stdout
 
 
 # -- reading one ---------------------------------------------------------------------
@@ -217,20 +274,33 @@ def is_leaf(der: bytes) -> bool:
     return der.count(_BASIC_CONSTRAINTS) == 1 and _NOT_A_CA in der
 
 
+def is_anchor(der: bytes) -> bool:
+    """Whether the certificate says, once, that it is an authority with none
+    under it."""
+    return der.count(_BASIC_CONSTRAINTS) == 1 and _A_CA in der
+
+
+def _read_der(path: Path) -> bytes:
+    return der_from_pem(path.read_text(encoding="ascii"))
+
+
 def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
 def read_info(webdir: str | os.PathLike) -> dict | None:
     """`cert.json`, what the certificate on disk was made for: `sans`,
-    `not_after`, `sha256`, `made` (when; 0 in a file without it), and `replaced`, the fingerprint of
-    the one before it ("" with none), and `every`, the IP version of
-    the listener on every address it is for, else 0. None when there is none, or it is
-    not whole, or `cert.pem` beside it is not the certificate it describes."""
+    `not_after`, `sha256` (the authority's, which is what a phone trusts),
+    `leaf` (the certificate's own), `made` (when; 0 in a file without it), and
+    `replaced`, the `sha256` of the one before it ("" with none), and `every`,
+    the IP version of the listener on every address it is for, else 0. None when there
+    is none, or it is not whole, or `cert.pem` and `ca.pem` beside it are not
+    what it describes: that of a version whose certificate signed itself has no
+    `leaf`."""
     directory = Path(webdir)
     try:
         info = json.loads((directory / INFO_FILE).read_text(encoding="utf-8"))
-        der = der_from_pem((directory / CERT_FILE).read_text(encoding="ascii"))
+        leaf, anchor = _read_der(directory / CERT_FILE), _read_der(directory / ANCHOR_FILE)
         has_key = (directory / KEY_FILE).is_file()
     except (OSError, ValueError):
         return None
@@ -241,12 +311,15 @@ def read_info(webdir: str | os.PathLike) -> dict | None:
         return None
     if not webauth.is_time(not_after):
         return None
-    if info.get("sha256") != hashlib.sha256(der).hexdigest():
+    if info.get("sha256") != hashlib.sha256(anchor).hexdigest():
+        return None
+    if info.get("leaf") != hashlib.sha256(leaf).hexdigest():
         return None
     return {
         "sans": sans,
         "not_after": not_after,
         "sha256": info["sha256"],
+        "leaf": info["leaf"],
         "made": made if webauth.is_time(made) else 0,
         "replaced": info["replaced"] if _is_sha256(info.get("replaced")) else "",
         "every": info["every"] if info.get("every") in (4, 6) else 0,
@@ -254,13 +327,21 @@ def read_info(webdir: str | os.PathLike) -> dict | None:
 
 
 def _last_sha256(directory: Path) -> str:
-    """The fingerprint phones may still trust: of the certificate on disk,
-    whatever state the rest is in."""
+    """The fingerprint phones may still trust: of the authority on disk,
+    whatever state the rest is in, or of the self-signed certificate of an
+    earlier version, whose `cert.json` names no `leaf`. "" for neither: a leaf is
+    nothing a phone ever trusted."""
     try:
-        der = der_from_pem((directory / CERT_FILE).read_text(encoding="ascii"))
+        return hashlib.sha256(_read_der(directory / ANCHOR_FILE)).hexdigest()
     except (OSError, ValueError):
-        return ""
-    return hashlib.sha256(der).hexdigest()
+        pass
+    try:
+        info = json.loads((directory / INFO_FILE).read_text(encoding="utf-8"))
+        if isinstance(info, dict) and "leaf" not in info:
+            return hashlib.sha256(_read_der(directory / CERT_FILE)).hexdigest()
+    except (OSError, ValueError):
+        pass
+    return ""
 
 
 # -- having one ----------------------------------------------------------------------
@@ -280,6 +361,7 @@ class Result:
     made: bool = False  # by this call: phones have a new certificate to trust
     cert: Path | None = None
     key: Path | None = None
+    anchor: Path | None = None  # what a phone trusts; `sha256` is its
     sans: tuple[str, ...] = ()
     sha256: str = ""
     not_after: float = 0
@@ -293,6 +375,7 @@ def _found(directory: Path, info: dict, made: bool) -> Result:
         made=made,
         cert=directory / CERT_FILE,
         key=directory / KEY_FILE,
+        anchor=directory / ANCHOR_FILE,
         sans=tuple(info["sans"]),
         sha256=info["sha256"],
         not_after=info["not_after"],
@@ -331,9 +414,9 @@ def ensure(
         if find_openssl() is None:
             return Result(ok=False, problem=PROBLEM_OPENSSL, detail="openssl is not installed")
         hostname = socket.gethostname() if hostname is None else hostname
-        argv = cert_argv(bind, names, hostname, DAYS, secrets.token_hex(16))
+        wanted = (bind, names, hostname, DAYS)
         try:
-            return _make(directory, argv, sans, now, every)
+            return _make(directory, wanted, sans, now, every)
         finally:
             _drop_tmp(directory)
     except OSError as err:
@@ -341,17 +424,32 @@ def ensure(
         return Result(ok=False, problem=PROBLEM_CERT, detail=str(err))
 
 
-def _make(directory: Path, argv: list[str], sans: list[str], now: float, every: int) -> Result:
+def _sign(directory: Path, wanted: tuple) -> tuple[bool, str]:
+    """Make the authority and have it sign the certificate, both under their
+    temporary names. The authority's key is this function's alone: it is written
+    nowhere, and gone when it returns."""
+    ok, detail, key = run_openssl(anchor_argv(*wanted, secrets.token_hex(16)), directory)
+    if not ok:
+        return False, detail
+    ok, detail, _out = run_openssl(cert_argv(*wanted, secrets.token_hex(16)), directory, key)
+    return ok, detail
+
+
+def _make(directory: Path, wanted: tuple, sans: list[str], now: float, every: int) -> Result:
     _drop_tmp(directory)
-    for args in (argv, ["x509", "-noout", "-fingerprint", "-sha256", "-in", _CERT_TMP]):
-        ok, detail = run_openssl(args, directory)
-        if not ok:
-            return Result(ok=False, problem=PROBLEM_CERT, detail=detail)
+    ok, detail = _sign(directory, wanted)
+    if ok:
+        ok, detail, _out = run_openssl(VERIFY_ARGV, directory)
+    if not ok:
+        return Result(ok=False, problem=PROBLEM_CERT, detail=detail)
     try:
-        der = der_from_pem((directory / _CERT_TMP).read_text(encoding="ascii"))
+        leaf, anchor = _read_der(directory / _CERT_TMP), _read_der(directory / _ANCHOR_TMP)
     except ValueError as err:
         return Result(ok=False, problem=PROBLEM_CERT, detail=str(err))
-    if not is_leaf(der):
+    if not is_anchor(anchor):
+        log.warning("webcert: openssl made an authority that is not CA:TRUE, pathlen:0; not used")
+        return Result(ok=False, problem=PROBLEM_CERT, detail="openssl did not make a CA:TRUE certificate")
+    if not is_leaf(leaf):
         log.warning("webcert: openssl made a certificate that is not CA:FALSE; not used")
         return Result(ok=False, problem=PROBLEM_CERT, detail="openssl did not make a CA:FALSE certificate")
     os.chmod(directory / _KEY_TMP, 0o600)
@@ -359,23 +457,25 @@ def _make(directory: Path, argv: list[str], sans: list[str], now: float, every: 
         "sans": sans,
         # Counted from before openssl ran, so never later than its own date.
         "not_after": int(now) + DAYS * 86400,
-        "sha256": hashlib.sha256(der).hexdigest(),
+        "sha256": hashlib.sha256(anchor).hexdigest(),
+        "leaf": hashlib.sha256(leaf).hexdigest(),
         "made": int(now),
         "replaced": _last_sha256(directory),
     }
     if every:
         info["every"] = every
     # The description first: whatever is cut short after it leaves a cert.json
-    # that is not cert.pem's, which `read_info` takes for no certificate, so a
-    # key and a certificate that do not belong together are never served.
+    # that is not the certificates', which `read_info` takes for none, so files
+    # that do not belong together are never served.
     write_json_atomic(directory / INFO_FILE, info)
     os.replace(directory / _KEY_TMP, directory / KEY_FILE)
     os.replace(directory / _CERT_TMP, directory / CERT_FILE)
+    os.replace(directory / _ANCHOR_TMP, directory / ANCHOR_FILE)
     return _found(directory, info, made=True)
 
 
 def _drop_tmp(directory: Path) -> None:
-    for name in (_KEY_TMP, _CERT_TMP):
+    for name in (_KEY_TMP, _CERT_TMP, _ANCHOR_TMP):
         (directory / name).unlink(missing_ok=True)
 
 
@@ -383,7 +483,7 @@ def _drop_tmp(directory: Path) -> None:
 
 
 def mobileconfig(der: bytes, hostname: str, bind: object) -> bytes:
-    """An iOS configuration profile that installs the certificate as one to
+    """An iOS configuration profile that installs *der*, the authority, as one to
     trust. Every identifier in it comes from the fingerprint, so another
     certificate is another profile, beside the old one and not over it."""
     digest = hashlib.sha256(der).hexdigest()
@@ -402,8 +502,6 @@ def mobileconfig(der: bytes, hostname: str, bind: object) -> bytes:
             "PayloadDisplayName": display,
             "PayloadContent": [
                 {
-                    # iOS's type for any certificate to trust, an authority's
-                    # or not.
                     "PayloadType": "com.apple.security.root",
                     "PayloadVersion": 1,
                     "PayloadIdentifier": f"{identifier}.certificate",
