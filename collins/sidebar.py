@@ -3174,10 +3174,11 @@ class SessionSidebar(Gtk.Box):
         # builds nothing.
         self._group_menu_asked += 1
         asked = self._group_menu_asked
-        # The key and not the row: a worker carries this, and a rebuild may
-        # drop the row meanwhile.
+        # The row's key, and the sidebar weakly: a worker carries this, and a
+        # rebuild may drop the row meanwhile.
         key = row.group_key
-        checkouts.ask(row.cwd or "", lambda is_git: self._show_group_menu(key, x, y, is_git, asked))
+        landed = weakly.fn(self, lambda self, is_git: self._show_group_menu(key, x, y, is_git, asked))
+        checkouts.ask(row.cwd or "", landed)
 
     def _show_group_menu(
         self, group_key: tuple, x: float, y: float, is_git: bool, asked: int | None = None

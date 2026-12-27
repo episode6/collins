@@ -21,7 +21,8 @@ CONVERTED = ("tabguard.py", "sidebar.py")
 # something the walker takes for a handler and is none.
 STRONG_OK: dict[tuple[str, str, str], str] = {
     ("sidebar.py", "SessionSidebar.__init__", "set_filter_func"):
-        "asked for every row; the sidebar is the window's",
+        "asked for every row; the sidebar is the window's, and no window is freed yet: "
+        "goes with the PR that frees a closed one",
 }
 # How many calls the list covers. A second one in a function that has one is an
 # edit here.

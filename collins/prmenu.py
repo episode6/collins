@@ -961,7 +961,10 @@ def _start_action(
         except Exception:  # a menu item must never take the app down with it
             log.debug("prmenu: %s on %s failed", action.key, pr.url, exc_info=True)
             error = _("Collins couldn't run that action.")
-        GLib.idle_add(_action_landed, pr, action, host, root_ref, popover_ref, error)
+        GLib.idle_add(
+            _action_landed, pr, action, host, root_ref, popover_ref, error,
+            priority=GLib.PRIORITY_DEFAULT,
+        )
 
     threading.Thread(target=work, name="pr-action", daemon=True).start()
 
