@@ -311,7 +311,7 @@ class FileTree(Gtk.Box):
             if id(node) in keep:
                 continue
             if self._menu_path and Path(self._menu_path).is_relative_to(node.path):
-                self._close_menu()  # what it is about is not there any more
+                self._close_menu()  # its file is not there any more (closed already, this does nothing)
             if node.expandable:
                 self.forget_dir(node.path)
         old_ids = {id(node) for node in old}

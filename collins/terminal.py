@@ -3775,8 +3775,8 @@ class TerminalTab(Gtk.Box):
         """A move the editor queued while its follow dialog was up is judged
         again by the service (`cwd.settle` with `judge`, PR-2.4). With no
         `internal` there is nobody to judge it, and it is only offered."""
-        # The session mirror asks through this tab: weakly, or the editor would
-        # hold the tab it is in.
+        # The session weakly: it holds the tab, which the editor would then
+        # hold from inside it.
         judge = weakly.callback(self.session.judge_cwd) if apilink.has(protocol.CAP_INTERNAL) else None
         self._editor.set_follow_judge(judge)
 
