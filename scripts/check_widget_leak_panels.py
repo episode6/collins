@@ -15,6 +15,7 @@ on goes, in a process of its own, as in `check_widget_leak.py`.
 
 import dataclasses
 import gc
+import os
 
 # First: it makes the isolation that everything of `collins` is imported in.
 import widgetleak
@@ -22,6 +23,8 @@ from widgetleak import (
     A,
     DROPPED,
     PR_URL,
+    REPO,
+    SOURCE,
     Tracked,
     a_pull_request,
     check,
@@ -240,11 +243,11 @@ def children(widget) -> list:
     return found
 
 
-def secondary(widget) -> None:
+def secondary(widget, y: float = 2.0) -> None:
     """A right-click on *widget*, as its own gesture hears it."""
     for controller in list(widget.observe_controllers()):
         if isinstance(controller, Gtk.GestureClick) and controller.get_button() == Gdk.BUTTON_SECONDARY:
-            controller.emit("pressed", 1, 2.0, 2.0)
+            controller.emit("pressed", 1, 2.0, y)
             return
     raise LookupError(f"no right-click on a {type(widget).__name__}")
 
@@ -262,7 +265,8 @@ def in_a_stack(numbers: tuple[int, ...]) -> dict:
 def menus_inside(win):
     """What a menu was opened on goes while it is open: a footer chip as the
     list changes, a node of the stack rail as the stack does, the header's button
-    with its page, an attachment as it leaves the list."""
+    with its page, an attachment as it leaves the list, a file of the editor's tree
+    as it is removed, a row of its Agent files as the list changes."""
     yield from go(win, A)
     tab = tab_of(win, A)
 
@@ -330,6 +334,37 @@ def menus_inside(win):
     row = None
     view.set_records(pictures[1:])
     yield from gone("an attachment goes from the list", tracked)
+
+    extra = f"{REPO}/a_file.txt"  # above big.py in the tree
+    with open(extra, "w", encoding="utf-8") as fh:
+        fh.write("x\n")
+    tab.open_in_editor(SOURCE)
+    pane = tab._editor
+    pane._show_picker()  # narrow, it shows the file or the tree
+    tree = pane._tree
+    yield from until(tree._list_view.get_mapped)
+    yield from until(lambda: any(node.path.name == "a_file.txt" for node in tree._root_store))
+    yield 500
+    secondary(tree._list_view, tree._list_view.get_first_child().get_height() / 2)
+    check("menu: the file tree's is about its first row", tree._menu_path == extra, tree._menu_path)
+    node = next(node for node in tree._root_store if str(node.path) == extra)
+    tracked = yield from shown(tree._menu(), node)
+    node = None
+    os.rename(extra, f"{REPO}/.a_file.txt")  # hidden: out of the list
+    yield from until(lambda: all(str(node.path) != extra for node in tree._root_store))
+    yield from gone("a file goes from the editor's tree", tracked)
+
+    tab.session.touched_files = [SOURCE, f"{REPO}/.a_file.txt"]  # which the tab sets by itself, too
+    pane.set_agent_files(tab.session.touched_files)
+    yield from until(lambda: pane._agent_list.get_row_at_index(1) is not None)
+    yield 300
+    row = pane._agent_list.get_row_at_index(1)
+    secondary(row)
+    tracked = yield from shown(pane._agent_menu(), row)
+    row = None
+    tab.session.touched_files = [SOURCE]
+    pane.set_agent_files(tab.session.touched_files)
+    yield from gone("a row of the editor's Agent files goes with a new list", tracked)
 
 
 SCENARIOS = {fn.__name__: fn for fn in (

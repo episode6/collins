@@ -56,7 +56,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from . import apilink, reachstatus  # noqa: E402
+from . import apilink, reachstatus, weakly  # noqa: E402
 from .api import protocol  # noqa: E402
 from .i18n import _, translate  # noqa: E402
 
@@ -140,22 +140,26 @@ class ReachChip(Gtk.MenuButton):
         title = Gtk.Label(label=_("Client access"), xalign=0.0)
         title.add_css_class("heading")
         self._net_box = Gtk.CheckButton(label=_("Network"))
-        self._net_toggled = self._net_box.connect("toggled", self._on_net_toggled)
+        self._net_toggled = weakly.connect(self._net_box, "toggled", self._on_net_toggled)
         self._net_caption = _caption("")
         self._restart = Gtk.Button(label=_("Restart to enable"), halign=Gtk.Align.START)
         self._restart.add_css_class("suggested-action")
-        self._restart.connect("clicked", self._on_restart)
+        weakly.connect(self._restart, "clicked", self._on_restart)
         self._net_note = _caption("")
         self._shell = Gtk.Button(label=_("Open Network Terminal"), halign=Gtk.Align.START)
-        self._shell.connect("clicked", lambda *_a: self._open_after(self._on_open_shell))
+        weakly.connect_fn(
+            self._shell, "clicked", self, lambda chip, _b: chip._open_after(chip._on_open_shell)
+        )
         self._open = _caption("")
         self._box = Gtk.CheckButton(label=_("Commands"))
-        self._toggled = self._box.connect("toggled", self._on_toggled)
+        self._toggled = weakly.connect(self._box, "toggled", self._on_toggled)
         self._note = _caption("")
         self._log = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self._local = Gtk.Button(label=_("Open Local Terminal"), halign=Gtk.Align.START)
         self._local.set_tooltip_text(_("A shell on this device, for you and not for the session"))
-        self._local.connect("clicked", lambda *_a: self._open_after(self._on_open_local))
+        weakly.connect_fn(
+            self._local, "clicked", self, lambda chip, _b: chip._open_after(chip._on_open_local)
+        )
         self._content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for set_margin in (
             self._content.set_margin_top,
@@ -185,11 +189,11 @@ class ReachChip(Gtk.MenuButton):
         popover = Gtk.Popover()
         popover.add_css_class("chip-popover")
         popover.set_child(self._content)
-        popover.connect("show", self._on_show)
+        weakly.connect(popover, "show", self._on_show)
         # Not for as long as it is "visible": a tab that goes with its popover
         # open leaves it so for good, and only takes it off the screen.
-        popover.connect("map", lambda *_a: self._start_ticking())
-        popover.connect("unmap", lambda *_a: self._stop_ticking())
+        weakly.connect(popover, "map", self._start_ticking, drop=True)
+        weakly.connect(popover, "unmap", self._stop_ticking, drop=True)
         self.set_popover(popover)
         # After it is the button's: taking it, a menu button points it down.
         popover.set_position(Gtk.PositionType.TOP)
@@ -424,8 +428,8 @@ class ReachChip(Gtk.MenuButton):
         self._clicked_on = reachstatus.standing(self._event)
         link.send(
             {"t": "reach.restart", "pty": pty, "ready": True},
-            lambda _reply: self._on_restarting(pty),
-            lambda refusal: self._on_toast(translate(refusal.msgid, refusal.details)),
+            weakly.fn(self, lambda chip, _reply: chip._on_restarting(pty)),
+            weakly.fn(self, lambda chip, refusal: chip._on_toast(translate(refusal.msgid, refusal.details))),
         )
 
     def _on_restarting(self, pty: int) -> None:
@@ -435,7 +439,7 @@ class ReachChip(Gtk.MenuButton):
         if self._pty() == pty:
             self._restart_over()
             wait = int(reachstatus.RESTART_WAIT_S * 1000)
-            self._restarting = GLib.timeout_add(wait, self._restart_waited)
+            self._restarting = GLib.timeout_add(wait, weakly.callback(self._restart_waited))
             self.sync()
 
     def _restart_waited(self) -> bool:
@@ -467,7 +471,7 @@ class ReachChip(Gtk.MenuButton):
     def _start_ticking(self) -> None:
         self.sync()
         if not self._ticker:
-            self._ticker = GLib.timeout_add(_TICK_MS, self._tick)
+            self._ticker = GLib.timeout_add(_TICK_MS, weakly.callback(self._tick))
 
     def _stop_ticking(self) -> None:
         if self._ticker:

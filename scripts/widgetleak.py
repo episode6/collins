@@ -25,6 +25,11 @@ There are two readings, the collector off from before the closing gesture:
 - **after full collections**: everything has to be gone, each on the main
   thread.
 
+And a third, of what no widget shows: the handlers of `weakly.connect` that are
+left, after the same collections, over the last round that ended alike. One stays when what it
+is on is never freed (an `Adw.Breakpoint`, a `GtkSource.View`'s adjustments).
+It is printed for every scenario and fails those in `NO_HANDLERS_LEFT`.
+
 What is still to be converted is in `PENDING`: run and printed, and its leak
 fails nothing. (What a scenario asserts of its behaviour, a moved page that
 works or a shell that runs on, always counts.) **A pending scenario that is green
@@ -61,6 +66,11 @@ PENDING = {
     "editor_switch",
     "session_switch",
 }
+# The scenarios that may not leave a single `weakly.connect` behind.
+NO_HANDLERS_LEFT = {"pr_close", "git_close", "git_reload", "editor_file"}
+# How many rounds apart a scenario leaves the same things on screen, where that
+# is not one: `git_reload` leaves its page split every other time.
+ALIKE = {"git_reload": 2}
 
 E2E = tempfile.mkdtemp(prefix="collins-leak-")
 RUN = "r" + "".join(c for c in os.path.basename(E2E) if c.isalnum())
@@ -310,6 +320,11 @@ def collect() -> None:
 
 # -- the steps ---------------------------------------------------------------
 
+def live_handlers() -> int:
+    """How many handlers of `weakly.connect` some signal still holds."""
+    return sum(1 for obj in gc.get_objects() if type(obj) is weakly._Handler)
+
+
 DROPPED = object()  # what a scenario yields once its gesture is over: the readings
 
 
@@ -435,9 +450,11 @@ def pending(name: str, gate: list[bool], bar: list[bool], own: list[bool], needi
     print(f"pend  {name}: pending, {lacks}")
 
 
-def judge(name: str, tops: set[str], rounds: list[tuple[Tracked, Counter]], own: list[bool]) -> None:
+def judge(name: str, tops: set[str], rounds: list[tuple[Tracked, Counter]], own: list[bool],
+          handlers: list[int]) -> None:
     """Each round's objects with what was left of them before any collection,
-    and whether what the scenario asserts itself held in it."""
+    and whether what the scenario asserts itself held in it; *handlers* is how
+    many of `weakly.connect` there were after each, the warm-up first."""
     last, left_by_count = rounds[-1]
     print(f"\n{name}, {len(rounds)} rounds, left of what each dropped (by count, after full collections): "
           + ", ".join(f"{left.total()} and {t.left().total()} of {len(t)}" for t, left in rounds))
@@ -446,6 +463,11 @@ def judge(name: str, tops: set[str], rounds: list[tuple[Tracked, Counter]], own:
     elif left_by_count:
         print("      freed by the collector alone: "
               + ", ".join(f"{label} {n}" for label, n in left_by_count.most_common(10)))
+    apart = ALIKE.get(name, 1)
+    more = [after - before for before, after in zip(handlers, handlers[apart:], strict=False)]
+    print(f"      handlers left, {'a round' if apart == 1 else f'{apart} rounds'}: {', '.join(map(str, more))}")
+    if name in NO_HANDLERS_LEFT:
+        check(f"{name}: no handler of weakly.connect is left on anything", not any(n > 0 for n in more), more)
     missing = tops - set().union(*(tracked.labels for tracked, _ in rounds))
     check(f"{name}: what it is about was there", not missing, missing)
     freed = [len(tracked) > 0 and not tracked.left() and not tracked.off_main() for tracked, _ in rounds]
@@ -482,21 +504,19 @@ def steps(scenarios: dict, tops: dict, alone: dict, inside: dict):
         if ARGS.only and name not in ARGS.only:
             continue
         started = time.monotonic()
-        rounds, own = [], []
+        rounds, own, handlers = [], [], []
         for n in range(ROUNDS + 1):  # the first warms up
             tracked, by_count, failed = Tracked(), [], FAILED
             for step in scenario(win, tracked, n):
                 if step is not DROPPED:
                     yield step
-                elif n:
-                    yield from readings(tracked, by_count)
                 else:
-                    gc.enable()
-                    yield 100
+                    yield from readings(tracked, by_count)
+                    handlers.append(live_handlers())
             own.append(FAILED == failed)
             if n:
                 rounds.append((tracked, by_count[0]))
-        judge(name, tops[name], rounds, [ok and own[0] for ok in own[1:]])
+        judge(name, tops[name], rounds, [ok and own[0] for ok in own[1:]], handlers)
         print(f"      {time.monotonic() - started:.1f} s", flush=True)
     # Each of them keeps its widget until it has run, on purpose.
     check("no landing is left that was handed out and never called", not weakly._landings,

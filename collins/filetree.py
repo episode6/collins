@@ -24,7 +24,7 @@ expanded (`_open_dir`, from the row's `notify::expanded`).
 from __future__ import annotations
 
 import logging
-import weakref
+from collections.abc import Callable
 from pathlib import Path
 
 import gi
@@ -32,7 +32,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import contextmenu, fileclipboard, filetypes, openwith, openwithrows, remotefiles
+from . import contextmenu, fileclipboard, filetypes, openwith, openwithrows, remotefiles, weakly
 from .api import protocol
 from .i18n import _
 
@@ -85,14 +85,15 @@ class _Node(GObject.Object):
         self.children: Gio.ListStore | None = None
         # The row box showing this node right now (`_on_bind`; rows are
         # recycled, so `set_dim` checks the box still shows this node).
-        self.box: Gtk.Widget | None = None
+        # Weakly: the box holds the node.
+        self.box: Callable[[], Gtk.Widget | None] | None = None
 
     def set_dim(self, dim: bool) -> None:
         """The dimming changed (a name git now ignores, or no longer):
         kept on this node, so an expanded folder keeps its row, its
         expansion and its watch, and the row on screen is restyled."""
         self.dim = dim
-        box = self.box
+        box = self.box() if self.box is not None else None
         if box is not None and getattr(box, "node", None) is self:
             box.set_css_classes(["filetree-dim"] if dim else [])
 
@@ -156,8 +157,6 @@ class FileTree(Gtk.Box):
         self._epoch = 0
         # The path `reveal` is still walking towards, waiting on listings.
         self._reveal_target: Path | None = None
-        # The rows whose `notify::expanded` is heard (`_on_bind`).
-        self._hooked: weakref.WeakSet = weakref.WeakSet()
         # path -> the node whose folder it is, for every folder opened; and
         # the folders whose watch a collapse dropped (their rows kept, so a
         # re-expansion shows them at once and lists them again). A watch
@@ -175,22 +174,22 @@ class FileTree(Gtk.Box):
         # The root is the one folder always open: it is watched too.
         self._watch(self._root)
         self._tree_model = Gtk.TreeListModel.new(
-            self._root_store, False, False, self._create_children
+            self._root_store, False, False, weakly.callback(self._create_children)
         )
         self._selection = Gtk.SingleSelection(model=self._tree_model)
 
         factory = Gtk.SignalListItemFactory()
-        factory.connect("setup", self._on_setup)
-        factory.connect("bind", self._on_bind)
+        weakly.connect(factory, "setup", self._on_setup)
+        weakly.connect(factory, "bind", self._on_bind)
 
         self._list_view = Gtk.ListView(model=self._selection, factory=factory)
         self._list_view.add_css_class("navigation-sidebar")
-        self._list_view.connect("activate", self._on_activate)
+        weakly.connect(self._list_view, "activate", self._on_activate)
         # One gesture for the whole tree — the rows and the empty space below
         # them — rather than one per row widget: which row a press landed on
         # (if any) is worked out from the coordinates in `_row_at`.
         right_click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        right_click.connect("pressed", self._on_right_click)
+        weakly.connect(right_click, "pressed", self._on_right_click)
         self._list_view.add_controller(right_click)
 
         # The context menu's actions; what was clicked is stashed here by the
@@ -201,6 +200,7 @@ class FileTree(Gtk.Box):
         self._menu_path = ""
         self._menu_is_dir = False
         self._menu_dir = self._root
+        self._menu: Callable[[], Gtk.Popover | None] | None = None  # the one last opened
         actions = Gio.SimpleActionGroup()
         for name, handler in (
             ("add-to-chat", self._on_add_to_chat),
@@ -209,16 +209,16 @@ class FileTree(Gtk.Box):
             ("cut", self._on_cut),
         ):
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", handler)
+            weakly.connect(action, "activate", handler)
             actions.add_action(action)
         # Kept to hand: Paste is greyed out, not dropped, when the clipboard
         # holds nothing to paste — an item that vanishes reads as a bug, and
         # an empty-space menu would otherwise have no items at all.
         self._paste_action = Gio.SimpleAction.new("paste", None)
-        self._paste_action.connect("activate", self._on_paste)
+        weakly.connect(self._paste_action, "activate", self._on_paste)
         actions.add_action(self._paste_action)
         open_with = Gio.SimpleAction.new("open-with", GLib.VariantType.new("s"))
-        open_with.connect("activate", self._on_open_with)
+        weakly.connect(open_with, "activate", self._on_open_with)
         actions.add_action(open_with)
         self.insert_action_group("tree", actions)
 
@@ -251,7 +251,7 @@ class FileTree(Gtk.Box):
         root, hidden, epoch = str(self._root), self._show_hidden, self._epoch
         remotefiles.off_main(
             lambda: remotefiles.list_dir(key, root, hidden),
-            lambda kind, value: self._listed(key, store, epoch, kind, value),
+            weakly.fn(self, lambda tree, kind, value: tree._listed(key, store, epoch, kind, value)),
             name="filetree-list",
         )
 
@@ -308,7 +308,11 @@ class FileTree(Gtk.Box):
             target.append(node)
         keep = {id(node) for node in target}
         for node in old:
-            if id(node) not in keep and node.expandable:
+            if id(node) in keep:
+                continue
+            if self._menu_path and Path(self._menu_path).is_relative_to(node.path):
+                self._close_menu()  # what it is about is not there any more
+            if node.expandable:
                 self.forget_dir(node.path)
         old_ids = {id(node) for node in old}
         kept_old = [node for node in old if id(node) in keep]
@@ -475,6 +479,7 @@ class FileTree(Gtk.Box):
         self._relist.clear()
         self._owners.clear()
         self._parked.clear()
+        self._close_menu()  # it is about a row of the old root
         self._epoch += 1  # a listing of the old root lands nowhere
         self._reveal_target = None
         self._root = new_root
@@ -564,11 +569,13 @@ class FileTree(Gtk.Box):
         node: _Node = row.get_item()
         expander: Gtk.TreeExpander = list_item.get_child()
         expander.set_list_row(row)
-        if node.expandable and row not in self._hooked:
+        if node.expandable and not getattr(row, "filetree_heard", False):
             # An expansion (a click, the keyboard, `reveal`) is when the
-            # directory is listed and watched (`_open_dir`).
-            self._hooked.add(row)
-            row.connect("notify::expanded", self._on_row_expanded)
+            # directory is listed and watched (`_open_dir`). Once per row,
+            # however often it is bound: said on the row, whose attributes
+            # last as long as it does (a weak set of rows forgets them).
+            row.filetree_heard = True
+            weakly.connect(row, "notify::expanded", self._on_row_expanded)
         box = expander.get_child()
         icon: Gtk.Image = box.get_first_child()
         label: Gtk.Label = icon.get_next_sibling()
@@ -580,7 +587,7 @@ class FileTree(Gtk.Box):
         icon.set_css_classes([color_class] if color_class else [])
         box.set_css_classes(["filetree-dim"] if node.dim else [])
         box.node = node  # what `_Node.set_dim` checks before restyling
-        node.box = box
+        node.box = weakly.ref(box)
         label.set_label(node.name)
 
     def _on_activate(self, _list_view: Gtk.ListView, position: int) -> None:
@@ -676,7 +683,12 @@ class FileTree(Gtk.Box):
         self._paste_action.set_enabled(fileclipboard.has_files(self.get_clipboard()))
         popover = Gtk.PopoverMenu.new_from_model(menu)
         openwithrows.slot_them(popover, list(rows or ()))
+        self._menu = weakly.ref(popover)
         contextmenu.popup_at(popover, self._list_view, x, y)
+
+    def _close_menu(self) -> None:
+        if self._menu is not None:
+            contextmenu.close(self._menu())
 
     def set_footer_apps(self, app_ids: list[str]) -> None:
         """The footer_apps setting's ids, listed (those that take a file) in

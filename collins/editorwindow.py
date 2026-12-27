@@ -24,6 +24,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
+from . import weakly  # noqa: E402
 from .i18n import _  # noqa: E402
 from .state import AppState, clamp_window_size  # noqa: E402
 
@@ -74,7 +75,7 @@ class EditorWindow(Adw.ApplicationWindow):
         # (window-new-symbolic): the headerbar is this window's status row.
         dock_btn = Gtk.Button(icon_name="view-restore-symbolic")
         dock_btn.set_tooltip_text(_("Move editor back into its tab"))
-        dock_btn.connect("clicked", lambda *_a: self.dock_back())
+        weakly.connect(dock_btn, "clicked", self.dock_back, drop=True)
         header = Adw.HeaderBar()
         header.pack_start(dock_btn)
 
@@ -86,14 +87,14 @@ class EditorWindow(Adw.ApplicationWindow):
         # The pane can re-root while it lives here — its session stepped into a
         # worktree, and the editor followed — and this window is titled after
         # the project the pane is showing.
-        self._root_handler = pane.connect(
-            "root-changed", lambda _pane, root: self.set_title(Path(root).name)
+        self._root_handler = weakly.connect_fn(
+            pane, "root-changed", self, lambda win, _pane, root: win.set_title(Path(root).name)
         )
 
         self._geometry_save_source: int | None = None
         for prop in ("default-width", "default-height", "maximized"):
-            self.connect(f"notify::{prop}", self._schedule_save_geometry)
-        self.connect("close-request", self._on_close_request)
+            weakly.connect(self, f"notify::{prop}", self._schedule_save_geometry)
+        weakly.connect(self, "close-request", self._on_close_request)
 
     # -- docking back ----------------------------------------------------------
 
@@ -131,14 +132,15 @@ class EditorWindow(Adw.ApplicationWindow):
             GLib.source_remove(self._geometry_save_source)
         self._save_geometry()
         self._toolbar.set_content(None)
-        self._on_dock_back(pane, show_panel)
+        on_dock_back, self._on_dock_back = self._on_dock_back, None  # it holds the tab
+        on_dock_back(pane, show_panel)
 
     # -- geometry persistence ----------------------------------------------------
 
     def _schedule_save_geometry(self, *_args) -> None:
         if self._geometry_save_source is not None:
             GLib.source_remove(self._geometry_save_source)
-        self._geometry_save_source = GLib.timeout_add(600, self._save_geometry)
+        self._geometry_save_source = GLib.timeout_add(600, weakly.callback(self._save_geometry))
 
     def _save_geometry(self) -> bool:
         self._geometry_save_source = None

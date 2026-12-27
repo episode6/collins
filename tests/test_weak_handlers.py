@@ -42,6 +42,16 @@ CONVERTED = (
     "composer.py",
     "growbox.py",
     "attachpanel.py",
+    "editor.py",
+    "editorwindow.py",
+    "filetree.py",
+    "quickopen.py",
+    "mdpreview.py",
+    "sandboxchip.py",
+    "reachchip.py",
+    "modelmenu.py",
+    "newchatview.py",
+    "remotefiles.py",
 )
 
 # A strong site that is right, with the reason: (module, function, what) as the
@@ -88,6 +98,12 @@ def test_no_converted_module_listens_to_a_widgets_own_end():
     widget's explicit end, and what holds a resource gives it back there."""
     sites = [tuple(site) for site in weak_handlers.destroy_sites(CONVERTED)]
     assert not sites, f"a handler on `destroy` crashes when the collector frees its widget: {sites}"
+
+
+def test_no_converted_module_listens_to_a_breakpoint():
+    """No list of exceptions either: the bin says the same, and is freed."""
+    sites = [tuple(site) for site in weak_handlers.breakpoint_sites(CONVERTED)]
+    assert not sites, f"libadwaita never frees one: hear its bin's notify::current-breakpoint: {sites}"
 
 
 def test_a_popover_is_parented_by_contextmenu_alone():
@@ -198,6 +214,17 @@ ON_DESTROY = {
     'b.emit("destroy")': [],
 }
 
+ON_BREAKPOINT = {
+    'b.connect("apply", lambda *_: self.x())': ["connect:apply"],
+    'b.connect_after("unapply", print)': ["connect_after:unapply"],
+    'weakly.connect(b, "apply", self._go, True, drop=True)': ["connect:apply"],
+    'weakly.connect_fn(b, "unapply", self, lambda self, *_: self.x())': ["connect_fn:unapply"],
+    'said = "apply"\nb.connect(said, print)': [],  # missed
+    'weakly.connect(b, "notify::current-breakpoint", self._go, drop=True)': [],
+    "b.add_setter(self._paned, 'visible', False)": [],
+    'b.emit("apply")': [],
+}
+
 PARENTS = {
     "popover.set_parent(b)": ["set_parent"],
     "self._left.set_parent(self)": ["set_parent"],
@@ -210,6 +237,11 @@ PARENTS = {
 @pytest.mark.parametrize("spelling", sorted(ON_DESTROY))
 def test_a_handler_on_a_widgets_own_end(spelling):
     assert [site.what for site in walked(spelling).on_destroy] == ON_DESTROY[spelling]
+
+
+@pytest.mark.parametrize("spelling", sorted(ON_BREAKPOINT))
+def test_a_handler_on_a_breakpoint(spelling):
+    assert [site.what for site in walked(spelling).on_breakpoint] == ON_BREAKPOINT[spelling]
 
 
 @pytest.mark.parametrize("spelling", sorted(PARENTS))

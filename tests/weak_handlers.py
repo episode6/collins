@@ -19,11 +19,14 @@ that was converted to that rule every handler goes through `weakly`, and
 - `weakref.ref` and `weakref.WeakMethod`, which die while the widget is on
   screen.
 
-Two more are wrong whatever they name, and have lists of their own:
+Three more are wrong whatever they name, and have lists of their own:
 
 - `destroy_sites`: a handler of any kind, `weakly`'s too, on the signal
   `"destroy"`. A widget sends it as it is freed, and a Python function there
   that the collector has cleared crashes the process;
+- `breakpoint_sites`: a handler of any kind on `"apply"` or `"unapply"`, an
+  `Adw.Breakpoint`'s. libadwaita never frees one that was added to a bin, nor
+  therefore what listens to it: hear the bin's `notify::current-breakpoint`;
 - `set_parent_sites`: `x.set_parent(...)`. A popover parented by hand on the
   wrong widget hangs the process when that is freed: `contextmenu` parents
   them.
@@ -153,6 +156,7 @@ class _Walker(ast.NodeVisitor):
         self.local: dict[str, ast.AST] = {}
         self.found: list[Site] = []
         self.on_destroy: list[Site] = []
+        self.on_breakpoint: list[Site] = []
         self.parents: list[Site] = []
 
     def visit_ClassDef(self, node) -> None:
@@ -192,8 +196,11 @@ class _Walker(ast.NodeVisitor):
             # `weakly`'s take the emitter first.
             signal = node.args[1:2] if _is_weakly(node) else node.args[:1]
             literal = signal and isinstance(signal[0], ast.Constant) and signal[0].value
-            if name in ("connect", "connect_after", "connect_fn") and literal == "destroy":
+            connects = name in ("connect", "connect_after", "connect_fn")
+            if connects and literal == "destroy":
                 self.on_destroy.append(self._site(f"{name}:destroy"))
+            elif connects and literal in ("apply", "unapply"):
+                self.on_breakpoint.append(self._site(f"{name}:{literal}"))
             elif name == "set_parent":
                 self.parents.append(self._site("set_parent"))
         if _is_weakly(node):
@@ -238,7 +245,7 @@ def classes_of(tree: ast.Module) -> set[str]:
 
 def walk(source: str, module: str = "m.py", classes: Iterable[str] = ()) -> _Walker:
     """What the walker has of one module's *source* (`found`, `on_destroy`,
-    `parents`); *classes* are the converted ones it may build beside its own."""
+    `on_breakpoint`, `parents`); *classes* are the converted ones it may build beside its own."""
     tree = ast.parse(source)
     walker = _Walker(module, tree, frozenset(classes) | classes_of(tree))
     walker.visit(tree)
@@ -257,6 +264,11 @@ def _source(module: str) -> str:
 def destroy_sites(modules: Iterable[str]) -> list[Site]:
     """Every handler the *modules* put on a widget's own end."""
     return [site for module in modules for site in walk(_source(module), module).on_destroy]
+
+
+def breakpoint_sites(modules: Iterable[str]) -> list[Site]:
+    """Every handler the *modules* put on an `Adw.Breakpoint`."""
+    return [site for module in modules for site in walk(_source(module), module).on_breakpoint]
 
 
 def set_parent_sites(modules: Iterable[str]) -> list[Site]:

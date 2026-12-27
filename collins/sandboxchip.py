@@ -48,7 +48,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from . import apilink, choosers, mcptools, sandboxgrants, sandboxplan, tokensettings  # noqa: E402
+from . import apilink, choosers, mcptools, sandboxgrants, sandboxplan, tokensettings, weakly  # noqa: E402
 from .api import protocol  # noqa: E402
 from .api.protocol import RequestRefused  # noqa: E402
 from .formatting import display_path  # noqa: E402
@@ -127,23 +127,28 @@ class SandboxChip(Gtk.MenuButton):
         popover.add_css_class("chip-popover")  # out of the footer's rules for buttons
         popover.set_position(Gtk.PositionType.TOP)
         popover.set_child(self._content)
-        popover.connect("show", lambda *_a: self._rebuild())
+        weakly.connect(popover, "show", self._rebuild, drop=True)
         self.set_popover(popover)
-        self._listening = None
-        self.connect("realize", lambda *_a: self._listen())
-        self.connect("destroy", lambda *_a: self._unlisten())
+        self._listening: tuple | None = None  # the link, and what hears it
+        self._shut = False
+        weakly.connect(self, "realize", self._listen, drop=True)
 
     # -- the service ------------------------------------------------------------
 
     def _listen(self) -> None:
         link = self._link()
-        if link is not None and self._listening is None:
-            link.on("sandbox", self._on_event)
-            self._listening = link
+        if link is not None and self._listening is None and not self._shut:
+            heard = weakly.callback(self._on_event)
+            link.on("sandbox", heard)
+            self._listening = (link, heard)
 
-    def _unlisten(self) -> None:
+    def shutdown(self) -> None:
+        """The chip's end: the link, which outlives every tab, hears no more
+        for it. For the tab to call as it goes for good."""
+        self._shut = True
         if self._listening is not None:
-            self._listening.off("sandbox", self._on_event)
+            link, heard = self._listening
+            link.off("sandbox", heard)
             self._listening = None
 
     def _ask(self, message: dict) -> dict | None:
@@ -225,7 +230,7 @@ class SandboxChip(Gtk.MenuButton):
         allow = Gtk.Button(label=_("Allow a directory…"))
         allow.set_halign(Gtk.Align.START)
         allow.set_sensitive(bool(drawn.get("hosted")))
-        allow.connect("clicked", lambda *_a: self._pick_directory(workspace))
+        weakly.connect(allow, "clicked", self._pick_directory, workspace, drop=True)
         self._content.append(allow)
 
         # What a new session of the project starts allowed. Nothing here
@@ -252,7 +257,7 @@ class SandboxChip(Gtk.MenuButton):
                 _("The session runs in a box built before the grants or shares changed; "
                   "exit it and resume it here with the new plan")
             )
-            restart.connect("clicked", self._restart)
+            weakly.connect(restart, "clicked", self._restart)
             self._content.append(restart)
         elif stale:
             # Stale, but this tab can't restart itself: a fork (it holds its
@@ -268,7 +273,7 @@ class SandboxChip(Gtk.MenuButton):
         shell = Gtk.Button(label=_("Sandboxed shell"))
         shell.set_halign(Gtk.Align.START)
         shell.set_tooltip_text(_("Open a shell inside this session's sandbox"))
-        shell.connect("clicked", self._open_shell)
+        weakly.connect(shell, "clicked", self._open_shell)
         shell.set_visible(apilink.has(protocol.CAP_SHELLS))  # hidden on a service with no shells (D5)
         self._content.append(shell)
 
@@ -304,7 +309,7 @@ class SandboxChip(Gtk.MenuButton):
         remove.add_css_class("flat")
         remove.set_valign(Gtk.Align.CENTER)
         remove.set_tooltip_text(_("Stop allowing this directory"))
-        remove.connect("clicked", lambda *_a: self._revoke(grant))
+        weakly.connect(remove, "clicked", self._revoke, grant, drop=True)
         row.append(remove)
         return row
 
@@ -321,7 +326,7 @@ class SandboxChip(Gtk.MenuButton):
             if pinned
             else _("Allow in new sessions of this project")
         )
-        pin.connect("toggled", self._on_pin_toggled, workspace, grant)
+        weakly.connect(pin, "toggled", self._on_pin_toggled, workspace, grant)
         return pin
 
     def _default_row(self, workspace: str, path: str) -> Gtk.Widget:
@@ -333,7 +338,7 @@ class SandboxChip(Gtk.MenuButton):
         remove.add_css_class("flat")
         remove.set_valign(Gtk.Align.CENTER)
         remove.set_tooltip_text(_("Stop allowing this directory in new sessions"))
-        remove.connect("clicked", lambda *_a: self.set_project_default(workspace, path, False))
+        weakly.connect(remove, "clicked", self.set_project_default, workspace, path, False, drop=True)
         row.append(remove)
         return row
 
@@ -351,7 +356,7 @@ class SandboxChip(Gtk.MenuButton):
             label=_("Session tools: {on} of {all} on").format(on=len(offered), all=len(names))
         )
         expander.set_expanded(self._tools_expanded)
-        expander.connect("notify::expanded", self._on_tools_expanded)
+        weakly.connect(expander, "notify::expanded", self._on_tools_expanded)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         body.set_margin_top(4)
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -375,7 +380,7 @@ class SandboxChip(Gtk.MenuButton):
                 if on_here
                 else _("{name} is switched off for every session in Preferences").format(name=name)
             )
-            check.connect("toggled", self._on_tool_toggled, name)
+            weakly.connect(check, "toggled", self._on_tool_toggled, name)
             rows.append(check)
         body.append(_caption(_("Off is refused at once; on reaches the session when it restarts")))
         if drawn.get("overridden"):
@@ -385,7 +390,7 @@ class SandboxChip(Gtk.MenuButton):
             reset.set_tooltip_text(
                 _("Offer this session what Preferences → Sandbox offers sandboxed sessions")
             )
-            reset.connect("clicked", lambda *_a: self.reset_tools())
+            weakly.connect(reset, "clicked", self.reset_tools, drop=True)
             body.append(reset)
         expander.set_child(body)
         return expander
@@ -458,7 +463,7 @@ class SandboxChip(Gtk.MenuButton):
             self.get_root(),
             _("Allow a directory"),
             workspace,
-            lambda path: self.allow_directory(workspace, path),
+            weakly.fn(self, lambda chip, path: chip.allow_directory(workspace, path)),
         )
 
     def allow_directory(self, workspace: str, path: str) -> None:
@@ -523,11 +528,11 @@ class SandboxChip(Gtk.MenuButton):
         # AGENTS.md). The delay is the dock's own settle (terminal.
         # _PR_PAGE_SETTLE_MS), and it also keeps the shell's focus grab
         # from being undone by the popover's restore (see the GTK skill).
-        def open_shell() -> bool:
-            self._on_open_shell()
+        def open_shell(chip: SandboxChip) -> bool:
+            chip._on_open_shell()
             return GLib.SOURCE_REMOVE
 
-        GLib.timeout_add(_DOCK_SETTLE_MS, open_shell)
+        GLib.timeout_add(_DOCK_SETTLE_MS, weakly.fn(self, open_shell))
 
 
 def _caption(text: str) -> Gtk.Label:

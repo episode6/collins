@@ -47,6 +47,8 @@ from . import (  # noqa: E402
     paneldnd,
     pictures,
     remotefiles,
+    sourcegutter,
+    weakly,
 )
 from .api import protocol  # noqa: E402
 from .api.protocol import RequestRefused  # noqa: E402
@@ -224,7 +226,7 @@ class EditorPane(Gtk.Box):
 
         style_manager = Adw.StyleManager.get_default()
         self._dark = style_manager.get_dark()
-        style_manager.connect("notify::dark", self._on_style_changed)
+        weakly.connect(style_manager, "notify::dark", self._on_style_changed)
 
         self._banner = Adw.Banner()
         self.append(self._banner)
@@ -248,11 +250,23 @@ class EditorPane(Gtk.Box):
         map_handler.append(paned.connect("map", _on_first_map))
 
         self._tree = FileTree(self._root)
-        self._tree.connect("open-file", lambda _t, path: self.open_file(path))
-        self._tree.connect("add-to-chat", lambda _t, path: self.emit("add-to-chat", path, 0, 0))
-        self._tree.connect("rename-request", lambda _t, path, is_dir: self._prompt_rename(path, is_dir))
-        self._tree.connect("paste-request", lambda _t, dest: self._paste_into(dest))
-        self._tree.connect("open-with-request", lambda _t, path, app_id: self._open_file_with(path, app_id))
+        weakly.connect_fn(self._tree, "open-file", self, lambda pane, _t, path: pane.open_file(path))
+        weakly.connect_fn(
+            self._tree, "add-to-chat", self, lambda pane, _t, path: pane.emit("add-to-chat", path, 0, 0)
+        )
+        weakly.connect_fn(
+            self._tree,
+            "rename-request",
+            self,
+            lambda pane, _t, path, is_dir: pane._prompt_rename(path, is_dir),
+        )
+        weakly.connect_fn(self._tree, "paste-request", self, lambda pane, _t, dest: pane._paste_into(dest))
+        weakly.connect_fn(
+            self._tree,
+            "open-with-request",
+            self,
+            lambda pane, _t, path, app_id: pane._open_file_with(path, app_id),
+        )
         # The footer_apps setting (apply_settings), for the Agent files rows'
         # "Open In…" submenu; the tree keeps its own copy.
         self._footer_apps: list[str] = []
@@ -266,19 +280,20 @@ class EditorPane(Gtk.Box):
 
         editors = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
         self._tab_view = Adw.TabView()
-        self._tab_view.connect("close-page", self._on_tabview_close_page)
-        self._tab_view.connect("notify::selected-page", lambda *_a: self._on_page_switched())
+        weakly.connect(self._tab_view, "close-page", self._on_tabview_close_page)
+        weakly.connect(self._tab_view, "notify::selected-page", self._on_page_switched, drop=True)
         # Right-clicking a tab: the bulk closes, on top of the X each tab
         # already carries. Which tab was clicked arrives through "setup-menu"
         # — the same pattern as the window's session tabs (see
         # MainWindow._on_tab_setup_menu).
-        self._menu_page: Adw.TabPage | None = None
+        # Weakly: the page of a file that was closed must not be kept by it.
+        self._menu_page: Callable[[], Adw.TabPage | None] | None = None
         tab_menu = Gio.Menu()
         tab_menu.append(_("Close other tabs"), "editor.close-other-tabs")
         tab_menu.append(_("Close tabs to the right"), "editor.close-tabs-to-the-right")
         tab_menu.append(_("Close all tabs"), "editor.close-all-tabs")
         self._tab_view.set_menu_model(tab_menu)
-        self._tab_view.connect("setup-menu", self._on_tab_setup_menu)
+        weakly.connect(self._tab_view, "setup-menu", self._on_tab_setup_menu)
         # Native tab DnD is process-global: without this, a panel-strip
         # shell tab could be dropped onto the file tab bar — or a file tab
         # dragged into a strip (tabguard). Each editor is its own group.
@@ -291,11 +306,11 @@ class EditorPane(Gtk.Box):
         self._back_btn = Gtk.Button(icon_name="go-previous-symbolic", visible=False)
         self._back_btn.add_css_class("flat")
         self._back_btn.set_tooltip_text(_("Back to files"))
-        self._back_btn.connect("clicked", lambda *_a: self._show_picker())
+        weakly.connect(self._back_btn, "clicked", self._show_picker, drop=True)
         tab_bar.set_start_action_widget(self._back_btn)
         double_click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         double_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        double_click.connect("pressed", self._on_tab_bar_pressed)
+        weakly.connect(double_click, "pressed", self._on_tab_bar_pressed)
         tab_bar.add_controller(double_click)
         editors.append(tab_bar)
         self._search_bar = self._build_search_bar()
@@ -310,14 +325,14 @@ class EditorPane(Gtk.Box):
         # n-pages rather than close-page: that handler runs before the page
         # is actually gone (and may hold it open to ask about unsaved
         # changes), so counting there would be one too many.
-        self._tab_view.connect("notify::n-pages", lambda *_a: self._on_n_pages_changed())
+        weakly.connect(self._tab_view, "notify::n-pages", self._on_n_pages_changed, drop=True)
 
         # Below editor_narrow_width the paned shows one child at a time —
         # a Gtk.Paned hands its whole allocation to its only visible child,
         # handle and all, and leaves `position` alone, so the tree width the
         # user dragged survives a trip through the narrow layout. The width
-        # is judged by an Adw.BreakpointBin around the paned: its
-        # apply/unapply arrive from the bin's own allocation, the one place
+        # is judged by an Adw.BreakpointBin around the paned: its current
+        # breakpoint changes in the bin's own allocation, the one place
         # a layout switch can be made without a size-allocate hack or a
         # settle timer. The bin reports the size request as its minimum
         # rather than its child's, which is also what lets the column be
@@ -325,15 +340,18 @@ class EditorPane(Gtk.Box):
         self._breakpoint_bin = Adw.BreakpointBin(child=paned, vexpand=True)
         self._breakpoint_bin.set_size_request(_PANE_MIN_WIDTH, _PANE_MIN_HEIGHT)
         self._breakpoint = Adw.Breakpoint.new(_narrow_condition(0))
-        self._breakpoint.connect("apply", lambda *_a: self._on_narrow(True))
-        self._breakpoint.connect("unapply", lambda *_a: self._on_narrow(False))
         self._breakpoint_bin.add_breakpoint(self._breakpoint)
+        # On the bin: libadwaita never frees a breakpoint, nor what listens to it.
+        weakly.connect(self._breakpoint_bin, "notify::current-breakpoint", self._on_breakpoint, drop=True)
 
         self.append(self._breakpoint_bin)
         self.append(self._build_status_row())
         self._install_actions()
 
     # -- one column at a time ------------------------------------------------
+
+    def _on_breakpoint(self) -> None:
+        self._on_narrow(self._breakpoint_bin.get_current_breakpoint() is not None)
 
     def _on_narrow(self, narrow: bool) -> None:
         self._narrow = narrow
@@ -386,23 +404,26 @@ class EditorPane(Gtk.Box):
         whenever the editor isn't what's focused."""
         actions = Gio.SimpleActionGroup()
         save_action = Gio.SimpleAction.new("save", None)
-        save_action.connect("activate", lambda *_a: self.save_current())
+        weakly.connect(save_action, "activate", self.save_current, drop=True)
         actions.add_action(save_action)
         find_action = Gio.SimpleAction.new("find", None)
-        find_action.connect("activate", lambda *_a: self.toggle_search())
+        weakly.connect(find_action, "activate", self.toggle_search, drop=True)
         actions.add_action(find_action)
         add_to_chat = Gio.SimpleAction.new("add-to-chat", None)
-        add_to_chat.connect("activate", lambda *_a: self._add_selection_to_chat())
+        weakly.connect(add_to_chat, "activate", self._add_selection_to_chat, drop=True)
         actions.add_action(add_to_chat)
         # The agent-files rows' context-menu action; the clicked row's path
         # is stashed by the right-click handler just before its popover opens.
         self._menu_file_path = ""
         add_file = Gio.SimpleAction.new("add-file-to-chat", None)
-        add_file.connect("activate", lambda *_a: self._add_menu_file_to_chat())
+        weakly.connect(add_file, "activate", self._add_menu_file_to_chat, drop=True)
         actions.add_action(add_file)
         open_file_with = Gio.SimpleAction.new("open-file-with", GLib.VariantType.new("s"))
-        open_file_with.connect(
-            "activate", lambda _a, param: self._open_file_with(self._menu_file_path, param.get_string())
+        weakly.connect_fn(
+            open_file_with,
+            "activate",
+            self,
+            lambda pane, _a, param: pane._open_file_with(pane._menu_file_path, param.get_string()),
         )
         actions.add_action(open_file_with)
         # The tab context menu's bulk closes. Kept to hand so `setup-menu` can
@@ -414,7 +435,7 @@ class EditorPane(Gtk.Box):
             ("close-all-tabs", self._close_all_tabs),
         ):
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", lambda _a, _p, run=handler: run())
+            weakly.connect(action, "activate", handler, drop=True)
             actions.add_action(action)
             self._tab_actions[name] = action
         self.insert_action_group("editor", actions)
@@ -480,7 +501,7 @@ class EditorPane(Gtk.Box):
         act on, and neither has "close tabs to the right" on the last tab."""
         if page is None:
             return
-        self._menu_page = page
+        self._menu_page = weakly.ref(page)
         position = view.get_page_position(page)
         n_pages = view.get_n_pages()
         self._tab_actions["close-other-tabs"].set_enabled(n_pages > 1)
@@ -489,7 +510,7 @@ class EditorPane(Gtk.Box):
     def _menu_target_page(self) -> Adw.TabPage | None:
         """The tab the context menu was opened on, falling back to the visible
         one — a page closed since the menu opened is no longer this view's."""
-        page = self._menu_page
+        page = self._menu_page() if self._menu_page is not None else None
         if page is not None and page in self._page_key:
             return page
         return self._tab_view.get_selected_page()
@@ -562,7 +583,7 @@ class EditorPane(Gtk.Box):
             self._tree.refresh_dir(Path(target).parent)
             self._tree.reveal(Path(target))
 
-        self._off_main(lambda: remotefiles.rename_path(path, target, root), land)
+        self._off_main(lambda: remotefiles.rename_path(path, target, root), weakly.landing(land))
 
     def _rename_error_message(self, name: str, new_name: str, error) -> str:
         RE = editorfiles.RenameError
@@ -585,7 +606,7 @@ class EditorPane(Gtk.Box):
         a cut pasted somewhere else *moves* files, and an open one has to
         follow its file exactly as it does through a rename."""
         fileclipboard.read_files(
-            self.get_clipboard(), lambda paths, cut: self._paste(dest_dir, paths, cut)
+            self.get_clipboard(), weakly.landing(lambda paths, cut: self._paste(dest_dir, paths, cut))
         )
 
     def _paste(self, dest_dir: str, paths: list[str], move: bool) -> None:
@@ -610,7 +631,7 @@ class EditorPane(Gtk.Box):
                 return
             self._pasted(dest_dir, value, move)
 
-        self._off_main(lambda: remotefiles.paste_files(paths, dest_dir, move, root), land)
+        self._off_main(lambda: remotefiles.paste_files(paths, dest_dir, move, root), weakly.landing(land))
 
     def _pasted(self, dest_dir: str, outcomes: list[remotefiles.PasteOutcome], move: bool) -> None:
         """What the service's paste did: the tree refreshed where things
@@ -808,7 +829,8 @@ class EditorPane(Gtk.Box):
         self._agent_list = Gtk.ListBox()
         self._agent_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self._agent_list.add_css_class("navigation-sidebar")
-        self._agent_list.connect("row-activated", self._on_agent_row)
+        weakly.connect(self._agent_list, "row-activated", self._on_agent_row)
+        self._agent_menu: Callable[[], Gtk.Popover | None] | None = None  # the row menu last opened
         self._agent_box.append(self._agent_list)
         self._agent_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         return self._agent_box
@@ -844,7 +866,7 @@ class EditorPane(Gtk.Box):
                     shown.append(str(Path(path)))
             return shown
 
-        self._off_main(work, self._agent_files_checked)
+        self._off_main(work, weakly.callback(self._agent_files_checked))
 
     def _agent_files_checked(self, kind: str, value) -> None:
         self._agent_checking = False
@@ -860,6 +882,8 @@ class EditorPane(Gtk.Box):
         if shown == self._agent_paths:
             return
         self._agent_paths = shown
+        if self._agent_menu is not None:
+            contextmenu.close(self._agent_menu())  # it sits beside the list, not on the row it is for
         self._agent_list.remove_all()
         for path in shown:
             self._agent_list.append(self._make_agent_row(path))
@@ -880,17 +904,18 @@ class EditorPane(Gtk.Box):
         except ValueError:
             row.set_tooltip_text(path)
         right_click = Gtk.GestureClick(button=3)
-        right_click.connect("pressed", self._on_agent_row_right_click, row)
+        weakly.connect(right_click, "pressed", self._on_agent_row_right_click)
         row.add_controller(right_click)
         return row
 
     def _on_agent_row_right_click(
-        self, gesture: Gtk.GestureClick, _n_press: int, x: float, y: float, row: Gtk.ListBoxRow
+        self, gesture: Gtk.GestureClick, _n_press: int, x: float, y: float
     ) -> None:
         """Add to chat and the "Open In…" submenu the file tree's file rows
         get (see FileTree `_on_right_click`) — these rows are files too, and
         a right-click working below the separator but not above it would
         read as broken."""
+        row = gesture.get_widget()
         path = getattr(row, "file_path", None)
         if not path:
             return
@@ -905,6 +930,7 @@ class EditorPane(Gtk.Box):
             menu.append_submenu(_("Open In…"), submenu)
         popover = Gtk.PopoverMenu.new_from_model(menu)
         openwithrows.slot_them(popover, rows)
+        self._agent_menu = weakly.ref(popover)
         contextmenu.popup_at(popover, row, x, y)
 
     def _open_file_with(self, path: str, app_id: str) -> None:
@@ -974,6 +1000,9 @@ class EditorPane(Gtk.Box):
         self._apply_scheme(buffer)
 
         view = GtkSource.View(buffer=buffer)
+        # Or a file that was shown once is never freed. Its line numbers are the
+        # view's own: they go back in where it looks for them.
+        sourcegutter.adopt(view, first=GtkSource.ViewGutterPosition.LINES)
         view.set_show_line_numbers(self._show_line_numbers)
         view.set_highlight_current_line(True)
         view.set_monospace(True)
@@ -999,9 +1028,10 @@ class EditorPane(Gtk.Box):
         # Carries the _OpenFile, not the key it was opened under: a rename
         # re-keys the page (see _retarget_open), and a handler holding the
         # old path would stop finding the tab it titles.
-        buffer.connect("modified-changed", self._on_modified_changed, opened)
-        buffer.connect("changed", self._on_buffer_changed, opened)
-        buffer.connect("notify::cursor-position", lambda *_a: self._sync_status())
+        # Weakly, since it holds the buffer.
+        weakly.connect(buffer, "modified-changed", self._on_modified_changed, weakly.ref(opened))
+        weakly.connect(buffer, "changed", self._on_buffer_changed, weakly.ref(opened))
+        weakly.connect(buffer, "notify::cursor-position", self._sync_status, drop=True)
 
         self._start_load(opened, restore_cursor)
 
@@ -1041,13 +1071,22 @@ class EditorPane(Gtk.Box):
                     raise RequestRefused(protocol.ERROR_REFUSED, _OUTSIDE_MSGID, {})
             return remotefiles.read(path)
 
-        self._off_main(work, lambda kind, value: self._on_loaded(opened, load_id, kind, value))
+        wanted = weakly.ref(opened)
+
+        def land(pane: EditorPane, kind: str, value) -> None:
+            opened = wanted()
+            if opened is not None:  # else its tab was closed: nobody is waiting
+                pane._on_loaded(opened, load_id, kind, value)
+
+        self._off_main(work, weakly.fn(self, land))
 
     @staticmethod
     def _off_main(work, land) -> None:
         """*work* on a daemon thread (a blocking call of the service's);
         `land(kind, value)` on the main loop at PRIORITY_DEFAULT with
-        ``("ok", result)`` or ``("refused", RequestRefused)``."""
+        ``("ok", result)`` or ``("refused", RequestRefused)``. The thread holds
+        both, so *land* is a `weakly.callback` / `fn` for a read and a
+        `weakly.landing` for what the user asked to have written."""
 
         def run() -> None:
             try:
@@ -1070,20 +1109,22 @@ class EditorPane(Gtk.Box):
         if opened is None or not opened.read_only:
             return
         root = str(self._root)
+        wanted = weakly.ref(opened)
 
-        def landed(kind: str, found) -> None:
-            if self._shut or self._open.get(key) is not opened or not opened.read_only:
+        def landed(pane: EditorPane, kind: str, found) -> None:
+            opened = wanted()
+            if opened is None or pane._shut or pane._open.get(key) is not opened or not opened.read_only:
                 return
-            if kind != "ok" or not found.inside or str(self._root) != root:
+            if kind != "ok" or not found.inside or str(pane._root) != root:
                 return
             opened.read_only = False
             opened.view.set_editable(opened.filled)
-            page = self._pages.get(key)
+            page = pane._pages.get(key)
             if page is not None:
                 page.set_tooltip(key)
                 page.set_icon(None)
 
-        self._off_main(lambda: remotefiles.stat_path(key, root), landed)
+        self._off_main(lambda: remotefiles.stat_path(key, root), weakly.fn(self, landed))
 
     def _outside_message(self, path: Path) -> str:
         return _("{name} is outside this project and can't be opened here.").format(name=path.name)
@@ -1098,7 +1139,7 @@ class EditorPane(Gtk.Box):
         root = str(self._root)
         self._off_main(
             lambda: remotefiles.stat_path(key, root),
-            lambda kind, value: self._image_stat_landed(key, path, kind, value),
+            weakly.fn(self, lambda pane, kind, value: pane._image_stat_landed(key, path, kind, value)),
         )
 
     def _image_stat_landed(self, key: str, path: Path, kind: str, value) -> None:
@@ -1136,18 +1177,18 @@ class EditorPane(Gtk.Box):
         PR-2.7), fetched off the main loop; the page opens when it lands."""
         pictures.forget(key)  # a fresh look: the file may have changed
 
-        def landed(file, error) -> None:
-            if self._shut or key in self._pages:
+        def landed(pane: EditorPane, file, error) -> None:
+            if pane._shut or key in pane._pages:
                 return
             # Through animatedimage like every other image surface, so a GIF
             # opened here plays rather than showing its first frame.
             paintable = animatedimage.load(file) if file is not None else None
             if paintable is None:
-                self._notify(_("{name} couldn't be decoded as an image.").format(name=path.name))
+                pane._notify(_("{name} couldn't be decoded as an image.").format(name=path.name))
                 return
-            self._show_image_page(key, path, paintable)
+            pane._show_image_page(key, path, paintable)
 
-        pictures.fetch(key, landed, session=self.image_session())
+        pictures.fetch(key, weakly.fn(self, landed), session=self.image_session())
 
     def _show_image_page(self, key: str, path: Path, paintable) -> None:
         picture = Gtk.Picture.new_for_paintable(paintable)
@@ -1339,7 +1380,7 @@ class EditorPane(Gtk.Box):
         opened.saving = True
         self._off_main(
             lambda: remotefiles.write(path, text, expect, encoding),
-            lambda kind, value: self._on_saved(opened, on_done, expect, kind, value),
+            weakly.landing(lambda kind, value: self._on_saved(opened, on_done, expect, kind, value)),
         )
 
     def _on_saved(self, opened: _OpenFile, on_done, expect: int | None, kind: str, value) -> None:
@@ -1510,10 +1551,17 @@ class EditorPane(Gtk.Box):
             self._notify(_("{name} was deleted.").format(name=opened.path.name))
         elif (event.get("mtime"), event.get("size")) != (opened.mtime, opened.size):
             if opened.buffer.get_modified():
+                wanted = weakly.ref(opened)
+
+                def reload(pane: EditorPane) -> None:
+                    opened = wanted()
+                    if opened is not None:
+                        pane._reload_from_disk(opened)
+
                 self._show_banner(
                     _("{name} changed on disk.").format(name=opened.path.name),
                     _("Reload"),
-                    lambda: self._reload_from_disk(opened),
+                    weakly.fn(self, reload),
                 )
             else:
                 self._reload_from_disk(opened)
@@ -1548,15 +1596,14 @@ class EditorPane(Gtk.Box):
         # priority, so by the time the re-scroll fires the heights are exact
         # (a clicked `path:602` reference must actually land on line 602).
         opened.view.scroll_to_mark(opened.buffer.get_insert(), 0.1, False, 0.0, 0.0)
-        view = opened.view
 
-        def rescroll() -> bool:
+        def rescroll(view: GtkSource.View) -> bool:
             buffer = view.get_buffer()
             if buffer is not None:
                 view.scroll_to_mark(buffer.get_insert(), 0.1, False, 0.0, 0.0)
             return GLib.SOURCE_REMOVE
 
-        GLib.idle_add(rescroll, priority=GLib.PRIORITY_LOW)
+        GLib.idle_add(weakly.fn(opened.view, rescroll), priority=GLib.PRIORITY_LOW)
 
     # -- following the session's working directory ------------------------------
 
@@ -1599,7 +1646,13 @@ class EditorPane(Gtk.Box):
                 return None
             return {path for path in counterparts if remotefiles.stat_path(path, root).is_file}
 
-        self._off_main(work, lambda kind, value: self._reroot_checked(seq, old_root, new_root, kind, value))
+        self._off_main(
+            work,
+            weakly.fn(
+                self,
+                lambda pane, kind, files: pane._reroot_checked(seq, old_root, new_root, kind, files),
+            ),
+        )
 
     def _reroot_checked(self, seq: int, old_root: Path, new_root: Path, kind: str, files) -> None:
         if self._shut or seq != self._reroot_seq or self._root != old_root or self._reroot_asking:
@@ -1639,7 +1692,7 @@ class EditorPane(Gtk.Box):
                 # inherited: silently swapping in a different project is
                 # exactly what OFFER exists to prevent. Deferred so the
                 # dialog being answered is gone before the next is presented.
-                GLib.idle_add(self._follow_queued, queued)
+                GLib.idle_add(weakly.callback(self._follow_queued, queued))
                 return
             # Declining means "not now", not "never": the banner leaves the
             # move one click away without the poll asking again, which it
@@ -1671,7 +1724,7 @@ class EditorPane(Gtk.Box):
         pane_root = self._root
         self._off_main(
             lambda: judge(str(root), str(pane_root)),
-            lambda kind, scope: self._queued_judged(root, pane_root, kind, scope),
+            weakly.fn(self, lambda pane, kind, scope: pane._queued_judged(root, pane_root, kind, scope)),
         )
         return GLib.SOURCE_REMOVE
 
@@ -1691,7 +1744,7 @@ class EditorPane(Gtk.Box):
         self._show_banner(
             _("Session moved to {name}").format(name=Path(root).name),
             _("Follow"),
-            lambda: self.request_root(root),
+            weakly.callback(self.request_root, root),
         )
 
     def _dirty_paths(self) -> set[str]:
@@ -1747,18 +1800,21 @@ class EditorPane(Gtk.Box):
         self._banner.set_revealed(True)
 
     def _show_banner(self, title: str, button_label: str, on_click) -> None:
+        """*on_click* stays with the banner until the next notice: it holds the
+        pane, and any file of it, weakly."""
         if self._banner_click_id is not None:
             self._banner.disconnect(self._banner_click_id)
             self._banner_click_id = None
-
-        def handle_click(*_args) -> None:
-            self._banner.set_revealed(False)
-            on_click()
-
         self._banner.set_title(title)
         self._banner.set_button_label(button_label)
-        self._banner_click_id = self._banner.connect("button-clicked", handle_click)
+        self._banner_click_id = weakly.connect(
+            self._banner, "button-clicked", self._on_banner_clicked, on_click, drop=True
+        )
         self._banner.set_revealed(True)
+
+    def _on_banner_clicked(self, on_click: Callable[[], None]) -> None:
+        self._banner.set_revealed(False)
+        on_click()
 
     # -- closing files -----------------------------------------------------
 
@@ -1798,6 +1854,12 @@ class EditorPane(Gtk.Box):
         if opened is not None:
             self._unwatch(opened)
             self._cancel_preview_redraw(opened)
+            context = self._active_search_context
+            if context is not None and context.get_buffer() == opened.buffer:
+                # The find bar's delayed "search-changed" can make one after the
+                # bar was closed: it would hold the file's buffer.
+                self._active_search_context = None
+                self._last_match = None
 
     # -- markdown preview ------------------------------------------------------
 
@@ -1843,12 +1905,14 @@ class EditorPane(Gtk.Box):
         if not opened.previewing or opened.preview_source:
             return
 
-        def redraw() -> bool:
-            opened.preview_source = 0
-            self._draw_preview(opened)
-            return GLib.SOURCE_REMOVE
+        opened.preview_source = GLib.timeout_add(
+            _PREVIEW_DELAY_MS, weakly.callback(self._redraw_preview, opened)
+        )
 
-        opened.preview_source = GLib.timeout_add(_PREVIEW_DELAY_MS, redraw)
+    def _redraw_preview(self, opened: _OpenFile) -> bool:
+        opened.preview_source = 0
+        self._draw_preview(opened)
+        return GLib.SOURCE_REMOVE
 
     def _cancel_preview_redraw(self, opened: _OpenFile) -> None:
         if opened.preview_source:
@@ -1863,16 +1927,16 @@ class EditorPane(Gtk.Box):
         self._search_entry = entry
         self._search_settings = GtkSource.SearchSettings()
         self._search_settings.set_wrap_around(True)
-        entry.connect("search-changed", self._on_search_changed)
-        entry.connect("activate", lambda *_a: self._search_step(forward=True))
-        entry.connect("next-match", lambda *_a: self._search_step(forward=True))
-        entry.connect("previous-match", lambda *_a: self._search_step(forward=False))
-        entry.connect("stop-search", lambda *_a: self.hide_search())
+        weakly.connect(entry, "search-changed", self._on_search_changed)
+        weakly.connect(entry, "activate", self._search_step, True, drop=True)
+        weakly.connect(entry, "next-match", self._search_step, True, drop=True)
+        weakly.connect(entry, "previous-match", self._search_step, False, drop=True)
+        weakly.connect(entry, "stop-search", self.hide_search, drop=True)
 
         prev_btn = Gtk.Button(icon_name="go-up-symbolic", tooltip_text=_("Previous match"))
-        prev_btn.connect("clicked", lambda *_a: self._search_step(forward=False))
+        weakly.connect(prev_btn, "clicked", self._search_step, False, drop=True)
         next_btn = Gtk.Button(icon_name="go-down-symbolic", tooltip_text=_("Next match"))
-        next_btn.connect("clicked", lambda *_a: self._search_step(forward=True))
+        weakly.connect(next_btn, "clicked", self._search_step, True, drop=True)
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         box.append(entry)
@@ -1881,7 +1945,7 @@ class EditorPane(Gtk.Box):
         bar.set_child(box)
         bar.connect_entry(entry)
         bar.set_show_close_button(True)
-        bar.connect("notify::search-mode-enabled", self._on_search_mode_changed)
+        weakly.connect(bar, "notify::search-mode-enabled", self._on_search_mode_changed)
         return bar
 
     def toggle_search(self) -> None:
@@ -1933,21 +1997,17 @@ class EditorPane(Gtk.Box):
             start_iter = opened.buffer.get_iter_at_offset(end_off if forward else start_off)
         else:
             start_iter = opened.buffer.get_iter_at_mark(opened.buffer.get_insert())
-        data = (context, opened)
+        done = weakly.callback(self._on_search_done, weakly.ref(opened), forward)
         if forward:
-            context.forward_async(start_iter, callback=self._on_search_forward_done, user_data=data)
+            context.forward_async(start_iter, callback=done)
         else:
-            context.backward_async(start_iter, callback=self._on_search_backward_done, user_data=data)
+            context.backward_async(start_iter, callback=done)
 
-    def _on_search_forward_done(self, context, result: Gio.AsyncResult, data: tuple) -> None:
-        self._apply_search_result(*data, context.forward_finish(result))
-
-    def _on_search_backward_done(self, context, result: Gio.AsyncResult, data: tuple) -> None:
-        self._apply_search_result(*data, context.backward_finish(result))
-
-    def _apply_search_result(self, context, opened: _OpenFile, outcome: tuple) -> None:
-        if context is not self._active_search_context:
-            return  # a newer keystroke superseded this search before it resolved
+    def _on_search_done(self, context, result: Gio.AsyncResult, wanted, forward: bool) -> None:
+        outcome = context.forward_finish(result) if forward else context.backward_finish(result)
+        opened = wanted()
+        if opened is None or context is not self._active_search_context:
+            return  # closed, or a newer keystroke superseded this search before it resolved
         found, match_start, match_end, _wrapped = outcome
         if not found:
             return
@@ -1975,7 +2035,7 @@ class EditorPane(Gtk.Box):
         self._preview_btn = Gtk.ToggleButton(icon_name="view-reveal-symbolic", visible=False)
         self._preview_btn.add_css_class("flat")
         self._preview_btn.set_tooltip_text(_("Preview Markdown"))
-        self._preview_btn.connect("toggled", self._on_preview_toggled)
+        weakly.connect(self._preview_btn, "toggled", self._on_preview_toggled)
         self._save_btn = Gtk.Button(icon_name="document-save-symbolic")
         self._save_btn.add_css_class("flat")
         self._save_btn.set_tooltip_text(_("Save (Ctrl+S)"))
@@ -1986,7 +2046,7 @@ class EditorPane(Gtk.Box):
         self._detach_btn = Gtk.Button(icon_name="window-new-symbolic")
         self._detach_btn.add_css_class("flat")
         self._detach_btn.set_tooltip_text(_("Move editor to its own window"))
-        self._detach_btn.connect("clicked", lambda *_a: self.emit("request-pop-out"))
+        weakly.connect_fn(self._detach_btn, "clicked", self, lambda pane, _b: pane.emit("request-pop-out"))
 
         row.append(self._status_path)
         row.append(self._status_lang)
@@ -2024,17 +2084,22 @@ class EditorPane(Gtk.Box):
         )
         self._save_btn.set_sensitive(opened.buffer.get_modified())
 
-    def _on_buffer_changed(self, buffer: GtkSource.Buffer, opened: _OpenFile) -> None:
+    def _on_buffer_changed(self, _buffer: GtkSource.Buffer, wanted: Callable[[], _OpenFile | None]) -> None:
         """Any change to the buffer's text: the claim that it was clean when
         a `gone` came is gone with it (`_retarget_open` must never show
         text the user typed while a move ran as saved). A fill or a reload
         changes the text too, and resets the mark itself along with the
         file's facts (`_fill`); the `gone` branch sets only the modified
         flag, which is not a change."""
-        opened.gone_marked = False
-        self._queue_preview_redraw(opened)
+        opened = wanted()
+        if opened is not None:
+            opened.gone_marked = False
+            self._queue_preview_redraw(opened)
 
-    def _on_modified_changed(self, buffer: GtkSource.Buffer, opened: _OpenFile) -> None:
+    def _on_modified_changed(self, buffer: GtkSource.Buffer, wanted: Callable[[], _OpenFile | None]) -> None:
+        opened = wanted()
+        if opened is None:
+            return
         page = self._pages.get(str(opened.path))
         if page is not None:
             page.set_title(("• " if buffer.get_modified() else "") + opened.path.name)
