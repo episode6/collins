@@ -40,6 +40,7 @@ other failures fail this check too.
 """
 
 import atexit
+import contextlib
 import json
 import os
 import re
@@ -378,6 +379,15 @@ def netns(pid: int) -> str:
         return ""
 
 
+def files_of(pid: int) -> set[str]:
+    """What the process has open."""
+    found = set()
+    for fd in os.listdir(f"/proc/{pid}/fd"):
+        with contextlib.suppress(OSError):  # closed since it was listed
+            found.add(os.readlink(f"/proc/{pid}/fd/{fd}"))
+    return found
+
+
 def child_of(stub: Stub, pty: int) -> int:
     return stub.ask("pty.info", pty=pty)["child_pid"]
 
@@ -530,7 +540,10 @@ def main() -> None:
     pid = child_of(stub, joined)
     said = shell_says(stub, joined, "echo $$")
     check("the shell is the pty's own child", said == f"{pid} <0>", (said, pid))
-    has = {os.readlink(f"/proc/{pid}/fd/{fd}") for fd in os.listdir(f"/proc/{pid}/fd")}
+    # (Its prompt's own hooks open a pipe each for a moment, after the command's
+    # last line. What it was started with stays.)
+    wait(lambda: len(files_of(pid)) == 1)
+    has = files_of(pid)
     check("…which has its terminal and nothing else open", len(has) == 1 and "/pts/" in str(has), has)
     check(
         "…at its prompt, and where it was asked for",
@@ -614,16 +627,18 @@ def main() -> None:
     MADE.clear()
 
     def look() -> bool:
-        """Ask for a shell, over and over from the restart on, until one is
-        started; and for another if that one says it could not join."""
+        """Ask for a shell, over and over from the restart on, until one joins
+        the next launch: for another if one says it could not join, or was
+        quick enough to join the launch that is on its way out."""
         nonlocal gone_at, ended_after
         if not gone_at and proctree.process_start_time(held[0]) != held[1]:
             gone_at = time.monotonic()
         if gone_at and ended_after < 0 and all(stub.told[pty][-1:] == ["ended"] for pty in (joined, second)):
             ended_after = time.monotonic() - gone_at
-        if not MADE or "No shell was started" in text_of(stub, MADE[-1]):
+        last = shell_in(stub, MADE[-1]) if MADE else inside
+        if last == inside or "No shell was started" in text_of(stub, MADE[-1]):
             answers.append(refusal(stub, handle=handle)[0])
-        return ended_after >= 0 and bool(MADE) and shell_in(stub, MADE[-1]) not in (None, inside)
+        return ended_after >= 0 and last not in (None, inside)
 
     stub.link.call({"t": "reach.restart", "pty": agent, "ready": True})
     wait(look, 20)
@@ -652,8 +667,8 @@ def main() -> None:
     check("the session has its id", bool(sid), sid)
     stub.attach(third)
     os.kill(child_of(stub, agent), signal.SIGKILL)
-    wait(lambda: listed(stub, session=sid).get(third) == "ended")
     want = {joined: "ended", second: "ended", third: "ended", plain: None}
+    wait(lambda: listed(stub, session=sid) == want)
     check(
         "the agent killed, its shells are there, ended",
         listed(stub, session=sid) == want,
