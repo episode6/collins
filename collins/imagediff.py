@@ -35,7 +35,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
-from . import blobcache, pictures, svgtexture  # noqa: E402
+from . import blobcache, pictures, svgtexture, weakly  # noqa: E402
 from .i18n import _  # noqa: E402
 from .lightbox import present_image_lightbox  # noqa: E402
 
@@ -109,9 +109,11 @@ def side_column(side: ImageSide) -> Gtk.Widget:
     slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     slot.add_css_class("pr-file-image")
     _swap(slot, _placeholder(side.path))
+    # Not kept by the fetch: a diff closed meanwhile is let go, and the blob
+    # is in the cache for the next one.
     pictures.fetch(
         side.key,
-        lambda file, error: _fill(slot, side, file, error),
+        weakly.fn(slot, lambda slot, file, error: _fill(slot, side, file, error)),
         fetcher=side.fetcher,
     )
     column.append(slot)
@@ -143,10 +145,11 @@ def _fill(slot: Gtk.Box, side: ImageSide, file: Path | None, error: str | None) 
     picture.set_tooltip_text(f"{path}\n{caption}" if caption else path)
     picture.set_cursor(Gdk.Cursor.new_from_name("pointer", None))
     click = Gtk.GestureClick()
+    # The picture is read off the gesture: captured here it would keep itself.
     click.connect(
         "pressed",
-        lambda _gesture, _n, _x, _y: present_image_lightbox(
-            picture,
+        lambda gesture, _n, _x, _y: present_image_lightbox(
+            gesture.get_widget(),
             file,
             caption=f"{path} — {caption}" if caption else path,
             origin=path,

@@ -78,6 +78,7 @@ from . import (  # noqa: E402
     openwith,
     openwithrows,
     remotefiles,
+    weakly,
 )
 from .api.protocol import RequestRefused  # noqa: E402
 from .gitmodel import BranchRef, FileRow, FileSections, Row  # noqa: E402
@@ -141,7 +142,7 @@ class _CommitRow(Gtk.ListBoxRow):
     its own button — a press on it never activates the row, so folding a
     branch does not load its diff — and *on_fold* hears the group id; a
     loaded header is tinted and bold, the caret standing where its mark
-    would."""
+    would. *on_fold* is held: hand it over through `weakly`."""
 
     def __init__(self, row: Row, on_fold: Callable[[str], None] | None = None) -> None:
         super().__init__()
@@ -151,6 +152,7 @@ class _CommitRow(Gtk.ListBoxRow):
         box.add_css_class("git-commit-row")
         self._mark: Gtk.Label | None = None
         self._caret: Gtk.Button | None = None
+        self._on_fold = on_fold
         if row.kind == "header":
             caret = Gtk.Button(icon_name="pan-down-symbolic", focusable=False)
             caret.add_css_class("flat")
@@ -159,7 +161,7 @@ class _CommitRow(Gtk.ListBoxRow):
             caret.set_size_request(_LEAD_WIDTH, -1)
             caret.set_tooltip_text(_("Fold or unfold the branch"))
             if on_fold is not None:
-                caret.connect("clicked", lambda _b: on_fold(row.group))
+                weakly.connect(caret, "clicked", self._on_caret_clicked, drop=True)
             box.append(caret)
             self._caret = caret
         else:
@@ -201,6 +203,9 @@ class _CommitRow(Gtk.ListBoxRow):
                 label.add_css_class("dim-label")
             box.append(label)
         self.set_child(box)
+
+    def _on_caret_clicked(self) -> None:
+        self._on_fold(self.row.group)
 
     def set_loaded(self, loaded: bool) -> None:
         if self._mark is not None:
@@ -380,6 +385,8 @@ class GitSidebar(Gtk.Box):
         # wait, and the Commit button spins.
         self._busy = False
         self._mutation_gen = 0
+        # What the running one lands in: (done, failed), see run_mutation.
+        self._landing: tuple[Callable, Callable | None] | None = None
 
         self._build()
         self._install_actions()
@@ -391,9 +398,9 @@ class GitSidebar(Gtk.Box):
         self._commit_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self._commit_list.add_css_class("navigation-sidebar")
         self._commit_list.add_css_class("git-commits")
-        self._commit_list.connect("row-activated", self._on_commit_row_activated)
+        weakly.connect(self._commit_list, "row-activated", self._on_commit_row_activated)
         secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        secondary.connect("pressed", self._on_commits_secondary_click)
+        weakly.connect(secondary, "pressed", self._on_commits_secondary_click)
         self._commit_list.add_controller(secondary)
         self._commit_scroller = Gtk.ScrolledWindow(child=self._commit_list, vexpand=True)
         self._commit_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -401,9 +408,9 @@ class GitSidebar(Gtk.Box):
         self._file_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self._file_list.add_css_class("navigation-sidebar")
         self._file_list.add_css_class("git-files")
-        self._file_list.connect("row-activated", self._on_file_row_activated)
+        weakly.connect(self._file_list, "row-activated", self._on_file_row_activated)
         files_secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        files_secondary.connect("pressed", self._on_files_secondary_click)
+        weakly.connect(files_secondary, "pressed", self._on_files_secondary_click)
         self._file_list.add_controller(files_secondary)
         self._file_scroller = Gtk.ScrolledWindow(child=self._file_list, vexpand=True)
         self._file_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -413,8 +420,8 @@ class GitSidebar(Gtk.Box):
         self._filter_entry = Gtk.SearchEntry()
         self._filter_entry.set_placeholder_text(_("Filter files"))
         self._filter_entry.add_css_class("git-files-filter")
-        self._filter_entry.connect("search-changed", self._on_filter_changed)
-        self._filter_entry.connect("stop-search", self._on_filter_stopped)
+        weakly.connect(self._filter_entry, "search-changed", self._on_filter_changed)
+        weakly.connect(self._filter_entry, "stop-search", self._on_filter_stopped)
         files_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         files_box.append(self._filter_entry)
         files_box.append(self._file_scroller)
@@ -472,10 +479,12 @@ class GitSidebar(Gtk.Box):
         self._resolve_all_row.append(self._resolve_all_button)
         self._resolve_all_row.set_visible(False)
         self.append(self._resolve_all_row)
-        self._stage_all_button = self._flat_button(_("Stage all"), lambda: self._on_all_clicked(True))
+        self._stage_all_button = self._flat_button(
+            _("Stage all"), weakly.callback(self._on_all_clicked, True)
+        )
         add(self._stage_all_button)
         self._unstage_all_button = self._flat_button(
-            _("Unstage all"), lambda: self._on_all_clicked(False)
+            _("Unstage all"), weakly.callback(self._on_all_clicked, False)
         )
         add(self._unstage_all_button)
 
@@ -495,6 +504,7 @@ class GitSidebar(Gtk.Box):
 
     @staticmethod
     def _flat_button(label: str, on_click: Callable[[], None]) -> Gtk.Button:
+        """*on_click* is held: hand it over through `weakly`."""
         button = Gtk.Button(label=label)
         button.add_css_class("flat")
         button.connect("clicked", lambda *_a: on_click())
@@ -503,23 +513,24 @@ class GitSidebar(Gtk.Box):
     def _install_actions(self) -> None:
         group = Gio.SimpleActionGroup()
         for name, handler in (
-            ("commit", lambda: self._on_commit_clicked(False)),
-            ("commit-body", lambda: self._on_commit_clicked(True)),
-            ("fixup", self._on_fixup_clicked),
-            ("reload", self.refresh_commits),
+            ("commit", lambda self: self._on_commit_clicked(False)),
+            ("commit-body", lambda self: self._on_commit_clicked(True)),
+            ("fixup", lambda self: self._on_fixup_clicked()),
+            ("reload", lambda self: self.refresh_commits()),
         ):
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", lambda _a, _p, h=handler: h())
+            weakly.connect_fn(action, "activate", self, handler, drop=True)
             group.add_action(action)
-        copy = Gio.SimpleAction.new("copy-sha", GLib.VariantType.new("s"))
-        copy.connect("activate", lambda _a, param: self._copy_text(param.get_string()))
-        group.add_action(copy)
-        revert = Gio.SimpleAction.new("revert-file", GLib.VariantType.new("s"))
-        revert.connect("activate", lambda _a, param: self.emit("revert-requested", param.get_string()))
-        group.add_action(revert)
-        revert_commit = Gio.SimpleAction.new("revert-commit", GLib.VariantType.new("s"))
-        revert_commit.connect("activate", lambda _a, param: self._on_revert_clicked(param.get_string()))
-        group.add_action(revert_commit)
+        for name, on_string in (
+            ("copy-sha", lambda self, sha: self._copy_text(sha)),
+            ("revert-file", lambda self, path: self.emit("revert-requested", path)),
+            ("revert-commit", lambda self, sha: self._on_revert_clicked(sha)),
+            ("resolve-all", lambda self, side: self._on_resolve_all(side)),
+            ("open-editor", lambda self, path: self.emit("open-requested", path)),
+        ):
+            action = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
+            weakly.connect(action, "activate", self._on_string_action, on_string)
+            group.add_action(action)
         # The file rows' working-tree items: one action per MENU_* id, the
         # target (side, path) — the row's side, since a path can sit on
         # both sides at once; the page runs them.
@@ -527,19 +538,21 @@ class GitSidebar(Gtk.Box):
             if menu_action in (gitmodel.MENU_REVERT, gitmodel.MENU_OPEN, gitmodel.MENU_OPEN_WITH):
                 continue
             action = Gio.SimpleAction.new(f"file-{menu_action}", GLib.VariantType.new("(ss)"))
-            action.connect("activate", self._on_file_action, menu_action)
+            weakly.connect(action, "activate", self._on_file_action, menu_action)
             group.add_action(action)
-        resolve_all = Gio.SimpleAction.new("resolve-all", GLib.VariantType.new("s"))
-        resolve_all.connect("activate", lambda _a, param: self._on_resolve_all(param.get_string()))
-        group.add_action(resolve_all)
-        open_editor = Gio.SimpleAction.new("open-editor", GLib.VariantType.new("s"))
-        open_editor.connect("activate", lambda _a, param: self.emit("open-requested", param.get_string()))
-        group.add_action(open_editor)
         open_with = Gio.SimpleAction.new("open-with", GLib.VariantType.new("(ss)"))
-        open_with.connect("activate", lambda _a, param: self.emit("open-with-requested", *param.unpack()))
+        weakly.connect(open_with, "activate", self._on_open_with)
         group.add_action(open_with)
         self._actions_group = group
         self.insert_action_group(_ACTIONS, group)
+
+    def _on_string_action(
+        self, _action: Gio.SimpleAction, param: GLib.Variant, on_string: Callable[[GitSidebar, str], None]
+    ) -> None:
+        on_string(self, param.get_string())
+
+    def _on_open_with(self, _action: Gio.SimpleAction, param: GLib.Variant) -> None:
+        self.emit("open-with-requested", *param.unpack())
 
     # -- public: context and content ------------------------------------------------
 
@@ -676,6 +689,7 @@ class GitSidebar(Gtk.Box):
             stack = (parent, *self._stack)
         pages = dict(self._pages)
         page_size = self._options.log_page
+        land = weakly.callback(self._commits_read)
 
         def work() -> None:
             current: list[gitmodel.Commit] = []
@@ -699,7 +713,7 @@ class GitSidebar(Gtk.Box):
                 )
             unpushed = gitops.unpushed_shas(cwd)
             GLib.idle_add(
-                self._commits_read,
+                land,
                 gen,
                 (current, current_more, stack_pages, default_commits, default_more, unpushed),
                 priority=GLib.PRIORITY_DEFAULT,
@@ -753,10 +767,11 @@ class GitSidebar(Gtk.Box):
             self._rebuild_files()
             return
         cwd = self._cwd_provider()
+        land = weakly.callback(self._status_read)
 
         def work() -> None:
             status = gitops.read_status(cwd)
-            GLib.idle_add(self._status_read, gen, status, priority=GLib.PRIORITY_DEFAULT)
+            GLib.idle_add(land, gen, status, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="git-sidebar-status", daemon=True).start()
 
@@ -957,14 +972,21 @@ class GitSidebar(Gtk.Box):
         should-fix 3: the page's view stayed busy, every button
         insensitive, after a plan the link refused). Public: the page
         runs the diff view's stage / discard / revert plans behind the
-        same busy. False (and a toast) when one is running."""
+        same busy. False (and a toast) when one is running.
+
+        *done* and *failed* wait on the sidebar, and may hold it and the
+        page: a page closed over a running mutation lives until that landed,
+        and is let go on the main loop. *work* is the worker's alone: it is
+        handed values (a cwd, paths), never a widget."""
         if self._busy:
             self._toast(_("Another git operation is still running"), refusal=True)
             return False
         self._busy = True
         self._mutation_gen += 1
         gen = self._mutation_gen
+        self._landing = (done, failed)
         self._sync_buttons()
+        land = weakly.callback(self._mutation_done)
 
         def run() -> None:
             try:
@@ -973,23 +995,15 @@ class GitSidebar(Gtk.Box):
             except Exception as err:  # a worker must never die silently
                 log.warning("git sidebar: mutation failed: %s", err)
                 answer, error = None, err
-            GLib.idle_add(
-                self._mutation_done, gen, done, failed, answer, error, priority=GLib.PRIORITY_DEFAULT
-            )
+            GLib.idle_add(land, gen, answer, error, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=run, name="git-sidebar-mutation", daemon=True).start()
         return True
 
-    def _mutation_done(
-        self,
-        gen: int,
-        done: Callable[[object], None],
-        failed: Callable[[BaseException], None] | None,
-        answer: object,
-        error: BaseException | None,
-    ) -> bool:
-        if gen != self._mutation_gen:
+    def _mutation_done(self, gen: int, answer: object, error: BaseException | None) -> bool:
+        if gen != self._mutation_gen or self._landing is None:
             return GLib.SOURCE_REMOVE
+        (done, failed), self._landing = self._landing, None
         self._busy = False
         self._sync_buttons()
         if error is not None:
@@ -1008,8 +1022,9 @@ class GitSidebar(Gtk.Box):
         value = adjustment.get_value()
         self._commit_list.remove_all()
         self._commit_widgets = {}
+        fold = weakly.callback(self.collapse_group)
         for row in self._rows:
-            widget = _CommitRow(row, self.collapse_group)
+            widget = _CommitRow(row, fold)
             self._commit_list.append(widget)
             self._commit_widgets[row.id] = widget
         self._mark_loaded_row()
@@ -1296,13 +1311,18 @@ class GitSidebar(Gtk.Box):
             self._pop_file_menu(row, "", x, y)
             return
 
-        def landed(kind: str, found) -> None:
-            if self._file_list.get_row_at_y(int(y)) is not row:
+        row_ref = weakly.ref(row)
+
+        def landed(self: GitSidebar, kind: str, found) -> None:
+            row = row_ref()
+            if row is None or self._file_list.get_row_at_y(int(y)) is not row:
                 return  # the list was rebuilt while the service answered
             self._pop_file_menu(row, candidate if kind == "ok" and found.is_file else "", x, y)
 
         root = self._repo_root
-        remotefiles.off_main(lambda: remotefiles.stat_path(candidate, root), landed, name="git-sidebar-stat")
+        remotefiles.off_main(
+            lambda: remotefiles.stat_path(candidate, root), weakly.fn(self, landed), name="git-sidebar-stat"
+        )
 
     def _pop_file_menu(self, row: _FileRow, full_path: str, x: float, y: float) -> None:
         sections = self._file_menu_items(row, full_path)
@@ -1389,10 +1409,11 @@ class GitSidebar(Gtk.Box):
         if not self._working_live() or self._busy:
             return
         cwd = self._cwd_provider()
+        land = weakly.callback(self._all_planned)
 
         def work() -> None:
             status = gitops.read_status(cwd)
-            GLib.idle_add(self._all_planned, stage, status, priority=GLib.PRIORITY_DEFAULT)
+            GLib.idle_add(land, stage, status, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="git-sidebar-plan", daemon=True).start()
 
@@ -1414,21 +1435,25 @@ class GitSidebar(Gtk.Box):
         )
         return GLib.SOURCE_REMOVE
 
-    def _commit_gate(self, then: Callable[[], None]) -> None:
+    def _commit_gate(self, then: Callable[[GitSidebar], None]) -> None:
         """Refuse a commit before asking anything of the user when one
         can't be made: a half-finished rebase / merge / cherry-pick /
         revert, or nothing staged. *then* runs on the main loop when the
-        gate is passed."""
+        gate is passed, with the sidebar as its argument: it waits on the
+        worker and must not capture it."""
         cwd = self._cwd_provider()
+        land = weakly.callback(self._commit_gated)
 
         def work() -> None:
             operation = gitops.in_progress_operation_at(cwd)
             staged = gitops.staged_paths(cwd) if operation is None else []
-            GLib.idle_add(self._commit_gated, operation, staged, then, priority=GLib.PRIORITY_DEFAULT)
+            GLib.idle_add(land, operation, staged, then, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="git-sidebar-gate", daemon=True).start()
 
-    def _commit_gated(self, operation: str | None, staged: list[str], then: Callable[[], None]) -> bool:
+    def _commit_gated(
+        self, operation: str | None, staged: list[str], then: Callable[[GitSidebar], None]
+    ) -> bool:
         if operation is not None:
             self._toast(
                 _("A {operation} is half-finished here — finish or abort it first").format(
@@ -1439,14 +1464,14 @@ class GitSidebar(Gtk.Box):
         elif not staged:
             self._toast(_("Nothing staged — stage a hunk or file first"), refusal=True)
         else:
-            then()
+            then(self)
         return GLib.SOURCE_REMOVE
 
     def _on_commit_clicked(self, with_body: bool) -> None:
         if not self._working_live() or self._busy:
             return
 
-        def ask() -> None:
+        def ask(self: GitSidebar) -> None:
             dialogs.commit_dialog(
                 self,
                 _("Commit with body") if with_body else _("Commit"),
@@ -1462,12 +1487,14 @@ class GitSidebar(Gtk.Box):
         cwd = self._cwd_provider()
         parent = self._parent
 
-        def ask() -> None:
+        def ask(self: GitSidebar) -> None:
+            land = weakly.callback(self._fixup_listed)
+
             def work() -> None:
                 commits = gitops.unpushed_in_group(
                     cwd, parent.target if parent is not None else None, _FIXUP_LIMIT
                 )
-                GLib.idle_add(self._fixup_listed, commits, priority=GLib.PRIORITY_DEFAULT)
+                GLib.idle_add(land, commits, priority=GLib.PRIORITY_DEFAULT)
 
             threading.Thread(target=work, name="git-sidebar-fixup", daemon=True).start()
 
@@ -1481,26 +1508,11 @@ class GitSidebar(Gtk.Box):
 
         def picked(index: int) -> None:
             commit = commits[index]
+            land = weakly.callback(self._confirm_fixup, commit)
 
             def work() -> None:
                 is_root = gitops.is_root_commit(cwd, commit.sha)
-                GLib.idle_add(confirm, is_root, priority=GLib.PRIORITY_DEFAULT)
-
-            def confirm(is_root: bool) -> bool:
-                command = gitmodel.autosquash_command(commit.abbrev, is_root)
-                dialogs.confirm_dialog(
-                    self,
-                    _("Fix up {sha}?").format(sha=commit.abbrev),
-                    _(
-                        "The index is committed as `fixup! {sha}` for “{subject}”. Fold it in"
-                        " afterwards with `{command}` — named here, never run."
-                    ).format(sha=commit.abbrev, subject=commit.subject, command=command),
-                    _("Commit fixup"),
-                    lambda: self.fixup(commit.sha),
-                    default_response="confirm",
-                    destructive=False,
-                )
-                return GLib.SOURCE_REMOVE
+                GLib.idle_add(land, is_root, priority=GLib.PRIORITY_DEFAULT)
 
             threading.Thread(target=work, name="git-sidebar-fixup-root", daemon=True).start()
 
@@ -1514,6 +1526,22 @@ class GitSidebar(Gtk.Box):
         )
         return GLib.SOURCE_REMOVE
 
+    def _confirm_fixup(self, is_root: bool, commit: gitmodel.Commit) -> bool:
+        command = gitmodel.autosquash_command(commit.abbrev, is_root)
+        dialogs.confirm_dialog(
+            self,
+            _("Fix up {sha}?").format(sha=commit.abbrev),
+            _(
+                "The index is committed as `fixup! {sha}` for “{subject}”. Fold it in"
+                " afterwards with `{command}` — named here, never run."
+            ).format(sha=commit.abbrev, subject=commit.subject, command=command),
+            _("Commit fixup"),
+            lambda: self.fixup(commit.sha),
+            default_response="confirm",
+            destructive=False,
+        )
+        return GLib.SOURCE_REMOVE
+
     def _on_revert_clicked(self, sha: str) -> None:
         """The commits list's *Revert…*: refuse while a rebase / merge /
         cherry-pick / revert is half-finished (the revert would be that
@@ -1524,10 +1552,11 @@ class GitSidebar(Gtk.Box):
         if self._busy or not gitloads.safe_ref(sha):
             return
         cwd = self._cwd_provider()
+        land = weakly.callback(self._revert_gated)
 
         def work() -> None:
             operation = gitops.in_progress_operation_at(cwd)
-            GLib.idle_add(self._revert_gated, sha, operation, priority=GLib.PRIORITY_DEFAULT)
+            GLib.idle_add(land, sha, operation, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, name="git-sidebar-revert-gate", daemon=True).start()
 

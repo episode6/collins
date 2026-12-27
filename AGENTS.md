@@ -424,7 +424,9 @@ per-item `SessionItem` property notifications (`models.py`) on them.
 `sandboxstatus.py` holds the sandbox probe's verdict as the service reports it
 (the probe runs only on the service). `weakly.py` (no `gi` import) is how a
 widget hands out a handler, a callback or itself without being kept alive by it
-(the rule is under *Conventions*).
+(the rule is under *Conventions*); `sourcegutter.adopt` is what a
+`GtkSource.View` with a gutter needs besides, the library keeping one that was
+drawn.
 
 **Hubs, not wires.** The app repeatedly replaced lattices of hand-run signals
 with one owner that everybody subscribes to: `SessionStore` (sessions, seen
@@ -1076,12 +1078,16 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
   `on_selection=`), and `weakly.ref` behind a property for a child that
   needs its owner. A handler of a signal that returns something other than
   nothing or a boolean passes `dead=`, a value of that type for when its owner
-  has gone (`dead=Gdk.DragAction(0)` for a drop target's `motion`). A helper function that wires a plain widget reads the
-  widget off the signal (`gesture.get_widget()`), or uses `connect_fn` with
-  the widget as owner. Never a Python `weakref` to a widget: its wrapper
-  goes while the widget lives. Clean-up that matters runs at the widget's
-  explicit end (`page_closed`, the window's close-page handler), never on
-  `destroy`. The tree is being converted module by module: `CONVERTED` in
+  has gone (`dead=Gdk.DragAction(0)` for a drop target's `motion`). A helper
+  function that wires a plain widget reads the widget off the signal
+  (`gesture.get_widget()`), or uses `connect_fn` with the widget as owner.
+  Never a Python `weakref` to a widget: its wrapper goes while the widget
+  lives. **No handler on a widget's own `destroy`**, of any kind: clean-up
+  runs at the widget's explicit end (`page_closed`, the window's close-page
+  handler), and a Python function the widget calls while the collector frees
+  it crashes the process. **A popover parented by hand goes through
+  `contextmenu`** (`popup_at`, `popup_from`), which puts it on the nearest
+  box: a list box or a text view freed with one hangs the app. The tree is being converted module by module: `CONVERTED` in
   `tests/test_weak_handlers.py` names the modules held to this, in which
   **every** handler that names `self` is weak, the widget's own signals
   included; `PENDING` in `scripts/check_widget_leak.py` names what still
@@ -1206,14 +1212,14 @@ spec's `%changelog`.
 | Composer, drafts, the new-chat screen, model/effort pickers, drops and pastes, the folder choosers and the path picker | `composer` `composerkeys` `newchat` `newchatview` `modelmenu` `dropimages` `remoteuploads` `choosers` `pathpicker` `pathpickermodel` `growbox` `textheight` | `collins-composer-and-new-chat` |
 | Session MCP tools, the shim, the socket service, lightbox and attachments | `mcp_shim` `mcptools` `mcpserver` `service/tools` `service/startsession` `toolclient` `remoteimages` `service/blobs` `blobcache` `lightbox` `attachrecords` `attachpanel` `pictures` `animatedimage` | `collins-session-mcp-tools` |
 | Pull requests: status, hub, detail page, body markdown, the Files view (the native diff, read-only), actions, menus, gh setup | `prstatus` `prstore` `prowed` `service/prfeed` `remoteprs` `prdetail` `prstack` `prstackrail` `prdiff` `practions` `prmenu` `prview` `mdblocks` `mdwidgets` `prattach` `prblobs` `prfileimages` `avatars` `bodyimages` `ghsetup` `ghwelcome` | `collins-pull-requests` |
-| The git page: the native diff view, its GTK-free model and staging arithmetic, the commits and files sidebar, the loads vocabulary, git info and its mirror, the builders and runners over the API, the panels' model | `gitpage` `gitfresh` `gitsidebar` `diffview` `diffmodel` `diffnotes` `gitpatch` `gitloads` `gitinfo` `gitfiles` `remotegit` `gitmodel` `gitops` `service/gitfeed` `service/files` `blobcache` `commitcard` `gitoperation` `keyedslots` `imagediff` | `collins-git-page` |
+| The git page: the native diff view, its GTK-free model and staging arithmetic, the commits and files sidebar, the loads vocabulary, git info and its mirror, the builders and runners over the API, the panels' model | `gitpage` `gitfresh` `gitsidebar` `diffview` `diffmodel` `diffnotes` `gitpatch` `gitloads` `gitinfo` `gitfiles` `remotegit` `gitmodel` `gitops` `service/gitfeed` `service/files` `blobcache` `commitcard` `gitoperation` `keyedslots` `imagediff` `sourcegutter` | `collins-git-page` |
 | Editor panel: file tree, quick open, pop-out, narrow mode, the Markdown preview, the files over the API | `editor` `mdpreview` `editorfiles` `projectfiles` `remotefiles` `service/files` `filetree` `quickopen` `fuzzy` `fileclipboard` `editorwindow` `filetypes` | `collins-editor-panel` |
 | Notifications, bell, cards, sounds, status icon, dock badge, update check, Caffeine | `notifycenter` `service/notifications` `remotenotify` `notifyoverlay` `notifypanel` `notifysound` `remotelink` `statusicon` `traymodel` `flash` `updatecheck` `caffeine` | `collins-notifications-and-tray` |
 | Everything that spends tokens or calls Anthropic: titles, models, usage, login repair, welcome, icon generation, claude.ai archive | `titles` `claudemodels` `modelcatalog` `usage` `usagepanel` `tokenrefresh` `tokensettings` `service/tokenuse` `service/jobs` `jobclient` `welcome` `welcomegate` `clisetup` `remotecli` `icongen` `remotearchive` | `collins-token-use-and-claude-api` |
 | Preferences dialog, keybindings, themes, translations | `prefs` `prefslayout` `prefssearch` `keybindings` `keymap` `keybindingsdialog` `themes` `i18n` `po/` | `collins-preferences-keybindings-i18n` |
 | Testing: unit suite rules, e2e checks, shims, headless probes, the families walker and the `caps_drop` stub, the leak check and the weak-handlers walker, the conformance kit (MIT, `conformance/`: the client, its fake claude, its data, the CI job that runs it against the service) | `tests/` `scripts/check_*.py` `scripts/run_e2e.py` `scripts/stub_server.py` `conformance/` `scripts/run_conformance.py` `scripts/check_conformance_data.py` | `collins-testing` |
 | Packaging and CI: wheel, deb, rpm, PPA, COPR, AUR, the CI image, versions | `pyproject.toml` `debian/` `packaging/` `.github/` `scripts/` | `collins-packaging-and-ci` |
-| GTK / libadwaita / VTE / CSS traps that are not feature-specific; what keeps a widget alive | `weakly` | `collins-gtk-sharp-edges` |
+| GTK / libadwaita / VTE / CSS traps that are not feature-specific; what keeps a widget alive; hand-built menus | `weakly` `sourcegutter` `contextmenu` | `collins-gtk-sharp-edges` |
 
 Also in `.agents/`: `capture-screenshots` (headless captures of a throwaway
 instance), `gpl-modified-file-notices` (mandatory before committing),

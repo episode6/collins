@@ -225,6 +225,18 @@ def test_a_widget_may_be_its_own_emitter():
     assert gone() is None  # by its count: no cycle for the collector to find
 
 
+@pytest.mark.parametrize("slot", ["owner_ref", "function", "args", "drop", "dead", "connected"])
+def test_a_handler_the_collector_cleared_answers_nothing(slot):
+    """A widget freed by the collector sends its last signals to handlers that
+    may have been cleared before it."""
+    emitter, owner = Fake(), Owner()
+    handler = emitter.handlers[weakly.connect(emitter, "x", owner.hit, dead=7)][1]
+    delattr(handler, slot)
+    counted = dict(weakly.dead_calls)
+    assert emitter.emit("x") is None
+    assert owner.calls == [] and emitter.disconnected == [] and dict(weakly.dead_calls) == counted
+
+
 def test_a_dead_owners_handler_goes_at_the_next_emission_and_not_before():
     emitter, owner = Fake(), Owner()
     handler_id = weakly.connect(emitter, "x", owner.hit)

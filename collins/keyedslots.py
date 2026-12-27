@@ -35,6 +35,8 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+from . import weakly  # noqa: E402
+
 
 class Plan:
     """What one `Slots.plan` worked out, held back until `commit`.
@@ -237,7 +239,11 @@ def pin_scroll(scroller: Gtk.ScrolledWindow, kept: list[Gtk.Widget]) -> None:
             anchor, offset = widget, bounds.get_y()
             break
 
-    def place() -> None:
+    anchor_ref = weakly.ref(anchor) if anchor is not None else lambda: None
+
+    def place(scroller: Gtk.ScrolledWindow) -> None:
+        adj = scroller.get_vadjustment()
+        anchor = anchor_ref()
         target = value
         if anchor is not None and anchor.get_parent() is not None:
             ok, bounds = anchor.compute_bounds(scroller)
@@ -247,15 +253,17 @@ def pin_scroll(scroller: Gtk.ScrolledWindow, kept: list[Gtk.Widget]) -> None:
 
     clock = scroller.get_frame_clock()
     if clock is None:
-        GLib.idle_add(lambda: (place(), GLib.SOURCE_REMOVE)[1], priority=GLib.PRIORITY_DEFAULT)
+        GLib.idle_add(weakly.fn(scroller, place), priority=GLib.PRIORITY_DEFAULT)
         return
     handler: list[int] = []
 
-    def on_layout(clock: Gdk.FrameClock) -> None:
+    def on_layout(scroller: Gtk.ScrolledWindow, clock: Gdk.FrameClock) -> None:
         clock.disconnect(handler[0])
-        place()
+        place(scroller)
 
-    handler.append(clock.connect_after("layout", on_layout))
+    # The clock is the window's: a scroller closed before the next layout is
+    # not kept by it.
+    handler.append(weakly.connect_fn(clock, "layout", scroller, on_layout, after=True))
     # A patch that changed nothing queues no layout of its own; the phase
     # is asked for so the handler runs (and lets go) regardless.
     clock.request_phase(Gdk.FrameClockPhase.LAYOUT)
@@ -271,13 +279,16 @@ def scroll_to(scroller: Gtk.ScrolledWindow, widget: Gtk.Widget | None) -> None:
     lesson from the editor, box-scroll flavored).
     """
 
-    def place() -> bool:
+    widget_ref = weakly.ref(widget) if widget is not None else None
+
+    def place(scroller: Gtk.ScrolledWindow) -> bool:
         adj = scroller.get_vadjustment()
         end = adj.get_upper() - adj.get_page_size()
-        if widget is None:
+        if widget_ref is None:
             adj.set_value(max(0.0, end))
             return GLib.SOURCE_REMOVE
-        if widget.get_parent() is None:
+        widget = widget_ref()
+        if widget is None or widget.get_parent() is None:
             return GLib.SOURCE_REMOVE
         ok, bounds = widget.compute_bounds(scroller)
         if ok:
@@ -285,5 +296,6 @@ def scroll_to(scroller: Gtk.ScrolledWindow, widget: Gtk.Widget | None) -> None:
             adj.set_value(max(0.0, min(target, end)))
         return GLib.SOURCE_REMOVE
 
-    place()
-    GLib.idle_add(place, priority=GLib.PRIORITY_LOW)
+    place(scroller)
+    # A low idle can be a long time coming, and keeps nothing meanwhile.
+    GLib.idle_add(weakly.fn(scroller, place), priority=GLib.PRIORITY_LOW)

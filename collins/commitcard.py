@@ -35,7 +35,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from . import mdblocks, mdwidgets  # noqa: E402
+from . import mdblocks, mdwidgets, weakly  # noqa: E402
 from .editor import GtkSource  # noqa: E402 — require_version + friendly exit live there
 from .formatting import format_relative, format_timestamp  # noqa: E402
 from .gitloads import CommitMessage, reflow_body, short_ref  # noqa: E402
@@ -94,7 +94,7 @@ class CommitCard(Gtk.Box):
         self._toggle = Gtk.Button(child=inner)
         self._toggle.add_css_class("flat")
         self._toggle.set_halign(Gtk.Align.START)
-        self._toggle.connect("clicked", lambda *_a: self.set_folded(self._expanded))
+        weakly.connect(self._toggle, "clicked", self._on_toggle_clicked, drop=True)
         self._toggle.set_visible(False)
         self.append(self._toggle)
         self._scroller = Gtk.ScrolledWindow()
@@ -191,6 +191,9 @@ class CommitCard(Gtk.Box):
     def set_folded(self, folded: bool) -> None:
         if self._body is not None:
             self._sync_fold(not folded)
+
+    def _on_toggle_clicked(self) -> None:
+        self.set_folded(self._expanded)
 
     def toggle_text(self) -> str | None:
         """The handle's word, None while there is no body to fold."""

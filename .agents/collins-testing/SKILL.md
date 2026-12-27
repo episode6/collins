@@ -166,7 +166,10 @@ spellings: `CATCHES`, `MISSES` and `HONEST` are the tables of what it sees, and
 what it misses (a name bound to a bound method, a lambda's `run=handler`, a user
 argument that reaches the widget, a helper that captures its own widget) is the
 leak check's to find. A `weakly.connect` without the `dead=` its signal needs is
-nobody's to find but the reader's.
+nobody's to find but the reader's. Two more rules hold in those modules: **no
+handler of any kind on the literal `"destroy"`**, with no list of exceptions, and
+**no `.set_parent(`** outside `SET_PARENT_OK`, which is for a custom container's
+own children and never for a popover (`contextmenu` parents those).
 
 **E2E checks** — `scripts/check_<name>.py`, each a self-contained script that
 stages its own scratch tree and app id, builds a real `App`, drives real
@@ -544,8 +547,18 @@ names something of it to None and yields `DROPPED`; what it does after that runs
 once the readings are taken. **Follow a widget by `GObject.weak_ref` and never by
 `weakref`** or a count of `gc.get_objects()`: a wrapper goes while its widget
 lives, and the check would pass on what leaks. A local, a closure's cell or a
-traceback of the check's own is a holder too. `weakly_live` holds
-`collins/weakly.py` to the PyGObject it runs on. The last line is
+traceback of the check's own is a holder too. Four scenarios of the check close
+nothing of the window's (`ALONE`: no rounds, never in `PENDING`). `weakly_live`
+holds `collins/weakly.py` to the PyGObject it runs on. `gutter_live` holds
+`collins/sourcegutter.py` to the GtkSourceView it runs on: a drawn view is freed,
+and a moved one has its gutter back; a control prints whether this version of the
+library leaks at all. `collector_free` has the collector free a list box with a
+`weakly` handler on its own `row-selected`, and a container with one on a child's
+`destroy`, in processes of their own that may crash; its control, a plain
+function on `destroy`, prints whether that does here.
+`menu_open` runs in a process of its own too, which may hang: a hunk's or a gap's
+menu open while a reload, a switch of the layout and a close take away what it
+was opened on. The last line is
 `weakly.dead_calls`, the handlers called after their owner had gone: a `True` (the
 emitter was still in a window) wants an explanation, since it is also how a
 helper that nobody keeps (`weakly.keep`) looks.

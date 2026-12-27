@@ -144,24 +144,46 @@ def _rooted(source) -> bool:
     return callable(get_root) and get_root() is not None
 
 
-def _connect(emitter, signal: str, owner, function, args: tuple, drop: bool, after: bool, dead) -> int:
-    _check_args(owner, (*args, dead))
-    owner_ref = ref(owner)
-    connected: list[int] = []
+class _Handler:
+    """What `connect` hands to the signal.
 
-    def handler(source, *emitted):
+    An object and not a nested function, for the signals a widget still sends
+    while it is freed (its `destroy`, a list box's `row-selected`): when it is
+    the collector that frees it, what is connected there may have been cleared
+    first. Python crashes calling a function it has cleared. This finds its
+    slots gone and answers None: `dead` went with them, so a signal that wants
+    a number of it prints a TypeError, once."""
+
+    __slots__ = ("signal", "owner_ref", "function", "args", "drop", "dead", "connected")
+
+    def __init__(self, signal: str, owner_ref, function, args: tuple, drop: bool, dead) -> None:
+        self.signal, self.owner_ref, self.function = signal, owner_ref, function
+        self.args, self.drop, self.dead = args, drop, dead
+        self.connected: int | None = None
+
+    def __call__(self, source, *emitted):
+        try:
+            owner_ref, function, args, drop = self.owner_ref, self.function, self.args, self.drop
+            dead, connected = self.dead, self.connected
+        except AttributeError:
+            return None
         owner = owner_ref()
         if owner is not None:
             return function(owner, *args) if drop else function(owner, source, *emitted, *args)
-        rooted = _rooted(source)
-        dead_calls[_name(function), rooted] += 1
-        log.debug("%s of %r: the owner of %s is gone (rooted: %s)", signal, source, _name(function), rooted)
-        if connected:
-            source.disconnect(connected.pop())
+        name, rooted = _name(function), _rooted(source)
+        dead_calls[name, rooted] += 1
+        log.debug("%s of %r: the owner of %s is gone (rooted: %s)", self.signal, source, name, rooted)
+        if connected is not None:
+            self.connected = None
+            source.disconnect(connected)
         return dead
 
-    connected.append((emitter.connect_after if after else emitter.connect)(signal, handler))
-    return connected[0]
+
+def _connect(emitter, signal: str, owner, function, args: tuple, drop: bool, after: bool, dead) -> int:
+    _check_args(owner, (*args, dead))
+    handler = _Handler(signal, ref(owner), function, args, drop, dead)
+    handler.connected = (emitter.connect_after if after else emitter.connect)(signal, handler)
+    return handler.connected
 
 
 def connect(emitter, signal: str, method, *args, drop: bool = False, after: bool = False, dead=None) -> int:

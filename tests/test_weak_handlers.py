@@ -14,7 +14,18 @@ import weak_handlers
 
 # The modules whose handlers all go through `weakly`: each of the widget leak's
 # PRs adds the ones it converts.
-CONVERTED = ("tabguard.py", "sidebar.py")
+CONVERTED = (
+    "tabguard.py",
+    "sidebar.py",
+    "gitpage.py",
+    "gitsidebar.py",
+    "diffview.py",
+    "commitcard.py",
+    "gitoperation.py",
+    "imagediff.py",
+    "keyedslots.py",
+    "sourcegutter.py",
+)
 
 # A strong site that is right, with the reason: (module, function, what) as the
 # failing test prints it. For an owner that lives as long as the window, or for
@@ -27,6 +38,13 @@ STRONG_OK: dict[tuple[str, str, str], str] = {
 # How many calls the list covers. A second one in a function that has one is an
 # edit here.
 STRONG_OK_CALLS = 1
+
+# A `set_parent` that is right: a custom container's own children. A popover is
+# never one of these, it goes through `contextmenu`.
+SET_PARENT_OK: dict[tuple[str, str, str], str] = {
+    ("diffview.py", "_SplitPane.__init__", "set_parent"): "its two sides, unparented when it is disposed of",
+}
+SET_PARENT_OK_CALLS = 2
 
 
 def test_no_strong_handler_in_a_converted_module():
@@ -44,12 +62,34 @@ def test_the_allowlist_is_pinned_and_nothing_on_it_is_stale():
     assert all(reason.strip() for reason in STRONG_OK.values())
 
 
-def found(body: str) -> list[str]:
-    """What the walker says of *body*, the inside of a method of a widget whose
-    module also has a class `Child`."""
+def test_no_converted_module_listens_to_a_widgets_own_end():
+    """There is no list of exceptions: what must run at the end goes in the
+    widget's explicit end, and what holds a resource gives it back there."""
+    sites = [tuple(site) for site in weak_handlers.destroy_sites(CONVERTED)]
+    assert not sites, f"a handler on `destroy` crashes when the collector frees its widget: {sites}"
+
+
+def test_a_popover_is_parented_by_contextmenu_alone():
+    sites = [tuple(site) for site in weak_handlers.set_parent_sites(CONVERTED)]
+    outside = [site for site in sites if site not in SET_PARENT_OK]
+    assert not outside, (
+        "a popover goes through contextmenu.popup_at / popup_from; a container's own child is listed in "
+        f"SET_PARENT_OK with its reason: {outside}"
+    )
+    assert set(SET_PARENT_OK) <= set(sites) and len(sites) == SET_PARENT_OK_CALLS
+    assert all(reason.strip() for reason in SET_PARENT_OK.values())
+
+
+def walked(body: str):
+    """The walk of *body*, the inside of a method of a widget whose module also
+    has a class `Child`."""
     source = "import weakref\nfrom weakref import WeakMethod as WM\nclass Child: pass\n"
     source += "class W:\n    def m(self, b):\n" + textwrap.indent(body, " " * 8)
-    return [site.what for site in weak_handlers.sites_in(source)]
+    return weak_handlers.walk(source)
+
+
+def found(body: str) -> list[str]:
+    return [site.what for site in walked(body).found]
 
 
 CATCHES = {
@@ -120,6 +160,40 @@ HONEST = {
     "self._owner_ref = weakly.ref(b)",
     "self.link.connect()",
 }
+
+
+ON_DESTROY = {
+    'b.connect("destroy", print)': ["connect:destroy"],
+    'self.connect("destroy", self._go)': ["connect:destroy"],
+    'b.connect_after("destroy", lambda *_: None)': ["connect_after:destroy"],
+    'weakly.connect(self, "destroy", self._go)': ["connect:destroy"],
+    'weakly.connect_fn(b, "destroy", self, lambda self, *_: self.x())': ["connect_fn:destroy"],
+    # Missed: a signal that is no literal, a detail, one with another name that
+    # a widget sends at its free too (`weakly`'s handler is safe on those).
+    'end = "destroy"\nb.connect(end, print)': [],
+    'weakly.connect(b, "row-selected", self._go)': [],
+    # Not a widget's own end.
+    'weakly.connect(b, "unrealize", self._go)': [],
+    'b.emit("destroy")': [],
+}
+
+PARENTS = {
+    "popover.set_parent(b)": ["set_parent"],
+    "self._left.set_parent(self)": ["set_parent"],
+    "contextmenu.popup_at(popover, b, 1, 2)": [],
+    "popover.get_parent()": [],
+    "put = popover.set_parent\nput(b)": [],  # missed
+}
+
+
+@pytest.mark.parametrize("spelling", sorted(ON_DESTROY))
+def test_a_handler_on_a_widgets_own_end(spelling):
+    assert [site.what for site in walked(spelling).on_destroy] == ON_DESTROY[spelling]
+
+
+@pytest.mark.parametrize("spelling", sorted(PARENTS))
+def test_a_widget_parented_by_hand(spelling):
+    assert [site.what for site in walked(spelling).parents] == PARENTS[spelling]
 
 
 @pytest.mark.parametrize("spelling", sorted(CATCHES))

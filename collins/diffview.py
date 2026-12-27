@@ -101,6 +101,8 @@ from . import (  # noqa: E402
     keyedslots,
     keymap,
     prblobs,
+    sourcegutter,
+    weakly,
 )
 from .editor import GtkSource  # noqa: E402 — require_version + friendly exit live there
 from .i18n import _  # noqa: E402
@@ -435,6 +437,9 @@ class _HunkView:
     columns *numbers* names — `old`, `new` or both — the sign, the marker),
     and the scroller the view sits in: horizontal when wrap is off, so a
     long line pans within its hunk while the page never scrolls sideways.
+
+    A plain object, kept by the section or gap that built it: its handlers on
+    the widgets it made are weak and stop with it.
     """
 
     def __init__(
@@ -525,14 +530,15 @@ class _HunkView:
         self._marker = _MarkerRenderer()
         gutter.insert(self._marker, position)
         if on_selection is not None:
-            buffer.connect("mark-set", self._on_mark_set)
+            weakly.connect(buffer, "mark-set", self._on_mark_set)
             # Click, shift-click or drag on the line numbers: whole lines,
             # from the press to the pointer. The gutter is the LEFT text
             # window's widget, so its y is that window's.
             drag = Gtk.GestureDrag()
-            drag.connect("drag-begin", self._on_gutter_drag_begin)
-            drag.connect("drag-update", self._on_gutter_drag_update)
+            weakly.connect(drag, "drag-begin", self._on_gutter_drag_begin)
+            weakly.connect(drag, "drag-update", self._on_gutter_drag_update)
             gutter.add_controller(drag)
+        sourcegutter.adopt(view)  # or a view drawn once is never freed
         scroller = Gtk.ScrolledWindow(child=view, hexpand=True)
         scroller.set_propagate_natural_height(True)
         scroller.set_overlay_scrolling(True)
@@ -546,17 +552,34 @@ class _HunkView:
         # from inside the view's own allocation, where a queue_resize on an
         # ancestor being allocated in the same pass is lost (measured).
         self._remeasure_source = 0
-        view.get_vadjustment().connect("changed", self._on_layout_height_changed)
-        # A dropped view is unrealized: the idle it may hold is let go
-        # there rather than run over a scroller nobody shows (a re-parented
-        # one re-validates its layout on realize and re-arms it).
-        scroller.connect("unrealize", lambda _w: self._cancel_remeasure())
+        self._height_source: Gtk.Adjustment | None = None
+        self._height_handler = 0
+        weakly.connect(scroller, "realize", self._watch_height)
+        weakly.connect(scroller, "unrealize", self._unwatch_height)
         self.set_wrap(wrap)
+
+    def _watch_height(self, _scroller: Gtk.ScrolledWindow) -> None:
+        self._unwatch_height()
+        self._height_source = self.view.get_vadjustment()
+        self._height_handler = weakly.connect(self._height_source, "changed", self._on_layout_height_changed)
+
+    def _unwatch_height(self, *_args) -> None:
+        """The view is out of a window: dropped, or on its way to another
+        strip. Its adjustment outlives it (GtkSourceView never frees one), so
+        no handler stays there; a re-parented view watches again on realize.
+        The idle it may hold is let go rather than run over a scroller nobody
+        shows: the layout validates afresh on realize and re-arms it."""
+        if self._height_source is not None:
+            self._height_source.disconnect(self._height_handler)
+            self._height_source = None
+        self._cancel_remeasure()
 
     def _on_layout_height_changed(self, _adjustment: Gtk.Adjustment) -> None:
         if self._remeasure_source:
             return
-        self._remeasure_source = GLib.idle_add(self._remeasure, priority=GLib.PRIORITY_DEFAULT)
+        self._remeasure_source = GLib.idle_add(
+            weakly.callback(self._remeasure), priority=GLib.PRIORITY_DEFAULT
+        )
 
     def _cancel_remeasure(self) -> None:
         if self._remeasure_source:
@@ -962,7 +985,8 @@ class _HunkView:
 
 class _ActionButton(Gtk.Button):
     """A header's button: a label that becomes a spinner while the page
-    runs what it asked for (a Gtk.Stack, so the width holds)."""
+    runs what it asked for (a Gtk.Stack, so the width holds). *on_click* is
+    held: hand it over through `weakly`."""
 
     def __init__(self, on_click: Callable[[], None]) -> None:
         super().__init__()
@@ -973,7 +997,11 @@ class _ActionButton(Gtk.Button):
         self._stack.add_named(self._label, "label")
         self._stack.add_named(Gtk.Spinner(spinning=True), "spinner")
         self.set_child(self._stack)
-        self.connect("clicked", lambda *_a: on_click())
+        self._on_click = on_click
+        weakly.connect(self, "clicked", self._clicked, drop=True)
+
+    def _clicked(self) -> None:
+        self._on_click()
 
     def set_text(self, text: str) -> None:
         self._label.set_text(text)
@@ -995,7 +1023,8 @@ class _SplitPane(Gtk.Widget):
     calls `do_size_allocate`; a bare widget does, so this one allocates its
     two halves itself. The pass runs a beat after the allocation (the text
     views validate their wrapped heights in an idle of their own) and
-    coalesces across a resize's stream of allocations."""
+    coalesces across a resize's stream of allocations. *on_resized* is held:
+    the owner hands it over through `weakly`."""
 
     __gtype_name__ = "CollinsDiffSplitPane"
 
@@ -1042,7 +1071,7 @@ class _SplitPane(Gtk.Widget):
             self._size = (width, height)
             if self._source:
                 GLib.source_remove(self._source)
-            self._source = GLib.timeout_add(_ALIGN_SETTLE_MS, self._fire)
+            self._source = GLib.timeout_add(_ALIGN_SETTLE_MS, weakly.callback(self._fire))
 
     def _fire(self) -> bool:
         self._source = 0
@@ -1084,7 +1113,8 @@ class _NoteCard(Gtk.Box):
     (`Ctrl+Enter` saves, `Esc` cancels). A draft (*note* None) is a card
     for a note not yet in the store; cancelling one removes it. Every
     word shows through `set_text`; the editor's text is bounded by
-    diffnotes when it is saved."""
+    diffnotes when it is saved. It holds neither its section nor the view:
+    both properties are None once they are gone."""
 
     def __init__(
         self,
@@ -1096,8 +1126,8 @@ class _NoteCard(Gtk.Box):
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.add_css_class("git-note")
-        self.section = section
-        self._owner = owner
+        self._section_ref = weakly.ref(section)
+        self._owner_ref = weakly.ref(owner)
         self.note = note
         self.side = side
         self.line = line
@@ -1116,12 +1146,12 @@ class _NoteCard(Gtk.Box):
         self._edit = Gtk.Button(label=_("Edit"))
         self._edit.add_css_class("flat")
         self._edit.add_css_class("caption")
-        self._edit.connect("clicked", lambda _b: self.start_edit())
+        weakly.connect(self._edit, "clicked", self.start_edit, drop=True)
         header.append(self._edit)
         self._delete = Gtk.Button(label=_("Delete"))
         self._delete.add_css_class("flat")
         self._delete.add_css_class("caption")
-        self._delete.connect("clicked", lambda _b: self._owner.delete_note(self.note.id if self.note else ""))
+        weakly.connect(self._delete, "clicked", self._on_delete_clicked, drop=True)
         header.append(self._delete)
         self.append(header)
 
@@ -1148,7 +1178,7 @@ class _NoteCard(Gtk.Box):
         self._text.add_css_class("git-note-editor")
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._on_editor_key)
+        weakly.connect(keys, "key-pressed", self._on_editor_key)
         self._text.add_controller(keys)
         scroller = Gtk.ScrolledWindow(child=self._text)
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -1164,16 +1194,28 @@ class _NoteCard(Gtk.Box):
         hint.add_css_class("dim-label")
         buttons.append(hint)
         cancel = Gtk.Button(label=_("Cancel"))
-        cancel.connect("clicked", lambda _b: self.cancel())
+        weakly.connect(cancel, "clicked", self.cancel, drop=True)
         buttons.append(cancel)
         save = Gtk.Button(label=_("Save"))
         save.add_css_class("suggested-action")
-        save.connect("clicked", lambda _b: self.commit())
+        weakly.connect(save, "clicked", self.commit, drop=True)
         buttons.append(save)
         editor.append(buttons)
         self._stack.add_named(editor, "edit")
         self.append(self._stack)
         self.set_note(note)
+
+    @property
+    def section(self) -> _NoteHost | None:
+        return self._section_ref()
+
+    @property
+    def _owner(self) -> DiffView | None:
+        return self._owner_ref()
+
+    def _on_delete_clicked(self) -> None:
+        if (owner := self._owner) is not None:
+            owner.delete_note(self.note.id if self.note else "")
 
     # -- words --
 
@@ -1220,8 +1262,9 @@ class _NoteCard(Gtk.Box):
         # The keyboard first, then the view (which may drop another draft:
         # its editor must not be the focus widget when it goes).
         self._text.grab_focus()
-        self._owner.on_note_editing(self, True)
-        GLib.idle_add(self._refocus, priority=GLib.PRIORITY_DEFAULT)
+        if (owner := self._owner) is not None:
+            owner.on_note_editing(self, True)
+        GLib.idle_add(weakly.callback(self._refocus), priority=GLib.PRIORITY_DEFAULT)
 
     def _refocus(self) -> bool:
         if self.editing and self._text.get_root() is not None:
@@ -1245,21 +1288,23 @@ class _NoteCard(Gtk.Box):
     def commit(self) -> bool:
         """`Ctrl+Enter` / *Save*: hand the text to the view; an empty text
         keeps the editor open (a note needs a summary)."""
-        if not self.editing:
+        owner = self._owner
+        if not self.editing or owner is None:
             return False
-        return self._owner.on_note_saved(self, self.text())
+        return owner.on_note_saved(self, self.text())
 
     def cancel(self) -> None:
         """`Esc` / *Cancel*: close the editor, keeping the note as it was;
         a draft goes away."""
-        if not self.editing:
-            return
-        self._owner.on_note_cancelled(self)
+        owner = self._owner
+        if self.editing and owner is not None:
+            owner.on_note_cancelled(self)
 
     def finish(self) -> None:
         """Back to the card (the view calls it after a save or cancel)."""
         self.close_quietly()
-        self._owner.on_note_editing(self, False)
+        if (owner := self._owner) is not None:
+            owner.on_note_editing(self, False)
 
     def close_quietly(self) -> None:
         """Back to the card without telling the view (it already knows)."""
@@ -1286,11 +1331,18 @@ class _NoteHost:
     fold. The host is what a `_NoteCard.section` is: `file`, `outside`
     (whether its notes anchor by number, no hunk to key on), `grab()`
     to put the keyboard back after an editor closes, and the card
-    calls below. `_init_notes` builds the box; the host appends it."""
+    calls below. `_init_notes` builds the box; the host appends it.
+
+    `_owner` is the view, weakly: the host sits inside it. It is there for
+    as long as the host is shown, and None after."""
 
     outside = False
     file: diffmodel.File
-    _owner: DiffView
+    _owner_ref: Callable[[], DiffView | None]
+
+    @property
+    def _owner(self) -> DiffView | None:
+        return self._owner_ref()
 
     def _init_notes(self) -> Gtk.Box:
         self._cards: dict[str, _NoteCard] = {}
@@ -1367,13 +1419,12 @@ class _NoteHost:
             if not self.grab():
                 root.set_focus(None)
         card.set_visible(False)
+        GLib.timeout_add(_CARD_REAP_MS, weakly.callback(self._reap_card, card))
 
-        def unparent() -> bool:
-            if card.get_parent() is self._notes_box:
-                self._notes_box.remove(card)
-            return GLib.SOURCE_REMOVE
-
-        GLib.timeout_add(_CARD_REAP_MS, unparent)
+    def _reap_card(self, card: _NoteCard) -> bool:
+        if card.get_parent() is self._notes_box:
+            self._notes_box.remove(card)
+        return GLib.SOURCE_REMOVE
 
     def cards(self) -> list[_NoteCard]:
         """Every card in the box's order, drafts included."""
@@ -1396,7 +1447,8 @@ class _HunkSection(Gtk.Box, _NoteHost):
     Expand context, through the `hunk.*` action group on the section.
     Under the views sit the hunk's note cards (`set_marks`: the notes and
     highlights the store placed in this hunk, drawn as cards and as the
-    marker column's glyphs, the highlights as tags on their rows)."""
+    marker column's glyphs, the highlights as tags on their rows).
+    *on_focus* is held: the file section hands it over through `weakly`."""
 
     def __init__(
         self,
@@ -1422,7 +1474,7 @@ class _HunkSection(Gtk.Box, _NoteHost):
         self._palette = palette
         self._options = options
         self._on_focus = on_focus
-        self._owner: DiffView = owner
+        self._owner_ref = weakly.ref(owner)
         self.views: list[_HunkView] = []
         self._body: Gtk.Widget | None = None
         self._pane: _SplitPane | None = None
@@ -1452,8 +1504,8 @@ class _HunkSection(Gtk.Box, _NoteHost):
         # the unstaged load (sync_actions words them).
         self.actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.actions.add_css_class("git-hunk-actions")
-        self.primary_button = _ActionButton(lambda: self._owner_request(False))
-        self.discard_button = _ActionButton(lambda: self._owner_request(True))
+        self.primary_button = _ActionButton(weakly.callback(self._owner_request, False))
+        self.discard_button = _ActionButton(weakly.callback(self._owner_request, True))
         self.actions.append(self.primary_button)
         self.actions.append(self.discard_button)
         header.append(self.actions)
@@ -1475,37 +1527,42 @@ class _HunkSection(Gtk.Box, _NoteHost):
             sign=True,
             line_numbers=self._options.line_numbers,
             wrap=self._options.wrap,
-            on_selection=self._on_view_selection,
+            on_selection=weakly.callback(self._on_view_selection),
         )
         focus = Gtk.EventControllerFocus()
-        focus.connect("enter", self._on_focus_enter)
-        focus.connect("leave", self._on_focus_leave)
+        weakly.connect(focus, "enter", self._on_focus_enter)
+        weakly.connect(focus, "leave", self._on_focus_leave)
         view.view.add_controller(focus)
         # The context menu: claimed in the capture phase, ahead of the
         # text view's own (Cut / Paste / Select all — none of them the
         # point here).
         secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
         secondary.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        secondary.connect("pressed", lambda g, n, x, y, v=view: self._on_secondary_click(g, v, x, y))
+        weakly.connect(secondary, "pressed", self._on_view_secondary_click)
         view.view.add_controller(secondary)
         return view
 
     def _install_actions(self) -> None:
-        """The `hunk.*` actions the context menu fires (found from the
-        popover's parent, a view, up the tree)."""
+        """The `hunk.*` actions the context menu fires: the menu sits on the
+        section (`contextmenu`), and looks them up from there."""
         group = Gio.SimpleActionGroup()
         for name, handler in (
-            ("primary", lambda: self._owner_request(False)),
-            ("discard", lambda: self._owner_request(True)),
-            ("copy", self._copy),
-            ("open", lambda: self._owner.open_from(self)),
-            ("note", lambda: self._owner.request_note(self)),
-            ("expand", lambda: self._owner.expand_gap_before(self)),
+            ("primary", lambda self: self._owner_request(False)),
+            ("discard", lambda self: self._owner_request(True)),
+            ("copy", lambda self: self._copy()),
+            ("open", lambda self: self._owner.open_from(self)),
+            ("note", lambda self: self._owner.request_note(self)),
+            ("expand", lambda self: self._owner.expand_gap_before(self)),
         ):
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", lambda _a, _p, run=handler: run())
+            weakly.connect_fn(action, "activate", self, handler, drop=True)
             group.add_action(action)
         self.insert_action_group(_HUNK_ACTIONS, group)
+
+    def _on_view_secondary_click(self, gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        view = self._view_of(gesture.get_widget())
+        if view is not None:
+            self._on_secondary_click(gesture, view, x, y)
 
     def _on_secondary_click(self, gesture: Gtk.GestureClick, view: _HunkView, x: float, y: float) -> None:
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -1521,6 +1578,13 @@ class _HunkSection(Gtk.Box, _NoteHost):
         popover = Gtk.PopoverMenu.new_from_model(self.context_menu(selected))
         self._menu_popover = popover
         contextmenu.popup_at(popover, view.view, x, y, halign=Gtk.Align.START)
+        weakly.connect(popover, "map", self._on_menu_mapped, drop=True)
+
+    def _on_menu_mapped(self) -> None:
+        """The menu is about its view, which is the focused one while the menu
+        has the keyboard (`_on_focus_leave`): the line it speaks of is lit."""
+        if self._menu_view in self.views:
+            self._set_focused(self._menu_view)
 
     def context_menu(self, selected: bool) -> Gio.Menu:
         """The right-click menu's model: the hunk's two actions worded for
@@ -1685,6 +1749,8 @@ class _HunkSection(Gtk.Box, _NoteHost):
 
     def _build_body(self) -> None:
         if self._body is not None:
+            contextmenu.close(self._menu_popover)
+            self._menu_popover = self._menu_view = None
             self.remove(self._body)
             self._body = None
             self._pane = None
@@ -1717,7 +1783,9 @@ class _HunkSection(Gtk.Box, _NoteHost):
             old_view.set_rows(old_rows, old_emphasis, conflict=self.file.conflict, plain=old_plain)
             new_view.set_rows(new_rows, new_emphasis, conflict=self.file.conflict, plain=new_plain)
             self.views = [old_view, new_view]
-            pane = _SplitPane(old_view.scroller, new_view.scroller, self._align_rows)
+            pane = _SplitPane(
+                old_view.scroller, new_view.scroller, weakly.callback(self._align_rows)
+            )
             pane.add_css_class("git-hunk-split")
             self._pane = pane
             self._body = pane
@@ -1814,7 +1882,7 @@ class _HunkSection(Gtk.Box, _NoteHost):
             view.set_line_numbers(options.line_numbers)
             view.set_wrap(options.wrap)
         if options.wrap and self._pane is not None:
-            GLib.timeout_add(_ALIGN_SETTLE_MS, lambda: (self._align_rows(), GLib.SOURCE_REMOVE)[1])
+            GLib.timeout_add(_ALIGN_SETTLE_MS, weakly.callback(self._align_rows))
 
     def set_scheme(self, scheme: GtkSource.StyleScheme | None, palette: diffmodel.DiffPalette) -> None:
         self._scheme = scheme
@@ -1849,7 +1917,9 @@ class _HunkSection(Gtk.Box, _NoteHost):
         return next((view for view in self.views if view.view is widget), None)
 
     def _on_focus_enter(self, controller: Gtk.EventControllerFocus) -> None:
-        view = self._view_of(controller.get_widget())
+        self._set_focused(self._view_of(controller.get_widget()))
+
+    def _set_focused(self, view: _HunkView | None) -> None:
         if view is not None:
             view.set_focused(True)
         if not self._focused:
@@ -1859,9 +1929,11 @@ class _HunkSection(Gtk.Box, _NoteHost):
 
     def _on_focus_leave(self, controller: Gtk.EventControllerFocus) -> None:
         view = self._view_of(controller.get_widget())
-        if view is not None:
+        # Into the hunk's own menu, which gives the keyboard to its view as it closes.
+        in_menu = self._menu_popover is not None and self._menu_popover.get_visible()
+        if view is not None and not (in_menu and view is self._menu_view):
             view.set_focused(False)
-        if self._focused:
+        if self._focused and not in_menu:
             self._focused = False
             self.remove_css_class("git-hunk-focused")
             self._on_focus(self, False)
@@ -1945,7 +2017,8 @@ class _GapRow(Gtk.Box, _NoteHost):
     the end of the file. A right-click on the drawn context pops Copy /
     Open in editor / Add note (the `gap.*` group): a note on a line no
     hunk carries, anchored by its number (diffnotes.CONTEXT_KEY), whose
-    card sits under the row — with the context drawn or folded."""
+    card sits under the row — with the context drawn or folded.
+    *on_expand* is held: the file section hands it over through `weakly`."""
 
     outside = True
 
@@ -1972,7 +2045,7 @@ class _GapRow(Gtk.Box, _NoteHost):
         self._palette = palette
         self._options = options
         self._on_expand = on_expand
-        self._owner: DiffView = owner
+        self._owner_ref = weakly.ref(owner)
         self._view: _HunkView | None = None
         self._lines: list[_Row] = []
         self._placed_notes: list[diffnotes.Note] = []
@@ -1991,7 +2064,7 @@ class _GapRow(Gtk.Box, _NoteHost):
         button.add_css_class("flat")
         button.add_css_class("git-gap-button")
         button.set_tooltip_text(_("Expand every unchanged line"))
-        button.connect("clicked", lambda _b: self._on_expand(self))
+        weakly.connect_fn(button, "clicked", self, lambda self: self._on_expand(self), drop=True)
         row.append(button)
         self._label = Gtk.Label(xalign=0.0, hexpand=True)
         self._label.add_css_class("dim-label")
@@ -2013,14 +2086,17 @@ class _GapRow(Gtk.Box, _NoteHost):
     def _install_actions(self) -> None:
         group = Gio.SimpleActionGroup()
         for name, handler in (
-            ("copy", self._copy),
-            ("open", lambda: self._owner.open_from_gap(self)),
-            ("note", lambda: self._owner.request_gap_note(self)),
+            ("copy", lambda self: self._copy()),
+            ("open", lambda self: self._owner.open_from_gap(self)),
+            ("note", lambda self: self._owner.request_gap_note(self)),
         ):
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", lambda _a, _p, run=handler: run())
+            weakly.connect_fn(action, "activate", self, handler, drop=True)
             group.add_action(action)
         self.insert_action_group(_GAP_ACTIONS, group)
+
+    def _on_view_secondary_click(self, gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        self._on_secondary_click(gesture, x, y)
 
     def _on_secondary_click(self, gesture: Gtk.GestureClick, x: float, y: float) -> None:
         view = self._view
@@ -2033,6 +2109,7 @@ class _GapRow(Gtk.Box, _NoteHost):
         it, _top = view.view.get_line_at_y(by)  # (target_iter, line_top): no boolean first
         view.place_cursor(min(it.get_line(), len(view.rows) - 1))
         popover = Gtk.PopoverMenu.new_from_model(self.context_menu())
+        popover.set_can_focus(False)  # like the view: the keyboard stays in the hunk that has it
         self._menu_popover = popover
         contextmenu.popup_at(popover, view.view, x, y, halign=Gtk.Align.START)
 
@@ -2192,6 +2269,8 @@ class _GapRow(Gtk.Box, _NoteHost):
         returns worded for the whole gap (a measured trailing gap keeps
         its count)."""
         if self._view is not None:
+            contextmenu.close(self._menu_popover)
+            self._menu_popover = None
             self.remove(self._view.scroller)
             self._view = None
         self._lines = []
@@ -2213,7 +2292,7 @@ class _GapRow(Gtk.Box, _NoteHost):
         view.view.set_can_focus(False)
         secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
         secondary.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        secondary.connect("pressed", lambda g, _n, x, y: self._on_secondary_click(g, x, y))
+        weakly.connect(secondary, "pressed", self._on_view_secondary_click)
         view.view.add_controller(secondary)
         return view
 
@@ -2255,7 +2334,8 @@ def _menu_labels(model: Gio.MenuModel | None) -> list[str]:
 
 def _collapse_button(on_click: Callable[[], None]) -> Gtk.Button:
     """The file header's fold-the-gaps button: the unfold glyph turned
-    inward, flat, hidden until a gap of the file is expanded."""
+    inward, flat, hidden until a gap of the file is expanded. *on_click* is
+    held: hand it over through `weakly`."""
     button = Gtk.Button()
     image = Gtk.Image.new_from_icon_name(_FOLD_ICON)
     image.set_pixel_size(_GAP_ICON_PX)
@@ -2283,7 +2363,7 @@ class _FileSection(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.add_css_class("git-file")
         self.file = file
-        self._owner = owner
+        self._owner_ref = weakly.ref(owner)
         self._folded = False
         # Built folded with no hunk widgets (DiffView.load's *defer*): the
         # first unfold builds them, so a long file costs nothing until it
@@ -2300,7 +2380,7 @@ class _FileSection(Gtk.Box):
         self._fold.add_css_class("flat")
         self._fold.add_css_class("circular")
         self._fold.set_tooltip_text(_("Fold this file"))
-        self._fold.connect("clicked", lambda _b: self.set_folded(not self._folded))
+        weakly.connect(self._fold, "clicked", self._on_fold_clicked, drop=True)
         header.append(self._fold)
         self._icon = Gtk.Image()
         header.append(self._icon)
@@ -2325,14 +2405,14 @@ class _FileSection(Gtk.Box):
         # drawn stretch of the file up again, shown only while one is out
         # (the pinned header carries a copy, since the gap rows scroll off
         # under it).
-        self.collapse_button = _collapse_button(self.collapse_gaps)
+        self.collapse_button = _collapse_button(weakly.callback(self.collapse_gaps))
         header.append(self.collapse_button)
         # Stage file / Discard file (Unstage file; Revert file), worded by
         # sync_actions for the load.
         self.actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.actions.add_css_class("git-file-actions")
-        self.primary_button = _ActionButton(lambda: owner.request_file(self, False))
-        self.discard_button = _ActionButton(lambda: owner.request_file(self, True))
+        self.primary_button = _ActionButton(weakly.callback(self._request, False))
+        self.discard_button = _ActionButton(weakly.callback(self._request, True))
         self.actions.append(self.primary_button)
         self.actions.append(self.discard_button)
         header.append(self.actions)
@@ -2354,6 +2434,17 @@ class _FileSection(Gtk.Box):
         self.footer.set_visible(False)
         self.append(self.footer)
         self.update(file)
+
+    @property
+    def _owner(self) -> DiffView | None:
+        """The view this section sits in: there for as long as it is shown."""
+        return self._owner_ref()
+
+    def _request(self, discard: bool) -> None:
+        self._owner.request_file(self, discard)
+
+    def _on_fold_clicked(self) -> None:
+        self.set_folded(not self._folded)
 
     # -- header words --
 
@@ -2554,7 +2645,14 @@ class _FileSection(Gtk.Box):
     def _make_hunk(self, hunk: diffmodel.Hunk, language: GtkSource.Language | None) -> _HunkSection:
         owner = self._owner
         return _HunkSection(
-            self.file, hunk, language, owner.scheme, owner.palette, owner.options, owner.on_hunk_focus, owner
+            self.file,
+            hunk,
+            language,
+            owner.scheme,
+            owner.palette,
+            owner.options,
+            weakly.callback(owner.on_hunk_focus),
+            owner,
         )
 
     def _make_gap(self, gap: diffmodel.Gap | None, position: str, hunk_index: int) -> _GapRow:
@@ -2569,7 +2667,7 @@ class _FileSection(Gtk.Box):
             owner.scheme,
             owner.palette,
             owner.options,
-            owner.on_gap_expand,
+            weakly.callback(owner.on_gap_expand),
             owner,
         )
 
@@ -2681,7 +2779,9 @@ class DiffView(Gtk.Box):
         self._image_locator: ImageLocator | None = None
         self._gen = 0
         self._context_cache: dict[tuple[str, str], list[str] | None] = {}
-        self._pending: dict[tuple[str, str], list[Callable[[list[str] | None], None]]] = {}
+        # What waits for a side's lines: called with the view and the lines,
+        # so that the view holds nothing that holds it.
+        self._pending: dict[tuple[str, str], list[Callable[[DiffView, list[str] | None], None]]] = {}
         self.scheme: GtkSource.StyleScheme | None = None
         self._dark = False
         self.palette = diffmodel.palette(None, None, None, False)
@@ -2735,8 +2835,8 @@ class DiffView(Gtk.Box):
         bin_ = Adw.BreakpointBin()
         bin_.set_size_request(200, 100)
         breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-width: {SPLIT_MIN_WIDTH - 1}px"))
-        breakpoint.connect("apply", lambda _b: self._set_narrow(True))
-        breakpoint.connect("unapply", lambda _b: self._set_narrow(False))
+        weakly.connect(breakpoint, "apply", self._set_narrow, True, drop=True)
+        weakly.connect(breakpoint, "unapply", self._set_narrow, False, drop=True)
         bin_.add_breakpoint(breakpoint)
         self._bin = bin_
 
@@ -2784,12 +2884,12 @@ class DiffView(Gtk.Box):
         pinned.append(self._pinned_badge)
         # The pinned header carries the file's buttons too (spec): they
         # act on the section pinned at the time of the click.
-        self._pinned_collapse = _collapse_button(self._collapse_pinned)
+        self._pinned_collapse = _collapse_button(weakly.callback(self._collapse_pinned))
         pinned.append(self._pinned_collapse)
         pinned_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         pinned_actions.add_css_class("git-file-actions")
-        self._pinned_primary = _ActionButton(lambda: self._request_pinned(False))
-        self._pinned_discard = _ActionButton(lambda: self._request_pinned(True))
+        self._pinned_primary = _ActionButton(weakly.callback(self._request_pinned, False))
+        self._pinned_discard = _ActionButton(weakly.callback(self._request_pinned, True))
         pinned_actions.append(self._pinned_primary)
         pinned_actions.append(self._pinned_discard)
         pinned_actions.set_visible(not review)
@@ -2800,24 +2900,23 @@ class DiffView(Gtk.Box):
         # is the overlay's child, not the scroller's, so the event would
         # otherwise stop here).
         wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
-        wheel.connect("scroll", self._on_pinned_scroll)
+        weakly.connect(wheel, "scroll", self._on_pinned_scroll)
         pinned.add_controller(wheel)
         self._pinned = pinned
         overlay.add_overlay(pinned)
         self._stack.add_named(overlay, "files")
         bin_.set_child(self._stack)
         self.append(bin_)
-        scroller.get_vadjustment().connect("value-changed", self._on_scrolled)
-        scroller.get_vadjustment().connect("changed", self._on_scrolled)
+        weakly.connect(scroller.get_vadjustment(), "value-changed", self._on_scrolled)
+        weakly.connect(scroller.get_vadjustment(), "changed", self._on_scrolled)
         # Escape clears the selection — and only then: with none, the key
         # goes on to whoever wants it (the dock's restore-from-maximized).
         escape = Gtk.EventControllerKey()
         escape.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        escape.connect("key-pressed", self._on_key_pressed)
+        weakly.connect(escape, "key-pressed", self._on_key_pressed)
         self.add_controller(escape)
-        self.connect("destroy", self._on_destroy)
-        self.connect("map", self._on_map_focus)
-        self.connect("unmap", self._on_unmap_focus)
+        weakly.connect(self, "map", self._on_map_focus)
+        weakly.connect(self, "unmap", self._on_unmap_focus)
 
     # -- public face -------------------------------------------------------------
 
@@ -2846,7 +2945,7 @@ class DiffView(Gtk.Box):
             return
         self._on_unmap_focus()
         self._focus_root = root
-        self._focus_id = root.connect("notify::focus-widget", self.on_footer_focus)
+        self._focus_id = weakly.connect(root, "notify::focus-widget", self.on_footer_focus)
         self.on_footer_focus()
 
     def _on_unmap_focus(self, *_args) -> None:
@@ -3707,9 +3806,11 @@ class DiffView(Gtk.Box):
         sits in a scroller that never scrolls vertically: the column
         must). Placed now and again from a low idle, past the viewport's
         own scroll-to-focus and a fresh buffer's estimated heights."""
+        view_ref = weakly.ref(view)
 
-        def place() -> bool:
-            if view.view.get_parent() is None:
+        def place(self: DiffView) -> bool:
+            view = view_ref()
+            if view is None or view.view.get_parent() is None:
                 return GLib.SOURCE_REMOVE
             it = view.buffer.get_iter_at_mark(view.buffer.get_insert())
             y, height = view.view.get_line_yrange(it)
@@ -3734,8 +3835,8 @@ class DiffView(Gtk.Box):
                 adj.set_value(max(0.0, min(end, line_bottom - page + margin)))
             return GLib.SOURCE_REMOVE
 
-        place()
-        GLib.idle_add(place, priority=GLib.PRIORITY_LOW)
+        place(self)
+        GLib.idle_add(weakly.fn(self, place), priority=GLib.PRIORITY_LOW)
 
     def expand_gap_before_focus(self) -> bool:
         """`z`: draw every unchanged line above the focused hunk (the
@@ -4310,7 +4411,7 @@ class DiffView(Gtk.Box):
         if side is None:
             return
 
-        def landed(lines: list[str] | None) -> None:
+        def landed(self: DiffView, lines: list[str] | None) -> None:
             if gap.get_parent() is None:
                 return
             self._measured(gap, side, lines)
@@ -4348,7 +4449,7 @@ class DiffView(Gtk.Box):
                 self._read_context(
                     gap.file,
                     side,
-                    lambda lines, gap=gap, side=side: (
+                    lambda self, lines, gap=gap, side=side: (
                         None if gap.get_parent() is None else self._measured(gap, side, lines)
                     ),
                 )
@@ -4488,7 +4589,7 @@ class DiffView(Gtk.Box):
     def _schedule_scroll_sync(self) -> None:
         if self._scroll_source:
             GLib.source_remove(self._scroll_source)
-        self._scroll_source = GLib.timeout_add(_SCROLL_SETTLE_MS, self._sync_from_scroll)
+        self._scroll_source = GLib.timeout_add(_SCROLL_SETTLE_MS, weakly.callback(self._sync_from_scroll))
 
     def _sync_from_scroll(self) -> bool:
         self._scroll_source = 0
@@ -4568,11 +4669,14 @@ class DiffView(Gtk.Box):
         return diffmodel.OLD if gap.file.kind == diffmodel.KIND_DELETED else diffmodel.NEW
 
     def _read_context(
-        self, file: diffmodel.File, side: str, callback: Callable[[list[str] | None], None]
+        self, file: diffmodel.File, side: str, callback: Callable[[DiffView, list[str] | None], None]
     ) -> None:
+        """Read *file*'s *side* on a thread and hand its lines to *callback*,
+        which takes the view as its first parameter: a view closed while the
+        read is out is not kept by it."""
         key = (diffmodel.stable_key(file), side)
         if key in self._context_cache:
-            callback(self._context_cache[key])
+            callback(self, self._context_cache[key])
             return
         waiting = self._pending.get(key)
         if waiting is not None:
@@ -4581,6 +4685,7 @@ class DiffView(Gtk.Box):
         self._pending[key] = [callback]
         reader = self._reader
         gen = self._gen
+        land = weakly.callback(self._context_landed)
 
         def work() -> None:
             lines: list[str] | None = None
@@ -4589,23 +4694,17 @@ class DiffView(Gtk.Box):
                 lines = _decode_lines(data)
             except Exception:  # a reader must never take the view with it
                 log.debug("diffview: context read failed for %s", file.path, exc_info=True)
-            GLib.idle_add(land, lines, priority=GLib.PRIORITY_DEFAULT)
-
-        def land(lines: list[str] | None) -> bool:
-            if gen != self._gen:
-                return GLib.SOURCE_REMOVE  # a later load; its own reads answer
-            self._context_cache[key] = lines
-            for waiting in self._pending.pop(key, []):
-                waiting(lines)
-            return GLib.SOURCE_REMOVE
+            GLib.idle_add(land, gen, key, lines, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=work, daemon=True, name="collins-diff-context").start()
 
-    def _on_destroy(self, *_args) -> None:
-        if self._scroll_source:
-            GLib.source_remove(self._scroll_source)
-            self._scroll_source = 0
-        self._gen += 1
+    def _context_landed(self, gen: int, key: tuple[str, str], lines: list[str] | None) -> bool:
+        if gen != self._gen:
+            return GLib.SOURCE_REMOVE  # a later load; its own reads answer
+        self._context_cache[key] = lines
+        for waiting in self._pending.pop(key, []):
+            waiting(self, lines)
+        return GLib.SOURCE_REMOVE
 
 
 def _fetch_blob(url: str | None, suffix: str):

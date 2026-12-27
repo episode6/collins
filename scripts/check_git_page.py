@@ -1293,6 +1293,19 @@ def check_native(repo: str) -> None:
     )
     check("the menu's states follow", page._wrap_action.get_state().get_boolean() and page._layout_action.get_state().get_string() == "split")
     check("a layout change leaves page_state alone (the layout is a preference)", page.page_state() == {"kind": "git", "loaded": "unstaged"}, page.page_state())
+    # A right-click on one side of a hunk whose other side has the keyboard:
+    # the line lit is the menu's own, while it is open and after.
+    both = next(hunk for section in view._sections() for hunk in section.hunks if len(hunk.views) == 2 and all(v.rows for v in hunk.views))
+    old, new = both.views
+    lit = lambda: (old.view.get_highlight_current_line(), new.view.get_highlight_current_line())  # noqa: E731
+    new.view.grab_focus()
+    check("the side of a split hunk with the keyboard is the one lit", wait_for(lambda: lit() == (False, True)), lit())
+    menu = both.open_context_menu(old, 0)
+    check("a menu on the other side opens", menu is not None and wait_for(menu.get_mapped))
+    check("...and only the side it speaks of is lit", wait_for(lambda: lit() == (True, False)), lit())
+    if menu is not None:
+        menu.popdown()
+        check("...and still, once it closed", wait_for(lambda: menu.get_parent() is None) and lit() == (True, False) and both.focused, (lit(), both.focused))
     view.activate_action("git.layout-stack", None)
     check("the `2` key stacks the layout (applied to the page with no window action)", not view.is_split())
     view.activate_action("git.line-numbers", None)
@@ -1849,12 +1862,9 @@ def check_native_mutations(repo: str, page: GitPage, window: Gtk.Window, lines: 
             sidebar._on_files_secondary_click(Gtk.GestureClick(button=3), 1, row_bounds.origin.x + 10, row_bounds.origin.y + 5)
 
             def files_popover() -> Gtk.Popover | None:
-                child = sidebar._file_list.get_first_child()
-                while child is not None:
-                    if isinstance(child, Gtk.Popover) and child.get_visible():
-                        return child
-                    child = child.get_next_sibling()
-                return None
+                # On the nearest box above the list, not on the list
+                # (contextmenu: a list box freed with a popover hangs).
+                return next((w for w in _descendants(sidebar) if isinstance(w, Gtk.Popover) and w.get_visible()), None)
 
             check("a right-click pops the row's menu", wait_for(lambda: files_popover() is not None))
             popover = files_popover()
