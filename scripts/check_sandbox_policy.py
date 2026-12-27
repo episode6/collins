@@ -264,6 +264,7 @@ from collins import (  # noqa: E402
     sandboxplan,
     sandboxstatus,
     terminal,
+    toolclient,
     trust,
 )
 from collins.app import App  # noqa: E402
@@ -659,6 +660,10 @@ def tools() -> bool:
     check("switched on in the chip, it is the box's own switch", host.tool_overrides(box) == {"run_in_terminal": True}, host.tool_overrides(box))
     check("…in state.json, under the box", AppState().get_sandbox_tools(box) == {"run_in_terminal": True})
     check("…and offered", offered_to(caller) == [*OFFERED[:-1], "run_in_terminal", OFFERED[-1]], offered_to(caller))
+    # A shell a tool typed into is held as busy for a moment, and `shells_up`
+    # has just typed into this one.
+    boxed = next(s for s in caller.panel_shells() if s.sandboxed)
+    e2e_service.wait_until(lambda: not toolclient._tool_busy(boxed))
     got = call_from(caller, "run_in_terminal", {"command": "echo offered-now"})
     check("the call goes through, into a sandboxed shell", got == (True, "Running in Sandboxed shell 1."), got)
     got = call_from(caller, "read_terminal", {})
