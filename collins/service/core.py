@@ -450,6 +450,9 @@ class ServiceCore:
         )
         # The panel shells: whose each is, and what ends one (panelshells).
         self.shells = panelshells.PanelShells(self)
+        # The rows last told of an unseen command that is a later id's
+        # (`unseen_command`), to be told again whenever one moves.
+        self._unseen_spoken: set[str] = set()
         # Client reach: the streams between a session and a client that
         # offered it its network or its machine. Every agent pty's attach,
         # detach, exit and change of active client is told to it below, and
@@ -875,7 +878,11 @@ class ServiceCore:
             store = SessionStore(self.state)
         self.store = store
         self.feed = storefeed.StoreFeed(
-            store, self.state, running=self.running_sessions, unlisted=self._unlisted_flags
+            store,
+            self.state,
+            running=self.running_sessions,
+            unlisted=self._unlisted_flags,
+            unseen=self.unseen_command,
         )
         # The notification history (PR-1.11): the service's, over the same
         # state, published to the same subscribers.
@@ -2312,6 +2319,7 @@ class ServiceCore:
         shown = self.ptys.ptys.get(pty_id)
         if shown is not None:
             self.shells.judge(shown)  # a shell left to nobody has somebody again
+            shown.front = False  # brought forward, by the client that shows it now
         record = self.sessions.get(pty_id)
         if record is not None:
             # The session's facts, whole, before any live word (§3.19).
@@ -2535,8 +2543,6 @@ class ServiceCore:
                         self.activity.ended(record)
                 if self.background is not None:
                     self.background.session_ended(ran or pty.session)
-                if self.tools is not None and pty.session:
-                    self.tools.agent_exited(pty.session)
             finally:
                 # Whatever failed before it: nothing else ever ends the shells
                 # of a session that was stopped.
@@ -3171,6 +3177,8 @@ class ServiceCore:
             notifications=notifications or self.notifications,
             diffs=diffs or self.diffs,
             shell_spawner=self._spawn_tool_shell,
+            shells_of=self._tool_shells,
+            shell_typed=self.shells.typed_unseen,
             session_starter=self._session_starter().start,
             registry=self.image_registry,
             fetch_remote=self.remote_blobs.download_then,
@@ -4683,9 +4691,20 @@ class ServiceCore:
         if self.tools is not None:
             self.tools.reply(event.get("call"), event.get("ok"), event.get("text"), client)
 
+    def _tool_shells(self, session) -> list[ptyserver.Pty]:
+        """The live panel shells a session's terminal tools may reach with no
+        tab on any client, by ordinal: those filed under its id and those that
+        belong to its agent's pty. A session with no id yet has the latter
+        alone, and so has a fork that wears its origin's, whose shells are
+        another session's."""
+        owner = self._pty_of_session(session)
+        ids = {session.session_id} if session.session_id and not session.fork else set()
+        return self.shells.of_session(ids, {owner} - {None})
+
     def _spawn_tool_shell(self, session, sandboxed: bool) -> int | None:
         """A panel shell for run_in_terminal with no tab on any client: the
-        user's shell in the session's directory, filed under its history and
+        user's shell in the session's directory, filed under its session's id
+        (`PanelShells.key_for`: under none while it has none of its own) and
         ending as any other of its session does (`panelshells`); a
         sandboxed session's in its own box, on the plan its records hold.
         Raises `_HeldError` where none may start right now."""
@@ -4701,18 +4720,21 @@ class ServiceCore:
                 return None
             argv = providers.sandboxed_shell_argv(plan, shell)
         owner = self._pty_of_session(session)
+        if owner is None:
+            return None  # it ended while its call was on the way: a shell of nobody's
+        key = self.shells.key_for(owner)
         try:
             pty_id = self._spawn_pty(
                 "shell",
                 argv,
                 cwd,
                 self._spawn_env(sandboxed=sandboxed, extra=self._session_env(self.sessions.get(owner))),
-                session=session.session_id,
+                session=key,
                 box=box,
                 plan=plan,
                 progress=False,
-                history=session.session_id,
-                ordinal=self.shells.ordinal_for(None, session.session_id, owner),
+                history=key,
+                ordinal=self.shells.ordinal_for(None, key, owner),
                 owner=owner,
             )
         except _HeldError:
@@ -4941,6 +4963,33 @@ class ServiceCore:
         """The session ids an agent pty on the service runs right now
         (each item's `running` field)."""
         return {sid for sid in self.agent_pty_sessions().values() if sid}
+
+    def unseen_command(self, session_id: str) -> bool:
+        """Whether a command runs in a shell of a session no client shows, for
+        the row *session_id* (each item's `unseen_command`): its own shells, or
+        those of a later id this row alone speaks for (`_own_ids`)."""
+        unseen = self.shells.unseen
+        if not unseen:
+            return False
+        if session_id in unseen:
+            return True
+        if unseen & self._own_ids([session_id]):
+            self._unseen_spoken.add(session_id)
+            return True
+        return False
+
+    def unseen_changed(self, session_ids: Iterable[str]) -> None:
+        """`PanelShells.unseen` moved for these ids: every subscriber that knows
+        their rows is told, and so is every row last said to have one for a
+        later id, which none of these need be. Asked in the middle of an attach,
+        a detach or an exit, none of which a mark may fail."""
+        if self.feed is None:
+            return
+        spoken, self._unseen_spoken = self._unseen_spoken, set()
+        try:
+            self.feed.refresh_running(set(session_ids) | spoken)
+        except Exception:
+            log.exception("store: the sessions with an unseen command could not be told")
 
     # -- whose pty is whose, for a session that is put away
 

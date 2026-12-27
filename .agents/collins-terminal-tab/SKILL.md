@@ -1611,7 +1611,11 @@ The `Session` is the service's (spec §3.19). The pieces:
   to the server's `on_event` listener. A `GLib.child_watch_add` reaps the
   child; the master is drained to EIO, the model saved, every sink sent
   `{"t": "pty-exited", "pty", "status"}` (the exit code, or minus the
-  signal), the row removed. `close()` is SIGHUP to the process group plus
+  signal), the row removed. A pty that ends while another's exit is being
+  handled is finished after it (`_ended_meanwhile`): a stopped agent's exit
+  hook closes its panel shells, the keeper can have one's end at once, and a
+  client told of the shell first closes its page and then saves the tab's
+  layout without it. `close()` is SIGHUP to the process group plus
   the master closed, and SIGKILL after `CLOSE_GRACE_MS` (5 s) for a child
   that ignored it. The foreground job is a group of its own, hung up and
   killed on its own timer, and can outlive the pty's row: `stopping()`

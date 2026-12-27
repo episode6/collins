@@ -282,6 +282,13 @@ downloads of each version, see the
   session's attachments, `show_diff` opens the diff when you next open the
   session, and `open_in_browser` opens its page at the window.
 
+- **A session no window shows can run several commands.** An agent whose session
+  is open nowhere gets another terminal from `run_in_terminal` when the ones it
+  has are busy, up to 8 for the session, instead of being refused after the
+  first. It is told that nobody is watching, and a call made just as you switch
+  away is run rather than refused. A session too new to have an ID uses its
+  terminal again instead of opening one at every call, and a fork made with an
+  older Claude Code no longer reaches the terminals of the session it came from.
 - **A detached session reaches you.** With a window open on something
   else, a session running without a tab now gets the card, the sound and
   the desktop notification a session with a tab gets, for its messages,

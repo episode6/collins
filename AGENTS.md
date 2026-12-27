@@ -448,7 +448,8 @@ paths and the sandbox policy; the dispatcher and the handlers live in
 UI-bound one is a `tool` event to a client attached to the session
 (`_tab_client`), or for `open_in_browser` with none attached to another
 subscribed one, and a deferred reply settled by its `tool-reply` or at a 14 s bound, and
-each has its behaviour for a session with no tab on any client), and the
+each has its behaviour for a session with no tab on any client, which also
+answers a forwarded call whose tab had gone by the time it arrived: `_Call.fallback`), and the
 client halves of the UI-bound ones in `toolclient.py`. Session identity is the shim's kernel-verified pid walked up
 `/proc` to a service `Session`. The server's MCP `instructions` are assembled
 per session too (`mcptools.session_instructions`, asked of the service by the

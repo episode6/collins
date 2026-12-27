@@ -531,6 +531,10 @@ class Pty:
         # goes on with no network. Never undone.
         self.reach: dict[str, int] | None = None
         self.reach_ended = False
+        # A panel shell run_in_terminal typed into while no client showed its
+        # session, the last one of the session: the next client brings it
+        # forward (`PanelShells.typed_unseen`). In no row: a restart forgets it.
+        self.front = False
         # The keeper's (PR-3.6): the child is the keeper's, not ours, and
         # its exit is learnt through the keeper (`_reap_kept`); a suspended
         # pty is one a stopping service left to the keeper, its row and
@@ -588,6 +592,11 @@ class Pty:
             return None
         finally:
             os.close(peer)
+
+    def input_pending(self) -> bool:
+        """Whether bytes sent to the pty are still on their way: not written
+        yet, or read by nothing (a count that can't be told is none)."""
+        return self._queued > 0 or bool(self.unread_input())
 
     # -- the shell's own reads (a panel shell, PR-1.8)
 
@@ -727,6 +736,9 @@ class PtyServer:
         self.ptys: dict[int, Pty] = {}
         # The foreground jobs closes hung up, by process group (`stopping`).
         self._stopping: dict[int, Stopping] = {}
+        # The ptys that ended while another's exit was being handled, to be
+        # finished once that one's clients were told of it; None in between.
+        self._ended_meanwhile: list[Pty] | None = None
         self._seq = 0  # orders the sinks' acts and attaches (`_detach`'s heir)
         self._term: dict = {}  # the last term any client sent: the fallback (see pty_term)
         self._in_flight: dict[int, threading.Thread] = {}  # pty id -> its save worker
@@ -1957,6 +1969,28 @@ class PtyServer:
         self._finish(pty)
 
     def _finish(self, pty: Pty) -> None:
+        """*pty* is over: its exit handled (`on_exit`), its row gone, its
+        clients told. One that ends in the middle of that waits for it: the hook
+        of a stopped agent closes its panel shells, a kept one can be reaped
+        right there, and a client told of the shell first would close its page
+        and then save the tab's layout without it."""
+        if self._ended_meanwhile is not None:
+            self._ended_meanwhile.append(pty)
+            return
+        self._ended_meanwhile = []
+        try:
+            self._finish_now(pty)
+        finally:
+            waiting, self._ended_meanwhile = self._ended_meanwhile, None
+            for other in waiting:
+                if other._finished:
+                    continue
+                try:
+                    self._finish(other)
+                except Exception:
+                    log.exception("pty %d: finishing it after another's exit failed", other.id)
+
+    def _finish_now(self, pty: Pty) -> None:
         pty._finished = True
         if self._on_exit is not None:
             try:

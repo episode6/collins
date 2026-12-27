@@ -33,7 +33,9 @@ watches each row item's `notify` for them and sends the one field at once
 (rule 3 of §3.1: the service decides, the client shows). `running` (an
 agent pty on the service names the session, PR-1.12c) is the pty table's
 fact: worked out on every rebuild, and sent when a pty spawns, resolves or
-exits (`refresh_running`, from `ServiceCore`).
+exits (`refresh_running`, from `ServiceCore`). `unseen_command` (a command
+runs in a panel shell of a session no client shows, `PanelShells.unseen`) is
+worked out and sent the same way.
 
 **Rows.** After the items of a refresh, one `rows` event carries the
 projection: the row order, the groups with their counts, the empty
@@ -118,16 +120,19 @@ class StoreFeed:
         state,
         running: Callable[[], set[str]] | None = None,
         unlisted: Callable[[str], dict] | None = None,
+        unseen: Callable[[str], bool] | None = None,
     ) -> None:
         """*running* answers the session ids an agent pty on the service
         names right now (`ServiceCore.running_sessions`): each item's
         `running` field (PR-1.12c, §3.21). *unlisted* answers the flags it
         can of a session the store keeps no row of (an archived one), whose
-        flags no item holds."""
+        flags no item holds. *unseen* answers each item's `unseen_command`
+        (`ServiceCore.unseen_command`)."""
         self.store = store
         self.state = state
         self._running = running or (lambda: set())
         self._unlisted = unlisted or (lambda _session_id: {})
+        self._unseen = unseen or (lambda _session_id: False)
         self._subscribers: dict[int, Subscriber] = {}
         self._published: dict[str, Any] = {
             name: copy.deepcopy(state.export_key(name)) for name in SHARED_KEYS
@@ -263,9 +268,10 @@ class StoreFeed:
             self._send(sub, event)
 
     def refresh_running(self, session_ids) -> None:
-        """An agent pty appeared, resolved or exited (PR-1.12c): every
-        subscriber that knows one of *session_ids* is sent what moved in
-        it (its `running`, the one field such a change moves)."""
+        """An agent pty appeared, resolved or exited (PR-1.12c), or a command
+        came or went that no client shows: every subscriber that knows one of
+        *session_ids* is sent what moved in it (its `running` or its
+        `unseen_command`, the fields such a change moves)."""
         for session_id in {s for s in session_ids if s}:
             session = self.store.get_session(session_id)
             if session is None:
@@ -370,6 +376,7 @@ class StoreFeed:
         # Whether an agent pty on the service runs this session: a fact of
         # the pty table, not of the item, so worked out on every rebuild.
         fields["running"] = session_id in (self.running() if running is None else running)
+        fields["unseen_command"] = bool(self._unseen(session_id))
         return fields
 
     def _sync_item(self, sub: Subscriber, session, force: bool = False) -> bool:

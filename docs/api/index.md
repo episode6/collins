@@ -793,9 +793,10 @@ client to run commands. `reach-shell` goes beside `reach` in the same way, once 
 shell asked for in its session's network is
 [in it or refused](./sessions#a-terminal-in-the-session-s-network) and never an
 ordinary one. `shells-kept` names none either: list it beside
-`shells`, once a shell lives as [Panel shells](./sessions#panel-shells) says and
-you serve `panel.list`, since a client that reads it leaves shells running for
-you to end.
+`shells`, once a shell lives as [Panel shells](./sessions#panel-shells) says,
+you serve `panel.list` and a session's `item` says when a command runs in one
+unseen ([`unseen_command`](./sessions#the-item)), since a client that reads it
+leaves shells running for you to end.
 
 **How a client reaches you.** Over ssh a client runs a discovery command to
 learn your socket's path, so document yours.

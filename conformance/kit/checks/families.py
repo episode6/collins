@@ -23,7 +23,8 @@ unknown kind is `invalid`. `usage`: `models.defaults`. `background`:
 runs. `shells`: a shell pty, `clear`, `panel.key`; and where the server lists
 `shells-kept`, how long a session's shell lives (a detach, a dropped connection
 and an agent that leaves by itself end none; a client's close of the agent and
-the session put away do), `panel.list`, and the ordinals.
+the session put away do), `panel.list`, the ordinals, and the row's word that a
+command runs in a shell of a session no client shows.
 `composer`: the cut and the draft's restore on the fake's box. `env`: a
 session's variables round trip, the lines that are dropped, a setting with
 a bad line, and what two terminals of the session find. `web`:
@@ -791,6 +792,9 @@ def check_shell_list(run: Run, client: apiclient.Client, notes: list[str]) -> No
             raise CheckFailed(f"the entry of a plain shell at its prompt: {entry!r}")
         if any("reach" in entry for entry in entries):  # of a shell in its session's network alone
             raise CheckFailed(f"`reach` in the entry of an ordinary shell: {entries!r}")
+        fronts = [entry["front"] for entry in entries if "front" in entry]
+        if fronts not in ([], [True]):
+            raise CheckFailed(f"`front` is not `true` on one entry at most: {entries!r}")
         client.send_input(opened[0], b"sleep 60\r")
 
         def running() -> bool:
@@ -810,6 +814,74 @@ def check_shell_list(run: Run, client: apiclient.Client, notes: list[str]) -> No
         for pty in opened:
             client.call("panel.key", pty=pty, history=None)
             client.call("close", pty=pty, mode="kill")
+
+
+def check_shell_unseen(run: Run, client: apiclient.Client, notes: list[str]) -> None:
+    """The `item`'s `unseen_command`, as a client that is attached to nothing
+    hears it: a program in the foreground of a session's shell, and no client
+    on the session's agent nor on a shell of its."""
+    need_kept_shells(run)
+    s = a_running_session(run, client, notes)
+    shell = None
+    watcher = run.client("conformance-unseen")
+    try:
+        reply, _snapshot = watcher.subscribe()
+        if not reply.ok:
+            raise CheckFailed(f"subscribe: {reply.describe()}")
+
+        def says(value: bool) -> bool:
+            # Absent reads as false.
+            return bool(watcher.item_facts(s.id).get("unseen_command", False)) is value
+
+        def becomes(value: bool, seconds: float, when: str) -> None:
+            if not watcher.wait_until(lambda: says(value), seconds):
+                raise CheckFailed(f"{when}, `unseen_command` is not {str(value).lower()} after {seconds:g} s")
+
+        def call(name: str, **fields) -> None:
+            reply = client.call(name, **fields)
+            if not reply.ok:
+                raise CheckFailed(f"{name}: {reply.describe()}")
+
+        def run_sleep() -> None:
+            client.send_input(shell, b"sleep 600\r")
+            if not client.wait_until(
+                lambda: client.call("pty.info", pty=shell).get("running_command") is True, 10.0
+            ):
+                raise CheckFailed("the shell did not run what was typed into it")
+
+        shell = open_shell(run, client, handle=s.handle, history=s.id)["pty"]
+        # With the agent alone in its prompt, and nobody there: that is no
+        # command in a shell.
+        call("detach", pty=s.pty)
+        call("detach", pty=shell)
+        watcher.pump(3.0)
+        if not says(False):
+            raise CheckFailed("`unseen_command` is true with the session's one shell at its prompt")
+        client.attach(shell, COLS, ROWS)
+        run_sleep()
+        watcher.pump(3.0)
+        if not says(False):
+            raise CheckFailed("`unseen_command` is true while a client is attached to the shell")
+        call("detach", pty=shell)
+        becomes(True, 10.0, "a command running in the shell, and the last client detached")
+        for pty, what in ((shell, "the shell"), (s.pty, "the agent's pty")):
+            attach = client.attach(pty, COLS, ROWS)
+            if not attach.ok:
+                raise CheckFailed(f"attach to {what}: {attach.describe()}")
+            becomes(False, 2.0, f"a client attached to {what}")
+            call("detach", pty=pty)
+            becomes(True, 10.0, f"the client detached from {what} again")
+        client.send_input(shell, b"\x03")
+        becomes(False, 10.0, "the command ended")
+        run_sleep()
+        becomes(True, 10.0, "another command running, with no client attached")
+        call("close", pty=shell, mode="kill")
+        shell = None
+        becomes(False, 10.0, "the shell closed")
+    finally:
+        for pty in (s.pty, shell):
+            if pty is not None:
+                client.call("close", pty=pty, mode="kill")
 
 
 def check_composer(run: Run, client: apiclient.Client, notes: list[str]) -> None:
@@ -1098,6 +1170,7 @@ def run_families(run: Run) -> None:
         ("shells", "what ends a session's shell, and what does not", check_shells_kept),
         ("shells", "a session put away takes its shells with it", check_shells_put_away),
         ("shells", "panel.list and the ordinals", check_shell_list),
+        ("shells", "a command in a shell of a session no client shows", check_shell_unseen),
         ("composer", "cut, draft.restore, send on the fake's box", check_composer),
         ("env", "env.get, env.set, and what a session's terminals find", check_env),
         ("web", "web.status, and that its parts agree", check_web),
