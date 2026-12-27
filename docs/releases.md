@@ -103,7 +103,8 @@ downloads of each version, see the
 - **Closed panels give their memory back.** The window kept every git page, pull
   request, terminal and panel it had closed, every hunk a reload had replaced and
   the sidebar's old rows for as long as it ran: about 34 MB for each git page with
-  a hundred hunks. They are freed as they go.
+  a hundred hunks. They are freed as they go, and so is each file closed in the
+  editor.
 - **A fork is a session of its own.** Forking a session now gives the fork its
   ID from the start (with a Claude Code that has `--session-id`), so its tab,
   row, title, drafts and pull requests are its own from its first prompt on,

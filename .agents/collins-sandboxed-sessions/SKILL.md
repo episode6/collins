@@ -604,7 +604,9 @@ with, checked again on arrival with `sandboxplan.checked_plan`),
 as the chip worked them out; the launched grants; the defaults; the tools
 offered and available; `overridden`, `hosted`, `stale`, `can_restart`),
 `sandbox.allow` / `sandbox.revoke` (scope ``session`` or ``project``),
-`sandbox.tools` (a switch, or `reset`) and `sandbox.restart`. A refusal
+`sandbox.tools` (a switch, or `reset`) and `sandbox.restart`. It hears the
+`sandbox` event on the link, which outlives every tab, weakly; `shutdown()` takes
+that off, for the tab to call at its end (no `destroy` handler). A refusal
 carries the host's own reason as its msgid. What a session is offered at
 a call is still the tools' question, asked of the same host. `done` runs on the grants' worker thread:
 `_land` puts it on the main loop with `GLib.idle_add(...,
