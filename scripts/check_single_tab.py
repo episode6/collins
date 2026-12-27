@@ -25,7 +25,7 @@ A real App on a real `collins-service`, with two sessions of a stand-in
   terminal report focus and pointer motion by itself. One that was used in any
   way, is still starting, or is shown by an attach runs on;
 - a fork in front, which has no session id of its own, is what a reopen
-  brings back, not the tab kept beside it.
+  brings back, not the tab kept beside it, once something was typed into it.
 
     bash .agents/capture-screenshots/scripts/with-headless-display.sh \\
         python3 scripts/check_single_tab.py
@@ -33,7 +33,6 @@ A real App on a real `collins-service`, with two sessions of a stand-in
 
 import json
 import os
-import shutil
 import sys
 import tempfile
 import threading
@@ -574,18 +573,24 @@ def steps():
     yield from until(opened.view.get_editable)
     opened.buffer.insert(opened.buffer.get_end_iter(), "typed\n")
     yield from until(lambda: tab_of(win, A).editor_dirty_count() == 1)
+    with open(f"{E2E}/bin/slow", "w"):  # its box comes long after its page, as the real CLI's does
+        pass
     win.open_session(store.get_session(A), fork=True)
     fork = win.tab_view.get_selected_page().get_child()
     pty = fork.pty_id
-    yield from until(lambda: runs(pty) and fork.has_running_command() and fork.takes_prompt())
-    yield 500
     entry = f"pty:{pty}"
+    yield from until(lambda: runs(pty) and fork.has_running_command())
+    yield from until(lambda: sorted(on_disk().get_open_tabs()) == [A, entry])
+    check("a fork that is coming up is recorded",
+          sorted(on_disk().get_open_tabs()) == [A, entry], on_disk().get_open_tabs())
+    os.remove(f"{E2E}/bin/slow")
+    yield from until(fork.takes_prompt)
+    yield from until(lambda: sorted(on_disk().get_open_tabs()) == [A])
     check("a fork nothing was typed into is no more kept than any new session",
           sorted(on_disk().get_open_tabs()) == [A], on_disk().get_open_tabs())
     fork.feed_child_text("half a prompt")
     yield from until(lambda: not fork.unstarted_thread())
-    win._open_tabs_changed()
-    yield 500
+    yield from until(lambda: sorted(on_disk().get_open_tabs()) == [A, entry])
     check("a fork in front beside a kept tab is recorded as the active one",
           (sorted(on_disk().get_open_tabs()), on_disk().get_setting("last_active_session")) == ([A, entry], entry),
           (on_disk().get_open_tabs(), on_disk().get_setting("last_active_session")))
@@ -641,6 +646,6 @@ def finish() -> None:
 
 GLib.timeout_add(250, step)
 app.run([])
-shutil.rmtree(E2E, ignore_errors=True)
+e2e_service.clear_scratch(E2E)
 print(f"\n{PASSED} passed, {FAILED} failed")
 sys.exit(1 if FAILED or not PASSED else 0)

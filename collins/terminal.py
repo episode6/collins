@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-26. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """A tab hosting a VTE terminal running the user's shell with an agent CLI inside."""
 
@@ -2121,6 +2121,9 @@ class TerminalTab(Gtk.Box):
         # waited for: typed, or back in this tab's composer stash (see
         # prompt_owed).
         "prompt-typed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # Whether nobody has used the session yet (`unstarted_thread`) moved:
+        # its CLI came to its empty box, or something was typed into it.
+        "unstarted-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         # Emitted (debounced) when the editor panel's divider is moved: the
         # new panel px size, so the window can persist it as the app-wide
         # default. Mirrors panel-size-changed, minus the mode — the editor
@@ -3250,6 +3253,8 @@ class TerminalTab(Gtk.Box):
             self._sync_sandbox_chip()
         if "side_panel" in changed:
             self._sync_side_panel()
+        if "unstarted" in changed:
+            self.emit("unstarted-changed")
         if "busy" in changed:
             self.emit("activity-changed", bool(self.session.busy))
         if "finished" in changed:
