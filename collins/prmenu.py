@@ -43,7 +43,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
-from . import dialogs, practions, remoteprs, weakly  # noqa: E402
+from . import contextmenu, dialogs, practions, remoteprs, weakly  # noqa: E402
 from .copylabel import open_tooltip, open_uri  # noqa: E402
 from .i18n import _  # noqa: E402
 from .prstatus import (  # noqa: E402
@@ -234,6 +234,17 @@ class ActionHost:
     # tab, which is why that action is only ever offered on the PR page docked
     # inside the session it would archive.
     archive: Callable[[], None] | None = None
+
+
+# The session of a tab that is gone: nothing to send a prompt to, nothing to
+# put away. What a PR page gets that outlives its tab for as long as a write of
+# its own is on its way.
+NO_HOST = ActionHost(
+    prompt_block=lambda: _("This session has no tab open."),
+    has_changes=lambda: False,
+    send_prompt=lambda _prompt: None,
+    refresh=lambda: None,
+)
 
 
 def new_popover(position: Gtk.PositionType) -> Gtk.Popover:
@@ -675,17 +686,14 @@ def attach_actions(chip: Gtk.Widget, pr: PullRequest, host: ActionHost) -> None:
     Everything else the chip can do is in here, the browser included.
 
     The list's submenu has a popover to borrow; a chip has none, so each
-    opening builds one on the chip and lets go of it when it closes — the
-    chips are rebuilt whenever a status moves, and a popover outliving the
-    chip it pointed at would be a menu attached to nothing.
+    opening builds one on the chip (a box, so the menu goes with it: the chips
+    are rebuilt whenever a status moves) and lets go of it when it closes.
     """
 
     def open_menu(chip: Gtk.Widget) -> None:
         popover = new_popover(Gtk.PositionType.TOP)
-        popover.set_parent(chip)
-        popover.connect("closed", lambda menu: GLib.idle_add(menu.unparent))
         show_actions(popover, pr, host)
-        popover.popup()
+        contextmenu.popup_from(popover, chip)
 
     _on_click(chip, Gdk.BUTTON_SECONDARY, open_menu)
 

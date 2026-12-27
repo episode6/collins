@@ -348,14 +348,27 @@ Feature-specific traps live in the feature skills; these are the general ones.
   without the other frees nothing) and puts the renderers back at `realize`, for
   a view that only moved. Call it once on every view whose gutter gets a
   renderer. What still grows is one empty dict a view.
+- **A `Gtk.Paned` keeps a child that leaves with a stale focus** (4.22). Its
+  `set_focus_child` starts by looking for the window's focus widget under itself;
+  when the focus is a widget that has left the tree already (a page closed with
+  the keyboard in it), it says "Error finding last focus widget of GtkPaned" and
+  returns before it lets go of its focus child. That is one reference to the child
+  for good, with no Python in it. So put the focus somewhere real, or on None,
+  before the child is unset (`PanelDock._collapse_strip`).
+- **A raised exception that a frame of its own traceback still names is a
+  cycle**: `raise value` where `value` is a local. Every widget whose method is on
+  that stack, or holds one that is, waits for the collector. Drop the local in a
+  `finally: del value` (`SocketLink._settle`, whose refusals reach any caller).
 - **`run_dispose()` is no teardown.** On a shown `Gtk.Picture` it drops the
   paintable twice (a use after free, and a segfault), it looped for ever on a
   `GtkSource.View` with a popover parented to it, it leaves the controllers'
   handlers, and it misses what is two levels down.
 - **What is freed so far**, there and then: the rows a sidebar rebuild drops, a
   closed git page (100 hunks: 22,000 objects and 34 MB before), the hunks a
-  reload drops, the git page's commit and list dialogs. Any other closed panel
-  page and a session tab put away stay for good.
+  reload drops, the git page's commit and list dialogs, every other panel page
+  (a pull request, a shell, a Local terminal, the composer's and the
+  attachments') and the strip its last page leaves. The editor of a tab put away
+  and the tab itself stay for good.
   `PENDING` in `scripts/widgetleak.py` is the list; each PR of
   `~/specs/collins/widget-leak.md` takes from it. The tab guard and the dock's
   record of the last page in front hold nothing any more.

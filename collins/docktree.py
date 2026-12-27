@@ -177,8 +177,8 @@ class DockTree:
     def remove(self, value: object) -> tuple[Split, Leaf | Split]:
         """Remove the leaf holding *value*, dissolving its parent split and
         promoting the sibling into the grandparent's slot. Returns the
-        dissolved split and the promoted sibling. The last leaf cannot be
-        removed — a dock always keeps its terminal."""
+        dissolved split, emptied, and the promoted sibling. The last leaf
+        cannot be removed — a dock always keeps its terminal."""
         leaf = self.find(value)
         parent = leaf.parent
         if parent is None:
@@ -186,7 +186,9 @@ class DockTree:
         sibling = parent.sibling_of(leaf)
         self._replace(parent.parent, parent, sibling)
         leaf.parent = None
-        parent.parent = None
+        # Its children too: it named the leaf and the leaf named it, and the
+        # strip in there would stay until the collector came by.
+        parent.parent = parent.a = parent.b = None
         return parent, sibling
 
     def _replace(

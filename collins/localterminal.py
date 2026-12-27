@@ -30,7 +30,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
 from gi.repository import Gdk, GLib, GObject, Gtk, Pango, Vte  # noqa: E402
 
-from . import keybindings, keymap, themes, vtekeys  # noqa: E402
+from . import keybindings, keymap, themes, vtekeys, weakly  # noqa: E402
 from .copylabel import open_uri  # noqa: E402
 from .i18n import _  # noqa: E402
 from .linkpatterns import URL_PATTERN, scheme_is_remote_safe  # noqa: E402
@@ -69,17 +69,16 @@ class LocalTerminal(Gtk.Box):
         self.terminal.set_scroll_on_keystroke(True)
         self.terminal.set_mouse_autohide(True)
         self.terminal.set_audible_bell(False)  # the window's to sound
-        self.terminal.connect("bell", lambda *_a: self.emit("bell"))
-        self.terminal.connect("child-exited", self._on_child_exited)
+        weakly.connect_fn(self.terminal, "bell", self, lambda page, _terminal: page.emit("bell"))
+        weakly.connect(self.terminal, "child-exited", self._on_child_exited)
         self._setup_links()
         vtekeys.setup_smooth_scroll(self.terminal)
         vtekeys.setup_scroll_zoom(self.terminal)
         self.append(Gtk.ScrolledWindow(child=self.terminal, vexpand=True))
 
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key_pressed)
+        weakly.connect(keys, "key-pressed", self._on_key_pressed)
         self.terminal.add_controller(keys)
-        self.connect("destroy", lambda *_a: self.end())
         self._spawn()
 
     # -- the shell ---------------------------------------------------------------
@@ -96,7 +95,7 @@ class LocalTerminal(Gtk.Box):
             None,
             -1,
             None,
-            self._on_spawned,
+            self._on_spawned,  # keeps the page until then, for one closed meanwhile
         )
 
     def _on_spawned(self, _terminal: Vte.Terminal, pid: int, error: GLib.Error | None) -> None:
@@ -141,9 +140,9 @@ class LocalTerminal(Gtk.Box):
                     pass
 
     def end(self) -> None:
-        """The page or its tab is over, and the shell with it: said here and
-        not left to the widget's finalize, which a leaked one never has.
-        Idempotent."""
+        """The page or its tab is over, and the shell with it: said here, by
+        whoever closes them (`page_closed`, `TerminalTab._end_local_terminals`),
+        and never left to the widget's finalize. Idempotent."""
         if not self._over:
             self._over = True
             self._hang_up()
@@ -165,7 +164,7 @@ class LocalTerminal(Gtk.Box):
             pass  # VTE built without PCRE2: OSC 8 links still work
         click = Gtk.GestureClick(button=1)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        click.connect("pressed", self._on_pressed)
+        weakly.connect(click, "pressed", self._on_pressed)
         self.terminal.add_controller(click)
 
     def _on_pressed(self, gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:

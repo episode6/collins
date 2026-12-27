@@ -1082,7 +1082,11 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
   handler), and a Python function the widget calls while the collector frees
   it crashes the process. **A popover parented by hand goes through
   `contextmenu`** (`popup_at`, `popup_from`), which puts it on the nearest
-  box: a list box or a text view freed with one hangs the app. The tree is being converted module by module: `CONVERTED` in
+  box: a list box or a text view freed with one hangs the app. **What a person
+  started and has to finish** (a comment being posted, an upload) is handed to
+  its worker as `weakly.landing(land)`, which keeps its widget until the answer
+  lands, on purpose, and never on the worker's thread; any other worker lands
+  through `weakly.callback`. The tree is being converted module by module: `CONVERTED` in
   `tests/test_weak_handlers.py` names the modules held to this, in which
   **every** handler that names `self` is weak, the widget's own signals
   included; `PENDING` in `scripts/widgetleak.py` names what still

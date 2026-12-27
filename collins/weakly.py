@@ -13,7 +13,9 @@ What a widget hands down therefore goes through here:
 - `callback` / `fn` for any other callable (a draw function, a filter, an
   `on_closed=`),
 - `ref` for a child that needs its owner,
-- `keep` for a plain helper that only its own handlers kept alive.
+- `keep` for a plain helper that only its own handlers kept alive,
+- `landing` for the opposite: work a person started that has to finish, whatever
+  closes meanwhile.
 
 **Why not `weakref`.** In PyGObject a wrapper no Python object holds is dropped
 while its GObject lives, and made again when Python next sees the object: its
@@ -33,6 +35,7 @@ Standard library only, with no `gi` import: a GObject is told by its
 
 from __future__ import annotations
 
+import itertools
 import logging
 import types
 import weakref
@@ -47,6 +50,10 @@ log = logging.getLogger(__name__)
 # widget that is still shown says that its owner died early: a plain helper
 # nobody holds any more (`keep`).
 dead_calls: Counter = Counter()
+
+# `landing`'s functions, until each has run its once.
+_landings: dict[int, Callable] = {}
+_tokens = itertools.count(1)
 
 _REF = "_weakly_ref"
 _KEPT = "_weakly_kept"
@@ -111,20 +118,39 @@ def _callback(owner, function, args: tuple, drop: bool, dead) -> Callable:
     _check_args(owner, (*args, dead))
     owner_ref = ref(owner)
 
-    def call(*emitted):
+    def call(*emitted, **named):
         owner = owner_ref()
         if owner is None:
             return dead
-        return function(owner, *args) if drop else function(owner, *emitted, *args)
+        return function(owner, *args) if drop else function(owner, *emitted, *args, **named)
 
     return call
 
 
+def landing(function: Callable) -> Callable:
+    """*function*, with all it holds, kept until the one call of what this
+    answers: for a write in flight (a comment being posted, a file being
+    uploaded), whose widget has work to do when the answer lands even if its
+    page has closed. The worker thread is handed the callable and posts it to
+    the main loop; it holds a number, so the last reference to a widget is never
+    dropped on that thread. Ask for it, and call it, on the main thread. One
+    that is never called keeps its widget for good."""
+    token = next(_tokens)
+    _landings[token] = function
+
+    def land(*args):
+        run = _landings.pop(token, None)
+        return run(*args) if run is not None else None
+
+    return land
+
+
 def callback(method, *args, drop: bool = False, dead=None) -> Callable:
     """*method*, a bound method, without its owner being held. Called with what
-    the caller passes and then *args* (*args* alone with *drop*). With the
-    owner gone it answers *dead*: 0 for a sort function, False for a filter; a
-    GLib source that gets None is removed. *args* are held strongly."""
+    the caller passes, by keyword too, and then *args* (*args* alone with
+    *drop*). With the owner gone it answers *dead*: 0 for a sort function, False
+    for a filter; a GLib source that gets None is removed. *args* are held
+    strongly."""
     owner, function = _split(method)
     return _callback(owner, function, args, drop, dead)
 

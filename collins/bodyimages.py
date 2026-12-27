@@ -31,7 +31,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import animatedimage, blobcache, pictures  # noqa: E402
+from . import animatedimage, blobcache, pictures, weakly  # noqa: E402
 from .formatting import BodyImage  # noqa: E402
 from .i18n import _  # noqa: E402
 from .lightbox import present_image_lightbox  # noqa: E402
@@ -64,7 +64,7 @@ def image(entry: BodyImage) -> Gtk.Widget:
     # never a path on any machine, whatever the parser let through.
     pictures.fetch(
         entry.url,
-        lambda path, error: _fill(slot, entry, path, error),
+        weakly.fn(slot, lambda slot, path, error: _fill(slot, entry, path, error)),
         fetcher=lambda url=entry.url: blobcache.fetch(blobcache.remote_url(url), None),
     )
     return slot
@@ -92,8 +92,8 @@ def _fill(slot: Gtk.Box, entry: BodyImage, path: Path | None, error: str | None)
     click = Gtk.GestureClick()
     click.connect(
         "pressed",
-        lambda _gesture, _n, _x, _y: present_image_lightbox(
-            picture, path, caption=entry.alt or None, origin=entry.url
+        lambda gesture, _n, _x, _y: present_image_lightbox(
+            gesture.get_widget(), path, caption=entry.alt or None, origin=entry.url
         ),
     )
     picture.add_controller(click)

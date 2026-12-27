@@ -46,9 +46,9 @@ import gi
 gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, Gtk, Pango  # noqa: E402
 
-from . import keyedslots, prmenu, prstack, prstatus  # noqa: E402
+from . import contextmenu, keyedslots, prmenu, prstack, prstatus, weakly  # noqa: E402
 from .i18n import _  # noqa: E402
 from .prstatus import PullRequest  # noqa: E402
 
@@ -99,7 +99,7 @@ class _Node(Gtk.Button):
 
     def __init__(self, rail: StackRail) -> None:
         super().__init__()
-        self._rail = rail
+        self._rail_ref = weakly.ref(rail)
         self.entry: prstack.StackEntry | None = None
         self.index = -1
         self.current = False
@@ -123,13 +123,17 @@ class _Node(Gtk.Button):
         self.number.set_ellipsize(Pango.EllipsizeMode.END)
         box.append(self.number)
         self.set_child(box)
-        self.connect("clicked", self._on_clicked)
+        weakly.connect(self, "clicked", self._on_clicked)
         secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        secondary.connect("pressed", self._on_secondary)
+        weakly.connect(secondary, "pressed", self._on_secondary)
         self.add_controller(secondary)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key)
+        weakly.connect(keys, "key-pressed", self._on_key)
         self.add_controller(keys)
+
+    @property
+    def _rail(self) -> StackRail | None:
+        return self._rail_ref()
 
     def set_entry(self, entry: prstack.StackEntry, index: int, current: bool) -> None:
         self.entry = entry
@@ -200,6 +204,13 @@ class StackRail(Gtk.Box):
         # The node that was the page's own at the last load: a new one (or a
         # first showing) is scrolled into view (see `_reveal_current`).
         self._current_node: _Node | None = None
+        # The popover last opened and the node it points at. It sits on the
+        # nodes' box (`contextmenu`), so a node that goes has it closed.
+        self._popover_ref: Callable[[], Gtk.Popover | None] | None = None
+        self._popover_url = ""
+        # `_reveal_current` waiting for a first map: the handler, and the node.
+        self._reveal_handler = 0
+        self._reveal_ref: Callable[[], _Node | None] | None = None
 
         self._above = _hidden_label()
         self._above.set_visible(False)
@@ -270,7 +281,7 @@ class StackRail(Gtk.Box):
         self._repository = repository
         if stack is None:
             for node in self.nodes():
-                _close_popover(node)
+                self._close_popover(node)
             self._slots.clear()
             self._current_node = None
             for widget in (self._above, self._below_link, self._below, self._base_link, self._base):
@@ -285,9 +296,9 @@ class StackRail(Gtk.Box):
             items.append((("node", entry.url), None, lambda: _Node(self)))
         plan = self._slots.plan(items)
         for widget in plan.dropped:
-            # A node on its way out takes its open popover down first: one
-            # left parented to a node out of the tree would point at nothing.
-            _close_popover(widget)
+            # A node on its way out has its open popover closed first: it
+            # would point at nothing.
+            self._close_popover(widget)
         plan.commit()
         nodes = self.nodes()
         current_node = None
@@ -353,12 +364,20 @@ class StackRail(Gtk.Box):
         popover = self._popover_factory(node.entry, node.index)
         if popover is None:
             return
-        popover.set_parent(node)
         popover.set_position(Gtk.PositionType.RIGHT)
-        # Let go once closed: a popover outliving its node would point at
-        # nothing once a refetch drops it.
-        popover.connect("closed", _unparent_later)
-        popover.popup()
+        self._popover_ref, self._popover_url = weakly.ref(popover), node.entry.url
+        contextmenu.popup_from(popover, node)
+
+    def popover_of(self, node: Gtk.Widget) -> Gtk.Popover | None:
+        """The popover open at *node*, or None."""
+        entry = getattr(node, "entry", None)
+        if entry is None or entry.url != self._popover_url or self._popover_ref is None:
+            return None
+        popover = self._popover_ref()
+        return popover if popover is not None and popover.get_parent() is not None else None
+
+    def _close_popover(self, node: Gtk.Widget) -> None:
+        contextmenu.close(self.popover_of(node))
 
     # -- scrolling ------------------------------------------------------------
 
@@ -367,9 +386,11 @@ class StackRail(Gtk.Box):
         from the frame clock's layout phase, since an idle reads the bounds
         the last frame left (keyedslots.pin_scroll's idiom)."""
         scroller = self._scroller
+        node_ref = weakly.ref(node)
 
-        def place() -> None:
-            if node.get_parent() is None:
+        def place(scroller: Gtk.ScrolledWindow) -> None:
+            node = node_ref()
+            if node is None or node.get_parent() is None:
                 return
             ok, bounds = node.compute_bounds(scroller)
             if not ok:
@@ -389,31 +410,23 @@ class StackRail(Gtk.Box):
         if clock is None:
             # Not on screen yet: the map that puts it there lays it out, and
             # the first frame after it is when the bounds mean anything.
-            handler: list[int] = []
-
-            def on_map(_widget) -> None:
-                scroller.disconnect(handler[0])
-                self._reveal_current(node)
-
-            handler.append(scroller.connect("map", on_map))
+            self._reveal_ref = node_ref
+            if not self._reveal_handler:
+                self._reveal_handler = weakly.connect(scroller, "map", self._on_first_map)
             return
         layout: list[int] = []
 
-        def on_layout(clock: Gdk.FrameClock) -> None:
+        def on_layout(scroller: Gtk.ScrolledWindow, clock: Gdk.FrameClock) -> None:
             clock.disconnect(layout[0])
-            place()
+            place(scroller)
 
-        layout.append(clock.connect_after("layout", on_layout))
+        # The clock is the window's and does not keep a closed page's rail.
+        layout.append(weakly.connect_fn(clock, "layout", scroller, on_layout, after=True))
         clock.request_phase(Gdk.FrameClockPhase.LAYOUT)
 
-
-def _close_popover(widget: Gtk.Widget) -> None:
-    child = widget.get_first_child()
-    while child is not None:
-        if isinstance(child, Gtk.Popover):
-            child.popdown()
-        child = child.get_next_sibling()
-
-
-def _unparent_later(popover: Gtk.Popover) -> None:
-    GLib.idle_add(lambda: (popover.unparent(), GLib.SOURCE_REMOVE)[1])
+    def _on_first_map(self, scroller: Gtk.ScrolledWindow) -> None:
+        scroller.disconnect(self._reveal_handler)
+        self._reveal_handler = 0
+        node = self._reveal_ref() if self._reveal_ref is not None else None
+        if node is not None:
+            self._reveal_current(node)

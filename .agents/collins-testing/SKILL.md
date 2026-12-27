@@ -564,7 +564,8 @@ library leaks at all. `collector_free` has the collector free a list box with a
 function on `destroy`, prints whether that does here.
 `menu_open` runs in a process of its own too, which may hang: a hunk's or a gap's
 menu open while a reload, a switch of the layout and a close take away what it
-was opened on. The last line is
+was opened on; `check_widget_leak_panels.py` has one of its own, for a footer
+chip, a node of the stack rail, the PR page's button and an attachment. The last line is
 `weakly.dead_calls`, the handlers called after their owner had gone: a `True` (the
 emitter was still in a window) wants an explanation, since it is also how a
 helper that nobody keeps (`weakly.keep`) looks.

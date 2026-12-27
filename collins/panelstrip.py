@@ -46,7 +46,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import apilink, dialogs, keybindings, paneldnd  # noqa: E402
+from . import apilink, dialogs, keybindings, paneldnd, weakly  # noqa: E402
 from .api import protocol  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 
@@ -113,27 +113,31 @@ class PanelStrip(Gtk.Box):
         self._network_offer = None  # () -> bool: a Network terminal can be opened here
         self._local_offer = None  # () -> bool: a Local terminal is worth offering here
         self._local_factory = None  # () -> the page of a new one
-        self._page_mover = None  # the dock's move/split interface, if docked
-        self._move_targets: list = []  # (label, strip) stash for menu actions
+        # The dock's move/split interface, if docked, and the (label, strip)
+        # stash for menu actions. The dock holds the strips and not the other
+        # way round, and no strip another: both are kept as a `weakly.ref`.
+        self._page_mover_ref = None
+        self._move_targets: list = []
         self._close_ok: set[Adw.TabPage] = set()  # busy closes the user confirmed
         self._close_asking: set[Adw.TabPage] = set()  # a confirm dialog is up
         self._page_signals: dict = {}  # page widget -> its handler ids here
         self._quiet_focus = False  # one selection that must not take the cursor
 
         self._view = Adw.TabView(vexpand=True)
-        self._view.connect("close-page", self._on_close_page)
+        weakly.connect(self._view, "close-page", self._on_close_page)
         # Page signals ride attach/detach so they follow transfers.
-        self._view.connect("page-attached", self._on_page_attached)
-        self._view.connect("page-detached", self._on_page_detached)
+        weakly.connect(self._view, "page-attached", self._on_page_attached)
+        weakly.connect(self._view, "page-detached", self._on_page_detached)
         # Clicking a tab should land the cursor in its page.
-        self._view.connect("notify::selected-page", self._on_selected)
+        weakly.connect(self._view, "notify::selected-page", self._on_selected)
 
         # Right-clicking a tab: bulk closes, on top of the X each tab already
         # carries, plus the dock's move/split items when a page mover is
         # wired. Which tab was clicked arrives through "setup-menu" — the
         # editor file strip's pattern (see EditorPane). The move section is
         # rebuilt on every open: its targets are whatever strips exist then.
-        self._menu_page: Adw.TabPage | None = None
+        # The tab is a `weakly.ref`: it may be the one the menu closes.
+        self._menu_page_ref = None
         tab_menu = Gio.Menu()
         close_section = Gio.Menu()
         close_section.append(_("Close Tab"), "strip.close-tab")
@@ -150,25 +154,25 @@ class PanelStrip(Gtk.Box):
         self._kinds_section = Gio.Menu()
         tab_menu.append_section(None, self._kinds_section)
         self._view.set_menu_model(tab_menu)
-        self._view.connect("setup-menu", self._on_setup_menu)
+        weakly.connect(self._view, "setup-menu", self._on_setup_menu)
         self._tab_actions: dict[str, Gio.SimpleAction] = {}
         group = Gio.SimpleActionGroup()
         for name, handler in (
-            ("close-tab", self._close_menu_tab),
-            ("close-other-tabs", self._close_other_tabs),
-            ("new-sandboxed-shell", lambda: self.new_shell(sandboxed=True)),
-            ("new-network-shell", lambda: self.new_shell(reach=True)),
-            ("new-local-terminal", self._new_local_terminal),
+            ("close-tab", PanelStrip._close_menu_tab),
+            ("close-other-tabs", PanelStrip._close_other_tabs),
+            ("new-sandboxed-shell", lambda strip: strip.new_shell(sandboxed=True)),
+            ("new-network-shell", lambda strip: strip.new_shell(reach=True)),
+            ("new-local-terminal", PanelStrip._new_local_terminal),
         ):
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", lambda _a, _p, h=handler: h())
+            weakly.connect_fn(action, "activate", self, handler, drop=True)
             group.add_action(action)
             self._tab_actions[name] = action
         move_action = Gio.SimpleAction.new("move-to", GLib.VariantType.new("i"))
-        move_action.connect("activate", self._on_move_to)
+        weakly.connect(move_action, "activate", self._on_move_to)
         group.add_action(move_action)
         split_action = Gio.SimpleAction.new("split-page", GLib.VariantType.new("s"))
-        split_action.connect("activate", self._on_split_page)
+        weakly.connect(split_action, "activate", self._on_split_page)
         group.add_action(split_action)
         self.insert_action_group("strip", group)
 
@@ -180,19 +184,19 @@ class PanelStrip(Gtk.Box):
         add_btn = Gtk.Button(icon_name="list-add-symbolic")
         add_btn.add_css_class("flat")
         add_btn.set_tooltip_text(_("New terminal tab"))
-        add_btn.connect("clicked", lambda *_: self.new_shell())
+        weakly.connect(add_btn, "clicked", self.new_shell, drop=True)
         self._add_btn = add_btn
         self._sync_add_btn()
         max_btn = Gtk.Button(icon_name="view-fullscreen-symbolic")
         max_btn.add_css_class("flat")
         max_btn.set_tooltip_text(_("Overlay this tab over the whole session"))
-        max_btn.connect("clicked", lambda *_: self.maximize_selected())
+        weakly.connect(max_btn, "clicked", self.maximize_selected, drop=True)
         rotate_btn = Gtk.Button(icon_name="object-rotate-right-symbolic")
         rotate_btn.add_css_class("flat")
         rotate_btn.set_tooltip_text(
             keybindings.with_hint(_("Move this tab to the other side"), "win.rotate-panel-page")
         )
-        rotate_btn.connect("clicked", lambda *_: self.rotate_selected())
+        weakly.connect(rotate_btn, "clicked", self.rotate_selected, drop=True)
         end_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         end_box.append(add_btn)
         end_box.append(max_btn)
@@ -209,7 +213,7 @@ class PanelStrip(Gtk.Box):
         self.append(bar)
         self.append(self._view)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key)
+        weakly.connect(keys, "key-pressed", self._on_key)
         self.add_controller(keys)
         # Before any page arrives and before the first apply_settings: the
         # native drag has to be down from the strip's first press, not from
@@ -241,7 +245,7 @@ class PanelStrip(Gtk.Box):
     @property
     def page_mover(self):
         """The dock's move/split interface, or None while undocked."""
-        return self._page_mover
+        return self._page_mover_ref() if self._page_mover_ref is not None else None
 
     @property
     def page_count(self) -> int:
@@ -529,13 +533,13 @@ class PanelStrip(Gtk.Box):
         widget = page.get_child()
         ids = []
         if GObject.signal_lookup("shell-exited", widget.__gtype__):
-            ids.append(widget.connect("shell-exited", self.close_exited))
+            ids.append(weakly.connect(widget, "shell-exited", self.close_exited))
         if GObject.signal_lookup("bell", widget.__gtype__):
-            ids.append(widget.connect("bell", lambda *_: self.emit("bell")))
+            ids.append(weakly.connect_fn(widget, "bell", self, lambda strip, _page: strip.emit("bell")))
         if GObject.signal_lookup("title-changed", widget.__gtype__):
             # A page whose title/icon follow live state (a PR page's state
             # icon) re-syncs its tab whenever that state moves.
-            ids.append(widget.connect("title-changed", self._on_title_changed))
+            ids.append(weakly.connect(widget, "title-changed", self._on_title_changed))
         self._page_signals[widget] = ids
         if getattr(widget, "page_kind", None) is not None:
             self._sync_tab(page)  # it may have moved while the page was in no strip
@@ -634,7 +638,7 @@ class PanelStrip(Gtk.Box):
         `maximize_page(strip, widget)`. Without one (a strip under test, or
         mid-adoption) the menu simply has no move section and the rotate
         and overlay buttons no-op."""
-        self._page_mover = mover
+        self._page_mover_ref = weakly.ref(mover) if mover is not None else None
 
     def maximize_selected(self) -> None:
         """The tab row's overlay button: float the tab on top over the
@@ -643,8 +647,9 @@ class PanelStrip(Gtk.Box):
         Where "the whole tab" reaches is a fact about the dock and the
         session around it, so an undocked strip has nothing to cover."""
         widget = self.selected_page_widget()
-        if widget is not None and self._page_mover is not None:
-            self._page_mover.maximize_page(self, widget)
+        mover = self.page_mover
+        if widget is not None and mover is not None:
+            mover.maximize_page(self, widget)
 
     def rotate_selected(self) -> None:
         """The tab row's rotate button: send the tab on top to the dock's
@@ -653,8 +658,9 @@ class PanelStrip(Gtk.Box):
         way "the other axis" runs is a fact about the whole dock, so an
         undocked strip has nothing to rotate into."""
         widget = self.selected_page_widget()
-        if widget is not None and self._page_mover is not None:
-            self._page_mover.rotate_page(self, widget)
+        mover = self.page_mover
+        if widget is not None and mover is not None:
+            mover.rotate_page(self, widget)
 
     def _on_setup_menu(self, view: Adw.TabView, page: Adw.TabPage | None) -> None:
         """The menu is opening on *page* — or closing, which is a None page
@@ -663,7 +669,7 @@ class PanelStrip(Gtk.Box):
         that would close nothing is greyed out rather than left a no-op."""
         if page is None:
             return
-        self._menu_page = page
+        self._menu_page_ref = weakly.ref(page)
         self._tab_actions["close-other-tabs"].set_enabled(view.get_n_pages() > 1)
         self._rebuild_move_section()
         self._kinds_section.remove_all()
@@ -681,9 +687,10 @@ class PanelStrip(Gtk.Box):
         stash pairs each menu index with its strip, so the action — firing
         after the popover closes — still knows where to send the page."""
         self._move_section.remove_all()
-        if self._page_mover is None:
+        mover = self.page_mover
+        if mover is None:
             return
-        self._move_targets = self._page_mover.move_targets(self)
+        self._move_targets = [(label, weakly.ref(strip)) for label, strip in mover.move_targets(self)]
         if self._move_targets:
             move_menu = Gio.Menu()
             for index, (label, _strip) in enumerate(self._move_targets):
@@ -704,20 +711,24 @@ class PanelStrip(Gtk.Box):
     def _on_move_to(self, _action, param) -> None:
         page = self._menu_target_page()
         index = param.get_int32()
-        if page is None or self._page_mover is None:
+        mover = self.page_mover
+        if page is None or mover is None:
             return
         if not 0 <= index < len(self._move_targets):
             return  # the dock changed under the open menu
-        self._page_mover.move_page(self, page.get_child(), self._move_targets[index][1])
+        target = self._move_targets[index][1]()
+        if target is not None:
+            mover.move_page(self, page.get_child(), target)
 
     def _on_split_page(self, _action, param) -> None:
         page = self._menu_target_page()
-        if page is None or self._page_mover is None:
+        mover = self.page_mover
+        if page is None or mover is None:
             return
-        self._page_mover.split_page(self, page.get_child(), param.get_string())
+        mover.split_page(self, page.get_child(), param.get_string())
 
     def _menu_target_page(self) -> Adw.TabPage | None:
-        page = self._menu_page
+        page = self._menu_page_ref() if self._menu_page_ref is not None else None
         if page is None or self._find_page(page.get_child()) is not page:
             return None  # closed by other means since the menu opened
         return page
@@ -780,7 +791,7 @@ class PanelStrip(Gtk.Box):
         quiet, self._quiet_focus = self._quiet_focus, False
         grab = getattr(widget, "grab_page_focus", None)
         if grab is not None and not quiet and self.get_mapped():
-            GLib.idle_add(grab)
+            GLib.idle_add(weakly.callback(grab))
 
     def grab_page_focus(self) -> None:
         """Land the cursor in the selected page."""

@@ -20,7 +20,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
-from . import textheight  # noqa: E402
+from . import textheight, weakly  # noqa: E402
 
 # The text window is the view's width less a pixel kept for the cursor after
 # a line's last character (GtkTextView's SPACE_FOR_CURSOR).
@@ -39,13 +39,13 @@ class HeightHold:
     scroller's own minimum content height, which a hold falls back to;
     *highest* its maximum. `set_enabled(False)` stands it down for a box
     that stops growing with its text (the composer docked, which fills its
-    pane instead)."""
+    pane instead). The view keeps it, and it keeps neither."""
 
     def __init__(
         self, view: Gtk.TextView, scroller: Gtk.ScrolledWindow, lowest: int, highest: int
     ) -> None:
-        self._view = view
-        self._scroller = scroller
+        self._view_ref = weakly.ref(view)
+        self._scroller_ref = weakly.ref(scroller)
         self._lowest = lowest
         self._highest = highest
         self._enabled = True
@@ -54,7 +54,16 @@ class HeightHold:
         # The last estimate, keyed by what it was made of: a hold re-checks
         # every frame, and the text only changes on an edit.
         self._estimate: tuple[str, int, int] | None = None
-        view.get_buffer().connect("changed", lambda *_a: self.hold())
+        weakly.connect(view.get_buffer(), "changed", self.hold, drop=True)
+        weakly.keep(view, self)
+
+    @property
+    def _view(self) -> Gtk.TextView | None:
+        return self._view_ref()
+
+    @property
+    def _scroller(self) -> Gtk.ScrolledWindow | None:
+        return self._scroller_ref()
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = bool(enabled)
@@ -67,7 +76,7 @@ class HeightHold:
             return
         self._since = time.monotonic()
         if self._tick is None:
-            self._tick = self._view.add_tick_callback(self._on_tick)
+            self._tick = self._view.add_tick_callback(weakly.callback(self._on_tick))
 
     def release(self) -> None:
         if self._tick is not None:

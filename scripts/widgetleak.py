@@ -58,10 +58,6 @@ ROUNDS = 3
 # Leaks known and not fixed yet. A scenario leaves this set in the PR that
 # converts what it closes, and never comes back.
 PENDING = {
-    "pr_close",
-    "shell_close",
-    "composer_close",
-    "attachments_close",
     "editor_switch",
     "session_switch",
 }

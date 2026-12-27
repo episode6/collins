@@ -96,10 +96,10 @@ downloads of each version, see the
   worktree while its agent is being stopped, nor a new session in a worktree
   of the same repository. When nobody can tell whether the agent stopped, that
   holds for up to two minutes more.
-- **Closed git pages give their memory back.** The window kept every git page
-  it had closed, every hunk a reload had replaced and the sidebar's old rows for
-  as long as it ran: about 34 MB for each page with a hundred hunks. They are
-  freed as they go.
+- **Closed panels give their memory back.** The window kept every git page, pull
+  request, terminal and panel it had closed, every hunk a reload had replaced and
+  the sidebar's old rows for as long as it ran: about 34 MB for each git page with
+  a hundred hunks. They are freed as they go.
 - **A fork is a session of its own.** Forking a session now gives the fork its
   ID from the start (with a Claude Code that has `--session-id`), so its tab,
   row, title, drafts and pull requests are its own from its first prompt on,

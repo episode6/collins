@@ -44,6 +44,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, GLib, GObject, Graphene, Gsk, Gtk  # noqa: E402
 
+from . import weakly  # noqa: E402
 from .dockzones import hit, insert_index, zone_rect  # noqa: E402
 from .i18n import _  # noqa: E402
 from .tabguard import guard, stays_with_its_session  # noqa: E402
@@ -86,9 +87,7 @@ def wire_tab_drag(strip, widget) -> None:
         disarm_native_drag(strip.tab_bar)
         tab = _find_tab(strip.tab_bar, widget)
         if tab is not None and getattr(tab, "_collins_page_drag", None) is None:
-            source = _page_drag_source(
-                strip, lambda: widget if widget in strip.pages() else None
-            )
+            source = _page_drag_source(strip, widget)
             tab._collins_page_drag = source
             tab.add_controller(source)
         return GLib.SOURCE_REMOVE
@@ -150,7 +149,7 @@ def restore_native_drag(bar: Adw.TabBar) -> None:
             gesture._collins_phase = None
 
 
-def _native_drag_gestures(bar: Adw.TabBar) -> list:
+def _native_drag_gestures(bar: Gtk.Widget) -> list:
     """The drag gesture of every `AdwTabBox` in *bar* — the controller
     behind Adwaita's tab reordering and its cross-bar DnD. Both boxes are
     walked (a strip pins nothing, but the pinned one costs nothing to
@@ -158,21 +157,17 @@ def _native_drag_gestures(bar: Adw.TabBar) -> list:
     `isinstance`, so a kinetic `GtkGesturePan` or `GtkGestureSwipe` — both
     `GtkGestureDrag` subclasses — could never be mistaken for it."""
     gestures: list = []
-
-    def walk(node: Gtk.Widget) -> None:
-        child = node.get_first_child()
-        while child is not None:
-            if child.__gtype__.name == "AdwTabBox":
-                controllers = child.observe_controllers()
-                for i in range(controllers.get_n_items()):
-                    controller = controllers.get_item(i)
-                    if controller.__gtype__.name == "GtkGestureDrag":
-                        gestures.append(controller)
-            else:
-                walk(child)
-            child = child.get_next_sibling()
-
-    walk(bar)
+    child = bar.get_first_child()
+    while child is not None:
+        if child.__gtype__.name == "AdwTabBox":
+            controllers = child.observe_controllers()
+            for i in range(controllers.get_n_items()):
+                controller = controllers.get_item(i)
+                if controller.__gtype__.name == "GtkGestureDrag":
+                    gestures.append(controller)
+        else:
+            gestures += _native_drag_gestures(child)
+        child = child.get_next_sibling()
     return gestures
 
 
@@ -210,32 +205,41 @@ def make_grip(strip) -> Gtk.Widget:
     grip.add_css_class("dim-label")
     grip.set_tooltip_text(_("Drag to move this tab: drop on an edge to split, on a strip to join"))
     grip.set_cursor(Gdk.Cursor.new_from_name("grab"))
-    grip.add_controller(_page_drag_source(strip, strip.selected_page_widget))
+    grip.add_controller(_page_drag_source(strip))
     return grip
 
 
-def _page_drag_source(strip, resolve) -> Gtk.DragSource:
-    """A drag source carrying the page `resolve()` answers at press time —
-    a fixed page for a tab's own source (None once it left the strip), the
-    selected page for the grip. On a tab it is the only thing left
-    contesting the press: reaching it before the `AdwTabBox` ancestor's own
-    gesture isn't enough to claim ahead of it (`disarm_native_drag` has the
-    timing), so that gesture is stood down rather than outrun. Inert while
-    the strip has no page mover."""
+def _page_drag_source(strip, page=None) -> Gtk.DragSource:
+    """A drag source carrying *page* for a tab's own source (nothing once it
+    left the strip), or for the grip the page that is selected at press time.
+    On a tab it is the only thing left contesting the press: reaching it
+    before the `AdwTabBox` ancestor's own gesture isn't enough to claim ahead
+    of it (`disarm_native_drag` has the timing), so that gesture is stood down
+    rather than outrun. Inert while the strip has no page mover.
+
+    The source sits on a tab of the strip's and holds neither the strip nor
+    the page. What travels does (`PageDrag`), for as long as GTK has it."""
     source = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
+    page_ref = weakly.ref(page) if page is not None else None
     pending: dict = {}  # the payload between prepare and drag-begin
 
-    def on_prepare(_source, _x, _y):
-        widget = resolve()
+    def on_prepare(strip, _source, _x, _y):
+        if page_ref is None:
+            widget = strip.selected_page_widget()
+        else:
+            widget = page_ref()
+            if widget not in strip.pages():
+                widget = None
         if strip.page_mover is None or widget is None:
             return None
         payload = PageDrag(strip, widget)
-        pending["payload"] = payload
+        pending["payload"] = weakly.ref(payload)
         value = GObject.Value(PageDrag, payload)
         return Gdk.ContentProvider.new_for_value(value)
 
-    def on_begin(_source, drag):
-        payload = pending.pop("payload", None)
+    def on_begin(strip, _source, drag):
+        payload_ref = pending.pop("payload", None)
+        payload = payload_ref() if payload_ref is not None else None
         if payload is None:
             return
         # A small title chip travels with the pointer; dragging the whole
@@ -249,13 +253,13 @@ def _page_drag_source(strip, resolve) -> Gtk.DragSource:
         Gtk.DragIcon.get_for_drag(drag).set_child(chip)
         strip.page_mover.begin_page_drag(strip, payload.widget)
 
-    def on_end(_source, _drag, _delete):
+    def on_end(strip, _source, _drag, _delete):
         if strip.page_mover is not None:
             strip.page_mover.end_page_drag()
 
-    source.connect("prepare", on_prepare)
-    source.connect("drag-begin", on_begin)
-    source.connect("drag-end", on_end)
+    weakly.connect_fn(source, "prepare", strip, on_prepare)
+    weakly.connect_fn(source, "drag-begin", strip, on_begin)
+    weakly.connect_fn(source, "drag-end", strip, on_end)
     return source
 
 
@@ -301,10 +305,11 @@ class DropZones(Gtk.Widget):
         target = Gtk.DropTarget()
         target.set_gtypes([PageDrag])
         target.set_actions(Gdk.DragAction.MOVE)
-        target.connect("enter", self._on_motion)
-        target.connect("motion", self._on_motion)
-        target.connect("leave", self._on_leave)
-        target.connect("drop", self._on_dropped)
+        nothing = Gdk.DragAction(0)
+        weakly.connect(target, "enter", self._on_motion, dead=nothing)
+        weakly.connect(target, "motion", self._on_motion, dead=nothing)
+        weakly.connect(target, "leave", self._on_leave)
+        weakly.connect(target, "drop", self._on_dropped)
         self.add_controller(target)
 
     def begin(self, model: list) -> None:
@@ -389,9 +394,11 @@ class DropZones(Gtk.Widget):
 def guard_view(view: Adw.TabView, group, fallback=None) -> None:
     """Register *view* with the process-wide tab guard as a member of
     *group* and wire the signals that drive it. Pages dropped here from
-    another group are transferred right back out (see tabguard). The
-    registration dies with the view; *fallback* (optional, per group)
-    conjures a bounce destination when the whole group emptied mid-drag."""
+    another group are transferred right back out (see tabguard). The guard
+    forgets a view that is gone by itself; one put away that may still live a
+    while is for its owner to take off (`guard.unregister`). *fallback*
+    (optional, per group) conjures a bounce destination when the whole group
+    emptied mid-drag."""
     guard.register(view, group)
     if fallback is not None:
         guard.set_fallback(group, fallback)
@@ -399,7 +406,6 @@ def guard_view(view: Adw.TabView, group, fallback=None) -> None:
         "page-detached", lambda v, page, _pos: guard.on_detached(v, page.get_child())
     )
     view.connect("page-attached", _on_guarded_attach)
-    view.connect("destroy", guard.unregister)
 
 
 def _say(view: Adw.TabView, text: str) -> None:

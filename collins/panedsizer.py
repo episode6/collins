@@ -18,7 +18,11 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, GObject, Gtk  # noqa: E402
 
+from . import weakly  # noqa: E402
 from .panelsizing import SizeMemory  # noqa: E402
+
+# How long after a divider set it is looked at again, ms (see `apply`).
+_REASSERTS = (50, 150, 300)
 
 
 class PanedSizer(GObject.Object):
@@ -36,6 +40,8 @@ class PanedSizer(GObject.Object):
     (`end_child=False`); SizeMemory always thinks in "position of the
     divider counted from the managed child's far edge", so both flavors
     share the arithmetic via the position↔raw-position mirror below.
+
+    The paned does not keep it: whoever sizes a paned holds its sizer.
     """
 
     __gsignals__ = {
@@ -66,7 +72,7 @@ class PanedSizer(GObject.Object):
         self._emit_source: int | None = None  # debounce for size-changed
         self._emit_key: str | None = None  # key whose size changed last
         # Dragging the divider records the new size for the current key.
-        paned.connect("notify::position", lambda *_: self.remember())
+        weakly.connect(paned, "notify::position", self.remember, drop=True)
 
     @property
     def manages_end(self) -> bool:
@@ -154,7 +160,7 @@ class PanedSizer(GObject.Object):
                 # it — each key's default must be preserved independently.
                 self._emit_size_changed()
         self._emit_key = key
-        self._emit_source = GLib.timeout_add(500, self._emit_size_changed)
+        self._emit_source = GLib.timeout_add(500, weakly.callback(self._emit_size_changed))
 
     def _emit_size_changed(self) -> bool:
         self._emit_source = None
@@ -187,78 +193,77 @@ class PanedSizer(GObject.Object):
         the drag and cedes (see below), rather than stomping it."""
         self._apply_pending = True
         self._apply_seq += 1
-        seq = self._apply_seq
-        # get_position() reflects the *requested* value right after a set, so
-        # "did it stick?" can only be judged after the allocations that might
-        # clamp it — hence wall-clock re-assertions rather than one idle.
-        reasserts = [50, 150, 300]  # ms after the set; gate drops at the last
-        # A paned created this very frame (a fresh dock split) has no extent
-        # in the first idle; wait out its first allocation instead of giving
-        # up, bounded so a never-allocated paned can't hold the gate forever.
-        # A paned that is not even *mapped* once the waits run out — a page
-        # opened into a background tab's dock, whose widgets won't allocate
-        # until the tab is selected — parks the apply on its next map
-        # instead: giving up there would leave the divider wherever GTK's
-        # natural-size layout drops it (the new column squeezed to its
-        # minimum), however much room the layout has to give it.
-        waits = [0]
+        GLib.idle_add(weakly.callback(self._position, self._apply_seq, 0))
 
-        def position() -> bool:
-            if seq != self._apply_seq:
-                return GLib.SOURCE_REMOVE  # a newer apply superseded this one
-            if self._total() <= 0:
-                if waits[0] < 10:
-                    waits[0] += 1
-                    GLib.timeout_add(50, position)
-                elif not self._paned.get_mapped():
-                    self._park(position, waits)
-                else:
-                    self._apply_pending = False  # mapped yet 0px: degenerate
-                return GLib.SOURCE_REMOVE
-            key = self._key()
-            total = self._total()
-            fallback = (self._lookup(key) or 0) if self._lookup is not None else 0
-            if self._floor is not None:
-                fallback = max(fallback, self._floor(key, total) or 0)
-            target = self._memory.target(key, total, fallback)
-            if target is None:
-                self._apply_pending = False
-                return GLib.SOURCE_REMOVE
+    def _position(self, seq: int, waited: int) -> bool:
+        """The apply's own step: set the divider, and have it looked at again.
+
+        get_position() reflects the *requested* value right after a set, so
+        "did it stick?" can only be judged after the allocations that might
+        clamp it — hence wall-clock re-assertions rather than one idle; the
+        gate drops at the last.
+
+        A paned created this very frame (a fresh dock split) has no extent
+        in the first idle; wait out its first allocation instead of giving
+        up, bounded so a never-allocated paned can't hold the gate forever.
+        A paned that is not even *mapped* once the waits run out — a page
+        opened into a background tab's dock, whose widgets won't allocate
+        until the tab is selected — parks the apply on its next map
+        instead: giving up there would leave the divider wherever GTK's
+        natural-size layout drops it (the new column squeezed to its
+        minimum), however much room the layout has to give it."""
+        if seq != self._apply_seq:
+            return GLib.SOURCE_REMOVE  # a newer apply superseded this one
+        total = self._total()
+        if total <= 0:
+            if waited < 10:
+                GLib.timeout_add(50, weakly.callback(self._position, seq, waited + 1))
+            elif not self._paned.get_mapped():
+                self._park(seq)
+            else:
+                self._apply_pending = False  # mapped yet 0px: degenerate
+            return GLib.SOURCE_REMOVE
+        key = self._key()
+        fallback = (self._lookup(key) or 0) if self._lookup is not None else 0
+        if self._floor is not None:
+            fallback = max(fallback, self._floor(key, total) or 0)
+        target = self._memory.target(key, total, fallback)
+        if target is None:
+            self._apply_pending = False
+            return GLib.SOURCE_REMOVE
+        self._paned.set_position(self._raw(target))
+        for delay in _REASSERTS:
+            GLib.timeout_add(delay, weakly.callback(self._settle, seq, target, delay == _REASSERTS[-1]))
+        return GLib.SOURCE_REMOVE
+
+    def _settle(self, seq: int, target: int, last: bool) -> bool:
+        if seq != self._apply_seq:
+            return GLib.SOURCE_REMOVE
+        if self._drag_active():
+            # The user grabbed the handle mid-settle: the position is
+            # theirs now, not a clamp's. Cancel the rest of the chain
+            # (the seq bump kills the queued timeouts), open the gate,
+            # and record where their drag has the divider so far.
+            self._apply_seq += 1
+            self._apply_pending = False
+            self.remember()
+        elif last:
+            # Give up quietly whether or not it stuck — one more set here
+            # could clamp again *after* the gate drops and be recorded.
+            # The remembered size must survive a clamp it didn't cause.
+            self._apply_pending = False
+        elif self._paned.get_position() != self._raw(target):
+            # clamped by a stale minimum — re-assert now that the
+            # managed child's content has had a layout pass to re-fit
             self._paned.set_position(self._raw(target))
-            for i, delay in enumerate(reasserts):
-                GLib.timeout_add(delay, settle, target, i == len(reasserts) - 1)
-            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_REMOVE
 
-        def settle(target: int, last: bool) -> bool:
-            if seq != self._apply_seq:
-                return GLib.SOURCE_REMOVE
-            if self._drag_active():
-                # The user grabbed the handle mid-settle: the position is
-                # theirs now, not a clamp's. Cancel the rest of the chain
-                # (the seq bump kills the queued timeouts), open the gate,
-                # and record where their drag has the divider so far.
-                self._apply_seq += 1
-                self._apply_pending = False
-                self.remember()
-            elif last:
-                # Give up quietly whether or not it stuck — one more set here
-                # could clamp again *after* the gate drops and be recorded.
-                # The remembered size must survive a clamp it didn't cause.
-                self._apply_pending = False
-            elif self._paned.get_position() != self._raw(target):
-                # clamped by a stale minimum — re-assert now that the
-                # managed child's content has had a layout pass to re-fit
-                self._paned.set_position(self._raw(target))
-            return GLib.SOURCE_REMOVE
-
-        GLib.idle_add(position)
-
-    def _park(self, resume, waits: list[int]) -> None:
-        """Hold a pending apply until the paned maps — the moment a
+    def _park(self, seq: int) -> None:
+        """Hold the pending apply *seq* until the paned maps — the moment a
         background tab's dock is finally shown and its widgets can
-        allocate. The map precedes the first allocation, so *resume* (the
-        apply's own position step) restarts the bounded allocation wait
-        rather than reading the total right away; a stale park — its apply
+        allocate. The map precedes the first allocation, so the apply's own
+        `_position` step starts the bounded allocation wait again rather
+        than reading the total right away; a stale park — its apply
         superseded before the map ever came — resumes into the seq check
         and no-ops. The gate stays up while parked, which is the point:
         there is no position worth remembering off a paned that has never
@@ -267,14 +272,12 @@ class PanedSizer(GObject.Object):
         with it."""
         if self._park_handler:
             self._paned.disconnect(self._park_handler)
+        self._park_handler = weakly.connect(self._paned, "map", self._on_parked_map, seq)
 
-        def on_map(_paned) -> None:
-            self._paned.disconnect(self._park_handler)
-            self._park_handler = 0
-            waits[0] = 0
-            GLib.idle_add(resume)
-
-        self._park_handler = self._paned.connect("map", on_map)
+    def _on_parked_map(self, _paned, seq: int) -> None:
+        self._paned.disconnect(self._park_handler)
+        self._park_handler = 0
+        GLib.idle_add(weakly.callback(self._position, seq, 0))
 
     def _drag_active(self) -> bool:
         """Whether the user is dragging this paned's own handle right now.

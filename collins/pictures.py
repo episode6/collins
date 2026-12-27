@@ -149,7 +149,10 @@ def _landed(url: str, path: Path | None, error: str | None, waiting: list) -> bo
         _files[url] = path
         if error is not None:
             _errors[url] = error
-    for on_ready in waiting:
+    # Off the list the worker thread holds as well: what a caller's closure
+    # holds of a page is let go of here, on the main loop.
+    callers, waiting[:] = list(waiting), []
+    for on_ready in callers:
         on_ready(path, error)
     return GLib.SOURCE_REMOVE
 

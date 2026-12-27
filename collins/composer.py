@@ -54,6 +54,7 @@ from . import (  # noqa: E402
     growbox,
     pictures,
     remoteuploads,
+    weakly,
 )
 from .api import protocol  # noqa: E402
 from .editor import GtkSource  # noqa: E402
@@ -151,7 +152,7 @@ class ComposerView(Gtk.Box):
         self._image_session = image_session
 
         self._buffer = GtkSource.Buffer()
-        self._buffer.connect("changed", lambda *_a: self.emit("text-changed"))
+        weakly.connect_fn(self._buffer, "changed", self, lambda view, _buffer: view.emit("text-changed"))
         # No language, no brackets: this is prose bound for a prompt, and
         # the one GtkSource behavior wanted from the buffer is that
         # libspelling's adapter is built for it.
@@ -206,16 +207,16 @@ class ComposerView(Gtk.Box):
                     secondary = Gtk.GestureClick()
                     secondary.set_button(Gdk.BUTTON_SECONDARY)
                     secondary.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-                    secondary.connect("pressed", self._on_secondary_press)
+                    weakly.connect(secondary, "pressed", self._on_secondary_press)
                     self._view.add_controller(secondary)
 
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key)
+        weakly.connect(keys, "key-pressed", self._on_key)
         self._view.add_controller(keys)
         # Every way of pasting — Ctrl+V, Shift+Insert, the context menu —
         # arrives as this one signal, ahead of the view's own text-only
         # handler (see _on_paste).
-        self._view.connect("paste-clipboard", self._on_paste)
+        weakly.connect(self._view, "paste-clipboard", self._on_paste)
 
         # Image previews ride above the text view: a row of square thumbs
         # for dropped images, hidden until the first one lands. Their own
@@ -248,13 +249,13 @@ class ComposerView(Gtk.Box):
             tooltip_text=_("Close composer and keep the text in the terminal"),
         )
         close.add_css_class("flat")
-        close.connect("clicked", lambda *_a: self.emit("close-requested"))
+        weakly.connect_fn(close, "clicked", self, lambda view, _btn: view.emit("close-requested"))
         self._close_btn = close
         row.append(close)
         self._dock_btn = Gtk.Button()
         self._dock_btn.add_css_class("flat")
-        self._dock_btn.connect(
-            "clicked", lambda *_a: self.emit("dock-toggle-requested")
+        weakly.connect_fn(
+            self._dock_btn, "clicked", self, lambda view, _btn: view.emit("dock-toggle-requested")
         )
         self._dock_btn.set_visible(self._chrome)
         row.append(self._dock_btn)
@@ -298,7 +299,9 @@ class ComposerView(Gtk.Box):
         row.append(attach)
         send = Gtk.Button(label=_("Send"))
         send.add_css_class("suggested-action")
-        send.connect("clicked", lambda *_a: self.emit("send-requested", self.peek_text()))
+        weakly.connect_fn(
+            send, "clicked", self, lambda view, _btn: view.emit("send-requested", view.peek_text())
+        )
         row.append(send)
         self._send = send
         self.append(row)
@@ -407,8 +410,8 @@ class ComposerView(Gtk.Box):
         drop = Gtk.DropTarget(actions=Gdk.DragAction.COPY)
         drop.set_gtypes([Gdk.Texture, Gdk.FileList])
         drop.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        drop.connect("accept", self._accept_drop)
-        drop.connect("drop", self._on_drop)
+        weakly.connect(drop, "accept", self._accept_drop)
+        weakly.connect(drop, "drop", self._on_drop)
         self.add_controller(drop)
 
     def _accept_drop(self, target: Gtk.DropTarget, drop: Gdk.Drop) -> bool:
@@ -528,9 +531,11 @@ class ComposerView(Gtk.Box):
         picture.set_tooltip_text(GLib.path_get_basename(path))
         picture.set_cursor(Gdk.Cursor.new_from_name("pointer", None))
         click = Gtk.GestureClick()
-        click.connect(
+        weakly.connect_fn(
+            click,
             "pressed",
-            lambda _g, _n, _x, _y: show_image(self, path, session=self._image_session()),
+            self,
+            lambda view, _gesture, _n, _x, _y: show_image(view, path, session=view._image_session()),
         )
         picture.add_controller(click)
         thumb = Gtk.Overlay(child=picture)
@@ -544,23 +549,28 @@ class ComposerView(Gtk.Box):
         remove.add_css_class("circular")
         remove.add_css_class("osd")
         remove.add_css_class("composer-thumb-remove")
-        remove.connect("clicked", lambda *_a: self._remove_preview(thumb, reference))
+        weakly.connect_fn(
+            remove, "clicked", self, lambda view, btn: view._remove_preview(btn.get_parent(), reference)
+        )
         thumb.add_overlay(remove)
         self._thumb_box.append(thumb)
         self._thumb_scroller.set_visible(True)
 
-        def landed(file, _error) -> None:
+        thumb_ref = weakly.ref(thumb)
+
+        def landed(view: ComposerView, file, _error) -> None:
             paintable = animatedimage.load(file) if file is not None else None
-            if thumb.get_parent() is None:
+            thumb = thumb_ref()
+            if thumb is None or thumb.get_parent() is None:
                 return  # discarded (or the strip cleared) while it was fetched
             if paintable is None:
-                self._thumb_box.remove(thumb)
-                if self._thumb_box.get_first_child() is None:
-                    self._thumb_scroller.set_visible(False)
+                view._thumb_box.remove(thumb)
+                if view._thumb_box.get_first_child() is None:
+                    view._thumb_scroller.set_visible(False)
                 return
-            picture.set_paintable(paintable)
+            thumb.get_child().set_paintable(paintable)
 
-        pictures.fetch(path, landed, session=self._image_session())
+        pictures.fetch(path, weakly.fn(self, landed), session=self._image_session())
 
     def _remove_preview(self, thumb: Gtk.Overlay, reference: str) -> None:
         self._thumb_box.remove(thumb)

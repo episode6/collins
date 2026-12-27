@@ -13,6 +13,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+from . import weakly  # noqa: E402
 from .formatting import display_path  # noqa: E402
 from .i18n import _  # noqa: E402
 
@@ -79,6 +80,9 @@ def enable_copy_on_secondary_click(
 
     GtkButton answers the primary button and only that, so this never
     doubles up with the click that opens the link.
+
+    *get_text* is held by the button: one that leads to a widget the button is
+    in goes through `weakly`.
     """
     # The face to come back to, read when the copy happens rather than
     # here: an icon that changes over the button's life is still restored
@@ -86,7 +90,7 @@ def enable_copy_on_secondary_click(
     icon: list[str] = []
     flash_source: list[int] = []
 
-    def restore() -> bool:
+    def restore(button: Gtk.Button) -> bool:
         flash_source.clear()
         button.set_icon_name(icon.pop())
         return GLib.SOURCE_REMOVE
@@ -96,6 +100,7 @@ def enable_copy_on_secondary_click(
         if not text:
             return
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        button = gesture.get_widget()
         button.get_clipboard().set(text)
         if flash_source:
             # Still wearing the checkmark from the press before this one, so
@@ -107,7 +112,7 @@ def enable_copy_on_secondary_click(
                 return  # no icon to borrow — the copy still happened
             icon.append(face)
         button.set_icon_name(_COPIED_ICON)
-        flash_source.append(GLib.timeout_add(FLASH_MS, restore))
+        flash_source.append(GLib.timeout_add(FLASH_MS, weakly.fn(button, restore)))
 
     secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
     secondary.connect("pressed", on_pressed)
@@ -130,26 +135,28 @@ def enable_copy_on_click(
     `button` picks the mouse button that copies: the primary one by default,
     `Gdk.BUTTON_SECONDARY` for a label whose plain click does something else
     — the footer's branch label opens the git page, and keeps the copy a
-    right-click away.
+    right-click away. *get_text* is held by the label: one that leads to a
+    widget the label is in goes through `weakly`.
     """
     label.set_cursor(Gdk.Cursor.new_from_name("pointer"))
     flash_source: list[int] = []
 
-    def restore() -> bool:
+    def restore(label: Gtk.Label) -> bool:
         flash_source.clear()
         text = get_text()
         label.set_text(format_text(text) if text else "")
         return GLib.SOURCE_REMOVE
 
-    def on_released(_gesture, _n_press, _x, _y) -> None:
+    def on_released(gesture: Gtk.GestureClick, _n_press, _x, _y) -> None:
         text = get_text()
         if not text:
             return
+        label = gesture.get_widget()
         label.get_clipboard().set(text)
         label.set_text(_("Copied to clipboard"))
         if flash_source:
             GLib.source_remove(flash_source.pop())
-        flash_source.append(GLib.timeout_add(FLASH_MS, restore))
+        flash_source.append(GLib.timeout_add(FLASH_MS, weakly.fn(label, restore)))
 
     click = Gtk.GestureClick(button=button)
     click.connect("released", on_released)
