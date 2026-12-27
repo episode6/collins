@@ -239,6 +239,16 @@ stated (`TerminalTab.draft_stated`) while the record says something else
 (`newchat.screen_is_stale`). A new place that restores or writes a draft sets
 `draft_stated` too.
 
+**A draft's row waits for the typing to rest.** Every sidebar rebuilds for its
+row, and a rebuild stalls the main loop in the middle of a prompt. So every write of
+the drafts, a screen's own save (`_flush_new_chat_save`) and another client's
+alike, goes through `SessionSidebar.sync_drafts` in each window: a draft that
+came or went rebuilds at once, one whose label moved `_DRAFT_REST_MS` (2 s) after
+the last save, and one that reads the same never. Send, a discard and a close call
+`refresh_drafts`, which is now, and calls the wait off. `_close_for_good` ends a
+closed window's wait, not `destroy`, which a window that is still referenced never
+sends. `scripts/check_draft_rows.py` counts the rebuilds.
+
 `start_session` (MCP) spawns bypass the screen; a caller's model seeds the
 picker.
 

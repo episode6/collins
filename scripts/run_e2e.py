@@ -78,6 +78,7 @@ CHECK_SECONDS = {
     "check_new_chat.py": 39.9,
     "check_sandbox_policy.py": 38.6,
     "check_service_restart.py": 38.5,
+    "check_draft_rows.py": 37.4,  # most of it rests waited out
     "check_tabless_prs.py": 36.8,
     "check_reach_exec.py": 35.1,
     "check_tabless_tools.py": 34.7,
