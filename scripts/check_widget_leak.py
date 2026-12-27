@@ -1081,6 +1081,26 @@ def gutter_live():
         check(f"gutter: a view{' that moved' if moved else ''} is freed with its gutter and its renderer",
               len(tracked) == 3 and not tracked.left(), tracked.left())
 
+    def selection_moved(widget, view):
+        """The selection of *view* before and after *widget*, which holds it, moves."""
+        buffer = view.get_buffer()
+        there.remove(widget)
+        here.append(widget)
+        yield from drawn(view)
+        buffer.select_range(buffer.get_iter_at_offset(3), buffer.get_iter_at_offset(9))
+        yield from drawn(view)
+        was = [at.get_offset() for at in buffer.get_selection_bounds()]
+        here.remove(widget)
+        there.append(widget)
+        yield from drawn(view)
+        return was, [at.get_offset() for at in buffer.get_selection_bounds()]
+
+    plain = numbered_view()
+    there.append(plain)
+    gtk = yield from selection_moved(plain, plain)
+    there.remove(plain)
+    plain = None
+
     tracked = Tracked()
     hunk = diffview._HunkView(
         None, None, diffmodel.palette(None, None, None, False), ("old", "new"), True, True, False
@@ -1092,21 +1112,18 @@ def gutter_live():
     yield from drawn(hunk.view)
 
     def looks() -> tuple:
-        selected = hunk.buffer.get_selection_bounds()
         gutter = hunk.view.get_gutter(LEFT)
-        return (gutter.get_width(), [type(renderer).__name__ for renderer in gutter],
-                [at.get_offset() for at in selected])
+        return gutter.get_width(), [type(renderer).__name__ for renderer in gutter]
 
-    hunk.buffer.select_range(hunk.buffer.get_iter_at_offset(3), hunk.buffer.get_iter_at_offset(20))
-    yield from drawn(hunk.view)
-    # A headless Wayland takes a selection back from a window with no keyboard, GTK's own view's too.
     was = looks()
-    print(f"      a selection {'holds' if was[2] else 'does not hold'} here")
     here.remove(hunk.scroller)
     there.append(hunk.scroller)
     yield from drawn(hunk.view)
-    check("gutter: a hunk's view that moved has its four renderers, their width and its selection",
-          looks() == was and len(was[1]) == 4 and was[2] in ([], [3, 20]), (was, looks()))
+    check("gutter: a hunk's view that moved has its four renderers and their width",
+          looks() == was and len(was[1]) == 4, (was, looks()))
+    # GTK's own view loses its selection to a move, and to a headless Wayland before that.
+    ours = yield from selection_moved(hunk.scroller, hunk.view)
+    check("gutter: ...and what a view that was not cut has of its selection", ours == gtk, (ours, gtk))
     going, hunk, looks = dropped(hunk.scroller, hunk), None, None
     yield from going
     check("gutter: ...and is freed with them", len(tracked) == 6 and not tracked.left(), tracked.left())

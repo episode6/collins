@@ -65,7 +65,7 @@ SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 # seconds costs balance, never correctness. Refresh with the
 # balance-e2e-shards skill when a check grows or a shard drifts.
 CHECK_SECONDS = {
-    "check_widget_leak.py": 80.0,  # four rounds of ten ways to drop widgets
+    "check_widget_leak.py": 83.0,  # four rounds of ten ways to drop widgets
     "check_panel_layout.py": 68.6,
     "check_archive_stops.py": 62.0,
     "check_tabless_notifications.py": 57.1,
