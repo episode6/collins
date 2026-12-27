@@ -40,6 +40,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -373,7 +374,7 @@ def run(root: str) -> int:
         remotefiles.read = real_read
 
     # -- a rename during a silent reload moves the watch (the Fable review of PR 609) --
-    # The reload's read is slowed; the file is renamed on disk and the pane
+    # The reload's read is held until the rename; the file is renamed on disk and the pane
     # told (`_retarget_open`, what the tree's rename does) while it is in
     # flight. The first split version left the service's watch on the old
     # name: it reported the file deleted, the buffer went dirty, the mtime
@@ -389,13 +390,14 @@ def run(root: str) -> int:
         print("FAIL  the rename case's read never landed")
         return 1
     real_read = remotefiles.read
+    renamed = threading.Event()  # not a delay: a main loop that stalled longer never saw the reload
 
-    def slow_reload(path, *args, **kwargs):
+    def held_reload(path, *args, **kwargs):
         if path in (old_name, new_name):
-            time.sleep(0.8)
+            renamed.wait(2 * STEP_TIMEOUT_S)
         return real_read(path, *args, **kwargs)
 
-    remotefiles.read = slow_reload
+    remotefiles.read = held_reload
     try:
         write_outside(old_name, "two\n")  # a clean buffer: a silent reload starts
         if not wait_for(lambda: moved.loading and moved.reloading):
@@ -405,6 +407,7 @@ def run(root: str) -> int:
 
         os.rename(old_name, new_name)
         pane._retarget_open(_Path(old_name), _Path(new_name))
+        renamed.set()
         check("the rename re-keys the open file", new_name in pane._open and old_name not in pane._open)
         if not wait_for(lambda: not moved.loading and buffer_text(moved) == "two"):
             print("FAIL  the restarted reload never landed:", repr(buffer_text(moved)), moved.loading)
