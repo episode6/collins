@@ -235,6 +235,32 @@ Feature-specific traps live in the feature skills; these are the general ones.
 - VTE parses only ST-terminated OSC 9;4; after the CLI's clear the termprop
   is unset (ok=False), not INACTIVE; `termprop-changed` coalesces per batch.
 
+## Threads and the collector
+
+- **The cyclic collector runs on any thread**: the one whose allocation
+  fills the young generation. Measured: twenty `GObject.Object`s in a cycle
+  with their handler's owner, dropped on the main thread, were all
+  finalized on a worker that only made lists (and in the app, the diff
+  view's `Gtk.GestureDrag`s on `collins-api`, `git-checkout`,
+  `filetree-list`). `gcmain.install()` (called in `App.do_startup`) turns
+  the automatic collector off and runs it from a main-loop timer, once a
+  second at most, a full collection at most every 10 s. Never call
+  `gc.enable()` or `gc.collect()` on a worker in the window's process.
+- **Which cycles the collector can free at all** (PyGObject 3.56, measured
+  with `weak_ref`): a widget whose own signal calls its own method, or a
+  gesture nobody else holds whose handler is its holder's method, is freed.
+  A wrapper with a handler **whose GObject something in C also holds** is
+  not, not even by `gc.collect()`: a `GestureDrag` after
+  `box.add_controller(drag)` with a handler on the object that holds the
+  box, or a child button `append`ed to the `Gtk.Box` subclass its `clicked`
+  calls. Those go only when something on the C side lets go first. Seen in
+  the app too: of a detached tab's 341 event controllers, 339 outlived
+  every collection (not looked into further).
+- On Python 3.14 a young collection does not free young garbage in such a
+  cycle at once (twenty collections freed none, two hundred all): a test
+  of "the collector freed it" needs a full `gc.collect()` or plenty of
+  allocation, not one threshold's worth.
+
 ## Headless capture and probes
 
 - The in-process render (`WidgetPaintable` → `render_texture`) never includes

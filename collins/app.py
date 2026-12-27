@@ -1,6 +1,6 @@
 # Modified from the original agent-session-manager
 # (https://github.com/r4nd3l/agent-session-manager, GPL-3.0) in the ghackett
-# fork. Last modified: 2026-12-26. Full change history: git log for this file.
+# fork. Last modified: 2026-12-27. Full change history: git log for this file.
 
 """Application entry point."""
 
@@ -28,6 +28,7 @@ from . import (
     connections,
     desktopentry,
     dialogs,
+    gcmain,
     ghwelcome,
     is_debug_app_id,
     jobclient,
@@ -1678,6 +1679,9 @@ class App(Adw.Application):
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
+        # Widgets are finalized on this thread alone: the cyclic collector
+        # runs from the main loop from here on, never on a worker (gcmain).
+        gcmain.install()
         # The debug build runs out of a source checkout; note which commit —
         # and whether the tree was dirty — now, so the About dialog reports
         # the launch-time state.
@@ -3478,6 +3482,7 @@ class App(Adw.Application):
                 window.refresh_sandbox_availability()
 
     def do_shutdown(self) -> None:
+        gcmain.uninstall()
         state = getattr(self, "state", None)
         if state is not None:
             # A draft still waiting on the debounce reaches the service
