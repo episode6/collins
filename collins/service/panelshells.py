@@ -383,7 +383,12 @@ class PanelShells:
         if not shells:
             return frozenset()
         table, ptys = self.core.agent_pty_sessions(include_finished=True), self.core.ptys.ptys
-        shown = {session_id for pty_id, session_id in table.items() if ptys[pty_id].attachments}
+        # (An agent in the middle of its exit still has its attachments.)
+        shown = {
+            session_id
+            for pty_id, session_id in table.items()
+            if ptys[pty_id].attachments and not ptys[pty_id]._finished
+        }
         return frozenset(
             session_id
             for session_id, group in shells.items()

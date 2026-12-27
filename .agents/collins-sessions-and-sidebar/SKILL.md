@@ -593,7 +593,8 @@ attaching.
 runs in the foreground of one of the session's panel shells and no client,
 anywhere, is attached to its agent's pty or to a shell of its. The service's
 word (`PanelShells.unseen`, a set of history ids; `ServiceCore.unseen_command`
-reads it through `_own_ids`, so a row says it for a later id it speaks for),
+reads it through `_own_ids`, so a row says it for a later id it speaks for, and
+is told of every move until it no longer does: `_unseen_spoken`),
 sent by `refresh_running`. `PanelShells.sync_unseen` works it out at every
 `judge` (each attach, detach, re-key and owner move), at an exit, and every
 `SHELL_BUSY_POLL_MS` while a shell is filed under a session: nothing reports

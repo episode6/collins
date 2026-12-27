@@ -450,6 +450,9 @@ class ServiceCore:
         )
         # The panel shells: whose each is, and what ends one (panelshells).
         self.shells = panelshells.PanelShells(self)
+        # The rows last told of an unseen command that is a later id's
+        # (`unseen_command`), to be told again whenever one moves.
+        self._unseen_spoken: set[str] = set()
         # Client reach: the streams between a session and a client that
         # offered it its network or its machine. Every agent pty's attach,
         # detach, exit and change of active client is told to it below, and
@@ -4966,16 +4969,25 @@ class ServiceCore:
         the row *session_id* (each item's `unseen_command`): its own shells, or
         those of a later id this row alone speaks for (`_own_ids`)."""
         unseen = self.shells.unseen
-        return bool(unseen) and (session_id in unseen or bool(unseen & self._own_ids([session_id])))
+        if not unseen:
+            return False
+        if session_id in unseen:
+            return True
+        if unseen & self._own_ids([session_id]):
+            self._unseen_spoken.add(session_id)
+            return True
+        return False
 
     def unseen_changed(self, session_ids: Iterable[str]) -> None:
         """`PanelShells.unseen` moved for these ids: every subscriber that knows
-        their rows is told. Asked in the middle of an attach, a detach or an
-        exit, none of which a mark may fail."""
+        their rows is told, and so is every row last said to have one for a
+        later id, which none of these need be. Asked in the middle of an attach,
+        a detach or an exit, none of which a mark may fail."""
         if self.feed is None:
             return
+        spoken, self._unseen_spoken = self._unseen_spoken, set()
         try:
-            self.feed.refresh_running(session_ids)
+            self.feed.refresh_running(set(session_ids) | spoken)
         except Exception:
             log.exception("store: the sessions with an unseen command could not be told")
 

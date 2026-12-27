@@ -1701,6 +1701,39 @@ def test_a_row_says_it_for_a_later_id_it_speaks_for(life, quick_look):
     assert told(life, sid)[-1] is True
 
 
+def test_a_row_that_spoke_for_a_later_id_is_told_when_it_is_over(life, quick_look):
+    """What moved is an id with no row, and the row that said it is told."""
+    sid, stub = life.ids["alpha1"], str(uuid.uuid4())
+    life.state.forward_session(sid, stub)
+    pty = life.shell(history=stub, attach=False, mark=False)
+    busy(life, pty, "sleep 336")
+    assert pump(2, lambda: life.core.shells.unseen == {stub})
+    life.scan()
+    assert told(life, sid)[-1] is True
+    # Something else moves: it goes on saying it.
+    other = life.shell(history=life.ids["alpha2"], attach=False, mark=False)
+    busy(life, other, "sleep 337")
+    assert pump(2, lambda: len(life.core.shells.unseen) == 2) and told(life, sid)[-1] is True
+    end_command(life, pty)
+    assert pump(2, lambda: life.core.shells.unseen == {life.ids["alpha2"]})
+    assert told(life, sid)[-1] is False
+
+
+def test_an_agent_that_leaves_by_itself_shows_its_session_no_more(life, monkeypatch):
+    """The mark moves with its exit: no look comes by here."""
+    sid = life.ids["alpha1"]
+    agent = life.run(sid)
+    life.client.request({"t": "attach", "pty": agent, "cols": 80, "rows": 24})
+    pty = life.shell(history=sid, attach=False, mark=False)
+    busy(life, pty, "sleep 338")
+    monkeypatch.setattr(panelshells, "SHELL_BUSY_POLL_MS", 600_000)
+    pump(2.2)  # the last look that was due before that
+    assert life.core.shells.unseen == frozenset()
+    os.kill(life.core.ptys.get(agent).child_pid(), signal.SIGKILL)
+    assert life.gone(agent)
+    assert life.core.shells.unseen == {sid} and told(life, sid)[-1] is True
+
+
 def test_a_mark_that_cannot_be_told_fails_no_attach(life, quick_look, monkeypatch):
     def broken(*_args):
         raise RuntimeError("no")
