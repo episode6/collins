@@ -120,7 +120,7 @@ def main() -> int:
     assert matcher._tag == second_tag, "content-only write must not swap the tag"
     print("content-only write left the tag alone")
 
-    matcher.retire()  # what a shell page's close and the tab's end do
+    matcher.retire()  # what a shell page's close does; the tab's own is never retired yet
     assert matcher._monitor is None and matcher._refresh_source is None
     print("teardown OK — ALL WIRING CHECKS PASSED")
     return 0

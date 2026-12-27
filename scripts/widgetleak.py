@@ -498,6 +498,9 @@ def steps(scenarios: dict, tops: dict, alone: dict, inside: dict):
                 rounds.append((tracked, by_count[0]))
         judge(name, tops[name], rounds, [ok and own[0] for ok in own[1:]])
         print(f"      {time.monotonic() - started:.1f} s", flush=True)
+    # Each of them keeps its widget until it has run, on purpose.
+    check("no landing is left that was handed out and never called", not weakly._landings,
+          [getattr(run, "__qualname__", run) for run in weakly._landings.values()])
     print("\nhandlers called after their owner had gone (name, emitter in a window): "
           f"{dict(weakly.dead_calls) or 'none'}")
 

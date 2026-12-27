@@ -10,7 +10,9 @@ widget implementing the duck-typed `PanelPage` protocol:
     page_title() -> str            # tab label ("Terminal 2", "#241")
     page_icon() -> str | Gio.Icon | None  # tab icon: a symbolic name, or
                                    # a ready GIcon (a PR page's rendered mark)
-    grab_page_focus() -> None      # strip shown / tab selected
+    grab_page_focus() -> None      # strip shown / tab selected; a method of
+                                   # the class, never an attribute bound to
+                                   # a child's: `weakly.callback` takes it
     page_busy() -> bool            # running command -> confirm close
     apply_settings(dict) -> None   # font/theme fan-out (no-op where n/a)
     page_closed() -> None          # optional: tab is closing for real (not
