@@ -162,6 +162,24 @@ while True:
 with open(f"{E2E}/bin/claude", "w", encoding="utf-8") as fh:
     fh.write(_SHIM)
 os.chmod(f"{E2E}/bin/claude", 0o755)
+
+# What a shell is left running: a line a tick in the file named. One process,
+# and no shell's loop: between two commands of a bare one the shell itself is in
+# front, which reads as nothing running, and even in a subshell a Ctrl+C that
+# finds the next `sleep` forked and not yet exec'd ends nothing (that child
+# keeps bash's handler until its exec, runs its time and exits 0, which has bash
+# go on with the loop: about 3 in 100).
+TICKS = f"{E2E}/bin/ticks"
+with open(TICKS, "w", encoding="utf-8") as fh:
+    fh.write("""#!/usr/bin/env python3
+import signal, sys, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+while True:
+    with open(sys.argv[1], "a") as fh:
+        fh.write("x\\n")
+    time.sleep(0.05)
+""")
+os.chmod(TICKS, 0o755)
 os.environ["PATH"] = f"{E2E}/bin:{os.environ['PATH']}"
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -354,9 +372,7 @@ def steps():
     counter = f"{E2E}/count"
     tab = yield from go(A)
     first = yield from new_shell(tab)
-    # A subshell: between two sleeps of a bare loop bash itself is in front,
-    # which reads as nothing running.
-    first.run_command(f"echo MA''RK; (while :; do echo x >> {counter}; sleep 0.05; done)")
+    first.run_command(f"echo MA''RK; {TICKS} {counter}")
     second = yield from new_shell(tab)
     second.run_command(f"echo SEC''OND; sleep 86471.{os.getpid()}")
     yield from until(lambda: lines(counter) > 2 and runs(second.pty_id) and "SECOND" in on_screen(second))
@@ -530,12 +546,8 @@ def steps():
           sorted(shown(win)) == [A, B] and TOASTS == [said] and runs(ptys[0]), (shown(win), TOASTS))
     win.open_session(store.get_session(A))
     yield 300
-    # Again until it takes: bash goes on with the loop when the Ctrl+C falls
-    # just as a `sleep` of it ends by itself.
-    for _ in range(10):
-        tab.panel_shells()[0]._write(b"\x03")
-        if (yield from until(lambda: not tab.panel_has_running_command(), 1)):
-            break
+    tab.panel_shells()[0]._write(b"\x03")
+    yield from until(lambda: not tab.panel_has_running_command())
     if tab.cli_exited():  # selecting it does not resume it
         yield from go(B)
         yield from until(lambda: not alive(ptys[0]))
