@@ -506,10 +506,6 @@ downloads of each version, see the
   session or a fork that nobody had typed into was kept on the list of open
   tabs when Claude Code took a moment to start, so a window that crashed or was
   killed brought it back at the next launch. It is off the list now.
-- **Widgets are released on the window's main thread only.** Python's
-  garbage collector could release a closed page's widgets on a background
-  thread (the service connection's, a git run's), which GTK does not allow.
-  The window now runs the collector from its main loop.
 - **A session written while the list was being read shows up.** A session
   whose transcript was written during a scan could stay out of the sidebar
   until something else changed in a project's folder. It is now listed by

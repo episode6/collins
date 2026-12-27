@@ -237,15 +237,31 @@ Feature-specific traps live in the feature skills; these are the general ones.
 
 ## Threads and the collector
 
-- **The cyclic collector runs on any thread**: the one whose allocation
-  fills the young generation. Measured: twenty `GObject.Object`s in a cycle
-  with their handler's owner, dropped on the main thread, were all
-  finalized on a worker that only made lists (and in the app, the diff
-  view's `Gtk.GestureDrag`s on `collins-api`, `git-checkout`,
-  `filetree-list`). `gcmain.install()` (called in `App.do_startup`) turns
-  the automatic collector off and runs it from a main-loop timer, once a
-  second at most, a full collection at most every 10 s. Never call
-  `gc.enable()` or `gc.collect()` on a worker in the window's process.
+- **The cyclic collector runs on any thread** (the one whose allocation
+  fills the young generation), **and nothing in Collins stops it.**
+  Measured: twenty `GObject.Object`s in a cycle with their handler's owner,
+  dropped on the main thread, were all finalized on a worker that only made
+  lists; in the app, the diff view's `Gtk.GestureDrag`s on `collins-api`,
+  `git-checkout` and `filetree-list` (2 of 12 and 4 of 11 runs of
+  `check_single_tab.py`, up to 42 objects). GTK allows a widget's dispose
+  on the main thread alone; no crash has been tied to this.
+- **Running the collector from the main loop was tried and taken out**
+  (`gcmain`, 2026-12-27): `gc.disable()` plus a timer that collects. With
+  full collections it stopped the window for a second (below). With one
+  increment a tick (`gc.collect(1)`, all Python 3.14 ever runs by itself),
+  at 1 s and at 100 ms, the total on the main thread fell (362 to 637 ms
+  against 640 to 1021 with a 600-hunk diff) and the worst pause rose there:
+  267 to 336 ms in three runs of four, against 94 to 144, always the same
+  increment, after the last page was built. One collection takes all that
+  was allocated since the one before, where the interpreter spreads it
+  over a thousand. At 100 hunks the two were alike in three runs of four.
+  The generational collector of Python 3.13 and older was never measured.
+- **A full collection holds the window for as long as its heap is big**:
+  with a 600-hunk diff opened eight times (2.3 million objects)
+  `gc.collect()` took 0.55 to 1.2 s, with a 100-hunk one 70 to 190 ms, with
+  no git page 15 to 30 ms. Python 3.14 (thresholds `(2000, 10, 0)`) never
+  runs one by itself. Don't add a `gc.collect()` to a path a person waits
+  on.
 - **Which cycles the collector can free at all** (PyGObject 3.56, measured
   with `weak_ref`): a widget whose own signal calls its own method, or a
   gesture nobody else holds whose handler is its holder's method, is freed.
@@ -253,13 +269,15 @@ Feature-specific traps live in the feature skills; these are the general ones.
   not, not even by `gc.collect()`: a `GestureDrag` after
   `box.add_controller(drag)` with a handler on the object that holds the
   box, or a child button `append`ed to the `Gtk.Box` subclass its `clicked`
-  calls. Those go only when something on the C side lets go first. Seen in
-  the app too: of a detached tab's 341 event controllers, 339 outlived
-  every collection (not looked into further).
+  calls. Seen in the app too: of a detached tab's 341 event controllers,
+  339 outlived every collection, and a closed git page is never freed
+  (three `GitPage`s alive after three open-and-close rounds and full
+  collections, also once the tab was gone; eight pages of 600 hunks took
+  the window from 97,000 objects to 2.3 million). Not fixed.
 - On Python 3.14 a young collection does not free young garbage in such a
   cycle at once (twenty collections freed none, two hundred all): a test
-  of "the collector freed it" needs a full `gc.collect()` or plenty of
-  allocation, not one threshold's worth.
+  of "the collector freed it" needs a full `gc.collect()`; a test of "the
+  collector ran here" reads `gc.callbacks`.
 
 ## Headless capture and probes
 

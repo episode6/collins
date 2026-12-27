@@ -1042,13 +1042,6 @@ stays full), `COLLINS_SHIM_LOG=<file>`, `COLLINS_GIT_DEBUG_LOG=<file>`.
   `priority=GLib.PRIORITY_DEFAULT`: under CI's Xvfb the frame clock never goes
   quiet and default-idle callbacks starve forever. Purely cosmetic settles may
   stay at idle priority but e2e checks must not assert on them.
-- **Widgets are freed on the main thread.** Python's cyclic collector runs on
-  whichever thread allocates what fills its young generation, and would
-  finalize a closed page's widgets on the API thread or a git worker. The
-  window turns the automatic collector off at startup and collects from a
-  timer of the main loop (`gcmain.install`, GTK-free; the service is left
-  alone). A worker thread must still not hold the last reference to a
-  widget: land the object on the main loop and drop it there.
 - **Unbidden dock surgery waits a beat.** Opening/splitting a panel page from
   inside the idle cascade that announced the trigger has segfaulted GTK's
   Wayland backend; schedule such opens on a `timeout_add`, and open them with

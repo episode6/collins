@@ -31,7 +31,6 @@ A real App on a real `collins-service`, with two sessions of a stand-in
         python3 scripts/check_single_tab.py
 """
 
-import gc
 import json
 import os
 import sys
@@ -156,7 +155,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Vte", "3.91")
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib  # noqa: E402
 
 from collins import apilink, i18n, newchat, trust  # noqa: E402
 from collins.app import App  # noqa: E402
@@ -188,30 +187,6 @@ def until(predicate, seconds: float = 10):
             return True
         yield 20
     return bool(predicate())
-
-
-class Hunk(Gtk.Box):
-    """Widgets in cycles, as nearly all are: one whose handler is its own
-    method, and a gesture whose handler is its owner's. Each notes the thread
-    it is finalized on."""
-
-    def __init__(self, finalized: list) -> None:
-        super().__init__()
-        self.connect("notify", self._on_event)
-        self.drag = Gtk.GestureDrag()
-        self.drag.connect("drag-begin", self._on_event)
-        for one in (self, self.drag):
-            one.weak_ref(lambda: finalized.append(threading.current_thread().name))
-
-    def _on_event(self, *_args) -> None:
-        pass
-
-
-def churn() -> None:
-    """Cyclic garbage enough for the interpreter to collect hundreds of times."""
-    for _ in range(600 * (gc.get_threshold()[0] or 700)):
-        loop = []
-        loop.append(loop)
 
 
 def tabs(win) -> list:
@@ -268,28 +243,6 @@ def steps():
     yield from go(A)
     pty_a = tab_of(win, A).pty_id
     check("A opens in the window's one tab", shown(win) == [A] and runs(pty_a), shown(win))
-    # Widgets in a cycle are freed by the collector alone, and it runs on the
-    # main thread whichever thread allocates what makes it due (gcmain). The
-    # main loop waits out the worker here, so nothing else could have run it.
-    finalized: list = []
-    collected: list = []
-
-    def note(phase, _info) -> None:
-        if phase == "start":
-            collected.append(threading.current_thread().name)
-
-    for _ in range(20):
-        Hunk(finalized)
-    gc.callbacks.append(note)
-    worker = threading.Thread(target=churn, name="worker")
-    worker.start()
-    worker.join()
-    gc.callbacks.remove(note)
-    check("a worker thread's allocations start no collection", collected == [], sorted(set(collected)))
-    check("...and finalize no widget", finalized == [], sorted(set(finalized)))
-    yield from until(lambda: len(finalized) == 40, 30)
-    check("...the main loop does", len(finalized) == 40 and set(finalized) == {threading.main_thread().name},
-          (len(finalized), sorted(set(finalized))))
     yield from go(B)
     pty_b = tab_of(win, B).pty_id
     check("opening B leaves one tab, B's, selected",
